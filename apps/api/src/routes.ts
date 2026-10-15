@@ -60,7 +60,7 @@ export async function registerRoutes(app: FastifyInstance) {
       select: {
         id: true, slug: true, title: true, artistName: true, albumTitle: true,
         coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true,
-        source: true, sourceId: true, isFeatured: true,
+        source: true, sourceId: true, isFeatured: true, artistId: true,
       },
     });
     return { tracks };

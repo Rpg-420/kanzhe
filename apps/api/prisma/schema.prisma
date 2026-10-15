@@ -18,6 +18,7 @@ model User {
   playlists    Playlist[]
   playEvents   PlayEvent[]
   likes        Like[]
+  follows      ArtistFollow[]
 }
 
 model Session {
@@ -37,6 +38,7 @@ model Artist {
   slug      String  @unique
   avatarUrl String?
   tracks    Track[]
+  follows   ArtistFollow[]
 }
 
 model Track {
@@ -76,6 +78,17 @@ model IngestJob {
   createdAt  DateTime @default(now())
 
   @@index([source, createdAt])
+}
+
+model ArtistFollow {
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  artistId String
+  artist   Artist @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  since    DateTime @default(now())
+
+  @@id([userId, artistId])
+  @@index([artistId])
 }
 
 model Playlist {

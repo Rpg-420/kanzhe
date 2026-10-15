@@ -189,6 +189,12 @@ export default function PlayerPage() {
               style={{ width: '100%', marginTop: 6 }} />
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button title='فالو هنرمند' style={btnGhost}
+              onClick={async () => {
+                if (!me || !current?.artistId) { setMsg('برای فالو وارد شو'); return; }
+                await fetch(`${API}/api/v1/artists/${current.artistId}/follow`, { method: 'POST', headers: authHeaders() });
+                setMsg(`${current.artistName} را فالو کردی — ریلیزهایش در پروفایلت میآید`);
+              }}>⭐ فالو</button>
             <button onClick={() => setShuffle((v) => !v)} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>شافل</button>
             <button onClick={() => setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} style={repeat !== 'off' ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>
               {repeat === 'one' ? 'ریپیت ۱' : repeat === 'all' ? 'ریپیت همه' : 'ریپیت'}
