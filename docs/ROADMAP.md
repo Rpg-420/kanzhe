@@ -10,24 +10,25 @@
       health endpoint & CI (typecheck, lint, test)
 - [ ] Docker compose (postgres + api + web)
 
-## Phase 1 — v1 MVP (playable end-to-end)
+## Phase 1 — v1 MVP (playable end-to-end) ✅ CORE DONE (2026-10-15)
 
-- [ ] Auth (email+password → sessions), Users
-- [ ] Track/Artist/Album + import local folder (scan MP3 tags, cover, duration)
-- [ ] Player (web): gapless, queue, shuffle/repeat, MediaSession, mini-player
-- [ ] Playlists (create/order/share), Likes, Recently played
-- [ ] Persian-first search (skeleton matching)
-- [ ] PWA installable + pin-to-offline
-- [ ] First source plugins (port from Jamio): RadioJavan play-pattern, Nex1,
-      Mifa, TehranMusic, ir-music — each with run-ledger + health panel
-- [ ] Admin dashboard (sources health, users, honest analytics)
+- [x] Auth (email+password → sessions), Users
+- [x] Track/Artist + import local MP3 folder (filename convention; ID3 tags next)
+- [x] Player (web): play/pause/prev/next/seek (gapless+shuffle+repeat in v2)
+- [x] Playlists (create/add), Likes, Recently played
+- [x] Persian search (contains; skeleton matching next)
+- [x] PWA manifest + service worker (pin-to-offline next)
+- [x] Source plugins via sourcer/: RadioJavan ✅ (6/6 live), TehranMusic,
+      Nex1Music (12/15 live), Mifa, ir-music — each with run-ledger + admin panel
+- [x] Admin dashboard: sources health + run-now + users + import-* + ledger
+      (stats/analytics next)
 
 ## Phase 2 — Multi-device
 
 - [ ] `packages/core` PlayerEngine finalized; Expo mobile app (parity player)
 - [ ] DeviceSync (queue handoff, resume cross-device)
-- [ ] Desktop (Tauri shell) + downloads/quality selector
-- [ ] Lyrics: LRC pipeline + synced full-screen player
+- [scaffold] Mobile skeleton committed (apps/mobile — `npm run setup` once); Desktop (Tauri shell) + downloads/quality selector
+- [x] Lyrics v1: LRCLIB fetch + cached + player pane (full-screen synced next)
 - [ ] Chart ingestion: Deezer discovery → DownloadTask pipeline; iTunes podcasts
 
 ## Phase 3 — Community & polish

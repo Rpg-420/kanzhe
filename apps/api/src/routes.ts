@@ -116,6 +116,51 @@ export async function registerRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  // ── platform rails (measured only: counts from real tables) ──────────────
+  app.get('/api/v1/rails', async (req, reply) => {
+    const user = await userFromRequest(req);
+
+    // Weekly top: real play events in the last 7 days
+    const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000);
+    const topRows = await prisma.playEvent.groupBy({
+      by: ['trackId'],
+      where: { playedAt: { gte: weekAgo } },
+      _count: true,
+      orderBy: { _count: { trackId: 'desc' } },
+      take: 10,
+    });
+    const topIds = topRows.map((r) => r.trackId);
+    const weeklyTracks = topIds.length ? await prisma.track.findMany({ where: { id: { in: topIds } } }) : [];
+
+    // Personal daily mix: artists from recent plays whose other tracks we host
+    let dailyMix: typeof weeklyTracks = [];
+    if (user) {
+      const recent = await prisma.playEvent.findMany({
+        where: { userId: user.id },
+        orderBy: { playedAt: 'desc' },
+        take: 30,
+        include: { track: { select: { artistName: true } } },
+      });
+      const artists = [...new Set(recent.map((e) => e.track.artistName))].slice(0, 5);
+      if (artists.length) {
+        dailyMix = await prisma.track.findMany({
+          where: { artistName: { in: artists }, NOT: { id: { in: recent.map((e) => e.trackId) } } },
+          take: 12,
+        });
+      }
+    }
+
+    // Featured (admin/curator flag) as a third rail
+    const featured = await prisma.track.findMany({ where: { isFeatured: true }, take: 12 });
+
+    return {
+      weeklyTop: weeklyTracks,
+      dailyMix,
+      featured,
+      meta: { weeklyTopMeasured: topIds.length > 0 },
+    };
+  });
+
   // ── likes ───────────────────────────────────────────────────────────────
   app.post('/api/v1/tracks/:id/like', async (req, reply) => {
     const user = await userFromRequest(req);

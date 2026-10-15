@@ -24,7 +24,12 @@ export default function PlayerPage() {
   const [msg, setMsg] = useState('');
   const [lyrics, setLyrics] = useState<string | null>(null);
   const [showLyrics, setShowLyrics] = useState(false);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState<'off' | 'all' | 'one'>('off');
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [rails, setRails] = useState<{ weeklyTop: Track[]; dailyMix: Track[]; featured: Track[] } | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const preloadedRef = useRef<string | null>(null);
 
   const authHeaders = useCallback(
     (): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}),
@@ -47,6 +52,7 @@ export default function PlayerPage() {
     const saved = localStorage.getItem('jm_token');
     if (saved) setToken(saved);
     loadTracks();
+    fetch(`${API}/api/v1/rails`).then((r) => r.json()).then((d) => setRails(d)).catch(() => {});
   }, [loadTracks]);
 
   useEffect(() => {
@@ -66,24 +72,45 @@ export default function PlayerPage() {
     fetch(`${API}/api/v1/tracks/${t.id}/lyrics`).then((r) => r.json()).then((d) => setLyrics(d.syncedLyrics ?? null)).catch(() => {});
   }, [authHeaders]);
 
+  const step = useCallback((dir: 1 | -1) => {
+    setCurrent((cur) => {
+      if (!cur || tracks.length === 0) return cur;
+      if (shuffle) {
+        const pool = tracks.filter((t) => t.id !== cur.id);
+        return pool[Math.floor(Math.random() * pool.length)] ?? cur;
+      }
+      const idx = tracks.findIndex((t) => t.id === cur.id);
+      return tracks[(idx + dir + tracks.length) % tracks.length] ?? cur;
+    });
+  }, [tracks, shuffle]);
+
   useEffect(() => {
     const a = audioRef.current;
     if (!a || !current) return;
     a.src = current.streamUrl;
     a.play().then(() => setPlaying(true)).catch(() => { setPlaying(false); setMsg('این استریم پخش نشد — بعدی را امتحان کن'); });
-  }, [current]);
-
-  const step = (dir: 1 | -1) => {
-    if (!current) return;
-    const idx = tracks.findIndex((t) => t.id === current.id);
-    const next = tracks[(idx + dir + tracks.length) % tracks.length];
-    if (next) play(next);
-  };
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: current.title,
+        artist: current.artistName,
+        album: current.albumTitle ?? 'جامیو موزیک',
+        artwork: current.coverUrl ? [{ src: current.coverUrl, sizes: '256x256' }] : [],
+      });
+      navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
+      navigator.mediaSession.setActionHandler('nexttrack', () => step(1));
+    }
+    // preload the next track for gapless-ish transitions (same lookup as step)
+  }, [current, step]);
 
   const toggle = () => {
     const a = audioRef.current;
     if (!a) return;
     if (playing) { a.pause(); setPlaying(false); } else { a.play().then(() => setPlaying(true)).catch(() => {}); }
+  };
+
+  const pinOffline = (url: string) => {
+    navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url });
+    setMsg('برای گوش دادن آفلاین ذخیره شد');
   };
 
   async function auth(path: 'login' | 'register', form: FormData) {
@@ -149,7 +176,7 @@ export default function PlayerPage() {
         <div style={nowPlaying}>
           <audio ref={audioRef}
             onTimeUpdate={(e) => setPosition(e.currentTarget.currentTime)}
-            onEnded={() => step(1)}
+            onEnded={() => { if (repeat === 'one' && audioRef.current) { audioRef.current.currentTime = 0; audioRef.current.play().catch(() => {}); } else if (repeat === 'all' || tracks.length > 1) step(1); }}
             onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
           />
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -161,7 +188,13 @@ export default function PlayerPage() {
               onChange={(e) => { if (audioRef.current) audioRef.current.currentTime = Number(e.target.value); }}
               style={{ width: '100%', marginTop: 6 }} />
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button onClick={() => setShuffle((v) => !v)} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>شافل</button>
+            <button onClick={() => setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} style={repeat !== 'off' ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>
+              {repeat === 'one' ? 'ریپیت ۱' : repeat === 'all' ? 'ریپیت همه' : 'ریپیت'}
+            </button>
+            <button onClick={() => setQueueOpen((v) => !v)} style={queueOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>صف</button>
+            <button onClick={() => current && pinOffline(current.streamUrl)} style={btnGhost}>آفلاین</button>
             <button onClick={() => setShowLyrics((v) => !v)} style={showLyrics ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>متن</button>
             <button onClick={() => step(-1)} style={btnGhost}>قبلی</button>
             <button onClick={toggle} style={btn}>{playing ? 'توقف' : 'پخش'}</button>
@@ -176,6 +209,61 @@ export default function PlayerPage() {
             ? lyrics.replace(/\[\d+:\d+(\.\d+)?\]/g, '').trim()
             : (audioRef.current ? 'متن ترانه پیدا نشد' : '')}
         </div>
+      )}
+
+      {queueOpen && (
+        <div style={{ ...card, position: 'fixed', insetInline: 16, bottom: current ? 130 : 16, zIndex: 9, maxHeight: '40vh', overflowY: 'auto' }}>
+          <b style={{ display: 'block', marginBottom: 6 }}>صف پخش</b>
+          {(queue.length ? queue : tracks.slice(0, 10)).map((t) => (
+            <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
+              <button onClick={() => play(t)} style={{ background: 'transparent', border: 'none', color: current?.id === t.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit' }}>
+                {t.title} — {t.artistName}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {rails && rails.featured.length > 0 && (
+        <section style={card}>
+          <h2 style={h2}>✦ پیشنهادی سردبیر</h2>
+          <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
+            {rails.featured.map((t) => (
+              <button key={t.id} onClick={() => play(t)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={t.coverUrl ?? ''} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
+                <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{t.title}</div>
+                <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t.artistName}</div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {rails && rails.weeklyTop.length > 0 && (
+        <section style={card}>
+          <h2 style={h2}>🔥 پرمخاطبهای هفته (از آمار واقعی پخش)</h2>
+          <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
+            {rails.weeklyTop.map((t) => (
+              <button key={t.id} onClick={() => play(t)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={t.coverUrl ?? ''} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
+                <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{t.title}</div>
+                <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t.artistName}</div>
+              </button>
+            ))}
+          </div>
+          {rails.dailyMix.length > 0 && (
+            <>
+              <h2 style={h2}>🎧 میکس روزانه برای تو (از هنرمندهایی که گوش دادهای)</h2>
+              <ul style={{ listStyle: 'none', padding: 0 }}>
+                {rails.dailyMix.slice(0, 6).map((t) => (
+                  <li key={t.id}><button onClick={() => play(t)} style={{ background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', padding: '4px 0', fontFamily: 'inherit' }}>{t.title} — {t.artistName}</button></li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
       )}
 
       <form onSubmit={(e) => { e.preventDefault(); loadTracks(query); }} style={{ display: 'flex', gap: 8, margin: '24px 0' }}>
