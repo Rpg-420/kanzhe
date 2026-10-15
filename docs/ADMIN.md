@@ -53,6 +53,14 @@ quarantine with a reason — nothing hard-deleted by accident.
   gateway routing per domain) changeable without redeploy.
 - **Backups** — scheduled `pg_dump` + download link in panel (self-hosters set
   their own retention).
+- **Auto-fulfil watchers** — every time a crawler lands a new file, open
+  DownloadTasks matching it (normalized identity) are fulfilled automatically
+  and the requester (if any) gets notified. Fulfilment needs zero human touch
+  unless the confidence is low.
+- **Per-user notes for editors** — internal-only admin notes on an artist/track
+  ("cover missing — source page broken") so multiple editors can cooperate.
+- **Dump/import tooling** — full JSON export & re-import of the catalogue
+  (tracks/artists/playlists/relations) for migrations and safety nets.
 
 ## 4. User profile & community
 

@@ -52,3 +52,41 @@ rationale and, where relevant, the measured evidence that shaped it.
 - Hosting/rehosting third-party audio on our servers — we store metadata and
   sync logic; files stay at their origin hosts.
 - Any fabricated numbers in UI (playcounts/trends must come from real events).
+
+
+## Batch 3 (second spontaneity pass, 2026-10-15)
+
+### Player & UX
+- **Waveform seekbar** — real audio peaks (computed once per track, cached) +
+  tap-to-seek; scrollable phone-like bar on web too.
+- **Loudness normalization (ReplayGain)** — no more volume jumps between tracks.
+- **Radio mode** — tap a track → infinite seeded queue from the same mood/artist.
+- **Timed comments** — reactions/art anchored at a moment of the track.
+- **Theme from album art** — accent colors extracted from the cover; OLED variant.
+- **Lyric quiz game** — "which song is this line from" scored against real catalog.
+- **Smart alarm** — wake up with a chosen playlist (mobile).
+
+### Automation & intelligence
+- **Voice search (فارسی)** — speak the artist/song; skeleton matching behind it.
+- **Shazam-lite** — mic → fuzzy identity against our own archive (not a full
+  fingerprint service; matches what WE host).
+- **Import dedupe** — duplicated imports flagged by (title, artist, duration).
+- **Auto-playlist rule builder** — the admin daily/weekly playlists are behind a
+  small rule DSL (source=songs, filter=genre X played Y times, sort=…), so
+  curators build new lists without code.
+- **Webhookhooks on ingest** — public API event: POST to subscriber URLs when a
+  new song/episode from source X lands (better than polling for bots).
+
+### Sharing & reach
+- **OG share cards** — per track/artist/playlist (the jamio round-8 pattern).
+- **QR handoff** — scan a QR → that track opens on your other device, in phase
+  with Resume-on-device.
+- **Browser extension** — "send to Jamio Music" for YouTube pages (rides the
+  YT bridge when it exists).
+- **Last.fm scrobbling** — opt-in.
+
+### Ops
+- **Upload digest** — weekly admin email: what landed, which sources failed, how
+  many download-tasks fulfilled (numbers only, from real tables).
+- **Rate-limit tremometer in admin** — which source is 429-ing and its backoff
+  state, visible before users feel it.
