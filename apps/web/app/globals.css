@@ -1,0 +1,19 @@
+:root {
+  --bg: #0b0d10;
+  --fg: #f2f4f8;
+  --muted: #9aa3ad;
+  --accent: #1db9a3;
+  --card: #14171c;
+  --border: #23282f;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-vazir), 'Segoe UI', Tahoma, sans-serif;
+}
+
+a { color: inherit; text-decoration: none; }

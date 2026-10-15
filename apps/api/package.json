@@ -1,0 +1,1 @@
+{"name": "@jamiomusic/api", "version": "0.1.0", "license": "AGPL-3.0-only", "type": "module", "scripts": {"dev": "tsx watch src/server.ts", "start": "tsx src/server.ts", "typecheck": "tsc --noEmit"}, "dependencies": {"@jamiomusic/core": "*", "fastify": "^5.0.0", "@fastify/cors": "^10.0.0"}, "devDependencies": {"tsx": "^4.19.0", "typescript": "^5.6.0", "@types/node": "^22.0.0"}}
