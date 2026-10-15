@@ -11,7 +11,7 @@ import { PrismaClient } from '@prisma/client';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const WEB_BASE = process.env.WEB_BASE ?? 'http://localhost:3100';
-if (!TOKEN) { console.error('TELEGRAM_BOT_TOKEN missing — aref b Roo koja?! set it and rerun.'); process.exit(1); }
+if (!TOKEN) { console.error('TELEGRAM_BOT_TOKEN تنظیم نشده — در env ست کن و دوباره اجرا کن.'); process.exit(1); }
 const prisma = new PrismaClient();
 const API = `https://api.telegram.org/bot${TOKEN}`;
 
