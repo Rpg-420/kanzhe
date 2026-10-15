@@ -41,9 +41,28 @@ export default function RoomPage() {
     if (!token) return;
     refresh();
     fetch(`${API}/api/v1/tracks`).then((r) => r.json()).then((d) => setCatalog(d.tracks ?? [])).catch(() => {});
-    const t = setInterval(refresh, 3500); // poll-sync v1
-    return () => clearInterval(t);
+    // real-time: WebSocket snapshot on every add/next/leave
+    const wsUrl = `${API.replace(/^http/, 'ws')}/api/v1/rooms/ws?token=${token}`;
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let retry: ReturnType<typeof setTimeout>;
+    const connect = () => {
+      if (closed) return;
+      ws = new WebSocket(wsUrl);
+      ws.onmessage = (e) => { try { setState(JSON.parse(e.data)); } catch {} };
+      ws.onclose = () => { if (!closed) retry = setTimeout(connect, 3000); };
+      ws.onerror = () => ws?.close();
+    };
+    connect();
+    return () => { closed = true; clearTimeout(retry); ws?.close(); };
   }, [token, refresh]);
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (front && a.src !== front.track.streamUrl) { a.src = front.track.streamUrl; a.play().catch(() => {}); }
+    if (!front) { a.pause(); a.removeAttribute('src'); }
+  }, [front?.track.id]);
 
   const api = async (path: string, body?: unknown) => {
     const res = await fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: body ? JSON.stringify(body) : undefined });
@@ -124,7 +143,7 @@ export default function RoomPage() {
           </section>
 
           {front && (
-            <audio ref={audioRef} src={front.track.streamUrl} onEnded={() => api('/api/v1/rooms/next')}
+            <audio ref={audioRef} src={front.track.streamUrl} autoPlay onEnded={() => api('/api/v1/rooms/next')}
               onPlay={() => setMsg('')} controls style={{ position: 'fixed', bottom: 12, insetInline: 12, width: 'calc(100% - 24px)', zIndex: 10 }} />
           )}
         </>

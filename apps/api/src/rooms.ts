@@ -17,6 +17,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     const { title } = (req.body ?? {}) as { title?: string };
     const code = crypto.randomBytes(3).toString('hex').toUpperCase();
     const room = await prisma.room.create({ data: { code, title: title?.trim() || 'اتاق شنیدن با هم', hostId: user.id } });
+    await prisma.roomMember.deleteMany({ where: { userId: user.id } }); // one room per user — leave old room first
     await prisma.roomMember.create({ data: { roomId: room.id, userId: user.id } });
     return { room };
   });

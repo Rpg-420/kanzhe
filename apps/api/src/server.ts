@@ -10,6 +10,7 @@ import { registerRoutes } from './routes';
 import { registerAdminRoutes } from './admin';
 import { registerSocialRoutes } from './social';
 import { registerRoomRoutes } from './rooms';
+import { registerRoomWs } from './rooms-ws';
 
 const VERSION = '0.4.0';
 const PORT = Number(process.env.PORT ?? 4001);
@@ -28,6 +29,7 @@ await registerRoutes(app);
 await registerAdminRoutes(app);
 await registerSocialRoutes(app);
 await registerRoomRoutes(app);
+await registerRoomWs(app);
 
 app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
   console.log(`[jamio-music api] listening on :${PORT} (v${VERSION})`);

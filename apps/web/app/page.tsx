@@ -72,6 +72,38 @@ export default function PlayerPage() {
     fetch(`${API}/api/v1/tracks/${t.id}/lyrics`).then((r) => r.json()).then((d) => setLyrics(d.syncedLyrics ?? null)).catch(() => {});
   }, [authHeaders]);
 
+  // LRC parse: [{time,text}] with the timestamps stripped from display
+  const parsedLyrics: Array<{ at: number; text: string }> = (() => {
+    if (!lyrics || !/\[\d+:\d+/.test(lyrics)) return [];
+    const out: Array<{ at: number; text: string }> = [];
+    for (const line of lyrics.split(/\r?\n/)) {
+      const times = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+      const text = line.replace(/\[[^\]]*\]/g, '').trim();
+      for (const t of times) out.push({ at: Number(t[1]) * 60 + Number(t[2]), text });
+    }
+    return out.sort((a, b) => a.at - b.at);
+  })();
+
+  const activeLine = (() => {
+    if (parsedLyrics.length === 0) return -1;
+    let idx = -1;
+    for (let i = 0; i < parsedLyrics.length; i++) {
+      if (parsedLyrics[i].at <= position + 0.25) idx = i;
+      else break;
+    }
+    return idx;
+  })();
+
+  const lyricsBoxRef = useRef<HTMLDivElement>(null);
+  const activeLineRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (showLyrics && activeLineRef.current && lyricsBoxRef.current) {
+      const box = lyricsBoxRef.current;
+      const line = activeLineRef.current;
+      box.scrollTo({ top: line.offsetTop - box.clientHeight / 2 + line.clientHeight / 2, behavior: 'smooth' });
+    }
+  }, [activeLine, showLyrics]);
+
   const step = useCallback((dir: 1 | -1) => {
     setCurrent((cur) => {
       if (!cur || tracks.length === 0) return cur;
@@ -210,10 +242,31 @@ export default function PlayerPage() {
       )}
 
       {current && showLyrics && (
-        <div style={{ ...card, position: 'fixed', insetInline: 16, bottom: 130, zIndex: 9, maxHeight: '45vh', overflowY: 'auto', whiteSpace: 'pre-wrap', textAlign: 'center' }}>
-          {lyrics
-            ? lyrics.replace(/\[\d+:\d+(\.\d+)?\]/g, '').trim()
-            : (audioRef.current ? 'متن ترانه پیدا نشد' : '')}
+        <div style={{ ...card, position: 'fixed', insetInline: 0, insetBlock: 0, zIndex: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(4,6,8,.92)', borderRadius: 0 }} onClick={() => setShowLyrics(false)}>
+          <div
+            ref={lyricsBoxRef}
+            style={{ maxWidth: 640, maxHeight: '70vh', overflowY: 'auto', padding: '48px 24px', textAlign: 'center' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {parsedLyrics.length > 0
+              ? parsedLyrics.map((line, i) => (
+                  <div
+                    key={i}
+                    ref={i === activeLine ? activeLineRef : undefined}
+                    style={{
+                      fontSize: i === activeLine ? 24 : 17,
+                      fontWeight: i === activeLine ? 800 : 400,
+                      color: i === activeLine ? 'var(--accent)' : 'var(--muted)',
+                      padding: '8px 0',
+                      transition: 'all .25s ease',
+                      direction: /[؀-ۿ]/.test(line.text) ? 'rtl' : 'ltr',
+                    }}
+                  >
+                    {line.text || '♪'}
+                  </div>
+                ))
+              : <p style={{ color: 'var(--muted)' }}>{lyrics ? lyrics.trim() : 'متن ترانه پیدا نشد'}</p>}
+          </div>
         </div>
       )}
 
