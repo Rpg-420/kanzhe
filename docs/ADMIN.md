@@ -1,0 +1,62 @@
+# Admin Panel & Automation Surface
+
+Persian-first admin. Principle carried from the Jamio platform: **anything the
+system does automatically must be visible, understandable, editable and
+overridable in the admin panel** — and every dashboard number must trace to a
+real table.
+
+## 1. Admin roles & audit
+
+- Roles: `superadmin` · `editor` (content) · `moderator` (reports/comments) ·
+  `viewer` (dashboards only) — fine-grained per-module ACL later.
+- **Audit log** on every admin mutation (who, what, before/after JSON) with an
+  in-panel viewer and export.
+- Support **impersonation** (superadmin sees a user's POV, flagged loudly) and
+  per-user management: tier, ban/mute, force-logout, device list.
+- Secrets/config via a config panel (API keys written through env-file, never
+  echoed back — masked values only).
+
+## 2. Content management — every entity is editable
+
+| Entity | Admin surface |
+|---|---|
+| Tracks | full editor (title/artist/album/cover/quality/url), merge duplicates, re-probe stream, feature/unfeature, delete → quarantine (restorable) |
+| Artists | alias management (فارسی/لاتین), bio editor, photo, discography re-crawl button, merge into canonical artist |
+| Playlists | platform playlists are admin-owned objects: reorder via drag, cover, share links, schedule publish/unpublish |
+| Quality/URLs | per-track quality ladder view + "re-verify all" job |
+| Podcasts | shows/episodes moderation, re-feed now button |
+
+Blacklist/Quarantine (learned from Jamio): deleted media goes to a restorable
+quarantine with a reason — nothing hard-deleted by accident.
+
+## 3. Automation (the "هرچی خودکارتر بهتر" layer)
+
+- **Auto-curated playlists** — scheduled jobs build/update: Daily Mix (from
+  PlayEvents per user), Weekly Top (from chart feeds), mood/genre playlists
+  (from tags) — each generated playlist is a normal admin-overridable playlist.
+- **Auto artist pages** — a scheduled enricher fills bio/photo/top-tracks/
+  related artists for artists missing data; low-confidence merges go to an
+  **approval queue** (human confirms), high-confidence ones publish silently.
+- **Auto gap-filling** — DownloadTask pipeline: chart songs missing from the
+  archive become tracked tasks; crawlers fulfill automatically; admin sees per
+  task: attempt count, sources tried, why it failed.
+- **Release radar** — followed artists' new releases fan out notifications
+  (in-app, email, Telegram) on a schedule.
+- **SEO auto-pages** — public artist/playlist landing pages + sitemaps
+  regenerating on content change.
+- **Cache warming** — stream URLs of new Top-listed tracks verified and warmed
+  right after ingestion.
+- **Scheduled jobs manager UI** — every cron/job listed with: schedule, last
+  run, live ledger line, **run-now** button, enable/disable toggle, and a
+  dead-letter view for failed runs.
+- **Config flags panel** — feature toggles (ads, registration, public playlists,
+  gateway routing per domain) changeable without redeploy.
+- **Backups** — scheduled `pg_dump` + download link in panel (self-hosters set
+  their own retention).
+
+## 4. User profile & community
+
+- Public profile: avatar, display name, public playlists, top artists/tracks, pinned playlist; privacy toggles per section.
+- Follow (artists + users), notifications center, reading the same events the
+  release radar produces.
+- Listening insights (personal Wrapped) — computed from real PlayEvents only.

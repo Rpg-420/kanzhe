@@ -39,8 +39,9 @@
       security policy, release automation (changed-version tagging)
 - [ ] i18n hardening + a11y audit (WCAG 2.1 AA)
 
-## Decisions to lock with the owner
+## Locked decisions (owner, 2026-10-15)
 
-- [ ] License: AGPL-3.0 (proposed) vs MIT
-- [ ] RTL-first default vs LTR default on first install
-- [ ] Brand name (AraMusic is a placeholder) + logo
+- Brand: **Jamio Music / جامیو موزیک**
+- License: **AGPL-3.0**
+- Default locale: **fa-IR, RTL-first** (English secondary)
+- Full admin + automation surface is v1, not an afterthought (see docs/ADMIN.md)
