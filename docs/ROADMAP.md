@@ -44,4 +44,5 @@
 - Brand: **Jamio Music / جامیو موزیک**
 - License: **AGPL-3.0**
 - Default locale: **fa-IR, RTL-first** (English secondary)
+- Design system: see docs/UI-UX.md (Vazirmatn/Estedad, FarsiUI kit, unslop gate, lahne-man tone rules)
 - Full admin + automation surface is v1, not an afterthought (see docs/ADMIN.md)

@@ -54,6 +54,7 @@ Most players fail at one of two ends: either your library is locked to a central
   and the measured patterns). Adapted from the Jamio platform's internal
   encyclopedia.
 - [docs/ADMIN.md](docs/ADMIN.md) — admin panel & automation surface
+- [docs/UI-UX.md](docs/UI-UX.md) — design system (Persian-first, anti-slop, fonts, tone)
 - [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)
 
 ## License
