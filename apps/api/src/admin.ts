@@ -54,7 +54,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     return { users };
   });
 
-  /** Local folder import — for self-hosters pointing at their own MP3 directory. */
+  /** Local folder import — reads real ID3 tags via music-metadata, streams via /media. */
   app.post('/api/v1/admin/import-dir', async (req, reply) => {
     const admin = await requireAdmin(req);
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
@@ -65,13 +65,22 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     let saved = 0;
     for (const file of files) {
       const full = path.join(dir, file);
+      let tags: { title?: string; artist?: string; album?: string; duration?: number; picture?: { data: Buffer; format: string } } = {};
       try {
-        statSync(full);
-      } catch { continue; }
+        const mm = await import('music-metadata');
+        const parsed = await mm.parseFile(full, { duration: true });
+        tags = {
+          title: parsed.common.title,
+          artist: parsed.common.artist,
+          album: parsed.common.album,
+          duration: parsed.format.duration ? Math.round(parsed.format.duration) : undefined,
+          picture: parsed.common.picture?.[0] ? { data: parsed.common.picture[0].data as Buffer, format: parsed.common.picture[0].format } : undefined,
+        };
+      } catch { /* tagless file — fall back to filename */ }
       const base = file.replace(/\.mp3$/i, '');
       const dash = base.indexOf(' - ');
-      const artist = dash > 0 ? base.slice(0, dash).replace(/[-_]+/g, ' ').trim() : 'Unknown Artist';
-      const title = dash > 0 ? base.slice(dash + 3).replace(/[-_]+/g, ' ').trim() : base.replace(/[-_]+/g, ' ').trim();
+      const artist = tags.artist?.trim() || (dash > 0 ? base.slice(0, dash).replace(/[-_]+/g, ' ').trim() : 'Unknown Artist');
+      const title = tags.title?.trim() || (dash > 0 ? base.slice(dash + 3).replace(/[-_]+/g, ' ').trim() : base.replace(/[-_]+/g, ' ').trim());
       if (title.length < 2) continue;
 
       let a = await prisma.artist.findFirst({ where: { name: artist } });
@@ -81,19 +90,23 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       }
       if (!a) continue;
       const slug = slugify(`${artist}-${title}`, 'local');
+      const cover = tags.picture ? `data:${tags.picture.format};base64,${tags.picture.data.toString('base64')}` : undefined;
       await prisma.track.upsert({
         where: { slug },
-        update: { streamUrl: `/api/v1/media/${slug}`, sourceUrl: full, hasMeasuredStream: true },
+        update: { streamUrl: `/api/v1/media/${slug}`, sourceUrl: full, duration: tags.duration ?? 0, hasMeasuredStream: true },
         create: {
           slug,
           title,
           artistName: artist,
           artistId: a.id,
+          albumTitle: tags.album ?? null,
+          coverUrl: cover ?? '/jamio-logo.png',
           streamUrl: `/api/v1/media/${slug}`,
           source: 'LOCAL_FILE',
           qualityBitrate: 320,
           sourceId: `local-${slug}`,
-          sourceUrl: full, // the absolute file path — media/:slug streams it with Range
+          sourceUrl: full,
+          duration: tags.duration ?? 0,
           hasMeasuredStream: true,
         },
       });

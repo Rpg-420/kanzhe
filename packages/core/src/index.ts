@@ -10,6 +10,7 @@ export type TrackSource =
 
 export interface Track {
   id: string;
+  artistId?: string;
   slug: string;
   title: string;
   artistName: string;

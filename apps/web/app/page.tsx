@@ -273,7 +273,7 @@ export default function PlayerPage() {
       {queueOpen && (
         <div style={{ ...card, position: 'fixed', insetInline: 16, bottom: current ? 130 : 16, zIndex: 9, maxHeight: '40vh', overflowY: 'auto' }}>
           <b style={{ display: 'block', marginBottom: 6 }}>صف پخش</b>
-          {(queue.length ? queue : tracks.slice(0, 10)).map((t) => (
+          {(tracks.slice(0, 10)).map((t) => (
             <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
               <button onClick={() => play(t)} style={{ background: 'transparent', border: 'none', color: current?.id === t.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit' }}>
                 {t.title} — {t.artistName}

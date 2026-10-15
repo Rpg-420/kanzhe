@@ -12,7 +12,7 @@ import { registerSocialRoutes } from './social';
 import { registerRoomRoutes } from './rooms';
 import { registerRoomWs } from './rooms-ws';
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const PORT = Number(process.env.PORT ?? 4001);
 const startedAt = Date.now();
 

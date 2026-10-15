@@ -57,13 +57,6 @@ export default function RoomPage() {
     return () => { closed = true; clearTimeout(retry); ws?.close(); };
   }, [token, refresh]);
 
-  useEffect(() => {
-    const a = audioRef.current;
-    if (!a) return;
-    if (front && a.src !== front.track.streamUrl) { a.src = front.track.streamUrl; a.play().catch(() => {}); }
-    if (!front) { a.pause(); a.removeAttribute('src'); }
-  }, [front?.track.id]);
-
   const api = async (path: string, body?: unknown) => {
     const res = await fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: body ? JSON.stringify(body) : undefined });
     const d = await res.json().catch(() => ({}));
@@ -75,6 +68,14 @@ export default function RoomPage() {
   if (!token) return <main style={wrap}><p style={{ color: 'var(--muted)' }}>برای اتاق ابتدا از صفحهی اصلی وارد شو.</p></main>;
 
   const front = state?.room?.queue?.[0];
+
+  // auto-advance: when the broadcast front changes, everyone plays it
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (front && a.src !== front.track.streamUrl) { a.src = front.track.streamUrl; void a.play().catch(() => {}); }
+    if (!front) { a.pause(); a.removeAttribute('src'); }
+  }, [front?.track.id]);
 
   return (
     <main style={wrap}>
