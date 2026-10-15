@@ -19,6 +19,9 @@ model User {
   playEvents   PlayEvent[]
   likes        Like[]
   follows      ArtistFollow[]
+  roomsHosted  Room[]
+  roomMembership RoomMember?
+  roomAdds     RoomQueueItem[]
 }
 
 model Session {
@@ -63,10 +66,48 @@ model Track {
   playEvents     PlayEvent[]
   likes          Like[]
   playlistItems  PlaylistItem[]
+  roomQueue      RoomQueueItem[]
 
   @@unique([title, artistName])
   @@index([title])
   @@index([artistName])
+}
+
+model Room {
+  id        String       @id @default(uuid())
+  code      String       @unique
+  title     String       @default("اتاق شنیدن با هم")
+  hostId    String
+  host      User         @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  members   RoomMember[]
+  queue     RoomQueueItem[]
+  createdAt DateTime     @default(now())
+}
+
+model RoomMember {
+  id     String @id @default(uuid())
+  roomId String
+  room   Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  joinedAt DateTime @default(now())
+
+  @@index([roomId])
+}
+
+model RoomQueueItem {
+  id        String   @id @default(uuid())
+  roomId    String
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  trackId   String
+  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  addedById String
+  addedBy   User     @relation(fields: [addedById], references: [id], onDelete: Cascade)
+  position  Int
+  played    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([roomId, played, position])
 }
 
 model IngestJob {

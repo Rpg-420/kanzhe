@@ -1,0 +1,112 @@
+import type { FastifyInstance } from 'fastify';
+import crypto from 'node:crypto';
+import { prisma } from './db';
+import { userFromRequest } from './auth';
+
+/**
+ * Listen Together v1 — polling-based shared rooms (WebSocket upgrade is Phase 3+).
+ * Host creates a room, members join by code, anyone adds tracks; the room state
+ * (queue + played flags) is the single sync point every member polls.
+ */
+export async function registerRoomRoutes(app: FastifyInstance) {
+  const me = (req: { headers: Record<string, string | string[] | undefined> }) => userFromRequest(req);
+
+  app.post('/api/v1/rooms', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { title } = (req.body ?? {}) as { title?: string };
+    const code = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const room = await prisma.room.create({ data: { code, title: title?.trim() || 'اتاق شنیدن با هم', hostId: user.id } });
+    await prisma.roomMember.create({ data: { roomId: room.id, userId: user.id } });
+    return { room };
+  });
+
+  app.post('/api/v1/rooms/join', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { code } = (req.body ?? {}) as { code?: string };
+    const room = await prisma.room.findUnique({ where: { code: code?.toUpperCase() ?? '' } });
+    if (!room) return reply.code(404).send({ error: 'اتاق پیدا نشد — کد را چک کن.' });
+    await prisma.roomMember.upsert({
+      where: { userId: user.id },
+      update: { roomId: room.id },
+      create: { roomId: room.id, userId: user.id },
+    });
+    return { room };
+  });
+
+  app.get('/api/v1/rooms/state', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
+    if (!member) return { inRoom: false };
+    const room = await prisma.room.findUnique({
+      where: { id: member.roomId },
+      include: {
+        host: { select: { displayName: true } },
+        members: { include: { user: { select: { displayName: true } } } },
+        queue: { where: { played: false }, orderBy: { position: 'asc' }, include: { track: true, addedBy: { select: { displayName: true } } } },
+      },
+    });
+    if (!room) return { inRoom: false };
+    return {
+      inRoom: true,
+      room: {
+        code: room.code,
+        title: room.title,
+        host: room.host.displayName,
+        members: room.members.map((m) => m.user.displayName),
+        queue: room.queue.map((q) => ({
+          id: q.id,
+          track: {
+            id: q.track.id, title: q.track.title, artistName: q.track.artistName,
+            coverUrl: q.track.coverUrl, streamUrl: q.track.streamUrl, duration: q.track.duration,
+          },
+          addedBy: q.addedBy.displayName,
+        })),
+      },
+    };
+  });
+
+  app.post('/api/v1/rooms/queue', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
+    if (!member) return reply.code(400).send({ error: 'در اتاقی نیستی.' });
+    const { trackId } = (req.body ?? {}) as { trackId?: string };
+    const track = trackId ? await prisma.track.findUnique({ where: { id: trackId } }) : null;
+    if (!track) return reply.code(404).send({ error: 'track not found' });
+    const position = await prisma.roomQueueItem.count({ where: { roomId: member.roomId, played: false } });
+    const item = await prisma.roomQueueItem.create({
+      data: { roomId: member.roomId, trackId: track.id, addedById: user.id, position },
+    });
+    return { item };
+  });
+
+  /** Host marks the front item played ⇒ everyone advances together (poll sync). */
+  app.post('/api/v1/rooms/next', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
+    if (!member) return reply.code(400).send({ error: 'در اتاقی نیستی.' });
+    const room = await prisma.room.findUnique({ where: { id: member.roomId } });
+    if (!room) return reply.code(400).send({ error: 'room missing' });
+    const front = await prisma.roomQueueItem.findFirst({
+      where: { roomId: room.id, played: false },
+      orderBy: { position: 'asc' },
+    });
+    if (!front) return { ok: true, queueEmpty: true };
+    const isHost = room.hostId === user.id;
+    const isAdder = front.addedById === user.id;
+    if (!isHost && !isAdder) return reply.code(403).send({ error: 'فقط میزبان یا اضافهکننده میتواند رد شود.' });
+    await prisma.roomQueueItem.update({ where: { id: front.id }, data: { played: true } });
+    return { ok: true };
+  });
+
+  app.post('/api/v1/rooms/leave', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    await prisma.roomMember.deleteMany({ where: { userId: user.id } });
+    return { ok: true };
+  });
+}
