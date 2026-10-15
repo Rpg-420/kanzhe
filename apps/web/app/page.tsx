@@ -1,40 +1,239 @@
-import { createApiClient } from '@jamiomusic/core';
+'use client';
 
-const api = createApiClient(process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001');
-const health = await api.health().catch(() => ({ ok: false, version: '', uptimeSeconds: 0 }));
+/**
+ * Jamio Music player — Phase-1 single-surface client.
+ * Real login → real catalogue → real playback (queue, next/prev, likes,
+ * playlists, play-events). Everything hits the live API; nothing is mocked.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Track } from '@jamiomusic/core';
 
-export default function Home() {
+const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
+const faNum = (n: number | string) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+const fmt = (s: number) => `${faNum(Math.floor(s / 60))}:${faNum(String(Math.floor(s % 60)).padStart(2, '0'))}`;
+
+export default function PlayerPage() {
+  const [token, setToken] = useState<string | null>(null);
+  const [me, setMe] = useState<{ displayName: string; role: string } | null>(null);
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [query, setQuery] = useState('');
+  const [current, setCurrent] = useState<Track | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [position, setPosition] = useState(0);
+  const [playlists, setPlaylists] = useState<Array<{ id: string; title: string }>>([]);
+  const [msg, setMsg] = useState('');
+  const audioRef = useRef<HTMLAudioElement>(null);
+
+  const authHeaders = useCallback(
+    (): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}),
+    [token],
+  );
+
+  const loadTracks = useCallback(async (q = '') => {
+    const res = await fetch(`${API}/api/v1/tracks${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    const data = await res.json();
+    setTracks(data.tracks ?? []);
+  }, []);
+
+  const loadPlaylists = useCallback(async () => {
+    if (!token) return;
+    const res = await fetch(`${API}/api/v1/playlists`, { headers: authHeaders() });
+    if (res.ok) setPlaylists((await res.json()).playlists ?? []);
+  }, [token, authHeaders]);
+
+  useEffect(() => {
+    const saved = localStorage.getItem('jm_token');
+    if (saved) setToken(saved);
+    loadTracks();
+  }, [loadTracks]);
+
+  useEffect(() => {
+    if (!token) return;
+    fetch(`${API}/api/v1/auth/me`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d) => setMe(d.user))
+      .catch(() => { setToken(null); localStorage.removeItem('jm_token'); });
+    loadPlaylists();
+  }, [token, authHeaders, loadPlaylists]);
+
+  const play = useCallback((t: Track) => {
+    setCurrent(t);
+    setMsg('');
+    fetch(`${API}/api/v1/tracks/${t.id}/plays`, { method: 'POST', headers: authHeaders() }).catch(() => {});
+  }, [authHeaders]);
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a || !current) return;
+    a.src = current.streamUrl;
+    a.play().then(() => setPlaying(true)).catch(() => { setPlaying(false); setMsg('این استریم پخش نشد — بعدی را امتحان کن'); });
+  }, [current]);
+
+  const step = (dir: 1 | -1) => {
+    if (!current) return;
+    const idx = tracks.findIndex((t) => t.id === current.id);
+    const next = tracks[(idx + dir + tracks.length) % tracks.length];
+    if (next) play(next);
+  };
+
+  const toggle = () => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (playing) { a.pause(); setPlaying(false); } else { a.play().then(() => setPlaying(true)).catch(() => {}); }
+  };
+
+  async function auth(path: 'login' | 'register', form: FormData) {
+    const res = await fetch(`${API}/api/v1/auth/${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.fromEntries(form)),
+    });
+    const data = await res.json();
+    if (!res.ok) { setMsg(data.error ?? 'خطا'); return; }
+    localStorage.setItem('jm_token', data.token);
+    setToken(data.token);
+    setMe(data.user);
+    setMsg('');
+  }
+
+  const logout = () => { localStorage.removeItem('jm_token'); setToken(null); setMe(null); setPlaylists([]); };
+
+  /* ── render ── */
   return (
-    <main style={{ maxWidth: 720, marginInline: 'auto', padding: '48px 24px' }}>
-      <h1 style={{ fontSize: 40, margin: 0 }}>جامیو موزیک</h1>
-      <p style={{ color: 'var(--muted)', fontSize: 18 }}>
-        پلیر موسیقی متنباز، فارسی-اول، چنددیوایسه — وب، موبایل و دسکتاپ از یک مونوریپو.
-      </p>
-
-      <section
-        style={{
-          background: 'var(--card)',
-          border: '1px solid var(--border)',
-          borderRadius: 12,
-          padding: '16px 20px',
-          marginTop: 32,
-        }}
-      >
-        <h2 style={{ fontSize: 18, margin: '0 0 8px' }}>وضعیت سامانه</h2>
-        {health.ok ? (
-          <p style={{ margin: 0, color: 'var(--accent)' }}>
-            متصل به API — نسخه {health.version}، بالا بهمدت {health.uptimeSeconds} ثانیه
-          </p>
+    <main style={wrap}>
+      <header style={header}>
+        <h1 style={logo}>جامیو موزیک</h1>
+        {me ? (
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <span style={{ color: 'var(--muted)' }}>{me.displayName}</span>
+            <button onClick={logout} style={btnGhost}>خروج</button>
+          </div>
         ) : (
-          <p style={{ margin: 0, color: 'var(--muted)' }}>
-            سرور API در دسترس نیست — `npm run dev:api` را در فرد ترمینال اجرا کن
-          </p>
+          <span style={{ color: 'var(--muted)' }}>مهمان</span>
         )}
-      </section>
+      </header>
 
-      <section style={{ marginTop: 24, color: 'var(--muted)', fontSize: 14 }}>
-        <p>فاز ۰ — اسکلت. نقشهی راه و معماری: <a style={{ color: 'var(--accent)' }} href="https://github.com/">docs/ROADMAP.md</a></p>
+      {!me && (
+        <section style={card}>
+          <h2 style={h2}>ورود / ثبتنام</h2>
+          <div style={twoCols}>
+            <form onSubmit={(e) => { e.preventDefault(); auth('login', new FormData(e.currentTarget)); }} style={formGrid}>
+              <b>ورود</b>
+              <input name="email" placeholder="ایمیل" required style={input} />
+              <input name="password" type="password" placeholder="رمز" required style={input} />
+              <button style={btn}>ورود</button>
+            </form>
+            <form onSubmit={(e) => { e.preventDefault(); auth('register', new FormData(e.currentTarget)); }} style={formGrid}>
+              <b>ثبتنام</b>
+              <input name="displayName" placeholder="نام نمایشی" required style={input} />
+              <input name="email" type="email" placeholder="ایمیل" required style={input} />
+              <input name="password" type="password" placeholder="رمز (۸+)" required style={input} />
+              <button style={btn}>ساخت حساب</button>
+            </form>
+          </div>
+        </section>
+      )}
+
+      {msg && <p style={msgStyle}>{msg}</p>}
+
+      {current && (
+        <div style={nowPlaying}>
+          <audio ref={audioRef}
+            onTimeUpdate={(e) => setPosition(e.currentTarget.currentTime)}
+            onEnded={() => step(1)}
+            onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+          />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={current.coverUrl ?? ''} alt="" width={56} height={56} style={{ borderRadius: 8, objectFit: 'cover', background: 'var(--border)' }} />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{current.title}</div>
+            <div style={{ color: 'var(--muted)', fontSize: 13 }}>{current.artistName}</div>
+            <input type="range" min={0} max={current.duration || 100} value={position}
+              onChange={(e) => { if (audioRef.current) audioRef.current.currentTime = Number(e.target.value); }}
+              style={{ width: '100%', marginTop: 6 }} />
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button onClick={() => step(-1)} style={btnGhost}>قبلی</button>
+            <button onClick={toggle} style={btn}>{playing ? 'توقف' : 'پخش'}</button>
+            <button onClick={() => step(1)} style={btnGhost}>بعدی</button>
+          </div>
+        </div>
+      )}
+
+      <form onSubmit={(e) => { e.preventDefault(); loadTracks(query); }} style={{ display: 'flex', gap: 8, margin: '24px 0' }}>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="جستوجوی ترانه یا خواننده…" style={{ ...input, flex: 1 }} />
+        <button style={btn}>جستوجو</button>
+      </form>
+
+      {me && (
+        <section style={card}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h2 style={h2}>پلیلیستهای من ({faNum(playlists.length)})</h2>
+            <form onSubmit={async (e) => {
+              e.preventDefault();
+              const title = new FormData(e.currentTarget).get('title') as string;
+              if (!title?.trim()) return;
+              await fetch(`${API}/api/v1/playlists`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ title }) });
+              (e.target as HTMLFormElement).reset();
+              loadPlaylists();
+            }} style={{ display: 'flex', gap: 8 }}>
+              <input name="title" placeholder="پلیلیست جدید…" style={{ ...input, padding: '6px 10px' }} />
+              <button style={btn}>ساخت</button>
+            </form>
+          </div>
+          <ul style={chipRow}>
+            {playlists.map((p) => <li key={p.id} style={chip}>{p.title}</li>)}
+            {playlists.length === 0 && <li style={{ color: 'var(--muted)' }}>هنوز پلیلیستی نداری — یکی بساز و ترک اضافه کن</li>}
+          </ul>
+        </section>
+      )}
+
+      <section>
+        <h2 style={h2}>ترکهای آرشیو ({faNum(tracks.length)})</h2>
+        <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 6 }}>
+          {tracks.map((t) => (
+            <li key={t.id} style={{ ...row, background: current?.id === t.id ? 'var(--card)' : undefined }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={t.coverUrl ?? ''} alt="" width={40} height={40} style={{ borderRadius: 6, objectFit: 'cover', background: 'var(--border)' }} />
+              <button onClick={() => play(t)} style={{ ...row, flex: 1, minWidth: 0, background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'start', color: 'inherit', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                <span style={{ fontWeight: 600 }}>{t.title}</span>
+                <span style={{ color: 'var(--muted)', fontSize: 13 }}>{t.artistName} · {faNum(t.qualityBitrate)} kbps{t.duration > 0 ? ` · ${fmt(t.duration)}` : ''}</span>
+              </button>
+              <button title="لایک" style={btnGhost} onClick={async () => { if (!token) { setMsg('برای لایک وارد شو'); return; } await fetch(`${API}/api/v1/tracks/${t.id}/like`, { method: 'POST', headers: authHeaders() }); setMsg('به لایکها اضافه شد'); }}>♡</button>
+              {me && (
+                <select title="افزودن به پلیلیست" style={{ ...input, width: 'auto', padding: '4px 8px' }} defaultValue=""
+                  onChange={async (e) => {
+                    const pid = e.target.value; if (!pid) return;
+                    const res = await fetch(`${API}/api/v1/playlists/${pid}/items`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ trackId: t.id }) });
+                    setMsg(res.ok ? 'به پلیلیست اضافه شد' : 'افزودن نشد');
+                    e.target.value = '';
+                  }}>
+                  <option value="">+ پلیلیست…</option>
+                  {playlists.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+                </select>
+              )}
+            </li>
+          ))}
+          {tracks.length === 0 && <li style={{ color: 'var(--muted)', padding: 12 }}>چیزی پیدا نشد — جستوجوی دیگری امتحان کن</li>}
+        </ul>
       </section>
     </main>
   );
 }
+
+/* ── styles (tokens per docs/UI-UX.md) ── */
+const wrap: React.CSSProperties = { maxWidth: 860, marginInline: 'auto', padding: '36px 20px 140px' };
+const header: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 };
+const logo: React.CSSProperties = { fontSize: 30, margin: 0 };
+const h2: React.CSSProperties = { fontSize: 18, margin: '0 0 10px' };
+const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 18px', marginBottom: 18 };
+const twoCols: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
+const formGrid: React.CSSProperties = { display: 'grid', gap: 8 };
+const input: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '9px 12px', fontFamily: 'inherit' };
+const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '9px 16px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
+const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontFamily: 'inherit' };
+const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
+const nowPlaying: React.CSSProperties = { position: 'fixed', insetInline: 16, bottom: 16, zIndex: 10, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14, padding: 14, display: 'flex', gap: 14, alignItems: 'center', boxShadow: '0 8px 30px rgba(0,0,0,.45)' };
+const row: React.CSSProperties = { display: 'flex', gap: 12, alignItems: 'center', padding: '8px 10px', borderRadius: 10 };
+const chipRow: React.CSSProperties = { listStyle: 'none', padding: 0, display: 'flex', gap: 8, flexWrap: 'wrap' };
+const chip: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 999, padding: '4px 14px', fontSize: 14 };

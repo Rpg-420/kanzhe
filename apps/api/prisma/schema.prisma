@@ -1,0 +1,115 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  displayName  String
+  passwordHash String
+  role         String   @default("user") // user | editor | moderator | superadmin
+  createdAt    DateTime @default(now())
+  sessions     Session[]
+  playlists    Playlist[]
+  playEvents   PlayEvent[]
+  likes        Like[]
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Artist {
+  id        String  @id @default(uuid())
+  name      String  @unique
+  slug      String  @unique
+  avatarUrl String?
+  tracks    Track[]
+}
+
+model Track {
+  id             String      @id @default(uuid())
+  slug           String      @unique
+  title          String
+  artistName     String
+  artistId       String?
+  artist         Artist?     @relation(fields: [artistId], references: [id], onDelete: SetNull)
+  albumTitle     String?
+  coverUrl       String?
+  streamUrl      String
+  duration       Int         @default(0)
+  qualityBitrate Int         @default(320)
+  source         String      @default("LOCAL")
+  sourceId       String?     @unique
+  sourceUrl      String?
+  hasMeasuredStream Boolean  @default(false)
+  isFeatured     Boolean     @default(false)
+  createdAt      DateTime    @default(now())
+  playEvents     PlayEvent[]
+  likes          Like[]
+  playlistItems  PlaylistItem[]
+
+  @@unique([title, artistName])
+  @@index([title])
+  @@index([artistName])
+}
+
+model Playlist {
+  id          String         @id @default(uuid())
+  ownerId     String
+  owner       User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  isPublic    Boolean        @default(false)
+  coverUrl    String?
+  createdAt   DateTime       @default(now())
+  items       PlaylistItem[]
+
+  @@index([ownerId])
+}
+
+model PlaylistItem {
+  id         String   @id @default(uuid())
+  playlistId String
+  playlist   Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  trackId    String
+  track      Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  position   Int
+
+  @@unique([playlistId, trackId])
+  @@index([playlistId])
+}
+
+model PlayEvent {
+  id       String   @id @default(uuid())
+  userId   String?
+  user     User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  trackId  String
+  track    Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  playedAt DateTime @default(now())
+
+  @@index([trackId])
+  @@index([playedAt])
+}
+
+model Like {
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trackId   String
+  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([userId, trackId])
+}
