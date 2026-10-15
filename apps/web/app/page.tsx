@@ -22,6 +22,8 @@ export default function PlayerPage() {
   const [position, setPosition] = useState(0);
   const [playlists, setPlaylists] = useState<Array<{ id: string; title: string }>>([]);
   const [msg, setMsg] = useState('');
+  const [lyrics, setLyrics] = useState<string | null>(null);
+  const [showLyrics, setShowLyrics] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
 
   const authHeaders = useCallback(
@@ -58,8 +60,10 @@ export default function PlayerPage() {
 
   const play = useCallback((t: Track) => {
     setCurrent(t);
+    setLyrics(null);
     setMsg('');
     fetch(`${API}/api/v1/tracks/${t.id}/plays`, { method: 'POST', headers: authHeaders() }).catch(() => {});
+    fetch(`${API}/api/v1/tracks/${t.id}/lyrics`).then((r) => r.json()).then((d) => setLyrics(d.syncedLyrics ?? null)).catch(() => {});
   }, [authHeaders]);
 
   useEffect(() => {
@@ -103,14 +107,19 @@ export default function PlayerPage() {
     <main style={wrap}>
       <header style={header}>
         <h1 style={logo}>جامیو موزیک</h1>
-        {me ? (
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-            <span style={{ color: 'var(--muted)' }}>{me.displayName}</span>
-            <button onClick={logout} style={btnGhost}>خروج</button>
-          </div>
-        ) : (
-          <span style={{ color: 'var(--muted)' }}>مهمان</span>
-        )}
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {me && me.role && ['superadmin', 'editor'].includes(me.role) && (
+            <a href="/admin" style={btnGhost}>پنل مدیریت</a>
+          )}
+          {me ? (
+            <>
+              <span style={{ color: 'var(--muted)' }}>{me.displayName}</span>
+              <button onClick={logout} style={btnGhost}>خروج</button>
+            </>
+          ) : (
+            <span style={{ color: 'var(--muted)' }}>مهمان</span>
+          )}
+        </div>
       </header>
 
       {!me && (
@@ -153,10 +162,19 @@ export default function PlayerPage() {
               style={{ width: '100%', marginTop: 6 }} />
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
+            <button onClick={() => setShowLyrics((v) => !v)} style={showLyrics ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>متن</button>
             <button onClick={() => step(-1)} style={btnGhost}>قبلی</button>
             <button onClick={toggle} style={btn}>{playing ? 'توقف' : 'پخش'}</button>
             <button onClick={() => step(1)} style={btnGhost}>بعدی</button>
           </div>
+        </div>
+      )}
+
+      {current && showLyrics && (
+        <div style={{ ...card, position: 'fixed', insetInline: 16, bottom: 130, zIndex: 9, maxHeight: '45vh', overflowY: 'auto', whiteSpace: 'pre-wrap', textAlign: 'center' }}>
+          {lyrics
+            ? lyrics.replace(/\[\d+:\d+(\.\d+)?\]/g, '').trim()
+            : (audioRef.current ? 'متن ترانه پیدا نشد' : '')}
         </div>
       )}
 

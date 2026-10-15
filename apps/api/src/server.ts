@@ -7,8 +7,9 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { registerRoutes } from './routes';
+import { registerAdminRoutes } from './admin';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const PORT = Number(process.env.PORT ?? 4001);
 const startedAt = Date.now();
 
@@ -22,6 +23,7 @@ app.get('/api/v1/health', async () => ({
 }));
 
 await registerRoutes(app);
+await registerAdminRoutes(app);
 
 app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
   console.log(`[jamio-music api] listening on :${PORT} (v${VERSION})`);

@@ -1,0 +1,175 @@
+import type { FastifyInstance } from 'fastify';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createReadStream, statSync } from 'node:fs';
+import { prisma } from './db';
+import { userFromRequest } from './auth';
+import { SOURCES, runSource, sourceHealth } from './sourcer';
+import { slugify, probeStream } from './lib';
+
+async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
+  const user = await userFromRequest(req);
+  if (!user || !['superadmin', 'editor'].includes(user.role)) return null;
+  return user;
+}
+
+export async function registerAdminRoutes(app: FastifyInstance) {
+  /** SourcesHealth — live ledgers, not simulated rows. */
+  app.get('/api/v1/admin/sources', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const health = await sourceHealth();
+    const defs = SOURCES.map((s) => {
+      const h = health.find((x) => x.source === s.key);
+      return {
+        key: s.key,
+        label: s.label,
+        strategy: s.strategy,
+        lastRunAt: h?._max.createdAt ?? null,
+        totalItems: h?._sum.itemsCount ?? 0,
+        runs: h?._count ?? 0,
+      };
+    });
+    const recentJobs = await prisma.ingestJob.findMany({ orderBy: { createdAt: 'desc' }, take: 20 });
+    return { sources: defs, recentJobs };
+  });
+
+  app.post('/api/v1/admin/sources/:key/run', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { key } = req.params as { key: string };
+    try {
+      const res = await runSource(key, 15);
+      return { ok: true, ...res };
+    } catch (err: any) {
+      return reply.code(500).send({ error: err?.message ?? String(err) });
+    }
+  });
+
+  app.get('/api/v1/admin/users', async (req, reply) => {
+    const admin = await userFromRequest(req);
+    if (!admin || admin.role !== 'superadmin') return reply.code(403).send({ error: 'unauthorized' });
+    const users = await prisma.user.findMany({
+      select: { id: true, email: true, displayName: true, role: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    return { users };
+  });
+
+  /** Local folder import — for self-hosters pointing at their own MP3 directory. */
+  app.post('/api/v1/admin/import-dir', async (req, reply) => {
+    const admin = await requireAdmin(req);
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { dir } = (req.body ?? {}) as { dir?: string };
+    if (!dir || !fs.existsSync(dir)) return reply.code(400).send({ error: 'پوشه وجود ندارد.' });
+
+    const files = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.mp3')).slice(0, 500);
+    let saved = 0;
+    for (const file of files) {
+      const full = path.join(dir, file);
+      try {
+        statSync(full);
+      } catch { continue; }
+      const base = file.replace(/\.mp3$/i, '');
+      const dash = base.indexOf(' - ');
+      const artist = dash > 0 ? base.slice(0, dash).replace(/[-_]+/g, ' ').trim() : 'Unknown Artist';
+      const title = dash > 0 ? base.slice(dash + 3).replace(/[-_]+/g, ' ').trim() : base.replace(/[-_]+/g, ' ').trim();
+      if (title.length < 2) continue;
+
+      let a = await prisma.artist.findFirst({ where: { name: artist } });
+      if (!a) {
+        try { a = await prisma.artist.create({ data: { name: artist, slug: slugify(artist, 'artist') } }); }
+        catch { a = await prisma.artist.findFirst({ where: { name: artist } }); }
+      }
+      if (!a) continue;
+      const slug = slugify(`${artist}-${title}`, 'local');
+      await prisma.track.upsert({
+        where: { slug },
+        update: { streamUrl: `/api/v1/media/${slug}`, sourceUrl: full, hasMeasuredStream: true },
+        create: {
+          slug,
+          title,
+          artistName: artist,
+          artistId: a.id,
+          streamUrl: `/api/v1/media/${slug}`,
+          source: 'LOCAL_FILE',
+          qualityBitrate: 320,
+          sourceId: `local-${slug}`,
+          sourceUrl: full, // the absolute file path — media/:slug streams it with Range
+          hasMeasuredStream: true,
+        },
+      });
+      saved += 1;
+    }
+    await prisma.ingestJob.create({ data: { source: 'local-import', status: 'COMPLETED', itemsCount: saved, message: `dir=${dir} files=${files.length}` } });
+    return { saved, seen: files.length };
+  });
+
+  /** Static media streaming with Range support (local files). */
+  app.get('/api/v1/media/:slug', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const track = await prisma.track.findUnique({ where: { slug } });
+    if (!track || !track.streamUrl.startsWith('/api/v1/media/')) return reply.code(404).send({ error: 'not found' });
+    const file = track.sourceUrl ?? '';
+    if (!file || !fs.existsSync(file)) return reply.code(404).send({ error: 'file missing' });
+    const size = statSync(file).size;
+    const range = req.headers.range;
+    if (range) {
+      const m = /bytes=(\d+)-(\d*)/.exec(range);
+      const start = m ? parseInt(m[1], 10) : 0;
+      const end = m && m[2] ? parseInt(m[2], 10) : Math.min(start + 1_000_000, size - 1);
+      const stream = createReadStream(file, { start, end });
+      return reply.code(206).headers({ 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1), 'Content-Type': 'audio/mpeg' }).send(stream);
+    }
+    return reply.headers({ 'Accept-Ranges': 'bytes', 'Content-Length': String(size), 'Content-Type': 'audio/mpeg' }).send(createReadStream(file));
+  });
+
+  /** Lyrics — LRCLIB (open API); cached into the track row after first fetch. */
+  app.get('/api/v1/tracks/:id/lyrics', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const track = await prisma.track.findUnique({ where: { id } });
+    if (!track) return reply.code(404).send({ error: 'not found' });
+    if (track.syncedLyrics) return { syncedLyrics: track.syncedLyrics, cached: true };
+
+    try {
+      const url = new URL('https://lrclib.net/api/get');
+      url.searchParams.set('track_name', track.title);
+      url.searchParams.set('artist_name', track.artistName);
+      const res = await fetch(url, { headers: { 'User-Agent': 'JamioMusic/0.1 (https://github.com/)' }, signal: AbortSignal.timeout(12000) });
+      if (!res.ok) return { syncedLyrics: null, found: false };
+      const data = (await res.json()) as { syncedLyrics?: string | null; plainLyrics?: string | null };
+      const synced = data.syncedLyrics ?? data.plainLyrics ?? null;
+      if (synced) await prisma.track.update({ where: { id }, data: { syncedLyrics: synced } });
+      return { syncedLyrics: synced, found: Boolean(synced) };
+    } catch (err: any) {
+      return reply.code(502).send({ error: `lrclib failed: ${err?.message}` });
+    }
+  });
+
+  /** Admin: fix mangled rows (e.g. a write that arrived with broken encoding). */
+  app.post('/api/v1/admin/tracks/:id', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const { title, artistName, coverUrl, streamUrl, isFeatured } = (req.body ?? {}) as Record<string, unknown>;
+    const data: Record<string, unknown> = {};
+    if (typeof title === 'string' && title.trim()) data.title = title.trim();
+    if (typeof artistName === 'string' && artistName.trim()) data.artistName = artistName.trim();
+    if (typeof coverUrl === 'string' && coverUrl.startsWith('http')) data.coverUrl = coverUrl;
+    if (typeof streamUrl === 'string') {
+      if (!streamUrl.startsWith('/api/v1/media/') && !(await probeStream(streamUrl))) {
+        return reply.code(422).send({ error: 'استریم جدید پروب نشد — ذخیره نشد.' });
+      }
+      data.streamUrl = streamUrl;
+    }
+    if (typeof isFeatured === 'boolean') data.isFeatured = isFeatured;
+    const track = await prisma.track.update({ where: { id }, data });
+    return { track };
+  });
+
+  app.post('/api/v1/admin/tracks/:id/delete', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    await prisma.track.delete({ where: { id } });
+    return { ok: true, note: 'quarantine/pending' };
+  });
+}
+
+

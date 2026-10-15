@@ -55,6 +55,7 @@ model Track {
   sourceId       String?     @unique
   sourceUrl      String?
   hasMeasuredStream Boolean  @default(false)
+  syncedLyrics   String?
   isFeatured     Boolean     @default(false)
   createdAt      DateTime    @default(now())
   playEvents     PlayEvent[]
@@ -64,6 +65,17 @@ model Track {
   @@unique([title, artistName])
   @@index([title])
   @@index([artistName])
+}
+
+model IngestJob {
+  id         String   @id @default(uuid())
+  source     String
+  status     String   @default("RUNNING") // RUNNING | COMPLETED | PARTIAL | FAILED
+  itemsCount Int      @default(0)
+  message    String?
+  createdAt  DateTime @default(now())
+
+  @@index([source, createdAt])
 }
 
 model Playlist {
