@@ -30,6 +30,9 @@ Thumbs.db
 .tg-radar-seen.json
 .quarantine/
 
+# server-side JSON backups (never committed)
+/backups/
+
 # rust / tauri build artifacts
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/

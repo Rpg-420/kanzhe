@@ -9,6 +9,8 @@
  * after `prisma db push` to confirm a deployment end-to-end.
  */
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import { PrismaClient } from '@prisma/client';
 import { runSource } from '../src/sourcer';
 
@@ -22,7 +24,8 @@ const ok = (name: string, cond: boolean, extra = '') => {
 };
 
 async function j(method: string, path: string, body?: unknown, token?: string | null, extraHeaders: Record<string, string> = {}) {
-  const headers: Record<string, string> = { 'content-type': 'application/json', ...extraHeaders };
+  const headers: Record<string, string> = { ...extraHeaders };
+  if (body !== undefined) headers['content-type'] = 'application/json';
   if (token) headers.authorization = 'Bearer ' + token;
   const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   let data: any = null;
@@ -152,6 +155,34 @@ srvA.close();
   const res = await fetch(`${API}/admin/audit/export?limit=5`, { headers: { authorization: 'Bearer ' + token } });
   const text = await res.text();
   ok('audit CSV export', res.status === 200 && (res.headers.get('content-type') ?? '').includes('text/csv') && text.includes('"action"') && text.includes('"actorEmail"'));
+}
+
+// 7c. backups: create → list → download (superadmin), then clean up the file
+{
+  const made = await j('POST', '/admin/backups', {}, token);
+  ok('backup create returns a file + counts', made.status === 200 && !!made.data?.file && typeof made.data?.counts?.users === 'number', JSON.stringify(made.data));
+  const listed = await j('GET', '/admin/backups', undefined, token);
+  ok('backup list contains the new file', listed.status === 200 && (listed.data?.backups ?? []).some((b: any) => b.name === made.data?.file));
+  const dl = await fetch(`${API}/admin/backups/${made.data?.file}`, { headers: { authorization: 'Bearer ' + token } });
+  const dump = await dl.json().catch(() => ({}));
+  ok('backup download is a restorable dump', dl.status === 200 && dump?.version === 1 && Array.isArray(dump?.data?.users) && Array.isArray(dump?.data?.tracks));
+  fs.rmSync(path.join(process.cwd(), 'backups', String(made.data?.file)), { force: true });
+}
+
+// 7d. scheduled jobs: create → list → run now → toggle → delete
+let jobId: string | null = null;
+{
+  const made = await j('POST', '/admin/jobs', { name: `smoke-job-${Date.now()}`, type: 'source.run', payload: { key: 'tehranmusic', limit: 1 }, intervalMinutes: 1440 }, token);
+  jobId = made.data?.job?.id;
+  ok('scheduled job create', made.status === 200 && !!jobId && made.data?.job?.type === 'source.run' && !!made.data?.job?.nextRunAt, JSON.stringify(made.data));
+  ok('scheduled job list', (await j('GET', '/admin/jobs', undefined, token)).status === 200);
+  const ran = await j('POST', `/admin/jobs/${jobId}/run`, {}, token);
+  ok('scheduled job run-now records a result', ran.status === 200 && !!ran.data?.job?.lastRunAt && ['OK', 'FAILED'].includes(ran.data?.outcome?.status), JSON.stringify(ran.data?.outcome));
+  const off = await j('POST', `/admin/jobs/${jobId}/toggle`, { enabled: false }, token);
+  ok('scheduled job toggle', off.status === 200 && off.data?.job?.enabled === false);
+  const del = await j('DELETE', `/admin/jobs/${jobId}`, undefined, token);
+  ok('scheduled job delete', del.status === 200);
+  jobId = null;
 }
 
 // 8. real ingest run → watcher + webhook (in-process, network-tolerant)

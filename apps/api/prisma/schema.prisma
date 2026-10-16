@@ -314,3 +314,24 @@ model AuditLog {
   @@index([createdAt])
   @@index([actorId])
 }
+
+/**
+ * ScheduledJob — a recurring admin task run by the in-process scheduler.
+ * `type` is one of the executor keys (`source.run`, `backup`); `payload` holds
+ * executor-specific args (e.g. `{ "key": "tehranmusic" }`).
+ */
+model ScheduledJob {
+  id              String    @id @default(uuid())
+  name            String
+  type            String
+  payload         Json?
+  intervalMinutes Int       @default(360)
+  enabled         Boolean   @default(true)
+  lastRunAt       DateTime?
+  nextRunAt       DateTime?
+  lastStatus      String?
+  lastMessage     String?
+  createdAt       DateTime  @default(now())
+
+  @@index([enabled, nextRunAt])
+}

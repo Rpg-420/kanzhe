@@ -1,0 +1,130 @@
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+import { runSource } from './sourcer';
+import { createBackup } from './backup';
+import { auditFromReq } from './audit';
+import { requirePermission } from './acl';
+
+/**
+ * Scheduled jobs (docs/ADMIN.md §0 — "scheduled-jobs UI"). A small registry of
+ * recurring tasks the in-process scheduler runs when `nextRunAt` is due. `type`
+ * keys map to executors here; `payload` carries executor args. A `backup` job is
+ * superadmin-only to create (it can read account rows), `source.run` is not.
+ */
+export type JobType = 'source.run' | 'backup';
+export const JOB_TYPES: JobType[] = ['source.run', 'backup'];
+
+type JobRow = { type: string; payload: unknown; intervalMinutes: number };
+
+async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message: string }> {
+  const payload = (job.payload ?? {}) as { key?: string; limit?: number };
+  try {
+    if (job.type === 'source.run') {
+      if (!payload.key) return { status: 'FAILED', message: 'payload.key لازم است' };
+      const res = await runSource(payload.key, Number(payload.limit) || 15);
+      return { status: 'OK', message: `saved=${res.saved} seen=${res.seen}` };
+    }
+    if (job.type === 'backup') {
+      const r = await createBackup();
+      return { status: 'OK', message: `${r.file} (${r.bytes} bytes)` };
+    }
+    return { status: 'FAILED', message: `نوع ناشناخته: ${job.type}` };
+  } catch (err) {
+    return { status: 'FAILED', message: (err as Error)?.message ?? String(err) };
+  }
+}
+
+/** Run every enabled job whose `nextRunAt` is due. Called by the scheduler tick. */
+export async function runDueJobs(limit = 10): Promise<number> {
+  let due;
+  try {
+    due = await prisma.scheduledJob.findMany({
+      where: { enabled: true, OR: [{ nextRunAt: null }, { nextRunAt: { lte: new Date() } }] },
+      orderBy: { nextRunAt: 'asc' },
+      take: limit,
+    });
+  } catch {
+    return 0; // table missing / DB down
+  }
+  let ran = 0;
+  for (const job of due) {
+    const outcome = await execute(job);
+    const now = new Date();
+    await prisma.scheduledJob
+      .update({
+        where: { id: job.id },
+        data: { lastRunAt: now, nextRunAt: new Date(now.getTime() + job.intervalMinutes * 60_000), lastStatus: outcome.status, lastMessage: outcome.message },
+      })
+      .catch(() => {});
+    ran += 1;
+  }
+  return ran;
+}
+
+export async function registerScheduleRoutes(app: FastifyInstance) {
+  app.get('/api/v1/admin/jobs', async (req, reply) => {
+    if (!(await requirePermission(req, 'jobs', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    const jobs = await prisma.scheduledJob.findMany({ orderBy: { createdAt: 'desc' } });
+    return { jobs, types: JOB_TYPES };
+  });
+
+  app.post('/api/v1/admin/jobs', async (req, reply) => {
+    const user = await requirePermission(req, 'jobs', 'write');
+    if (!user) return reply.code(403).send({ error: 'unauthorized' });
+    const { name, type, payload, intervalMinutes, enabled } = (req.body ?? {}) as {
+      name?: string; type?: string; payload?: Record<string, unknown>; intervalMinutes?: number; enabled?: boolean;
+    };
+    if (!name?.trim()) return reply.code(400).send({ error: 'name لازم است' });
+    if (!type || !JOB_TYPES.includes(type as JobType)) return reply.code(400).send({ error: `type باید یکی از ${JOB_TYPES.join(', ')} باشد` });
+    if (type === 'backup' && user.role !== 'superadmin') return reply.code(403).send({ error: 'نقش backup را فقط سوپرادمین میسازد' });
+    const minutes = Math.max(5, Math.min(Number(intervalMinutes) || 360, 60 * 24 * 30));
+    const job = await prisma.scheduledJob.create({
+      data: {
+        name: name.trim(),
+        type,
+        payload: (payload ?? undefined) as never,
+        intervalMinutes: minutes,
+        enabled: enabled ?? true,
+        nextRunAt: new Date(Date.now() + minutes * 60_000),
+      },
+    });
+    await auditFromReq(req, 'job.create', { type: 'job', id: job.id }, undefined, { name: job.name, type: job.type, intervalMinutes: job.intervalMinutes });
+    return { job };
+  });
+
+  app.post('/api/v1/admin/jobs/:id/run', async (req, reply) => {
+    if (!(await requirePermission(req, 'jobs', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const job = await prisma.scheduledJob.findUnique({ where: { id } });
+    if (!job) return reply.code(404).send({ error: 'not found' });
+    const outcome = await execute(job);
+    const now = new Date();
+    const updated = await prisma.scheduledJob.update({
+      where: { id },
+      data: { lastRunAt: now, nextRunAt: new Date(now.getTime() + job.intervalMinutes * 60_000), lastStatus: outcome.status, lastMessage: outcome.message },
+    });
+    await auditFromReq(req, 'job.run', { type: 'job', id }, undefined, outcome);
+    return { job: updated, outcome };
+  });
+
+  app.post('/api/v1/admin/jobs/:id/toggle', async (req, reply) => {
+    if (!(await requirePermission(req, 'jobs', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const { enabled } = (req.body ?? {}) as { enabled?: boolean };
+    if (typeof enabled !== 'boolean') return reply.code(400).send({ error: 'enabled باید boolean باشد' });
+    const job = await prisma.scheduledJob.update({
+      where: { id },
+      data: { enabled, nextRunAt: enabled ? new Date(Date.now() + 60_000) : null },
+    });
+    await auditFromReq(req, 'job.toggle', { type: 'job', id }, undefined, { enabled });
+    return { job };
+  });
+
+  app.delete('/api/v1/admin/jobs/:id', async (req, reply) => {
+    if (!(await requirePermission(req, 'jobs', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    await prisma.scheduledJob.deleteMany({ where: { id } });
+    await auditFromReq(req, 'job.delete', { type: 'job', id });
+    return { ok: true };
+  });
+}

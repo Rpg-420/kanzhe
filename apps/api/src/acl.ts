@@ -11,7 +11,7 @@ import { userFromRequest } from './auth';
  * This is the *default* matrix — an override table is future work.
  */
 export type AdminRole = 'superadmin' | 'editor' | 'moderator' | 'viewer' | 'bot' | 'user';
-export type AdminModule = 'sources' | 'tracks' | 'ingest' | 'downloads' | 'users' | 'keys' | 'webhooks' | 'config' | 'audit';
+export type AdminModule = 'sources' | 'tracks' | 'ingest' | 'downloads' | 'users' | 'keys' | 'webhooks' | 'config' | 'audit' | 'jobs' | 'backup';
 export type Action = 'read' | 'write';
 
 const RW: Action[] = ['read', 'write'];
@@ -20,7 +20,7 @@ const R: Action[] = ['read'];
 export const ROLE_MATRIX: Record<AdminRole, Partial<Record<AdminModule, Action[]>>> = {
   superadmin: {}, // implicit: everything
   editor: {
-    sources: RW, tracks: RW, ingest: RW, downloads: RW, webhooks: RW, audit: R, keys: R, config: R,
+    sources: RW, tracks: RW, ingest: RW, downloads: RW, webhooks: RW, audit: R, keys: R, config: R, jobs: RW,
   },
   moderator: { tracks: R, downloads: R, audit: R },
   viewer: { sources: R, tracks: R, downloads: R, webhooks: R, config: R, audit: R },
@@ -28,7 +28,7 @@ export const ROLE_MATRIX: Record<AdminRole, Partial<Record<AdminModule, Action[]
   user: {},
 };
 
-export const ADMIN_MODULES: AdminModule[] = ['sources', 'tracks', 'ingest', 'downloads', 'users', 'keys', 'webhooks', 'config', 'audit'];
+export const ADMIN_MODULES: AdminModule[] = ['sources', 'tracks', 'ingest', 'downloads', 'users', 'keys', 'webhooks', 'config', 'audit', 'jobs', 'backup'];
 
 export function can(role: string, module: AdminModule, action: Action): boolean {
   if (role === 'superadmin') return true;

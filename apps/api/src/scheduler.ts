@@ -1,13 +1,15 @@
 import { retryDueDeliveries } from './webhooks';
 import { fulfilDownloadTasks } from './downloads';
+import { runDueJobs } from './jobs';
 
 /**
  * In-process maintenance scheduler. There is no external cron in this stack, so
- * a single unref'd interval drives the two sweeps that must happen even when
- * nobody opens the admin panel:
+ * a single unref'd interval drives the sweeps that must happen even when nobody
+ * opens the admin panel:
  *
  *   - retry due webhook deliveries (dead-letter backoff)
  *   - auto-fulfil download tasks the archive can now satisfy
+ *   - run due scheduled jobs (source runs, backups)
  *
  * Disable with `JAMIO_SCHEDULER=0`. Set `JAMIO_SCHEDULER_MS` to change the tick.
  */
@@ -33,6 +35,12 @@ export function startScheduler(): () => void {
       if (fulfilled > 0) console.log(`[scheduler] auto-fulfilled ${fulfilled} download task(s)`);
     } catch (err) {
       console.warn('[scheduler] fulfil sweep failed:', (err as Error)?.message ?? err);
+    }
+    try {
+      const ran = await runDueJobs();
+      if (ran > 0) console.log(`[scheduler] ran ${ran} scheduled job(s)`);
+    } catch (err) {
+      console.warn('[scheduler] job sweep failed:', (err as Error)?.message ?? err);
     }
     running = false;
   };
