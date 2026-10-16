@@ -9,6 +9,49 @@ services:
       - '5438:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U jamio -d jamiomusic']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # One-shot: apply the Prisma schema (and the pg_trgm extension) before the API starts.
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ['npx', 'prisma', 'db', 'push', '--schema', 'apps/api/prisma/schema.prisma', '--skip-generate']
+    environment:
+      DATABASE_URL: postgresql://jamio:jamio_dev_change_me@postgres:5432/jamiomusic?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://jamio:jamio_dev_change_me@postgres:5432/jamiomusic?schema=public
+      PORT: '4001'
+    ports:
+      - '4001:4001'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      PORT: '3000'
+    ports:
+      - '3000:3000'
+    depends_on:
+      - api
 
 volumes:
   pgdata:
