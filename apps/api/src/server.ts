@@ -19,6 +19,7 @@ import { registerDownloadRoutes } from './downloads';
 import { registerApiKeyRoutes } from './api-keys';
 import { registerConfigRoutes } from './config';
 import { registerAuditRoutes } from './audit';
+import { startScheduler } from './scheduler';
 
 const VERSION = '0.6.0';
 const PORT = Number(process.env.PORT ?? 4001);
@@ -61,4 +62,5 @@ await app.register(swaggerUi, { routePrefix: '/docs' });
 
 app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
   console.log(`[jamio-music api] listening on :${PORT} (v${VERSION})`);
+  startScheduler();
 });

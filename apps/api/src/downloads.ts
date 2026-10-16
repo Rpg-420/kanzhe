@@ -3,6 +3,7 @@ import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { dispatchWebhooks } from './webhooks';
 import { auditFromReq } from './audit';
+import { backoffFor } from './retry';
 
 /**
  * Download-pipeline helpers (docs/ADMIN.md §2).
@@ -14,11 +15,7 @@ import { auditFromReq } from './audit';
  * stream.
  */
 
-/** Exponential backoff, capped at 24h. */
-export function backoffFor(attempts: number): Date {
-  const minutes = Math.min(24 * 60, 2 ** Math.max(1, Math.min(attempts, 10)));
-  return new Date(Date.now() + minutes * 60_000);
-}
+export { backoffFor };
 
 /**
  * Auto-fulfil watcher — close PENDING tasks whose identity now exists in the

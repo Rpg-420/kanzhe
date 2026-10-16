@@ -18,6 +18,7 @@ interface DownloadRow { id: string; title: string; artist: string; kind: string;
 interface ApiKeyRow { id: string; name: string; prefix: string; scopes: string[]; lastUsedAt: string | null; revokedAt: string | null; createdAt: string }
 interface WebhookRow { id: string; url: string; events: string[]; enabled: boolean; lastStatus: number | null; lastDeliveryAt: string | null; createdAt: string }
 interface AuditRow { id: string; actorEmail: string | null; action: string; targetType: string | null; targetId: string | null; createdAt: string }
+interface DeliveryRow { id: string; event: string; status: string; attempts: number; responseStatus: number | null; error: string | null; nextAttemptAt: string | null; createdAt: string; webhook?: { url: string } }
 
 export default function AdminPage() {
   const [token, setToken] = useState<string | null>(null);
@@ -35,6 +36,7 @@ export default function AdminPage() {
   const [flags, setFlags] = useState<Record<string, boolean>>({});
   const [newKey, setNewKey] = useState('');
   const [audit, setAudit] = useState<AuditRow[]>([]);
+  const [deadDeliveries, setDeadDeliveries] = useState<DeliveryRow[]>([]);
 
   const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
 
@@ -55,6 +57,8 @@ export default function AdminPage() {
       if (ak.ok) setApiKeys((await ak.json()).keys ?? []);
       const wh = await fetch(`${API}/api/v1/admin/webhooks`, { headers: H() });
       if (wh.ok) setWebhooks((await wh.json()).webhooks ?? []);
+      const dd = await fetch(`${API}/api/v1/admin/webhooks/deliveries/dead?limit=20`, { headers: H() });
+      if (dd.ok) setDeadDeliveries((await dd.json()).deliveries ?? []);
       const cf = await fetch(`${API}/api/v1/admin/config`, { headers: H() });
       if (cf.ok) setFlags((await cf.json()).flags ?? {});
       const au = await fetch(`${API}/api/v1/admin/audit?limit=50`, { headers: H() });
@@ -166,6 +170,34 @@ export default function AdminPage() {
   async function deleteWebhook(id: string) {
     await fetch(`${API}/api/v1/admin/webhooks/${id}`, { method: 'DELETE', headers: H() });
     load();
+  }
+
+  async function retryDelivery(id: string) {
+    setBusy(id);
+    const res = await fetch(`${API}/api/v1/admin/webhooks/deliveries/${id}/retry`, { method: 'POST', headers: { ...H() } });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    setMsg(res.ok ? `تلاش مجدد: ${d.status === 0 ? 'باز هم ناموفق' : 'موفق (' + d.status + ')'}` : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function retryDueDeliveries() {
+    const res = await fetch(`${API}/api/v1/admin/webhooks/deliveries/retry-due`, { method: 'POST', headers: { ...H() } });
+    const d = await res.json().catch(() => ({}));
+    setMsg(res.ok ? `تلاش مجدد برای ${faNum(d.retried ?? 0)} تحویل` : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function exportAudit() {
+    const res = await fetch(`${API}/api/v1/admin/audit/export?limit=1000`, { headers: H() });
+    if (!res.ok) { setMsg('خطا در خروجی'); return; }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `jamio-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   async function toggleFlag(key: string, value: boolean) {
@@ -365,6 +397,25 @@ export default function AdminPage() {
               </tr>
             ))}</tbody>
           </table>
+          <div style={{ marginTop: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <b>صف ناموفق (DLQ) — {faNum(deadDeliveries.length)}</b>
+              <button style={btnGhost} onClick={retryDueDeliveries}>تلاش مجدد همهٔ سررسیده‌ها</button>
+            </div>
+            <table style={table}>
+              <thead><tr><th style={th}>رویداد</th><th style={th}>آدرس</th><th style={th}>تلاش</th><th style={th}>خطا</th><th style={th}></th></tr></thead>
+              <tbody>{deadDeliveries.map((d) => (
+                <tr key={d.id}>
+                  <td style={{ ...td, direction: 'ltr' }}>{d.event}</td>
+                  <td style={{ ...td, direction: 'ltr' }}>{d.webhook?.url ?? '—'}</td>
+                  <td style={td}>{faNum(d.attempts)}</td>
+                  <td style={td}>{d.error ?? '—'}</td>
+                  <td style={td}><button style={btnGhost} disabled={busy === d.id} onClick={() => retryDelivery(d.id)}>{busy === d.id ? '…' : 'تلاش مجدد'}</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+            {deadDeliveries.length === 0 && <span style={{ color: 'var(--muted)' }}>تحویل ناموفقی نیست</span>}
+          </div>
         </section>
       )}
 
@@ -441,7 +492,10 @@ export default function AdminPage() {
 
       {(role === 'superadmin' || role === 'editor') && (
         <section style={card}>
-          <h2 style={h2}>گزارش رویدادها ({faNum(audit.length)})</h2>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 style={h2}>گزارش رویدادها ({faNum(audit.length)})</h2>
+            <button style={btnGhost} onClick={exportAudit}>خروجی CSV</button>
+          </div>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
             هر تغییر ادمین با کنشگر و هدف ثبت میشود — ۵۰ مورد اخیر.
           </p>

@@ -264,6 +264,31 @@ model Webhook {
   lastStatus     Int?
   lastDeliveryAt DateTime?
   createdAt      DateTime  @default(now())
+
+  deliveries WebhookDelivery[]
+}
+
+/**
+ * WebhookDelivery — one row per attempt batch against a hook. Failed deliveries
+ * stay as FAILED (dead-letter) with attempts + nextAttemptAt for a retry sweep,
+ * so an unreachable endpoint is visible and recoverable instead of silent.
+ */
+model WebhookDelivery {
+  id             String    @id @default(uuid())
+  webhookId      String
+  webhook        Webhook   @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  event          String
+  payload        Json
+  status         String    @default("PENDING") // PENDING | SUCCESS | FAILED
+  attempts       Int       @default(0)
+  responseStatus Int?
+  error          String?
+  nextAttemptAt  DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([webhookId])
+  @@index([status, nextAttemptAt])
 }
 
 /** Config — feature flags editable without redeploy. */

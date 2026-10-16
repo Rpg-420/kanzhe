@@ -3,14 +3,17 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { auditFromReq } from './audit';
+import { backoffFor, MAX_DELIVERY_ATTEMPTS } from './retry';
 
 /**
  * Outbound webhooks — bots subscribe once instead of polling the ingest ledger.
  *
- * Delivery is fire-and-forget (never blocks an ingest run) and best-effort: the
- * last status/at is recorded on the row so the admin panel can show whether the
- * endpoint is actually reachable. If a `secret` is set, the body is signed with
- * `X-Jamio-Signature: sha256=<hmac>`.
+ * Delivery never blocks an ingest run (callers fire-and-forget) and every
+ * attempt is logged as a `WebhookDelivery` row: success, or FAILED with the
+ * response/error and a `nextAttemptAt` backoff. Failed deliveries form a
+ * dead-letter queue the admin panel can inspect and retry, so an unreachable
+ * endpoint is visible and recoverable instead of silent. If a `secret` is set,
+ * the body is signed with `X-Jamio-Signature: sha256=<hmac>`.
  */
 export type WebhookEvent = 'ingest.completed' | 'download.fulfilled';
 export const WEBHOOK_EVENTS: WebhookEvent[] = ['ingest.completed', 'download.fulfilled'];
@@ -30,9 +33,41 @@ async function deliver(url: string, secret: string | null, body: string): Promis
   }
 }
 
-/** Fire-and-forget POST to every enabled hook subscribed to `event`. */
+interface HookTarget {
+  id: string;
+  url: string;
+  secret: string | null;
+}
+
+/** Perform one delivery attempt and persist its outcome. Returns the HTTP status (0 = network fail). */
+async function attempt(deliveryId: string, hook: HookTarget): Promise<number> {
+  const d = await prisma.webhookDelivery.findUnique({ where: { id: deliveryId } });
+  if (!d) return -1;
+  const status = await deliver(hook.url, hook.secret, JSON.stringify(d.payload));
+  const attempts = d.attempts + 1;
+  const ok = status >= 200 && status < 300;
+  await prisma.webhookDelivery
+    .update({
+      where: { id: deliveryId },
+      data: {
+        status: ok ? 'SUCCESS' : 'FAILED',
+        attempts,
+        responseStatus: status || null,
+        error: ok ? null : status === 0 ? 'network error / timeout' : `HTTP ${status}`,
+        nextAttemptAt: ok ? null : backoffFor(attempts),
+        deliveredAt: ok ? new Date() : null,
+      },
+    })
+    .catch(() => {});
+  await prisma.webhook
+    .update({ where: { id: hook.id }, data: { lastStatus: status, lastDeliveryAt: new Date() } })
+    .catch(() => {});
+  return status;
+}
+
+/** Fire-and-forget POST to every enabled hook subscribed to `event`; logs each attempt. */
 export async function dispatchWebhooks(event: WebhookEvent, data: Record<string, unknown>): Promise<void> {
-  let hooks: Array<{ id: string; url: string; secret: string | null; events: string[] }>;
+  let hooks: Array<HookTarget & { events: string[] }>;
   try {
     hooks = await prisma.webhook.findMany({ where: { enabled: true }, select: { id: true, url: true, secret: true, events: true } });
   } catch {
@@ -40,13 +75,53 @@ export async function dispatchWebhooks(event: WebhookEvent, data: Record<string,
   }
   const targets = hooks.filter((h) => h.events.includes(event));
   if (targets.length === 0) return;
-  const body = JSON.stringify({ event, at: new Date().toISOString(), data });
+  const payload = { event, at: new Date().toISOString(), data };
   await Promise.allSettled(
     targets.map(async (h) => {
-      const status = await deliver(h.url, h.secret, body);
-      await prisma.webhook.update({ where: { id: h.id }, data: { lastStatus: status, lastDeliveryAt: new Date() } }).catch(() => {});
+      let deliveryId: string;
+      try {
+        const row = await prisma.webhookDelivery.create({
+          data: { webhookId: h.id, event, payload: payload as never, status: 'PENDING' },
+        });
+        deliveryId = row.id;
+      } catch {
+        return; // delivery table missing — skip logging, don't break ingest
+      }
+      await attempt(deliveryId, h);
     }),
   );
+}
+
+/** Retry a single delivery (admin action). Returns the resulting status (0 fail, -1 missing). */
+export async function retryDelivery(id: string): Promise<number> {
+  const d = await prisma.webhookDelivery.findUnique({ where: { id }, include: { webhook: true } });
+  if (!d) return -1;
+  return attempt(id, { id: d.webhook.id, url: d.webhook.url, secret: d.webhook.secret });
+}
+
+/**
+ * Retry every FAILED delivery that is due and hasn't exhausted its attempts.
+ * Called by the background scheduler and on demand from the admin panel.
+ */
+export async function retryDueDeliveries(limit = 25): Promise<number> {
+  let due;
+  try {
+    due = await prisma.webhookDelivery.findMany({
+      where: { status: 'FAILED', attempts: { lt: MAX_DELIVERY_ATTEMPTS }, nextAttemptAt: { lte: new Date() } },
+      include: { webhook: { select: { id: true, url: true, secret: true, enabled: true } } },
+      orderBy: { nextAttemptAt: 'asc' },
+      take: limit,
+    });
+  } catch {
+    return 0;
+  }
+  let retried = 0;
+  for (const d of due) {
+    if (!d.webhook.enabled) continue;
+    await attempt(d.id, { id: d.webhook.id, url: d.webhook.url, secret: d.webhook.secret });
+    retried += 1;
+  }
+  return retried;
 }
 
 async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
@@ -59,7 +134,8 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/webhooks', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const webhooks = await prisma.webhook.findMany({ orderBy: { createdAt: 'desc' } });
-    return { webhooks, events: WEBHOOK_EVENTS };
+    const failed = await prisma.webhookDelivery.count({ where: { status: 'FAILED' } });
+    return { webhooks, events: WEBHOOK_EVENTS, failedDeliveries: failed, maxAttempts: MAX_DELIVERY_ATTEMPTS };
   });
 
   app.post('/api/v1/admin/webhooks', async (req, reply) => {
@@ -72,6 +148,52 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     });
     await auditFromReq(req, 'webhook.create', { type: 'webhook', id: webhook.id }, undefined, { url: webhook.url, events: webhook.events });
     return { webhook };
+  });
+
+  /** The dead-letter queue: FAILED deliveries across every hook, newest first. */
+  app.get('/api/v1/admin/webhooks/deliveries/dead', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { limit } = (req.query ?? {}) as { limit?: string };
+    const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    const deliveries = await prisma.webhookDelivery.findMany({
+      where: { status: 'FAILED' },
+      include: { webhook: { select: { url: true } } },
+      orderBy: { createdAt: 'desc' },
+      take,
+    });
+    return { deliveries, maxAttempts: MAX_DELIVERY_ATTEMPTS };
+  });
+
+  /** Retry all due FAILED deliveries now (same work the scheduler tick does). */
+  app.post('/api/v1/admin/webhooks/deliveries/retry-due', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const retried = await retryDueDeliveries(50);
+    await auditFromReq(req, 'webhook.retry-due', { type: 'webhook', id: 'bulk' }, undefined, { retried });
+    return { retried };
+  });
+
+  /** Retry one delivery by id. */
+  app.post('/api/v1/admin/webhooks/deliveries/:id/retry', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const status = await retryDelivery(id);
+    if (status === -1) return reply.code(404).send({ error: 'not found' });
+    await auditFromReq(req, 'webhook.delivery.retry', { type: 'delivery', id }, undefined, { status });
+    return { ok: status >= 200 && status < 300, status };
+  });
+
+  /** Delivery history for one hook. */
+  app.get('/api/v1/admin/webhooks/:id/deliveries', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const { status, limit } = (req.query ?? {}) as { status?: string; limit?: string };
+    const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    const deliveries = await prisma.webhookDelivery.findMany({
+      where: { webhookId: id, ...(status ? { status } : {}) },
+      orderBy: { createdAt: 'desc' },
+      take,
+    });
+    return { deliveries, maxAttempts: MAX_DELIVERY_ATTEMPTS };
   });
 
   /** Send a sample payload now, so an operator can verify the endpoint. */

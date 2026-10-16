@@ -102,6 +102,24 @@ if (sample) {
   ok('retry increments attempts + sets backoff', r.status === 200 && r.data?.task?.attempts === 1 && !!r.data?.task?.nextAttemptAt);
 }
 
+// 6b. webhook dead-letter queue: a dead endpoint logs FAILED and is retryable
+let failHookId: string | null = null;
+if (sample) {
+  const fh = await j('POST', '/admin/webhooks', { url: 'http://localhost:4698/dead', events: ['download.fulfilled'] }, token);
+  failHookId = fh.data?.webhook?.id;
+  const t2 = await prisma.downloadTask.create({ data: { title: sample.title, artist: sample.artistName, kind: 'track', source: 'SMOKE', externalId: `smoke-dlq-${Date.now()}` } });
+  await j('POST', '/admin/downloads/fulfil', {}, token);
+  await new Promise((r) => setTimeout(r, 300));
+  const dead = await j('GET', '/admin/webhooks/deliveries/dead', undefined, token);
+  const mine = (dead.data?.deliveries ?? []).find((d: any) => d.webhook?.url === 'http://localhost:4698/dead');
+  ok('dead endpoint logged as FAILED delivery (DLQ)', dead.status === 200 && !!mine && mine.status === 'FAILED' && mine.attempts >= 1 && !!mine.nextAttemptAt, JSON.stringify(mine));
+  const retry = await j('POST', `/admin/webhooks/deliveries/${mine?.id}/retry`, {}, token);
+  ok('manual delivery retry re-attempts + records status', retry.status === 200 && retry.data?.ok === false && typeof retry.data?.status === 'number', JSON.stringify(retry.data));
+  const hist = await j('GET', `/admin/webhooks/${failHookId}/deliveries`, undefined, token);
+  ok('per-hook delivery history', hist.status === 200 && (hist.data?.deliveries ?? []).length >= 1);
+  await prisma.downloadTask.deleteMany({ where: { id: t2.id } });
+}
+
 // 7. personal wrapped
 if (sample) {
   for (let i = 0; i < 3; i++) await j('POST', `/tracks/${sample.id}/plays`, {}, token);
@@ -111,11 +129,14 @@ if (sample) {
 }
 srvA.close();
 
-// 7b. audit log captured the admin mutations above
+// 7b. audit log captured the admin mutations above, and exports as CSV
 {
   const au = await j('GET', '/admin/audit?limit=100', undefined, token);
   const acts = (au.data?.entries ?? []).map((e: any) => e.action);
   ok('audit log records admin actions', au.status === 200 && acts.includes('apikey.create') && acts.includes('config.set') && acts.includes('download.fulfil'), JSON.stringify(acts));
+  const res = await fetch(`${API}/admin/audit/export?limit=5`, { headers: { authorization: 'Bearer ' + token } });
+  const text = await res.text();
+  ok('audit CSV export', res.status === 200 && (res.headers.get('content-type') ?? '').includes('text/csv') && text.includes('"action"') && text.includes('"actorEmail"'));
 }
 
 // 8. real ingest run → watcher + webhook (in-process, network-tolerant)
@@ -124,13 +145,19 @@ const srvB = await listen(4600);
 const hook2 = await prisma.webhook.create({ data: { url: 'http://localhost:4600/hook', events: ['ingest.completed', 'download.fulfilled'] } });
 const run = await runSource('tehranmusic', 1);
 ok('runSource returns a ledger id', !!run.ledgerId, JSON.stringify(run));
-await new Promise((r) => setTimeout(r, 600));
-ok('ingest.completed dispatched', inbox().some((x) => x.event === 'ingest.completed'));
+// dispatch is intentionally fire-and-forget, so poll rather than assume a fixed delay.
+let gotIngest = inbox().some((x) => x.event === 'ingest.completed');
+for (let i = 0; i < 20 && !gotIngest; i++) {
+  await new Promise((r) => setTimeout(r, 250));
+  gotIngest = inbox().some((x) => x.event === 'ingest.completed');
+}
+ok('ingest.completed dispatched', gotIngest);
 srvB.close();
 await prisma.webhook.deleteMany({ where: { id: hook2.id } });
 
 // cleanup
 if (taskId) await prisma.downloadTask.deleteMany({ where: { id: taskId } });
+if (failHookId) await prisma.webhook.deleteMany({ where: { id: failHookId } });
 if (whId) await prisma.webhook.deleteMany({ where: { id: whId } });
 if (keyId) await prisma.apiKey.deleteMany({ where: { id: keyId } });
 await prisma.playEvent.deleteMany({ where: { userId } });
