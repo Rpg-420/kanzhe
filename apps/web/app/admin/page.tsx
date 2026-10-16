@@ -19,6 +19,8 @@ interface ApiKeyRow { id: string; name: string; prefix: string; scopes: string[]
 interface WebhookRow { id: string; url: string; events: string[]; enabled: boolean; lastStatus: number | null; lastDeliveryAt: string | null; createdAt: string }
 interface AuditRow { id: string; actorEmail: string | null; action: string; targetType: string | null; targetId: string | null; createdAt: string }
 interface DeliveryRow { id: string; event: string; status: string; attempts: number; responseStatus: number | null; error: string | null; nextAttemptAt: string | null; createdAt: string; webhook?: { url: string } }
+interface BackupRow { name: string; bytes: number; createdAt: string }
+interface ScheduledJobRow { id: string; name: string; type: string; payload: { key?: string; limit?: number } | null; intervalMinutes: number; enabled: boolean; lastRunAt: string | null; nextRunAt: string | null; lastStatus: string | null; lastMessage: string | null }
 
 export default function AdminPage() {
   const [token, setToken] = useState<string | null>(null);
@@ -37,6 +39,8 @@ export default function AdminPage() {
   const [newKey, setNewKey] = useState('');
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [deadDeliveries, setDeadDeliveries] = useState<DeliveryRow[]>([]);
+  const [backups, setBackups] = useState<BackupRow[]>([]);
+  const [schedJobs, setSchedJobs] = useState<ScheduledJobRow[]>([]);
   const [mine, setMine] = useState<Record<string, string[]>>({});
   const canRead = (m: string) => (mine[m] ?? []).includes('read');
   const canWrite = (m: string) => (mine[m] ?? []).includes('write');
@@ -86,6 +90,14 @@ export default function AdminPage() {
     if (can('users', 'read')) {
       const u = await fetch(`${API}/api/v1/admin/users`, { headers: H() });
       if (u.ok) setUsers((await u.json()).users ?? []);
+    }
+    if (can('backup', 'read')) {
+      const b = await fetch(`${API}/api/v1/admin/backups`, { headers: H() });
+      if (b.ok) setBackups((await b.json()).backups ?? []);
+    }
+    if (can('jobs', 'read')) {
+      const jb = await fetch(`${API}/api/v1/admin/jobs`, { headers: H() });
+      if (jb.ok) setSchedJobs((await jb.json()).jobs ?? []);
     }
   }, [token, H]);
 
@@ -217,6 +229,58 @@ export default function AdminPage() {
     a.download = `jamio-audit-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  async function createBackup() {
+    setBusy('backup');
+    const res = await fetch(`${API}/api/v1/admin/backups`, { method: 'POST', headers: { ...H() } });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    setMsg(res.ok ? `پشتیبان ساخته شد: ${d.file}` : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function downloadBackup(name: string) {
+    const res = await fetch(`${API}/api/v1/admin/backups/${name}`, { headers: H() });
+    if (!res.ok) { setMsg('خطا در دانلود'); return; }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function createJob(name: string, type: string, key: string, intervalMinutes: number) {
+    const payload = type === 'source.run' ? { key: key.trim(), limit: 15 } : undefined;
+    const res = await fetch(`${API}/api/v1/admin/jobs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() },
+      body: JSON.stringify({ name, type, payload, intervalMinutes }),
+    });
+    const d = await res.json().catch(() => ({}));
+    setMsg(res.ok ? 'کار زمانبندیشده ثبت شد' : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function runJob(id: string) {
+    setBusy(id);
+    const res = await fetch(`${API}/api/v1/admin/jobs/${id}/run`, { method: 'POST', headers: { ...H() } });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    setMsg(res.ok ? `اجرا شد: ${d.outcome?.message ?? ''}` : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function toggleJob(id: string, enabled: boolean) {
+    await fetch(`${API}/api/v1/admin/jobs/${id}/toggle`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ enabled }) });
+    load();
+  }
+
+  async function deleteJob(id: string) {
+    await fetch(`${API}/api/v1/admin/jobs/${id}`, { method: 'DELETE', headers: H() });
+    setMsg('کار حذف شد');
+    load();
   }
 
   async function toggleFlag(key: string, value: boolean) {
@@ -526,6 +590,84 @@ export default function AdminPage() {
             ))}
             {quarantine.length === 0 && <li style={{ color: 'var(--muted)' }}>خالی است</li>}
           </ul>
+        </section>
+      )}
+
+      {canRead('backup') && (
+        <section style={card}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 style={h2}>پشتیبان‌ها ({faNum(backups.length)})</h2>
+            {canWrite('backup') && (
+              <button style={btnGhost} onClick={createBackup} disabled={busy === 'backup'}>
+                {busy === 'backup' ? '…' : 'ساخت پشتیبان'}
+              </button>
+            )}
+          </div>
+          <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
+            یک JSON از محتوا و حساب‌ها روی سرور ذخیره می‌شود (بدون نشست‌ها، کلیدهای API و راز وبهوک). فقط سوپرادمین.
+          </p>
+          <table style={table}>
+            <thead><tr><th style={th}>فایل</th><th style={th}>حجم</th><th style={th}>زمان</th><th style={th}></th></tr></thead>
+            <tbody>{backups.map((b) => (
+              <tr key={b.name}>
+                <td style={{ ...td, direction: 'ltr' }}>{b.name}</td>
+                <td style={td}>{faNum(Math.max(1, Math.round(b.bytes / 1024)))} KB</td>
+                <td style={td}>{new Date(b.createdAt).toLocaleString('fa-IR')}</td>
+                <td style={td}><button style={btnGhost} onClick={() => downloadBackup(b.name)}>دانلود</button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {backups.length === 0 && <span style={{ color: 'var(--muted)' }}>پشتیبانی ساخته نشده</span>}
+        </section>
+      )}
+
+      {canRead('jobs') && (
+        <section style={card}>
+          <h2 style={h2}>کارهای زمان‌بندی‌شده ({faNum(schedJobs.length)})</h2>
+          <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
+            زمان‌بند درون‌فرایندی هر دقیقه کارهای سررسیده را اجرا می‌کند (اجرای منبع، پشتیبان). فاصله بر حسب دقیقه است.
+          </p>
+          {canWrite('jobs') && (
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              const fd = new FormData(e.currentTarget);
+              createJob(String(fd.get('name') ?? ''), String(fd.get('type') ?? 'source.run'), String(fd.get('key') ?? ''), Number(fd.get('interval') ?? 360));
+              e.currentTarget.reset();
+            }} style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+              <input name="name" placeholder="نام (مثلا اجرای شبانه)" style={input} required />
+              <select name="type" defaultValue="source.run" style={{ ...input, maxWidth: 220 }}>
+                <option value="source.run">اجرای منبع</option>
+                <option value="backup">پشتیبان</option>
+              </select>
+              <input name="key" placeholder="source key (برای اجرای منبع)" style={input} />
+              <input name="interval" type="number" min={5} defaultValue={360} style={{ ...input, maxWidth: 150 }} />
+              <button style={btn}>افزودن</button>
+            </form>
+          )}
+          <table style={table}>
+            <thead><tr><th style={th}>نام</th><th style={th}>نوع</th><th style={th}>فاصله</th><th style={th}>آخرین اجرا</th><th style={th}>وضعیت</th><th style={th}></th></tr></thead>
+            <tbody>{schedJobs.map((j) => (
+              <tr key={j.id}>
+                <td style={td}>{j.name}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{j.type}{j.payload?.key ? ` (${j.payload.key})` : ''}</td>
+                <td style={td}>{faNum(j.intervalMinutes)} د</td>
+                <td style={td}>{j.lastRunAt ? new Date(j.lastRunAt).toLocaleString('fa-IR') : '—'}</td>
+                <td style={{ ...td, color: j.lastStatus === 'OK' ? 'var(--accent)' : j.lastStatus === 'FAILED' ? '#e05565' : 'var(--muted)' }}>
+                  {j.enabled ? '' : 'غیرفعال — '}{j.lastStatus ?? '—'}
+                </td>
+                <td style={td}>
+                  {canWrite('jobs') && (
+                    <>
+                      <button style={btnGhost} disabled={busy === j.id} onClick={() => runJob(j.id)}>{busy === j.id ? '…' : 'اجرا'}</button>{' '}
+                      <button style={btnGhost} onClick={() => toggleJob(j.id, !j.enabled)}>{j.enabled ? 'غیرفعال' : 'فعال'}</button>{' '}
+                      <button style={btnGhost} onClick={() => deleteJob(j.id)}>حذف</button>
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {schedJobs.length === 0 && <span style={{ color: 'var(--muted)' }}>کاری ثبت نشده</span>}
         </section>
       )}
 
