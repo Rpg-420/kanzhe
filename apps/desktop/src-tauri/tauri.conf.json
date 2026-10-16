@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Jamio Music",
+  "version": "0.1.0",
+  "identifier": "ir.jamiomusic.desktop",
+  "build": {
+    "frontendDist": "http://localhost:3100",
+    "devUrl": "http://localhost:3100",
+    "beforeDevCommand": "npm run dev:web --workspace apps/web"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "جامیو موزیک",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 900,
+        "minHeight": 640
+      }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi", "dmg", "appimage"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"]
+  }
+}
