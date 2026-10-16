@@ -37,6 +37,9 @@ export default function AdminPage() {
   const [newKey, setNewKey] = useState('');
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [deadDeliveries, setDeadDeliveries] = useState<DeliveryRow[]>([]);
+  const [mine, setMine] = useState<Record<string, string[]>>({});
+  const canRead = (m: string) => (mine[m] ?? []).includes('read');
+  const canWrite = (m: string) => (mine[m] ?? []).includes('write');
 
   const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
 
@@ -46,25 +49,41 @@ export default function AdminPage() {
     if (!me.ok) { setMsg('نشست منقضی شده — دوباره وارد شو'); return; }
     const my = (await me.json()).user;
     setRole(my.role);
-    const src = await fetch(`${API}/api/v1/admin/sources`, { headers: H() });
-    if (src.ok) { const d = await src.json(); setSources(d.sources ?? []); setJobs(d.recentJobs ?? []); }
-    if (my.role === 'superadmin' || my.role === 'editor') {
+    const aclRes = await fetch(`${API}/api/v1/admin/acl`, { headers: H() });
+    const perms: Record<string, string[]> = aclRes.ok ? ((await aclRes.json()).mine ?? {}) : {};
+    setMine(perms);
+    const can = (m: string, a: string) => (perms[m] ?? []).includes(a);
+    if (can('sources', 'read')) {
+      const src = await fetch(`${API}/api/v1/admin/sources`, { headers: H() });
+      if (src.ok) { const d = await src.json(); setSources(d.sources ?? []); setJobs(d.recentJobs ?? []); }
+    }
+    if (can('tracks', 'read')) {
       const q = await fetch(`${API}/api/v1/admin/quarantine`, { headers: H() });
       if (q.ok) setQuarantine((await q.json()).items ?? []);
+    }
+    if (can('downloads', 'read')) {
       const dl = await fetch(`${API}/api/v1/admin/downloads`, { headers: H() });
       if (dl.ok) setDownloads((await dl.json()).tasks ?? []);
+    }
+    if (can('keys', 'read')) {
       const ak = await fetch(`${API}/api/v1/admin/api-keys`, { headers: H() });
       if (ak.ok) setApiKeys((await ak.json()).keys ?? []);
+    }
+    if (can('webhooks', 'read')) {
       const wh = await fetch(`${API}/api/v1/admin/webhooks`, { headers: H() });
       if (wh.ok) setWebhooks((await wh.json()).webhooks ?? []);
       const dd = await fetch(`${API}/api/v1/admin/webhooks/deliveries/dead?limit=20`, { headers: H() });
       if (dd.ok) setDeadDeliveries((await dd.json()).deliveries ?? []);
+    }
+    if (can('config', 'read')) {
       const cf = await fetch(`${API}/api/v1/admin/config`, { headers: H() });
       if (cf.ok) setFlags((await cf.json()).flags ?? {});
+    }
+    if (can('audit', 'read')) {
       const au = await fetch(`${API}/api/v1/admin/audit?limit=50`, { headers: H() });
       if (au.ok) setAudit((await au.json()).entries ?? []);
     }
-    if (my.role === 'superadmin') {
+    if (can('users', 'read')) {
       const u = await fetch(`${API}/api/v1/admin/users`, { headers: H() });
       if (u.ok) setUsers((await u.json()).users ?? []);
     }
@@ -233,7 +252,12 @@ export default function AdminPage() {
         <a href="/" style={{ color: 'var(--accent)' }}>← بازگشت به پلیر</a>
       </header>
       {msg && <p style={msgStyle}>{msg}</p>}
+      <p style={{ color: 'var(--muted)', fontSize: 12 }}>
+        نقش: <b style={{ direction: 'ltr' }}>{role || '—'}</b> — ماژولهای قابل‌خواندن:{' '}
+        {Object.keys(mine).filter((m) => (mine[m] ?? []).includes('read')).join('، ') || '—'}
+      </p>
 
+      {canRead('sources') && (
       <section style={card}>
         <h2 style={h2}>سلامت منابع + اجرای دستی</h2>
         <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 8 }}>
@@ -248,19 +272,24 @@ export default function AdminPage() {
                   {faNum(s.totalItems)} آیتم ذخیرهشده · آخرین اجرا {s.lastRunAt ? new Date(s.lastRunAt).toLocaleString('fa-IR') : '—'}
                 </div>
               </div>
-              <button style={btnGhost} onClick={() => toggleSource(s.key, !s.enabled)}>
-                {s.enabled ? 'غیرفعال کن' : 'فعال کن'}
-              </button>
-              <button style={btn} disabled={busy === s.key || !s.enabled} onClick={() => runSource(s.key)}>
-                {busy === s.key ? 'در حال اجرا…' : 'اجرا'}
-              </button>
+              {canWrite('sources') && (
+                <>
+                  <button style={btnGhost} onClick={() => toggleSource(s.key, !s.enabled)}>
+                    {s.enabled ? 'غیرفعال کن' : 'فعال کن'}
+                  </button>
+                  <button style={btn} disabled={busy === s.key || !s.enabled} onClick={() => runSource(s.key)}>
+                    {busy === s.key ? 'در حال اجرا…' : 'اجرا'}
+                  </button>
+                </>
+              )}
             </li>
           ))}
           {sources.length === 0 && <li style={{ color: 'var(--muted)' }}>منبعی ثبت نشده</li>}
         </ul>
       </section>
+      )}
 
-      {(role === 'superadmin' || role === 'editor') && (
+      {canWrite('ingest') && (
         <section style={card}>
           <h2 style={h2}>ورود محتوا</h2>
           <div style={twoCols}>
@@ -272,13 +301,15 @@ export default function AdminPage() {
         </section>
       )}
 
-      {(role === 'superadmin' || role === 'editor') && (
+      {canRead('downloads') && (
         <section style={card}>
           <div style={headerRow}>
             <h2 style={{ ...h2, margin: 0 }}>کشف و صف دانلود</h2>
-            <button style={btnGhost} onClick={fulfilDownloads} disabled={busy === 'fulfil'}>
-              {busy === 'fulfil' ? '…' : 'تکمیل خودکار از آرشیو'}
-            </button>
+            {canWrite('downloads') && (
+              <button style={btnGhost} onClick={fulfilDownloads} disabled={busy === 'fulfil'}>
+                {busy === 'fulfil' ? '…' : 'تکمیل خودکار از آرشیو'}
+              </button>
+            )}
           </div>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 8 }}>
             کشف چیزی را پخشپذیر نمیکند — آیتمها فقط به صف میروند؛ تا وقتی استریم واقعی وصل و پروب نشود، ترکی ساخته نمیشود.
@@ -288,7 +319,7 @@ export default function AdminPage() {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
             discover((fd.get('kind') as 'chart' | 'podcasts') ?? 'chart', String(fd.get('q') ?? ''), Number(fd.get('limit') ?? 20));
-          }} style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+          }} style={{ display: canWrite('downloads') ? 'flex' : 'none', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
             <select name="kind" style={{ ...input, maxWidth: 200 }} defaultValue="chart">
               <option value="chart">چارت Deezer</option>
               <option value="podcasts">پادکست iTunes</option>
@@ -313,12 +344,12 @@ export default function AdminPage() {
                     )}
                     {d.error && <div style={{ color: '#e05565', fontSize: 12 }}>{d.error}</div>}
                   </div>
-                  {d.status !== 'DONE' && (
+                  {canWrite('downloads') && d.status !== 'DONE' && (
                     <button style={btnGhost} onClick={() => retryDownload(d.id)}>تلاش مجدد</button>
                   )}
-                  <button style={btnGhost} onClick={() => deleteDownload(d.id)}>حذف</button>
+                  {canWrite('downloads') && <button style={btnGhost} onClick={() => deleteDownload(d.id)}>حذف</button>}
                 </div>
-                {d.status !== 'DONE' && (
+                {canWrite('downloads') && d.status !== 'DONE' && (
                   <form onSubmit={(e) => { e.preventDefault(); const u = new FormData(e.currentTarget).get('streamUrl') as string; if (u) attachStream(d.id, u); }} style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                     <input name="streamUrl" placeholder="URL استریم واقعی (mp3/m4a)" style={input} />
                     <button style={btn} disabled={busy === d.id}>{busy === d.id ? '…' : 'وصل و پروب'}</button>
@@ -331,26 +362,28 @@ export default function AdminPage() {
         </section>
       )}
 
-      {(role === 'superadmin' || role === 'editor') && (
+      {canRead('config') && (
         <section style={card}>
           <h2 style={h2}>پرچمهای تنظیمات (بدون ریاستارت)</h2>
           <div style={row}>
             <span>ثبتنام کاربران ({flags.registrationEnabled ? 'فعال' : 'غیرفعال'})</span>
-            <button style={btnGhost} onClick={() => toggleFlag('registrationEnabled', !flags.registrationEnabled)}>
-              {flags.registrationEnabled ? 'غیرفعال کن' : 'فعال کن'}
-            </button>
+            {canWrite('config') && (
+              <button style={btnGhost} onClick={() => toggleFlag('registrationEnabled', !flags.registrationEnabled)}>
+                {flags.registrationEnabled ? 'غیرفعال کن' : 'فعال کن'}
+              </button>
+            )}
           </div>
         </section>
       )}
 
-      {(role === 'superadmin' || role === 'editor') && (
+      {canRead('keys') && (
         <section style={card}>
           <h2 style={h2}>کلیدهای API (رباتها)</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
             کلید فقط یکبار نمایش داده میشود و بهصورت هش ذخیره میگردد. با هدر <code>x-api-key</code> احراز هویت میکند، اما نقشش «bot» است و به مسیرهای ادمین دسترسی ندارد.
           </p>
           {newKey && <p style={{ ...msgStyle, direction: 'ltr', wordBreak: 'break-all' }}>{newKey}</p>}
-          <form onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'read')); }} style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+          <form onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'read')); }} style={{ display: canWrite('keys') ? 'flex' : 'none', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
             <input name="name" placeholder="نام کلید (مثلا telegram-bot)" style={input} required />
             <input name="scopes" placeholder="scopes (read,write)" defaultValue="read" style={{ ...input, maxWidth: 200 }} />
             <button style={btn}>ساخت کلید</button>
@@ -363,20 +396,20 @@ export default function AdminPage() {
                 <td style={{ ...td, direction: 'ltr' }}>{k.prefix}…</td>
                 <td style={td}>{k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString('fa-IR') : '—'}</td>
                 <td style={{ ...td, color: k.revokedAt ? '#e05565' : 'var(--accent)' }}>{k.revokedAt ? 'باطل' : 'فعال'}</td>
-                <td style={td}>{!k.revokedAt && <button style={btnGhost} onClick={() => revokeApiKey(k.id)}>باطل کن</button>}</td>
+                <td style={td}>{canWrite('keys') && !k.revokedAt && <button style={btnGhost} onClick={() => revokeApiKey(k.id)}>باطل کن</button>}</td>
               </tr>
             ))}</tbody>
           </table>
         </section>
       )}
 
-      {(role === 'superadmin' || role === 'editor') && (
+      {canRead('webhooks') && (
         <section style={card}>
           <h2 style={h2}>وبهوکها</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
             پس از هر اجرای منبع، رویداد <code>ingest.completed</code> به این آدرسها POST میشود؛ بدنه با <code>X-Jamio-Signature</code> (HMAC-SHA256) امضا میشود.
           </p>
-          <form onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); createWebhook(String(fd.get('url') ?? ''), String(fd.get('secret') ?? ''), String(fd.get('events') ?? '')); }} style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+          <form onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); createWebhook(String(fd.get('url') ?? ''), String(fd.get('secret') ?? ''), String(fd.get('events') ?? '')); }} style={{ display: canWrite('webhooks') ? 'flex' : 'none', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
             <input name="url" placeholder="https://example.com/hook" style={input} required />
             <input name="secret" placeholder="secret (اختیاری)" style={{ ...input, maxWidth: 200 }} />
             <input name="events" placeholder="events" defaultValue="ingest.completed,download.fulfilled" style={{ ...input, maxWidth: 320 }} />
@@ -391,8 +424,8 @@ export default function AdminPage() {
                   {w.lastStatus === null ? 'ارسال نشده' : String(w.lastStatus)}
                 </td>
                 <td style={td}>
-                  <button style={btnGhost} disabled={busy === w.id} onClick={() => testWebhook(w.id)}>{busy === w.id ? '…' : 'تست'}</button>{' '}
-                  <button style={btnGhost} onClick={() => deleteWebhook(w.id)}>حذف</button>
+                  {canWrite('webhooks') && <button style={btnGhost} disabled={busy === w.id} onClick={() => testWebhook(w.id)}>{busy === w.id ? '…' : 'تست'}</button>}{' '}
+                  {canWrite('webhooks') && <button style={btnGhost} onClick={() => deleteWebhook(w.id)}>حذف</button>}
                 </td>
               </tr>
             ))}</tbody>
@@ -400,7 +433,7 @@ export default function AdminPage() {
           <div style={{ marginTop: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <b>صف ناموفق (DLQ) — {faNum(deadDeliveries.length)}</b>
-              <button style={btnGhost} onClick={retryDueDeliveries}>تلاش مجدد همهٔ سررسیده‌ها</button>
+              {canWrite('webhooks') && <button style={btnGhost} onClick={retryDueDeliveries}>تلاش مجدد همهٔ سررسیده‌ها</button>}
             </div>
             <table style={table}>
               <thead><tr><th style={th}>رویداد</th><th style={th}>آدرس</th><th style={th}>تلاش</th><th style={th}>خطا</th><th style={th}></th></tr></thead>
@@ -410,7 +443,7 @@ export default function AdminPage() {
                   <td style={{ ...td, direction: 'ltr' }}>{d.webhook?.url ?? '—'}</td>
                   <td style={td}>{faNum(d.attempts)}</td>
                   <td style={td}>{d.error ?? '—'}</td>
-                  <td style={td}><button style={btnGhost} disabled={busy === d.id} onClick={() => retryDelivery(d.id)}>{busy === d.id ? '…' : 'تلاش مجدد'}</button></td>
+                  <td style={td}>{canWrite('webhooks') && <button style={btnGhost} disabled={busy === d.id} onClick={() => retryDelivery(d.id)}>{busy === d.id ? '…' : 'تلاش مجدد'}</button>}</td>
                 </tr>
               ))}</tbody>
             </table>
@@ -419,6 +452,7 @@ export default function AdminPage() {
         </section>
       )}
 
+      {canRead('sources') && (
       <section style={card}>
         <h2 style={h2}>دفتر اجراها (۲۰ مورد اخیر)</h2>
         <table style={table}>
@@ -436,8 +470,9 @@ export default function AdminPage() {
           </tbody>
         </table>
       </section>
+      )}
 
-      {role === 'superadmin' && (
+      {canRead('users') && (
         <section style={card}>
           <h2 style={h2}>کاربران ({faNum(users.length)})</h2>
           <table style={table}>
@@ -449,6 +484,7 @@ export default function AdminPage() {
         </section>
       )}
 
+      {canWrite('tracks') && (
       <section style={card}>
         <h2 style={h2}>ویرایش ترکها</h2>
         <form onSubmit={async (e) => {
@@ -466,8 +502,9 @@ export default function AdminPage() {
           ))}
         </div>
       </section>
+      )}
 
-      {(role === 'superadmin' || role === 'editor') && (
+      {canRead('tracks') && (
         <section style={card}>
           <h2 style={h2}>قرنطینه ({faNum(quarantine.length)})</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
@@ -477,12 +514,14 @@ export default function AdminPage() {
             {quarantine.map((q) => (
               <li key={q.id} style={row}>
                 <span><b>{q.title}</b> — <span style={{ color: 'var(--muted)' }}>{q.artistName}</span></span>
+                {canWrite('tracks') && (
                 <button style={btnGhost} onClick={async () => {
                   const res = await fetch(`${API}/api/v1/admin/quarantine/${q.id}/restore`, { method: 'POST', headers: H() });
                   const d = await res.json().catch(() => ({}));
                   setMsg(res.ok ? 'بازیابی شد' : (d.error ?? 'خطا'));
                   load();
                 }}>بازیابی</button>
+                )}
               </li>
             ))}
             {quarantine.length === 0 && <li style={{ color: 'var(--muted)' }}>خالی است</li>}
@@ -490,7 +529,7 @@ export default function AdminPage() {
         </section>
       )}
 
-      {(role === 'superadmin' || role === 'editor') && (
+      {canRead('audit') && (
         <section style={card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={h2}>گزارش رویدادها ({faNum(audit.length)})</h2>
