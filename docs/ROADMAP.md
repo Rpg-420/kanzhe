@@ -94,6 +94,11 @@
 - [x] **Auto-curated playlists** — `playlist.generate` aggregates real PlayEvents
       (7/30d) into one upserted public `Playlist` per kind, surfaced on the home
       page via the public `GET /api/v1/playlists/discover` rail
+- [x] **Duplicate merge approval queue** — `/api/v1/admin/duplicates` clusters
+      tracks by consonant skeleton; merge re-points plays/likes/playlist/room
+      references to a chosen canonical track and is audited (`track.merge`)
+- [x] **Playlist porting** — `POST /api/v1/playlists/import` paste-a-list that
+      fuzzy-matches each line against the archive (unknowns returned, never faked)
 - [x] Telegram bot: `/start`, `/search`, `/now` + hourly release radar
       (`apps/api/scripts/telegram-bot.ts`)
 - [x] GitHub publication: CONTRIBUTING, CODE OF CONDUCT, SECURITY, LICENSE, CI

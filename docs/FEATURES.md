@@ -53,6 +53,7 @@
   (create/list/download, superadmin) ✅
 - Auto-curated playlists — Weekly/Monthly Top built from real plays, editable,
   shown on the home page ✅
+- Duplicate merge approval queue ✅ · playlist porting (paste a list, fuzzy-match) ✅
 
 ## Extras planned
 

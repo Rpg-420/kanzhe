@@ -75,7 +75,10 @@ One concern per file, all wired in `server.ts`:
 - `webhooks.ts` — outbound POSTs with an HMAC signature; every attempt is a
   `WebhookDelivery` row, so failures form a retryable dead-letter queue.
 - `retry.ts` — shared exponential backoff for the download queue + webhooks.
-- `jobs.ts` — the scheduled-job registry/executor (`source.run`, `backup`).
+- `jobs.ts` — the scheduled-job registry/executor (`source.run`, `backup`,
+  `playlist.generate`).
+- `playlists-auto.ts` — auto-curated Weekly/Monthly Top from real PlayEvents.
+- `duplicates.ts` — skeleton-based duplicate clusters + audited merge.
 - `backup.ts` — dependency-free JSON snapshots of the content/account tables.
 - `scheduler.ts` — one unref'd interval (60s) that runs the webhook retry sweep,
   the download auto-fulfil watcher and any due scheduled jobs. `JAMIO_SCHEDULER=0`

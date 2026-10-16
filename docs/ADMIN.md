@@ -12,8 +12,9 @@ real table.
 > ingest **webhooks** (with a delivery log, retry/DLQ and a background retry
 > sweep), runtime **config flags**, an admin **audit log** (who/what/before-after
 > JSON + in-panel viewer + CSV export), **per-module ACL**, **JSON backups**, a
-> **scheduled-jobs manager** (source runs + backups + auto-playlists), and
-> **auto-curated playlists** (Weekly/Monthly Top from real plays).
+> **scheduled-jobs manager** (source runs + backups + auto-playlists),
+> **auto-curated playlists** (Weekly/Monthly Top from real plays), a
+> **duplicate merge approval queue**, and **playlist porting** (paste a list).
 > Everything else below is roadmap, not implemented yet.
 
 ## 0. Shipped vs target (quick map)
@@ -23,7 +24,9 @@ real table.
 | Sources health + run-now + enable/disable | Per-user management (tier, ban/mute, force-logout, devices) |
 | **Per-module ACL** (roles × modules × read/write) | Impersonation, ACL override table |
 | Users list (superadmin) | — |
-| Editable tracks (title/artist/cover/feature) | Merge duplicates, re-probe stream, quality ladder |
+| Editable tracks (title/artist/cover/feature) | Re-probe stream, quality ladder |
+| **Duplicate detection + merge approval queue** (skeleton clusters, audited merge) | Bulk/auto merge |
+| **Playlist porting** (paste a list → fuzzy-match the archive) | Import from Spotify/YouTube URLs |
 | Delete → restorable quarantine | Reason field + bulk restore |
 | Discovery → DownloadTask queue + probe-gated promote; attempts/backoff + retry; auto-fulfil watcher | Auto-downloading crawlers, low-confidence approval queue |
 | Bot API keys (hashed/revocable) | — |
@@ -58,7 +61,7 @@ real table.
 
 | Entity | Admin surface |
 |---|---|
-| Tracks | full editor (title/artist/album/cover/quality/url), merge duplicates, re-probe stream, feature/unfeature, delete → quarantine (restorable) |
+| Tracks | full editor (title/artist/album/cover/quality/url), **duplicate merge approval queue** (`GET/POST /api/v1/admin/duplicates*` — skeleton clusters, audited merge), re-probe stream, feature/unfeature, delete → quarantine (restorable) |
 | Artists | alias management (فارسی/لاتین), bio editor, photo, discography re-crawl button, merge into canonical artist |
 | Playlists | platform playlists are admin-owned objects: reorder via drag, cover, share links, schedule publish/unpublish |
 | Quality/URLs | per-track quality ladder view + "re-verify all" job |
