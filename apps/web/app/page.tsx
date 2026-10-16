@@ -34,6 +34,9 @@ export default function PlayerPage() {
   const [queue, setQueue] = useState<Track[]>([]);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [sleepLeft, setSleepLeft] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  const [showNowPlaying, setShowNowPlaying] = useState(false);
+  const dragItemRef = useRef<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const preloadedRef = useRef<string | null>(null);
   // DeviceSync plumbing
@@ -291,6 +294,28 @@ export default function PlayerPage() {
   };
   const removeFromQueue = (id: string) => setQueue((q) => q.filter((t) => t.id !== id));
 
+  /** Drag-to-reorder (the ↑/↓ buttons remain for keyboard users). */
+  const reorderQueue = (fromId: string, toId: string) => {
+    if (fromId === toId) return;
+    setQueue((q) => {
+      const from = q.findIndex((t) => t.id === fromId);
+      const to = q.findIndex((t) => t.id === toId);
+      if (from < 0 || to < 0) return q;
+      const next = q.slice();
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      return next;
+    });
+  };
+
+  // Playback speed (0.75×–2×) with pitch preservation — safe on every source.
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    a.playbackRate = speed;
+    (a as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+  }, [speed, current?.id]);
+
   const pinOffline = (t: Track) => {
     navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url: t.streamUrl });
     setPins((prev) => {
@@ -420,6 +445,16 @@ export default function PlayerPage() {
               <option value={45}>۴۵ دقیقه</option>
               <option value={60}>۶۰ دقیقه</option>
             </select>
+            <select
+              title="سرعت پخش"
+              aria-label="سرعت پخش"
+              value={speed}
+              onChange={(e) => setSpeed(Number(e.target.value))}
+              style={{ ...btnGhost, padding: '6px 8px' }}
+            >
+              {[0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => <option key={s} value={s}>{faNum(s)}×</option>)}
+            </select>
+            <button onClick={() => setShowNowPlaying(true)} style={btnGhost} title="نمای تمامصفحه">⛶ تمامصفحه</button>
             {sleepMinutes > 0 && <span style={{ color: 'var(--muted)', fontSize: 12, alignSelf: 'center' }}>{fmt(sleepLeft)}</span>}
           </div>
         </div>
@@ -454,6 +489,44 @@ export default function PlayerPage() {
         </div>
       )}
 
+      {current && showNowPlaying && (
+        <div style={{ ...card, position: 'fixed', inset: 0, zIndex: 20, borderRadius: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, background: 'linear-gradient(180deg, rgba(4,6,8,.98), rgba(10,12,16,.98))' }}>
+          <button onClick={() => setShowNowPlaying(false)} style={{ ...btnGhost, position: 'absolute', top: 16, insetInlineEnd: 16 }} title="بستن">✕ بستن</button>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={current.coverUrl ?? ''} alt="" width={240} height={240} style={{ borderRadius: 16, objectFit: 'cover', background: 'var(--border)', boxShadow: '0 20px 60px rgba(0,0,0,.5)' }} />
+          <div style={{ textAlign: 'center', maxWidth: 640 }}>
+            <div style={{ fontSize: 24, fontWeight: 800 }}>{current.title}</div>
+            <div style={{ color: 'var(--muted)', fontSize: 15, marginTop: 4 }}>{current.artistName}</div>
+          </div>
+          <input type="range" min={0} max={current.duration || 100} value={position}
+            onChange={(e) => { if (audioRef.current) audioRef.current.currentTime = Number(e.target.value); }}
+            style={{ width: 'min(640px, 90vw)' }} />
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button onClick={() => setShuffle((v) => !v)} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>شافل</button>
+            <button onClick={() => step(-1)} style={btnGhost}>⏮</button>
+            <button onClick={() => skipBy(-15)} style={btnGhost}>↺ ۱۵</button>
+            <button onClick={toggle} style={{ ...btn, fontSize: 18, padding: '12px 28px' }}>{playing ? 'توقف' : 'پخش'}</button>
+            <button onClick={() => skipBy(15)} style={btnGhost}>۱۵ ↻</button>
+            <button onClick={() => step(1)} style={btnGhost}>⏭</button>
+            <button onClick={() => setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} style={repeat !== 'off' ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>
+              {repeat === 'one' ? 'ریپیت ۱' : repeat === 'all' ? 'ریپیت همه' : 'ریپیت'}
+            </button>
+            <select aria-label="سرعت پخش" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} style={{ ...btnGhost, padding: '6px 8px' }}>
+              {[0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => <option key={s} value={s}>{faNum(s)}×</option>)}
+            </select>
+          </div>
+          {parsedLyrics.length > 0 && (
+            <div style={{ maxHeight: 132, overflowY: 'auto', textAlign: 'center', width: 'min(640px, 90vw)' }}>
+              {[activeLine - 1, activeLine, activeLine + 1].filter((i) => i >= 0 && i < parsedLyrics.length).map((i) => (
+                <div key={i} style={{ color: i === activeLine ? 'var(--accent)' : 'var(--muted)', fontWeight: i === activeLine ? 700 : 400, fontSize: i === activeLine ? 17 : 14, padding: '3px 0', direction: /[؀-ۿ]/.test(parsedLyrics[i].text) ? 'rtl' : 'ltr' }}>
+                  {parsedLyrics[i].text || '♪'}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {queueOpen && (
         <div style={{ ...card, position: 'fixed', insetInline: 16, bottom: current ? 150 : 16, zIndex: 9, maxHeight: '46vh', overflowY: 'auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
@@ -461,7 +534,16 @@ export default function PlayerPage() {
             <button style={btnGhost} onClick={() => setQueueOpen(false)}>بستن</button>
           </div>
           {queue.slice(0, 30).map((t, i) => (
-            <div key={t.id} style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
+            <div
+              key={t.id}
+              draggable
+              onDragStart={() => { dragItemRef.current = t.id }}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); if (dragItemRef.current) reorderQueue(dragItemRef.current, t.id); dragItemRef.current = null }}
+              onDragEnd={() => { dragItemRef.current = null }}
+              style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '4px 0', borderBottom: '1px solid var(--border)' }}
+            >
+              <span title="برای جابهجایی بکش" style={{ color: 'var(--muted)', cursor: 'grab', fontSize: 14 }}>⠿</span>
               <span style={{ color: 'var(--muted)', fontSize: 12, width: 20 }}>{faNum(i + 1)}</span>
               <button onClick={() => play(t)} style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'transparent', border: 'none', color: current?.id === t.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {t.title} — {t.artistName}
