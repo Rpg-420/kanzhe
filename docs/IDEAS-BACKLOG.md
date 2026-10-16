@@ -17,7 +17,7 @@ rationale and, where relevant, the measured evidence that shaped it.
    our archive by ISRC/fuzzy (SongMirror pattern measured: MIT license, clean).
 5. **Listen Together** — rooms with shared queue + voice chat optional.
 6. **Personal Wrapped** — year-in-music (counts, minutes, top artists) computed
-   from real PlayEvents only.
+   from real PlayEvents only. ✅ shipped (`GET /api/v1/me/wrapped`, web `/wrapped`)
 7. **Family/profiles** — kids profile hides explicit; per-profile insights.
 8. **Access-first design** — the fastest Persian music search on the web:
    skeleton normalization + typo-tolerant + artist autocomplete < 50ms.
@@ -28,7 +28,9 @@ rationale and, where relevant, the measured evidence that shaped it.
    touching core. Run ledger + health endpoints are part of the contract.
 10. **Download-task pipeline** — tracks lacking audio become resumable tasks
     (retry, backoff, source rotation), fulfilled by any crawler that later
-    finds the file. Admin sees exactly what is missing and why.
+    finds the file. Admin sees exactly what is missing and why. ✅ shipped
+    (attempts/backoff + retry + `sourceTried` view; the watcher auto-fulfils).
+    🌙 auto-downloading crawlers.
 11. **Multi-bitrate ladder** — store measured 320/128/64 URLs per track when the
     source offers them (measured patterns from RJ/Nex1); player auto-downgrades
     on poor networks.
@@ -42,6 +44,8 @@ rationale and, where relevant, the measured evidence that shaped it.
 ## Platform/me
 
 15. **Telegram bot** — browse/search/queue from chat where the API key is set.
+    ✅ shipped (long-polling; `/search` reads the indexed `searchText` corpus).
+    🌙 queue-from-chat + a chat↔account link.
 16. **Smartwatch remote** (**watch** play/pause/skip) 🔮
 17. **Car mode** — large targets + steering-friendly controls 🔮
 18. **Open data export** — one-click JSON export of the whole library (safety
@@ -74,8 +78,10 @@ rationale and, where relevant, the measured evidence that shaped it.
 - **Auto-playlist rule builder** — the admin daily/weekly playlists are behind a
   small rule DSL (source=songs, filter=genre X played Y times, sort=…), so
   curators build new lists without code.
-- **Webhookhooks on ingest** — public API event: POST to subscriber URLs when a
+- **Webhooks on ingest** — public API event: POST to subscriber URLs when a
   new song/episode from source X lands (better than polling for bots).
+  ✅ shipped (`/api/v1/admin/webhooks`, HMAC-signed; events `ingest.completed`,
+  `download.fulfilled`). 🌙 retry/DLQ + self-serve subscriptions.
 
 ### Sharing & reach
 - **OG share cards** — per track/artist/playlist (the jamio round-8 pattern).

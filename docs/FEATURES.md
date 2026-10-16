@@ -7,10 +7,11 @@
 
 - ✅ v1: play/pause, prev/next, seek, shuffle, repeat one/all, MediaSession
   (lockscreen) controls, next-track preload
-- 🌙 gapless (sample-accurate), crossfade, 10-band equalizer, sleep timer, 15s skip
-- ✅ v1 queue (next/prev over the catalogue); 🌙 drag-reorder / play-next / add-to-queue
+- ✅ sleep timer, 15s skip (buttons, headset `seekbackward/forward`, arrow/`J`/`K`/`L` keys)
+- 🌙 gapless (sample-accurate), crossfade, 10-band equalizer
+- ✅ queue panel (jump, reorder, remove); 🌙 play-next / add-to-queue, drag handles
 - Lyrics: ✅ synced (LRCLIB, LRC/timed) in the player pane; 🔮 karaoke highlight
-- 🌙 full-screen Now Playing, mini-player, swipe-back, queue panel
+- 🌙 full-screen Now Playing, mini-player, swipe-back
 - ✅ Offline: pin tracks/playlists (PWA cache on web; app storage on mobile)
 
 ## Library & discovery (✅ v1)
@@ -19,7 +20,8 @@
   TehranMusic, ir-music); **local folder import** (drag a directory of MP3s)
 - Discovery → download queue: Deezer charts + iTunes podcast search feed a
   `DownloadTask` ledger; a task becomes a playable track only after a real
-  stream is attached and probed (`/api/v1/discover/*`, admin `/downloads/*`)
+  stream is attached and probed (`/api/v1/discover/*`, admin `/downloads/*`);
+  a post-run watcher auto-closes tasks the archive can now satisfy
 - Charts & editorial rails (Just Released, Weekly Top, playlists)
 - Artist pages (bio, top tracks, albums), search with Persian skeleton matching
   (ki→ک، ئ→ی، omissions of ZWNJ — proven algorithms carried over)
@@ -31,13 +33,17 @@
 - ✅ One account → all devices: playlists, likes, recently-played
 - ✅ Resume position / cross-device handoff (`DeviceSync`, `GET/PUT /api/v1/sync`)
 - ✅ Listen Together (synced rooms — REST + WebSocket hub)
+- ✅ Personal Wrapped — a year of real play events (`/api/v1/me/wrapped`, web `/wrapped`)
 
 ## Self-hosting (✅ v1)
 
-- `docker compose up` with one `.env`
+- `docker compose up` with one `.env`; `docker-compose.remote.yml` + Caddy
+  (auto-TLS, single origin) for a public host
 - Admin dashboard: source health (live ledgers), users, analytics (honest
-  numbers only), download-task queue
-- Open API (typed; live Swagger UI at `/docs`) + API keys for bots 🔮
+  numbers only), download-task queue with attempts/backoff + retry
+- Open API (typed; live Swagger UI at `/docs`) ✅ + API keys for bots ✅
+  (hashed, revocable, `x-api-key`, reduced `bot` role) + ingest webhooks ✅
+- Runtime config flags (e.g. registration on/off) changeable without redeploy ✅
 
 ## Extras planned
 

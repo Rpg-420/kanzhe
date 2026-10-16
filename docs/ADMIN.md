@@ -7,7 +7,9 @@ real table.
 
 > **Status (2026-10-16):** this document describes the *target* admin surface.
 > **Shipped today:** sources health + manual run + enable/disable, users list,
-> editable tracks, restorable quarantine, and the discovery→`DownloadTask` queue.
+> editable tracks, restorable quarantine, the discovery→`DownloadTask` queue
+> (with attempts/backoff + retry and an auto-fulfil watcher), bot **API keys**,
+> ingest **webhooks**, and runtime **config flags**.
 > Everything else below is roadmap, not implemented yet.
 
 ## 0. Shipped vs target (quick map)
@@ -18,8 +20,10 @@ real table.
 | Users list (superadmin) | Per-user management (tier, ban/mute, force-logout, devices) |
 | Editable tracks (title/artist/cover/feature) | Merge duplicates, re-probe stream, quality ladder |
 | Delete → restorable quarantine | Reason field + bulk restore |
-| Discovery → DownloadTask queue + probe-gated promote | Auto-fulfilling crawlers, attempt/backoff detail view |
-| Source registry + run ledger | Scheduled-jobs UI, config flags, backups, auto-playlists |
+| Discovery → DownloadTask queue + probe-gated promote; attempts/backoff + retry; auto-fulfil watcher | Auto-downloading crawlers, low-confidence approval queue |
+| Bot API keys (hashed/revocable) + ingest webhooks | Webhook retry/DLQ, per-event subscriptions UI |
+| Runtime config flags (registration, …) | Full flag catalogue + per-domain routing |
+| Source registry + run ledger | Scheduled-jobs UI, backups, auto-playlists |
 
 ## 1. Admin roles & audit
 
@@ -29,8 +33,10 @@ real table.
   in-panel viewer and export.
 - Support **impersonation** (superadmin sees a user's POV, flagged loudly) and
   per-user management: tier, ban/mute, force-logout, device list.
-- Secrets/config via a config panel (API keys written through env-file, never
-  echoed back — masked values only).
+- Secrets/config via a config panel (env-file secrets never echoed back — masked
+  values only). **API keys** for bots/integrations are shipped: created in the
+  panel, shown once, stored sha256-hashed, revocable; a key acts as its owner
+  with the reduced role `bot`, so it can never reach an admin route.
 
 ## 2. Content management — every entity is editable
 
@@ -53,9 +59,10 @@ quarantine with a reason — nothing hard-deleted by accident.
 - **Auto artist pages** — a scheduled enricher fills bio/photo/top-tracks/
   related artists for artists missing data; low-confidence merges go to an
   **approval queue** (human confirms), high-confidence ones publish silently.
-- **Auto gap-filling** — DownloadTask pipeline: chart songs missing from the
-  archive become tracked tasks; crawlers fulfill automatically; admin sees per
-  task: attempt count, sources tried, why it failed.
+- **Auto gap-filling** — ✅ DownloadTask pipeline: chart songs missing from the
+  archive become tracked tasks; the admin sees per task the attempt count, the
+  next attempt (exponential backoff), the sources tried and why it failed, with
+  a retry button. 🌙 Auto-downloading crawlers (finding the stream) remain future work.
 - **Release radar** — followed artists' new releases fan out notifications
   (in-app, email, Telegram) on a schedule.
 - **SEO auto-pages** — public artist/playlist landing pages + sitemaps
@@ -65,14 +72,16 @@ quarantine with a reason — nothing hard-deleted by accident.
 - **Scheduled jobs manager UI** — every cron/job listed with: schedule, last
   run, live ledger line, **run-now** button, enable/disable toggle, and a
   dead-letter view for failed runs.
-- **Config flags panel** — feature toggles (ads, registration, public playlists,
-  gateway routing per domain) changeable without redeploy.
+- **Config flags panel** — ✅ feature toggles changeable without redeploy
+  (currently `registrationEnabled`, which gates `/auth/register`); 🌙 the full
+  catalogue (ads, public playlists, gateway routing per domain).
 - **Backups** — scheduled `pg_dump` + download link in panel (self-hosters set
   their own retention).
-- **Auto-fulfil watchers** — every time a crawler lands a new file, open
-  DownloadTasks matching it (normalized identity) are fulfilled automatically
-  and the requester (if any) gets notified. Fulfilment needs zero human touch
-  unless the confidence is low.
+- **Auto-fulfil watchers** — ✅ every time a source run lands a new file, open
+  DownloadTasks matching it (title+artist, case-insensitive) are fulfilled
+  automatically and linked to the archived track; the run also fires the
+  `download.fulfilled` webhook. 🌙 Notify the requester when there is one.
+  Fulfilment needs zero human touch unless the confidence is low.
 - **Per-user notes for editors** — internal-only admin notes on an artist/track
   ("cover missing — source page broken") so multiple editors can cooperate.
 - **Dump/import tooling** — full JSON export & re-import of the catalogue

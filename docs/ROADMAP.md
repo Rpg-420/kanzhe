@@ -17,7 +17,9 @@
       workflow (`.github/workflows/release.yml`); `turbo.json` is present for
       optional task running (`npx turbo run build`), CI uses npm directly
 - [x] Docker compose: postgres + `migrate` + api + web, with Dockerfiles
-      (`apps/api/Dockerfile`, `apps/web/Dockerfile`)
+      (`apps/api/Dockerfile`, `apps/web/Dockerfile`); plus a production
+      `docker-compose.remote.yml` (only Caddy published, auto-TLS, single origin —
+      see `deploy/Caddyfile`)
 
 ## Phase 1 — v1 MVP (playable end-to-end) ✅ CORE DONE (2026-10-15)
 
@@ -53,6 +55,13 @@
       (`GET /api/v1/discover/*`, admin `POST /api/v1/admin/downloads/*`); a task
       only becomes a playable `Track` after an admin attaches a real stream and
       `probeStream` accepts it — discovery never fabricates a track
+- [x] Download-task automation — `attempts` + exponential `nextAttemptAt` +
+      `POST /api/v1/admin/downloads/:id/retry`, and a post-run auto-fulfil watcher
+      that closes PENDING tasks the archive now satisfies (title+artist), firing
+      the `download.fulfilled` webhook
+- [x] Personal Wrapped — `GET /api/v1/me/wrapped` aggregates a year of real
+      PlayEvents (totals, top tracks/artists/sources, hourly histogram); web page
+      at `/wrapped`
 
 ## Phase 3 — Community & polish
 
@@ -62,6 +71,12 @@
       enable/disable (`SourceConfig` + `/api/v1/admin/source-config`); installing
       third-party *code* stays in-repo (`sourcer/`) by design, not remote
 - [x] Public API docs — OpenAPI via `@fastify/swagger`, Swagger UI at `/docs`
+- [x] Bot API keys — `/api/v1/admin/api-keys` (shown once, sha256-hashed,
+      revocable); `x-api-key` authenticates as the owner with the reduced role
+      `bot`. Ingest **webhooks** — `/api/v1/admin/webhooks`, HMAC-signed
+      fire-and-forget POSTs on `ingest.completed` / `download.fulfilled`
+- [x] Runtime config flags — `GET /api/v1/config` (public) and
+      `/api/v1/admin/config`; `registrationEnabled` gates `/auth/register`
 - [x] Telegram bot: `/start`, `/search`, `/now` + hourly release radar
       (`apps/api/scripts/telegram-bot.ts`)
 - [x] GitHub publication: CONTRIBUTING, CODE OF CONDUCT, SECURITY, LICENSE, CI
@@ -89,3 +104,11 @@
 - Admin delete is a **restorable quarantine**: the row is written to
   `apps/api/.quarantine/<id>.json` before removal and can be restored from the
   admin panel.
+- Live smoke test (needs a running API + DB, cleans up after itself):
+  `npx tsx scripts/smoke-live.ts` from `apps/api`
+  (`SMOKE_API=http://localhost:4010/api/v1` to point elsewhere). It covers API
+  keys, webhooks, config flags, download retry/auto-fulfil and Wrapped.
+- Remote deploy: copy `docker-compose.remote.yml` + `deploy/Caddyfile`, set
+  `DOMAIN` and `POSTGRES_PASSWORD` in a sibling `.env`, then
+  `docker compose -f docker-compose.remote.yml up -d --build`. Only Caddy is
+  published; the API is served under `/api/*` (+ `/docs`) on the same origin.

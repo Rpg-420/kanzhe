@@ -13,7 +13,9 @@ A professional, self-hostable, multi-source music player — **web, mobile & des
 > 🚧 **Status: working v1.** Auth → catalogue → real playback → admin → sources
 > run end-to-end; Phase 2 (PlayerEngine + DeviceSync) and most of Phase 3
 > (Listen Together rooms, Telegram bot, source registry, API docs, the
-> discovery→download queue) are shipped. Mobile/desktop are scaffolds and the
+> discovery→download queue with auto-fulfil + retry, bot API keys, ingest
+> webhooks, runtime config flags, Personal Wrapped) are shipped, along with a
+> production compose + Caddy recipe. Mobile/desktop are scaffolds and the
 > chart→file downloader is manual by design. See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the audited phase status and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the technical plan.

@@ -22,6 +22,8 @@ mymusic/
 │                     # packages/ui and packages/sourcer are PLANNED, not built
 ├── docs/
 ├── docker-compose.yml        # dev: postgres + migrate + api + web
+├── docker-compose.remote.yml # prod: + Caddy (auto-TLS), only 80/443 published
+├── deploy/Caddyfile
 └── turbo.json
 ```
 
@@ -35,8 +37,10 @@ clients call `fetch` directly). No app talks to Prisma directly except
 > The **v0 sketch** below is kept for context. The live schema is
 > `apps/api/prisma/schema.prisma`; it differs where noted: `DeviceSync` is keyed
 > by `userId` only (per-device keys are planned), `SourceConfig` (key + enabled)
-> replaced the `Source` table, and `DownloadTask` carries
-> `(title, artist, source, status, streamUrl?)` rather than a normalized identity.
+> replaced the `Source` table, `DownloadTask` carries
+> `(title, artist, source, status, streamUrl?, attempts, nextAttemptAt,
+> sourceTried, trackId?, fulfilledAt?)` rather than a normalized identity, and
+> three models were added since: `ApiKey`, `Webhook`, `Config`.
 
 ```
 Track        (id, title, artistName, albumTitle, coverUrl, streamUrl, bitrate,
@@ -46,9 +50,13 @@ Album        (id, title, artistId, coverUrl, year?)
 Playlist     (id, ownerId, title, description, isPublic, coverUrl)
 PlaylistItem (playlistId, trackId, position)
 Source       (id, kind, config JSONB, enabled, health/log)  ← the plugin root
-DownloadTask (identity (normalizedTitle,type), status, attempts)  ← archive-first fallback
+DownloadTask (title, artist, kind, source, externalId, status, streamUrl?,
+              attempts, nextAttemptAt, sourceTried, trackId?, fulfilledAt?)  ← archive-first
 User / Session / Like / PlayEvent / Follow (listening + social v2)
-DeviceSync   (userId, deviceId, lastKnownPosition per track, queue snapshot)
+DeviceSync   (userId keyed — per-device keys still planned; position/queue snapshot)
+ApiKey       (userId, name, prefix, keyHash sha256, scopes[], revokedAt)  ← bot auth
+Webhook      (url, secret?, events[], enabled, lastStatus, lastDeliveryAt)  ← ingest events
+Config       (key, value)  ← runtime feature flags
 ```
 
 ## 3. The source-sourcer plugin system
@@ -121,9 +129,10 @@ export interface MusicSource {
 ## 7. Deployment
 
 - Dev: `docker compose up` (postgres + `migrate` + api + web).
-- Prod: a `docker-compose.remote.yml` behind Caddy (auto-TLS) is **planned**;
-  today the same compose file plus a reverse proxy is the recipe. Media stays at
-  its original hosts; the server is the sync + discovery brain.
+- Prod: `docker-compose.remote.yml` + `deploy/Caddyfile` — only Caddy (80/443) is
+  published; it terminates TLS for `$DOMAIN` and serves the web app at `/` with
+  the API under `/api/*` (and `/docs`). Media stays at its original hosts; the
+  server is the sync + discovery brain.
 - GitHub Actions: typecheck + test on PR (`.github/workflows/ci.yml`); tag-driven
   release workflow (`.github/workflows/release.yml`). Docker image publishing is
   planned.
