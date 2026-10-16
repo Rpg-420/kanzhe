@@ -14,7 +14,9 @@ interface SourceRow { key: string; label: string; strategy: string; enabled: boo
 interface JobRow { id: string; source: string; status: string; itemsCount: number; message: string | null; createdAt: string }
 interface UserRow { id: string; email: string; displayName: string; role: string }
 interface QuarantineRow { id: string; title: string; artistName: string; quarantinedAt: string }
-interface DownloadRow { id: string; title: string; artist: string; kind: string; source: string; status: string; streamUrl: string | null; trackId: string | null; error: string | null; createdAt: string }
+interface DownloadRow { id: string; title: string; artist: string; kind: string; source: string; status: string; streamUrl: string | null; trackId: string | null; error: string | null; attempts: number; nextAttemptAt: string | null; fulfilledAt: string | null; createdAt: string }
+interface ApiKeyRow { id: string; name: string; prefix: string; scopes: string[]; lastUsedAt: string | null; revokedAt: string | null; createdAt: string }
+interface WebhookRow { id: string; url: string; events: string[]; enabled: boolean; lastStatus: number | null; lastDeliveryAt: string | null; createdAt: string }
 
 export default function AdminPage() {
   const [token, setToken] = useState<string | null>(null);
@@ -27,6 +29,10 @@ export default function AdminPage() {
   const [editList, setEditList] = useState<Array<{ id: string; title: string; artistName: string; coverUrl: string | null; isFeatured: boolean }>>([]);
   const [quarantine, setQuarantine] = useState<QuarantineRow[]>([]);
   const [downloads, setDownloads] = useState<DownloadRow[]>([]);
+  const [apiKeys, setApiKeys] = useState<ApiKeyRow[]>([]);
+  const [webhooks, setWebhooks] = useState<WebhookRow[]>([]);
+  const [flags, setFlags] = useState<Record<string, boolean>>({});
+  const [newKey, setNewKey] = useState('');
 
   const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
 
@@ -43,6 +49,12 @@ export default function AdminPage() {
       if (q.ok) setQuarantine((await q.json()).items ?? []);
       const dl = await fetch(`${API}/api/v1/admin/downloads`, { headers: H() });
       if (dl.ok) setDownloads((await dl.json()).tasks ?? []);
+      const ak = await fetch(`${API}/api/v1/admin/api-keys`, { headers: H() });
+      if (ak.ok) setApiKeys((await ak.json()).keys ?? []);
+      const wh = await fetch(`${API}/api/v1/admin/webhooks`, { headers: H() });
+      if (wh.ok) setWebhooks((await wh.json()).webhooks ?? []);
+      const cf = await fetch(`${API}/api/v1/admin/config`, { headers: H() });
+      if (cf.ok) setFlags((await cf.json()).flags ?? {});
     }
     if (my.role === 'superadmin') {
       const u = await fetch(`${API}/api/v1/admin/users`, { headers: H() });
@@ -93,6 +105,70 @@ export default function AdminPage() {
 
   async function deleteDownload(id: string) {
     await fetch(`${API}/api/v1/admin/downloads/${id}`, { method: 'DELETE', headers: H() });
+    load();
+  }
+
+  async function retryDownload(id: string) {
+    const res = await fetch(`${API}/api/v1/admin/downloads/${id}/retry`, { method: 'POST', headers: { ...H() } });
+    const d = await res.json().catch(() => ({}));
+    setMsg(res.ok ? `تلاش ${faNum(d.task?.attempts ?? 0)} ثبت شد` : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function fulfilDownloads() {
+    setBusy('fulfil'); setMsg('');
+    const res = await fetch(`${API}/api/v1/admin/downloads/fulfil`, { method: 'POST', headers: { ...H() } });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    setMsg(res.ok ? `${faNum(d.fulfilled ?? 0)} کار از آرشیو تکمیل شد` : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function createApiKey(name: string, scopes: string) {
+    const res = await fetch(`${API}/api/v1/admin/api-keys`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() },
+      body: JSON.stringify({ name, scopes: scopes.split(',').map((s) => s.trim()).filter(Boolean) }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) { setNewKey(d.apiKey); setMsg('کلید ساخته شد — همین حالا کپی کن؛ دیگر نمایش داده نمیشود.'); }
+    else setMsg(d.error ?? 'خطا');
+    load();
+  }
+
+  async function revokeApiKey(id: string) {
+    await fetch(`${API}/api/v1/admin/api-keys/${id}`, { method: 'DELETE', headers: H() });
+    setMsg('کلید باطل شد'); load();
+  }
+
+  async function createWebhook(url: string, secret: string, events: string) {
+    const res = await fetch(`${API}/api/v1/admin/webhooks`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() },
+      body: JSON.stringify({ url, secret, events: events.split(',').map((s) => s.trim()).filter(Boolean) }),
+    });
+    const d = await res.json().catch(() => ({}));
+    setMsg(res.ok ? 'وبهوک ثبت شد' : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function testWebhook(id: string) {
+    setBusy(id);
+    const res = await fetch(`${API}/api/v1/admin/webhooks/${id}/test`, { method: 'POST', headers: { ...H() } });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    setMsg(res.ok ? `ارسال موفق (${d.status})` : `ارسال ناموفق (${d.status ?? '—'})`);
+    load();
+  }
+
+  async function deleteWebhook(id: string) {
+    await fetch(`${API}/api/v1/admin/webhooks/${id}`, { method: 'DELETE', headers: H() });
+    load();
+  }
+
+  async function toggleFlag(key: string, value: boolean) {
+    const res = await fetch(`${API}/api/v1/admin/config/${key}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ value }),
+    });
+    setMsg(res.ok ? `تنظیم ${key} بهروزرسانی شد` : 'خطا');
     load();
   }
 
@@ -162,9 +238,15 @@ export default function AdminPage() {
 
       {(role === 'superadmin' || role === 'editor') && (
         <section style={card}>
-          <h2 style={h2}>کشف و صف دانلود</h2>
-          <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
+          <div style={headerRow}>
+            <h2 style={{ ...h2, margin: 0 }}>کشف و صف دانلود</h2>
+            <button style={btnGhost} onClick={fulfilDownloads} disabled={busy === 'fulfil'}>
+              {busy === 'fulfil' ? '…' : 'تکمیل خودکار از آرشیو'}
+            </button>
+          </div>
+          <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 8 }}>
             کشف چیزی را پخشپذیر نمیکند — آیتمها فقط به صف میروند؛ تا وقتی استریم واقعی وصل و پروب نشود، ترکی ساخته نمیشود.
+            «تکمیل خودکار» فقط کاری را میبندد که عنوان و هنرمندش همین حالا در آرشیو موجود است.
           </p>
           <form onSubmit={(e) => {
             e.preventDefault();
@@ -188,8 +270,16 @@ export default function AdminPage() {
                     <span style={{ marginInlineStart: 8, fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? '#e05565' : 'var(--muted)' }}>
                       {d.status} · {d.source}
                     </span>
+                    {d.attempts > 0 && (
+                      <span style={{ marginInlineStart: 8, fontSize: 12, color: 'var(--muted)' }}>
+                        · تلاش {faNum(d.attempts)}{d.nextAttemptAt ? ` · بعدی ${new Date(d.nextAttemptAt).toLocaleString('fa-IR')}` : ''}
+                      </span>
+                    )}
                     {d.error && <div style={{ color: '#e05565', fontSize: 12 }}>{d.error}</div>}
                   </div>
+                  {d.status !== 'DONE' && (
+                    <button style={btnGhost} onClick={() => retryDownload(d.id)}>تلاش مجدد</button>
+                  )}
                   <button style={btnGhost} onClick={() => deleteDownload(d.id)}>حذف</button>
                 </div>
                 {d.status !== 'DONE' && (
@@ -202,6 +292,75 @@ export default function AdminPage() {
             ))}
             {downloads.length === 0 && <span style={{ color: 'var(--muted)' }}>صف خالی است</span>}
           </div>
+        </section>
+      )}
+
+      {(role === 'superadmin' || role === 'editor') && (
+        <section style={card}>
+          <h2 style={h2}>پرچمهای تنظیمات (بدون ریاستارت)</h2>
+          <div style={row}>
+            <span>ثبتنام کاربران ({flags.registrationEnabled ? 'فعال' : 'غیرفعال'})</span>
+            <button style={btnGhost} onClick={() => toggleFlag('registrationEnabled', !flags.registrationEnabled)}>
+              {flags.registrationEnabled ? 'غیرفعال کن' : 'فعال کن'}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {(role === 'superadmin' || role === 'editor') && (
+        <section style={card}>
+          <h2 style={h2}>کلیدهای API (رباتها)</h2>
+          <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
+            کلید فقط یکبار نمایش داده میشود و بهصورت هش ذخیره میگردد. با هدر <code>x-api-key</code> احراز هویت میکند، اما نقشش «bot» است و به مسیرهای ادمین دسترسی ندارد.
+          </p>
+          {newKey && <p style={{ ...msgStyle, direction: 'ltr', wordBreak: 'break-all' }}>{newKey}</p>}
+          <form onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'read')); }} style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+            <input name="name" placeholder="نام کلید (مثلا telegram-bot)" style={input} required />
+            <input name="scopes" placeholder="scopes (read,write)" defaultValue="read" style={{ ...input, maxWidth: 200 }} />
+            <button style={btn}>ساخت کلید</button>
+          </form>
+          <table style={table}>
+            <thead><tr><th style={th}>نام</th><th style={th}>پیشوند</th><th style={th}>آخرین استفاده</th><th style={th}>وضعیت</th><th style={th}></th></tr></thead>
+            <tbody>{apiKeys.map((k) => (
+              <tr key={k.id}>
+                <td style={td}>{k.name}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{k.prefix}…</td>
+                <td style={td}>{k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString('fa-IR') : '—'}</td>
+                <td style={{ ...td, color: k.revokedAt ? '#e05565' : 'var(--accent)' }}>{k.revokedAt ? 'باطل' : 'فعال'}</td>
+                <td style={td}>{!k.revokedAt && <button style={btnGhost} onClick={() => revokeApiKey(k.id)}>باطل کن</button>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </section>
+      )}
+
+      {(role === 'superadmin' || role === 'editor') && (
+        <section style={card}>
+          <h2 style={h2}>وبهوکها</h2>
+          <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
+            پس از هر اجرای منبع، رویداد <code>ingest.completed</code> به این آدرسها POST میشود؛ بدنه با <code>X-Jamio-Signature</code> (HMAC-SHA256) امضا میشود.
+          </p>
+          <form onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); createWebhook(String(fd.get('url') ?? ''), String(fd.get('secret') ?? ''), String(fd.get('events') ?? '')); }} style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+            <input name="url" placeholder="https://example.com/hook" style={input} required />
+            <input name="secret" placeholder="secret (اختیاری)" style={{ ...input, maxWidth: 200 }} />
+            <input name="events" placeholder="events" defaultValue="ingest.completed,download.fulfilled" style={{ ...input, maxWidth: 320 }} />
+            <button style={btn}>افزودن</button>
+          </form>
+          <table style={table}>
+            <thead><tr><th style={th}>آدرس</th><th style={th}>آخرین وضعیت</th><th style={th}></th></tr></thead>
+            <tbody>{webhooks.map((w) => (
+              <tr key={w.id}>
+                <td style={{ ...td, direction: 'ltr' }}>{w.url}</td>
+                <td style={{ ...td, color: w.lastStatus && w.lastStatus >= 200 && w.lastStatus < 300 ? 'var(--accent)' : '#e05565' }}>
+                  {w.lastStatus === null ? 'ارسال نشده' : String(w.lastStatus)}
+                </td>
+                <td style={td}>
+                  <button style={btnGhost} disabled={busy === w.id} onClick={() => testWebhook(w.id)}>{busy === w.id ? '…' : 'تست'}</button>{' '}
+                  <button style={btnGhost} onClick={() => deleteWebhook(w.id)}>حذف</button>
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
         </section>
       )}
 

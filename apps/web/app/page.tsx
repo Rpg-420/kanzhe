@@ -31,6 +31,9 @@ export default function PlayerPage() {
   const [repeat, setRepeat] = useState<'off' | 'all' | 'one'>('off');
   const [queueOpen, setQueueOpen] = useState(false);
   const [rails, setRails] = useState<{ weeklyTop: Track[]; dailyMix: Track[]; featured: Track[] } | null>(null);
+  const [queue, setQueue] = useState<Track[]>([]);
+  const [sleepMinutes, setSleepMinutes] = useState(0);
+  const [sleepLeft, setSleepLeft] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
   const preloadedRef = useRef<string | null>(null);
   // DeviceSync plumbing
@@ -39,6 +42,7 @@ export default function PlayerPage() {
   const pendingSeekRef = useRef<number | null>(null);
   const positionRef = useRef(0);
   const tracksRef = useRef<Track[]>([]);
+  const queueRef = useRef<Track[]>([]);
   const transportRef = useRef<{ current: Track | null; playing: boolean; shuffle: boolean; repeat: 'off' | 'all' | 'one' }>({
     current: null, playing: false, shuffle: false, repeat: 'off',
   });
@@ -51,7 +55,9 @@ export default function PlayerPage() {
   const loadTracks = useCallback(async (q = '') => {
     const res = await fetch(`${API}/api/v1/tracks${q ? `?q=${encodeURIComponent(q)}` : ''}`);
     const data = await res.json();
-    setTracks(data.tracks ?? []);
+    const list = (data.tracks ?? []) as Track[];
+    setTracks(list);
+    setQueue(list); // the visible catalogue is also the playback order
   }, []);
 
   const loadPlaylists = useCallback(async () => {
@@ -89,8 +95,9 @@ export default function PlayerPage() {
   useEffect(() => {
     positionRef.current = position;
     tracksRef.current = tracks;
+    queueRef.current = queue;
     transportRef.current = { current, playing, shuffle, repeat };
-  }, [position, tracks, current, playing, shuffle, repeat]);
+  }, [position, tracks, queue, current, playing, shuffle, repeat]);
 
   const pushSync = useCallback(() => {
     if (!token) return;
@@ -104,7 +111,7 @@ export default function PlayerPage() {
         playing: s.playing,
         shuffle: s.shuffle,
         repeat: s.repeat,
-        queueIds: tracksRef.current.slice(0, 50).map((t) => t.id),
+        queueIds: (queueRef.current.length ? queueRef.current : tracksRef.current).slice(0, 50).map((t) => t.id),
       }),
     }).catch(() => {});
   }, [token, authHeaders]);
@@ -179,16 +186,27 @@ export default function PlayerPage() {
   }, [activeLine, showLyrics]);
 
   const step = useCallback((dir: 1 | -1) => {
+    const order = queue.length ? queue : tracks;
     setCurrent((cur) => {
-      if (!cur || tracks.length === 0) return cur;
+      if (!cur || order.length === 0) return cur;
       if (shuffle) {
-        const pool = tracks.filter((t) => t.id !== cur.id);
+        const pool = order.filter((t) => t.id !== cur.id);
         return pool[Math.floor(Math.random() * pool.length)] ?? cur;
       }
-      const idx = tracks.findIndex((t) => t.id === cur.id);
-      return tracks[(idx + dir + tracks.length) % tracks.length] ?? cur;
+      const idx = order.findIndex((t) => t.id === cur.id);
+      return order[(idx + dir + order.length) % order.length] ?? cur;
     });
-  }, [tracks, shuffle]);
+  }, [tracks, queue, shuffle]);
+
+  /** 15-second skip — the standard transport modifier (buttons, keys, headset). */
+  const skipBy = useCallback((seconds: number) => {
+    const a = audioRef.current;
+    if (!a) return;
+    const dur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : (current?.duration || 0);
+    const next = Math.max(0, a.currentTime + seconds);
+    a.currentTime = dur > 0 ? Math.min(next, dur) : next;
+    setPosition(a.currentTime);
+  }, [current?.duration]);
 
   useEffect(() => {
     const a = audioRef.current;
@@ -211,15 +229,67 @@ export default function PlayerPage() {
       });
       navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
       navigator.mediaSession.setActionHandler('nexttrack', () => step(1));
+      navigator.mediaSession.setActionHandler('seekbackward', () => skipBy(-15));
+      navigator.mediaSession.setActionHandler('seekforward', () => skipBy(15));
     }
     // preload the next track for gapless-ish transitions (same lookup as step)
-  }, [current, step]);
+  }, [current, step, skipBy]);
 
   const toggle = () => {
     const a = audioRef.current;
     if (!a) return;
     if (playing) { a.pause(); setPlaying(false); } else { a.play().then(() => setPlaying(true)).catch(() => {}); }
   };
+
+  // Sleep timer: pause playback when the countdown reaches zero.
+  useEffect(() => {
+    if (sleepMinutes <= 0) { setSleepLeft(0); return; }
+    setSleepLeft(sleepMinutes * 60);
+    const id = setInterval(() => {
+      setSleepLeft((left) => {
+        if (left <= 1) {
+          clearInterval(id);
+          audioRef.current?.pause();
+          setPlaying(false);
+          setSleepMinutes(0);
+          setMsg('تایمر خواب: پخش متوقف شد');
+          return 0;
+        }
+        return left - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [sleepMinutes]);
+
+  // Keyboard transport (ignored while typing in a field).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+      if (e.key === ' ') {
+        e.preventDefault();
+        const a = audioRef.current;
+        if (!a) return;
+        if (a.paused) a.play().then(() => setPlaying(true)).catch(() => {});
+        else { a.pause(); setPlaying(false); }
+      } else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'L') skipBy(15);
+      else if (e.key === 'ArrowLeft' || e.key === 'j' || e.key === 'J') skipBy(-15);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [skipBy]);
+
+  const moveInQueue = (id: string, dir: -1 | 1) => {
+    setQueue((q) => {
+      const i = q.findIndex((t) => t.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= q.length) return q;
+      const next = q.slice();
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  };
+  const removeFromQueue = (id: string) => setQueue((q) => q.filter((t) => t.id !== id));
 
   const pinOffline = (t: Track) => {
     navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url: t.streamUrl });
@@ -266,6 +336,7 @@ export default function PlayerPage() {
           {me && me.role && ['superadmin', 'editor'].includes(me.role) && (
             <a href="/admin" style={btnGhost}>{t(L, 'admin')}</a>
           )}
+          <a href="/wrapped" style={btnGhost}>Wrapped</a>
           {me ? (
             <>
               <span style={{ color: 'var(--muted)' }}>{me.displayName}</span>
@@ -332,9 +403,24 @@ export default function PlayerPage() {
           <a href={current.streamUrl.startsWith('http') ? current.streamUrl : `${API}${current.streamUrl}`} download style={btnGhost}>{t(L, 'download')}</a>
             <button onClick={() => current && pinOffline(current)} style={btnGhost}>آفلاین</button>
             <button onClick={() => setShowLyrics((v) => !v)} style={showLyrics ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>متن</button>
-            <button onClick={() => step(-1)} style={btnGhost}>قبلی</button>
+            <button onClick={() => step(-1)} style={btnGhost} title="ترک قبلی">⏮ قبلی</button>
+            <button onClick={() => skipBy(-15)} style={btnGhost} title="۱۵ ثانیه عقب (فلش چپ)">↺ ۱۵</button>
             <button onClick={toggle} style={btn}>{playing ? 'توقف' : 'پخش'}</button>
-            <button onClick={() => step(1)} style={btnGhost}>بعدی</button>
+            <button onClick={() => skipBy(15)} style={btnGhost} title="۱۵ ثانیه جلو (فلش راست)">۱۵ ↻</button>
+            <button onClick={() => step(1)} style={btnGhost} title="ترک بعدی">بعدی ⏭</button>
+            <select
+              title="تایمر خواب"
+              value={sleepMinutes}
+              onChange={(e) => setSleepMinutes(Number(e.target.value))}
+              style={{ ...btnGhost, padding: '6px 8px' }}
+            >
+              <option value={0}>تایمر خواب: خاموش</option>
+              <option value={15}>۱۵ دقیقه</option>
+              <option value={30}>۳۰ دقیقه</option>
+              <option value={45}>۴۵ دقیقه</option>
+              <option value={60}>۶۰ دقیقه</option>
+            </select>
+            {sleepMinutes > 0 && <span style={{ color: 'var(--muted)', fontSize: 12, alignSelf: 'center' }}>{fmt(sleepLeft)}</span>}
           </div>
         </div>
       )}
@@ -369,15 +455,23 @@ export default function PlayerPage() {
       )}
 
       {queueOpen && (
-        <div style={{ ...card, position: 'fixed', insetInline: 16, bottom: current ? 130 : 16, zIndex: 9, maxHeight: '40vh', overflowY: 'auto' }}>
-          <b style={{ display: 'block', marginBottom: 6 }}>صف پخش</b>
-          {(tracks.slice(0, 10)).map((t) => (
-            <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
-              <button onClick={() => play(t)} style={{ background: 'transparent', border: 'none', color: current?.id === t.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit' }}>
+        <div style={{ ...card, position: 'fixed', insetInline: 16, bottom: current ? 150 : 16, zIndex: 9, maxHeight: '46vh', overflowY: 'auto' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <b>صف پخش ({faNum(queue.length)})</b>
+            <button style={btnGhost} onClick={() => setQueueOpen(false)}>بستن</button>
+          </div>
+          {queue.slice(0, 30).map((t, i) => (
+            <div key={t.id} style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
+              <span style={{ color: 'var(--muted)', fontSize: 12, width: 20 }}>{faNum(i + 1)}</span>
+              <button onClick={() => play(t)} style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'transparent', border: 'none', color: current?.id === t.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {t.title} — {t.artistName}
               </button>
+              <button style={{ ...btnGhost, padding: '2px 8px' }} title="بالا" disabled={i === 0} onClick={() => moveInQueue(t.id, -1)}>↑</button>
+              <button style={{ ...btnGhost, padding: '2px 8px' }} title="پایین" disabled={i === queue.length - 1} onClick={() => moveInQueue(t.id, 1)}>↓</button>
+              <button style={{ ...btnGhost, padding: '2px 8px' }} title="حذف از صف" onClick={() => removeFromQueue(t.id)}>✕</button>
             </div>
           ))}
+          {queue.length === 0 && <span style={{ color: 'var(--muted)' }}>صف خالی است</span>}
         </div>
       )}
 
