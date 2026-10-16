@@ -157,6 +157,17 @@ srvA.close();
   ok('audit CSV export', res.status === 200 && (res.headers.get('content-type') ?? '').includes('text/csv') && text.includes('"action"') && text.includes('"actorEmail"'));
 }
 
+// 7b2. audit retention policy: read window, set it, purge now
+{
+  const before = await j('GET', '/admin/audit/retention', undefined, token);
+  ok('audit retention readable', before.status === 200 && typeof before.data?.days === 'number', JSON.stringify(before.data));
+  const set = await j('POST', '/admin/audit/retention', { days: 30 }, token);
+  ok('audit retention settable', set.status === 200 && set.data?.days === 30);
+  const purged = await j('POST', '/admin/audit/purge', {}, token);
+  ok('audit purge runs under the window', purged.status === 200 && typeof purged.data?.purged === 'number');
+  await j('POST', '/admin/audit/retention', { days: 0 }, token); // keep forever again
+}
+
 // 7c. backups: create → list → download (superadmin), then clean up the file
 {
   const made = await j('POST', '/admin/backups', {}, token);

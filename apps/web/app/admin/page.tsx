@@ -40,6 +40,7 @@ export default function AdminPage() {
   const [flags, setFlags] = useState<Record<string, boolean>>({});
   const [newKey, setNewKey] = useState('');
   const [audit, setAudit] = useState<AuditRow[]>([]);
+  const [auditDays, setAuditDays] = useState(0);
   const [deadDeliveries, setDeadDeliveries] = useState<DeliveryRow[]>([]);
   const [backups, setBackups] = useState<BackupRow[]>([]);
   const [schedJobs, setSchedJobs] = useState<ScheduledJobRow[]>([]);
@@ -89,6 +90,8 @@ export default function AdminPage() {
     if (can('audit', 'read')) {
       const au = await fetch(`${API}/api/v1/admin/audit?limit=50`, { headers: H() });
       if (au.ok) setAudit((await au.json()).entries ?? []);
+      const rt = await fetch(`${API}/api/v1/admin/audit/retention`, { headers: H() });
+      if (rt.ok) setAuditDays((await rt.json()).days ?? 0);
     }
     if (can('users', 'read')) {
       const u = await fetch(`${API}/api/v1/admin/users`, { headers: H() });
@@ -236,6 +239,22 @@ export default function AdminPage() {
     a.download = `jamio-audit-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  async function saveRetention() {
+    const res = await fetch(`${API}/api/v1/admin/audit/retention`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ days: auditDays }),
+    });
+    const d = await res.json().catch(() => ({}));
+    setMsg(res.ok ? `نگه‌داشت گزارش: ${d.days ? `${faNum(d.days)} روز` : 'همیشه'}` : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function purgeAuditNow() {
+    const res = await fetch(`${API}/api/v1/admin/audit/purge`, { method: 'POST', headers: { ...H() } });
+    const d = await res.json().catch(() => ({}));
+    setMsg(res.ok ? `حذف شد: ${faNum(d.purged)} رویداد قدیمی` : (d.error ?? 'خطا'));
+    load();
   }
 
   async function createBackup() {
@@ -760,6 +779,14 @@ export default function AdminPage() {
             ))}</tbody>
           </table>
           {audit.length === 0 && <span style={{ color: 'var(--muted)' }}>هنوز رویدادی ثبت نشده</span>}
+          {canWrite('audit') && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12, flexWrap: 'wrap' }}>
+              <label style={{ fontSize: 13, color: 'var(--muted)' }}>نگه‌داشت گزارش (روز، ۰ = همیشه):</label>
+              <input type="number" min={0} value={auditDays} onChange={(e) => setAuditDays(Number(e.target.value))} style={{ ...input, width: 90 }} />
+              <button style={btnGhost} onClick={saveRetention}>ذخیره</button>
+              <button style={btnGhost} onClick={purgeAuditNow}>حذف قدیمی‌ها</button>
+            </div>
+          )}
         </section>
       )}
 

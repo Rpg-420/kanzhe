@@ -35,6 +35,26 @@ export async function setConfigFlag(key: string, value: boolean) {
   });
 }
 
+/**
+ * Numeric settings (e.g. `auditRetentionDays`) share the `Config` table with the
+ * boolean flags, stored as strings. Unset → the caller's fallback, so a fresh DB
+ * behaves like a migrated one.
+ */
+export async function getConfigNumber(key: string, fallback: number): Promise<number> {
+  const row = await prisma.config.findUnique({ where: { key } });
+  if (!row) return fallback;
+  const n = Number(row.value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export async function setConfigValue(key: string, value: string) {
+  return prisma.config.upsert({
+    where: { key },
+    update: { value },
+    create: { key, value },
+  });
+}
+
 async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
   return requirePermission(req, 'config', 'write');
 }

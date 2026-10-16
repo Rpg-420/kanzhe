@@ -2,6 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { requirePermission } from './acl';
+import { getConfigNumber, setConfigValue } from './config';
+
+/** Settings key for the audit retention window (days; 0 = keep forever). */
+export const AUDIT_RETENTION_KEY = 'auditRetentionDays';
 
 /**
  * Admin audit log (docs/ADMIN.md §1): every admin mutation records who/what,
@@ -63,6 +67,18 @@ export async function auditFromReq(
   await recordAudit({ actorId: user?.id, actorEmail: user?.email, action, targetType: target?.type, targetId: target?.id, before, after, meta });
 }
 
+/**
+ * Retention sweep (docs/ADMIN.md §1 — "retention policy"). Deletes audit rows
+ * older than `days`; `days <= 0` means "keep forever" and does nothing. Returns
+ * how many rows were removed.
+ */
+export async function purgeOldAudit(days: number): Promise<number> {
+  if (!Number.isFinite(days) || days <= 0) return 0;
+  const cutoff = new Date(Date.now() - days * 86_400_000);
+  const res = await prisma.auditLog.deleteMany({ where: { createdAt: { lt: cutoff } } });
+  return res.count;
+}
+
 export async function registerAuditRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/audit', async (req, reply) => {
     if (!(await requirePermission(req, 'audit', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
@@ -106,5 +122,31 @@ export async function registerAuditRoutes(app: FastifyInstance) {
       .header('content-type', 'text/csv; charset=utf-8')
       .header('content-disposition', `attachment; filename="jamio-audit-${new Date().toISOString().slice(0, 10)}.csv"`)
       .send(csv);
+  });
+
+  /** Current audit retention window (days; 0 = keep forever). */
+  app.get('/api/v1/admin/audit/retention', async (req, reply) => {
+    if (!(await requirePermission(req, 'audit', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    return { days: await getConfigNumber(AUDIT_RETENTION_KEY, 0) };
+  });
+
+  /** Set the retention window; the scheduler then prunes on its own cadence. */
+  app.post('/api/v1/admin/audit/retention', async (req, reply) => {
+    if (!(await requirePermission(req, 'audit', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { days } = (req.body ?? {}) as { days?: unknown };
+    const n = Number(days);
+    if (!Number.isFinite(n) || n < 0) return reply.code(400).send({ error: 'days باید عددی ≥ ۰ باشد.' });
+    await setConfigValue(AUDIT_RETENTION_KEY, String(Math.floor(n)));
+    await auditFromReq(req, 'audit.retention', undefined, undefined, { days: Math.floor(n) });
+    return { days: Math.floor(n) };
+  });
+
+  /** Purge now, honouring the stored window (0 = keep forever → purge nothing). */
+  app.post('/api/v1/admin/audit/purge', async (req, reply) => {
+    if (!(await requirePermission(req, 'audit', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const days = await getConfigNumber(AUDIT_RETENTION_KEY, 0);
+    const purged = await purgeOldAudit(days);
+    await auditFromReq(req, 'audit.purge', undefined, undefined, { days, purged });
+    return { days, purged };
   });
 }
