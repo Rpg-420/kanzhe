@@ -4,8 +4,13 @@ import path from 'node:path';
 import { createReadStream, statSync } from 'node:fs';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { SOURCES, runSource, sourceHealth } from './sourcer';
+import { SOURCES, runSource, sourceHealth, persist } from './sourcer';
 import { slugify, probeStream } from './lib';
+import { buildTrackSearchText } from './lib/search-core';
+import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
+
+const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
+const quarantineFile = (id: string) => path.join(QUARANTINE_DIR, `${id}.json`);
 
 async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
   const user = await userFromRequest(req);
@@ -18,12 +23,14 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/sources', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const health = await sourceHealth();
+    const configs = await prisma.sourceConfig.findMany();
     const defs = SOURCES.map((s) => {
       const h = health.find((x) => x.source === s.key);
       return {
         key: s.key,
         label: s.label,
         strategy: s.strategy,
+        enabled: configs.find((c) => c.key === s.key)?.enabled ?? true,
         lastRunAt: h?._max.createdAt ?? null,
         totalItems: h?._sum.itemsCount ?? 0,
         runs: h?._count ?? 0,
@@ -91,9 +98,10 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       if (!a) continue;
       const slug = slugify(`${artist}-${title}`, 'local');
       const cover = tags.picture ? `data:${tags.picture.format};base64,${tags.picture.data.toString('base64')}` : undefined;
+      const searchText = buildTrackSearchText(title, artist);
       await prisma.track.upsert({
         where: { slug },
-        update: { streamUrl: `/api/v1/media/${slug}`, sourceUrl: full, duration: tags.duration ?? 0, hasMeasuredStream: true },
+        update: { streamUrl: `/api/v1/media/${slug}`, sourceUrl: full, duration: tags.duration ?? 0, hasMeasuredStream: true, searchText },
         create: {
           slug,
           title,
@@ -108,6 +116,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
           sourceUrl: full,
           duration: tags.duration ?? 0,
           hasMeasuredStream: true,
+          searchText,
         },
       });
       saved += 1;
@@ -124,11 +133,17 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const file = track.sourceUrl ?? '';
     if (!file || !fs.existsSync(file)) return reply.code(404).send({ error: 'file missing' });
     const size = statSync(file).size;
+    if (size === 0) return reply.code(416).headers({ 'Content-Range': 'bytes */0' }).send();
     const range = req.headers.range;
     if (range) {
       const m = /bytes=(\d+)-(\d*)/.exec(range);
       const start = m ? parseInt(m[1], 10) : 0;
-      const end = m && m[2] ? parseInt(m[2], 10) : Math.min(start + 1_000_000, size - 1);
+      if (!Number.isFinite(start) || start >= size) {
+        return reply.code(416).headers({ 'Content-Range': `bytes */${size}` }).send();
+      }
+      let end = m && m[2] ? parseInt(m[2], 10) : Math.min(start + 1_000_000, size - 1);
+      end = Math.min(end, size - 1);
+      if (end < start) end = size - 1;
       const stream = createReadStream(file, { start, end });
       return reply.code(206).headers({ 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1), 'Content-Type': 'audio/mpeg' }).send(stream);
     }
@@ -161,6 +176,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   app.post('/api/v1/admin/tracks/:id', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
+    const existing = await prisma.track.findUnique({ where: { id } });
+    if (!existing) return reply.code(404).send({ error: 'not found' });
     const { title, artistName, coverUrl, streamUrl, isFeatured } = (req.body ?? {}) as Record<string, unknown>;
     const data: Record<string, unknown> = {};
     if (typeof title === 'string' && title.trim()) data.title = title.trim();
@@ -173,15 +190,161 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       data.streamUrl = streamUrl;
     }
     if (typeof isFeatured === 'boolean') data.isFeatured = isFeatured;
+    // Keep the search corpus in step when the identity fields change.
+    if (data.title !== undefined || data.artistName !== undefined) {
+      data.searchText = buildTrackSearchText(
+        (data.title as string) ?? existing.title,
+        (data.artistName as string) ?? existing.artistName,
+      );
+    }
     const track = await prisma.track.update({ where: { id }, data });
     return { track };
   });
 
+  /**
+   * Delete → restorable quarantine (ADMIN.md: nothing hard-deleted by accident).
+   * The full row is written to `.quarantine/<id>.json` first, then removed.
+   */
   app.post('/api/v1/admin/tracks/:id/delete', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
+    const track = await prisma.track.findUnique({ where: { id } });
+    if (!track) return reply.code(404).send({ error: 'not found' });
+    fs.mkdirSync(QUARANTINE_DIR, { recursive: true });
+    fs.writeFileSync(quarantineFile(id), JSON.stringify({ ...track, _quarantinedAt: new Date().toISOString() }, null, 2));
     await prisma.track.delete({ where: { id } });
-    return { ok: true, note: 'quarantine/pending' };
+    return { ok: true, quarantined: true };
+  });
+
+  /** Quarantine listing — schema is applied by requireAdmin above. */
+  app.get('/api/v1/admin/quarantine', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!fs.existsSync(QUARANTINE_DIR)) return { items: [] };
+    const items = fs.readdirSync(QUARANTINE_DIR)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => {
+        try {
+          const t = JSON.parse(fs.readFileSync(path.join(QUARANTINE_DIR, f), 'utf8')) as Record<string, unknown>;
+          return { id: t.id as string, title: t.title as string, artistName: t.artistName as string, quarantinedAt: t._quarantinedAt as string };
+        } catch { return null; }
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    return { items };
+  });
+
+  app.post('/api/v1/admin/quarantine/:id/restore', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const file = quarantineFile(id);
+    if (!fs.existsSync(file)) return reply.code(404).send({ error: 'not found' });
+    const t = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, any>;
+    let artistId: string | null = (t.artistId as string) ?? null;
+    if (artistId) {
+      const a = await prisma.artist.findUnique({ where: { id: artistId } });
+      if (!a) artistId = null;
+    }
+    try {
+      await prisma.track.create({
+        data: {
+          id: t.id, slug: t.slug, title: t.title, artistName: t.artistName, artistId,
+          albumTitle: t.albumTitle ?? null, coverUrl: t.coverUrl ?? null, streamUrl: t.streamUrl,
+          duration: t.duration ?? 0, qualityBitrate: t.qualityBitrate ?? 320, source: t.source ?? 'LOCAL',
+          sourceId: t.sourceId ?? null, sourceUrl: t.sourceUrl ?? null,
+          hasMeasuredStream: Boolean(t.hasMeasuredStream), syncedLyrics: t.syncedLyrics ?? null,
+          searchText: t.searchText ?? buildTrackSearchText(t.title, t.artistName),
+          isFeatured: Boolean(t.isFeatured),
+        },
+      });
+    } catch (err: any) {
+      return reply.code(409).send({ error: err?.message ?? 'restore failed' });
+    }
+    fs.unlinkSync(file);
+    return { ok: true };
+  });
+
+  // ── Download pipeline: discovery → real file ─────────────────────────────
+  app.get('/api/v1/admin/downloads', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const tasks = await prisma.downloadTask.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+    return { tasks };
+  });
+
+  /** Pull discovery items (Deezer charts or iTunes podcasts) into the task queue. */
+  app.post('/api/v1/admin/downloads/discover', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { kind, q, limit } = (req.body ?? {}) as { kind?: string; q?: string; limit?: number };
+    let items: DiscoveredItem[] = [];
+    try {
+      if (kind === 'podcasts') {
+        if (!q?.trim()) return reply.code(400).send({ error: 'برای پادکست، پارامتر q لازم است' });
+        items = await searchItunesPodcasts(q.trim(), limit ?? 20);
+      } else {
+        items = await fetchDeezerChart(limit ?? 30);
+      }
+    } catch (err) {
+      return reply.code(502).send({ error: 'کشف انجام نشد', detail: (err as Error)?.message });
+    }
+    const created = await prisma.downloadTask.createMany({
+      data: items.map((i) => ({
+        title: i.title, artist: i.artist, kind: i.kind, source: i.source, externalId: i.externalId, coverUrl: i.coverUrl ?? null,
+      })),
+      skipDuplicates: true,
+    });
+    return { discovered: items.length, created: created.count };
+  });
+
+  /** Attach a real stream to a task — probed before anything is stored. */
+  app.post('/api/v1/admin/downloads/:id/attach', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const { streamUrl } = (req.body ?? {}) as { streamUrl?: string };
+    const task = await prisma.downloadTask.findUnique({ where: { id } });
+    if (!task) return reply.code(404).send({ error: 'not found' });
+    if (!streamUrl || !streamUrl.startsWith('http')) return reply.code(400).send({ error: 'streamUrl معتبر (http) لازم است' });
+
+    const source = task.source === 'ITUNES' ? 'PODCAST' : 'DEEZER';
+    const ok = await persist({
+      title: task.title,
+      artist: task.artist,
+      streamUrl,
+      source,
+      coverUrl: task.coverUrl ?? undefined,
+      sourceUrl: task.source === 'ITUNES' && task.externalId ? `https://podcasts.apple.com/podcast/id${task.externalId}` : undefined,
+      sourceId: `${task.source.toLowerCase()}-${task.externalId ?? id}`,
+    });
+    if (!ok) {
+      await prisma.downloadTask.update({ where: { id }, data: { status: 'FAILED', streamUrl, error: 'پروب استریم رد شد' } });
+      return reply.code(422).send({ error: 'استریم پروب نشد — چیزی ذخیره نشد' });
+    }
+    const track = await prisma.track.findFirst({ where: { streamUrl } });
+    await prisma.downloadTask.update({ where: { id }, data: { status: 'DONE', streamUrl, trackId: track?.id ?? null, error: null } });
+    return { ok: true, trackId: track?.id ?? null };
+  });
+
+  app.delete('/api/v1/admin/downloads/:id', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    await prisma.downloadTask.deleteMany({ where: { id } });
+    return { ok: true };
+  });
+
+  // ── Source registry: enable/disable without touching code ────────────────
+  app.get('/api/v1/admin/source-config', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    return { configs: await prisma.sourceConfig.findMany() };
+  });
+
+  app.post('/api/v1/admin/source-config/:key', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { key } = req.params as { key: string };
+    if (!SOURCES.some((s) => s.key === key)) return reply.code(404).send({ error: 'unknown source' });
+    const { enabled } = (req.body ?? {}) as { enabled?: boolean };
+    const config = await prisma.sourceConfig.upsert({
+      where: { key },
+      update: { enabled: Boolean(enabled) },
+      create: { key, enabled: Boolean(enabled) },
+    });
+    return { config };
   });
 }
 

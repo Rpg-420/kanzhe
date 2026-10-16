@@ -27,9 +27,9 @@ export default function TrackEditor({ t, token, H }: { t: T; token: string; H: (
           if (res.ok) { setFeatured(!featured); setSaved(featured ? 'از ویژه خارج شد' : 'ویژه شد'); }
         }}>{featured ? 'خروج از ویژه' : 'ویژه'}</button>
         <button style={{ ...btnGhost, color: '#e05565' }} onClick={async () => {
-          if (!confirm(`حذف «${t.title}»؟`)) return;
+          if (!confirm(`«${t.title}» به قرنطینه برود؟ (قابل بازیابی)`)) return;
           const res = await fetch(`${API}/api/v1/admin/tracks/${t.id}/delete`, { method: 'POST', headers: H() });
-          setSaved(res.ok ? 'حذف شد' : 'خطا');
+          setSaved(res.ok ? 'به قرنطینه رفت' : 'خطا');
         }}>حذف</button>
         {saved && <span style={{ color: 'var(--accent)', alignSelf: 'center' }}>{saved}</span>}
       </div>

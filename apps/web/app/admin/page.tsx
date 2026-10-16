@@ -5,14 +5,16 @@
  * Everything here reads real ledgers; every action is a real one.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { faNum } from '@jamiomusic/core';
 import TrackEditor from './TrackEditor';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
-const faNum = (n: number | string) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 
-interface SourceRow { key: string; label: string; strategy: string; lastRunAt: string | null; totalItems: number; runs: number }
+interface SourceRow { key: string; label: string; strategy: string; enabled: boolean; lastRunAt: string | null; totalItems: number; runs: number }
 interface JobRow { id: string; source: string; status: string; itemsCount: number; message: string | null; createdAt: string }
 interface UserRow { id: string; email: string; displayName: string; role: string }
+interface QuarantineRow { id: string; title: string; artistName: string; quarantinedAt: string }
+interface DownloadRow { id: string; title: string; artist: string; kind: string; source: string; status: string; streamUrl: string | null; trackId: string | null; error: string | null; createdAt: string }
 
 export default function AdminPage() {
   const [token, setToken] = useState<string | null>(null);
@@ -23,6 +25,8 @@ export default function AdminPage() {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [editList, setEditList] = useState<Array<{ id: string; title: string; artistName: string; coverUrl: string | null; isFeatured: boolean }>>([]);
+  const [quarantine, setQuarantine] = useState<QuarantineRow[]>([]);
+  const [downloads, setDownloads] = useState<DownloadRow[]>([]);
 
   const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
 
@@ -34,6 +38,12 @@ export default function AdminPage() {
     setRole(my.role);
     const src = await fetch(`${API}/api/v1/admin/sources`, { headers: H() });
     if (src.ok) { const d = await src.json(); setSources(d.sources ?? []); setJobs(d.recentJobs ?? []); }
+    if (my.role === 'superadmin' || my.role === 'editor') {
+      const q = await fetch(`${API}/api/v1/admin/quarantine`, { headers: H() });
+      if (q.ok) setQuarantine((await q.json()).items ?? []);
+      const dl = await fetch(`${API}/api/v1/admin/downloads`, { headers: H() });
+      if (dl.ok) setDownloads((await dl.json()).tasks ?? []);
+    }
     if (my.role === 'superadmin') {
       const u = await fetch(`${API}/api/v1/admin/users`, { headers: H() });
       if (u.ok) setUsers((await u.json()).users ?? []);
@@ -48,6 +58,41 @@ export default function AdminPage() {
     const data = await res.json();
     setBusy('');
     setMsg(res.ok ? `${key}: ${data.saved} از ${data.seen} ذخیره شد` : (data.error ?? 'خطا'));
+    load();
+  }
+
+  async function toggleSource(key: string, enabled: boolean) {
+    const res = await fetch(`${API}/api/v1/admin/source-config/${key}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ enabled }),
+    });
+    setMsg(res.ok ? `منبع ${key} ${enabled ? 'فعال' : 'غیرفعال'} شد` : 'خطا');
+    load();
+  }
+
+  async function discover(kind: 'chart' | 'podcasts', q: string, limit: number) {
+    setBusy('discover'); setMsg('');
+    const res = await fetch(`${API}/api/v1/admin/downloads/discover`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ kind, q, limit }),
+    });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    setMsg(res.ok ? `${faNum(d.discovered)} مورد کشف شد — ${faNum(d.created)} تازه به صف اضافه شد` : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function attachStream(id: string, streamUrl: string) {
+    setBusy(id); setMsg('');
+    const res = await fetch(`${API}/api/v1/admin/downloads/${id}/attach`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ streamUrl }),
+    });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    setMsg(res.ok ? 'استریم تأیید و ترک ساخته شد' : (d.error ?? 'خطا'));
+    load();
+  }
+
+  async function deleteDownload(id: string) {
+    await fetch(`${API}/api/v1/admin/downloads/${id}`, { method: 'DELETE', headers: H() });
     load();
   }
 
@@ -67,10 +112,10 @@ export default function AdminPage() {
     );
   }
 
-  if (!token) return <main style={wrap}><p style={{ color: 'var(--muted)' }}>برای پنل ادمین ابتدا در صفحهی اصلی وارد شو.</p></main>;
+  if (!token) return <main id="main" style={wrap}><p style={{ color: 'var(--muted)' }}>برای پنل ادمین ابتدا در صفحهی اصلی وارد شو.</p></main>;
 
   return (
-    <main style={wrap}>
+    <main id="main" style={wrap}>
       <header style={headerRow}>
         <h1 style={{ fontSize: 26, margin: 0 }}>پنل مدیریت</h1>
         <a href="/" style={{ color: 'var(--accent)' }}>← بازگشت به پلیر</a>
@@ -84,11 +129,17 @@ export default function AdminPage() {
             <li key={s.key} style={row}>
               <div style={{ flex: 1 }}>
                 <b>{s.label}</b>
+                <span style={{ marginInlineStart: 8, fontSize: 12, color: s.enabled ? 'var(--accent)' : '#e05565' }}>
+                  {s.enabled ? '● فعال' : '● غیرفعال'}
+                </span>
                 <div style={{ color: 'var(--muted)', fontSize: 12 }}>
                   {faNum(s.totalItems)} آیتم ذخیرهشده · آخرین اجرا {s.lastRunAt ? new Date(s.lastRunAt).toLocaleString('fa-IR') : '—'}
                 </div>
               </div>
-              <button style={btn} disabled={busy === s.key} onClick={() => runSource(s.key)}>
+              <button style={btnGhost} onClick={() => toggleSource(s.key, !s.enabled)}>
+                {s.enabled ? 'غیرفعال کن' : 'فعال کن'}
+              </button>
+              <button style={btn} disabled={busy === s.key || !s.enabled} onClick={() => runSource(s.key)}>
                 {busy === s.key ? 'در حال اجرا…' : 'اجرا'}
               </button>
             </li>
@@ -105,6 +156,51 @@ export default function AdminPage() {
               fields={[{ name: 'title', ph: 'عنوان' }, { name: 'artistName', ph: 'هنرمند' }, { name: 'streamUrl', ph: 'URL استریم' }]} />
             <Form path="/api/v1/admin/import-dir" label="ایمپورت پوشهی MP3 محلی"
               fields={[{ name: 'dir', ph: 'مسیر پوشه روی سرور (مثلا C:\\Music\\mp3)' }]} />
+          </div>
+        </section>
+      )}
+
+      {(role === 'superadmin' || role === 'editor') && (
+        <section style={card}>
+          <h2 style={h2}>کشف و صف دانلود</h2>
+          <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
+            کشف چیزی را پخشپذیر نمیکند — آیتمها فقط به صف میروند؛ تا وقتی استریم واقعی وصل و پروب نشود، ترکی ساخته نمیشود.
+          </p>
+          <form onSubmit={(e) => {
+            e.preventDefault();
+            const fd = new FormData(e.currentTarget);
+            discover((fd.get('kind') as 'chart' | 'podcasts') ?? 'chart', String(fd.get('q') ?? ''), Number(fd.get('limit') ?? 20));
+          }} style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+            <select name="kind" style={{ ...input, maxWidth: 200 }} defaultValue="chart">
+              <option value="chart">چارت Deezer</option>
+              <option value="podcasts">پادکست iTunes</option>
+            </select>
+            <input name="q" placeholder="عبارت جستوجو (برای پادکست)" style={input} />
+            <input name="limit" type="number" defaultValue={20} min={1} max={100} style={{ ...input, maxWidth: 90 }} />
+            <button style={btn} disabled={busy === 'discover'}>{busy === 'discover' ? '…' : 'کشف'}</button>
+          </form>
+          <div style={{ display: 'grid', gap: 8 }}>
+            {downloads.map((d) => (
+              <div key={d.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10 }}>
+                <div style={row}>
+                  <div style={{ flex: 1 }}>
+                    <b>{d.title}</b> — <span style={{ color: 'var(--muted)' }}>{d.artist}</span>
+                    <span style={{ marginInlineStart: 8, fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? '#e05565' : 'var(--muted)' }}>
+                      {d.status} · {d.source}
+                    </span>
+                    {d.error && <div style={{ color: '#e05565', fontSize: 12 }}>{d.error}</div>}
+                  </div>
+                  <button style={btnGhost} onClick={() => deleteDownload(d.id)}>حذف</button>
+                </div>
+                {d.status !== 'DONE' && (
+                  <form onSubmit={(e) => { e.preventDefault(); const u = new FormData(e.currentTarget).get('streamUrl') as string; if (u) attachStream(d.id, u); }} style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <input name="streamUrl" placeholder="URL استریم واقعی (mp3/m4a)" style={input} />
+                    <button style={btn} disabled={busy === d.id}>{busy === d.id ? '…' : 'وصل و پروب'}</button>
+                  </form>
+                )}
+              </div>
+            ))}
+            {downloads.length === 0 && <span style={{ color: 'var(--muted)' }}>صف خالی است</span>}
           </div>
         </section>
       )}
@@ -157,6 +253,29 @@ export default function AdminPage() {
         </div>
       </section>
 
+      {(role === 'superadmin' || role === 'editor') && (
+        <section style={card}>
+          <h2 style={h2}>قرنطینه ({faNum(quarantine.length)})</h2>
+          <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
+            حذف در این پنل واقعاً پاک نمیکند — ردیف کامل در سرور ذخیره و از اینجا قابل بازیابی است.
+          </p>
+          <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 6 }}>
+            {quarantine.map((q) => (
+              <li key={q.id} style={row}>
+                <span><b>{q.title}</b> — <span style={{ color: 'var(--muted)' }}>{q.artistName}</span></span>
+                <button style={btnGhost} onClick={async () => {
+                  const res = await fetch(`${API}/api/v1/admin/quarantine/${q.id}/restore`, { method: 'POST', headers: H() });
+                  const d = await res.json().catch(() => ({}));
+                  setMsg(res.ok ? 'بازیابی شد' : (d.error ?? 'خطا'));
+                  load();
+                }}>بازیابی</button>
+              </li>
+            ))}
+            {quarantine.length === 0 && <li style={{ color: 'var(--muted)' }}>خالی است</li>}
+          </ul>
+        </section>
+      )}
+
       <p style={{ color: 'var(--muted)', fontSize: 12 }}>
         فقط اعداد واقعی از جدولها — هیچ metric ساختگیای در این پنل ممنوع است.
       </p>
@@ -169,6 +288,7 @@ const headerRow: React.CSSProperties = { display: 'flex', justifyContent: 'space
 const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 18px', marginBottom: 16 };
 const h2: React.CSSProperties = { fontSize: 17, margin: '0 0 10px' };
 const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '8px 16px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
+const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontFamily: 'inherit' };
 const input: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '8px 12px', fontFamily: 'inherit', width: '100%' };
 const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
 const table: React.CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: 13 };
