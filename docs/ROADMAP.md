@@ -9,8 +9,10 @@
 ## Phase 0 — Bootstrap ✅ DONE
 
 - [x] Repo, docs, license (AGPL-3.0), backlog
-- [x] Monorepo skeleton — **npm workspaces** (not turbo) with `apps/web`,
-      `apps/api`, `apps/mobile`, `apps/desktop`, `packages/core`; health endpoint
+- [x] Monorepo skeleton — **npm workspaces** with `apps/web`,
+      `apps/api`, `apps/mobile`, `apps/desktop`, `packages/core`; health endpoint;
+      **Turborepo** installed for optional task running (`npx turbo run typecheck`),
+      while CI uses the npm scripts directly
 - [x] CI — typecheck + tests (`.github/workflows/ci.yml`); tag-driven release
       workflow (`.github/workflows/release.yml`); `turbo.json` is present for
       optional task running (`npx turbo run build`), CI uses npm directly

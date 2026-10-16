@@ -16,11 +16,12 @@
 6. Bilingual docs (fa/en) — Persian is the primary language, keep RTL layouts
    in mind for every new component.
 
-## Dev quick-start (once the skeleton lands)
+## Dev quick-start
 
 ```bash
-pnpm i
-docker compose up -d        # postgres
-pnpm dev                    # api + web with hot reload
-pnpm test && pnpm lint
+npm install
+docker compose up -d        # postgres (plus api + web if you omit -d targets)
+npm run dev:api             # api on :4001
+npm run dev:web             # web on :3100
+npm run typecheck && npm test
 ```

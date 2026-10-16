@@ -12,6 +12,12 @@ admin). It encodes four sources: the **unslop** anti-AI-design canon, the
 collection, and the **لحن من (lahne-man)** Persian tone rules — each mapped to a
 concrete practice below.
 
+> **Status (2026-10-16):** this is the binding design *spec*. The web app today
+> keeps its design tokens as CSS variables in `apps/web/app/globals.css`
+> (dark-first, accent `#1db9a3`) and uses Vazirmatn; the `packages/ui`
+> token/component package is **planned**. "Installed skills" below are
+> build-machine tooling, not repo dependencies.
+
 ---
 
 ## 1. Typography — Persian from the font file up
@@ -92,7 +98,8 @@ finding before the PR. Non-negotiable for landing-page surfaces.
 - Dark-first palettes; accent color may derive from the current album art
   (theme-from-art idea) but must pass AA contrast (4.5:1 body, 3:1 large).
 - Spacing scale 4/8/12/16/24/32/48; border radius tokens (sm 8 / md 12 / lg 20 /
-  full) — no one-off values; everything via `packages/ui` tokens.
+  full) — no one-off values; everything via `packages/ui` tokens (planned —
+  today: CSS variables in `apps/web/app/globals.css`).
 - Motion: 150–250ms, ease-out; page transitions subordinate to the player.
   TV-off transitions, spring physics on drag interactions only.
 - Empty states always show: what this list will contain + the one action that

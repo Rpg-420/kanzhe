@@ -5,6 +5,22 @@ system does automatically must be visible, understandable, editable and
 overridable in the admin panel** — and every dashboard number must trace to a
 real table.
 
+> **Status (2026-10-16):** this document describes the *target* admin surface.
+> **Shipped today:** sources health + manual run + enable/disable, users list,
+> editable tracks, restorable quarantine, and the discovery→`DownloadTask` queue.
+> Everything else below is roadmap, not implemented yet.
+
+## 0. Shipped vs target (quick map)
+
+| Shipped now | Target (roadmap) |
+|---|---|
+| Sources health + run-now + enable/disable | Per-module ACL, audit log, impersonation |
+| Users list (superadmin) | Per-user management (tier, ban/mute, force-logout, devices) |
+| Editable tracks (title/artist/cover/feature) | Merge duplicates, re-probe stream, quality ladder |
+| Delete → restorable quarantine | Reason field + bulk restore |
+| Discovery → DownloadTask queue + probe-gated promote | Auto-fulfilling crawlers, attempt/backoff detail view |
+| Source registry + run ledger | Scheduled-jobs UI, config flags, backups, auto-playlists |
+
 ## 1. Admin roles & audit
 
 - Roles: `superadmin` · `editor` (content) · `moderator` (reports/comments) ·

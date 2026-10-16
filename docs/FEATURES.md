@@ -3,15 +3,15 @@
 > ✅ = v1 (MVP) · 🌙 = v2 · 🔮 = v3/backlog. The full idea-space lives in
 > [IDEAS-BACKLOG.md](IDEAS-BACKLOG.md).
 
-## Player core (✅ v1)
+## Player core
 
-- Gapless playback, shuffle, repeat one/all, seek, 15s skip
-- Queue: drag-reorder, play-next, add-to-queue, **persists across sessions & devices**
-- Full-screen Now Playing with:
-  - synced (LRC/timed) lyrics + karaoke line highlight 🔮
-  - mini-player, swipe-back, queue panel
-- Sleep timer - crossfade 🌙 - 10-band equalizer 🌙
-- Offline: pin tracks/playlists (PWA cache on web; app storage on mobile)
+- ✅ v1: play/pause, prev/next, seek, shuffle, repeat one/all, MediaSession
+  (lockscreen) controls, next-track preload
+- 🌙 gapless (sample-accurate), crossfade, 10-band equalizer, sleep timer, 15s skip
+- ✅ v1 queue (next/prev over the catalogue); 🌙 drag-reorder / play-next / add-to-queue
+- Lyrics: ✅ synced (LRCLIB, LRC/timed) in the player pane; 🔮 karaoke highlight
+- 🌙 full-screen Now Playing, mini-player, swipe-back, queue panel
+- ✅ Offline: pin tracks/playlists (PWA cache on web; app storage on mobile)
 
 ## Library & discovery (✅ v1)
 
@@ -26,21 +26,22 @@
 - Playlist porting: import from Spotify/YouTube Music/Deezer links via
   ISRC/fuzzy matching (SongMirror pattern) 🌙
 
-## Multi-device (✅ v1)
+## Multi-device
 
-- One account → all devices: playlists, likes, recently-played, resume position
-- "Continue on this device" handoff 🌙
-- Listen Together (synced rooms) 🔮
+- ✅ One account → all devices: playlists, likes, recently-played
+- ✅ Resume position / cross-device handoff (`DeviceSync`, `GET/PUT /api/v1/sync`)
+- ✅ Listen Together (synced rooms — REST + WebSocket hub)
 
 ## Self-hosting (✅ v1)
 
 - `docker compose up` with one `.env`
 - Admin dashboard: source health (live ledgers), users, analytics (honest
   numbers only), download-task queue
-- Open API (typed, documented with Scalar/Swagger) + API keys for bots 🔮
+- Open API (typed; live Swagger UI at `/docs`) + API keys for bots 🔮
 
 ## Extras planned
 
-- Podcasts (shows/episodes, playback at 1x-2x, subscriptions) ✅-ish v1
+- Podcasts: ✅ discovery via iTunes (lands in the download queue);
+  🌙 show/episode playback, 1x–2x speed, subscriptions
 - Widgets (home-screen mini player) 🌙 · CarPlay/Android Auto 🔮
 - Reels/short-video music clips 🌙 · Karaoke record 🔮

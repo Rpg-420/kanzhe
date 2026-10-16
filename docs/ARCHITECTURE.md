@@ -1,7 +1,11 @@
 # Architecture
 
-> Status: plan v1 (bootstrap). Written before any line of production code —
-> reviewed against the lessons of the Jamio platform (harmoniq) where the same
+> **Status:** the v1 *plan* (written before the first line of code) with
+> implementation notes added 2026-10-16. Where plan and code differ, the note
+> says so — the live schema (`apps/api/prisma/schema.prisma`) and the routes
+> (`apps/api/src/*`) are the source of truth.
+>
+> Reviewed against the lessons of the Jamio platform (harmoniq) where the same
 > problem space was built once already.
 
 ## 1. Monorepo layout
@@ -10,23 +14,29 @@
 mymusic/
 ├── apps/
 │   ├── web/          # Next.js 15 PWA — the main player (RTL-first, bilingual)
-│   ├── api/          # Fastify + Prisma + PostgreSQL — the server
+│   ├── api/          # Fastify + Prisma + PostgreSQL — the server (hosts sourcer/)
 │   ├── mobile/       # Expo / React Native — Android + iOS
-│   └── desktop/      # Tauri shell (wraps the web player for Win/macOS/Linux)
+│   └── desktop/      # Tauri v2 shell (wraps the web player for Win/macOS/Linux)
 ├── packages/
-│   ├── core/         # shared types + api-client (single contract for all apps)
-│   ├── ui/           # shared design system (tokens, RTL-aware components)
-│   └── sourcer/      # pluggable music-source layers (crawlers, chart feeds)
+│   └── core/         # shared types, formatters, PlayerEngine, i18n contract
+│                     # packages/ui and packages/sourcer are PLANNED, not built
 ├── docs/
-├── docker-compose.yml        # dev: postgres + api + web
-├── docker-compose.remote.yml # prod: self-hosting recipe
+├── docker-compose.yml        # dev: postgres + migrate + api + web
 └── turbo.json
 ```
 
-**Rule:** every app consumes the server through `packages/core`'s typed client.
-No app talks to Prisma directly except `apps/api`.
+**Rule:** every app consumes the server through the shared contract in
+`packages/core` (the typed api-client belongs here but is **planned** — today
+clients call `fetch` directly). No app talks to Prisma directly except
+`apps/api`.
 
-## 2. Server core models (v0)
+## 2. Server core models
+
+> The **v0 sketch** below is kept for context. The live schema is
+> `apps/api/prisma/schema.prisma`; it differs where noted: `DeviceSync` is keyed
+> by `userId` only (per-device keys are planned), `SourceConfig` (key + enabled)
+> replaced the `Source` table, and `DownloadTask` carries
+> `(title, artist, source, status, streamUrl?)` rather than a normalized identity.
 
 ```
 Track        (id, title, artistName, albumTitle, coverUrl, streamUrl, bitrate,
@@ -43,7 +53,9 @@ DeviceSync   (userId, deviceId, lastKnownPosition per track, queue snapshot)
 
 ## 3. The source-sourcer plugin system
 
-`packages/sourcer` defines one interface; everything else implements it:
+`apps/api/src/sourcer` defines the plugins today (`SourceDef` + `SOURCES` +
+`runSource`, with a run ledger); extracting them into a `packages/sourcer`
+package is planned. The intended interface:
 
 ```ts
 export interface MusicSource {
@@ -79,14 +91,15 @@ export interface MusicSource {
 
 ## 4. Playback stack
 
-- Web: native `HTMLAudioElement` with **gapless** via Web Audio scheduling,
-  MediaSession API (lockscreen controls), offline via Service Worker + Cache
-  Storage for pinned tracks/playlists.
+- Web: native `HTMLAudioElement` with next-track **preloading** for near-gapless
+  transitions, MediaSession API (lockscreen controls), offline via Service Worker
+  + Cache Storage for pinned tracks/playlists. Sample-accurate gapless (Web Audio
+  scheduling), crossfade and an equalizer are still **planned**.
 - HLS only where a source provides it; plain progressive MP3/AAC first.
-- Mobile/desktop: same gapless loop; offline cache in app storage.
-- **All clients play through `packages/core`'s PlayerEngine** so queue logic,
-  shuffle, repeat, crossfade and resume-position are written once and are
-  byte-identical across devices.
+- Mobile/desktop: same behaviour; offline cache in app storage.
+- `packages/core`'s **PlayerEngine** (queue/shuffle/repeat/position, snapshot +
+  restore, with tests) is shipped; the web player still drives its own `<audio>`
+  and will migrate onto the engine. Cross-device resume rides on `DeviceSync`.
 
 ## 5. Cross-device sync model
 
@@ -107,7 +120,10 @@ export interface MusicSource {
 
 ## 7. Deployment
 
-- Dev: `docker compose up` (postgres + api + web with hot reload).
-- Prod: `docker compose -f docker-compose.remote.yml up` behind Caddy (auto-TLS);
-  media stays at its original hosts; the server is the sync + discovery brain.
-- GitHub Actions: typecheck + lint + test on PR; docker publish on tag.
+- Dev: `docker compose up` (postgres + `migrate` + api + web).
+- Prod: a `docker-compose.remote.yml` behind Caddy (auto-TLS) is **planned**;
+  today the same compose file plus a reverse proxy is the recipe. Media stays at
+  its original hosts; the server is the sync + discovery brain.
+- GitHub Actions: typecheck + test on PR (`.github/workflows/ci.yml`); tag-driven
+  release workflow (`.github/workflows/release.yml`). Docker image publishing is
+  planned.

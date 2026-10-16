@@ -4,17 +4,21 @@
 
 **پلیر موزیک حرفهای — وب + اندروید + iOS + دسکتاپ، در یک مونوریپو**
 
-پخش موسیقی فارسی و بینالمللی از آرشیو شخصی و منابعی که خودت تعریف میکنی، با درمی آیی دوزبانه (RTL-first)، همگامسازی بین دیوایسها، متن ترانهي همزمان، و حالت آفلاین. بدون تبلیغات، بدون پیشنمایشهای فیک — فقط فایلهای واقعی.
+پخش موسیقی فارسی و بینالمللی از آرشیو شخصی و منابعی که خودت تعریف میکنی، با رابط کاربری دوزبانه (RTL-first)، همگامسازی بین دیوایسها، متن ترانهي همزمان، و حالت آفلاین. بدون تبلیغات، بدون پیشنمایشهای فیک — فقط فایلهای واقعی.
 
 </div>
 
 A professional, self-hostable, multi-source music player — **web, mobile & desktop from one monorepo**. Persian-first (RTL) with full English support. Plays from your own archive or any source you attach via the pluggable source system. Real files only: no fake previews, no dead links.
 
-> 🚧 **Status: early v1.** Phase 1 (auth → catalogue → real playback → admin →
-> sources, all end-to-end) is done; Phase 3 rooms + Telegram bot are live. See
-> — Brand: **Jamio Music / جامیو موزیک** · Primary language: **Persian, RTL-first** · License: **AGPL-3.0**
+> 🚧 **Status: working v1.** Auth → catalogue → real playback → admin → sources
+> run end-to-end; Phase 2 (PlayerEngine + DeviceSync) and most of Phase 3
+> (Listen Together rooms, Telegram bot, source registry, API docs, the
+> discovery→download queue) are shipped. Mobile/desktop are scaffolds and the
+> chart→file downloader is manual by design. See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the audited phase status and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the technical plan.
+>
+> **Brand:** Jamio Music / جامیو موزیک · **Primary language:** Persian, RTL-first · **License:** AGPL-3.0
 
 ---
 
@@ -22,10 +26,10 @@ A professional, self-hostable, multi-source music player — **web, mobile & des
 
 <div dir="rtl">
 
-اکثر پلیرها دو انتهای ماجرا را خراب میکنند: یا **فیедияتشان وابسته به یک سرور مرکزی است** (وقتی رفت، همهچیز رفت) یا **متادیتا بدون فایل واقعی** (دنباله از پیشنمایشهای ۳۰ ثانیهای و لینکهای مرده). Jamio Music از روز اول با دو اصل ساخته میشود:
+اکثر پلیرها دو انتهای ماجرا را خراب میکنند: یا **کتابخانهشان وابسته به یک سرور مرکزی است** (وقتی رفت، همهچیز رفت) یا **متادیتا بدون فایل واقعی** (دنباله از پیشنمایشهای ۳۰ ثانیهای و لینکهای مرده). Jamio Music از روز اول با دو اصل ساخته میشود:
 
 1. **آرشیو-اول (Archive-first)** — پخش فقط از فایلهایی که واقعاً در دسترس هستند؛ کشف منابع (چارتها، پلیلیستها، خوانندهها) فقط بهعنوان لایهی کشف عمل میکند و در صورت نبود فایل، درخواست دانلود/تیمار میشود.
-2. **Self-host + multi-device** — سرور را خودت روی VPS/Docker بالا میآوری؛ کلاینتها (وب، موبایل، دسکتاپ) به آن وصل میشوند و وضعیت پخش، پلیلیستها و کتابخانه بین آنها همگام میسود.
+2. **Self-host + multi-device** — سرور را خودت روی VPS/Docker بالا میآوری؛ کلاینتها (وب، موبایل، دسکتاپ) به آن وصل میشوند و وضعیت پخش، پلیلیستها و کتابخانه بین آنها همگام میشود.
 
 </div>
 
@@ -43,7 +47,7 @@ Most players fail at one of two ends: either your library is locked to a central
 | API | Fastify + Prisma + PostgreSQL | typed end-to-end, battle-tested queries |
 | Mobile | Expo / React Native | one codebase → Android + iOS |
 | Desktop | Tauri (web shell) | tiny binary, macOS/Win/Linux |
-| Shared | `packages/core` (types, formatters, api-client) | contract between everything |
+| Shared | `packages/core` (types, formatters, PlayerEngine, i18n) | contract between everything |
 
 ## Getting started
 
