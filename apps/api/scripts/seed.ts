@@ -7,6 +7,8 @@
  */
 import { PrismaClient } from '@prisma/client';
 import { Client } from 'pg';
+import { probeStream } from '../src/lib';
+import { buildTrackSearchText } from '../src/lib/search-core';
 
 const jm = new PrismaClient(); // jamiomusic (DATABASE_URL)
 const source = new Client({ connectionString: process.env.SOURCE_DB_URL! });
@@ -33,15 +35,7 @@ async function main() {
   for (const t of candidates) {
     if (saved >= limit) break;
     probed += 1;
-    let ok = false;
-    try {
-      const res = await fetch(t.streamUrl, {
-        headers: { Range: 'bytes=0-255', 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(12000),
-      });
-      ok = res.status === 206 || res.status === 200;
-    } catch { ok = false; }
-    if (!ok) continue;
+    if (!(await probeStream(t.streamUrl))) continue;
 
     let artist = await jm.artist.findFirst({ where: { name: t.artistName } });
     if (!artist) {
@@ -63,7 +57,7 @@ async function main() {
     try {
       await jm.track.upsert({
         where: { slug },
-        update: { streamUrl: t.streamUrl, coverUrl: t.coverUrl, hasMeasuredStream: true },
+        update: { streamUrl: t.streamUrl, coverUrl: t.coverUrl, hasMeasuredStream: true, searchText: buildTrackSearchText(t.title, t.artistName) },
         create: {
           slug,
           title: t.title,
@@ -77,6 +71,7 @@ async function main() {
           source: String(t.source),
           sourceId: t.sourceId ?? `seed-${slug}`,
           hasMeasuredStream: true,
+          searchText: buildTrackSearchText(t.title, t.artistName),
         },
       });
       saved += 1;

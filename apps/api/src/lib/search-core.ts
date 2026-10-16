@@ -1,15 +1,14 @@
 /**
- * Search corpus normaliser for the Movie catalogue — THE one implementation.
+ * Persian search normaliser for the Jamio Music catalogue — THE one implementation.
  *
  * Deliberately ONE copy in TypeScript, and the backfill runs it through `tsx`
  * (apps/api/scripts/backfill-search-text.ts) rather than keeping a second bare-node
  * copy: two Persian normalisers drift silently — search starts returning zero
  * instead of erroring.
  *
- * This is the SEARCH canonical form, which deliberately differs from the display
- * normaliser (packages/shared-types/src/persian-normalizer.ts): there, ZWNJ joins
- * words (می‌شود); here it FOLDS TO A SPACE, because a query "می شود" and a stored
- * "می‌شود" must compare equal as prose. Two purposes, two forms — one module each.
+ * This is the SEARCH canonical form, which differs from a *display* normaliser:
+ * here ZWNJ FOLDS TO A SPACE, because a query "می شود" and a stored "می‌شود" must
+ * compare equal as prose. One module, one behaviour.
  */
 
 // Visually-equivalent Persian/Arabic variants → one code point.
@@ -113,44 +112,20 @@ const cleanFragment = (text: string | null | undefined): string =>
   String(text || '').replace(HTML_TAGS, ' ').replace(/\s+/g, ' ').trim();
 
 /**
- * The search corpus for one Movie row.
+ * The search corpus for one Track row — a single indexed `searchText` string that
+ * holds the folded title+artist, its Persian respelling of any Latin text, and its
+ * consonant skeleton. The `/tracks` search matches a folded query as a plain
+ * substring of this column (trigram-indexed), so Persian↔Latin and short-vowel
+ * differences still land.
  *
- * Every name a user might type: the display title twice (spaced AND ZWNJ-collapsed,
- * its two renderings), the original/Latin title twice, the PERSIAN SHADOW of any
- * Latin title (a Persian query then matches romaji with a plain substring), and the
- * consonant skeletons of both. A short head of the synopsis indexes prose queries;
- * tags go in stripped.
- *
- * CAPPED at 600 chars — this column feeds a trigram index. CACHE, NOT SOURCE: any
- * change to this normaliser invalidates every row, so rebuild with
- * apps/api/scripts/backfill-search-text.ts after touching it.
+ * CAPPED at 600 chars. CACHE, NOT SOURCE: any change to this normaliser invalidates
+ * every row, so rebuild with `npx tsx scripts/backfill-search-text.ts` after touching it.
  */
-export const buildSearchText = (fields: { title: string; originalTitle?: string | null; genres?: string[] | null; overview?: string | null }): string => {
-  const parts = [];
-  const push = (value: string) => {
-    const folded = normalizeFa(value);
-    if (folded) parts.push(folded);
-  };
-
-  const title = cleanFragment(fields.title);
-  const originalTitle = cleanFragment(fields.originalTitle || '');
-
-  push(title);
-  push(title.replace(/ /g, '\u200c'));
-  push(originalTitle);
-  push(originalTitle.replace(/ /g, '\u200c'));
-  if (originalTitle) {
-    push(latinToPersian(originalTitle));
-    push(skeleton(originalTitle));
-    push(skeleton(title));
-  }
-  if (Array.isArray(fields.genres)) fields.genres.forEach((genre) => push(genre));
-
-  const overviewHead = cleanFragment(fields.overview || '').slice(0, 250);
-  if (overviewHead) parts.push(normalizeFa(overviewHead));
-
-  const seen = new Set();
-  const out = [];
+export const buildTrackSearchText = (title: string, artistName: string): string => {
+  const corpus = `${cleanFragment(title)} ${cleanFragment(artistName)}`.trim();
+  const parts = [normalizeFa(corpus), latinToPersian(corpus), skeleton(corpus)];
+  const seen = new Set<string>();
+  const out: string[] = [];
   for (const part of parts) {
     if (!part || seen.has(part)) continue;
     seen.add(part);

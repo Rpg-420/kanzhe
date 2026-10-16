@@ -1,11 +1,19 @@
 import type { FastifyInstance } from 'fastify';
+import { Prisma } from '@prisma/client';
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { hashPassword, verifyPassword, createSession, userFromRequest } from './auth';
 import { slugify, probeStream } from './lib';
-import { normalizeFa, latinToPersian, skeleton } from './lib/search-core';
+import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText } from './lib/search-core';
+import { SOURCES } from './sourcer';
 
 export async function registerRoutes(app: FastifyInstance) {
+  // ── source registry (public) ─────────────────────────────────────────────
+  /** Discoverable list of the pluggable source plugins this server ships. */
+  app.get('/api/v1/sources', async () => ({
+    sources: SOURCES.map((s) => ({ key: s.key, label: s.label, baseUrl: s.baseUrl, strategy: s.strategy })),
+  }));
+
   // ── auth ────────────────────────────────────────────────────────────────
   app.post('/api/v1/auth/register', async (req, reply) => {
     const { email, password, displayName } = (req.body ?? {}) as Record<string, string>;
@@ -46,32 +54,40 @@ export async function registerRoutes(app: FastifyInstance) {
   // ── tracks ──────────────────────────────────────────────────────────────
   app.get('/api/v1/tracks', async (req) => {
     const { q } = (req.query ?? {}) as { q?: string };
-    // Persian skeleton search (came from the jamio platform): fa variants fold,
-    // latin queries map to Persian phonetics, and skeletons match without vowels.
-    const all = await prisma.track.findMany({ select: {
-        id: true, slug: true, title: true, artistName: true, albumTitle: true,
-        coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true,
-        source: true, sourceId: true, isFeatured: true, artistId: true,
-      }, orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }], take: 3000 });
-    let tracks = all;
-    if (q?.trim()) {
-      const qNorm = normalizeFa(q.trim());
-      const qSkel = skeleton(q.trim());
-      const qLatin = skeleton(latinToPersian(q.trim()));
-      const score = (t: (typeof all)[number]): number => {
-        const corpus = normalizeFa(`${t.title} ${t.artistName}`);
-        const cs = skeleton(`${t.title} ${t.artistName}`);
-        if (corpus.includes(qNorm)) return 0;          // direct fa/en contains
-        if (cs.includes(qSkel) && qSkel.length >= 3) return 1;   // skeleton fa↔fa
-        if (qLatin.length >= 3 && cs.includes(qLatin)) return 2; // latin → fa phonetic
-        return 9;
-      };
-      tracks = all.map((t) => ({ t, sc: score(t) })).filter((x) => x.sc < 9)
-        .sort((a, b) => a.sc - b.sc || Number(b.t.isFeatured) - Number(a.t.isFeatured))
-        .map((x) => x.t);
-    } else {
-      tracks = tracks.slice(0, 100);
+    const select = {
+      id: true, slug: true, title: true, artistName: true, albumTitle: true,
+      coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true,
+      source: true, sourceId: true, isFeatured: true, artistId: true,
+    } as const;
+
+    const raw = q?.trim();
+    if (!raw) {
+      const tracks = await prisma.track.findMany({
+        select, orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }], take: 100,
+      });
+      return { tracks };
     }
+
+    // Persian skeleton search (came from the jamio platform): the folded query and
+    // its consonant skeleton match the precomputed, trigram-indexed `searchText`
+    // column — matching happens in Postgres, not by walking the whole table.
+    const qNorm = normalizeFa(raw);
+    const qSkel = skeleton(raw);
+    const qLatin = skeleton(latinToPersian(raw));
+    const or: Prisma.TrackWhereInput[] = [
+      { searchText: { contains: qNorm } },
+      { title: { contains: raw, mode: 'insensitive' } },
+      { artistName: { contains: raw, mode: 'insensitive' } },
+    ];
+    if (qSkel.length >= 3) or.push({ searchText: { contains: qSkel } });
+    if (qLatin.length >= 3 && qLatin !== qSkel) or.push({ searchText: { contains: qLatin } });
+
+    const tracks = await prisma.track.findMany({
+      where: { OR: or },
+      select,
+      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+      take: 200,
+    });
     return { tracks };
   });
 
@@ -100,7 +116,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
     const track = await prisma.track.upsert({
       where: { sourceId: `manual-${slugify(`${artistName}-${title}`)}` },
-      update: { streamUrl, coverUrl: body.coverUrl ?? null, hasMeasuredStream: true },
+      update: { streamUrl, coverUrl: body.coverUrl ?? null, hasMeasuredStream: true, searchText: buildTrackSearchText(title, artistName) },
       create: {
         slug: slugify(`${artistName}-${title}`, 'rjplay'),
         title, artistName, artistId: artist.id,
@@ -111,6 +127,7 @@ export async function registerRoutes(app: FastifyInstance) {
         sourceId: `manual-${slugify(`${artistName}-${title}`)}`,
         hasMeasuredStream: true,
         albumTitle: body.albumTitle ?? null,
+        searchText: buildTrackSearchText(title, artistName),
       },
     });
     return { track };

@@ -15,6 +15,7 @@
 import axios from 'axios';
 import { prisma } from '../db';
 import { probeStream, slugify } from '../lib';
+import { buildTrackSearchText } from '../lib/search-core';
 
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36' };
 const MP3_RE = /https?:\/\/[^\s"'<>]+\.mp3/gi;
@@ -91,7 +92,7 @@ const extractPostLinks = (html: string, filter: RegExp | undefined, baseUrl: str
 };
 
 /* ── persistence (probe first, then upsert identity-first) ── */
-async function persist(opts: {
+export async function persist(opts: {
   title: string;
   artist: string;
   streamUrl: string;
@@ -113,6 +114,7 @@ async function persist(opts: {
   if (!a) return false;
 
   const trackSlug = slugify(`${artist}-${title}`, source.slice(0, 4));
+  const searchText = buildTrackSearchText(title, artist);
   await prisma.track.upsert({
     where: { slug: trackSlug },
     update: {
@@ -120,6 +122,7 @@ async function persist(opts: {
       coverUrl: opts.coverUrl ?? null,
       sourceUrl: opts.sourceUrl ?? null,
       hasMeasuredStream: true,
+      searchText,
     },
     create: {
       slug: trackSlug,
@@ -133,6 +136,7 @@ async function persist(opts: {
       sourceId: opts.sourceId ?? `src-${source}-${trackSlug}`,
       sourceUrl: opts.sourceUrl ?? null,
       hasMeasuredStream: true,
+      searchText,
     },
   });
   return true;
@@ -142,6 +146,9 @@ async function persist(opts: {
 export async function runSource(key: string, limit = 20): Promise<{ seen: number; saved: number; ledgerId: string }> {
   const site = SOURCES.find((s) => s.key === key);
   if (!site) throw new Error(`unknown source: ${key}`);
+
+  const cfg = await prisma.sourceConfig.findUnique({ where: { key } });
+  if (cfg && !cfg.enabled) throw new Error(`منبع «${key}» غیرفعال است — از پنل ادمین فعالش کن`);
 
   const ledger = await prisma.ingestJob.create({ data: { source: key, status: 'RUNNING', message: `limit=${limit}` } });
   let seen = 0;
