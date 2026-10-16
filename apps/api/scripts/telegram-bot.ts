@@ -36,6 +36,7 @@ async function main() {
         const text = u.message?.text ?? '';
         const chatId = u.message?.chat.id;
         if (!chatId) continue;
+        console.log('[jm-bot] update from', chatId, ':', text.slice(0, 40));
         if (text.startsWith('/start')) {
           await tg('sendMessage', { chat_id: chatId, text: 'سلام! به جامیو موزیک خوش اومدی 🎵\n/search <اسم آهنگ یا خواننده> — جستوجو در آرشیو\n/now — ترکهای پرمخاطب' });
         } else if (text.startsWith('/search ')) {
