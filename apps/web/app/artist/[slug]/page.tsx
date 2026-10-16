@@ -2,10 +2,9 @@
 
 /** Artist page — avatar, all tracks, follow button, inline play. */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Track } from '@jamiomusic/core';
+import { faNum, type Track } from '@jamiomusic/core';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
-const faNum = (n: number | string) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 
 export default function ArtistPage({ params }: { params: Promise<{ slug: string }> }) {
   const [slug, setSlug] = useState<string | null>(null);
@@ -51,7 +50,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
   };
 
   return (
-    <main style={wrap}>
+    <main id="main" style={wrap}>
       <a href="/" style={{ color: 'var(--accent)' }}>← پلیر</a>
       {data && (
         <header style={hero}>

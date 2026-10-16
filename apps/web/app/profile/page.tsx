@@ -2,10 +2,9 @@
 
 /** Public profile & insights — follows, release radar, everything from real tables. */
 import { useCallback, useEffect, useState } from 'react';
-import type { Track } from '@jamiomusic/core';
+import { faNum, type Track } from '@jamiomusic/core';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
-const faNum = (n: number | string) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 
 export default function ProfilePage() {
   const [token, setToken] = useState<string | null>(null);
@@ -43,10 +42,10 @@ export default function ProfilePage() {
     load();
   };
 
-  if (!token) return <main style={wrap}><p style={{ color: 'var(--muted)' }}>برای پروفایل ابتدا وارد شو.</p></main>;
+  if (!token) return <main id="main" style={wrap}><p style={{ color: 'var(--muted)' }}>برای پروفایل ابتدا وارد شو.</p></main>;
 
   return (
-    <main style={wrap}>
+    <main id="main" style={wrap}>
       <header style={headerRow}>
         <h1 style={{ fontSize: 24, margin: 0 }}>پروفایل{me ? `: ${me.displayName}` : ''}</h1>
         <a href="/" style={{ color: 'var(--accent)' }}>← پلیر</a>
