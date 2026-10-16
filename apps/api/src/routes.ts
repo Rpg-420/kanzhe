@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { prisma } from './db';
 import { hashPassword, verifyPassword, createSession, userFromRequest } from './auth';
 import { slugify, probeStream } from './lib';
+import { normalizeFa, latinToPersian, skeleton } from './lib/search-core';
 
 export async function registerRoutes(app: FastifyInstance) {
   // ── auth ────────────────────────────────────────────────────────────────
@@ -45,24 +46,32 @@ export async function registerRoutes(app: FastifyInstance) {
   // ── tracks ──────────────────────────────────────────────────────────────
   app.get('/api/v1/tracks', async (req) => {
     const { q } = (req.query ?? {}) as { q?: string };
-    const where = q?.trim()
-      ? {
-          OR: [
-            { title: { contains: q.trim(), mode: 'insensitive' as const } },
-            { artistName: { contains: q.trim(), mode: 'insensitive' as const } },
-          ],
-        }
-      : {};
-    const tracks = await prisma.track.findMany({
-      where,
-      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
-      take: 100,
-      select: {
+    // Persian skeleton search (came from the jamio platform): fa variants fold,
+    // latin queries map to Persian phonetics, and skeletons match without vowels.
+    const all = await prisma.track.findMany({ select: {
         id: true, slug: true, title: true, artistName: true, albumTitle: true,
         coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true,
         source: true, sourceId: true, isFeatured: true, artistId: true,
-      },
-    });
+      }, orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }], take: 3000 });
+    let tracks = all;
+    if (q?.trim()) {
+      const qNorm = normalizeFa(q.trim());
+      const qSkel = skeleton(q.trim());
+      const qLatin = skeleton(latinToPersian(q.trim()));
+      const score = (t: (typeof all)[number]): number => {
+        const corpus = normalizeFa(`${t.title} ${t.artistName}`);
+        const cs = skeleton(`${t.title} ${t.artistName}`);
+        if (corpus.includes(qNorm)) return 0;          // direct fa/en contains
+        if (cs.includes(qSkel) && qSkel.length >= 3) return 1;   // skeleton fa↔fa
+        if (qLatin.length >= 3 && cs.includes(qLatin)) return 2; // latin → fa phonetic
+        return 9;
+      };
+      tracks = all.map((t) => ({ t, sc: score(t) })).filter((x) => x.sc < 9)
+        .sort((a, b) => a.sc - b.sc || Number(b.t.isFeatured) - Number(a.t.isFeatured))
+        .map((x) => x.t);
+    } else {
+      tracks = tracks.slice(0, 100);
+    }
     return { tracks };
   });
 
@@ -158,6 +167,32 @@ export async function registerRoutes(app: FastifyInstance) {
       dailyMix,
       featured,
       meta: { weeklyTopMeasured: topIds.length > 0 },
+    };
+  });
+
+  app.get('/api/v1/artists/by-slug/:slug', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const artist = await prisma.artist.findFirst({
+      where: { OR: [{ slug }, { name: { equals: decodeURIComponent(slug), mode: 'insensitive' } }] },
+      include: { tracks: { orderBy: { createdAt: 'desc' }, take: 60 } },
+    });
+    if (!artist) return reply.code(404).send({ error: 'not found' });
+    return {
+      artist: { id: artist.id, name: artist.name, slug: artist.slug, avatarUrl: artist.avatarUrl },
+      tracks: artist.tracks,
+    };
+  });
+
+  app.get('/api/v1/artists/by-id/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const artist = await prisma.artist.findUnique({
+      where: { id },
+      include: { tracks: { orderBy: { createdAt: 'desc' }, take: 60 } },
+    });
+    if (!artist) return reply.code(404).send({ error: 'not found' });
+    return {
+      artist: { id: artist.id, name: artist.name, slug: artist.slug, avatarUrl: artist.avatarUrl },
+      tracks: artist.tracks,
     };
   });
 

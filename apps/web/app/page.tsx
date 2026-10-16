@@ -362,7 +362,10 @@ export default function PlayerPage() {
               <img src={t.coverUrl ?? ''} alt="" width={40} height={40} style={{ borderRadius: 6, objectFit: 'cover', background: 'var(--border)' }} />
               <button onClick={() => play(t)} style={{ ...row, flex: 1, minWidth: 0, background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'start', color: 'inherit', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
                 <span style={{ fontWeight: 600 }}>{t.title}</span>
-                <span style={{ color: 'var(--muted)', fontSize: 13 }}>{t.artistName} · {faNum(t.qualityBitrate)} kbps{t.duration > 0 ? ` · ${fmt(t.duration)}` : ''}</span>
+                <span style={{ color: 'var(--muted)', fontSize: 13 }}>
+                  {t.artistId ? <a href={`/artist/${t.artistId}`} style={{ color: 'var(--accent)', textDecoration: 'underline' }}>{t.artistName}</a> : t.artistName}
+                  {' · '}{faNum(t.qualityBitrate)} kbps{t.duration > 0 ? ` · ${fmt(t.duration)}` : ''}
+                </span>
               </button>
               <button title="لایک" style={btnGhost} onClick={async () => { if (!token) { setMsg('برای لایک وارد شو'); return; } await fetch(`${API}/api/v1/tracks/${t.id}/like`, { method: 'POST', headers: authHeaders() }); setMsg('به لایکها اضافه شد'); }}>♡</button>
               {me && (
