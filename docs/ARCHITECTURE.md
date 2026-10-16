@@ -40,7 +40,8 @@ clients call `fetch` directly). No app talks to Prisma directly except
 > replaced the `Source` table, `DownloadTask` carries
 > `(title, artist, source, status, streamUrl?, attempts, nextAttemptAt,
 > sourceTried, trackId?, fulfilledAt?)` rather than a normalized identity, and
-> three models were added since: `ApiKey`, `Webhook`, `Config`.
+> three models were added since: `ApiKey`, `Webhook`, `Config`, and three more
+> again: `AuditLog`, `WebhookDelivery`, `ScheduledJob`.
 
 ```
 Track        (id, title, artistName, albumTitle, coverUrl, streamUrl, bitrate,
@@ -56,8 +57,29 @@ User / Session / Like / PlayEvent / Follow (listening + social v2)
 DeviceSync   (userId keyed — per-device keys still planned; position/queue snapshot)
 ApiKey       (userId, name, prefix, keyHash sha256, scopes[], revokedAt)  ← bot auth
 Webhook      (url, secret?, events[], enabled, lastStatus, lastDeliveryAt)  ← ingest events
+WebhookDelivery (webhookId, event, payload, status, attempts, responseStatus?,
+              error?, nextAttemptAt?, deliveredAt?)  ← retry/DLQ log
 Config       (key, value)  ← runtime feature flags
+AuditLog     (actorId?, actorEmail?, action, targetType?, targetId?, before?, after?, meta?)
+ScheduledJob (name, type, payload?, intervalMinutes, enabled, nextRunAt?, lastStatus?)  ← in-proc scheduler
 ```
+
+### Admin & automation surface (server modules)
+
+One concern per file, all wired in `server.ts`:
+
+- `acl.ts` — the role×module×action matrix + `requirePermission`; the single
+  place admin authorization is decided. `GET /api/v1/admin/acl` exposes it.
+- `audit.ts` — `recordAudit`/`auditFromReq` (best-effort: an audit failure never
+  fails the mutation) + the viewer and CSV export routes.
+- `webhooks.ts` — outbound POSTs with an HMAC signature; every attempt is a
+  `WebhookDelivery` row, so failures form a retryable dead-letter queue.
+- `retry.ts` — shared exponential backoff for the download queue + webhooks.
+- `jobs.ts` — the scheduled-job registry/executor (`source.run`, `backup`).
+- `backup.ts` — dependency-free JSON snapshots of the content/account tables.
+- `scheduler.ts` — one unref'd interval (60s) that runs the webhook retry sweep,
+  the download auto-fulfil watcher and any due scheduled jobs. `JAMIO_SCHEDULER=0`
+  disables it.
 
 ## 3. The source-sourcer plugin system
 

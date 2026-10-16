@@ -46,7 +46,11 @@
   numbers only), download-task queue with attempts/backoff + retry
 - Open API (typed; live Swagger UI at `/docs`) ✅ + API keys for bots ✅
   (hashed, revocable, `x-api-key`, reduced `bot` role) + ingest webhooks ✅
+  with a delivery log, retry/DLQ and a background retry sweep
 - Runtime config flags (e.g. registration on/off) changeable without redeploy ✅
+- Per-module ACL (roles × modules × read/write) ✅ · admin audit log + CSV export ✅
+- Scheduled jobs (source runs, backups) with run-now/toggle ✅ · JSON backups
+  (create/list/download, superadmin) ✅
 
 ## Extras planned
 

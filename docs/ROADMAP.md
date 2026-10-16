@@ -79,6 +79,18 @@
       fire-and-forget POSTs on `ingest.completed` / `download.fulfilled`
 - [x] Runtime config flags — `GET /api/v1/config` (public) and
       `/api/v1/admin/config`; `registrationEnabled` gates `/auth/register`
+- [x] **Per-module ACL** — `acl.ts` role×module×action matrix
+      (`superadmin/editor/moderator/viewer`), every admin route gated via
+      `requirePermission`, `GET /api/v1/admin/acl` exposes the matrix; the admin
+      panel shapes its sections + write controls from it
+- [x] **Admin audit log** — `AuditLog` on every admin mutation (actor + before/
+      after JSON), in-panel viewer, and `GET /api/v1/admin/audit/export` (CSV)
+- [x] **Webhook delivery log + retry/DLQ** — `WebhookDelivery` per attempt;
+      failed deliveries keep `attempts`/`nextAttemptAt`/error in a dead-letter
+      queue, with per-row retry, a retry-due sweep and a background retry sweep
+- [x] **Scheduled jobs + backups** — `ScheduledJob` manager (`source.run`,
+      `backup`) driven by an in-process scheduler tick; JSON backups of the
+      content+account tables created/listed/downloaded from the panel
 - [x] Telegram bot: `/start`, `/search`, `/now` + hourly release radar
       (`apps/api/scripts/telegram-bot.ts`)
 - [x] GitHub publication: CONTRIBUTING, CODE OF CONDUCT, SECURITY, LICENSE, CI
@@ -109,7 +121,12 @@
 - Live smoke test (needs a running API + DB, cleans up after itself):
   `npx tsx scripts/smoke-live.ts` from `apps/api`
   (`SMOKE_API=http://localhost:4010/api/v1` to point elsewhere). It covers API
-  keys, webhooks, config flags, download retry/auto-fulfil and Wrapped.
+  keys, webhooks (+ DLQ/retry), config flags, ACL, download retry/auto-fulfil,
+  audit (incl. CSV export), backups and scheduled jobs, and Wrapped.
+- The in-process scheduler runs every 60s (webhook retries, download auto-fulfil,
+  due jobs); disable with `JAMIO_SCHEDULER=0`, retune with `JAMIO_SCHEDULER_MS`.
+- JSON backups are written to `apps/api/backups/` (git-ignored) and downloaded
+  from the panel by a superadmin.
 - Remote deploy: copy `docker-compose.remote.yml` + `deploy/Caddyfile`, set
   `DOMAIN` and `POSTGRES_PASSWORD` in a sibling `.env`, then
   `docker compose -f docker-compose.remote.yml up -d --build`. Only Caddy is

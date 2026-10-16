@@ -9,28 +9,40 @@ real table.
 > **Shipped today:** sources health + manual run + enable/disable, users list,
 > editable tracks, restorable quarantine, the discovery→`DownloadTask` queue
 > (with attempts/backoff + retry and an auto-fulfil watcher), bot **API keys**,
-> ingest **webhooks**, runtime **config flags**, and an admin **audit log**
-> (who/what/before-after JSON + in-panel viewer).
+> ingest **webhooks** (with a delivery log, retry/DLQ and a background retry
+> sweep), runtime **config flags**, an admin **audit log** (who/what/before-after
+> JSON + in-panel viewer + CSV export), **per-module ACL**, **JSON backups**, and
+> a **scheduled-jobs manager** (source runs + backups).
 > Everything else below is roadmap, not implemented yet.
 
 ## 0. Shipped vs target (quick map)
 
 | Shipped now | Target (roadmap) |
 |---|---|
-| Sources health + run-now + enable/disable | Per-module ACL, impersonation |
-| Users list (superadmin) | Per-user management (tier, ban/mute, force-logout, devices) |
+| Sources health + run-now + enable/disable | Per-user management (tier, ban/mute, force-logout, devices) |
+| **Per-module ACL** (roles × modules × read/write) | Impersonation, ACL override table |
+| Users list (superadmin) | — |
 | Editable tracks (title/artist/cover/feature) | Merge duplicates, re-probe stream, quality ladder |
 | Delete → restorable quarantine | Reason field + bulk restore |
 | Discovery → DownloadTask queue + probe-gated promote; attempts/backoff + retry; auto-fulfil watcher | Auto-downloading crawlers, low-confidence approval queue |
-| Bot API keys (hashed/revocable) + ingest webhooks | Webhook retry/DLQ, per-event subscriptions UI |
+| Bot API keys (hashed/revocable) | — |
+| Ingest webhooks + **delivery log, retry/DLQ, retry sweep** | Per-event subscriptions UI |
 | Runtime config flags (registration, …) | Full flag catalogue + per-domain routing |
-| **Audit log** (who/what/before-after + viewer) | Export, retention policy |
-| Source registry + run ledger | Scheduled-jobs UI, backups, auto-playlists |
+| **Audit log** (who/what/before-after + viewer + **CSV export**) | Retention policy |
+| Source registry + run ledger | — |
+| **Scheduled-jobs manager** (source.run, backup) + run-now/toggle | Dead-letter view for failed runs |
+| **JSON backups** (create/list/download) | Scheduled `pg_dump` + retention |
+| — | Auto-playlists (Daily Mix / Weekly Top generators) |
 
 ## 1. Admin roles & audit
 
 - Roles: `superadmin` · `editor` (content) · `moderator` (reports/comments) ·
-  `viewer` (dashboards only) — fine-grained per-module ACL later.
+  `viewer` (dashboards only). **Per-module ACL is shipped**: `acl.ts` holds a
+  single role×module×action matrix, every admin route asks for the module it
+  touches (`requirePermission`), and `GET /api/v1/admin/acl` exposes the matrix
+  plus the caller's effective permissions (the panel shapes itself from it).
+  Only `superadmin` reaches `users` and `backup`; `bot`/`user` reach nothing.
+  Impersonation and an editable override table remain roadmap.
 - **Audit log** on every admin mutation (who, what, before/after JSON) with an
   in-panel viewer **shipped** (`AuditLog` model + `GET /api/v1/admin/audit`);
   export and a retention policy are still roadmap.
@@ -72,14 +84,20 @@ quarantine with a reason — nothing hard-deleted by accident.
   regenerating on content change.
 - **Cache warming** — stream URLs of new Top-listed tracks verified and warmed
   right after ingestion.
-- **Scheduled jobs manager UI** — every cron/job listed with: schedule, last
-  run, live ledger line, **run-now** button, enable/disable toggle, and a
-  dead-letter view for failed runs.
+- **Scheduled jobs manager UI** — ✅ the panel lists every job with its type,
+  interval, last run/status, a **run-now** button, an enable/disable toggle and
+  delete; the in-process scheduler (tick 60s, `JAMIO_SCHEDULER=0` to disable)
+  runs due jobs. Two executors ship: `source.run` (`{key, limit}`) and `backup`.
+  🌙 A dead-letter view for failed runs is still roadmap.
 - **Config flags panel** — ✅ feature toggles changeable without redeploy
   (currently `registrationEnabled`, which gates `/auth/register`); 🌙 the full
   catalogue (ads, public playlists, gateway routing per domain).
-- **Backups** — scheduled `pg_dump` + download link in panel (self-hosters set
-  their own retention).
+- **Backups** — ✅ create/list/download a self-contained JSON snapshot of the
+  content + account tables from the panel (`POST/GET /api/v1/admin/backups`,
+  superadmin-only, files land in `./backups/`). It omits sessions, API-key
+  hashes and webhook secrets so a backup can't leak credentials, but keeps
+  password hashes so it is restorable. 🌙 Scheduled `pg_dump` + retention for
+  self-hosters is still roadmap (a `backup` scheduled job covers the JSON case).
 - **Auto-fulfil watchers** — ✅ every time a source run lands a new file, open
   DownloadTasks matching it (title+artist, case-insensitive) are fulfilled
   automatically and linked to the archived track; the run also fires the
