@@ -21,6 +21,8 @@ interface AuditRow { id: string; actorEmail: string | null; action: string; targ
 interface DeliveryRow { id: string; event: string; status: string; attempts: number; responseStatus: number | null; error: string | null; nextAttemptAt: string | null; createdAt: string; webhook?: { url: string } }
 interface BackupRow { name: string; bytes: number; createdAt: string }
 interface ScheduledJobRow { id: string; name: string; type: string; payload: { key?: string; limit?: number } | null; intervalMinutes: number; enabled: boolean; lastRunAt: string | null; nextRunAt: string | null; lastStatus: string | null; lastMessage: string | null }
+interface DupTrack { id: string; title: string; artistName: string; source: string; bitrate: number; hasStream: boolean; plays: number; likes: number; inPlaylists: number }
+interface DupCluster { key: string; confidence: string; tracks: DupTrack[] }
 
 export default function AdminPage() {
   const [token, setToken] = useState<string | null>(null);
@@ -41,6 +43,7 @@ export default function AdminPage() {
   const [deadDeliveries, setDeadDeliveries] = useState<DeliveryRow[]>([]);
   const [backups, setBackups] = useState<BackupRow[]>([]);
   const [schedJobs, setSchedJobs] = useState<ScheduledJobRow[]>([]);
+  const [dups, setDups] = useState<DupCluster[]>([]);
   const [mine, setMine] = useState<Record<string, string[]>>({});
   const canRead = (m: string) => (mine[m] ?? []).includes('read');
   const canWrite = (m: string) => (mine[m] ?? []).includes('write');
@@ -98,6 +101,10 @@ export default function AdminPage() {
     if (can('jobs', 'read')) {
       const jb = await fetch(`${API}/api/v1/admin/jobs`, { headers: H() });
       if (jb.ok) setSchedJobs((await jb.json()).jobs ?? []);
+    }
+    if (can('tracks', 'read')) {
+      const dp = await fetch(`${API}/api/v1/admin/duplicates`, { headers: H() });
+      if (dp.ok) setDups((await dp.json()).clusters ?? []);
     }
   }, [token, H]);
 
@@ -290,6 +297,19 @@ export default function AdminPage() {
     setBusy('');
     const made = (d.generated ?? []) as Array<{ title: string }>;
     setMsg(res.ok ? (made.length ? `ساخته شد: ${made.map((m) => m.title).join('، ')}` : 'پخش کافی در بازه نبود') : (d.error ?? 'خطا'));
+  }
+
+  async function mergeCluster(cluster: DupCluster, keepId: string) {
+    const mergeIds = cluster.tracks.filter((t) => t.id !== keepId).map((t) => t.id);
+    setBusy(keepId);
+    const res = await fetch(`${API}/api/v1/admin/duplicates/merge`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() },
+      body: JSON.stringify({ keepId, mergeIds }),
+    });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    setMsg(res.ok ? `ادغام شد — ${faNum(d.merged)} تِرک به «${d.keep?.title}»` : (d.error ?? 'خطا'));
+    load();
   }
 
   async function toggleFlag(key: string, value: boolean) {
@@ -599,6 +619,39 @@ export default function AdminPage() {
             ))}
             {quarantine.length === 0 && <li style={{ color: 'var(--muted)' }}>خالی است</li>}
           </ul>
+        </section>
+      )}
+
+      {canRead('tracks') && (
+        <section style={card}>
+          <h2 style={h2}>تکراری‌های احتمالی ({faNum(dups.length)})</h2>
+          <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
+            گروه‌هایی با اسکلت «نام + خواننده» یکسان (تفاوت نگارش/نقطه‌گذاری). ادغام دستی و ثبت‌شده است — ارجاع‌ها (پخش/لایک/لیست/اتاق) به تِرک نگه‌داشته‌شده منتقل می‌شوند.
+          </p>
+          {dups.length === 0 && <span style={{ color: 'var(--muted)' }}>تکراری‌ای پیدا نشد</span>}
+          {dups.map((c) => (
+            <div key={c.key} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, marginBottom: 10 }}>
+              <table style={table}>
+                <thead><tr><th style={th}>عنوان</th><th style={th}>خواننده</th><th style={th}>منبع</th><th style={th}>نرخ</th><th style={th}>پخش/لایک/لیست</th><th style={th}></th></tr></thead>
+                <tbody>{c.tracks.map((t) => (
+                  <tr key={t.id}>
+                    <td style={td}>{t.title}</td>
+                    <td style={td}>{t.artistName}</td>
+                    <td style={{ ...td, direction: 'ltr' }}>{t.source}</td>
+                    <td style={td}>{t.hasStream ? `${faNum(t.bitrate)}k` : '—'}</td>
+                    <td style={td}>{faNum(t.plays)}/{faNum(t.likes)}/{faNum(t.inPlaylists)}</td>
+                    <td style={td}>
+                      {canWrite('tracks') && (
+                        <button style={btnGhost} disabled={busy === t.id} onClick={() => mergeCluster(c, t.id)}>
+                          {busy === t.id ? '…' : 'نگه‌دار و بقیه را ادغام کن'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ))}
         </section>
       )}
 

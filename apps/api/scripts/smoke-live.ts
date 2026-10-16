@@ -204,6 +204,19 @@ if (sample) {
   if (pid) await prisma.playlist.delete({ where: { id: pid } }).catch(() => {});
 }
 
+// 7g. duplicate detection (approval queue) + merge
+{
+  const stamp = Date.now();
+  const t1 = await prisma.track.create({ data: { slug: `smoke-dup-1-${stamp}`, title: 'SmokeDupSong', artistName: 'SmokeDupArtist', streamUrl: 'https://example.invalid/x.mp3', source: 'SMOKE' } });
+  const t2 = await prisma.track.create({ data: { slug: `smoke-dup-2-${stamp}`, title: 'SmokeDup Song', artistName: 'Smoke Dup Artist', streamUrl: 'https://example.invalid/x.mp3', source: 'SMOKE' } });
+  const dups = await j('GET', '/admin/duplicates', undefined, token);
+  const cluster = (dups.data?.clusters ?? []).find((c: any) => c.tracks.some((t: any) => t.id === t1.id) && c.tracks.some((t: any) => t.id === t2.id));
+  ok('duplicate clusters detected (approval queue)', dups.status === 200 && !!cluster, JSON.stringify({ clusters: dups.data?.clusters?.length }));
+  const mg = await j('POST', '/admin/duplicates/merge', { keepId: t1.id, mergeIds: [t2.id] }, token);
+  ok('duplicate merge re-points + deletes', mg.status === 200 && mg.data?.merged === 1 && mg.data?.keep?.id === t1.id, JSON.stringify(mg.data));
+  await prisma.track.deleteMany({ where: { id: { in: [t1.id, t2.id] } } });
+}
+
 // 8. real ingest run → watcher + webhook (in-process, network-tolerant)
 await prisma.sourceConfig.upsert({ where: { key: 'tehranmusic' }, update: { enabled: true }, create: { key: 'tehranmusic', enabled: true } });
 const srvB = await listen(4600);
