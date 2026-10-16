@@ -1,44 +1,72 @@
 # Roadmap
 
-> Bootstrap written 2026-10-15. Phases are small on purpose — each ends with
-> something usable and a green CI.
+> Bootstrap written 2026-10-15. Audited against the code 2026-10-16 — checkboxes
+> below now reflect what actually runs, not what was planned.
+>
+> Legend: `[x]` shipped · `[scaffold]` skeleton committed, not wired end-to-end ·
+> `[ ]` not started.
 
-## Phase 0 — Bootstrap (this repo today)
+## Phase 0 — Bootstrap ✅ DONE
 
-- [x] Repo, docs, license decision, backlog
-- [ ] Monorepo skeleton (turbo + apps/web + apps/api + packages/core) with a
-      health endpoint & CI (typecheck, lint, test)
-- [ ] Docker compose (postgres + api + web)
+- [x] Repo, docs, license (AGPL-3.0), backlog
+- [x] Monorepo skeleton — **npm workspaces** (not turbo) with `apps/web`,
+      `apps/api`, `apps/mobile`, `apps/desktop`, `packages/core`; health endpoint
+- [x] CI — typecheck + tests (`.github/workflows/ci.yml`); tag-driven release
+      workflow (`.github/workflows/release.yml`); `turbo.json` is present for
+      optional task running (`npx turbo run build`), CI uses npm directly
+- [x] Docker compose: postgres + `migrate` + api + web, with Dockerfiles
+      (`apps/api/Dockerfile`, `apps/web/Dockerfile`)
 
 ## Phase 1 — v1 MVP (playable end-to-end) ✅ CORE DONE (2026-10-15)
 
-- [x] Auth (email+password → sessions), Users
-- [x] Track/Artist + import local MP3 folder (filename convention; ID3 tags next)
+- [x] Auth (email+password → hashed sessions), Users
+- [x] Track/Artist + import local MP3 folder (filename convention **and** ID3 tags
+      via `music-metadata`)
 - [x] Player (web): play/pause/prev/next/seek (gapless+shuffle+repeat in v2)
 - [x] Playlists (create/add), Likes, Recently played
-- [x] Persian search (contains; skeleton matching next)
-- [x] PWA manifest + service worker (pin-to-offline next)
-- [x] Source plugins via sourcer/: RadioJavan ✅ (6/6 live), TehranMusic,
+- [x] Persian search — **DB-side** over an indexed `searchText` column (folded
+      title+artist + Latin respelling + consonant skeleton, trigram GIN index);
+      rebuilt with `scripts/backfill-search-text.ts`
+- [x] PWA manifest + service worker + pin-to-offline
+- [x] Source plugins via `sourcer/`: RadioJavan ✅ (6/6 live), TehranMusic,
       Nex1Music (12/15 live), Mifa, ir-music — each with run-ledger + admin panel
-- [x] Admin dashboard: sources health + run-now + users + import-* + ledger
-      (stats/analytics next)
+- [x] Admin dashboard: sources health + run-now + users + import-* + ledger +
+      editable tracks (stats/analytics next)
 
 ## Phase 2 — Multi-device
 
-- [ ] `packages/core` PlayerEngine finalized; Expo mobile app (parity player)
-- [ ] DeviceSync (queue handoff, resume cross-device)
-- [scaffold] Mobile skeleton committed (apps/mobile — `npm run setup` once); Desktop (Tauri shell) + downloads/quality selector
+- [x] `packages/core` PlayerEngine — framework-agnostic queue/shuffle/repeat/position
+      state machine with tests (`packages/core/src/player-engine.ts`); web still
+      drives its own `<audio>` but shares the type contract
+- [x] DeviceSync — `DeviceSync` model + `GET/PUT /api/v1/sync`; the web player
+      resumes the last session on login and pushes state (on transport change + every 10s)
+- [scaffold] Mobile app (`apps/mobile`) — real login + auth'd playback + next, no
+      baked-in IP; full parity with the web player still pending
+- [scaffold] Desktop (Tauri v2) — real `src-tauri` crate + config + placeholder
+      icons; `tauri dev/build` needs the Rust toolchain and is untested here;
+      downloads/quality selector pending
 - [x] Lyrics v1: LRCLIB fetch + cached + player pane (full-screen synced next)
-- [ ] Chart ingestion: Deezer discovery → DownloadTask pipeline; iTunes podcasts
+- [x] Chart ingestion wherever a real file can be resolved: Deezer charts +
+      iTunes podcast search land in a `DownloadTask` queue
+      (`GET /api/v1/discover/*`, admin `POST /api/v1/admin/downloads/*`); a task
+      only becomes a playable `Track` after an admin attaches a real stream and
+      `probeStream` accepts it — discovery never fabricates a track
 
 ## Phase 3 — Community & polish
 
-- [ ] Listen Together rooms
-- [ ] Plugin marketplace/registry for sources
-- [ ] Public API + docs site; Telegram bot
-- [ ] GitHub publication: CONTRIBUTING, CODE OF CONDUCT, issue templates,
-      security policy, release automation (changed-version tagging)
-- [ ] i18n hardening + a11y audit (WCAG 2.1 AA)
+- [x] Listen Together rooms — REST + WebSocket hub; every REST mutation and WS
+      action broadcasts a fresh room snapshot
+- [x] Source registry — public `GET /api/v1/sources` plus DB-backed
+      enable/disable (`SourceConfig` + `/api/v1/admin/source-config`); installing
+      third-party *code* stays in-repo (`sourcer/`) by design, not remote
+- [x] Public API docs — OpenAPI via `@fastify/swagger`, Swagger UI at `/docs`
+- [x] Telegram bot: `/start`, `/search`, `/now` + hourly release radar
+      (`apps/api/scripts/telegram-bot.ts`)
+- [x] GitHub publication: CONTRIBUTING, CODE OF CONDUCT, SECURITY, LICENSE, CI
+      (typecheck + test), tag-driven release workflow, issue + PR templates
+- [partial] i18n + a11y — shared `packages/core/src/i18n.ts` (locale/dir/messages),
+      web `lang`/`dir` from the contract, skip-link, focus-visible rings, landmarks
+      and `prefers-reduced-motion`; a full WCAG 2.1 AA audit is still open
 
 ## Locked decisions (owner, 2026-10-15)
 
@@ -47,3 +75,15 @@
 - Default locale: **fa-IR, RTL-first** (English secondary)
 - Design system: see docs/UI-UX.md (Vazirmatn/Estedad, FarsiUI kit, unslop gate, lahne-man tone rules)
 - Full admin + automation surface is v1, not an afterthought (see docs/ADMIN.md)
+
+## Operational notes (added 2026-10-16)
+
+- Search is a **cache column**: after changing `apps/api/src/lib/search-core.ts`,
+  run `npx tsx scripts/backfill-search-text.ts` (from `apps/api`) to rebuild
+  `Track.searchText`.
+- Applying the schema (new dev DB or after pulling the `searchText` change):
+  `npx prisma db push` from `apps/api`, or `docker compose up` (the `migrate`
+  service runs `db push` before the API starts).
+- Admin delete is a **restorable quarantine**: the row is written to
+  `apps/api/.quarantine/<id>.json` before removal and can be restored from the
+  admin panel.

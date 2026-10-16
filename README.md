@@ -10,8 +10,10 @@
 
 A professional, self-hostable, multi-source music player — **web, mobile & desktop from one monorepo**. Persian-first (RTL) with full English support. Plays from your own archive or any source you attach via the pluggable source system. Real files only: no fake previews, no dead links.
 
-> 🚧 **Status: bootstrap phase.** — Brand: **Jamio Music / جامیو موزیک** · Primary language: **Persian, RTL-first** · License: **AGPL-3.0** This repository is at its starting point. See
-> [docs/ROADMAP.md](docs/ROADMAP.md) for where this is going and
+> 🚧 **Status: early v1.** Phase 1 (auth → catalogue → real playback → admin →
+> sources, all end-to-end) is done; Phase 3 rooms + Telegram bot are live. See
+> — Brand: **Jamio Music / جامیو موزیک** · Primary language: **Persian, RTL-first** · License: **AGPL-3.0**
+> [docs/ROADMAP.md](docs/ROADMAP.md) for the audited phase status and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the technical plan.
 
 ---
@@ -36,15 +38,43 @@ Most players fail at one of two ends: either your library is locked to a central
 
 | Layer | Choice | Why |
 |---|---|---|
-| Monorepo | pnpm + Turborepo | one repo, typed packages, parallel builds |
-| Web | Next.js 15 (App Router) + Tailwind + PWA | installs like an app, works offline |
-| API | Fastify + Prisma + PostgreSQL | typed end-to-end, battle-tested migrations |
+| Monorepo | npm workspaces (+ optional Turborepo) | one repo, typed packages, shared lockfile |
+| Web | Next.js 15 (App Router) + PWA | installs like an app, works offline |
+| API | Fastify + Prisma + PostgreSQL | typed end-to-end, battle-tested queries |
 | Mobile | Expo / React Native | one codebase → Android + iOS |
 | Desktop | Tauri (web shell) | tiny binary, macOS/Win/Linux |
-| Shared | `packages/core` (types, api-client) | contract between everything |
+| Shared | `packages/core` (types, formatters, api-client) | contract between everything |
+
+## Getting started
+
+```bash
+npm install
+
+# 1) bring up Postgres + api + web (applies the Prisma schema for you)
+docker compose up --build
+
+# …or run the pieces locally against your own Postgres:
+cp apps/api/.env.example apps/api/.env      # then set DATABASE_URL
+npx prisma db push --schema apps/api/prisma/schema.prisma
+npm run dev:api                             # http://localhost:4001
+npm run dev:web                             # http://localhost:3100
+
+# quality gates
+npm run typecheck
+npm test
+```
+
+After changing the Persian search normaliser
+(`apps/api/src/lib/search-core.ts`), rebuild the indexed corpus:
+
+```bash
+cd apps/api && npx tsx scripts/backfill-search-text.ts
+```
 
 ## Docs
 
+- **API reference** — live Swagger UI at `http://localhost:4001/docs`
+  (OpenAPI JSON at `/docs/json`)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — full technical architecture
 - [docs/FEATURES.md](docs/FEATURES.md) — feature set & priorities
 - [docs/IDEAS-BACKLOG.md](docs/IDEAS-BACKLOG.md) — long-term ideas backlog

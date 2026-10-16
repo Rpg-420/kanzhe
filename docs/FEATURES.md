@@ -16,8 +16,10 @@
 ## Library & discovery (✅ v1)
 
 - Source plugins: Persian music sites (RadioJavan pattern, Nex1, Mifa,
-  TehranMusic, ir-music), Deezer charts (discovery→download-pipeline),
-  iTunes podcasts, **local folder import** (drag a directory of MP3s)
+  TehranMusic, ir-music); **local folder import** (drag a directory of MP3s)
+- Discovery → download queue: Deezer charts + iTunes podcast search feed a
+  `DownloadTask` ledger; a task becomes a playable track only after a real
+  stream is attached and probed (`/api/v1/discover/*`, admin `/downloads/*`)
 - Charts & editorial rails (Just Released, Weekly Top, playlists)
 - Artist pages (bio, top tracks, albums), search with Persian skeleton matching
   (ki→ک، ئ→ی، omissions of ZWNJ — proven algorithms carried over)
