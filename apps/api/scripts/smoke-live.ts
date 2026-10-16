@@ -217,6 +217,23 @@ if (sample) {
   await prisma.track.deleteMany({ where: { id: { in: [t1.id, t2.id] } } });
 }
 
+// 7h. quality ladder: probe-gated variant add, public list, promote
+{
+  const audio = await listen(4601); // 200 without an html/json content-type → probes as audio
+  const t = await prisma.track.create({ data: { slug: `smoke-var-${Date.now()}`, title: 'SmokeVariantSong', artistName: 'SmokeVariantArtist', streamUrl: 'http://localhost:4601/orig.mp3', source: 'SMOKE', qualityBitrate: 128 } });
+  const v1 = await j('POST', `/admin/tracks/${t.id}/variants`, { url: 'http://localhost:4601/hi.mp3', bitrate: 320 }, token);
+  ok('quality variant added (probe-gated)', v1.status === 200 && (v1.data?.variants ?? []).length === 1, JSON.stringify(v1.data));
+  const bad = await j('POST', `/admin/tracks/${t.id}/variants`, { url: 'http://localhost:4698/dead-x.mp3', bitrate: 320 }, token);
+  ok('dead variant rejected by the probe', bad.status === 422);
+  const list = await j('GET', `/tracks/${t.id}/variants`, undefined, null);
+  ok('public variants list includes the default tier', list.status === 200 && (list.data?.variants ?? []).some((v: any) => v.isDefault));
+  const added = (v1.data?.variants ?? [])[0];
+  const pr = added ? await j('POST', `/admin/tracks/${t.id}/variants/${added.id}/promote`, {}, token) : { status: 0, data: null };
+  ok('variant promote makes it the default stream', pr.status === 200 && pr.data?.track?.streamUrl === added?.url && pr.data?.track?.qualityBitrate === 320);
+  audio.close();
+  await prisma.track.delete({ where: { id: t.id } }).catch(() => {});
+}
+
 // 8. real ingest run → watcher + webhook (in-process, network-tolerant)
 await prisma.sourceConfig.upsert({ where: { key: 'tehranmusic' }, update: { enabled: true }, create: { key: 'tehranmusic', enabled: true } });
 const srvB = await listen(4600);

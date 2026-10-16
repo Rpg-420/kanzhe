@@ -5,7 +5,7 @@ import { prisma } from './db';
 import { hashPassword, verifyPassword, createSession, userFromRequest } from './auth';
 import { slugify, probeStream } from './lib';
 import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText } from './lib/search-core';
-import { SOURCES } from './sourcer';
+import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
 
 export async function registerRoutes(app: FastifyInstance) {
@@ -134,6 +134,7 @@ export async function registerRoutes(app: FastifyInstance) {
         searchText: buildTrackSearchText(title, artistName),
       },
     });
+    await recordVariant(track.id, streamUrl, track.qualityBitrate, body.source ?? 'LOCAL').catch(() => null);
     return { track };
   });
 

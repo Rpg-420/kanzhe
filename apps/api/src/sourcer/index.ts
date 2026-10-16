@@ -117,7 +117,7 @@ export async function persist(opts: {
 
   const trackSlug = slugify(`${artist}-${title}`, source.slice(0, 4));
   const searchText = buildTrackSearchText(title, artist);
-  await prisma.track.upsert({
+  const track = await prisma.track.upsert({
     where: { slug: trackSlug },
     update: {
       streamUrl,
@@ -141,7 +141,23 @@ export async function persist(opts: {
       searchText,
     },
   });
+  // Quality ladder: remember every resolved stream so a better one can be promoted later.
+  await recordVariant(track.id, streamUrl, opts.bitrate ?? 320, source).catch(() => null);
   return true;
+}
+
+const guessFormat = (url: string): string => {
+  const m = url.split('?')[0].match(/\.([a-z0-9]{2,5})$/i);
+  return m ? m[1].toLowerCase() : 'mp3';
+};
+
+/** Upsert a probe-gated quality variant for a track (docs/ROADMAP.md — quality ladder). */
+export async function recordVariant(trackId: string, url: string, bitrate: number, source: string): Promise<void> {
+  await prisma.trackVariant.upsert({
+    where: { trackId_url: { trackId, url } },
+    update: { bitrate },
+    create: { trackId, url, bitrate, source, format: guessFormat(url) },
+  });
 }
 
 /* ── source runners ── */

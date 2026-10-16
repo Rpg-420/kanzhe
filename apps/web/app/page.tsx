@@ -37,6 +37,8 @@ export default function PlayerPage() {
   const [sleepLeft, setSleepLeft] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [showNowPlaying, setShowNowPlaying] = useState(false);
+  const [variants, setVariants] = useState<Array<{ id: string; url: string; bitrate: number; isDefault: boolean }>>([]);
+  const [chosenVariant, setChosenVariant] = useState<string | null>(null);
   const dragItemRef = useRef<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const preloadedRef = useRef<string | null>(null);
@@ -217,7 +219,8 @@ export default function PlayerPage() {
     const a = audioRef.current;
     if (!a || !current) return;
     // Local imports carry a relative /api/v1/media/... path — resolve it against the API.
-    a.src = current.streamUrl.startsWith('http') ? current.streamUrl : `${API}${current.streamUrl}`;
+    const chosenUrl = chosenVariant ?? current.streamUrl;
+    a.src = chosenUrl.startsWith('http') ? chosenUrl : `${API}${chosenUrl}`;
     a.play().then(() => {
       setPlaying(true);
       if (pendingSeekRef.current != null) {
@@ -238,7 +241,17 @@ export default function PlayerPage() {
       navigator.mediaSession.setActionHandler('seekforward', () => skipBy(15));
     }
     // preload the next track for gapless-ish transitions (same lookup as step)
-  }, [current, step, skipBy]);
+  }, [current, step, skipBy, chosenVariant]);
+
+  // Quality ladder: load the available tiers for the current track.
+  useEffect(() => {
+    setChosenVariant(null);
+    if (!current) { setVariants([]); return; }
+    fetch(`${API}/api/v1/tracks/${current.id}/variants`)
+      .then((r) => r.json())
+      .then((d) => setVariants(d.variants ?? []))
+      .catch(() => setVariants([]));
+  }, [current]);
 
   const toggle = () => {
     const a = audioRef.current;
@@ -421,6 +434,20 @@ export default function PlayerPage() {
                 await fetch(`${API}/api/v1/artists/${current.artistId}/follow`, { method: 'POST', headers: authHeaders() });
                 setMsg(`${current.artistName} را فالو کردی — ریلیزهایش در پروفایلت میآید`);
               }}>⭐ فالو</button>
+            {variants.length > 1 && (
+              <select
+                title="کیفیت پخش"
+                value={chosenVariant ?? ''}
+                onChange={(e) => setChosenVariant(e.target.value || null)}
+                style={{ ...btnGhost, cursor: 'pointer' }}
+              >
+                {variants.map((v) => (
+                  <option key={v.id} value={v.isDefault ? '' : v.url}>
+                    {faNum(v.bitrate)}k{v.isDefault ? ' پیش‌فرض' : ''}
+                  </option>
+                ))}
+              </select>
+            )}
             <button onClick={() => setShuffle((v) => !v)} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>شافل</button>
             <button onClick={() => setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} style={repeat !== 'off' ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>
               {repeat === 'one' ? 'ریپیت ۱' : repeat === 'all' ? 'ریپیت همه' : 'ریپیت'}
