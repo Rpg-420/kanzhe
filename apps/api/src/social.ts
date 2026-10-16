@@ -64,4 +64,45 @@ export async function registerSocialRoutes(app: FastifyInstance) {
       })),
     };
   });
+
+  // ── DeviceSync ───────────────────────────────────────────────────────────
+  /** The latest playback snapshot for this user (null if never pushed). */
+  app.get('/api/v1/sync', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const row = await prisma.deviceSync.findUnique({ where: { userId: user.id } });
+    if (!row) return { snapshot: null };
+    return {
+      snapshot: {
+        trackId: row.trackId,
+        position: row.position,
+        playing: row.isPlaying,
+        shuffle: row.shuffle,
+        repeat: row.repeat,
+        queueIds: row.queueIds,
+        updatedAt: row.updatedAt.getTime(),
+      },
+    };
+  });
+
+  /** Push this device's playback state so another device can pick it up. */
+  app.put('/api/v1/sync', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const data = {
+      trackId: typeof body.trackId === 'string' ? body.trackId : null,
+      position: typeof body.position === 'number' ? body.position : 0,
+      isPlaying: Boolean(body.playing),
+      shuffle: Boolean(body.shuffle),
+      repeat: typeof body.repeat === 'string' ? body.repeat : 'off',
+      queueIds: Array.isArray(body.queueIds) ? (body.queueIds.filter((x) => typeof x === 'string') as string[]) : [],
+    };
+    await prisma.deviceSync.upsert({
+      where: { userId: user.id },
+      update: data,
+      create: { userId: user.id, ...data },
+    });
+    return { ok: true };
+  });
 }

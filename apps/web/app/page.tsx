@@ -6,11 +6,11 @@
  * playlists, play-events). Everything hits the live API; nothing is mocked.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Track } from '@jamiomusic/core';
+import { faNum, formatDuration, t, DEFAULT_LOCALE, type Track } from '@jamiomusic/core';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
-const faNum = (n: number | string) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
-const fmt = (s: number) => `${faNum(Math.floor(s / 60))}:${faNum(String(Math.floor(s % 60)).padStart(2, '0'))}`;
+const L = DEFAULT_LOCALE;
+const fmt = formatDuration;
 
 export default function PlayerPage() {
   const [token, setToken] = useState<string | null>(null);
@@ -33,6 +33,15 @@ export default function PlayerPage() {
   const [rails, setRails] = useState<{ weeklyTop: Track[]; dailyMix: Track[]; featured: Track[] } | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const preloadedRef = useRef<string | null>(null);
+  // DeviceSync plumbing
+  const pullStartedRef = useRef(false);
+  const syncReadyRef = useRef(false);
+  const pendingSeekRef = useRef<number | null>(null);
+  const positionRef = useRef(0);
+  const tracksRef = useRef<Track[]>([]);
+  const transportRef = useRef<{ current: Track | null; playing: boolean; shuffle: boolean; repeat: 'off' | 'all' | 'one' }>({
+    current: null, playing: false, shuffle: false, repeat: 'off',
+  });
 
   const authHeaders = useCallback(
     (): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}),
@@ -75,6 +84,67 @@ export default function PlayerPage() {
     fetch(`${API}/api/v1/tracks/${t.id}/plays`, { method: 'POST', headers: authHeaders() }).catch(() => {});
     fetch(`${API}/api/v1/tracks/${t.id}/lyrics`).then((r) => r.json()).then((d) => setLyrics(d.syncedLyrics ?? null)).catch(() => {});
   }, [authHeaders]);
+
+  // ── DeviceSync ──────────────────────────────────────────────────────────
+  useEffect(() => {
+    positionRef.current = position;
+    tracksRef.current = tracks;
+    transportRef.current = { current, playing, shuffle, repeat };
+  }, [position, tracks, current, playing, shuffle, repeat]);
+
+  const pushSync = useCallback(() => {
+    if (!token) return;
+    const s = transportRef.current;
+    void fetch(`${API}/api/v1/sync`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({
+        trackId: s.current?.id ?? null,
+        position: positionRef.current,
+        playing: s.playing,
+        shuffle: s.shuffle,
+        repeat: s.repeat,
+        queueIds: tracksRef.current.slice(0, 50).map((t) => t.id),
+      }),
+    }).catch(() => {});
+  }, [token, authHeaders]);
+
+  // Push on discrete transport changes …
+  useEffect(() => {
+    if (!token || !syncReadyRef.current) return;
+    pushSync();
+  }, [token, pushSync, current?.id, playing, shuffle, repeat]);
+
+  // … and periodically, so the resume position is roughly current.
+  useEffect(() => {
+    if (!token) return;
+    const id = setInterval(() => { if (syncReadyRef.current) pushSync(); }, 10000);
+    return () => clearInterval(id);
+  }, [token, pushSync]);
+
+  // Resume the last session once the catalogue is loaded.
+  useEffect(() => {
+    if (!token || pullStartedRef.current || tracks.length === 0) return;
+    pullStartedRef.current = true;
+    let cancelled = false;
+    fetch(`${API}/api/v1/sync`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : { snapshot: null }))
+      .then((d) => {
+        if (cancelled) return;
+        const s = d.snapshot as { trackId: string | null; position: number; shuffle: boolean; repeat: string } | null;
+        if (!s?.trackId) return;
+        const t = tracks.find((x) => x.id === s.trackId);
+        if (!t) return;
+        setShuffle(Boolean(s.shuffle));
+        setRepeat(s.repeat === 'all' || s.repeat === 'one' ? s.repeat : 'off');
+        pendingSeekRef.current = typeof s.position === 'number' ? s.position : 0;
+        play(t);
+        setMsg('از آخرین دستگاه ادامه یافت');
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) syncReadyRef.current = true; });
+    return () => { cancelled = true; };
+  }, [token, tracks, authHeaders, play]);
 
   // LRC parse: [{time,text}] with the timestamps stripped from display
   const parsedLyrics: Array<{ at: number; text: string }> = (() => {
@@ -123,8 +193,15 @@ export default function PlayerPage() {
   useEffect(() => {
     const a = audioRef.current;
     if (!a || !current) return;
-    a.src = current.streamUrl;
-    a.play().then(() => setPlaying(true)).catch(() => { setPlaying(false); setMsg('این استریم پخش نشد — بعدی را امتحان کن'); });
+    // Local imports carry a relative /api/v1/media/... path — resolve it against the API.
+    a.src = current.streamUrl.startsWith('http') ? current.streamUrl : `${API}${current.streamUrl}`;
+    a.play().then(() => {
+      setPlaying(true);
+      if (pendingSeekRef.current != null) {
+        a.currentTime = pendingSeekRef.current;
+        pendingSeekRef.current = null;
+      }
+    }).catch(() => { setPlaying(false); setMsg('این استریم پخش نشد — بعدی را امتحان کن'); });
     if ('mediaSession' in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: current.title,
@@ -181,18 +258,18 @@ export default function PlayerPage() {
 
   /* ── render ── */
   return (
-    <main style={wrap}>
+    <main id="main" style={wrap}>
       <header style={header}>
-        <h1 style={logo}>جامیو موزیک</h1>
+        <h1 style={logo}>{t(L, 'appName')}</h1>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <button onClick={() => setShowPins((v) => !v)} style={{ ...btnGhost }}>📌 پینها</button>
           {me && me.role && ['superadmin', 'editor'].includes(me.role) && (
-            <a href="/admin" style={btnGhost}>پنل مدیریت</a>
+            <a href="/admin" style={btnGhost}>{t(L, 'admin')}</a>
           )}
           {me ? (
             <>
               <span style={{ color: 'var(--muted)' }}>{me.displayName}</span>
-              <button onClick={logout} style={btnGhost}>خروج</button>
+              <button onClick={logout} style={btnGhost}>{t(L, 'logout')}</button>
             </>
           ) : (
             <span style={{ color: 'var(--muted)' }}>مهمان</span>
@@ -202,20 +279,20 @@ export default function PlayerPage() {
 
       {!me && (
         <section style={card}>
-          <h2 style={h2}>ورود / ثبتنام</h2>
+          <h2 style={h2}>{t(L, 'login')} / {t(L, 'register')}</h2>
           <div style={twoCols}>
             <form onSubmit={(e) => { e.preventDefault(); auth('login', new FormData(e.currentTarget)); }} style={formGrid}>
-              <b>ورود</b>
-              <input name="email" placeholder="ایمیل" required style={input} />
-              <input name="password" type="password" placeholder="رمز" required style={input} />
-              <button style={btn}>ورود</button>
+              <b>{t(L, 'login')}</b>
+              <input name="email" placeholder={t(L, 'email')} required style={input} />
+              <input name="password" type="password" placeholder={t(L, 'password')} required style={input} />
+              <button style={btn}>{t(L, 'login')}</button>
             </form>
             <form onSubmit={(e) => { e.preventDefault(); auth('register', new FormData(e.currentTarget)); }} style={formGrid}>
-              <b>ثبتنام</b>
-              <input name="displayName" placeholder="نام نمایشی" required style={input} />
-              <input name="email" type="email" placeholder="ایمیل" required style={input} />
+              <b>{t(L, 'register')}</b>
+              <input name="displayName" placeholder={t(L, 'displayName')} required style={input} />
+              <input name="email" type="email" placeholder={t(L, 'email')} required style={input} />
               <input name="password" type="password" placeholder="رمز (۸+)" required style={input} />
-              <button style={btn}>ساخت حساب</button>
+              <button style={btn}>{t(L, 'register')}</button>
             </form>
           </div>
         </section>
@@ -252,7 +329,7 @@ export default function PlayerPage() {
             </button>
             <button onClick={() => setQueueOpen((v) => !v)} style={queueOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>صف</button>
           <button onClick={() => setPinsOpen((v) => !v)} style={pinsOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>پینها</button>
-          <a href={current.streamUrl} download style={btnGhost}>دانلود</a>
+          <a href={current.streamUrl.startsWith('http') ? current.streamUrl : `${API}${current.streamUrl}`} download style={btnGhost}>{t(L, 'download')}</a>
             <button onClick={() => current && pinOffline(current)} style={btnGhost}>آفلاین</button>
             <button onClick={() => setShowLyrics((v) => !v)} style={showLyrics ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>متن</button>
             <button onClick={() => step(-1)} style={btnGhost}>قبلی</button>
