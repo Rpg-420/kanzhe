@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
+import { broadcastRoom } from './rooms-ws';
 
 /**
  * Listen Together v1 — polling-based shared rooms (WebSocket upgrade is Phase 3+).
@@ -33,6 +34,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
       update: { roomId: room.id },
       create: { roomId: room.id, userId: user.id },
     });
+    await broadcastRoom(room.id);
     return { room };
   });
 
@@ -81,6 +83,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     const item = await prisma.roomQueueItem.create({
       data: { roomId: member.roomId, trackId: track.id, addedById: user.id, position },
     });
+    await broadcastRoom(member.roomId);
     return { item };
   });
 
@@ -101,13 +104,16 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     const isAdder = front.addedById === user.id;
     if (!isHost && !isAdder) return reply.code(403).send({ error: 'فقط میزبان یا اضافهکننده میتواند رد شود.' });
     await prisma.roomQueueItem.update({ where: { id: front.id }, data: { played: true } });
+    await broadcastRoom(member.roomId);
     return { ok: true };
   });
 
   app.post('/api/v1/rooms/leave', async (req, reply) => {
     const user = await me(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     await prisma.roomMember.deleteMany({ where: { userId: user.id } });
+    if (member) await broadcastRoom(member.roomId);
     return { ok: true };
   });
 }

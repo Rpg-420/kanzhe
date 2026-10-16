@@ -3,9 +3,9 @@
 /** Listen Together — polling-based room sync (v1). Create/join by code,
  * everyone sees the same queue, anyone adds, host/adder advances. */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { faNum } from '@jamiomusic/core';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
-const faNum = (n: number | string) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
 
 interface RoomState {
   inRoom: boolean;
@@ -65,20 +65,27 @@ export default function RoomPage() {
     return d;
   };
 
-  if (!token) return <main style={wrap}><p style={{ color: 'var(--muted)' }}>برای اتاق ابتدا از صفحهی اصلی وارد شو.</p></main>;
+  if (!token) return <main id="main" style={wrap}><p style={{ color: 'var(--muted)' }}>برای اتاق ابتدا از صفحهی اصلی وارد شو.</p></main>;
 
   const front = state?.room?.queue?.[0];
+  const frontSrc = front
+    ? (front.track.streamUrl.startsWith('http') ? front.track.streamUrl : `${API}${front.track.streamUrl}`)
+    : null;
 
   // auto-advance: when the broadcast front changes, everyone plays it
   useEffect(() => {
     const a = audioRef.current;
     if (!a) return;
-    if (front && a.src !== front.track.streamUrl) { a.src = front.track.streamUrl; void a.play().catch(() => {}); }
-    if (!front) { a.pause(); a.removeAttribute('src'); }
-  }, [front?.track.id]);
+    if (frontSrc) {
+      if (a.getAttribute('src') !== frontSrc) { a.src = frontSrc; void a.play().catch(() => {}); }
+    } else {
+      a.pause();
+      a.removeAttribute('src');
+    }
+  }, [frontSrc]);
 
   return (
-    <main style={wrap}>
+    <main id="main" style={wrap}>
       <header style={headerRow}>
         <h1 style={{ fontSize: 24, margin: 0 }}>🎧 شنیدن با هم</h1>
         <a href="/" style={{ color: 'var(--accent)' }}>← پلیر</a>
@@ -144,7 +151,7 @@ export default function RoomPage() {
           </section>
 
           {front && (
-            <audio ref={audioRef} src={front.track.streamUrl} autoPlay onEnded={() => api('/api/v1/rooms/next')}
+            <audio ref={audioRef} src={frontSrc ?? undefined} autoPlay onEnded={() => api('/api/v1/rooms/next')}
               onPlay={() => setMsg('')} controls style={{ position: 'fixed', bottom: 12, insetInline: 12, width: 'calc(100% - 24px)', zIndex: 10 }} />
           )}
         </>

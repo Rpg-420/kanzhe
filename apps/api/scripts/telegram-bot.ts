@@ -34,7 +34,7 @@ async function getUpdates(): Promise<Array<{ update_id: number; message?: { chat
   return data.result ?? [];
 }
 
-async function main() {
+async function pollLoop() {
   console.log('[jm-bot] long-polling…');
   for (;;) {
     try {
@@ -72,36 +72,47 @@ async function main() {
       await new Promise((r) => setTimeout(r, 3000));
     }
   }
+}
 
-  /** Release radar → push new followed-artist tracks to every known chat, hourly. */
-  async function radarLoop() {
-    for (;;) {
-      try {
-        if (chats.length > 0) {
-          const res = await fetch('http://localhost:4001/api/v1/notifications');
-          if (res.ok) {
-            const { notifications } = (await res.json()) as { notifications: Array<{ artistName: string; title: string; trackId: string }> };
-            const seenFile = '.tg-radar-seen.json';
-            let seen: string[] = [];
-            try { seen = JSON.parse(fs.readFileSync(seenFile, 'utf8')); } catch {}
-            for (const n of notifications) {
-              const key = n.trackId;
-              if (seen.includes(key)) continue;
-              for (const chat of chats) {
-                await tg('sendMessage', { chat_id: chat, text: `🔔 ریلیز جدید از ${n.artistName}: «${n.title}»\n${WEB_BASE}/` }).catch(() => {});
-              }
-              seen.push(key);
-            }
-            fs.writeFileSync(seenFile, JSON.stringify(seen.slice(-200)));
+/**
+ * Release radar → push newly-archived tracks to every known chat, hourly.
+ *
+ * Reads the DB directly: the old `/api/v1/notifications` call needs a logged-in
+ * session and always answered 401 to the bot. A seen-file keyed by track id stops
+ * the same release being pushed twice.
+ */
+async function radarLoop() {
+  for (;;) {
+    try {
+      if (chats.length > 0) {
+        const seenFile = '.tg-radar-seen.json';
+        let seen: string[] = [];
+        try { seen = JSON.parse(fs.readFileSync(seenFile, 'utf8')); } catch {}
+        const since = new Date(Date.now() - 24 * 3600 * 1000);
+        const fresh = await prisma.track.findMany({
+          where: { createdAt: { gte: since } },
+          orderBy: { createdAt: 'desc' },
+          take: 50,
+        });
+        for (const t of [...fresh].reverse()) {
+          if (seen.includes(t.id)) continue;
+          for (const chat of chats) {
+            await tg('sendMessage', { chat_id: chat, text: `🔔 ریلیز جدید از ${t.artistName}: «${t.title}»\n${WEB_BASE}/` }).catch(() => {});
           }
+          seen.push(t.id);
         }
-      } catch (err: any) {
-        console.warn('[jm-bot] radar error:', err?.message ?? err);
+        if (fresh.length) fs.writeFileSync(seenFile, JSON.stringify(seen.slice(-500)));
       }
-      await new Promise((r) => setTimeout(r, 60 * 60 * 1000)); // hourly
+    } catch (err: any) {
+      console.warn('[jm-bot] radar error:', err?.message ?? err);
     }
+    await new Promise((r) => setTimeout(r, 60 * 60 * 1000)); // hourly
   }
+}
+
+async function main() {
   void radarLoop();
+  await pollLoop();
 }
 
 main().finally(() => prisma.$disconnect());
