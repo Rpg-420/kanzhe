@@ -1,5 +1,9 @@
 /** @jamiomusic/core — the single contract shared by every app (web/api/mobile/desktop). */
 
+export * from './player-engine';
+export * from './i18n';
+
+
 export type TrackSource =
   | 'LOCAL'
   | 'RADIO_JAVAN'
@@ -36,6 +40,16 @@ export interface ApiHealth {
   version: string;
   uptimeSeconds: number;
 }
+
+/** Persian (۰۱۲۳۴۵۶۷۸۹) digits — the ONE formatter every surface uses (docs/UI-UX.md §1). */
+export const faNum = (value: number | string): string =>
+  String(value).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+
+/** `mm:ss` with Persian digits, for track lengths. */
+export const formatDuration = (seconds: number): string => {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${faNum(Math.floor(s / 60))}:${faNum(String(s % 60).padStart(2, '0'))}`;
+};
 
 /** Minimal typed API client — grows with the API, one place for every app. */
 export function createApiClient(baseUrl: string) {

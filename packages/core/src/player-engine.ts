@@ -1,0 +1,230 @@
+/**
+ * PlayerEngine — the framework-agnostic playback brain shared by web, mobile and
+ * desktop. It owns queue order, shuffle, repeat, position and play state; it does
+ * NOT own the <audio> element / expo-av sound — each surface renders from
+ * `getState()` and calls the transport methods. One behaviour, every device.
+ */
+
+export type RepeatMode = 'off' | 'all' | 'one';
+
+export interface EngineTrack {
+  id: string;
+  streamUrl: string;
+  duration: number;
+  [key: string]: unknown;
+}
+
+export interface PlayerState {
+  queue: EngineTrack[];
+  /** Index into `queue` (not the shuffle order). -1 when the queue is empty. */
+  index: number;
+  playing: boolean;
+  /** Playback position in seconds. */
+  position: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+}
+
+/** A DeviceSync snapshot: enough to rebuild the session on another device. */
+export interface SyncSnapshot {
+  trackId: string | null;
+  position: number;
+  playing: boolean;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  queueIds: string[];
+  updatedAt: number;
+}
+
+export type PlayerListener = (state: PlayerState) => void;
+
+const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
+
+function shuffleOrder(n: number): number[] {
+  const order = range(n);
+  for (let i = n - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
+
+export class PlayerEngine {
+  private queue: EngineTrack[] = [];
+  private order: number[] = [];
+  /** Position within `order` of the current track. */
+  private pos = 0;
+  private playing = false;
+  private position = 0;
+  private shuffle = false;
+  private repeat: RepeatMode = 'off';
+  private listeners = new Set<PlayerListener>();
+
+  constructor(initial?: Partial<Pick<PlayerState, 'queue' | 'shuffle' | 'repeat'>>) {
+    if (initial?.queue) this.setQueue(initial.queue);
+    if (initial?.shuffle) this.setShuffle(true);
+    if (initial?.repeat) this.setRepeat(initial.repeat);
+  }
+
+  // ── reads ──────────────────────────────────────────────────────────────
+  getState(): PlayerState {
+    return {
+      queue: this.queue,
+      index: this.currentIndex(),
+      playing: this.playing,
+      position: this.position,
+      shuffle: this.shuffle,
+      repeat: this.repeat,
+    };
+  }
+
+  current(): EngineTrack | null {
+    const i = this.currentIndex();
+    return i >= 0 ? this.queue[i] : null;
+  }
+
+  private currentIndex(): number {
+    if (this.queue.length === 0 || this.order.length === 0) return -1;
+    return this.order[this.pos] ?? -1;
+  }
+
+  subscribe(listener: PlayerListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    const state = this.getState();
+    for (const l of this.listeners) l(state);
+  }
+
+  // ── mutations ──────────────────────────────────────────────────────────
+  setQueue(tracks: EngineTrack[], startIndex = 0): void {
+    this.queue = [...tracks];
+    this.order = this.shuffle ? shuffleOrder(this.queue.length) : range(this.queue.length);
+    const clipped = Math.max(0, Math.min(startIndex, this.queue.length - 1));
+    // Put the requested track first under shuffle so it plays immediately.
+    if (this.shuffle && this.queue.length > 0) {
+      this.order = [clipped, ...this.order.filter((i) => i !== clipped)];
+    }
+    this.pos = 0;
+    this.position = 0;
+    if (this.queue.length === 0) this.playing = false;
+    this.emit();
+  }
+
+  /** Jump to a track by its index in the queue. */
+  select(queueIndex: number): void {
+    const p = this.order.indexOf(queueIndex);
+    if (p === -1) return;
+    this.pos = p;
+    this.position = 0;
+    this.emit();
+  }
+
+  play(): void {
+    if (this.queue.length === 0) return;
+    this.playing = true;
+    this.emit();
+  }
+
+  pause(): void {
+    this.playing = false;
+    this.emit();
+  }
+
+  setPosition(seconds: number): void {
+    this.position = Math.max(0, seconds);
+    this.emit();
+  }
+
+  setShuffle(on: boolean): void {
+    if (this.shuffle === on) return;
+    const current = this.currentIndex();
+    this.shuffle = on;
+    this.order = on ? shuffleOrder(this.queue.length) : range(this.queue.length);
+    if (on && current >= 0) this.order = [current, ...this.order.filter((i) => i !== current)];
+    this.pos = 0;
+    this.emit();
+  }
+
+  setRepeat(mode: RepeatMode): void {
+    this.repeat = mode;
+    this.emit();
+  }
+
+  toggleShuffle(): void {
+    this.setShuffle(!this.shuffle);
+  }
+
+  /**
+   * Advance to the next track. `fromEnd` (track finished naturally) makes
+   * `repeat: 'one'` replay the same track instead of advancing.
+   */
+  next(fromEnd = false): void {
+    if (this.queue.length === 0) return;
+    if (fromEnd && this.repeat === 'one') {
+      this.position = 0;
+      this.emit();
+      return;
+    }
+    if (this.pos + 1 < this.order.length) {
+      this.pos += 1;
+      this.position = 0;
+      this.emit();
+      return;
+    }
+    if (this.repeat === 'all') {
+      this.pos = 0;
+      this.position = 0;
+      this.emit();
+      return;
+    }
+    // End of queue, no repeat: stop on the last track.
+    this.playing = false;
+    this.position = 0;
+    this.emit();
+  }
+
+  prev(): void {
+    if (this.queue.length === 0) return;
+    if (this.pos > 0) this.pos -= 1;
+    else if (this.repeat === 'all') this.pos = this.order.length - 1;
+    this.position = 0;
+    this.emit();
+  }
+
+  // ── DeviceSync ─────────────────────────────────────────────────────────
+  snapshot(): SyncSnapshot {
+    return {
+      trackId: this.current()?.id ?? null,
+      position: this.position,
+      playing: this.playing,
+      shuffle: this.shuffle,
+      repeat: this.repeat,
+      queueIds: this.queue.map((t) => t.id),
+      updatedAt: Date.now(),
+    };
+  }
+
+  /** Rebuild queue/order/state from a snapshot + the catalogue rows it references. */
+  restore(snapshot: SyncSnapshot, tracksById: Map<string, EngineTrack>): void {
+    const tracks = snapshot.queueIds.map((id) => tracksById.get(id)).filter((t): t is EngineTrack => Boolean(t));
+    this.queue = tracks;
+    this.shuffle = snapshot.shuffle;
+    this.repeat = snapshot.repeat;
+    this.order = snapshot.shuffle ? shuffleOrder(tracks.length) : range(tracks.length);
+    const idx = snapshot.trackId ? tracks.findIndex((t) => t.id === snapshot.trackId) : -1;
+    if (idx >= 0) {
+      if (snapshot.shuffle) this.order = [idx, ...this.order.filter((i) => i !== idx)];
+      this.pos = Math.max(0, this.order.indexOf(idx));
+      this.position = snapshot.position;
+      this.playing = snapshot.playing;
+    } else {
+      this.pos = 0;
+      this.position = 0;
+      this.playing = false;
+    }
+    this.emit();
+  }
+}
