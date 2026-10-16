@@ -24,3 +24,12 @@ Thumbs.db
 # media caches / local dev data
 /uploads/
 /data/*.db
+
+# local runtime state (telegram bot + admin quarantine)
+.tg-chats.json
+.tg-radar-seen.json
+.quarantine/
+
+# rust / tauri build artifacts
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
