@@ -1,0 +1,135 @@
+/**
+ * Live smoke test — exercises the surfaces that need a real API + database:
+ *
+ *   npx tsx scripts/smoke-live.ts            # API at http://localhost:4001
+ *   SMOKE_API=http://localhost:4010/api/v1 npx tsx scripts/smoke-live.ts
+ *
+ * It creates a throwaway user/keys/hooks, runs the checks, and removes
+ * everything it made. Not part of `npm test` (that suite is offline); run it
+ * after `prisma db push` to confirm a deployment end-to-end.
+ */
+import http from 'node:http';
+import { PrismaClient } from '@prisma/client';
+import { runSource } from '../src/sourcer';
+
+const API = process.env.SMOKE_API ?? 'http://localhost:4001/api/v1';
+const prisma = new PrismaClient();
+let pass = 0;
+let fail = 0;
+const ok = (name: string, cond: boolean, extra = '') => {
+  if (cond) { pass++; console.log('  OK  ', name); }
+  else { fail++; console.log('  FAIL', name, extra); }
+};
+
+async function j(method: string, path: string, body?: unknown, token?: string | null, extraHeaders: Record<string, string> = {}) {
+  const headers: Record<string, string> = { 'content-type': 'application/json', ...extraHeaders };
+  if (token) headers.authorization = 'Bearer ' + token;
+  const res = await fetch(API + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  let data: any = null;
+  try { data = await res.json(); } catch { /* empty body */ }
+  return { status: res.status, data };
+}
+
+function listen(port: number): Promise<http.Server> {
+  // Captures the payloads the API pushes to us.
+  (globalThis as any).__inbox = [] as Array<{ event?: string; sig?: string }>;
+  const server = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      try { (globalThis as any).__inbox.push({ event: JSON.parse(b).event, sig: req.headers['x-jamio-signature'] as string }); } catch { /* */ }
+      res.writeHead(200); res.end('ok');
+    });
+  });
+  return new Promise((resolve) => server.listen(port, () => resolve(server)));
+}
+
+const email = `smoke-${Date.now()}@example.com`;
+const year = new Date().getFullYear();
+const inbox = () => (globalThis as any).__inbox as Array<{ event?: string; sig?: string }>;
+
+console.log('\n== live smoke ==');
+
+// 1. public config
+{
+  const { status, data } = await j('GET', '/config');
+  ok('GET /config public flags', status === 200 && typeof data?.flags?.registrationEnabled === 'boolean');
+}
+
+// 2. register + promote
+const reg = await j('POST', '/auth/register', { email, password: 'Password123', displayName: 'Smoke Test' });
+ok('register returns token', reg.status === 200 && !!reg.data?.token, JSON.stringify(reg.data));
+const userId: string = reg.data?.user?.id;
+const token: string = reg.data?.token;
+await prisma.user.update({ where: { id: userId }, data: { role: 'superadmin' } });
+ok('me is superadmin', (await j('GET', '/auth/me', undefined, token)).data?.user?.role === 'superadmin');
+
+// 3. API keys
+const ck = await j('POST', '/admin/api-keys', { name: 'smoke-bot', scopes: ['read'] }, token);
+ok('create api key returns plaintext once', ck.status === 200 && typeof ck.data?.apiKey === 'string' && ck.data.apiKey.startsWith('jamk_'), JSON.stringify(ck.data));
+const rawKey: string = ck.data?.apiKey;
+const keyId: string = ck.data?.key?.id;
+ok('x-api-key auth works (role bot)', (await j('GET', '/auth/me', undefined, null, { 'x-api-key': rawKey })).data?.user?.role === 'bot');
+ok('bot key cannot reach admin route', (await j('GET', '/admin/users', undefined, null, { 'x-api-key': rawKey })).status === 403);
+const list = await j('GET', '/admin/api-keys', undefined, token);
+ok('api key list hides hash', list.status === 200 && list.data.keys.every((k: any) => k.keyHash === undefined));
+
+// 4. config flag toggle
+ok('set registrationEnabled=false', (await j('POST', '/admin/config/registrationEnabled', { value: false }, token)).status === 200);
+ok('register blocked when flag off', (await j('POST', '/auth/register', { email: `x-${Date.now()}@example.com`, password: 'Password123', displayName: 'X' })).status === 403);
+await j('POST', '/admin/config/registrationEnabled', { value: true }, token);
+
+// 5. webhook delivery + signature (via /test)
+const srvA = await listen(4599);
+const wh = await j('POST', '/admin/webhooks', { url: 'http://localhost:4599/hook', secret: 's3cret' }, token);
+ok('create webhook', wh.status === 200 && !!wh.data?.webhook?.id, JSON.stringify(wh.data));
+const whId: string = wh.data?.webhook?.id;
+const tst = await j('POST', `/admin/webhooks/${whId}/test`, {}, token);
+await new Promise((r) => setTimeout(r, 400));
+const ping = inbox().find((x) => x.event === 'ping');
+ok('webhook delivered + HMAC signed', tst.status === 200 && !!ping && typeof ping.sig === 'string' && ping.sig.length === 64);
+
+// 6. download task auto-fulfil + retry
+const sample = await prisma.track.findFirst();
+let taskId: string | null = null;
+if (sample) {
+  const task = await prisma.downloadTask.create({ data: { title: sample.title, artist: sample.artistName, kind: 'track', source: 'SMOKE', externalId: `smoke-${Date.now()}` } });
+  taskId = task.id;
+  const f = await j('POST', '/admin/downloads/fulfil', {}, token);
+  const after = await prisma.downloadTask.findUnique({ where: { id: task.id } });
+  ok('auto-fulfil closes matching task', f.status === 200 && after?.status === 'DONE' && after?.trackId === sample.id);
+  const r = await j('POST', `/admin/downloads/${task.id}/retry`, {}, token);
+  ok('retry increments attempts + sets backoff', r.status === 200 && r.data?.task?.attempts === 1 && !!r.data?.task?.nextAttemptAt);
+}
+
+// 7. personal wrapped
+if (sample) {
+  for (let i = 0; i < 3; i++) await j('POST', `/tracks/${sample.id}/plays`, {}, token);
+  const w = await j('GET', `/me/wrapped?year=${year}`, undefined, token);
+  ok('wrapped aggregates real plays', w.status === 200 && w.data?.totals?.plays >= 3 && w.data?.topTracks?.length >= 1);
+  ok('wrapped requires auth', (await j('GET', `/me/wrapped`, undefined, null)).status === 401);
+}
+srvA.close();
+
+// 8. real ingest run → watcher + webhook (in-process, network-tolerant)
+await prisma.sourceConfig.upsert({ where: { key: 'tehranmusic' }, update: { enabled: true }, create: { key: 'tehranmusic', enabled: true } });
+const srvB = await listen(4600);
+const hook2 = await prisma.webhook.create({ data: { url: 'http://localhost:4600/hook', events: ['ingest.completed', 'download.fulfilled'] } });
+const run = await runSource('tehranmusic', 1);
+ok('runSource returns a ledger id', !!run.ledgerId, JSON.stringify(run));
+await new Promise((r) => setTimeout(r, 600));
+ok('ingest.completed dispatched', inbox().some((x) => x.event === 'ingest.completed'));
+srvB.close();
+await prisma.webhook.deleteMany({ where: { id: hook2.id } });
+
+// cleanup
+if (taskId) await prisma.downloadTask.deleteMany({ where: { id: taskId } });
+if (whId) await prisma.webhook.deleteMany({ where: { id: whId } });
+if (keyId) await prisma.apiKey.deleteMany({ where: { id: keyId } });
+await prisma.playEvent.deleteMany({ where: { userId } });
+await prisma.user.deleteMany({ where: { id: userId } });
+await prisma.config.deleteMany({ where: { key: 'registrationEnabled' } });
+
+console.log(`\nLIVE SMOKE: ${pass} passed, ${fail} failed\n`);
+await prisma.$disconnect();
+process.exit(fail ? 1 : 0);

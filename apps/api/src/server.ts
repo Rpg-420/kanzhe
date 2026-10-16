@@ -14,6 +14,10 @@ import { registerSocialRoutes } from './social';
 import { registerDiscoverRoutes } from './discover';
 import { registerRoomRoutes } from './rooms';
 import { registerRoomWs } from './rooms-ws';
+import { registerWebhookRoutes } from './webhooks';
+import { registerDownloadRoutes } from './downloads';
+import { registerApiKeyRoutes } from './api-keys';
+import { registerConfigRoutes } from './config';
 
 const VERSION = '0.6.0';
 const PORT = Number(process.env.PORT ?? 4001);
@@ -29,7 +33,7 @@ await app.register(swagger, {
       version: VERSION,
     },
     servers: [{ url: `http://localhost:${PORT}` }],
-    tags: [{ name: 'auth' }, { name: 'tracks' }, { name: 'social' }, { name: 'rooms' }, { name: 'sync' }, { name: 'admin' }],
+    tags: [{ name: 'auth' }, { name: 'tracks' }, { name: 'social' }, { name: 'rooms' }, { name: 'sync' }, { name: 'admin' }, { name: 'config' }],
   },
 });
 
@@ -45,6 +49,10 @@ await registerSocialRoutes(app);
 await registerDiscoverRoutes(app);
 await registerRoomRoutes(app);
 await registerRoomWs(app);
+await registerWebhookRoutes(app);
+await registerDownloadRoutes(app);
+await registerApiKeyRoutes(app);
+await registerConfigRoutes(app);
 
 // Served last so every route above is in the generated document.
 await app.register(swaggerUi, { routePrefix: '/docs' });

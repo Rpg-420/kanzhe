@@ -8,6 +8,7 @@ import { SOURCES, runSource, sourceHealth, persist } from './sourcer';
 import { slugify, probeStream } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
 import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
+import { backoffFor } from './downloads';
 
 const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
 const quarantineFile = (id: string) => path.join(QUARANTINE_DIR, `${id}.json`);
@@ -313,11 +314,22 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       sourceId: `${task.source.toLowerCase()}-${task.externalId ?? id}`,
     });
     if (!ok) {
-      await prisma.downloadTask.update({ where: { id }, data: { status: 'FAILED', streamUrl, error: 'پروب استریم رد شد' } });
+      const attempts = task.attempts + 1;
+      await prisma.downloadTask.update({
+        where: { id },
+        data: {
+          status: 'FAILED',
+          streamUrl,
+          error: 'پروب استریم رد شد',
+          attempts,
+          nextAttemptAt: backoffFor(attempts),
+          sourceTried: Array.from(new Set([...task.sourceTried, source])),
+        },
+      });
       return reply.code(422).send({ error: 'استریم پروب نشد — چیزی ذخیره نشد' });
     }
     const track = await prisma.track.findFirst({ where: { streamUrl } });
-    await prisma.downloadTask.update({ where: { id }, data: { status: 'DONE', streamUrl, trackId: track?.id ?? null, error: null } });
+    await prisma.downloadTask.update({ where: { id }, data: { status: 'DONE', streamUrl, trackId: track?.id ?? null, error: null, fulfilledAt: new Date() } });
     return { ok: true, trackId: track?.id ?? null };
   });
 

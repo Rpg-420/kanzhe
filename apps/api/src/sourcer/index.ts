@@ -16,6 +16,8 @@ import axios from 'axios';
 import { prisma } from '../db';
 import { probeStream, slugify } from '../lib';
 import { buildTrackSearchText } from '../lib/search-core';
+import { fulfilDownloadTasks } from '../downloads';
+import { dispatchWebhooks } from '../webhooks';
 
 const HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36' };
 const MP3_RE = /https?:\/\/[^\s"'<>]+\.mp3/gi;
@@ -232,6 +234,16 @@ export async function runSource(key: string, limit = 20): Promise<{ seen: number
   }
 
   await prisma.ingestJob.update({ where: { id: ledger.id }, data: { status, itemsCount: saved, message } });
+
+  // Post-run automation, best-effort: close discovery tasks the archive can now
+  // satisfy, then tell subscribers. Neither step may fail the ingest itself.
+  try {
+    await fulfilDownloadTasks();
+  } catch (err: any) {
+    console.warn('[sourcer] fulfil watcher failed:', err?.message ?? err);
+  }
+  void dispatchWebhooks('ingest.completed', { source: key, seen, saved, status, message, ledgerId: ledger.id });
+
   return { seen, saved, ledgerId: ledger.id };
 }
 

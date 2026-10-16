@@ -9,6 +9,7 @@
  */
 import { PrismaClient } from '@prisma/client';
 import fs from 'node:fs';
+import { normalizeFa, latinToPersian, skeleton } from '../src/lib/search-core';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const WEB_BASE = process.env.WEB_BASE ?? 'http://localhost:3100';
@@ -49,10 +50,19 @@ async function pollLoop() {
           await tg('sendMessage', { chat_id: chatId, text: 'سلام! به جامیو موزیک خوش اومدی 🎵\n/search <اسم آهنگ یا خواننده> — جستوجو در آرشیو\n/now — ترکهای پرمخاطب' });
         } else if (text.startsWith('/search ')) {
           const q = text.slice(8).trim();
-          const tracks = await prisma.track.findMany({
-            where: { OR: [{ title: { contains: q, mode: 'insensitive' } }, { artistName: { contains: q, mode: 'insensitive' } }] },
-            take: 5,
-          });
+          // Same folded/skeleton match the web player uses — the trigram-indexed
+          // `searchText` column, not a raw LIKE over title/artist only.
+          const qNorm = normalizeFa(q);
+          const qSkel = skeleton(q);
+          const qLatin = skeleton(latinToPersian(q));
+          const or: any[] = [
+            { searchText: { contains: qNorm } },
+            { title: { contains: q, mode: 'insensitive' } },
+            { artistName: { contains: q, mode: 'insensitive' } },
+          ];
+          if (qSkel.length >= 3) or.push({ searchText: { contains: qSkel } });
+          if (qLatin.length >= 3 && qLatin !== qSkel) or.push({ searchText: { contains: qLatin } });
+          const tracks = await prisma.track.findMany({ where: { OR: or }, take: 5 });
           await tg('sendMessage', {
             chat_id: chatId,
             text: tracks.length

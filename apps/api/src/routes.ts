@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword, createSession, userFromRequest } from './
 import { slugify, probeStream } from './lib';
 import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText } from './lib/search-core';
 import { SOURCES } from './sourcer';
+import { getConfigFlag } from './config';
 
 export async function registerRoutes(app: FastifyInstance) {
   // ── source registry (public) ─────────────────────────────────────────────
@@ -16,6 +17,9 @@ export async function registerRoutes(app: FastifyInstance) {
 
   // ── auth ────────────────────────────────────────────────────────────────
   app.post('/api/v1/auth/register', async (req, reply) => {
+    if (!(await getConfigFlag('registrationEnabled', true))) {
+      return reply.code(403).send({ error: 'ثبتنام در حال حاضر غیرفعال است.' });
+    }
     const { email, password, displayName } = (req.body ?? {}) as Record<string, string>;
     if (!email?.includes('@') || !password || password.length < 8 || !displayName?.trim()) {
       return reply.code(400).send({ error: 'ایمیل معتبر، رمز حداقل ۸ کاراکتر و نام نمایشی لازم است.' });
@@ -299,5 +303,66 @@ export async function registerRoutes(app: FastifyInstance) {
       include: { track: true },
     });
     return { tracks: events.map((e) => e.track) };
+  });
+
+  // ── Personal Wrapped: a year of real PlayEvents, aggregated ──────────────
+  app.get('/api/v1/me/wrapped', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { year } = (req.query ?? {}) as { year?: string };
+    const y = Number(year) || new Date().getFullYear();
+    const start = new Date(Date.UTC(y, 0, 1));
+    const end = new Date(Date.UTC(y + 1, 0, 1));
+
+    const events = await prisma.playEvent.findMany({
+      where: { userId: user.id, playedAt: { gte: start, lt: end } },
+      include: { track: { select: { id: true, artistName: true, duration: true, source: true } } },
+    });
+
+    let totalSeconds = 0;
+    const byTrack = new Map<string, number>();
+    const byArtist = new Map<string, number>();
+    const bySource = new Map<string, number>();
+    const byHour = new Array<number>(24).fill(0);
+    const days = new Set<string>();
+
+    for (const e of events) {
+      totalSeconds += e.track?.duration ?? 0;
+      if (e.track) {
+        byTrack.set(e.track.id, (byTrack.get(e.track.id) ?? 0) + 1);
+        byArtist.set(e.track.artistName, (byArtist.get(e.track.artistName) ?? 0) + 1);
+        bySource.set(e.track.source, (bySource.get(e.track.source) ?? 0) + 1);
+      }
+      byHour[e.playedAt.getUTCHours()] += 1;
+      days.add(e.playedAt.toISOString().slice(0, 10));
+    }
+
+    const topIds = [...byTrack.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const topRows = topIds.length
+      ? await prisma.track.findMany({ where: { id: { in: topIds.map((x) => x[0]) } } })
+      : [];
+    const rank = new Map(topIds.map((x, i) => [x[0], i]));
+    const topTracks = topRows
+      .map((t) => ({ ...t, plays: byTrack.get(t.id) ?? 0 }))
+      .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
+
+    const rankList = (m: Map<string, number>) =>
+      [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, count]) => ({ name, count }));
+
+    return {
+      year: y,
+      totals: {
+        plays: events.length,
+        minutes: Math.round(totalSeconds / 60),
+        distinctTracks: byTrack.size,
+        distinctArtists: byArtist.size,
+        activeDays: days.size,
+      },
+      topTracks,
+      topArtists: rankList(byArtist),
+      topSources: rankList(bySource),
+      byHour,
+      peakHour: events.length ? byHour.indexOf(Math.max(...byHour)) : null,
+    };
   });
 }
