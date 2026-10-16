@@ -13,6 +13,9 @@ export default function ProfilePage() {
   const [recent, setRecent] = useState<Track[]>([]);
   const [follows, setFollows] = useState<Array<{ id: string; name: string }>>([]);
   const [notifs, setNotifs] = useState<Array<{ trackId: string; title: string; artistName: string; at: string }>>([]);
+  const [impTitle, setImpTitle] = useState('');
+  const [impText, setImpText] = useState('');
+  const [impMsg, setImpMsg] = useState('');
 
   const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
 
@@ -40,6 +43,21 @@ export default function ProfilePage() {
   const unfollow = async (id: string) => {
     await fetch(`${API}/api/v1/artists/${id}/follow`, { method: 'DELETE', headers: H() });
     load();
+  };
+
+  const importPlaylist = async () => {
+    if (!impText.trim()) return;
+    const res = await fetch(`${API}/api/v1/playlists/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...H() },
+      body: JSON.stringify({ title: impTitle, text: impText }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { setImpMsg(d.error ?? 'خطا در ورود'); return; }
+    const unmatched = (d.unmatched ?? []).length;
+    setImpMsg(`«${d.playlist.title}» ساخته شد — ${faNum((d.matched ?? []).length)} تطبیق${unmatched ? `، ${faNum(unmatched)} بدون تطبیق` : ''}`);
+    setImpText('');
+    setImpTitle('');
   };
 
   if (!token) return <main id="main" style={wrap}><p style={{ color: 'var(--muted)' }}>برای پروفایل ابتدا وارد شو.</p></main>;
@@ -101,6 +119,27 @@ export default function ProfilePage() {
           {recent.length === 0 && <li style={{ color: 'var(--muted)' }}>تاریخچهای ثبت نشده</li>}
         </ul>
       </section>
+      <section style={card}>
+        <h2 style={h2}>📥 ورود پلی‌لیست (paste list)</h2>
+        <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
+          هر خط یک ترک: «خواننده - عنوان» یا فقط «عنوان». هر خط فازی با آرشیو تطبیق داده می‌شود و خط‌های بی‌نتیجه گزارش می‌شوند.
+        </p>
+        <input
+          value={impTitle}
+          onChange={(e) => setImpTitle(e.target.value)}
+          placeholder="نام پلی‌لیست (اختیاری)"
+          style={{ ...inputStyle, marginBottom: 8 }}
+        />
+        <textarea
+          value={impText}
+          onChange={(e) => setImpText(e.target.value)}
+          placeholder={'1. خواننده - عنوان\n2. یک ترک دیگر'}
+          rows={5}
+          style={{ ...inputStyle, width: '100%', boxSizing: 'border-box', fontFamily: 'inherit', marginBottom: 8 }}
+        />
+        <button onClick={importPlaylist} style={btn}>وارد کن</button>
+        {impMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }}>{impMsg}</p>}
+      </section>
     </main>
   );
 }
@@ -112,3 +151,5 @@ const h2: React.CSSProperties = { fontSize: 16, margin: '0 0 8px' };
 const row: React.CSSProperties = { padding: '6px 0', borderBottom: '1px solid var(--border)' };
 const chip: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 999, padding: '4px 14px' };
 const chipx: React.CSSProperties = { background: 'transparent', color: 'var(--muted)', border: 'none', cursor: 'pointer', fontSize: 14 };
+const inputStyle: React.CSSProperties = { background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 12px', fontSize: 14 };
+const btn: React.CSSProperties = { background: 'var(--accent)', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 16px', cursor: 'pointer', fontSize: 14 };

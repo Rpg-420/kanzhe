@@ -193,6 +193,17 @@ let jobId: string | null = null;
   ok('public curated playlists discoverable', disc.status === 200 && Array.isArray(disc.data?.playlists));
 }
 
+// 7f. playlist porting: paste a list, fuzzy-match known lines, keep unknowns verbatim
+if (sample) {
+  const imp = await j('POST', '/playlists/import', {
+    title: `smoke-import-${Date.now()}`,
+    text: `# my list\n1. ${sample.artistName} - ${sample.title}\nZZZ Unknown Song XYZ - Nobody Here`,
+  }, token);
+  ok('playlist import matches known lines', imp.status === 200 && (imp.data?.matched ?? []).length >= 1 && (imp.data?.unmatched ?? []).length >= 1, JSON.stringify({ m: imp.data?.matched?.length, u: imp.data?.unmatched?.length }));
+  const pid = imp.data?.playlist?.id;
+  if (pid) await prisma.playlist.delete({ where: { id: pid } }).catch(() => {});
+}
+
 // 8. real ingest run → watcher + webhook (in-process, network-tolerant)
 await prisma.sourceConfig.upsert({ where: { key: 'tehranmusic' }, update: { enabled: true }, create: { key: 'tehranmusic', enabled: true } });
 const srvB = await listen(4600);

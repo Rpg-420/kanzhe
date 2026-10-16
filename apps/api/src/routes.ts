@@ -275,6 +275,79 @@ export async function registerRoutes(app: FastifyInstance) {
     return { playlists };
   });
 
+  /**
+   * Playlist porting — paste a track list (one per line, `Artist - Title` or just
+   * `Title`); every line is fuzzy-matched against the archive with the same
+   * Persian skeleton search the API uses (order-insensitive artist/title pairing).
+   * Lines that match nothing are returned verbatim — nothing is ever invented.
+   */
+  app.post('/api/v1/playlists/import', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const body = (req.body ?? {}) as { title?: string; text?: string; isPublic?: boolean };
+    const text = typeof body.text === 'string' ? body.text : '';
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'))
+      .slice(0, 200);
+    if (lines.length === 0) return reply.code(400).send({ error: 'متنی برای ورود پیدا نشد.' });
+
+    const order = [{ isFeatured: 'desc' as const }, { createdAt: 'desc' as const }];
+    const titleWhere = (t: string): Prisma.TrackWhereInput => ({
+      OR: [{ title: { contains: t, mode: 'insensitive' } }, { searchText: { contains: normalizeFa(t) } }],
+    });
+    const artistWhere = (a: string): Prisma.TrackWhereInput => ({
+      OR: [{ artistName: { contains: a, mode: 'insensitive' } }, { searchText: { contains: normalizeFa(a) } }],
+    });
+    const looseWhere = (q: string): Prisma.TrackWhereInput => {
+      const qNorm = normalizeFa(q);
+      const qSkel = skeleton(q);
+      const qLatin = skeleton(latinToPersian(q));
+      const or: Prisma.TrackWhereInput[] = [
+        { searchText: { contains: qNorm } },
+        { title: { contains: q, mode: 'insensitive' } },
+        { artistName: { contains: q, mode: 'insensitive' } },
+      ];
+      if (qSkel.length >= 3) or.push({ searchText: { contains: qSkel } });
+      if (qLatin.length >= 3 && qLatin !== qSkel) or.push({ searchText: { contains: qLatin } });
+      return { OR: or };
+    };
+    const matchLine = async (cleaned: string) => {
+      const parts = cleaned.split(/\s+[–—]\s+|\s+-\s+|\t|\s*\|\s*/).map((s) => s.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        for (const [t, a] of [[parts[0], parts.slice(1).join(' ')], [parts.slice(1).join(' '), parts[0]]]) {
+          const hit = await prisma.track.findFirst({ where: { AND: [titleWhere(t), artistWhere(a)] }, orderBy: order });
+          if (hit) return hit;
+        }
+      }
+      return prisma.track.findFirst({ where: looseWhere(cleaned), orderBy: order });
+    };
+
+    const matched: Array<{ line: string; trackId: string; title: string; artistName: string }> = [];
+    const unmatched: string[] = [];
+    const seen = new Set<string>();
+    for (const line of lines) {
+      const cleaned = line.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim();
+      const track = cleaned ? await matchLine(cleaned) : null;
+      if (track && !seen.has(track.id)) {
+        seen.add(track.id);
+        matched.push({ line, trackId: track.id, title: track.title, artistName: track.artistName });
+      } else if (!track) {
+        unmatched.push(line);
+      }
+    }
+
+    if (matched.length === 0) return reply.code(422).send({ error: 'هیچ تِرکی تطبیق داده نشد.', unmatched, matched: [] });
+    const title = (typeof body.title === 'string' && body.title.trim() ? body.title.trim() : `ورودی ${new Date().toISOString().slice(0, 10)}`).slice(0, 80);
+    const playlist = await prisma.playlist.create({ data: { ownerId: user.id, title, description: 'واردشده از فهرست متنی', isPublic: Boolean(body.isPublic) } });
+    await prisma.playlistItem.createMany({
+      data: matched.map((m, i) => ({ playlistId: playlist.id, trackId: m.trackId, position: i })),
+      skipDuplicates: true,
+    });
+    return { playlist, matched, unmatched };
+  });
+
   app.post('/api/v1/playlists/:id/items', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
