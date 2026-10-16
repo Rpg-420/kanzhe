@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
+import { requirePermission } from './acl';
 
 /**
  * Admin audit log (docs/ADMIN.md §1): every admin mutation records who/what,
@@ -64,8 +65,7 @@ export async function auditFromReq(
 
 export async function registerAuditRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/audit', async (req, reply) => {
-    const user = await userFromRequest(req);
-    if (!user || !['superadmin', 'editor'].includes(user.role)) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'audit', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const { limit, action } = (req.query ?? {}) as { limit?: string; action?: string };
     const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
     const entries = await prisma.auditLog.findMany({
@@ -78,16 +78,14 @@ export async function registerAuditRoutes(app: FastifyInstance) {
 
   /** Distinct action names seen so far — powers the filter dropdown. */
   app.get('/api/v1/admin/audit/actions', async (req, reply) => {
-    const user = await userFromRequest(req);
-    if (!user || !['superadmin', 'editor'].includes(user.role)) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'audit', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const rows = await prisma.auditLog.groupBy({ by: ['action'], _count: true });
     return { actions: rows.map((r) => ({ action: r.action, count: r._count })).sort((a, b) => a.action.localeCompare(b.action)) };
   });
 
   /** CSV export of the log (roadmap item in docs/ADMIN.md §1). */
   app.get('/api/v1/admin/audit/export', async (req, reply) => {
-    const user = await userFromRequest(req);
-    if (!user || !['superadmin', 'editor'].includes(user.role)) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'audit', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const { limit, action } = (req.query ?? {}) as { limit?: string; action?: string };
     const take = Math.min(Math.max(Number(limit) || 1000, 1), 10_000);
     const entries = await prisma.auditLog.findMany({

@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
-import { userFromRequest } from './auth';
 import { dispatchWebhooks } from './webhooks';
 import { auditFromReq } from './audit';
+import { requirePermission } from './acl';
 import { backoffFor } from './retry';
 
 /**
@@ -48,9 +48,7 @@ export async function fulfilDownloadTasks(): Promise<number> {
 }
 
 async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
-  const user = await userFromRequest(req);
-  if (!user || !['superadmin', 'editor'].includes(user.role)) return null;
-  return user;
+  return requirePermission(req, 'downloads', 'write');
 }
 
 export async function registerDownloadRoutes(app: FastifyInstance) {

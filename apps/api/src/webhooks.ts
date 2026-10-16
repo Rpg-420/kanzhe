@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
-import { userFromRequest } from './auth';
 import { auditFromReq } from './audit';
+import { requirePermission } from './acl';
 import { backoffFor, MAX_DELIVERY_ATTEMPTS } from './retry';
 
 /**
@@ -125,14 +125,12 @@ export async function retryDueDeliveries(limit = 25): Promise<number> {
 }
 
 async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
-  const user = await userFromRequest(req);
-  if (!user || !['superadmin', 'editor'].includes(user.role)) return null;
-  return user;
+  return requirePermission(req, 'webhooks', 'write');
 }
 
 export async function registerWebhookRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/webhooks', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'webhooks', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const webhooks = await prisma.webhook.findMany({ orderBy: { createdAt: 'desc' } });
     const failed = await prisma.webhookDelivery.count({ where: { status: 'FAILED' } });
     return { webhooks, events: WEBHOOK_EVENTS, failedDeliveries: failed, maxAttempts: MAX_DELIVERY_ATTEMPTS };
@@ -152,7 +150,7 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
 
   /** The dead-letter queue: FAILED deliveries across every hook, newest first. */
   app.get('/api/v1/admin/webhooks/deliveries/dead', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'webhooks', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const { limit } = (req.query ?? {}) as { limit?: string };
     const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
     const deliveries = await prisma.webhookDelivery.findMany({
@@ -184,7 +182,7 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
 
   /** Delivery history for one hook. */
   app.get('/api/v1/admin/webhooks/:id/deliveries', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'webhooks', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const { status, limit } = (req.query ?? {}) as { status?: string; limit?: string };
     const take = Math.min(Math.max(Number(limit) || 50, 1), 200);

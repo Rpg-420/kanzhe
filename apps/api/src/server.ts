@@ -19,6 +19,7 @@ import { registerDownloadRoutes } from './downloads';
 import { registerApiKeyRoutes } from './api-keys';
 import { registerConfigRoutes } from './config';
 import { registerAuditRoutes } from './audit';
+import { registerAclRoutes } from './acl';
 import { startScheduler } from './scheduler';
 
 const VERSION = '0.6.0';
@@ -56,6 +57,7 @@ await registerDownloadRoutes(app);
 await registerApiKeyRoutes(app);
 await registerConfigRoutes(app);
 await registerAuditRoutes(app);
+await registerAclRoutes(app);
 
 // Served last so every route above is in the generated document.
 await app.register(swaggerUi, { routePrefix: '/docs' });

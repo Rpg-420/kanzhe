@@ -3,27 +3,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createReadStream, statSync } from 'node:fs';
 import { prisma } from './db';
-import { userFromRequest } from './auth';
 import { SOURCES, runSource, sourceHealth, persist } from './sourcer';
 import { slugify, probeStream } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
 import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
 import { backoffFor } from './downloads';
 import { auditFromReq } from './audit';
+import { requirePermission } from './acl';
 
 const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
 const quarantineFile = (id: string) => path.join(QUARANTINE_DIR, `${id}.json`);
 
-async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
-  const user = await userFromRequest(req);
-  if (!user || !['superadmin', 'editor'].includes(user.role)) return null;
-  return user;
-}
-
 export async function registerAdminRoutes(app: FastifyInstance) {
   /** SourcesHealth — live ledgers, not simulated rows. */
   app.get('/api/v1/admin/sources', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const health = await sourceHealth();
     const configs = await prisma.sourceConfig.findMany();
     const defs = SOURCES.map((s) => {
@@ -43,7 +37,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/admin/sources/:key/run', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'sources', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { key } = req.params as { key: string };
     try {
       const res = await runSource(key, 15);
@@ -55,8 +49,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/v1/admin/users', async (req, reply) => {
-    const admin = await userFromRequest(req);
-    if (!admin || admin.role !== 'superadmin') return reply.code(403).send({ error: 'unauthorized' });
+    const admin = await requirePermission(req, 'users', 'read');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const users = await prisma.user.findMany({
       select: { id: true, email: true, displayName: true, role: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
@@ -66,7 +60,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   /** Local folder import — reads real ID3 tags via music-metadata, streams via /media. */
   app.post('/api/v1/admin/import-dir', async (req, reply) => {
-    const admin = await requireAdmin(req);
+    const admin = await requirePermission(req, 'ingest', 'write');
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const { dir } = (req.body ?? {}) as { dir?: string };
     if (!dir || !fs.existsSync(dir)) return reply.code(400).send({ error: 'پوشه وجود ندارد.' });
@@ -178,7 +172,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   /** Admin: fix mangled rows (e.g. a write that arrived with broken encoding). */
   app.post('/api/v1/admin/tracks/:id', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const existing = await prisma.track.findUnique({ where: { id } });
     if (!existing) return reply.code(404).send({ error: 'not found' });
@@ -211,7 +205,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
    * The full row is written to `.quarantine/<id>.json` first, then removed.
    */
   app.post('/api/v1/admin/tracks/:id/delete', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track) return reply.code(404).send({ error: 'not found' });
@@ -222,9 +216,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     return { ok: true, quarantined: true };
   });
 
-  /** Quarantine listing — schema is applied by requireAdmin above. */
+  /** Quarantine listing — gated by the `tracks` ACL module. */
   app.get('/api/v1/admin/quarantine', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'tracks', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     if (!fs.existsSync(QUARANTINE_DIR)) return { items: [] };
     const items = fs.readdirSync(QUARANTINE_DIR)
       .filter((f) => f.endsWith('.json'))
@@ -239,7 +233,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/admin/quarantine/:id/restore', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const file = quarantineFile(id);
     if (!fs.existsSync(file)) return reply.code(404).send({ error: 'not found' });
@@ -271,14 +265,14 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   // ── Download pipeline: discovery → real file ─────────────────────────────
   app.get('/api/v1/admin/downloads', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'downloads', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const tasks = await prisma.downloadTask.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
     return { tasks };
   });
 
   /** Pull discovery items (Deezer charts or iTunes podcasts) into the task queue. */
   app.post('/api/v1/admin/downloads/discover', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'downloads', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { kind, q, limit } = (req.body ?? {}) as { kind?: string; q?: string; limit?: number };
     let items: DiscoveredItem[] = [];
     try {
@@ -303,7 +297,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   /** Attach a real stream to a task — probed before anything is stored. */
   app.post('/api/v1/admin/downloads/:id/attach', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'downloads', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const { streamUrl } = (req.body ?? {}) as { streamUrl?: string };
     const task = await prisma.downloadTask.findUnique({ where: { id } });
@@ -342,7 +336,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/v1/admin/downloads/:id', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'downloads', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     await prisma.downloadTask.deleteMany({ where: { id } });
     await auditFromReq(req, 'download.delete', { type: 'download', id });
@@ -351,12 +345,12 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   // ── Source registry: enable/disable without touching code ────────────────
   app.get('/api/v1/admin/source-config', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     return { configs: await prisma.sourceConfig.findMany() };
   });
 
   app.post('/api/v1/admin/source-config/:key', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'sources', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { key } = req.params as { key: string };
     if (!SOURCES.some((s) => s.key === key)) return reply.code(404).send({ error: 'unknown source' });
     const { enabled } = (req.body ?? {}) as { enabled?: boolean };

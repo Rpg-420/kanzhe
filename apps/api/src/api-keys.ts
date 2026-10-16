@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
-import { userFromRequest, generateApiKey } from './auth';
+import { generateApiKey } from './auth';
 import { auditFromReq } from './audit';
+import { requirePermission } from './acl';
 
 /**
  * Admin CRUD for bot API keys (docs/ADMIN.md §3).
@@ -12,14 +13,12 @@ import { auditFromReq } from './audit';
  * trails keep pointing at a row that still exists.
  */
 async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
-  const user = await userFromRequest(req);
-  if (!user || !['superadmin', 'editor'].includes(user.role)) return null;
-  return user;
+  return requirePermission(req, 'keys', 'write');
 }
 
 export async function registerApiKeyRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/api-keys', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'keys', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const keys = await prisma.apiKey.findMany({
       select: { id: true, name: true, prefix: true, scopes: true, lastUsedAt: true, revokedAt: true, createdAt: true },
       orderBy: { createdAt: 'desc' },

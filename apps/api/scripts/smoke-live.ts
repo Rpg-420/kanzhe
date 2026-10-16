@@ -74,6 +74,21 @@ ok('bot key cannot reach admin route', (await j('GET', '/admin/users', undefined
 const list = await j('GET', '/admin/api-keys', undefined, token);
 ok('api key list hides hash', list.status === 200 && list.data.keys.every((k: any) => k.keyHash === undefined));
 
+// 3b. per-module ACL: a viewer can read but not write
+{
+  const v = await j('POST', '/auth/register', { email: `viewer-${Date.now()}@example.com`, password: 'Password123', displayName: 'Viewer' });
+  const vToken: string = v.data?.token;
+  const vId: string = v.data?.user?.id;
+  await prisma.user.update({ where: { id: vId }, data: { role: 'viewer' } });
+  ok('ACL: viewer can read sources', (await j('GET', '/admin/sources', undefined, vToken)).status === 200);
+  ok('ACL: viewer cannot run a source', (await j('POST', '/admin/sources/tehranmusic/run', {}, vToken)).status === 403);
+  ok('ACL: viewer cannot write config', (await j('POST', '/admin/config/registrationEnabled', { value: true }, vToken)).status === 403);
+  ok('ACL: viewer can list webhooks (read)', (await j('GET', '/admin/webhooks', undefined, vToken)).status === 200);
+  const acl = await j('GET', '/admin/acl', undefined, vToken);
+  ok('ACL: matrix endpoint reflects the role', acl.status === 200 && acl.data?.role === 'viewer' && !!acl.data?.mine?.sources && acl.data?.mine?.audit?.includes('read'));
+  await prisma.user.deleteMany({ where: { id: vId } });
+}
+
 // 4. config flag toggle
 ok('set registrationEnabled=false', (await j('POST', '/admin/config/registrationEnabled', { value: false }, token)).status === 200);
 ok('register blocked when flag off', (await j('POST', '/auth/register', { email: `x-${Date.now()}@example.com`, password: 'Password123', displayName: 'X' })).status === 403);

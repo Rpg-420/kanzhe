@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
-import { userFromRequest } from './auth';
 import { auditFromReq } from './audit';
+import { requirePermission } from './acl';
 
 /**
  * Feature flags — changeable at runtime without a redeploy (docs/ADMIN.md §3).
@@ -36,9 +36,7 @@ export async function setConfigFlag(key: string, value: boolean) {
 }
 
 async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
-  const user = await userFromRequest(req);
-  if (!user || !['superadmin', 'editor'].includes(user.role)) return null;
-  return user;
+  return requirePermission(req, 'config', 'write');
 }
 
 export async function registerConfigRoutes(app: FastifyInstance) {
@@ -46,7 +44,7 @@ export async function registerConfigRoutes(app: FastifyInstance) {
   app.get('/api/v1/config', async () => ({ flags: await getAllConfigFlags() }));
 
   app.get('/api/v1/admin/config', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'config', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     return { flags: await getAllConfigFlags() };
   });
 
