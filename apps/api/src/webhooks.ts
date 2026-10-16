@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
+import { auditFromReq } from './audit';
 
 /**
  * Outbound webhooks — bots subscribe once instead of polling the ingest ledger.
@@ -69,6 +70,7 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     const webhook = await prisma.webhook.create({
       data: { url: url.trim(), secret: secret?.trim() || null, events: evs.length ? evs : WEBHOOK_EVENTS },
     });
+    await auditFromReq(req, 'webhook.create', { type: 'webhook', id: webhook.id }, undefined, { url: webhook.url, events: webhook.events });
     return { webhook };
   });
 
@@ -81,6 +83,7 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     const body = JSON.stringify({ event: 'ping', at: new Date().toISOString(), data: { hello: 'jamio' } });
     const status = await deliver(hook.url, hook.secret, body);
     await prisma.webhook.update({ where: { id }, data: { lastStatus: status, lastDeliveryAt: new Date() } }).catch(() => {});
+    await auditFromReq(req, 'webhook.test', { type: 'webhook', id }, undefined, { status });
     if (status === 0) return reply.code(502).send({ ok: false, status, error: 'delivery failed' });
     return { ok: status >= 200 && status < 300, status };
   });
@@ -89,6 +92,7 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     await prisma.webhook.deleteMany({ where: { id } });
+    await auditFromReq(req, 'webhook.delete', { type: 'webhook', id });
     return { ok: true };
   });
 }

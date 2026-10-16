@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
+import { auditFromReq } from './audit';
 
 /**
  * Feature flags — changeable at runtime without a redeploy (docs/ADMIN.md §3).
@@ -55,6 +56,7 @@ export async function registerConfigRoutes(app: FastifyInstance) {
     const { value } = (req.body ?? {}) as { value?: unknown };
     if (typeof value !== 'boolean') return reply.code(400).send({ error: 'value باید boolean باشد' });
     const row = await setConfigFlag(key, value);
+    await auditFromReq(req, 'config.set', { type: 'config', id: key }, undefined, { value });
     return { config: row };
   });
 }

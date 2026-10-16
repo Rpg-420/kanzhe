@@ -111,6 +111,13 @@ if (sample) {
 }
 srvA.close();
 
+// 7b. audit log captured the admin mutations above
+{
+  const au = await j('GET', '/admin/audit?limit=100', undefined, token);
+  const acts = (au.data?.entries ?? []).map((e: any) => e.action);
+  ok('audit log records admin actions', au.status === 200 && acts.includes('apikey.create') && acts.includes('config.set') && acts.includes('download.fulfil'), JSON.stringify(acts));
+}
+
 // 8. real ingest run → watcher + webhook (in-process, network-tolerant)
 await prisma.sourceConfig.upsert({ where: { key: 'tehranmusic' }, update: { enabled: true }, create: { key: 'tehranmusic', enabled: true } });
 const srvB = await listen(4600);
@@ -129,6 +136,7 @@ if (keyId) await prisma.apiKey.deleteMany({ where: { id: keyId } });
 await prisma.playEvent.deleteMany({ where: { userId } });
 await prisma.user.deleteMany({ where: { id: userId } });
 await prisma.config.deleteMany({ where: { key: 'registrationEnabled' } });
+await prisma.auditLog.deleteMany({ where: { actorEmail: email } });
 
 console.log(`\nLIVE SMOKE: ${pass} passed, ${fail} failed\n`);
 await prisma.$disconnect();

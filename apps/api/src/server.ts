@@ -18,6 +18,7 @@ import { registerWebhookRoutes } from './webhooks';
 import { registerDownloadRoutes } from './downloads';
 import { registerApiKeyRoutes } from './api-keys';
 import { registerConfigRoutes } from './config';
+import { registerAuditRoutes } from './audit';
 
 const VERSION = '0.6.0';
 const PORT = Number(process.env.PORT ?? 4001);
@@ -53,6 +54,7 @@ await registerWebhookRoutes(app);
 await registerDownloadRoutes(app);
 await registerApiKeyRoutes(app);
 await registerConfigRoutes(app);
+await registerAuditRoutes(app);
 
 // Served last so every route above is in the generated document.
 await app.register(swaggerUi, { routePrefix: '/docs' });

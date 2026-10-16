@@ -9,6 +9,7 @@ import { slugify, probeStream } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
 import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
 import { backoffFor } from './downloads';
+import { auditFromReq } from './audit';
 
 const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
 const quarantineFile = (id: string) => path.join(QUARANTINE_DIR, `${id}.json`);
@@ -46,6 +47,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const { key } = req.params as { key: string };
     try {
       const res = await runSource(key, 15);
+      await auditFromReq(req, 'source.run', { type: 'source', id: key }, undefined, { saved: res.saved, seen: res.seen });
       return { ok: true, ...res };
     } catch (err: any) {
       return reply.code(500).send({ error: err?.message ?? String(err) });
@@ -123,6 +125,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       saved += 1;
     }
     await prisma.ingestJob.create({ data: { source: 'local-import', status: 'COMPLETED', itemsCount: saved, message: `dir=${dir} files=${files.length}` } });
+    await auditFromReq(req, 'track.import-dir', { type: 'dir', id: dir }, undefined, { files: files.length, saved });
     return { saved, seen: files.length };
   });
 
@@ -199,6 +202,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       );
     }
     const track = await prisma.track.update({ where: { id }, data });
+    await auditFromReq(req, 'track.update', { type: 'track', id }, existing, track);
     return { track };
   });
 
@@ -214,6 +218,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     fs.mkdirSync(QUARANTINE_DIR, { recursive: true });
     fs.writeFileSync(quarantineFile(id), JSON.stringify({ ...track, _quarantinedAt: new Date().toISOString() }, null, 2));
     await prisma.track.delete({ where: { id } });
+    await auditFromReq(req, 'track.delete', { type: 'track', id }, track, undefined);
     return { ok: true, quarantined: true };
   });
 
@@ -260,6 +265,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       return reply.code(409).send({ error: err?.message ?? 'restore failed' });
     }
     fs.unlinkSync(file);
+    await auditFromReq(req, 'track.restore', { type: 'track', id: t.id }, undefined, { title: t.title, artistName: t.artistName });
     return { ok: true };
   });
 
@@ -291,6 +297,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       })),
       skipDuplicates: true,
     });
+    await auditFromReq(req, 'download.discover', { type: 'discovery', id: kind ?? 'chart' }, undefined, { discovered: items.length, created: created.count });
     return { discovered: items.length, created: created.count };
   });
 
@@ -330,6 +337,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     }
     const track = await prisma.track.findFirst({ where: { streamUrl } });
     await prisma.downloadTask.update({ where: { id }, data: { status: 'DONE', streamUrl, trackId: track?.id ?? null, error: null, fulfilledAt: new Date() } });
+    await auditFromReq(req, 'download.attach', { type: 'download', id }, undefined, { streamUrl, trackId: track?.id ?? null });
     return { ok: true, trackId: track?.id ?? null };
   });
 
@@ -337,6 +345,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     await prisma.downloadTask.deleteMany({ where: { id } });
+    await auditFromReq(req, 'download.delete', { type: 'download', id });
     return { ok: true };
   });
 
@@ -356,6 +365,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       update: { enabled: Boolean(enabled) },
       create: { key, enabled: Boolean(enabled) },
     });
+    await auditFromReq(req, 'source.toggle', { type: 'source', id: key }, undefined, { enabled: config.enabled });
     return { config };
   });
 }

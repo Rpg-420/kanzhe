@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest, generateApiKey } from './auth';
+import { auditFromReq } from './audit';
 
 /**
  * Admin CRUD for bot API keys (docs/ADMIN.md §3).
@@ -37,6 +38,7 @@ export async function registerApiKeyRoutes(app: FastifyInstance) {
       select: { id: true, name: true, prefix: true, scopes: true, createdAt: true },
     });
     // `key` (plaintext) is shown exactly once and is unrecoverable afterwards.
+    await auditFromReq(req, 'apikey.create', { type: 'apikey', id: key.id }, undefined, { name: key.name, scopes: key.scopes });
     return { key, apiKey: raw };
   });
 
@@ -46,6 +48,7 @@ export async function registerApiKeyRoutes(app: FastifyInstance) {
     const key = await prisma.apiKey.findUnique({ where: { id } });
     if (!key) return reply.code(404).send({ error: 'not found' });
     await prisma.apiKey.update({ where: { id }, data: { revokedAt: new Date() } });
+    await auditFromReq(req, 'apikey.revoke', { type: 'apikey', id }, undefined, { name: key.name });
     return { ok: true };
   });
 }

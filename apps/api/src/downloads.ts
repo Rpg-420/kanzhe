@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { dispatchWebhooks } from './webhooks';
+import { auditFromReq } from './audit';
 
 /**
  * Download-pipeline helpers (docs/ADMIN.md §2).
@@ -73,12 +74,15 @@ export async function registerDownloadRoutes(app: FastifyInstance) {
         sourceTried: Array.from(new Set([...task.sourceTried, task.source])),
       },
     });
+    await auditFromReq(req, 'download.retry', { type: 'download', id }, { attempts: task.attempts }, { attempts });
     return { task: updated };
   });
 
   /** Run the auto-fulfil watcher on demand (same work a source run does). */
   app.post('/api/v1/admin/downloads/fulfil', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
-    return { fulfilled: await fulfilDownloadTasks() };
+    const fulfilled = await fulfilDownloadTasks();
+    await auditFromReq(req, 'download.fulfil', { type: 'download', id: 'bulk' }, undefined, { fulfilled });
+    return { fulfilled };
   });
 }

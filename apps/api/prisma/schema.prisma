@@ -272,3 +272,20 @@ model Config {
   value     String
   updatedAt DateTime @updatedAt
 }
+
+/** AuditLog — every admin mutation, so the panel can answer "who changed what". */
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actorEmail String?
+  action     String
+  targetType String?
+  targetId   String?
+  before     Json?
+  after      Json?
+  meta       Json?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actorId])
+}

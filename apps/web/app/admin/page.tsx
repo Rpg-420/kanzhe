@@ -17,6 +17,7 @@ interface QuarantineRow { id: string; title: string; artistName: string; quarant
 interface DownloadRow { id: string; title: string; artist: string; kind: string; source: string; status: string; streamUrl: string | null; trackId: string | null; error: string | null; attempts: number; nextAttemptAt: string | null; fulfilledAt: string | null; createdAt: string }
 interface ApiKeyRow { id: string; name: string; prefix: string; scopes: string[]; lastUsedAt: string | null; revokedAt: string | null; createdAt: string }
 interface WebhookRow { id: string; url: string; events: string[]; enabled: boolean; lastStatus: number | null; lastDeliveryAt: string | null; createdAt: string }
+interface AuditRow { id: string; actorEmail: string | null; action: string; targetType: string | null; targetId: string | null; createdAt: string }
 
 export default function AdminPage() {
   const [token, setToken] = useState<string | null>(null);
@@ -33,6 +34,7 @@ export default function AdminPage() {
   const [webhooks, setWebhooks] = useState<WebhookRow[]>([]);
   const [flags, setFlags] = useState<Record<string, boolean>>({});
   const [newKey, setNewKey] = useState('');
+  const [audit, setAudit] = useState<AuditRow[]>([]);
 
   const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
 
@@ -55,6 +57,8 @@ export default function AdminPage() {
       if (wh.ok) setWebhooks((await wh.json()).webhooks ?? []);
       const cf = await fetch(`${API}/api/v1/admin/config`, { headers: H() });
       if (cf.ok) setFlags((await cf.json()).flags ?? {});
+      const au = await fetch(`${API}/api/v1/admin/audit?limit=50`, { headers: H() });
+      if (au.ok) setAudit((await au.json()).entries ?? []);
     }
     if (my.role === 'superadmin') {
       const u = await fetch(`${API}/api/v1/admin/users`, { headers: H() });
@@ -432,6 +436,27 @@ export default function AdminPage() {
             ))}
             {quarantine.length === 0 && <li style={{ color: 'var(--muted)' }}>خالی است</li>}
           </ul>
+        </section>
+      )}
+
+      {(role === 'superadmin' || role === 'editor') && (
+        <section style={card}>
+          <h2 style={h2}>گزارش رویدادها ({faNum(audit.length)})</h2>
+          <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
+            هر تغییر ادمین با کنشگر و هدف ثبت میشود — ۵۰ مورد اخیر.
+          </p>
+          <table style={table}>
+            <thead><tr><th style={th}>زمان</th><th style={th}>کنشگر</th><th style={th}>عملیات</th><th style={th}>هدف</th></tr></thead>
+            <tbody>{audit.map((a) => (
+              <tr key={a.id}>
+                <td style={td}>{new Date(a.createdAt).toLocaleString('fa-IR')}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{a.actorEmail ?? '—'}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{a.action}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{a.targetType ? `${a.targetType}:${(a.targetId ?? '').slice(0, 8)}` : '—'}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {audit.length === 0 && <span style={{ color: 'var(--muted)' }}>هنوز رویدادی ثبت نشده</span>}
         </section>
       )}
 
