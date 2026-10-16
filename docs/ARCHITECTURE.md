@@ -101,8 +101,12 @@ export interface MusicSource {
 
 - Web: native `HTMLAudioElement` with next-track **preloading** for near-gapless
   transitions, MediaSession API (lockscreen controls), offline via Service Worker
-  + Cache Storage for pinned tracks/playlists. Sample-accurate gapless (Web Audio
-  scheduling), crossfade and an equalizer are still **planned**.
+  + Cache Storage for pinned tracks/playlists, playback speed with pitch
+  preservation, and a full-screen Now Playing view. Sample-accurate gapless
+  (Web Audio scheduling), crossfade and an equalizer remain **planned**: they
+  require routing the element through an `AudioContext` (`MediaElementSource`),
+  which silences cross-origin streams whose hosts omit CORS headers — so they
+  ship behind a same-origin media proxy or CORS-enabled sources.
 - HLS only where a source provides it; plain progressive MP3/AAC first.
 - Mobile/desktop: same behaviour; offline cache in app storage.
 - `packages/core`'s **PlayerEngine** (queue/shuffle/repeat/position, snapshot +

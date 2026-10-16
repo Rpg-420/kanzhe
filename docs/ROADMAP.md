@@ -26,7 +26,8 @@
 - [x] Auth (email+password → hashed sessions), Users
 - [x] Track/Artist + import local MP3 folder (filename convention **and** ID3 tags
       via `music-metadata`)
-- [x] Player (web): play/pause/prev/next/seek (gapless+shuffle+repeat in v2)
+- [x] Player (web): play/pause/prev/next/seek, shuffle, repeat, 15s skip, sleep
+      timer, playback speed (0.75×–2×), full-screen Now Playing, drag-reorder queue
 - [x] Playlists (create/add), Likes, Recently played
 - [x] Persian search — **DB-side** over an indexed `searchText` column (folded
       title+artist + Latin respelling + consonant skeleton, trigram GIN index);
@@ -49,7 +50,8 @@
 - [scaffold] Desktop (Tauri v2) — real `src-tauri` crate + config + placeholder
       icons; `tauri dev/build` needs the Rust toolchain and is untested here;
       downloads/quality selector pending
-- [x] Lyrics v1: LRCLIB fetch + cached + player pane (full-screen synced next)
+- [x] Lyrics v1: LRCLIB fetch + cached + player pane; full-screen synced view
+      (big cover + live lyric line) now shipped
 - [x] Chart ingestion wherever a real file can be resolved: Deezer charts +
       iTunes podcast search land in a `DownloadTask` queue
       (`GET /api/v1/discover/*`, admin `POST /api/v1/admin/downloads/*`); a task

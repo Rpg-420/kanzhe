@@ -9,20 +9,22 @@ real table.
 > **Shipped today:** sources health + manual run + enable/disable, users list,
 > editable tracks, restorable quarantine, the discovery→`DownloadTask` queue
 > (with attempts/backoff + retry and an auto-fulfil watcher), bot **API keys**,
-> ingest **webhooks**, and runtime **config flags**.
+> ingest **webhooks**, runtime **config flags**, and an admin **audit log**
+> (who/what/before-after JSON + in-panel viewer).
 > Everything else below is roadmap, not implemented yet.
 
 ## 0. Shipped vs target (quick map)
 
 | Shipped now | Target (roadmap) |
 |---|---|
-| Sources health + run-now + enable/disable | Per-module ACL, audit log, impersonation |
+| Sources health + run-now + enable/disable | Per-module ACL, impersonation |
 | Users list (superadmin) | Per-user management (tier, ban/mute, force-logout, devices) |
 | Editable tracks (title/artist/cover/feature) | Merge duplicates, re-probe stream, quality ladder |
 | Delete → restorable quarantine | Reason field + bulk restore |
 | Discovery → DownloadTask queue + probe-gated promote; attempts/backoff + retry; auto-fulfil watcher | Auto-downloading crawlers, low-confidence approval queue |
 | Bot API keys (hashed/revocable) + ingest webhooks | Webhook retry/DLQ, per-event subscriptions UI |
 | Runtime config flags (registration, …) | Full flag catalogue + per-domain routing |
+| **Audit log** (who/what/before-after + viewer) | Export, retention policy |
 | Source registry + run ledger | Scheduled-jobs UI, backups, auto-playlists |
 
 ## 1. Admin roles & audit
@@ -30,7 +32,8 @@ real table.
 - Roles: `superadmin` · `editor` (content) · `moderator` (reports/comments) ·
   `viewer` (dashboards only) — fine-grained per-module ACL later.
 - **Audit log** on every admin mutation (who, what, before/after JSON) with an
-  in-panel viewer and export.
+  in-panel viewer **shipped** (`AuditLog` model + `GET /api/v1/admin/audit`);
+  export and a retention policy are still roadmap.
 - Support **impersonation** (superadmin sees a user's POV, flagged loudly) and
   per-user management: tier, ban/mute, force-logout, device list.
 - Secrets/config via a config panel (env-file secrets never echoed back — masked

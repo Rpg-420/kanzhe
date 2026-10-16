@@ -8,10 +8,13 @@
 - ✅ v1: play/pause, prev/next, seek, shuffle, repeat one/all, MediaSession
   (lockscreen) controls, next-track preload
 - ✅ sleep timer, 15s skip (buttons, headset `seekbackward/forward`, arrow/`J`/`K`/`L` keys)
-- 🌙 gapless (sample-accurate), crossfade, 10-band equalizer
-- ✅ queue panel (jump, reorder, remove); 🌙 play-next / add-to-queue, drag handles
+- ✅ playback speed 0.75×–2× (`preservesPitch`, safe on every source)
+- 🌙 gapless (sample-accurate), crossfade, 10-band equalizer — all need Web Audio
+  (`MediaElementSource`); external stream hosts without CORS would render **silence**,
+  so this ships only behind a same-origin media proxy (or CORS-enabled sources)
+- ✅ queue panel (jump, reorder via ↑/↓ **and drag**, remove); 🌙 play-next / add-to-queue
 - Lyrics: ✅ synced (LRCLIB, LRC/timed) in the player pane; 🔮 karaoke highlight
-- 🌙 full-screen Now Playing, mini-player, swipe-back
+- ✅ full-screen Now Playing (big cover, transport, live lyric line); 🌙 mini-player, swipe-back
 - ✅ Offline: pin tracks/playlists (PWA cache on web; app storage on mobile)
 
 ## Library & discovery (✅ v1)
