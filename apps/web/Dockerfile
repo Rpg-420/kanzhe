@@ -10,6 +10,9 @@ RUN npm install
 
 FROM deps AS build
 COPY . .
+# Inlined into the client bundle at build time — the public API origin.
+ARG NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build --workspace apps/web
 

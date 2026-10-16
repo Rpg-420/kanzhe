@@ -1,0 +1,18 @@
+# Caddyfile — one origin serves the web app and proxies the API.
+# Provided by docker-compose.remote.yml (DOMAIN comes from the environment).
+{$DOMAIN} {
+	encode zstd gzip
+
+	# API + interactive docs (Swagger UI) → the api container.
+	handle /api/* {
+		reverse_proxy api:4001
+	}
+	handle /docs* {
+		reverse_proxy api:4001
+	}
+
+	# Everything else → the Next.js web app.
+	handle {
+		reverse_proxy web:3000
+	}
+}
