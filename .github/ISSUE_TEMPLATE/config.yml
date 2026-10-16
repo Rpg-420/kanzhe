@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 پرسش و گفتوگو
+    url: https://github.com/jamiomusic/jamio-music/discussions
+    about: برای پرسشهای عمومی و ایدهها از Discussions استفاده کن.
+  - name: 🔐 گزارش امنیتی
+    url: https://github.com/jamiomusic/jamio-music/security/advisories/new
+    about: آسیبپذیریها را خصوصی گزارش کن (نه در issue عمومی).

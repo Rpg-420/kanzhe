@@ -1,0 +1,31 @@
+name: ✨ درخواست ویژگی
+description: ایدهای برای بهتر شدن جامیو موزیک
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: چه مشکلی را حل میکند؟
+      description: بهجای راهحل، ابتدا مسئله را توضیح بده
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: راهحل پیشنهادی
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: گزینههای دیگر
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: پیش از ثبت
+      options:
+        - label: با فلسفهٔ «بایگانی-اول» پروژه همراستاست (هیچ ترک ساختگی ساخته نمیشود)
+          required: true

@@ -1,0 +1,60 @@
+name: 🐞 گزارش باگ
+description: یک رفتار نادرست را گزارش کن
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ممنون که وقت میگذاری. لطفاً تا حد امکان دقیق باش تا سریع قابل بازتولید باشد.
+  - type: dropdown
+    id: surface
+    attributes:
+      label: کجا اتفاق افتاد؟
+      options:
+        - وب (apps/web)
+        - API (apps/api)
+        - موبایل (apps/mobile)
+        - دسکتاپ (apps/desktop)
+        - سایر
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: چه اتفاقی افتاد؟
+      description: رفتار واقعی در برابر رفتار موردانتظار
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: مراحل بازتولید
+      placeholder: |
+        1. وارد شو با …
+        2. برو به …
+        3. روی … بزن
+        4. خطا را میبینی
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: لاگ / پیام خطا
+      render: shell
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: نسخه
+      description: خروجی `GET /api/v1/health` یا کامیت
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: پیش از ثبت
+      options:
+        - label: جستوجو کردم و issue تکراری نبود
+          required: true
