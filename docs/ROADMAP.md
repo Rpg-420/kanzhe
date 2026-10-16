@@ -89,8 +89,11 @@
       failed deliveries keep `attempts`/`nextAttemptAt`/error in a dead-letter
       queue, with per-row retry, a retry-due sweep and a background retry sweep
 - [x] **Scheduled jobs + backups** — `ScheduledJob` manager (`source.run`,
-      `backup`) driven by an in-process scheduler tick; JSON backups of the
-      content+account tables created/listed/downloaded from the panel
+      `backup`, `playlist.generate`) driven by an in-process scheduler tick; JSON
+      backups of the content+account tables created/listed/downloaded from the panel
+- [x] **Auto-curated playlists** — `playlist.generate` aggregates real PlayEvents
+      (7/30d) into one upserted public `Playlist` per kind, surfaced on the home
+      page via the public `GET /api/v1/playlists/discover` rail
 - [x] Telegram bot: `/start`, `/search`, `/now` + hourly release radar
       (`apps/api/scripts/telegram-bot.ts`)
 - [x] GitHub publication: CONTRIBUTING, CODE OF CONDUCT, SECURITY, LICENSE, CI

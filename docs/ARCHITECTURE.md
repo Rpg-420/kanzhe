@@ -48,7 +48,7 @@ Track        (id, title, artistName, albumTitle, coverUrl, streamUrl, bitrate,
               duration, source, sourceUrl, sourceId UNIQUE, hasLyrics, lyrics)
 Artist       (id, name, slug UNIQUE, avatarUrl, bio?, deezerId?, spotifyId?)
 Album        (id, title, artistId, coverUrl, year?)
-Playlist     (id, ownerId, title, description, isPublic, coverUrl)
+Playlist     (id, ownerId, title, description, isPublic, coverUrl, isAuto, autoKind, updatedAt)  ← manual or auto-curated
 PlaylistItem (playlistId, trackId, position)
 Source       (id, kind, config JSONB, enabled, health/log)  ← the plugin root
 DownloadTask (title, artist, kind, source, externalId, status, streamUrl?,

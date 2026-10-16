@@ -49,8 +49,10 @@
   with a delivery log, retry/DLQ and a background retry sweep
 - Runtime config flags (e.g. registration on/off) changeable without redeploy ✅
 - Per-module ACL (roles × modules × read/write) ✅ · admin audit log + CSV export ✅
-- Scheduled jobs (source runs, backups) with run-now/toggle ✅ · JSON backups
+- Scheduled jobs (source runs, backups, auto-playlists) with run-now/toggle ✅ · JSON backups
   (create/list/download, superadmin) ✅
+- Auto-curated playlists — Weekly/Monthly Top built from real plays, editable,
+  shown on the home page ✅
 
 ## Extras planned
 

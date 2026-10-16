@@ -11,8 +11,9 @@ real table.
 > (with attempts/backoff + retry and an auto-fulfil watcher), bot **API keys**,
 > ingest **webhooks** (with a delivery log, retry/DLQ and a background retry
 > sweep), runtime **config flags**, an admin **audit log** (who/what/before-after
-> JSON + in-panel viewer + CSV export), **per-module ACL**, **JSON backups**, and
-> a **scheduled-jobs manager** (source runs + backups).
+> JSON + in-panel viewer + CSV export), **per-module ACL**, **JSON backups**, a
+> **scheduled-jobs manager** (source runs + backups + auto-playlists), and
+> **auto-curated playlists** (Weekly/Monthly Top from real plays).
 > Everything else below is roadmap, not implemented yet.
 
 ## 0. Shipped vs target (quick map)
@@ -30,9 +31,9 @@ real table.
 | Runtime config flags (registration, …) | Full flag catalogue + per-domain routing |
 | **Audit log** (who/what/before-after + viewer + **CSV export**) | Retention policy |
 | Source registry + run ledger | — |
-| **Scheduled-jobs manager** (source.run, backup) + run-now/toggle | Dead-letter view for failed runs |
+| **Scheduled-jobs manager** (source.run, backup, playlist.generate) + run-now/toggle | Dead-letter view for failed runs |
 | **JSON backups** (create/list/download) | Scheduled `pg_dump` + retention |
-| — | Auto-playlists (Daily Mix / Weekly Top generators) |
+| **Auto-playlists** (Weekly/Monthly Top from real plays) + public discover rail | Per-user Daily Mix generators |
 
 ## 1. Admin roles & audit
 
@@ -87,8 +88,14 @@ quarantine with a reason — nothing hard-deleted by accident.
 - **Scheduled jobs manager UI** — ✅ the panel lists every job with its type,
   interval, last run/status, a **run-now** button, an enable/disable toggle and
   delete; the in-process scheduler (tick 60s, `JAMIO_SCHEDULER=0` to disable)
-  runs due jobs. Two executors ship: `source.run` (`{key, limit}`) and `backup`.
-  🌙 A dead-letter view for failed runs is still roadmap.
+  runs due jobs. Three executors ship: `source.run` (`{key, limit}`), `backup`
+  and `playlist.generate`. 🌙 A dead-letter view for failed runs is still roadmap.
+- **Auto-playlists** — ✅ `playlist.generate` (button in the panel or a scheduled
+  job) aggregates **real** `PlayEvent`s over 7/30 days into one upserted, public,
+  admin-editable `Playlist` per kind (`isAuto`+`autoKind`): an empty window means
+  no playlist, never a fabricated chart. The home page lists them via the public
+  `GET /api/v1/playlists/discover` rail. 🌙 Per-user Daily Mix generators are
+  still roadmap.
 - **Config flags panel** — ✅ feature toggles changeable without redeploy
   (currently `registrationEnabled`, which gates `/auth/register`); 🌙 the full
   catalogue (ads, public playlists, gateway routing per domain).
