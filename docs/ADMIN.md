@@ -49,8 +49,9 @@ real table.
   Only `superadmin` reaches `users` and `backup`; `bot`/`user` reach nothing.
   Impersonation and an editable override table remain roadmap.
 - **Audit log** on every admin mutation (who, what, before/after JSON) with an
-  in-panel viewer **shipped** (`AuditLog` model + `GET /api/v1/admin/audit`);
-  export and a retention policy are still roadmap.
+  in-panel viewer, **CSV export** and a **retention policy** shipped
+  (`AuditLog` model + `GET /api/v1/admin/audit*`; `auditRetentionDays` window,
+  prune-now, and an hourly scheduler sweep).
 - Support **impersonation** (superadmin sees a user's POV, flagged loudly) and
   per-user management: tier, ban/mute, force-logout, device list.
 - Secrets/config via a config panel (env-file secrets never echoed back — masked

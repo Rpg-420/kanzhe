@@ -83,8 +83,8 @@ One concern per file, all wired in `server.ts`:
 - `variants.ts` — the quality ladder (probe-gated `TrackVariant` add/promote/delete).
 - `backup.ts` — dependency-free JSON snapshots of the content/account tables.
 - `scheduler.ts` — one unref'd interval (60s) that runs the webhook retry sweep,
-  the download auto-fulfil watcher and any due scheduled jobs. `JAMIO_SCHEDULER=0`
-  disables it.
+  the download auto-fulfil watcher, any due scheduled jobs, and (at most hourly)
+  the audit-retention prune. `JAMIO_SCHEDULER=0` disables it.
 
 ## 3. The source-sourcer plugin system
 

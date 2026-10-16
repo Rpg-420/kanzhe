@@ -84,7 +84,8 @@
       `requirePermission`, `GET /api/v1/admin/acl` exposes the matrix; the admin
       panel shapes its sections + write controls from it
 - [x] **Admin audit log** — `AuditLog` on every admin mutation (actor + before/
-      after JSON), in-panel viewer, and `GET /api/v1/admin/audit/export` (CSV)
+      after JSON), in-panel viewer, `GET /api/v1/admin/audit/export` (CSV), and a
+      **retention policy** (`auditRetentionDays` window, prune-now, hourly sweep)
 - [x] **Webhook delivery log + retry/DLQ** — `WebhookDelivery` per attempt;
       failed deliveries keep `attempts`/`nextAttemptAt`/error in a dead-letter
       queue, with per-row retry, a retry-due sweep and a background retry sweep
