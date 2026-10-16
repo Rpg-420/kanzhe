@@ -7,6 +7,9 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('message', (e) => {
+  if (e.data?.type === 'jm-unpin' && e.data.url) {
+    e.waitUntil(caches.open('jm-audio').then((c) => c.delete(e.data.url)));
+  }
   if (e.data?.type === 'jm-pin' && e.data.url) {
     e.waitUntil((async () => {
       const cache = await caches.open('jm-audio');

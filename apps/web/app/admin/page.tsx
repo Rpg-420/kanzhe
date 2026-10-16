@@ -5,6 +5,7 @@
  * Everything here reads real ledgers; every action is a real one.
  */
 import { useCallback, useEffect, useState } from 'react';
+import TrackEditor from './TrackEditor';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
 const faNum = (n: number | string) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
@@ -21,6 +22,7 @@ export default function AdminPage() {
   const [users, setUsers] = useState<UserRow[]>([]);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
+  const [editList, setEditList] = useState<Array<{ id: string; title: string; artistName: string; coverUrl: string | null; isFeatured: boolean }>>([]);
 
   const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
 
@@ -136,6 +138,24 @@ export default function AdminPage() {
           </table>
         </section>
       )}
+
+      <section style={card}>
+        <h2 style={h2}>ویرایش ترکها</h2>
+        <form onSubmit={async (e) => {
+          e.preventDefault();
+          const q = new FormData(e.currentTarget).get('q') as string;
+          const found = await fetch(`${API}/api/v1/tracks?q=${encodeURIComponent(q)}`).then((r) => r.json());
+          setEditList(found.tracks ?? []);
+        }} style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+          <input name="q" placeholder="جستوجو برای ویرایش…" style={input} />
+          <button style={btn}>بیاب</button>
+        </form>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {editList.map((t) => (
+            <TrackEditor key={t.id} t={t} token={token!} H={H} />
+          ))}
+        </div>
+      </section>
 
       <p style={{ color: 'var(--muted)', fontSize: 12 }}>
         فقط اعداد واقعی از جدولها — هیچ metric ساختگیای در این پنل ممنوع است.

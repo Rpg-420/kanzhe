@@ -19,6 +19,9 @@ export default function PlayerPage() {
   const [query, setQuery] = useState('');
   const [current, setCurrent] = useState<Track | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [pins, setPins] = useState<string[]>([]);
+  const [showPins, setShowPins] = useState(false);
+  const [pinsOpen, setPinsOpen] = useState(false);
   const [position, setPosition] = useState(0);
   const [playlists, setPlaylists] = useState<Array<{ id: string; title: string }>>([]);
   const [msg, setMsg] = useState('');
@@ -51,6 +54,7 @@ export default function PlayerPage() {
   useEffect(() => {
     const saved = localStorage.getItem('jm_token');
     if (saved) setToken(saved);
+    try { setPins(JSON.parse(localStorage.getItem('jm_pins') ?? '[]')); } catch {}
     loadTracks();
     fetch(`${API}/api/v1/rails`).then((r) => r.json()).then((d) => setRails(d)).catch(() => {});
   }, [loadTracks]);
@@ -140,9 +144,23 @@ export default function PlayerPage() {
     if (playing) { a.pause(); setPlaying(false); } else { a.play().then(() => setPlaying(true)).catch(() => {}); }
   };
 
-  const pinOffline = (url: string) => {
-    navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url });
-    setMsg('برای گوش دادن آفلاین ذخیره شد');
+  const pinOffline = (t: Track) => {
+    navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url: t.streamUrl });
+    setPins((prev) => {
+      const next = prev.includes(t.streamUrl) ? prev : [...prev, t.streamUrl];
+      localStorage.setItem('jm_pins', JSON.stringify(next));
+      return next;
+    });
+    setMsg('برای گوش دادن آفلاین پین شد');
+  };
+
+  const unpin = (url: string) => {
+    setPins((prev) => {
+      const next = prev.filter((u) => u !== url);
+      localStorage.setItem('jm_pins', JSON.stringify(next));
+      navigator.serviceWorker?.controller?.postMessage({ type: 'jm-unpin', url });
+      return next;
+    });
   };
 
   async function auth(path: 'login' | 'register', form: FormData) {
@@ -167,6 +185,7 @@ export default function PlayerPage() {
       <header style={header}>
         <h1 style={logo}>جامیو موزیک</h1>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <button onClick={() => setShowPins((v) => !v)} style={{ ...btnGhost }}>📌 پینها</button>
           {me && me.role && ['superadmin', 'editor'].includes(me.role) && (
             <a href="/admin" style={btnGhost}>پنل مدیریت</a>
           )}
@@ -232,7 +251,9 @@ export default function PlayerPage() {
               {repeat === 'one' ? 'ریپیت ۱' : repeat === 'all' ? 'ریپیت همه' : 'ریپیت'}
             </button>
             <button onClick={() => setQueueOpen((v) => !v)} style={queueOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>صف</button>
-            <button onClick={() => current && pinOffline(current.streamUrl)} style={btnGhost}>آفلاین</button>
+          <button onClick={() => setPinsOpen((v) => !v)} style={pinsOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>پینها</button>
+          <a href={current.streamUrl} download style={btnGhost}>دانلود</a>
+            <button onClick={() => current && pinOffline(current)} style={btnGhost}>آفلاین</button>
             <button onClick={() => setShowLyrics((v) => !v)} style={showLyrics ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>متن</button>
             <button onClick={() => step(-1)} style={btnGhost}>قبلی</button>
             <button onClick={toggle} style={btn}>{playing ? 'توقف' : 'پخش'}</button>
@@ -325,6 +346,21 @@ export default function PlayerPage() {
         </section>
       )}
 
+      {showPins && (
+        <section style={card}>
+          <h2 style={h2}>📌 پینشدههای آفلاین ({faNum(pins.length)})</h2>
+          <ul style={{ listStyle: 'none', padding: 0 }}>
+            {pins.map((u) => (
+              <li key={u} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border)', fontSize: 13, direction: 'ltr' }}>
+                {u.slice(0, 60)}…
+                <button onClick={() => unpin(u)} style={btnGhost}>حذف</button>
+              </li>
+            ))}
+            {pins.length === 0 && <li style={{ color: 'var(--muted)' }}>چیزی پین نشده — دکمه 📌 روی هر ترک</li>}
+          </ul>
+        </section>
+      )}
+
       <form onSubmit={(e) => { e.preventDefault(); loadTracks(query); }} style={{ display: 'flex', gap: 8, margin: '24px 0' }}>
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="جستوجوی ترانه یا خواننده…" style={{ ...input, flex: 1 }} />
         <button style={btn}>جستوجو</button>
@@ -367,6 +403,8 @@ export default function PlayerPage() {
                   {' · '}{faNum(t.qualityBitrate)} kbps{t.duration > 0 ? ` · ${fmt(t.duration)}` : ''}
                 </span>
               </button>
+              <button title="پین آفلاین" style={pins.includes(t.streamUrl) ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}
+                onClick={() => (pins.includes(t.streamUrl) ? unpin(t.streamUrl) : pinOffline(t))}>📌</button>
               <button title="لایک" style={btnGhost} onClick={async () => { if (!token) { setMsg('برای لایک وارد شو'); return; } await fetch(`${API}/api/v1/tracks/${t.id}/like`, { method: 'POST', headers: authHeaders() }); setMsg('به لایکها اضافه شد'); }}>♡</button>
               {me && (
                 <select title="افزودن به پلیلیست" style={{ ...input, width: 'auto', padding: '4px 8px' }} defaultValue=""
