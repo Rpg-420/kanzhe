@@ -54,6 +54,7 @@
 - Auto-curated playlists — Weekly/Monthly Top built from real plays, editable,
   shown on the home page ✅
 - Duplicate merge approval queue ✅ · playlist porting (paste a list, fuzzy-match) ✅
+- Quality ladder — multiple probe-gated stream tiers per track with a player picker ✅
 
 ## Extras planned
 

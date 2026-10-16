@@ -99,6 +99,9 @@
       references to a chosen canonical track and is audited (`track.merge`)
 - [x] **Playlist porting** — `POST /api/v1/playlists/import` paste-a-list that
       fuzzy-matches each line against the archive (unknowns returned, never faked)
+- [x] **Quality ladder** — `TrackVariant` keeps every probe-gated stream a source
+      or admin resolves; `GET /api/v1/tracks/:id/variants` (public) + admin
+      add/promote/delete, with a player quality picker
 - [x] Telegram bot: `/start`, `/search`, `/now` + hourly release radar
       (`apps/api/scripts/telegram-bot.ts`)
 - [x] GitHub publication: CONTRIBUTING, CODE OF CONDUCT, SECURITY, LICENSE, CI

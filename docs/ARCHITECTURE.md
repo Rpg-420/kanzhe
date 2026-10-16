@@ -41,7 +41,7 @@ clients call `fetch` directly). No app talks to Prisma directly except
 > `(title, artist, source, status, streamUrl?, attempts, nextAttemptAt,
 > sourceTried, trackId?, fulfilledAt?)` rather than a normalized identity, and
 > three models were added since: `ApiKey`, `Webhook`, `Config`, and three more
-> again: `AuditLog`, `WebhookDelivery`, `ScheduledJob`.
+> again: `AuditLog`, `WebhookDelivery`, `ScheduledJob`, `TrackVariant`.
 
 ```
 Track        (id, title, artistName, albumTitle, coverUrl, streamUrl, bitrate,
@@ -50,6 +50,7 @@ Artist       (id, name, slug UNIQUE, avatarUrl, bio?, deezerId?, spotifyId?)
 Album        (id, title, artistId, coverUrl, year?)
 Playlist     (id, ownerId, title, description, isPublic, coverUrl, isAuto, autoKind, updatedAt)  ← manual or auto-curated
 PlaylistItem (playlistId, trackId, position)
+TrackVariant (trackId, url, bitrate, format, source)  ← quality ladder
 Source       (id, kind, config JSONB, enabled, health/log)  ← the plugin root
 DownloadTask (title, artist, kind, source, externalId, status, streamUrl?,
               attempts, nextAttemptAt, sourceTried, trackId?, fulfilledAt?)  ← archive-first
@@ -79,6 +80,7 @@ One concern per file, all wired in `server.ts`:
   `playlist.generate`).
 - `playlists-auto.ts` — auto-curated Weekly/Monthly Top from real PlayEvents.
 - `duplicates.ts` — skeleton-based duplicate clusters + audited merge.
+- `variants.ts` — the quality ladder (probe-gated `TrackVariant` add/promote/delete).
 - `backup.ts` — dependency-free JSON snapshots of the content/account tables.
 - `scheduler.ts` — one unref'd interval (60s) that runs the webhook retry sweep,
   the download auto-fulfil watcher and any due scheduled jobs. `JAMIO_SCHEDULER=0`
