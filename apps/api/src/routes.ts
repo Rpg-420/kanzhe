@@ -264,6 +264,17 @@ export async function registerRoutes(app: FastifyInstance) {
     return { playlist };
   });
 
+  /** Public curated playlists — auto-generated tops + any public list (no auth). */
+  app.get('/api/v1/playlists/discover', async () => {
+    const playlists = await prisma.playlist.findMany({
+      where: { isPublic: true, items: { some: {} } },
+      include: { items: { orderBy: { position: 'asc' }, include: { track: true } } },
+      orderBy: { updatedAt: 'desc' },
+      take: 20,
+    });
+    return { playlists };
+  });
+
   app.post('/api/v1/playlists/:id/items', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });

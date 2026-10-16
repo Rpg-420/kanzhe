@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { runSource } from './sourcer';
 import { createBackup } from './backup';
+import { generateAutoPlaylists } from './playlists-auto';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 
@@ -11,8 +12,8 @@ import { requirePermission } from './acl';
  * keys map to executors here; `payload` carries executor args. A `backup` job is
  * superadmin-only to create (it can read account rows), `source.run` is not.
  */
-export type JobType = 'source.run' | 'backup';
-export const JOB_TYPES: JobType[] = ['source.run', 'backup'];
+export type JobType = 'source.run' | 'backup' | 'playlist.generate';
+export const JOB_TYPES: JobType[] = ['source.run', 'backup', 'playlist.generate'];
 
 type JobRow = { type: string; payload: unknown; intervalMinutes: number };
 
@@ -27,6 +28,10 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
     if (job.type === 'backup') {
       const r = await createBackup();
       return { status: 'OK', message: `${r.file} (${r.bytes} bytes)` };
+    }
+    if (job.type === 'playlist.generate') {
+      const made = await generateAutoPlaylists();
+      return { status: 'OK', message: made.length ? made.map((m) => `${m.title} (${m.trackCount})`).join('، ') : 'پخش کافی در بازه نبود' };
     }
     return { status: 'FAILED', message: `نوع ناشناخته: ${job.type}` };
   } catch (err) {
@@ -126,5 +131,13 @@ export async function registerScheduleRoutes(app: FastifyInstance) {
     await prisma.scheduledJob.deleteMany({ where: { id } });
     await auditFromReq(req, 'job.delete', { type: 'job', id });
     return { ok: true };
+  });
+
+  /** Regenerate the auto-curated playlists now (Weekly/Monthly Top). */
+  app.post('/api/v1/admin/playlists/generate', async (req, reply) => {
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const made = await generateAutoPlaylists();
+    await auditFromReq(req, 'playlist.generate', { type: 'playlist', id: 'auto' }, undefined, { made });
+    return { generated: made };
   });
 }

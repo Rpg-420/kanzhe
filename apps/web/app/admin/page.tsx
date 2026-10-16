@@ -283,6 +283,15 @@ export default function AdminPage() {
     load();
   }
 
+  async function genAutoPlaylists() {
+    setBusy('gen');
+    const res = await fetch(`${API}/api/v1/admin/playlists/generate`, { method: 'POST', headers: { ...H() } });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    const made = (d.generated ?? []) as Array<{ title: string }>;
+    setMsg(res.ok ? (made.length ? `ساخته شد: ${made.map((m) => m.title).join('، ')}` : 'پخش کافی در بازه نبود') : (d.error ?? 'خطا'));
+  }
+
   async function toggleFlag(key: string, value: boolean) {
     const res = await fetch(`${API}/api/v1/admin/config/${key}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ value }),
@@ -627,6 +636,11 @@ export default function AdminPage() {
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
             زمان‌بند درون‌فرایندی هر دقیقه کارهای سررسیده را اجرا می‌کند (اجرای منبع، پشتیبان). فاصله بر حسب دقیقه است.
           </p>
+          {canWrite('tracks') && (
+            <button style={{ ...btnGhost, marginBottom: 10 }} onClick={genAutoPlaylists} disabled={busy === 'gen'}>
+              {busy === 'gen' ? '…' : 'تولید پلی‌لیست خودکار (هفتگی/ماهانه)'}
+            </button>
+          )}
           {canWrite('jobs') && (
             <form onSubmit={(e) => {
               e.preventDefault();
@@ -638,6 +652,7 @@ export default function AdminPage() {
               <select name="type" defaultValue="source.run" style={{ ...input, maxWidth: 220 }}>
                 <option value="source.run">اجرای منبع</option>
                 <option value="backup">پشتیبان</option>
+                <option value="playlist.generate">تولید پلی‌لیست خودکار</option>
               </select>
               <input name="key" placeholder="source key (برای اجرای منبع)" style={input} />
               <input name="interval" type="number" min={5} defaultValue={360} style={{ ...input, maxWidth: 150 }} />

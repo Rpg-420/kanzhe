@@ -185,6 +185,14 @@ let jobId: string | null = null;
   jobId = null;
 }
 
+// 7e. auto-curated playlists: generate → public discover
+{
+  const gen = await j('POST', '/admin/playlists/generate', {}, token);
+  ok('auto playlists generate returns a summary', gen.status === 200 && Array.isArray(gen.data?.generated), JSON.stringify(gen.data));
+  const disc = await j('GET', '/playlists/discover', undefined, null);
+  ok('public curated playlists discoverable', disc.status === 200 && Array.isArray(disc.data?.playlists));
+}
+
 // 8. real ingest run → watcher + webhook (in-process, network-tolerant)
 await prisma.sourceConfig.upsert({ where: { key: 'tehranmusic' }, update: { enabled: true }, create: { key: 'tehranmusic', enabled: true } });
 const srvB = await listen(4600);

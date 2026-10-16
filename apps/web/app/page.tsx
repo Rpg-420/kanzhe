@@ -31,6 +31,7 @@ export default function PlayerPage() {
   const [repeat, setRepeat] = useState<'off' | 'all' | 'one'>('off');
   const [queueOpen, setQueueOpen] = useState(false);
   const [rails, setRails] = useState<{ weeklyTop: Track[]; dailyMix: Track[]; featured: Track[] } | null>(null);
+  const [curated, setCurated] = useState<Array<{ id: string; title: string; description: string | null; coverUrl: string | null; isAuto: boolean; items: Array<{ track: Track }> }>>([]);
   const [queue, setQueue] = useState<Track[]>([]);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [sleepLeft, setSleepLeft] = useState(0);
@@ -75,6 +76,7 @@ export default function PlayerPage() {
     try { setPins(JSON.parse(localStorage.getItem('jm_pins') ?? '[]')); } catch {}
     loadTracks();
     fetch(`${API}/api/v1/rails`).then((r) => r.json()).then((d) => setRails(d)).catch(() => {});
+    fetch(`${API}/api/v1/playlists/discover`).then((r) => r.json()).then((d) => setCurated(d.playlists ?? [])).catch(() => {});
   }, [loadTracks]);
 
   useEffect(() => {
@@ -598,6 +600,26 @@ export default function PlayerPage() {
           )}
         </section>
       )}
+
+      {curated.length > 0 && curated.map((p) => (
+        <section key={p.id} style={card}>
+          <h2 style={h2}>
+            {p.isAuto ? '✨ ' : ''}{p.title}{' '}
+            <span style={{ color: 'var(--muted)', fontSize: 12, fontWeight: 400 }}>— {faNum(p.items.length)} ترک</span>
+          </h2>
+          {p.description && <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>{p.description}</p>}
+          <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
+            {p.items.filter((it) => it.track).map((it) => (
+              <button key={it.track.id} onClick={() => play(it.track)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={it.track.coverUrl ?? ''} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
+                <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{it.track.title}</div>
+                <div style={{ fontSize: 11, color: 'var(--muted)' }}>{it.track.artistName}</div>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
 
       {showPins && (
         <section style={card}>

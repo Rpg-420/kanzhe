@@ -183,10 +183,14 @@ model Playlist {
   description String?
   isPublic    Boolean        @default(false)
   coverUrl    String?
+  isAuto      Boolean        @default(false)
+  autoKind    String?
   createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @default(now()) @updatedAt
   items       PlaylistItem[]
 
   @@index([ownerId])
+  @@index([isAuto, autoKind])
 }
 
 model PlaylistItem {
