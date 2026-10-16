@@ -8,6 +8,7 @@
  * (Telegram voice-note size limits), it links to the web player track page.
  */
 import { PrismaClient } from '@prisma/client';
+import fs from 'node:fs';
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const WEB_BASE = process.env.WEB_BASE ?? 'http://localhost:3100';
@@ -16,6 +17,12 @@ const prisma = new PrismaClient();
 const API = `https://api.telegram.org/bot${TOKEN}`;
 
 let offset = 0;
+const CHATS_FILE = '.tg-chats.json';
+let chats: number[] = [];
+try { chats = JSON.parse(fs.readFileSync(CHATS_FILE, 'utf8')); } catch {}
+function rememberChat(id: number) {
+  if (!chats.includes(id)) { chats.push(id); fs.writeFileSync(CHATS_FILE, JSON.stringify(chats)); }
+}
 
 async function tg(method: string, body: unknown) {
   const res = await fetch(`${API}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -37,6 +44,7 @@ async function main() {
         const chatId = u.message?.chat.id;
         if (!chatId) continue;
         console.log('[jm-bot] update from', chatId, ':', text.slice(0, 40));
+        rememberChat(chatId);
         if (text.startsWith('/start')) {
           await tg('sendMessage', { chat_id: chatId, text: 'سلام! به جامیو موزیک خوش اومدی 🎵\n/search <اسم آهنگ یا خواننده> — جستوجو در آرشیو\n/now — ترکهای پرمخاطب' });
         } else if (text.startsWith('/search ')) {
@@ -64,6 +72,36 @@ async function main() {
       await new Promise((r) => setTimeout(r, 3000));
     }
   }
+
+  /** Release radar → push new followed-artist tracks to every known chat, hourly. */
+  async function radarLoop() {
+    for (;;) {
+      try {
+        if (chats.length > 0) {
+          const res = await fetch('http://localhost:4001/api/v1/notifications');
+          if (res.ok) {
+            const { notifications } = (await res.json()) as { notifications: Array<{ artistName: string; title: string; trackId: string }> };
+            const seenFile = '.tg-radar-seen.json';
+            let seen: string[] = [];
+            try { seen = JSON.parse(fs.readFileSync(seenFile, 'utf8')); } catch {}
+            for (const n of notifications) {
+              const key = n.trackId;
+              if (seen.includes(key)) continue;
+              for (const chat of chats) {
+                await tg('sendMessage', { chat_id: chat, text: `🔔 ریلیز جدید از ${n.artistName}: «${n.title}»\n${WEB_BASE}/` }).catch(() => {});
+              }
+              seen.push(key);
+            }
+            fs.writeFileSync(seenFile, JSON.stringify(seen.slice(-200)));
+          }
+        }
+      } catch (err: any) {
+        console.warn('[jm-bot] radar error:', err?.message ?? err);
+      }
+      await new Promise((r) => setTimeout(r, 60 * 60 * 1000)); // hourly
+    }
+  }
+  void radarLoop();
 }
 
 main().finally(() => prisma.$disconnect());
