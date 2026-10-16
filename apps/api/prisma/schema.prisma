@@ -1,10 +1,12 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [pg_trgm]
 }
 
 model User {
@@ -22,6 +24,7 @@ model User {
   roomsHosted  Room[]
   roomMembership RoomMember?
   roomAdds     RoomQueueItem[]
+  deviceSync   DeviceSync?
 }
 
 model Session {
@@ -61,6 +64,8 @@ model Track {
   sourceUrl      String?
   hasMeasuredStream Boolean  @default(false)
   syncedLyrics   String?
+  /** Folded title+artist corpus for search (Persian skeleton + latin respelling). */
+  searchText     String?
   isFeatured     Boolean     @default(false)
   createdAt      DateTime    @default(now())
   playEvents     PlayEvent[]
@@ -71,6 +76,7 @@ model Track {
   @@unique([title, artistName])
   @@index([title])
   @@index([artistName])
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin)
 }
 
 model Room {
@@ -119,6 +125,38 @@ model IngestJob {
   createdAt  DateTime @default(now())
 
   @@index([source, createdAt])
+}
+
+/**
+ * DownloadTask — the discovery → file pipeline (docs/FEATURES.md).
+ * A discovered chart/podcast item lands here as PENDING; it only becomes a Track
+ * (status DONE) after an admin attaches a real streamUrl that passes probeStream.
+ * Nothing is faked: a discovery row is never itself a playable track.
+ */
+model DownloadTask {
+  id         String   @id @default(uuid())
+  title      String
+  artist     String
+  kind       String   @default("track") // track | podcast
+  source     String   @default("DEEZER") // where discovery found it
+  externalId String?
+  coverUrl   String?
+  streamUrl  String?
+  trackId    String?
+  status     String   @default("PENDING") // PENDING | DONE | FAILED
+  error      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([source, externalId])
+  @@index([status, createdAt])
+}
+
+/** SourceConfig — enable/disable a source plugin without touching code. */
+model SourceConfig {
+  key       String   @id
+  enabled   Boolean  @default(true)
+  updatedAt DateTime @updatedAt
 }
 
 model ArtistFollow {
@@ -178,4 +216,19 @@ model Like {
   createdAt DateTime @default(now())
 
   @@id([userId, trackId])
+}
+
+/** DeviceSync — the last playback state per user, so another device can resume. */
+model DeviceSync {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trackId   String?
+  position  Float    @default(0)
+  isPlaying Boolean  @default(false)
+  shuffle   Boolean  @default(false)
+  repeat    String   @default("off")
+  queueIds  String[] @default([])
+  updatedAt DateTime @updatedAt
+
+  @@index([updatedAt])
 }
