@@ -107,9 +107,11 @@
       (`apps/api/scripts/telegram-bot.ts`)
 - [x] GitHub publication: CONTRIBUTING, CODE OF CONDUCT, SECURITY, LICENSE, CI
       (typecheck + test), tag-driven release workflow, issue + PR templates
-- [partial] i18n + a11y — shared `packages/core/src/i18n.ts` (locale/dir/messages),
-      web `lang`/`dir` from the contract, skip-link, focus-visible rings, landmarks
-      and `prefers-reduced-motion`; a full WCAG 2.1 AA audit is still open
+- [partial] i18n + a11y — shared `packages/core/src/i18n.ts` (locale/dir/messages)
+      **wired end-to-end**: a web `LocaleProvider` (persisted FA/EN toggle, live
+      `<html lang dir>`), chrome labels switch live, skip-link, focus-visible
+      rings, landmarks and `prefers-reduced-motion`; page-body copy is still
+      Persian-only and a full WCAG 2.1 AA audit is still open
 
 ## Locked decisions (owner, 2026-10-15)
 

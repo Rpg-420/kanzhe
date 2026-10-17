@@ -151,7 +151,10 @@ export interface MusicSource {
 ## 6. Frontend principles
 
 - **RTL-first layouts that mirror** (navigation, player, gestures), Persian
-  typography (Vazirmatn), with English as an equal locale — not a bolt-on.
+  typography (Vazirmatn), with English as an equal locale — not a bolt-on. The
+  web app's `app/i18n.tsx` `LocaleProvider` owns the active locale (persisted,
+  with a live `<html lang dir>` update) and exposes a bound `t()`; the shared
+  dictionary and the `fa/en` contract live in `packages/core`.
 - Dark-first design; the player is the product's hero surface (full-screen
   synced lyrics, mini-player, queue panel).
 - Honest analytics dashboards for the self-hoster (no fake numbers — every
