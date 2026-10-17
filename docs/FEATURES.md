@@ -37,6 +37,10 @@
 - ✅ Resume position / cross-device handoff (`DeviceSync`, `GET/PUT /api/v1/sync`)
 - ✅ Listen Together (synced rooms — REST + WebSocket hub)
 - ✅ Personal Wrapped — a year of real play events (`/api/v1/me/wrapped`, web `/wrapped`)
+- ✅ Family profiles — up to 6 profiles per account (`/api/v1/profiles*`), each with
+  its own likes + play history; the player and profile page switch the active
+  profile. Recording a profile play also writes the shared play event, so
+  platform-wide rails/Wrapped keep counting every play exactly once.
 
 ## Self-hosting (✅ v1)
 

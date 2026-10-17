@@ -19,6 +19,8 @@ rationale and, where relevant, the measured evidence that shaped it.
 6. **Personal Wrapped** — year-in-music (counts, minutes, top artists) computed
    from real PlayEvents only. ✅ shipped (`GET /api/v1/me/wrapped`, web `/wrapped`)
 7. **Family/profiles** — kids profile hides explicit; per-profile insights.
+   ✅ shipped (`Profile`/`ProfileLike`/`ProfilePlay` + `/api/v1/profiles*`, active-
+   profile picker in the player; 🌙 sharing insights between profiles).
 8. **Access-first design** — the fastest Persian music search on the web:
    skeleton normalization + typo-tolerant + artist autocomplete < 50ms.
 

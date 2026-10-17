@@ -107,6 +107,11 @@
 - [x] **Quality ladder** — `TrackVariant` keeps every probe-gated stream a source
       or admin resolves; `GET /api/v1/tracks/:id/variants` (public) + admin
       add/promote/delete, with a player quality picker
+- [x] **Family profiles** — `Profile`/`ProfileLike`/`ProfilePlay`; one account holds
+      up to 6 profiles, each with its own likes + play history (recording a profile
+      play also writes the global PlayEvent); `/api/v1/profiles*`, the default
+      profile is created lazily, `scripts/backfill-profiles.ts` seeds existing
+      accounts, and the web player + profile page switch the active profile
 - [x] Telegram bot: `/start`, `/search`, `/now` + hourly release radar
       (`apps/api/scripts/telegram-bot.ts`)
 - [x] GitHub publication: CONTRIBUTING, CODE OF CONDUCT, SECURITY, LICENSE, CI

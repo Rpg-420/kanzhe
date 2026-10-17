@@ -57,6 +57,7 @@ Source       (id, kind, config JSONB, enabled, health/log)  ← the plugin root
 DownloadTask (title, artist, kind, source, externalId, status, streamUrl?,
               attempts, nextAttemptAt, sourceTried, trackId?, fulfilledAt?)  ← archive-first
 User / Session / Like / PlayEvent / Follow (listening + social v2)
+Profile / ProfileLike / ProfilePlay (family profiles — per-profile taste)
 DeviceSync   (userId keyed — per-device keys still planned; position/queue snapshot)
 ApiKey       (userId, name, prefix, keyHash sha256, scopes[], revokedAt)  ← bot auth
 Webhook      (url, secret?, events[], enabled, lastStatus, lastDeliveryAt)  ← ingest events
@@ -83,6 +84,8 @@ One concern per file, all wired in `server.ts`:
 - `playlists-auto.ts` — auto-curated Weekly/Monthly Top from real PlayEvents.
 - `duplicates.ts` — skeleton-based duplicate clusters + audited merge.
 - `variants.ts` — the quality ladder (probe-gated `TrackVariant` add/promote/delete).
+- `profiles.ts` — family profiles: the set, the default-profile bootstrap, and
+  profile-scoped likes/history; recording a play also writes the global PlayEvent.
 - `backup.ts` — dependency-free JSON snapshots of the content/account tables.
 - `scheduler.ts` — one unref'd interval (60s) that runs the webhook retry sweep,
   the download auto-fulfil watcher, any due scheduled jobs, and (at most hourly)
