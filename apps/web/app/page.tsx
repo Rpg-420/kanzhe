@@ -6,13 +6,14 @@
  * playlists, play-events). Everything hits the live API; nothing is mocked.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { faNum, formatDuration, t, DEFAULT_LOCALE, type Track } from '@jamiomusic/core';
+import { faNum, formatDuration, t, type Track } from '@jamiomusic/core';
+import { LocaleToggle, useLocale } from './i18n';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
-const L = DEFAULT_LOCALE;
 const fmt = formatDuration;
 
 export default function PlayerPage() {
+  const { locale: L } = useLocale();
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<{ displayName: string; role: string } | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -372,18 +373,19 @@ export default function PlayerPage() {
       <header style={header}>
         <h1 style={logo}>{t(L, 'appName')}</h1>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <button onClick={() => setShowPins((v) => !v)} style={{ ...btnGhost }}>📌 پینها</button>
+          <button onClick={() => setShowPins((v) => !v)} style={{ ...btnGhost }}>📌 {t(L, 'pins')}</button>
           {me && me.role && ['superadmin', 'editor'].includes(me.role) && (
             <a href="/admin" style={btnGhost}>{t(L, 'admin')}</a>
           )}
-          <a href="/wrapped" style={btnGhost}>Wrapped</a>
+          <a href="/wrapped" style={btnGhost}>{t(L, 'wrapped')}</a>
+          <LocaleToggle style={btnGhost} />
           {me ? (
             <>
               <span style={{ color: 'var(--muted)' }}>{me.displayName}</span>
               <button onClick={logout} style={btnGhost}>{t(L, 'logout')}</button>
             </>
           ) : (
-            <span style={{ color: 'var(--muted)' }}>مهمان</span>
+            <span style={{ color: 'var(--muted)' }}>{t(L, 'guest')}</span>
           )}
         </div>
       </header>
@@ -402,7 +404,7 @@ export default function PlayerPage() {
               <b>{t(L, 'register')}</b>
               <input name="displayName" placeholder={t(L, 'displayName')} required style={input} />
               <input name="email" type="email" placeholder={t(L, 'email')} required style={input} />
-              <input name="password" type="password" placeholder="رمز (۸+)" required style={input} />
+              <input name="password" type="password" placeholder={t(L, 'password')} required style={input} />
               <button style={btn}>{t(L, 'register')}</button>
             </form>
           </div>
@@ -664,8 +666,8 @@ export default function PlayerPage() {
       )}
 
       <form onSubmit={(e) => { e.preventDefault(); loadTracks(query); }} style={{ display: 'flex', gap: 8, margin: '24px 0' }}>
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="جستوجوی ترانه یا خواننده…" style={{ ...input, flex: 1 }} />
-        <button style={btn}>جستوجو</button>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t(L, 'searchPlaceholder')} style={{ ...input, flex: 1 }} />
+        <button style={btn}>{t(L, 'search')}</button>
       </form>
 
       {me && (
@@ -680,7 +682,7 @@ export default function PlayerPage() {
               (e.target as HTMLFormElement).reset();
               loadPlaylists();
             }} style={{ display: 'flex', gap: 8 }}>
-              <input name="title" placeholder="پلیلیست جدید…" style={{ ...input, padding: '6px 10px' }} />
+              <input name="title" placeholder={t(L, 'createPlaylist')} style={{ ...input, padding: '6px 10px' }} />
               <button style={btn}>ساخت</button>
             </form>
           </div>
@@ -722,7 +724,7 @@ export default function PlayerPage() {
               )}
             </li>
           ))}
-          {tracks.length === 0 && <li style={{ color: 'var(--muted)', padding: 12 }}>چیزی پیدا نشد — جستوجوی دیگری امتحان کن</li>}
+          {tracks.length === 0 && <li style={{ color: 'var(--muted)', padding: 12 }}>{t(L, 'noResults')}</li>}
         </ul>
       </section>
     </main>

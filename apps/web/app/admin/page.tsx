@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { faNum } from '@jamiomusic/core';
+import { LocaleToggle } from '../i18n';
 import TrackEditor from './TrackEditor';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
@@ -361,7 +362,10 @@ export default function AdminPage() {
     <main id="main" style={wrap}>
       <header style={headerRow}>
         <h1 style={{ fontSize: 26, margin: 0 }}>پنل مدیریت</h1>
-        <a href="/" style={{ color: 'var(--accent)' }}>← بازگشت به پلیر</a>
+        <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <LocaleToggle style={btnGhost} />
+          <a href="/" style={{ color: 'var(--accent)' }}>← بازگشت به پلیر</a>
+        </span>
       </header>
       {msg && <p style={msgStyle}>{msg}</p>}
       <p style={{ color: 'var(--muted)', fontSize: 12 }}>
