@@ -24,6 +24,7 @@ import { registerBackupRoutes } from './backup';
 import { registerScheduleRoutes } from './jobs';
 import { registerDuplicateRoutes } from './duplicates';
 import { registerVariantRoutes } from './variants';
+import { registerProfileRoutes } from './profiles';
 import { startScheduler } from './scheduler';
 
 const VERSION = '0.6.0';
@@ -40,7 +41,7 @@ await app.register(swagger, {
       version: VERSION,
     },
     servers: [{ url: `http://localhost:${PORT}` }],
-    tags: [{ name: 'auth' }, { name: 'tracks' }, { name: 'social' }, { name: 'rooms' }, { name: 'sync' }, { name: 'admin' }, { name: 'config' }],
+    tags: [{ name: 'auth' }, { name: 'tracks' }, { name: 'social' }, { name: 'profiles' }, { name: 'rooms' }, { name: 'sync' }, { name: 'admin' }, { name: 'config' }],
   },
 });
 
@@ -66,6 +67,7 @@ await registerBackupRoutes(app);
 await registerScheduleRoutes(app);
 await registerDuplicateRoutes(app);
 await registerVariantRoutes(app);
+await registerProfileRoutes(app);
 
 // Served last so every route above is in the generated document.
 await app.register(swaggerUi, { routePrefix: '/docs' });

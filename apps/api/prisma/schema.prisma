@@ -26,6 +26,7 @@ model User {
   roomAdds     RoomQueueItem[]
   deviceSync   DeviceSync?
   apiKeys      ApiKey[]
+  profiles     Profile[]
 }
 
 model Session {
@@ -74,6 +75,8 @@ model Track {
   playlistItems  PlaylistItem[]
   roomQueue      RoomQueueItem[]
   variants       TrackVariant[]
+  profileLikes   ProfileLike[]
+  profilePlays   ProfilePlay[]
 
   @@unique([title, artistName])
   @@index([title])
@@ -246,6 +249,54 @@ model Like {
   createdAt DateTime @default(now())
 
   @@id([userId, trackId])
+}
+
+/**
+ * Profile — a family member sharing one account (docs/FEATURES.md "family profiles").
+ * Likes and play history hang off a profile, so each member gets their own taste
+ * and recents without a second login. The account's default profile is created
+ * lazily on first read, so nothing needs to be migrated up front.
+ */
+model Profile {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  avatarUrl String?
+  /** Kids mode — the client hides non-kid surfaces for this profile. */
+  kidMode   Boolean  @default(false)
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  likes     ProfileLike[]
+  plays     ProfilePlay[]
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+/** A profile-scoped like (the account-level `Like` is the pre-profile path). */
+model ProfileLike {
+  profileId String
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  trackId   String
+  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([profileId, trackId])
+  @@index([trackId])
+}
+
+/** A profile-scoped play event; the global PlayEvent is written alongside it. */
+model ProfilePlay {
+  id        String   @id @default(uuid())
+  profileId String
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  trackId   String
+  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  playedAt  DateTime @default(now())
+
+  @@index([profileId, playedAt])
+  @@index([trackId])
 }
 
 /** DeviceSync — the last playback state per user, so another device can resume. */

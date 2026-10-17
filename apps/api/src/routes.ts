@@ -144,6 +144,15 @@ export async function registerRoutes(app: FastifyInstance) {
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track) return reply.code(404).send({ error: 'not found' });
     await prisma.playEvent.create({ data: { trackId: id, userId: user?.id ?? null } });
+    // Family profiles: a play may also be attributed to a profile, when the
+    // caller names one it owns. The global PlayEvent above keeps analytics whole.
+    const profileId = ((req.body ?? {}) as Record<string, unknown>).profileId;
+    if (user && typeof profileId === 'string' && profileId) {
+      const profile = await prisma.profile.findUnique({ where: { id: profileId } });
+      if (profile?.userId === user.id) {
+        await prisma.profilePlay.create({ data: { profileId, trackId: id } });
+      }
+    }
     return { ok: true };
   });
 

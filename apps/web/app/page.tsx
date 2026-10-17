@@ -40,9 +40,13 @@ export default function PlayerPage() {
   const [showNowPlaying, setShowNowPlaying] = useState(false);
   const [variants, setVariants] = useState<Array<{ id: string; url: string; bitrate: number; isDefault: boolean }>>([]);
   const [chosenVariant, setChosenVariant] = useState<string | null>(null);
+  const [profiles, setProfiles] = useState<Array<{ id: string; name: string; isDefault: boolean; kidMode: boolean }>>([]);
+  const [activeProfile, setActiveProfile] = useState<string | null>(null);
   const dragItemRef = useRef<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const preloadedRef = useRef<string | null>(null);
+  /** The family profile a play/like is attributed to (survives re-renders). */
+  const activeProfileRef = useRef<string | null>(null);
   // DeviceSync plumbing
   const pullStartedRef = useRef(false);
   const syncReadyRef = useRef(false);
@@ -83,21 +87,49 @@ export default function PlayerPage() {
   }, [loadTracks]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token) { setProfiles([]); return; }
     fetch(`${API}/api/v1/auth/me`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((d) => setMe(d.user))
       .catch(() => { setToken(null); localStorage.removeItem('jm_token'); });
     loadPlaylists();
+    // Family profiles: keep the saved pick if it still exists, else the default.
+    fetch(`${API}/api/v1/profiles`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : { profiles: [] }))
+      .then((d) => {
+        const list = (d.profiles ?? []) as Array<{ id: string; name: string; isDefault: boolean; kidMode: boolean }>;
+        setProfiles(list);
+        let saved: string | null = null;
+        try { saved = localStorage.getItem('jm_profile'); } catch {}
+        const pick = list.find((p) => p.id === saved)?.id ?? list.find((p) => p.isDefault)?.id ?? list[0]?.id ?? null;
+        setActiveProfile(pick);
+        activeProfileRef.current = pick;
+        if (pick) { try { localStorage.setItem('jm_profile', pick); } catch {} }
+      })
+      .catch(() => {});
   }, [token, authHeaders, loadPlaylists]);
 
   const play = useCallback((t: Track) => {
     setCurrent(t);
     setLyrics(null);
     setMsg('');
-    fetch(`${API}/api/v1/tracks/${t.id}/plays`, { method: 'POST', headers: authHeaders() }).catch(() => {});
+    // Attribute the play to the active family profile (the server also records
+    // the global PlayEvent, so platform analytics stay complete).
+    fetch(`${API}/api/v1/tracks/${t.id}/plays`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ profileId: activeProfileRef.current ?? undefined }),
+    }).catch(() => {});
     fetch(`${API}/api/v1/tracks/${t.id}/lyrics`).then((r) => r.json()).then((d) => setLyrics(d.syncedLyrics ?? null)).catch(() => {});
   }, [authHeaders]);
+
+  /** Switch the active family profile and remember it for the next visit. */
+  const pickProfile = useCallback((id: string) => {
+    setActiveProfile(id);
+    activeProfileRef.current = id;
+    try { localStorage.setItem('jm_profile', id); } catch {}
+    setMsg(`پروفایل فعال: ${profiles.find((p) => p.id === id)?.name ?? ''}`);
+  }, [profiles]);
 
   // ── DeviceSync ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -378,6 +410,21 @@ export default function PlayerPage() {
             <a href="/admin" style={btnGhost}>{t(L, 'admin')}</a>
           )}
           <a href="/wrapped" style={btnGhost}>{t(L, 'wrapped')}</a>
+          {me && profiles.length > 0 && (
+            <select
+              value={activeProfile ?? ''}
+              onChange={(e) => pickProfile(e.target.value)}
+              title="پروفایل فعال"
+              aria-label="پروفایل فعال"
+              style={btnGhost}
+            >
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}{p.isDefault ? ' (پیش‌فرض)' : ''}{p.kidMode ? ' · کودک' : ''}
+                </option>
+              ))}
+            </select>
+          )}
           <LocaleToggle style={btnGhost} />
           {me ? (
             <>
@@ -709,7 +756,7 @@ export default function PlayerPage() {
               </button>
               <button title="پین آفلاین" style={pins.includes(t.streamUrl) ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}
                 onClick={() => (pins.includes(t.streamUrl) ? unpin(t.streamUrl) : pinOffline(t))}>📌</button>
-              <button title="لایک" style={btnGhost} onClick={async () => { if (!token) { setMsg('برای لایک وارد شو'); return; } await fetch(`${API}/api/v1/tracks/${t.id}/like`, { method: 'POST', headers: authHeaders() }); setMsg('به لایکها اضافه شد'); }}>♡</button>
+              <button title="لایک" style={btnGhost} onClick={async () => { if (!token) { setMsg('برای لایک وارد شو'); return; } await (activeProfileRef.current ? fetch(`${API}/api/v1/profiles/${activeProfileRef.current}/likes/${t.id}`, { method: 'PUT', headers: authHeaders() }) : fetch(`${API}/api/v1/tracks/${t.id}/like`, { method: 'POST', headers: authHeaders() })); setMsg('به لایکها اضافه شد'); }}>♡</button>
               {me && (
                 <select title="افزودن به پلیلیست" style={{ ...input, width: 'auto', padding: '4px 8px' }} defaultValue=""
                   onChange={async (e) => {
