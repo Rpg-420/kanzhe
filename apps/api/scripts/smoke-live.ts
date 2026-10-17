@@ -245,6 +245,27 @@ if (sample) {
   await prisma.track.delete({ where: { id: t.id } }).catch(() => {});
 }
 
+// 7i. family profiles: lazy default, add, per-profile likes/history, guards
+if (sample) {
+  const list0 = await j('GET', '/profiles', undefined, token);
+  ok('profiles: default created lazily', list0.status === 200 && list0.data?.profiles?.length === 1 && list0.data.profiles[0].isDefault);
+  const defId = list0.data?.profiles?.[0]?.id;
+  const made = await j('POST', '/profiles', { name: 'SmokeKid' }, token);
+  ok('profiles: create', made.status === 200 && made.data?.profile?.name === 'SmokeKid', JSON.stringify(made.data));
+  const kidId = made.data?.profile?.id;
+  ok('profiles: duplicate name rejected', (await j('POST', '/profiles', { name: 'SmokeKid' }, token)).status === 409);
+  ok('profiles: like recorded', (await j('PUT', `/profiles/${kidId}/likes/${sample.id}`, undefined, token)).status === 200);
+  const plikes = await j('GET', `/profiles/${kidId}/likes`, undefined, token);
+  ok('profiles: like listed', plikes.status === 200 && (plikes.data?.tracks ?? []).some((x: any) => x.id === sample.id));
+  await j('POST', `/tracks/${sample.id}/plays`, { profileId: kidId }, token);
+  const hist = await j('GET', `/profiles/${kidId}/history`, undefined, token);
+  ok('profiles: play attributed + listed', hist.status === 200 && (hist.data?.tracks ?? []).some((x: any) => x.id === sample.id));
+  ok('profiles: default swap', (await j('POST', `/profiles/${kidId}/default`, undefined, token)).status === 200);
+  ok('profiles: deleting the default is refused', (await j('DELETE', `/profiles/${kidId}`, undefined, token)).status === 409);
+  ok('profiles: delete a non-default', (await j('DELETE', `/profiles/${defId}`, undefined, token)).status === 200);
+  ok('profiles: anonymous is 401', (await j('GET', '/profiles', undefined, null)).status === 401);
+}
+
 // 8. real ingest run → watcher + webhook (in-process, network-tolerant)
 await prisma.sourceConfig.upsert({ where: { key: 'tehranmusic' }, update: { enabled: true }, create: { key: 'tehranmusic', enabled: true } });
 const srvB = await listen(4600);
