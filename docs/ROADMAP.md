@@ -43,6 +43,10 @@
 - [x] `packages/core` PlayerEngine — framework-agnostic queue/shuffle/repeat/position
       state machine with tests (`packages/core/src/player-engine.ts`); web still
       drives its own `<audio>` but shares the type contract
+- [x] Workspace packages grow real seams — `@jamiomusic/sourcer` (source
+      registry + pure HTML/URL parsers, no DB/HTTP) and `@jamiomusic/ui` (style
+      tokens + primitives, React as a peer), each with its own test suite; the
+      API and the web app consume them instead of local copies
 - [x] DeviceSync — `DeviceSync` model + `GET/PUT /api/v1/sync`; the web player
       resumes the last session on login and pushes state (on transport change + every 10s)
 - [scaffold] Mobile app (`apps/mobile`) — real login + auth'd playback + next, no

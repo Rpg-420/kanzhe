@@ -18,8 +18,10 @@ mymusic/
 │   ├── mobile/       # Expo / React Native — Android + iOS
 │   └── desktop/      # Tauri v2 shell (wraps the web player for Win/macOS/Linux)
 ├── packages/
-│   └── core/         # shared types, formatters, PlayerEngine, i18n contract
-│                     # packages/ui and packages/sourcer are PLANNED, not built
+│   ├── core/         # shared types, formatters, PlayerEngine, i18n contract
+│   ├── sourcer/      # source registry + pure HTML/URL parsers (no DB, no HTTP)
+│   ├── ui/           # shared style tokens + primitives (React is a peer)
+│   └── (planned)     # a typed api-client shared by web/mobile/desktop
 ├── docs/
 ├── docker-compose.yml        # dev: postgres + migrate + api + web
 ├── docker-compose.remote.yml # prod: + Caddy (auto-TLS), only 80/443 published
