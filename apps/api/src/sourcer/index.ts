@@ -1,16 +1,10 @@
 /**
- * sourcer — the pluggable source system (Phase 1 port from the platform).
+ * sourcer — the ingest runners.
  *
- * Each source implements the same shape: the ingest gate (probeStream) verifies
- * the stream before anything is stored, and every run writes an IngestJob
- * ledger row that the admin dashboard reads — measured state, never silence.
- *
- * Measured patterns (docs/SOURCE-EXTRACTION-PLAYBOOK.md):
- *   - tehranmusic: homepage ships ~38 direct MP3s  (inline)
- *   - mifamusic:   homepage + 3,661-page archive    (inline)
- *   - nex1music:   post pages with 320/128/64       (posts)
- *   - irmusic:     genre listing -> posts -> 128/full (posts)
- *   - radiojavan:  song pages + deterministic 320 URL (posts + pattern)
+ * The registry and the pure parsing live in `@jamiomusic/sourcer`; this file
+ * owns the side effects: the ingest gate (probeStream) verifies the stream
+ * before anything is stored, and every run writes an IngestJob ledger row the
+ * admin dashboard reads — measured state, never silence.
  */
 import axios from 'axios';
 import { prisma } from '../db';
@@ -18,38 +12,27 @@ import { probeStream, slugify } from '../lib';
 import { buildTrackSearchText } from '../lib/search-core';
 import { fulfilDownloadTasks } from '../downloads';
 import { dispatchWebhooks } from '../webhooks';
+import {
+  SOURCES,
+  USER_AGENT,
+  rjStream,
+  extractMp3s,
+  extractPostLinks,
+  ogImage,
+  guessFormat,
+  pickBestVariant,
+  parseRadioJavanPost,
+  songKey,
+  splitArtistTitle,
+  type SourceDef,
+} from '@jamiomusic/sourcer';
 
-const HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36' };
-const MP3_RE = /https?:\/\/[^\s"'<>]+\.mp3/gi;
+export { SOURCES, rjStream };
+export type { SourceDef };
 
-export interface SourceDef {
-  key: string;
-  label: string;
-  baseUrl: string;
-  listUrl: string;
-  strategy: 'inline' | 'posts';
-  postLinkFilter?: RegExp;
-}
+const HEADERS = { 'User-Agent': USER_AGENT };
 
-export const SOURCES: SourceDef[] = [
-  { key: 'tehranmusic', label: 'تهران موزیک (mytehranmusic.com)', baseUrl: 'https://mytehranmusic.com', listUrl: 'https://mytehranmusic.com/', strategy: 'inline' },
-  { key: 'mifamusic', label: 'میفا موزیک (mifa-music.ir)', baseUrl: 'https://mifa-music.ir', listUrl: 'https://mifa-music.ir/', strategy: 'inline' },
-  { key: 'nex1music', label: 'نکس وان موزیک (nex1music.com)', baseUrl: 'https://nex1music.com', listUrl: 'https://nex1music.com/', strategy: 'posts', postLinkFilter: /nex1music\.com\/.+\/$/ },
-  { key: 'irmusic', label: 'آی آر موزیک (ir-music.ir)', baseUrl: 'https://ir-music.ir', listUrl: 'https://ir-music.ir/download/pop-music/', strategy: 'posts', postLinkFilter: /ir-music\.ir\/\d+\// },
-  {
-    key: 'radiojavan',
-    label: 'رادیو جوان (play.radiojavan.com)',
-    baseUrl: 'https://play.radiojavan.com',
-    listUrl: 'https://play.radiojavan.com/',
-    strategy: 'posts',
-    postLinkFilter: /play\.radiojavan\.com\/song\//,
-  },
-];
-
-/** RadioJavan's measured deterministic 320 kbps URL (HTTP 206 verified). */
-export const rjStream = (slug: string) => `https://host2.rjmedia-content.app/media/mp3/${slug}/mp3_320.mp3`;
-
-/* ── helpers ── */
+/* ── fetch ── */
 const getHtml = async (url: string): Promise<string | null> => {
   try {
     const res = await axios.get(url, { headers: HEADERS, timeout: 20000, responseType: 'text' });
@@ -58,39 +41,6 @@ const getHtml = async (url: string): Promise<string | null> => {
     console.warn(`[sourcer] GET ${url} failed:`, err?.message || err);
     return null;
   }
-};
-
-const stripQuality = (s: string) => s.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
-const songKey = (u: string) => stripQuality(decodeURIComponent((u.split('/').pop() || '').replace(/\.mp3$/i, ''))).toLowerCase();
-const bitrateOf = (u: string): number => {
-  const d = decodeURIComponent(u);
-  if (/\b64\]|\(64\)|-64\./i.test(d)) return 64;
-  if (/128/.test(d)) return 128;
-  return 320;
-};
-
-const splitArtistTitle = (key: string): { artist: string; title: string } => {
-  const cleaned = stripQuality(key);
-  const d = cleaned.indexOf(' - ');
-  if (d > 0) return { artist: cleaned.slice(0, d).trim(), title: cleaned.slice(d + 3).trim() };
-  return { artist: 'Unknown Artist', title: cleaned };
-};
-
-const extractMp3s = (html: string): string[] => [...new Set(html.match(MP3_RE) || [])];
-
-const extractPostLinks = (html: string, filter: RegExp | undefined, baseUrl: string): string[] => {
-  const out = new Set<string>();
-  const re = /href="([^"]+)"/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(html))) {
-    let url = m[1];
-    if (!url.startsWith('http')) url = `${baseUrl}${url.startsWith('/') ? '' : '/'}${url}`;
-    if (!url.startsWith(baseUrl)) continue;
-    if (filter && !filter.test(url)) continue;
-    if (/\.(jpg|jpeg|png|webp|css|js|ico|svg|woff2?)(\?|$)/i.test(url)) continue;
-    out.add(url.split('#')[0]);
-  }
-  return [...out];
 };
 
 /* ── persistence (probe first, then upsert identity-first) ── */
@@ -146,11 +96,6 @@ export async function persist(opts: {
   return true;
 }
 
-const guessFormat = (url: string): string => {
-  const m = url.split('?')[0].match(/\.([a-z0-9]{2,5})$/i);
-  return m ? m[1].toLowerCase() : 'mp3';
-};
-
 /** Upsert a probe-gated quality variant for a track (docs/ROADMAP.md — quality ladder). */
 export async function recordVariant(trackId: string, url: string, bitrate: number, source: string): Promise<void> {
   await prisma.trackVariant.upsert({
@@ -179,6 +124,8 @@ export async function runSource(key: string, limit = 20): Promise<{ seen: number
     if (!listHtml) throw new Error('listing page unreachable');
 
     if (site.strategy === 'inline') {
+      // One listing page, many songs: group the page's MP3s by track identity,
+      // then keep the best bitrate found for each.
       const byKey = new Map<string, string[]>();
       for (const url of extractMp3s(listHtml)) {
         const k = songKey(url);
@@ -190,9 +137,10 @@ export async function runSource(key: string, limit = 20): Promise<{ seen: number
       for (const [k, urls] of byKey.entries()) {
         if (seen >= limit) break;
         seen += 1;
-        const best = [...urls].sort((x, y) => bitrateOf(y) - bitrateOf(x))[0];
+        const best = pickBestVariant(urls);
+        if (!best) continue;
         const { artist, title } = splitArtistTitle(k);
-        if (await persist({ title, artist, streamUrl: best, source: site.key, bitrate: bitrateOf(best), sourceUrl: site.listUrl })) saved += 1;
+        if (await persist({ title, artist, streamUrl: best.url, source: site.key, bitrate: best.bitrate, sourceUrl: site.listUrl })) saved += 1;
       }
     } else {
       const postLinks = extractPostLinks(listHtml, site.postLinkFilter, site.baseUrl).slice(0, limit);
@@ -202,45 +150,19 @@ export async function runSource(key: string, limit = 20): Promise<{ seen: number
         const html = await getHtml(postUrl);
         if (!html) continue;
 
-        let slug = '';
-        let title = '';
-        let artist = '';
-        let cover: string | undefined;
-        let bitrate = 320;
-
         if (site.key === 'radiojavan') {
-          const m = /\/song\/([a-z0-9-]+)/.exec(postUrl);
-          if (!m) continue;
-          slug = m[1];
-          const ogTitle = /<meta property="og:title" content="([^"]+)"/.exec(html)?.[1] ?? slug;
-          const by = /^(.*?)\s*(?:-\s*(?:Single|EP|Remix))?\s+by\s+(.+)$/i.exec(ogTitle);
-          title = (by ? by[1] : ogTitle).trim();
-          artist = by
-            ? by[2].trim()
-            : decodeURIComponent((/play\.radiojavan\.com\/artist\/(?!radio)([^"'&+/]+)/.exec(html)?.[1] ?? '').replace(/\+/g, ' ')).trim() || 'Unknown Artist';
-          cover = /<meta property="og:image" content="([^"]+)"/.exec(html)?.[1];
+          const post = parseRadioJavanPost(html, postUrl);
+          if (!post) continue;
           // RadioJavan's measured deterministic pattern — probeStream validates it.
-          if (await persist({ title, artist, streamUrl: rjStream(slug), source: site.key, coverUrl: cover, bitrate: 320, sourceUrl: postUrl, sourceId: `rj-${slug}` })) saved += 1;
+          if (await persist({ title: post.title, artist: post.artist, streamUrl: rjStream(post.slug), source: site.key, coverUrl: post.cover, bitrate: 320, sourceUrl: postUrl, sourceId: `rj-${post.slug}` })) saved += 1;
           continue;
         }
 
-        // nex1 / irmusic: mp3 variants on the post page; best bitrate wins.
-        const urls = extractMp3s(html);
-        if (urls.length === 0) continue;
-        const variants = new Map<string, { url: string; bitrate: number }>();
-        for (const u of urls) {
-          const k = songKey(u);
-          const b = bitrateOf(u);
-          const cur = variants.get(k);
-          if (!cur || b > cur.bitrate) variants.set(k, { url: u, bitrate: b });
-        }
-        const best = [...variants.values()].sort((x, y) => y.bitrate - x.bitrate)[0];
+        // nex1 / irmusic: one song per post page; highest-bitrate MP3 wins.
+        const best = pickBestVariant(extractMp3s(html));
+        if (!best) continue;
         const parsed = splitArtistTitle(decodeURIComponent(best.url.split('/').pop()!.replace(/\.mp3$/i, '')));
-        title = parsed.title;
-        artist = parsed.artist;
-        cover = /<meta property="og:image" content="([^"]+)"/.exec(html)?.[1];
-        bitrate = best.bitrate;
-        if (await persist({ title, artist, streamUrl: best.url, source: site.key, coverUrl: cover, bitrate, sourceUrl: postUrl })) saved += 1;
+        if (await persist({ title: parsed.title, artist: parsed.artist, streamUrl: best.url, source: site.key, coverUrl: ogImage(html), bitrate: best.bitrate, sourceUrl: postUrl })) saved += 1;
       }
     }
     message = `${saved}/${seen} ذخیره شد`;
