@@ -8,6 +8,19 @@ export function slugify(input: string, prefix = ''): string {
 }
 
 /**
+ * Collapse a thrown value into a one-line reason. Prisma errors are multi-line
+ * (they embed the failing call and a boxed message), which is unreadable once a
+ * repeating sweep logs it every tick — so callers log this instead of the raw
+ * error. Never throws, and tolerates non-Error throws.
+ */
+export function why(err: unknown): string {
+  const message = (err as { message?: unknown } | null)?.message;
+  const text = typeof message === 'string' ? message : String(err);
+  const first = text.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? '';
+  return first.length > 200 ? `${first.slice(0, 197)}…` : first;
+}
+
+/**
  * Archive-first gate: a stream URL is only trustworthy if a live Range request
  * answered 2xx/206 AND the bytes are actually audio. A 200 that returns an HTML
  * error/login page is not a stream — reject it (docs/ARCHITECTURE.md).
