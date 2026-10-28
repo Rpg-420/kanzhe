@@ -116,11 +116,136 @@
       (`apps/api/scripts/telegram-bot.ts`)
 - [x] GitHub publication: CONTRIBUTING, CODE OF CONDUCT, SECURITY, LICENSE, CI
       (typecheck + test), tag-driven release workflow, issue + PR templates
-- [partial] i18n + a11y — shared `packages/core/src/i18n.ts` (locale/dir/messages)
-      **wired end-to-end**: a web `LocaleProvider` (persisted FA/EN toggle, live
-      `<html lang dir>`), chrome labels switch live, skip-link, focus-visible
-      rings, landmarks and `prefers-reduced-motion`; page-body copy is still
-      Persian-only and a full WCAG 2.1 AA audit is still open
+- [x] **i18n + a11y** — the shared catalog lives in
+      `packages/core/src/messages.ts` (fa is the source of truth for
+      `MessageKey`; en must mirror it, placeholder parity enforced by tests) and
+      every user-facing string in the web app now comes from it: home, artist,
+      wrapped, profile, room, admin and the track editor. A web `LocaleProvider`
+      persists the FA/EN choice, keeps `<html lang dir>` live, and hands pages
+      bound `t`/`num`/`date`/`dateTime`; a `LocaleToggle` sits on every page
+      header and a translated skip-link leads the tab order. WCAG 2.1 AA
+      audited with axe-core — see Sprint 3. Stored catalogue data (track/artist/
+      playlist titles, source names) intentionally keeps its original language
+
+## Sprint 1 — Production readiness ✅ DONE (2026-10-28)
+
+- [x] **Docker images actually build** — both Dockerfiles copy every workspace
+      manifest, use `npm ci`, run as the non-root `node` user, and declare
+      `tsx`/`prisma`/`@prisma/client` as runtime deps; CI now runs `npm ci`,
+      `npm run build` and `docker build` for both images
+- [x] **Versioned Prisma migrations** — `20261028000000_init` baseline +
+      `scripts/migrate.ts` (baselines old `db push` databases), compose uses
+      `migrate deploy`
+- [x] **Auth hardening** — async scrypt (no event-loop blocking), rate limits on
+      login/register, `POST /api/v1/auth/logout` + expired-session pruning, and
+      `ADMIN_BOOTSTRAP_EMAIL` replaces the silent first-user-superadmin rule
+- [x] **Network hardening** — CORS allowlist (`CORS_ORIGINS`), opt-in
+      `TRUST_PROXY`, SSRF guard on webhook URLs and stream probes (incl. every
+      redirect hop), quarantine path-traversal check, webhook secrets masked in
+      API responses, CSV formula-injection guard
+- [x] **Deploy surface** — production Caddy no longer publishes `/docs`;
+      security headers; persistent quarantine/backup volumes and a `./media`
+      mount for local imports; healthchecks + `init` in compose
+- [x] WebSocket room auth moved out of the URL (first-message `{type:"auth"}`)
+
+**Verified on 2026-10-28:** `npm run typecheck` (now covers
+`apps/api/scripts`), `npm test` (19 API tests) and `npm run build` are green;
+the committed migration SQL is byte-identical to
+`prisma migrate diff --from-empty --to-schema-datamodel`; the Next standalone
+bundle (with `outputFileTracingRoot` pinned to the monorepo root) starts and
+serves `200`, and the API's production `start` command answers
+`/api/v1/health` with `200`. `docker build` and `migrate deploy` against a live
+Postgres were **not** exercised here — the Docker daemon was unavailable on the
+dev machine; CI's `docker` job builds both images on every push.
+
+## Sprint 2 — Playback core ✅ DONE (2026-10-28)
+
+- [x] **One global player** — `apps/web/app/player.tsx` mounts a
+      `PlayerProvider` (client) inside the root layout, wrapping a single hidden
+      `<audio>`; `PlayerEngine` stays the source of truth for queue order,
+      shuffle/repeat, position and snapshots. The home, artist and room pages no
+      longer own an `<audio>` element
+- [x] **Transport that survives navigation** — a `PlayerDock` renders on every
+      page except `/` (full player) and `/room` (room transport); internal links
+      now use `next/link`, so moving between pages keeps the same media element
+      playing. Playing a track in any list queues the whole list and starts at
+      the clicked row (`setQueue` now honours `startIndex`)
+- [x] **Engine queue editing** — `playAt`, `move`, `removeAt` on `PlayerEngine`
+      (with tests); the home queue panel jumps, reorders (drag + ↑/↓) and
+      removes through the shared engine
+- [x] **Honest play accounting** — a PlayEvent is recorded once per real track
+      change, with the active family profile; resuming a DeviceSync session no
+      longer fabricates a play, and the artist/room pages no longer fire their
+      own `/plays` calls
+- [x] **DeviceSync carries the full queue** — the snapshot stores up to 100
+      queue ids; `GET /api/v1/tracks?ids=…` hydrates them in one batched request
+      (order preserved, max 100 ids); a pull never overrides a queue the page
+      has already set
+- [x] **Real offline** — pins are stored as absolute stream URLs (legacy bare
+      paths migrate on load) and cached by the service worker; the SW answers
+      `Range` requests by slicing the pinned file (206 + `Content-Range`), keeps
+      `jm-media`/`jm-api` across deploys, caches the public catalogue
+      network-first, and falls back to the cached shell for navigations
+- [x] **Room transport on the shared player** — room queue maps to
+      `PlayerTrack`, the front item plays for every member, a natural end asks
+      the server to advance (`onEnded` claim) instead of guessing locally, and
+      leaving the room stops playback. Fixed the WS snapshot shape
+      (`{type:"room"}` lacked `inRoom`) and body-less room POSTs that Fastify
+      rejected for an empty JSON body
+
+**Verified on 2026-10-28 (live API + Postgres, headless Chromium):**
+`npm run typecheck` (all workspaces), core 30 tests, API 19 tests and
+`next build` are green. Browser run: clicking a row deep in the list played
+that row; playback continued across a home → artist navigation with exactly one
+`<audio>`; offline pinning stored the absolute URL in `jm-media` and a simulated
+`Range: bytes=100-199` returned `206` with `100` bytes from the cached file;
+DeviceSync restored track + position after a reload while a freshly queued
+queue was left alone; the room front track played, "بعدی" emptied the shared
+queue and stopped playback, and a natural end called `POST /rooms/next` exactly
+once. Full airplane-mode playback and the mobile/desktop shells were **not**
+exercised here.
+
+## Sprint 3 — Bilingual UI + accessibility ✅ DONE (2026-10-28)
+
+- [x] **Every page speaks both locales** — the fa catalog in
+      `packages/core/src/messages.ts` is the source of truth and the en catalog
+      mirrors it (`MessageKey` is derived from fa, so a missing en key or a
+      mismatched `{placeholder}` set fails typecheck/tests). Home, artist,
+      wrapped, profile, room, admin and the track editor render only catalog
+      strings; the last hardcoded Persian page bodies are gone
+- [x] **One locale source of truth in the web app** — `LocaleProvider`
+      (`apps/web/app/i18n.tsx`) persists `jm_locale`, restores the choice after
+      hydration, updates `<html lang dir>` live, and exposes `t`, `num`, `date`,
+      `dateTime` and `dir`; pages never format digits or dates by hand. Dates
+      follow `Intl` (Jalali for fa, `en-US` for en) and numbers switch between
+      Persian and Latin digits
+- [x] **The switch is reachable everywhere** — `LocaleToggle` ships in the home
+      header and on the artist, wrapped, profile (including the signed-out
+      state), room (including the signed-out state) and admin headers, with a
+      fallback style so new pages can't ship an invisible control
+- [x] **Accessibility pass** — icon-only buttons and form fields carry
+      `aria-label`s, toggles expose `aria-pressed`/`aria-expanded`, toasts use
+      `role="status"`/`role="alert"`, dialogs `role="dialog"` +
+      `aria-modal` + autofocus + Escape, landmark roles (`search`, `region`,
+      chart `img`), `scope="col"` table headers, a translated skip-link, visible
+      `focus-visible` rings and `prefers-reduced-motion` handling
+- [x] Fixed during the pass: fa back links now point `→` in RTL, English plurals
+      read "1 member"/"1× played" instead of "1 members"/"1 plays", and the
+      MediaSession album falls back to the localized app name
+
+**Verified on 2026-10-28 (production `next build` + `next start` on :3100 with
+the live API):** web `tsc`, the full `npm run typecheck`, `npm test` (core 35,
+sourcer 15, ui 3, api 19) and `next build` are green. In Chromium the FA/EN
+toggle flipped `<html lang dir>` between `fa-IR/rtl` and `en-US/ltr` on every
+page, persisted across reloads, and swapped digits + Jalali/en-US dates
+together; the signed-in pages (profile, room, admin) and their signed-out
+states were checked with a throwaway superadmin account, deleted afterwards.
+axe-core 4.10.3 (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) reported **0
+violations** on `/`, `/profile`, `/wrapped`, `/room` and `/admin` in both
+locales (the only entries left in axe's "incomplete" bucket were
+`color-contrast` and, on admin, `th-has-data-cells` — checks axe cannot decide
+consistently from the DOM alone). Airplane-mode playback, the mobile/desktop
+shells and a Docker build were **not** exercised here.
 
 ## Locked decisions (owner, 2026-10-15)
 
@@ -135,9 +260,11 @@
 - Search is a **cache column**: after changing `apps/api/src/lib/search-core.ts`,
   run `npx tsx scripts/backfill-search-text.ts` (from `apps/api`) to rebuild
   `Track.searchText`.
-- Applying the schema (new dev DB or after pulling the `searchText` change):
-  `npx prisma db push` from `apps/api`, or `docker compose up` (the `migrate`
-  service runs `db push` before the API starts).
+- Applying the schema: the schema is versioned with committed migrations
+  (`apps/api/prisma/migrations/`). Run `npx prisma migrate deploy` from
+  `apps/api`, use `npx prisma migrate dev` after changing the schema, or just
+  `docker compose up` — the `migrate` service runs `migrate deploy` and
+  baselines a database created with the earlier `db push` builds first.
 - Admin delete is a **restorable quarantine**: the row is written to
   `apps/api/.quarantine/<id>.json` before removal and can be restored from the
   admin panel.

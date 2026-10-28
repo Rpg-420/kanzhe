@@ -16,6 +16,12 @@ real table.
 > **auto-curated playlists** (Weekly/Monthly Top from real plays), a
 > **duplicate merge approval queue**, and **playlist porting** (paste a list).
 > Everything else below is roadmap, not implemented yet.
+>
+> **First admin (2026-10-28):** set `ADMIN_BOOTSTRAP_EMAIL` to the owner's email
+> before the first registration — only that account becomes `superadmin`. With
+> it unset, the first registrant wins (a local-dev convenience, a takeover risk
+> on a public server). The production Caddy config does **not** publish `/docs`;
+> reach Swagger via an SSH tunnel.
 
 ## 0. Shipped vs target (quick map)
 

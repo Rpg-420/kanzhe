@@ -29,6 +29,8 @@ concrete practice below.
 - **Digits: Persian (۰۱۲۳۴۵۶۷۸۹) as the default locale style**, Latin digits
   only inside technical views (server logs, IDs, analytics admin).
   One `formatNumber` helper in `packages/core` — never `toLocaleString` ad hoc.
+  On the web, reach it through `useLocale().num`/`.date`/`.dateTime`, which
+  follow the active locale (Latin digits and Gregorian dates for en).
 - **Half-space (نیمفاصله ZWNJ) discipline**: «می‌شود» displays with ZWNJ
   (display normalization) while search normalizes ZWNJ→space — two purposes,
   two functions (lesson carried from the search skeleton pipeline).
@@ -106,7 +108,9 @@ finding before the PR. Non-negotiable for landing-page surfaces.
   fills it (never a sad ghost illustration alone).
 - Accessibility floor: WCAG 2.1 AA — focus rings visible (2px, accent), all
   controls reachable by keyboard, player fully operable with media keys;
-  reduced-motion respects the OS setting.
+  reduced-motion respects the OS setting. Every new surface is audited with
+  axe-core (wcag2a/2aa/21a/21aa) in **both** fa and en; see ROADMAP Sprint 3
+  for the current evidence.
 
 ## 6. Screen inventory (v1) & the admin surface
 

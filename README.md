@@ -61,7 +61,7 @@ docker compose up --build
 
 # …or run the pieces locally against your own Postgres:
 cp apps/api/.env.example apps/api/.env      # then set DATABASE_URL
-npx prisma db push --schema apps/api/prisma/schema.prisma
+(cd apps/api && npx prisma migrate deploy)  # applies apps/api/prisma/migrations
 npm run dev:api                             # http://localhost:4001
 npm run dev:web                             # http://localhost:3100
 
@@ -69,6 +69,11 @@ npm run dev:web                             # http://localhost:3100
 npm run typecheck
 npm test
 ```
+
+Before exposing an instance to the internet, set `ADMIN_BOOTSTRAP_EMAIL` to the
+owner's email (in `apps/api/.env` or the compose environment): only that account
+becomes `superadmin`. Without it the **first** registrant wins — fine on
+localhost, a takeover risk on a public server.
 
 After changing the Persian search normaliser
 (`apps/api/src/lib/search-core.ts`), rebuild the indexed corpus:

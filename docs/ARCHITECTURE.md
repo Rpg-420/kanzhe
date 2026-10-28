@@ -58,7 +58,7 @@ DownloadTask (title, artist, kind, source, externalId, status, streamUrl?,
               attempts, nextAttemptAt, sourceTried, trackId?, fulfilledAt?)  ← archive-first
 User / Session / Like / PlayEvent / Follow (listening + social v2)
 Profile / ProfileLike / ProfilePlay (family profiles — per-profile taste)
-DeviceSync   (userId keyed — per-device keys still planned; position/queue snapshot)
+DeviceSync   (userId keyed — per-device keys still planned; track + full queue snapshot)
 ApiKey       (userId, name, prefix, keyHash sha256, scopes[], revokedAt)  ← bot auth
 Webhook      (url, secret?, events[], enabled, lastStatus, lastDeliveryAt)  ← ingest events
 WebhookDelivery (webhookId, event, payload, status, attempts, responseStatus?,
@@ -131,47 +131,96 @@ export interface MusicSource {
 
 ## 4. Playback stack
 
-- Web: native `HTMLAudioElement` with next-track **preloading** for near-gapless
-  transitions, MediaSession API (lockscreen controls), offline via Service Worker
-  + Cache Storage for pinned tracks/playlists, playback speed with pitch
-  preservation, and a full-screen Now Playing view. Sample-accurate gapless
-  (Web Audio scheduling), crossfade and an equalizer remain **planned**: they
-  require routing the element through an `AudioContext` (`MediaElementSource`),
-  which silences cross-origin streams whose hosts omit CORS headers — so they
-  ship behind a same-origin media proxy or CORS-enabled sources.
+- `packages/core`'s **PlayerEngine** is the single source of truth for queue
+  order, shuffle/repeat, transport state, position and snapshot/restore. The web
+  app mounts **exactly one** `HTMLAudioElement`, owned by `PlayerProvider`
+  (`apps/web/app/player.tsx`), wrapped around the whole layout; pages and
+  `PlayerDock` drive it through `usePlayer()` instead of rendering their own
+  audio. Internal navigation uses `next/link`, so playback survives route
+  changes.
+- Web: MediaSession API (lockscreen controls), playback speed with pitch
+  preservation, per-track quality override, and in-queue editing
+  (`playAt`/`move`/`removeAt`). A full-screen Now Playing view and next-track
+  **preloading** for near-gapless transitions remain planned; so do
+  sample-accurate gapless (Web Audio scheduling), crossfade and an equalizer:
+  they require routing the element through an `AudioContext`
+  (`MediaElementSource`), which silences cross-origin streams whose hosts omit
+  CORS headers — so they ship behind a same-origin media proxy or CORS-enabled
+  sources.
+- Offline: pinning caches the **absolute** stream URL (not the relative one) in
+  the `jm-media` Cache, downloaded with CORS and, if the host refuses CORS,
+  stored as an opaque `no-cors` response. The Service Worker
+  (`apps/web/public/sw.js`) answers `Range` requests from the cached body with a
+  sliced `206`, so the audio element can seek offline. Shell assets are
+  cache-first; catalogue endpoints (`/tracks`, `/rails`,
+  `/playlists/discover`) are network-first with an offline cache fallback; every
+  other `/api/` call stays network-only.
 - HLS only where a source provides it; plain progressive MP3/AAC first.
 - Mobile/desktop: same behaviour; offline cache in app storage.
-- `packages/core`'s **PlayerEngine** (queue/shuffle/repeat/position, snapshot +
-  restore, with tests) is shipped; the web player still drives its own `<audio>`
-  and will migrate onto the engine. Cross-device resume rides on `DeviceSync`.
 
 ## 5. Cross-device sync model
 
 - Streaming-first (playback URLs resolved at play time, never downloaded to our
   servers) → keeps the server light and the legality story simple.
-- Account-based: `DeviceSync` holds queue + position per device; PlayEvents feed
+- Account-based: `DeviceSync` holds the **full queue** (up to 100 ids), current
+  track, position, shuffle/repeat and play state per device; PlayEvents feed
   RecentlyPlayed/insights; playlists sync instantly (server-authoritative).
+- `PlayerProvider` pulls the snapshot **once per session** — and never over a
+  queue the page has already set — then pushes debounced (800 ms) and every 10 s.
+  Restoring a session does not record a play event.
 - Pinned-offline lists are per-device by design (storage is local).
 
 ## 6. Frontend principles
 
 - **RTL-first layouts that mirror** (navigation, player, gestures), Persian
-  typography (Vazirmatn), with English as an equal locale — not a bolt-on. The
-  web app's `app/i18n.tsx` `LocaleProvider` owns the active locale (persisted,
-  with a live `<html lang dir>` update) and exposes a bound `t()`; the shared
-  dictionary and the `fa/en` contract live in `packages/core`.
+  typography (Vazirmatn), with English as an equal locale — not a bolt-on.
+  See "i18n contract" below.
 - Dark-first design; the player is the product's hero surface (full-screen
   synced lyrics, mini-player, queue panel).
 - Honest analytics dashboards for the self-hoster (no fake numbers — every
   metric comes from a real table; absence is shown as a state, not hidden).
 
+### i18n contract
+
+- **Dictionary:** `packages/core/src/messages.ts`. The fa catalog is the source
+  of truth — `MessageKey` is derived from it, en is typed as
+  `Record<MessageKey, string>`, and tests assert placeholder parity
+  (`{name}`, `{n}`) in both directions. Add a string to fa first, then en.
+- **Formatting:** `packages/core/src/i18n.ts` owns `t(locale, key, params)` and
+  `formatNumber`/`formatDate`/`formatDateTime`/`formatDuration`. Digits and
+  calendars come from `Intl` (Persian digits + Jalali for fa, Latin + Gregorian
+  for en) — pages never call `toLocaleString` ad hoc.
+- **Web wiring:** `apps/web/app/i18n.tsx` mounts a `LocaleProvider` in the root
+  layout. It restores `localStorage['jm_locale']` after hydration (SSR always
+  renders Persian), keeps `<html lang dir>` in sync, and exposes `useLocale()`:
+  `locale`, `setLocale`, `toggle`, `t`, `num`, `date`, `dateTime`, `dir`.
+  `LocaleToggle` and the translated `SkipLink` live here too; every page header
+  includes the toggle so a visitor can switch from anywhere.
+- **Scope:** catalog strings cover UI chrome and page copy. Catalogue data
+  (track/artist/playlist titles, descriptions, source labels, profile names)
+  is shown exactly as stored — it is content, not interface. Static SSR
+  metadata (`layout.tsx`, `manifest.ts`) is fa-first by design.
+- **Accessibility floor (WCAG 2.1 AA):** labelled icon-only controls and
+  inputs, `aria-pressed`/`aria-expanded`, `role="status"`/`"alert"`, modal
+  dialogs with focus management and Escape, landmark roles, `scope="col"` table
+  headers, skip-link, visible focus rings and `prefers-reduced-motion`. Run
+  axe-core against each new surface in both locales (see ROADMAP Sprint 3).
+
 ## 7. Deployment
 
 - Dev: `docker compose up` (postgres + `migrate` + api + web).
+- Schema: committed Prisma migrations (`apps/api/prisma/migrations/`) applied by
+  `migrate deploy`; `scripts/migrate.ts` baselines databases created before the
+  migration history existed.
 - Prod: `docker-compose.remote.yml` + `deploy/Caddyfile` — only Caddy (80/443) is
   published; it terminates TLS for `$DOMAIN` and serves the web app at `/` with
-  the API under `/api/*` (and `/docs`). Media stays at its original hosts; the
-  server is the sync + discovery brain.
-- GitHub Actions: typecheck + test on PR (`.github/workflows/ci.yml`); tag-driven
-  release workflow (`.github/workflows/release.yml`). Docker image publishing is
-  planned.
+  the API under `/api/*`. **`/docs` is deliberately not proxied in production**
+  (reach Swagger through an SSH tunnel); Caddy adds the basic security headers.
+  Media stays at its original hosts; local archive files live in `./media`
+  (mounted read-only into the API). Quarantine and backups are named volumes.
+- Trust boundary: `TRUST_PROXY=1` only when behind Caddy (needed for per-client
+  auth rate limiting), `CORS_ORIGINS` lists the web origin(s) allowed to call the
+  API, and `ADMIN_BOOTSTRAP_EMAIL` pins the owner account.
+- GitHub Actions: `npm ci` + typecheck + test + monorepo build + Docker image
+  builds (`.github/workflows/ci.yml`); tag-driven release workflow
+  (`.github/workflows/release.yml`). Docker image publishing is planned.
