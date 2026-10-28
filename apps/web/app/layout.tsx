@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { Vazirmatn } from 'next/font/google';
-import { DEFAULT_LOCALE, dir, localeTag, t } from '@jamiomusic/core';
-import { LocaleProvider } from './i18n';
+import { DEFAULT_LOCALE, dir, localeTag } from '@jamiomusic/core';
+import { LocaleProvider, SkipLink } from './i18n';
+import { PlayerProvider } from './player';
+import { PlayerDock } from './player-dock';
 import './globals.css';
 
 const vazir = Vazirmatn({ subsets: ['arabic', 'latin'], variable: '--font-vazir' });
@@ -16,8 +18,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang={localeTag(LOCALE)} dir={dir(LOCALE)}>
       <body className={vazir.variable}>
-        <a href="#main" className="skip-link">{t(LOCALE, 'skipToContent')}</a>
-        <LocaleProvider>{children}</LocaleProvider>
+        <LocaleProvider>
+          <SkipLink />
+          <PlayerProvider>
+            {children}
+            <PlayerDock />
+          </PlayerProvider>
+        </LocaleProvider>
         <script dangerouslySetInnerHTML={{ __html: `if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}))}` }} />
       </body>
     </html>

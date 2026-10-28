@@ -5,9 +5,9 @@ import { userFromRequest } from './auth';
 import { broadcastRoom } from './rooms-ws';
 
 /**
- * Listen Together v1 — polling-based shared rooms (WebSocket upgrade is Phase 3+).
- * Host creates a room, members join by code, anyone adds tracks; the room state
- * (queue + played flags) is the single sync point every member polls.
+ * Listen Together v1 — shared rooms. Host creates a room, members join by code,
+ * anyone adds tracks; every REST mutation broadcasts a fresh snapshot through
+ * the WebSocket hub (rooms-ws.ts), and the REST state remains the fallback.
  */
 export async function registerRoomRoutes(app: FastifyInstance) {
   const me = (req: { headers: Record<string, string | string[] | undefined> }) => userFromRequest(req);
@@ -16,8 +16,17 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     const user = await me(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { title } = (req.body ?? {}) as { title?: string };
-    const code = crypto.randomBytes(3).toString('hex').toUpperCase();
-    const room = await prisma.room.create({ data: { code, title: title?.trim() || 'اتاق شنیدن با هم', hostId: user.id } });
+    // 3 random bytes → 16M codes; retry the (rare) collision instead of a 500.
+    let room = null;
+    for (let attempt = 0; attempt < 5 && !room; attempt += 1) {
+      const code = crypto.randomBytes(3).toString('hex').toUpperCase();
+      try {
+        room = await prisma.room.create({ data: { code, title: title?.trim() || 'اتاق شنیدن با هم', hostId: user.id } });
+      } catch (err) {
+        if ((err as { code?: string }).code !== 'P2002') throw err;
+      }
+    }
+    if (!room) return reply.code(503).send({ error: 'ساخت اتاق ممکن نشد' });
     await prisma.roomMember.deleteMany({ where: { userId: user.id } }); // one room per user — leave old room first
     await prisma.roomMember.create({ data: { roomId: room.id, userId: user.id } });
     return { room };

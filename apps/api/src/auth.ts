@@ -1,19 +1,31 @@
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import { prisma } from './db';
 
-/** scrypt password hashing — salted, timing-safe compare. */
-export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `${salt}:${hash}`;
+const scrypt = promisify(crypto.scrypt) as (password: string, salt: string, keylen: number) => Promise<Buffer>;
+const KEY_LEN = 64;
+
+function sha256(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
+/**
+ * scrypt password hashing — salted, timing-safe compare. Async so a login never
+ * blocks the event loop for every other request (scrypt is deliberately slow).
+ */
+export async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = await scrypt(password, salt, KEY_LEN);
+  return `${salt}:${hash.toString('hex')}`;
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [salt, hash] = stored.split(':');
   if (!salt || !hash) return false;
-  const candidate = crypto.scryptSync(password, salt, 64);
   const expected = Buffer.from(hash, 'hex');
-  return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+  if (expected.length !== KEY_LEN) return false;
+  const candidate = await scrypt(password, salt, KEY_LEN);
+  return crypto.timingSafeEqual(candidate, expected);
 }
 
 export interface AuthedUser {
@@ -29,12 +41,19 @@ export interface AuthedUser {
  * creation. `prefix` is the only displayable slice.
  */
 export function hashApiKey(raw: string): string {
-  return crypto.createHash('sha256').update(raw).digest('hex');
+  return sha256(raw);
 }
 
 export function generateApiKey(): { raw: string; prefix: string; keyHash: string } {
   const raw = 'jamk_' + crypto.randomBytes(24).toString('hex');
   return { raw, prefix: raw.slice(0, 12), keyHash: hashApiKey(raw) };
+}
+
+/** The bearer token from an Authorization header, or null. */
+export function bearerToken(headers: Record<string, string | string[] | undefined>): string | null {
+  const raw = headers.authorization;
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value?.startsWith('Bearer ') ? value.slice(7) : null;
 }
 
 /**
@@ -43,12 +62,10 @@ export function generateApiKey(): { raw: string; prefix: string; keyHash: string
  * even an admin's key can never reach an admin-only route.
  */
 export async function userFromRequest(req: { headers: Record<string, string | string[] | undefined> }): Promise<AuthedUser | null> {
-  const raw = req.headers.authorization;
-  const token = Array.isArray(raw) ? raw[0] : raw;
-  if (token?.startsWith('Bearer ')) {
-    const tokenHash = crypto.createHash('sha256').update(token.slice(7)).digest('hex');
+  const token = bearerToken(req.headers);
+  if (token) {
     const session = await prisma.session.findUnique({
-      where: { tokenHash },
+      where: { tokenHash: sha256(token) },
       include: { user: true },
     });
     if (session && session.expiresAt >= new Date()) {
@@ -71,8 +88,19 @@ export async function userFromRequest(req: { headers: Record<string, string | st
 
 export async function createSession(userId: string): Promise<{ token: string; expiresAt: Date }> {
   const token = crypto.randomBytes(32).toString('hex');
-  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000);
-  await prisma.session.create({ data: { tokenHash, userId, expiresAt } });
+  await prisma.session.create({ data: { tokenHash: sha256(token), userId, expiresAt } });
   return { token, expiresAt };
+}
+
+/** Revoke one session (logout). Returns whether a session was actually deleted. */
+export async function revokeSession(token: string): Promise<boolean> {
+  const res = await prisma.session.deleteMany({ where: { tokenHash: sha256(token) } });
+  return res.count > 0;
+}
+
+/** Drop sessions past their expiry — called by the maintenance scheduler. */
+export async function pruneExpiredSessions(): Promise<number> {
+  const res = await prisma.session.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+  return res.count;
 }

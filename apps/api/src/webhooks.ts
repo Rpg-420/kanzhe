@@ -4,6 +4,7 @@ import { prisma } from './db';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 import { backoffFor, MAX_DELIVERY_ATTEMPTS } from './retry';
+import { assertPublicUrl, UnsafeUrlError } from './lib/url-guard';
 
 /**
  * Outbound webhooks — bots subscribe once instead of polling the ingest ledger.
@@ -22,15 +23,29 @@ function sign(secret: string, body: string): string {
   return crypto.createHmac('sha256', secret).update(body).digest('hex');
 }
 
-async function deliver(url: string, secret: string | null, body: string): Promise<number> {
+interface DeliveryResult {
+  status: number;
+  error?: string;
+}
+
+async function deliver(url: string, secret: string | null, body: string): Promise<DeliveryResult> {
   const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'JamioMusic-Webhook/1' };
   if (secret) headers['x-jamio-signature'] = sign(secret, body);
   try {
-    const res = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(5000) });
-    return res.status;
-  } catch {
-    return 0; // network failure / timeout
+    const target = await assertPublicUrl(url);
+    // Never follow redirects: the next hop has not passed the SSRF guard.
+    const res = await fetch(target, { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+    if (res.status >= 300 && res.status < 400) return { status: res.status, error: `unexpected redirect (HTTP ${res.status})` };
+    return { status: res.status };
+  } catch (err) {
+    return { status: 0, error: err instanceof UnsafeUrlError ? err.message : 'network error / timeout' };
   }
+}
+
+/** Never expose the signing secret once it is stored. */
+function maskWebhook<T extends { secret: string | null }>(hook: T): Omit<T, 'secret'> & { hasSecret: boolean } {
+  const { secret, ...rest } = hook;
+  return { ...rest, hasSecret: Boolean(secret) };
 }
 
 interface HookTarget {
@@ -43,7 +58,8 @@ interface HookTarget {
 async function attempt(deliveryId: string, hook: HookTarget): Promise<number> {
   const d = await prisma.webhookDelivery.findUnique({ where: { id: deliveryId } });
   if (!d) return -1;
-  const status = await deliver(hook.url, hook.secret, JSON.stringify(d.payload));
+  const result = await deliver(hook.url, hook.secret, JSON.stringify(d.payload));
+  const status = result.status;
   const attempts = d.attempts + 1;
   const ok = status >= 200 && status < 300;
   await prisma.webhookDelivery
@@ -53,7 +69,7 @@ async function attempt(deliveryId: string, hook: HookTarget): Promise<number> {
         status: ok ? 'SUCCESS' : 'FAILED',
         attempts,
         responseStatus: status || null,
-        error: ok ? null : status === 0 ? 'network error / timeout' : `HTTP ${status}`,
+        error: ok ? null : (result.error ?? `HTTP ${status}`),
         nextAttemptAt: ok ? null : backoffFor(attempts),
         deliveredAt: ok ? new Date() : null,
       },
@@ -131,21 +147,26 @@ async function requireAdmin(req: { headers: Record<string, string | string[] | u
 export async function registerWebhookRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/webhooks', async (req, reply) => {
     if (!(await requirePermission(req, 'webhooks', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
-    const webhooks = await prisma.webhook.findMany({ orderBy: { createdAt: 'desc' } });
+    const hooks = await prisma.webhook.findMany({ orderBy: { createdAt: 'desc' } });
     const failed = await prisma.webhookDelivery.count({ where: { status: 'FAILED' } });
-    return { webhooks, events: WEBHOOK_EVENTS, failedDeliveries: failed, maxAttempts: MAX_DELIVERY_ATTEMPTS };
+    return { webhooks: hooks.map(maskWebhook), events: WEBHOOK_EVENTS, failedDeliveries: failed, maxAttempts: MAX_DELIVERY_ATTEMPTS };
   });
 
   app.post('/api/v1/admin/webhooks', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { url, secret, events } = (req.body ?? {}) as { url?: string; secret?: string; events?: string[] };
     if (!url || !/^https?:\/\//.test(url)) return reply.code(400).send({ error: 'url معتبر (http/https) لازم است' });
+    try {
+      await assertPublicUrl(url);
+    } catch {
+      return reply.code(400).send({ error: 'webhook url باید یک آدرس عمومی http(s) باشد (آدرس داخلی/خصوصی مجاز نیست)' });
+    }
     const evs = (events?.length ? events : WEBHOOK_EVENTS).filter((e): e is WebhookEvent => WEBHOOK_EVENTS.includes(e as WebhookEvent));
     const webhook = await prisma.webhook.create({
       data: { url: url.trim(), secret: secret?.trim() || null, events: evs.length ? evs : WEBHOOK_EVENTS },
     });
     await auditFromReq(req, 'webhook.create', { type: 'webhook', id: webhook.id }, undefined, { url: webhook.url, events: webhook.events });
-    return { webhook };
+    return { webhook: maskWebhook(webhook) };
   });
 
   /** The dead-letter queue: FAILED deliveries across every hook, newest first. */
@@ -201,11 +222,12 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     const hook = await prisma.webhook.findUnique({ where: { id } });
     if (!hook) return reply.code(404).send({ error: 'not found' });
     const body = JSON.stringify({ event: 'ping', at: new Date().toISOString(), data: { hello: 'jamio' } });
-    const status = await deliver(hook.url, hook.secret, body);
+    const result = await deliver(hook.url, hook.secret, body);
+    const status = result.status;
     await prisma.webhook.update({ where: { id }, data: { lastStatus: status, lastDeliveryAt: new Date() } }).catch(() => {});
     await auditFromReq(req, 'webhook.test', { type: 'webhook', id }, undefined, { status });
-    if (status === 0) return reply.code(502).send({ ok: false, status, error: 'delivery failed' });
-    return { ok: status >= 200 && status < 300, status };
+    if (status === 0) return reply.code(502).send({ ok: false, status, error: result.error ?? 'delivery failed' });
+    return { ok: status >= 200 && status < 300, status, error: result.error };
   });
 
   app.delete('/api/v1/admin/webhooks/:id', async (req, reply) => {

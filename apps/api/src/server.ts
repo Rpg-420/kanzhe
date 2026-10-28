@@ -4,8 +4,10 @@
  * (Prisma/Postgres) lands in the next step, so this returns an explicitly
  * empty list — never fabricated data.
  */
+import 'dotenv/config'; // local dev: apps/api/.env (no-op in the container, where compose sets env)
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import rateLimit from '@fastify/rate-limit';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { registerRoutes } from './routes';
@@ -31,8 +33,30 @@ const VERSION = '0.6.0';
 const PORT = Number(process.env.PORT ?? 4001);
 const startedAt = Date.now();
 
-const app = Fastify({ logger: { transport: undefined } });
-await app.register(cors, { origin: true });
+/**
+ * Cross-origin allowlist. In the single-origin Caddy recipe the browser only
+ * calls its own host, so production sets CORS_ORIGINS to that origin (or leaves
+ * it empty for same-origin-only); dev defaults to the two local web ports.
+ */
+function allowedOrigins(): string[] {
+  return (process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3100')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+}
+
+// Behind Caddy every request appears to come from the proxy; trust the
+// X-Forwarded-For header only when the operator says so (TRUST_PROXY=1), since
+// untrusted proxies would let clients spoof their IP past the rate limiter.
+const app = Fastify({ logger: { transport: undefined }, trustProxy: process.env.TRUST_PROXY === '1' });
+await app.register(cors, {
+  origin(origin, cb) {
+    // Same-origin requests, curl and server-to-server calls send no Origin.
+    cb(null, !origin || allowedOrigins().includes(origin.replace(/\/$/, '')));
+  },
+});
+// Global off — only the routes that opt in (auth) are throttled.
+await app.register(rateLimit, { global: false });
 await app.register(swagger, {
   openapi: {
     info: {

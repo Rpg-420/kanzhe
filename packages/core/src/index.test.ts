@@ -13,3 +13,9 @@ test('formatDuration renders mm:ss with Persian digits', () => {
   assert.equal(formatDuration(0), '۰:۰۰');
   assert.equal(formatDuration(-5), '۰:۰۰');
 });
+
+test('formatDuration follows the requested locale', () => {
+  assert.equal(formatDuration(65, 'en'), '1:05');
+  assert.equal(formatDuration(0, 'en'), '0:00');
+  assert.equal(formatDuration(600, 'fa'), '۱۰:۰۰');
+});

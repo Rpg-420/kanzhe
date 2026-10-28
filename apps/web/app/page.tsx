@@ -6,34 +6,46 @@
  * playlists, play-events). Everything hits the live API; nothing is mocked.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { faNum, formatDuration, t, type Track } from '@jamiomusic/core';
+import Link from 'next/link';
+import { formatDuration, resolveStreamUrl, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from './i18n';
+import { usePlayer } from './player';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
-const fmt = formatDuration;
+
+interface OfflinePin {
+  id: string;
+  title: string;
+  /** Absolute URL — the exact key the service worker caches and <audio> requests. */
+  url: string;
+}
 
 export default function PlayerPage() {
-  const { locale: L } = useLocale();
+  const { locale, t: tr, num } = useLocale();
+  const player = usePlayer();
+  /** Stable handle for effects that must not re-subscribe on every position tick. */
+  const playerRef = useRef(player);
+  playerRef.current = player;
+  /** Long-lived timers read the latest translator. */
+  const trRef = useRef(tr);
+  trRef.current = tr;
+  const { current, queue, state: playerState } = player;
+  const { playing, position, shuffle, repeat } = playerState;
+
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<{ displayName: string; role: string } | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [query, setQuery] = useState('');
-  const [current, setCurrent] = useState<Track | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [pins, setPins] = useState<string[]>([]);
+  const [pins, setPins] = useState<OfflinePin[]>([]);
   const [showPins, setShowPins] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
-  const [position, setPosition] = useState(0);
   const [playlists, setPlaylists] = useState<Array<{ id: string; title: string }>>([]);
   const [msg, setMsg] = useState('');
   const [lyrics, setLyrics] = useState<string | null>(null);
   const [showLyrics, setShowLyrics] = useState(false);
-  const [shuffle, setShuffle] = useState(false);
-  const [repeat, setRepeat] = useState<'off' | 'all' | 'one'>('off');
   const [queueOpen, setQueueOpen] = useState(false);
   const [rails, setRails] = useState<{ weeklyTop: Track[]; dailyMix: Track[]; featured: Track[] } | null>(null);
   const [curated, setCurated] = useState<Array<{ id: string; title: string; description: string | null; coverUrl: string | null; isAuto: boolean; items: Array<{ track: Track }> }>>([]);
-  const [queue, setQueue] = useState<Track[]>([]);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [sleepLeft, setSleepLeft] = useState(0);
   const [speed, setSpeed] = useState(1);
@@ -43,20 +55,8 @@ export default function PlayerPage() {
   const [profiles, setProfiles] = useState<Array<{ id: string; name: string; isDefault: boolean; kidMode: boolean }>>([]);
   const [activeProfile, setActiveProfile] = useState<string | null>(null);
   const dragItemRef = useRef<string | null>(null);
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const preloadedRef = useRef<string | null>(null);
-  /** The family profile a play/like is attributed to (survives re-renders). */
+  /** The family profile a like is attributed to (survives re-renders). */
   const activeProfileRef = useRef<string | null>(null);
-  // DeviceSync plumbing
-  const pullStartedRef = useRef(false);
-  const syncReadyRef = useRef(false);
-  const pendingSeekRef = useRef<number | null>(null);
-  const positionRef = useRef(0);
-  const tracksRef = useRef<Track[]>([]);
-  const queueRef = useRef<Track[]>([]);
-  const transportRef = useRef<{ current: Track | null; playing: boolean; shuffle: boolean; repeat: 'off' | 'all' | 'one' }>({
-    current: null, playing: false, shuffle: false, repeat: 'off',
-  });
 
   const authHeaders = useCallback(
     (): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}),
@@ -66,9 +66,7 @@ export default function PlayerPage() {
   const loadTracks = useCallback(async (q = '') => {
     const res = await fetch(`${API}/api/v1/tracks${q ? `?q=${encodeURIComponent(q)}` : ''}`);
     const data = await res.json();
-    const list = (data.tracks ?? []) as Track[];
-    setTracks(list);
-    setQueue(list); // the visible catalogue is also the playback order
+    setTracks((data.tracks ?? []) as Track[]);
   }, []);
 
   const loadPlaylists = useCallback(async () => {
@@ -80,11 +78,30 @@ export default function PlayerPage() {
   useEffect(() => {
     const saved = localStorage.getItem('jm_token');
     if (saved) setToken(saved);
-    try { setPins(JSON.parse(localStorage.getItem('jm_pins') ?? '[]')); } catch {}
+    // Legacy pins are bare stream URLs. Resolve them now so the stored key is the
+    // absolute URL that <audio> requests and the service worker caches.
+    let stored: unknown = [];
+    try { stored = JSON.parse(localStorage.getItem('jm_pins') ?? '[]'); } catch { /* corrupt pins */ }
+    const migrated: OfflinePin[] = (Array.isArray(stored) ? stored : []).flatMap((raw): OfflinePin[] => {
+      if (typeof raw === 'string') return raw ? [{ id: '', title: '', url: resolveStreamUrl(raw, API) }] : [];
+      const pin = raw as Partial<OfflinePin> | null;
+      if (!pin?.url) return [];
+      return [{ id: String(pin.id ?? ''), title: String(pin.title ?? ''), url: resolveStreamUrl(String(pin.url), API) }];
+    });
+    setPins(migrated);
+    try { localStorage.setItem('jm_pins', JSON.stringify(migrated)); } catch { /* storage blocked */ }
     loadTracks();
     fetch(`${API}/api/v1/rails`).then((r) => r.json()).then((d) => setRails(d)).catch(() => {});
     fetch(`${API}/api/v1/playlists/discover`).then((r) => r.json()).then((d) => setCurated(d.playlists ?? [])).catch(() => {});
   }, [loadTracks]);
+
+  useEffect(() => {
+    if (pins.length === 0) return;
+    // Repair the cache after a deploy/eviction: the worker skips files it has.
+    navigator.serviceWorker?.ready
+      .then((reg) => { for (const p of pins) reg.active?.postMessage({ type: 'jm-pin', url: p.url }); })
+      .catch(() => {});
+  }, [pins]);
 
   useEffect(() => {
     if (!token) { setProfiles([]); return; }
@@ -109,89 +126,35 @@ export default function PlayerPage() {
       .catch(() => {});
   }, [token, authHeaders, loadPlaylists]);
 
-  const play = useCallback((t: Track) => {
-    setCurrent(t);
+  /** Start a track in the context of the list it was clicked in. */
+  const playFrom = useCallback((list: Track[], track: Track) => {
     setLyrics(null);
     setMsg('');
-    // Attribute the play to the active family profile (the server also records
-    // the global PlayEvent, so platform analytics stay complete).
-    fetch(`${API}/api/v1/tracks/${t.id}/plays`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ profileId: activeProfileRef.current ?? undefined }),
-    }).catch(() => {});
-    fetch(`${API}/api/v1/tracks/${t.id}/lyrics`).then((r) => r.json()).then((d) => setLyrics(d.syncedLyrics ?? null)).catch(() => {});
-  }, [authHeaders]);
+    playerRef.current.playTrack(track, list);
+  }, []);
+
+  const play = useCallback((track: Track) => playFrom(tracks, track), [playFrom, tracks]);
+
+  // Lyrics follow whatever the shared player is playing, wherever it was started.
+  const currentId = current?.id;
+  useEffect(() => {
+    if (!currentId) { setLyrics(null); return; }
+    let cancelled = false;
+    setLyrics(null);
+    fetch(`${API}/api/v1/tracks/${currentId}/lyrics`)
+      .then((r) => r.json())
+      .then((d) => { if (!cancelled) setLyrics(d.syncedLyrics ?? null); })
+      .catch(() => { if (!cancelled) setLyrics(null); });
+    return () => { cancelled = true; };
+  }, [currentId]);
 
   /** Switch the active family profile and remember it for the next visit. */
   const pickProfile = useCallback((id: string) => {
     setActiveProfile(id);
     activeProfileRef.current = id;
     try { localStorage.setItem('jm_profile', id); } catch {}
-    setMsg(`پروفایل فعال: ${profiles.find((p) => p.id === id)?.name ?? ''}`);
+    setMsg(trRef.current('profileSwitched', { name: profiles.find((p) => p.id === id)?.name ?? '' }));
   }, [profiles]);
-
-  // ── DeviceSync ──────────────────────────────────────────────────────────
-  useEffect(() => {
-    positionRef.current = position;
-    tracksRef.current = tracks;
-    queueRef.current = queue;
-    transportRef.current = { current, playing, shuffle, repeat };
-  }, [position, tracks, queue, current, playing, shuffle, repeat]);
-
-  const pushSync = useCallback(() => {
-    if (!token) return;
-    const s = transportRef.current;
-    void fetch(`${API}/api/v1/sync`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({
-        trackId: s.current?.id ?? null,
-        position: positionRef.current,
-        playing: s.playing,
-        shuffle: s.shuffle,
-        repeat: s.repeat,
-        queueIds: (queueRef.current.length ? queueRef.current : tracksRef.current).slice(0, 50).map((t) => t.id),
-      }),
-    }).catch(() => {});
-  }, [token, authHeaders]);
-
-  // Push on discrete transport changes …
-  useEffect(() => {
-    if (!token || !syncReadyRef.current) return;
-    pushSync();
-  }, [token, pushSync, current?.id, playing, shuffle, repeat]);
-
-  // … and periodically, so the resume position is roughly current.
-  useEffect(() => {
-    if (!token) return;
-    const id = setInterval(() => { if (syncReadyRef.current) pushSync(); }, 10000);
-    return () => clearInterval(id);
-  }, [token, pushSync]);
-
-  // Resume the last session once the catalogue is loaded.
-  useEffect(() => {
-    if (!token || pullStartedRef.current || tracks.length === 0) return;
-    pullStartedRef.current = true;
-    let cancelled = false;
-    fetch(`${API}/api/v1/sync`, { headers: authHeaders() })
-      .then((r) => (r.ok ? r.json() : { snapshot: null }))
-      .then((d) => {
-        if (cancelled) return;
-        const s = d.snapshot as { trackId: string | null; position: number; shuffle: boolean; repeat: string } | null;
-        if (!s?.trackId) return;
-        const t = tracks.find((x) => x.id === s.trackId);
-        if (!t) return;
-        setShuffle(Boolean(s.shuffle));
-        setRepeat(s.repeat === 'all' || s.repeat === 'one' ? s.repeat : 'off');
-        pendingSeekRef.current = typeof s.position === 'number' ? s.position : 0;
-        play(t);
-        setMsg('از آخرین دستگاه ادامه یافت');
-      })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) syncReadyRef.current = true; });
-    return () => { cancelled = true; };
-  }, [token, tracks, authHeaders, play]);
 
   // LRC parse: [{time,text}] with the timestamps stripped from display
   const parsedLyrics: Array<{ at: number; text: string }> = (() => {
@@ -200,7 +163,7 @@ export default function PlayerPage() {
     for (const line of lyrics.split(/\r?\n/)) {
       const times = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
       const text = line.replace(/\[[^\]]*\]/g, '').trim();
-      for (const t of times) out.push({ at: Number(t[1]) * 60 + Number(t[2]), text });
+      for (const match of times) out.push({ at: Number(match[1]) * 60 + Number(match[2]), text });
     }
     return out.sort((a, b) => a.at - b.at);
   })();
@@ -226,71 +189,25 @@ export default function PlayerPage() {
   }, [activeLine, showLyrics]);
 
   const step = useCallback((dir: 1 | -1) => {
-    const order = queue.length ? queue : tracks;
-    setCurrent((cur) => {
-      if (!cur || order.length === 0) return cur;
-      if (shuffle) {
-        const pool = order.filter((t) => t.id !== cur.id);
-        return pool[Math.floor(Math.random() * pool.length)] ?? cur;
-      }
-      const idx = order.findIndex((t) => t.id === cur.id);
-      return order[(idx + dir + order.length) % order.length] ?? cur;
-    });
-  }, [tracks, queue, shuffle]);
+    if (dir === 1) playerRef.current.next();
+    else playerRef.current.prev();
+  }, []);
 
   /** 15-second skip — the standard transport modifier (buttons, keys, headset). */
-  const skipBy = useCallback((seconds: number) => {
-    const a = audioRef.current;
-    if (!a) return;
-    const dur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : (current?.duration || 0);
-    const next = Math.max(0, a.currentTime + seconds);
-    a.currentTime = dur > 0 ? Math.min(next, dur) : next;
-    setPosition(a.currentTime);
-  }, [current?.duration]);
-
-  useEffect(() => {
-    const a = audioRef.current;
-    if (!a || !current) return;
-    // Local imports carry a relative /api/v1/media/... path — resolve it against the API.
-    const chosenUrl = chosenVariant ?? current.streamUrl;
-    a.src = chosenUrl.startsWith('http') ? chosenUrl : `${API}${chosenUrl}`;
-    a.play().then(() => {
-      setPlaying(true);
-      if (pendingSeekRef.current != null) {
-        a.currentTime = pendingSeekRef.current;
-        pendingSeekRef.current = null;
-      }
-    }).catch(() => { setPlaying(false); setMsg('این استریم پخش نشد — بعدی را امتحان کن'); });
-    if ('mediaSession' in navigator) {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: current.title,
-        artist: current.artistName,
-        album: current.albumTitle ?? 'جامیو موزیک',
-        artwork: current.coverUrl ? [{ src: current.coverUrl, sizes: '256x256' }] : [],
-      });
-      navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
-      navigator.mediaSession.setActionHandler('nexttrack', () => step(1));
-      navigator.mediaSession.setActionHandler('seekbackward', () => skipBy(-15));
-      navigator.mediaSession.setActionHandler('seekforward', () => skipBy(15));
-    }
-    // preload the next track for gapless-ish transitions (same lookup as step)
-  }, [current, step, skipBy, chosenVariant]);
+  const skipBy = useCallback((seconds: number) => playerRef.current.skipBy(seconds), []);
 
   // Quality ladder: load the available tiers for the current track.
   useEffect(() => {
     setChosenVariant(null);
-    if (!current) { setVariants([]); return; }
-    fetch(`${API}/api/v1/tracks/${current.id}/variants`)
+    playerRef.current.setSourceOverride(null);
+    if (!currentId) { setVariants([]); return; }
+    fetch(`${API}/api/v1/tracks/${currentId}/variants`)
       .then((r) => r.json())
       .then((d) => setVariants(d.variants ?? []))
       .catch(() => setVariants([]));
-  }, [current]);
+  }, [currentId]);
 
-  const toggle = () => {
-    const a = audioRef.current;
-    if (!a) return;
-    if (playing) { a.pause(); setPlaying(false); } else { a.play().then(() => setPlaying(true)).catch(() => {}); }
-  };
+  const toggle = () => playerRef.current.toggle();
 
   // Sleep timer: pause playback when the countdown reaches zero.
   useEffect(() => {
@@ -300,10 +217,9 @@ export default function PlayerPage() {
       setSleepLeft((left) => {
         if (left <= 1) {
           clearInterval(id);
-          audioRef.current?.pause();
-          setPlaying(false);
+          playerRef.current.pause();
           setSleepMinutes(0);
-          setMsg('تایمر خواب: پخش متوقف شد');
+          setMsg(trRef.current('sleepStopped'));
           return 0;
         }
         return left - 1;
@@ -312,6 +228,20 @@ export default function PlayerPage() {
     return () => clearInterval(id);
   }, [sleepMinutes]);
 
+  // Escape closes whichever overlay is open.
+  useEffect(() => {
+    if (!showLyrics && !showNowPlaying && !queueOpen && !pinsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setShowLyrics(false);
+      setShowNowPlaying(false);
+      setQueueOpen(false);
+      setPinsOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showLyrics, showNowPlaying, queueOpen, pinsOpen]);
+
   // Keyboard transport (ignored while typing in a field).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -319,68 +249,46 @@ export default function PlayerPage() {
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
       if (e.key === ' ') {
         e.preventDefault();
-        const a = audioRef.current;
-        if (!a) return;
-        if (a.paused) a.play().then(() => setPlaying(true)).catch(() => {});
-        else { a.pause(); setPlaying(false); }
-      } else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'L') skipBy(15);
-      else if (e.key === 'ArrowLeft' || e.key === 'j' || e.key === 'J') skipBy(-15);
+        playerRef.current.toggle();
+      } else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'L') playerRef.current.skipBy(15);
+      else if (e.key === 'ArrowLeft' || e.key === 'j' || e.key === 'J') playerRef.current.skipBy(-15);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [skipBy]);
+  }, []);
 
-  const moveInQueue = (id: string, dir: -1 | 1) => {
-    setQueue((q) => {
-      const i = q.findIndex((t) => t.id === id);
-      const j = i + dir;
-      if (i < 0 || j < 0 || j >= q.length) return q;
-      const next = q.slice();
-      [next[i], next[j]] = [next[j], next[i]];
-      return next;
-    });
-  };
-  const removeFromQueue = (id: string) => setQueue((q) => q.filter((t) => t.id !== id));
+  const moveInQueue = (id: string, dir: -1 | 1) => playerRef.current.nudgeInQueue(id, dir);
+  const removeFromQueue = (id: string) => playerRef.current.removeFromQueue(id);
 
   /** Drag-to-reorder (the ↑/↓ buttons remain for keyboard users). */
-  const reorderQueue = (fromId: string, toId: string) => {
-    if (fromId === toId) return;
-    setQueue((q) => {
-      const from = q.findIndex((t) => t.id === fromId);
-      const to = q.findIndex((t) => t.id === toId);
-      if (from < 0 || to < 0) return q;
-      const next = q.slice();
-      const [moved] = next.splice(from, 1);
-      next.splice(to, 0, moved);
-      return next;
-    });
-  };
+  const reorderQueue = (fromId: string, toId: string) => playerRef.current.moveInQueue(fromId, toId);
 
   // Playback speed (0.75×–2×) with pitch preservation — safe on every source.
-  useEffect(() => {
-    const a = audioRef.current;
-    if (!a) return;
-    a.playbackRate = speed;
-    (a as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
-  }, [speed, current?.id]);
+  useEffect(() => { playerRef.current.setRate(speed); }, [speed]);
 
-  const pinOffline = (t: Track) => {
-    navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url: t.streamUrl });
+  /** The absolute key the service worker caches and <audio> requests. */
+  const pinUrl = useCallback((track: Pick<Track, 'streamUrl'>) => resolveStreamUrl(track.streamUrl, API), []);
+  const isPinned = useCallback((track: Pick<Track, 'streamUrl'>) => pins.some((p) => p.url === pinUrl(track)), [pins, pinUrl]);
+
+  const pinOffline = (track: Pick<Track, 'id' | 'title' | 'streamUrl'>) => {
+    const url = pinUrl(track);
+    navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url });
     setPins((prev) => {
-      const next = prev.includes(t.streamUrl) ? prev : [...prev, t.streamUrl];
-      localStorage.setItem('jm_pins', JSON.stringify(next));
+      if (prev.some((p) => p.url === url)) return prev;
+      const next: OfflinePin[] = [...prev, { id: track.id, title: track.title, url }];
+      try { localStorage.setItem('jm_pins', JSON.stringify(next)); } catch { /* storage blocked */ }
       return next;
     });
-    setMsg('برای گوش دادن آفلاین پین شد');
+    setMsg(trRef.current('pinnedOffline'));
   };
 
   const unpin = (url: string) => {
     setPins((prev) => {
-      const next = prev.filter((u) => u !== url);
-      localStorage.setItem('jm_pins', JSON.stringify(next));
-      navigator.serviceWorker?.controller?.postMessage({ type: 'jm-unpin', url });
+      const next = prev.filter((p) => p.url !== url);
+      try { localStorage.setItem('jm_pins', JSON.stringify(next)); } catch { /* storage blocked */ }
       return next;
     });
+    navigator.serviceWorker?.controller?.postMessage({ type: 'jm-unpin', url });
   };
 
   async function auth(path: 'login' | 'register', form: FormData) {
@@ -390,37 +298,44 @@ export default function PlayerPage() {
       body: JSON.stringify(Object.fromEntries(form)),
     });
     const data = await res.json();
-    if (!res.ok) { setMsg(data.error ?? 'خطا'); return; }
+    if (!res.ok) { setMsg(data.error ?? trRef.current('msgGenericError')); return; }
     localStorage.setItem('jm_token', data.token);
     setToken(data.token);
     setMe(data.user);
     setMsg('');
+    // The global player picks up the token and resumes the synced session.
+    window.dispatchEvent(new Event('jm-auth-changed'));
   }
 
-  const logout = () => { localStorage.removeItem('jm_token'); setToken(null); setMe(null); setPlaylists([]); };
+  const logout = () => {
+    const saved = localStorage.getItem('jm_token');
+    if (saved) void fetch(`${API}/api/v1/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${saved}` } }).catch(() => {});
+    localStorage.removeItem('jm_token');
+    setToken(null); setMe(null); setPlaylists([]);
+    window.dispatchEvent(new Event('jm-auth-changed'));
+  };
 
   /* ── render ── */
   return (
     <main id="main" style={wrap}>
       <header style={header}>
-        <h1 style={logo}>{t(L, 'appName')}</h1>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <button onClick={() => setShowPins((v) => !v)} style={{ ...btnGhost }}>📌 {t(L, 'pins')}</button>
+        <h1 style={logo}>{tr('appName')}</h1>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button onClick={() => setShowPins((v) => !v)} aria-expanded={showPins} style={{ ...btnGhost }}>📌 {tr('pins')}</button>
           {me && me.role && ['superadmin', 'editor'].includes(me.role) && (
-            <a href="/admin" style={btnGhost}>{t(L, 'admin')}</a>
+            <Link href="/admin" style={btnGhost}>{tr('admin')}</Link>
           )}
-          <a href="/wrapped" style={btnGhost}>{t(L, 'wrapped')}</a>
+          <Link href="/wrapped" style={btnGhost}>{tr('wrapped')}</Link>
           {me && profiles.length > 0 && (
             <select
               value={activeProfile ?? ''}
               onChange={(e) => pickProfile(e.target.value)}
-              title="پروفایل فعال"
-              aria-label="پروفایل فعال"
+              aria-label={tr('activeProfile')}
               style={btnGhost}
             >
               {profiles.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name}{p.isDefault ? ' (پیش‌فرض)' : ''}{p.kidMode ? ' · کودک' : ''}
+                  {p.name}{p.isDefault ? ` ${tr('defaultTag')}` : ''}{p.kidMode ? ` · ${tr('kidTag')}` : ''}
                 </option>
               ))}
             </select>
@@ -429,117 +344,118 @@ export default function PlayerPage() {
           {me ? (
             <>
               <span style={{ color: 'var(--muted)' }}>{me.displayName}</span>
-              <button onClick={logout} style={btnGhost}>{t(L, 'logout')}</button>
+              <button onClick={logout} style={btnGhost}>{tr('logout')}</button>
             </>
           ) : (
-            <span style={{ color: 'var(--muted)' }}>{t(L, 'guest')}</span>
+            <span style={{ color: 'var(--muted)' }}>{tr('guest')}</span>
           )}
         </div>
       </header>
 
       {!me && (
-        <section style={card}>
-          <h2 style={h2}>{t(L, 'login')} / {t(L, 'register')}</h2>
+        <section style={card} aria-labelledby="auth-heading">
+          <h2 id="auth-heading" style={h2}>{tr('login')} / {tr('register')}</h2>
           <div style={twoCols}>
             <form onSubmit={(e) => { e.preventDefault(); auth('login', new FormData(e.currentTarget)); }} style={formGrid}>
-              <b>{t(L, 'login')}</b>
-              <input name="email" placeholder={t(L, 'email')} required style={input} />
-              <input name="password" type="password" placeholder={t(L, 'password')} required style={input} />
-              <button style={btn}>{t(L, 'login')}</button>
+              <b>{tr('login')}</b>
+              <input name="email" type="email" autoComplete="email" placeholder={tr('email')} aria-label={tr('email')} required style={input} />
+              <input name="password" type="password" autoComplete="current-password" placeholder={tr('password')} aria-label={tr('password')} required style={input} />
+              <button style={btn}>{tr('login')}</button>
             </form>
             <form onSubmit={(e) => { e.preventDefault(); auth('register', new FormData(e.currentTarget)); }} style={formGrid}>
-              <b>{t(L, 'register')}</b>
-              <input name="displayName" placeholder={t(L, 'displayName')} required style={input} />
-              <input name="email" type="email" placeholder={t(L, 'email')} required style={input} />
-              <input name="password" type="password" placeholder={t(L, 'password')} required style={input} />
-              <button style={btn}>{t(L, 'register')}</button>
+              <b>{tr('register')}</b>
+              <input name="displayName" autoComplete="nickname" placeholder={tr('displayName')} aria-label={tr('displayName')} required style={input} />
+              <input name="email" type="email" autoComplete="email" placeholder={tr('email')} aria-label={tr('email')} required style={input} />
+              <input name="password" type="password" autoComplete="new-password" placeholder={tr('password')} aria-label={tr('password')} required style={input} />
+              <button style={btn}>{tr('register')}</button>
             </form>
           </div>
         </section>
       )}
 
-      {msg && <p style={msgStyle}>{msg}</p>}
+      {(msg || player.error || player.notice) && (
+        <p style={msgStyle} role="status" aria-live="polite">{msg || player.error || player.notice}</p>
+      )}
 
       {current && (
         <div style={nowPlaying}>
-          <audio ref={audioRef}
-            onTimeUpdate={(e) => setPosition(e.currentTarget.currentTime)}
-            onEnded={() => { if (repeat === 'one' && audioRef.current) { audioRef.current.currentTime = 0; audioRef.current.play().catch(() => {}); } else if (repeat === 'all' || tracks.length > 1) step(1); }}
-            onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-          />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={current.coverUrl ?? ''} alt="" width={56} height={56} style={{ borderRadius: 8, objectFit: 'cover', background: 'var(--border)' }} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{current.title}</div>
             <div style={{ color: 'var(--muted)', fontSize: 13 }}>{current.artistName}</div>
-            <input type="range" min={0} max={current.duration || 100} value={position}
-              onChange={(e) => { if (audioRef.current) audioRef.current.currentTime = Number(e.target.value); }}
+            <input type="range" min={0} max={current.duration || 100} value={Math.min(position, current.duration || 100)}
+              onChange={(e) => player.seek(Number(e.target.value))}
+              aria-label={tr('seekPosition')}
               style={{ width: '100%', marginTop: 6 }} />
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button title='فالو هنرمند' style={btnGhost}
+            <button title={tr('followArtist')} aria-label={tr('followArtist')} style={btnGhost}
               onClick={async () => {
-                if (!me || !current?.artistId) { setMsg('برای فالو وارد شو'); return; }
+                if (!me || !current?.artistId) { setMsg(trRef.current('followNeedsLogin')); return; }
                 await fetch(`${API}/api/v1/artists/${current.artistId}/follow`, { method: 'POST', headers: authHeaders() });
-                setMsg(`${current.artistName} را فالو کردی — ریلیزهایش در پروفایلت میآید`);
-              }}>⭐ فالو</button>
+                setMsg(trRef.current('followedArtist', { artist: current.artistName }));
+              }}>⭐ {tr('followCta')}</button>
             {variants.length > 1 && (
               <select
-                title="کیفیت پخش"
+                aria-label={tr('qualityOf')}
                 value={chosenVariant ?? ''}
-                onChange={(e) => setChosenVariant(e.target.value || null)}
+                onChange={(e) => { const url = e.target.value || null; setChosenVariant(url); player.setSourceOverride(url); }}
                 style={{ ...btnGhost, cursor: 'pointer' }}
               >
                 {variants.map((v) => (
                   <option key={v.id} value={v.isDefault ? '' : v.url}>
-                    {faNum(v.bitrate)}k{v.isDefault ? ' پیش‌فرض' : ''}
+                    {num(v.bitrate)}k{v.isDefault ? ` ${tr('qualityDefault')}` : ''}
                   </option>
                 ))}
               </select>
             )}
-            <button onClick={() => setShuffle((v) => !v)} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>شافل</button>
-            <button onClick={() => setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} style={repeat !== 'off' ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>
-              {repeat === 'one' ? 'ریپیت ۱' : repeat === 'all' ? 'ریپیت همه' : 'ریپیت'}
+            <button onClick={() => player.setShuffle(!shuffle)} aria-pressed={shuffle} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>{tr('shuffleAction')}</button>
+            <button onClick={() => player.setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} style={repeat !== 'off' ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>
+              {repeat === 'one' ? tr('repeatOne') : repeat === 'all' ? tr('repeatAll') : tr('repeatAction')}
             </button>
-            <button onClick={() => setQueueOpen((v) => !v)} style={queueOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>صف</button>
-          <button onClick={() => setPinsOpen((v) => !v)} style={pinsOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>پینها</button>
-          <a href={current.streamUrl.startsWith('http') ? current.streamUrl : `${API}${current.streamUrl}`} download style={btnGhost}>{t(L, 'download')}</a>
-            <button onClick={() => current && pinOffline(current)} style={btnGhost}>آفلاین</button>
-            <button onClick={() => setShowLyrics((v) => !v)} style={showLyrics ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>متن</button>
-            <button onClick={() => step(-1)} style={btnGhost} title="ترک قبلی">⏮ قبلی</button>
-            <button onClick={() => skipBy(-15)} style={btnGhost} title="۱۵ ثانیه عقب (فلش چپ)">↺ ۱۵</button>
-            <button onClick={toggle} style={btn}>{playing ? 'توقف' : 'پخش'}</button>
-            <button onClick={() => skipBy(15)} style={btnGhost} title="۱۵ ثانیه جلو (فلش راست)">۱۵ ↻</button>
-            <button onClick={() => step(1)} style={btnGhost} title="ترک بعدی">بعدی ⏭</button>
+            <button onClick={() => setQueueOpen((v) => !v)} aria-expanded={queueOpen} style={queueOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('queueAction')}</button>
+            <button onClick={() => setPinsOpen((v) => !v)} aria-expanded={pinsOpen} style={pinsOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('pinsAction')}</button>
+            <a href={resolveStreamUrl(current.streamUrl, API)} download style={btnGhost}>{tr('download')}</a>
+            <button onClick={() => current && pinOffline(current)} style={btnGhost}>{tr('offlineAction')}</button>
+            <button onClick={() => setShowLyrics((v) => !v)} aria-expanded={showLyrics} style={showLyrics ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('lyricsAction')}</button>
+            <button onClick={() => step(-1)} style={btnGhost} title={tr('previousTrack')} aria-label={tr('previousTrack')}>⏮ {tr('previous')}</button>
+            <button onClick={() => skipBy(-15)} style={btnGhost} title={tr('skipBack15')} aria-label={tr('skipBack15')}>↺ {num(15)}</button>
+            <button onClick={toggle} style={btn}>{playing ? tr('pause') : tr('play')}</button>
+            <button onClick={() => skipBy(15)} style={btnGhost} title={tr('skipForward15')} aria-label={tr('skipForward15')}>{num(15)} ↻</button>
+            <button onClick={() => step(1)} style={btnGhost} title={tr('nextTrack')} aria-label={tr('nextTrack')}>{tr('next')} ⏭</button>
             <select
-              title="تایمر خواب"
+              aria-label={tr('sleep')}
               value={sleepMinutes}
               onChange={(e) => setSleepMinutes(Number(e.target.value))}
               style={{ ...btnGhost, padding: '6px 8px' }}
             >
-              <option value={0}>تایمر خواب: خاموش</option>
-              <option value={15}>۱۵ دقیقه</option>
-              <option value={30}>۳۰ دقیقه</option>
-              <option value={45}>۴۵ دقیقه</option>
-              <option value={60}>۶۰ دقیقه</option>
+              <option value={0}>{tr('sleepOff')}</option>
+              {[15, 30, 45, 60].map((m) => (
+                <option key={m} value={m}>{tr('minutesShort', { n: num(m) })}</option>
+              ))}
             </select>
             <select
-              title="سرعت پخش"
-              aria-label="سرعت پخش"
+              aria-label={tr('speed')}
               value={speed}
               onChange={(e) => setSpeed(Number(e.target.value))}
               style={{ ...btnGhost, padding: '6px 8px' }}
             >
-              {[0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => <option key={s} value={s}>{faNum(s)}×</option>)}
+              {[0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => <option key={s} value={s}>{num(s)}×</option>)}
             </select>
-            <button onClick={() => setShowNowPlaying(true)} style={btnGhost} title="نمای تمامصفحه">⛶ تمامصفحه</button>
-            {sleepMinutes > 0 && <span style={{ color: 'var(--muted)', fontSize: 12, alignSelf: 'center' }}>{fmt(sleepLeft)}</span>}
+            <button onClick={() => setShowNowPlaying(true)} style={btnGhost} title={tr('fullscreen')} aria-label={tr('fullscreen')}>⛶ {tr('fullscreen')}</button>
+            {sleepMinutes > 0 && <span style={{ color: 'var(--muted)', fontSize: 12, alignSelf: 'center' }}>{formatDuration(sleepLeft, locale)}</span>}
           </div>
         </div>
       )}
 
       {current && showLyrics && (
-        <div style={{ ...card, position: 'fixed', insetInline: 0, insetBlock: 0, zIndex: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(4,6,8,.92)', borderRadius: 0 }} onClick={() => setShowLyrics(false)}>
+        <div style={{ ...card, position: 'fixed', insetInline: 0, insetBlock: 0, zIndex: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(4,6,8,.92)', borderRadius: 0 }}
+          role="dialog" aria-modal="true" aria-label={tr('lyricsAction')}
+          onClick={() => setShowLyrics(false)}>
+          <button onClick={() => setShowLyrics(false)} style={{ ...btnGhost, position: 'absolute', top: 16, insetInlineEnd: 16 }} autoFocus>
+            ✕ {tr('close')}
+          </button>
           <div
             ref={lyricsBoxRef}
             style={{ maxWidth: 640, maxHeight: '70vh', overflowY: 'auto', padding: '48px 24px', textAlign: 'center' }}
@@ -562,35 +478,39 @@ export default function PlayerPage() {
                     {line.text || '♪'}
                   </div>
                 ))
-              : <p style={{ color: 'var(--muted)' }}>{lyrics ? lyrics.trim() : 'متن ترانه پیدا نشد'}</p>}
+              : <p style={{ color: 'var(--muted)' }}>{lyrics ? lyrics.trim() : tr('lyricsMissing')}</p>}
           </div>
         </div>
       )}
 
       {current && showNowPlaying && (
-        <div style={{ ...card, position: 'fixed', inset: 0, zIndex: 20, borderRadius: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, background: 'linear-gradient(180deg, rgba(4,6,8,.98), rgba(10,12,16,.98))' }}>
-          <button onClick={() => setShowNowPlaying(false)} style={{ ...btnGhost, position: 'absolute', top: 16, insetInlineEnd: 16 }} title="بستن">✕ بستن</button>
+        <div style={{ ...card, position: 'fixed', inset: 0, zIndex: 20, borderRadius: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, background: 'linear-gradient(180deg, rgba(4,6,8,.98), rgba(10,12,16,.98))' }}
+          role="dialog" aria-modal="true" aria-label={tr('nowPlaying')}>
+          <button onClick={() => setShowNowPlaying(false)} style={{ ...btnGhost, position: 'absolute', top: 16, insetInlineEnd: 16 }} autoFocus>
+            ✕ {tr('close')}
+          </button>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={current.coverUrl ?? ''} alt="" width={240} height={240} style={{ borderRadius: 16, objectFit: 'cover', background: 'var(--border)', boxShadow: '0 20px 60px rgba(0,0,0,.5)' }} />
           <div style={{ textAlign: 'center', maxWidth: 640 }}>
             <div style={{ fontSize: 24, fontWeight: 800 }}>{current.title}</div>
             <div style={{ color: 'var(--muted)', fontSize: 15, marginTop: 4 }}>{current.artistName}</div>
           </div>
-          <input type="range" min={0} max={current.duration || 100} value={position}
-            onChange={(e) => { if (audioRef.current) audioRef.current.currentTime = Number(e.target.value); }}
+          <input type="range" min={0} max={current.duration || 100} value={Math.min(position, current.duration || 100)}
+            onChange={(e) => player.seek(Number(e.target.value))}
+            aria-label={tr('seekPosition')}
             style={{ width: 'min(640px, 90vw)' }} />
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
-            <button onClick={() => setShuffle((v) => !v)} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>شافل</button>
-            <button onClick={() => step(-1)} style={btnGhost}>⏮</button>
-            <button onClick={() => skipBy(-15)} style={btnGhost}>↺ ۱۵</button>
-            <button onClick={toggle} style={{ ...btn, fontSize: 18, padding: '12px 28px' }}>{playing ? 'توقف' : 'پخش'}</button>
-            <button onClick={() => skipBy(15)} style={btnGhost}>۱۵ ↻</button>
-            <button onClick={() => step(1)} style={btnGhost}>⏭</button>
-            <button onClick={() => setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} style={repeat !== 'off' ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>
-              {repeat === 'one' ? 'ریپیت ۱' : repeat === 'all' ? 'ریپیت همه' : 'ریپیت'}
+            <button onClick={() => player.setShuffle(!shuffle)} aria-pressed={shuffle} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>{tr('shuffleAction')}</button>
+            <button onClick={() => step(-1)} style={btnGhost} aria-label={tr('previousTrack')}>⏮</button>
+            <button onClick={() => skipBy(-15)} style={btnGhost} aria-label={tr('skipBack15')}>↺ {num(15)}</button>
+            <button onClick={toggle} style={{ ...btn, fontSize: 18, padding: '12px 28px' }}>{playing ? tr('pause') : tr('play')}</button>
+            <button onClick={() => skipBy(15)} style={btnGhost} aria-label={tr('skipForward15')}>{num(15)} ↻</button>
+            <button onClick={() => step(1)} style={btnGhost} aria-label={tr('nextTrack')}>⏭</button>
+            <button onClick={() => player.setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} style={repeat !== 'off' ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>
+              {repeat === 'one' ? tr('repeatOne') : repeat === 'all' ? tr('repeatAll') : tr('repeatAction')}
             </button>
-            <select aria-label="سرعت پخش" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} style={{ ...btnGhost, padding: '6px 8px' }}>
-              {[0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => <option key={s} value={s}>{faNum(s)}×</option>)}
+            <select aria-label={tr('speed')} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} style={{ ...btnGhost, padding: '6px 8px' }}>
+              {[0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => <option key={s} value={s}>{num(s)}×</option>)}
             </select>
           </div>
           {parsedLyrics.length > 0 && (
@@ -606,45 +526,45 @@ export default function PlayerPage() {
       )}
 
       {queueOpen && (
-        <div style={{ ...card, position: 'fixed', insetInline: 16, bottom: current ? 150 : 16, zIndex: 9, maxHeight: '46vh', overflowY: 'auto' }}>
+        <section aria-label={tr('queueTitle', { n: num(queue.length) })} style={{ ...card, position: 'fixed', insetInline: 16, bottom: current ? 150 : 16, zIndex: 9, maxHeight: '46vh', overflowY: 'auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-            <b>صف پخش ({faNum(queue.length)})</b>
-            <button style={btnGhost} onClick={() => setQueueOpen(false)}>بستن</button>
+            <b>{tr('queueTitle', { n: num(queue.length) })}</b>
+            <button style={btnGhost} onClick={() => setQueueOpen(false)}>{tr('close')}</button>
           </div>
-          {queue.slice(0, 30).map((t, i) => (
+          {queue.slice(0, 30).map((track, i) => (
             <div
-              key={t.id}
+              key={track.id}
               draggable
-              onDragStart={() => { dragItemRef.current = t.id }}
+              onDragStart={() => { dragItemRef.current = track.id }}
               onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => { e.preventDefault(); if (dragItemRef.current) reorderQueue(dragItemRef.current, t.id); dragItemRef.current = null }}
+              onDrop={(e) => { e.preventDefault(); if (dragItemRef.current) reorderQueue(dragItemRef.current, track.id); dragItemRef.current = null }}
               onDragEnd={() => { dragItemRef.current = null }}
               style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '4px 0', borderBottom: '1px solid var(--border)' }}
             >
-              <span title="برای جابهجایی بکش" style={{ color: 'var(--muted)', cursor: 'grab', fontSize: 14 }}>⠿</span>
-              <span style={{ color: 'var(--muted)', fontSize: 12, width: 20 }}>{faNum(i + 1)}</span>
-              <button onClick={() => play(t)} style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'transparent', border: 'none', color: current?.id === t.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {t.title} — {t.artistName}
+              <span aria-hidden title={tr('dragToReorder')} style={{ color: 'var(--muted)', cursor: 'grab', fontSize: 14 }}>⠿</span>
+              <span style={{ color: 'var(--muted)', fontSize: 12, width: 20 }}>{num(i + 1)}</span>
+              <button onClick={() => player.playAt(i)} style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'transparent', border: 'none', color: current?.id === track.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {track.title} — {track.artistName}
               </button>
-              <button style={{ ...btnGhost, padding: '2px 8px' }} title="بالا" disabled={i === 0} onClick={() => moveInQueue(t.id, -1)}>↑</button>
-              <button style={{ ...btnGhost, padding: '2px 8px' }} title="پایین" disabled={i === queue.length - 1} onClick={() => moveInQueue(t.id, 1)}>↓</button>
-              <button style={{ ...btnGhost, padding: '2px 8px' }} title="حذف از صف" onClick={() => removeFromQueue(t.id)}>✕</button>
+              <button style={{ ...btnGhost, padding: '2px 8px' }} title={tr('moveUp')} aria-label={tr('moveUp')} disabled={i === 0} onClick={() => moveInQueue(track.id, -1)}>↑</button>
+              <button style={{ ...btnGhost, padding: '2px 8px' }} title={tr('moveDown')} aria-label={tr('moveDown')} disabled={i === queue.length - 1} onClick={() => moveInQueue(track.id, 1)}>↓</button>
+              <button style={{ ...btnGhost, padding: '2px 8px' }} title={tr('removeFromQueue')} aria-label={tr('removeFromQueue')} onClick={() => removeFromQueue(track.id)}>✕</button>
             </div>
           ))}
-          {queue.length === 0 && <span style={{ color: 'var(--muted)' }}>صف خالی است</span>}
-        </div>
+          {queue.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('queueEmpty')}</span>}
+        </section>
       )}
 
       {rails && rails.featured.length > 0 && (
         <section style={card}>
-          <h2 style={h2}>✦ پیشنهادی سردبیر</h2>
+          <h2 style={h2}>{tr('editorsPick')}</h2>
           <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
-            {rails.featured.map((t) => (
-              <button key={t.id} onClick={() => play(t)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
+            {rails.featured.map((track) => (
+              <button key={track.id} onClick={() => play(track)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={t.coverUrl ?? ''} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
-                <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{t.title}</div>
-                <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t.artistName}</div>
+                <img src={track.coverUrl ?? ''} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
+                <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{track.title}</div>
+                <div style={{ fontSize: 11, color: 'var(--muted)' }}>{track.artistName}</div>
               </button>
             ))}
           </div>
@@ -653,23 +573,23 @@ export default function PlayerPage() {
 
       {rails && rails.weeklyTop.length > 0 && (
         <section style={card}>
-          <h2 style={h2}>🔥 پرمخاطبهای هفته (از آمار واقعی پخش)</h2>
+          <h2 style={h2}>{tr('weeklyTop')}</h2>
           <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
-            {rails.weeklyTop.map((t) => (
-              <button key={t.id} onClick={() => play(t)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
+            {rails.weeklyTop.map((track) => (
+              <button key={track.id} onClick={() => play(track)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={t.coverUrl ?? ''} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
-                <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{t.title}</div>
-                <div style={{ fontSize: 11, color: 'var(--muted)' }}>{t.artistName}</div>
+                <img src={track.coverUrl ?? ''} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
+                <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{track.title}</div>
+                <div style={{ fontSize: 11, color: 'var(--muted)' }}>{track.artistName}</div>
               </button>
             ))}
           </div>
           {rails.dailyMix.length > 0 && (
             <>
-              <h2 style={h2}>🎧 میکس روزانه برای تو (از هنرمندهایی که گوش دادهای)</h2>
+              <h2 style={h2}>{tr('dailyMix')}</h2>
               <ul style={{ listStyle: 'none', padding: 0 }}>
-                {rails.dailyMix.slice(0, 6).map((t) => (
-                  <li key={t.id}><button onClick={() => play(t)} style={{ background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', padding: '4px 0', fontFamily: 'inherit' }}>{t.title} — {t.artistName}</button></li>
+                {rails.dailyMix.slice(0, 6).map((track) => (
+                  <li key={track.id}><button onClick={() => play(track)} style={{ background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', padding: '4px 0', fontFamily: 'inherit' }}>{track.title} — {track.artistName}</button></li>
                 ))}
               </ul>
             </>
@@ -681,7 +601,7 @@ export default function PlayerPage() {
         <section key={p.id} style={card}>
           <h2 style={h2}>
             {p.isAuto ? '✨ ' : ''}{p.title}{' '}
-            <span style={{ color: 'var(--muted)', fontSize: 12, fontWeight: 400 }}>— {faNum(p.items.length)} ترک</span>
+            <span style={{ color: 'var(--muted)', fontSize: 12, fontWeight: 400 }}>— {tr('trackCount', { n: num(p.items.length) })}</span>
           </h2>
           {p.description && <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>{p.description}</p>}
           <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
@@ -699,28 +619,28 @@ export default function PlayerPage() {
 
       {showPins && (
         <section style={card}>
-          <h2 style={h2}>📌 پینشدههای آفلاین ({faNum(pins.length)})</h2>
+          <h2 style={h2}>{tr('pinnedTitle', { n: num(pins.length) })}</h2>
           <ul style={{ listStyle: 'none', padding: 0 }}>
-            {pins.map((u) => (
-              <li key={u} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border)', fontSize: 13, direction: 'ltr' }}>
-                {u.slice(0, 60)}…
-                <button onClick={() => unpin(u)} style={btnGhost}>حذف</button>
+            {pins.map((p) => (
+              <li key={p.url} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '4px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title || p.url}</span>
+                <button onClick={() => unpin(p.url)} style={btnGhost}>{tr('deleteAction')}</button>
               </li>
             ))}
-            {pins.length === 0 && <li style={{ color: 'var(--muted)' }}>چیزی پین نشده — دکمه 📌 روی هر ترک</li>}
+            {pins.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('pinnedEmpty')}</li>}
           </ul>
         </section>
       )}
 
-      <form onSubmit={(e) => { e.preventDefault(); loadTracks(query); }} style={{ display: 'flex', gap: 8, margin: '24px 0' }}>
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t(L, 'searchPlaceholder')} style={{ ...input, flex: 1 }} />
-        <button style={btn}>{t(L, 'search')}</button>
+      <form onSubmit={(e) => { e.preventDefault(); loadTracks(query); }} style={{ display: 'flex', gap: 8, margin: '24px 0' }} role="search">
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr('searchPlaceholder')} aria-label={tr('search')} style={{ ...input, flex: 1 }} />
+        <button style={btn}>{tr('search')}</button>
       </form>
 
       {me && (
         <section style={card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <h2 style={h2}>پلیلیستهای من ({faNum(playlists.length)})</h2>
+            <h2 style={h2}>{tr('myPlaylists', { n: num(playlists.length) })}</h2>
             <form onSubmit={async (e) => {
               e.preventDefault();
               const title = new FormData(e.currentTarget).get('title') as string;
@@ -729,49 +649,55 @@ export default function PlayerPage() {
               (e.target as HTMLFormElement).reset();
               loadPlaylists();
             }} style={{ display: 'flex', gap: 8 }}>
-              <input name="title" placeholder={t(L, 'createPlaylist')} style={{ ...input, padding: '6px 10px' }} />
-              <button style={btn}>ساخت</button>
+              <input name="title" placeholder={tr('createPlaylist')} aria-label={tr('createPlaylist')} style={{ ...input, padding: '6px 10px' }} />
+              <button style={btn}>{tr('createAction')}</button>
             </form>
           </div>
           <ul style={chipRow}>
             {playlists.map((p) => <li key={p.id} style={chip}>{p.title}</li>)}
-            {playlists.length === 0 && <li style={{ color: 'var(--muted)' }}>هنوز پلیلیستی نداری — یکی بساز و ترک اضافه کن</li>}
+            {playlists.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('noPlaylists')}</li>}
           </ul>
         </section>
       )}
 
       <section>
-        <h2 style={h2}>ترکهای آرشیو ({faNum(tracks.length)})</h2>
+        <h2 style={h2}>{tr('archiveTitle', { n: num(tracks.length) })}</h2>
         <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 6 }}>
-          {tracks.map((t) => (
-            <li key={t.id} style={{ ...row, background: current?.id === t.id ? 'var(--card)' : undefined }}>
+          {tracks.map((track) => (
+            <li key={track.id} style={{ ...row, background: current?.id === track.id ? 'var(--card)' : undefined }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={t.coverUrl ?? ''} alt="" width={40} height={40} style={{ borderRadius: 6, objectFit: 'cover', background: 'var(--border)' }} />
-              <button onClick={() => play(t)} style={{ ...row, flex: 1, minWidth: 0, background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'start', color: 'inherit', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
-                <span style={{ fontWeight: 600 }}>{t.title}</span>
+              <img src={track.coverUrl ?? ''} alt="" width={40} height={40} style={{ borderRadius: 6, objectFit: 'cover', background: 'var(--border)' }} />
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                <button onClick={() => play(track)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit', fontWeight: 600, padding: 0, maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{track.title}</button>
                 <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-                  {t.artistId ? <a href={`/artist/${t.artistId}`} style={{ color: 'var(--accent)', textDecoration: 'underline' }}>{t.artistName}</a> : t.artistName}
-                  {' · '}{faNum(t.qualityBitrate)} kbps{t.duration > 0 ? ` · ${fmt(t.duration)}` : ''}
+                  {track.artistId ? <Link href={`/artist/${track.artistId}`} style={{ color: 'var(--accent)', textDecoration: 'underline' }}>{track.artistName}</Link> : track.artistName}
+                  {' · '}{num(track.qualityBitrate)} kbps{track.duration > 0 ? ` · ${formatDuration(track.duration, locale)}` : ''}
                 </span>
-              </button>
-              <button title="پین آفلاین" style={pins.includes(t.streamUrl) ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}
-                onClick={() => (pins.includes(t.streamUrl) ? unpin(t.streamUrl) : pinOffline(t))}>📌</button>
-              <button title="لایک" style={btnGhost} onClick={async () => { if (!token) { setMsg('برای لایک وارد شو'); return; } await (activeProfileRef.current ? fetch(`${API}/api/v1/profiles/${activeProfileRef.current}/likes/${t.id}`, { method: 'PUT', headers: authHeaders() }) : fetch(`${API}/api/v1/tracks/${t.id}/like`, { method: 'POST', headers: authHeaders() })); setMsg('به لایکها اضافه شد'); }}>♡</button>
+              </div>
+              <button title={tr('pinOfflineTitle')} aria-label={tr('pinOfflineTitle')} aria-pressed={isPinned(track)} style={isPinned(track) ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}
+                onClick={() => (isPinned(track) ? unpin(pinUrl(track)) : pinOffline(track))}>📌</button>
+              <button title={tr('likeTitle')} aria-label={tr('likeTitle')} style={btnGhost} onClick={async () => {
+                if (!token) { setMsg(trRef.current('likeNeedsLogin')); return; }
+                await (activeProfileRef.current
+                  ? fetch(`${API}/api/v1/profiles/${activeProfileRef.current}/likes/${track.id}`, { method: 'PUT', headers: authHeaders() })
+                  : fetch(`${API}/api/v1/tracks/${track.id}/like`, { method: 'POST', headers: authHeaders() }));
+                setMsg(trRef.current('likedToast'));
+              }}>♡</button>
               {me && (
-                <select title="افزودن به پلیلیست" style={{ ...input, width: 'auto', padding: '4px 8px' }} defaultValue=""
+                <select aria-label={tr('addToPlaylist')} style={{ ...input, width: 'auto', padding: '4px 8px' }} defaultValue=""
                   onChange={async (e) => {
                     const pid = e.target.value; if (!pid) return;
-                    const res = await fetch(`${API}/api/v1/playlists/${pid}/items`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ trackId: t.id }) });
-                    setMsg(res.ok ? 'به پلیلیست اضافه شد' : 'افزودن نشد');
+                    const res = await fetch(`${API}/api/v1/playlists/${pid}/items`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ trackId: track.id }) });
+                    setMsg(res.ok ? trRef.current('addedToPlaylist') : trRef.current('addToPlaylistFailed'));
                     e.target.value = '';
                   }}>
-                  <option value="">+ پلیلیست…</option>
+                  <option value="">{tr('playlistPicker')}</option>
                   {playlists.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
                 </select>
               )}
             </li>
           ))}
-          {tracks.length === 0 && <li style={{ color: 'var(--muted)', padding: 12 }}>{t(L, 'noResults')}</li>}
+          {tracks.length === 0 && <li style={{ color: 'var(--muted)', padding: 12 }}>{tr('noResults')}</li>}
         </ul>
       </section>
     </main>

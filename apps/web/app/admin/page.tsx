@@ -1,12 +1,12 @@
 'use client';
 
 /**
- * Admin surface — Persian-first, role-gated (superadmin/editor).
+ * Admin surface — role-gated (superadmin/editor).
  * Everything here reads real ledgers; every action is a real one.
  */
-import { useCallback, useEffect, useState } from 'react';
-import { faNum } from '@jamiomusic/core';
-import { LocaleToggle } from '../i18n';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { LocaleToggle, useLocale } from '../i18n';
 import TrackEditor from './TrackEditor';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
@@ -26,6 +26,10 @@ interface DupTrack { id: string; title: string; artistName: string; source: stri
 interface DupCluster { key: string; confidence: string; tracks: DupTrack[] }
 
 export default function AdminPage() {
+  const { t: tr, num, dateTime } = useLocale();
+  /** Callbacks below run outside render; this keeps them on the live translator. */
+  const trRef = useRef(tr);
+  trRef.current = tr;
   const [token, setToken] = useState<string | null>(null);
   const [role, setRole] = useState<string>('');
   const [sources, setSources] = useState<SourceRow[]>([]);
@@ -55,7 +59,7 @@ export default function AdminPage() {
   const load = useCallback(async () => {
     if (!token) return;
     const me = await fetch(`${API}/api/v1/auth/me`, { headers: H() });
-    if (!me.ok) { setMsg('نشست منقضی شده — دوباره وارد شو'); return; }
+    if (!me.ok) { setMsg(trRef.current('msgSessionExpired')); return; }
     const my = (await me.json()).user;
     setRole(my.role);
     const aclRes = await fetch(`${API}/api/v1/admin/acl`, { headers: H() });
@@ -119,7 +123,9 @@ export default function AdminPage() {
     const res = await fetch(`${API}/api/v1/admin/sources/${key}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...H() } });
     const data = await res.json();
     setBusy('');
-    setMsg(res.ok ? `${key}: ${data.saved} از ${data.seen} ذخیره شد` : (data.error ?? 'خطا'));
+    setMsg(res.ok
+      ? tr('msgSourceRun', { key, saved: num(data.saved), seen: num(data.seen) })
+      : (data.error ?? tr('error')));
     load();
   }
 
@@ -127,7 +133,9 @@ export default function AdminPage() {
     const res = await fetch(`${API}/api/v1/admin/source-config/${key}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ enabled }),
     });
-    setMsg(res.ok ? `منبع ${key} ${enabled ? 'فعال' : 'غیرفعال'} شد` : 'خطا');
+    setMsg(res.ok
+      ? tr('msgSourceToggled', { key, state: enabled ? tr('enabled') : tr('disabled') })
+      : tr('error'));
     load();
   }
 
@@ -138,7 +146,9 @@ export default function AdminPage() {
     });
     const d = await res.json().catch(() => ({}));
     setBusy('');
-    setMsg(res.ok ? `${faNum(d.discovered)} مورد کشف شد — ${faNum(d.created)} تازه به صف اضافه شد` : (d.error ?? 'خطا'));
+    setMsg(res.ok
+      ? tr('msgDiscovered', { n: num(d.discovered), created: num(d.created) })
+      : (d.error ?? tr('error')));
     load();
   }
 
@@ -149,7 +159,7 @@ export default function AdminPage() {
     });
     const d = await res.json().catch(() => ({}));
     setBusy('');
-    setMsg(res.ok ? 'استریم تأیید و ترک ساخته شد' : (d.error ?? 'خطا'));
+    setMsg(res.ok ? tr('msgStreamAttached') : (d.error ?? tr('error')));
     load();
   }
 
@@ -161,7 +171,7 @@ export default function AdminPage() {
   async function retryDownload(id: string) {
     const res = await fetch(`${API}/api/v1/admin/downloads/${id}/retry`, { method: 'POST', headers: { ...H() } });
     const d = await res.json().catch(() => ({}));
-    setMsg(res.ok ? `تلاش ${faNum(d.task?.attempts ?? 0)} ثبت شد` : (d.error ?? 'خطا'));
+    setMsg(res.ok ? tr('msgRetryRecorded', { n: num(d.task?.attempts ?? 0) }) : (d.error ?? tr('error')));
     load();
   }
 
@@ -170,7 +180,7 @@ export default function AdminPage() {
     const res = await fetch(`${API}/api/v1/admin/downloads/fulfil`, { method: 'POST', headers: { ...H() } });
     const d = await res.json().catch(() => ({}));
     setBusy('');
-    setMsg(res.ok ? `${faNum(d.fulfilled ?? 0)} کار از آرشیو تکمیل شد` : (d.error ?? 'خطا'));
+    setMsg(res.ok ? tr('msgFulfilled', { n: num(d.fulfilled ?? 0) }) : (d.error ?? tr('error')));
     load();
   }
 
@@ -180,14 +190,14 @@ export default function AdminPage() {
       body: JSON.stringify({ name, scopes: scopes.split(',').map((s) => s.trim()).filter(Boolean) }),
     });
     const d = await res.json().catch(() => ({}));
-    if (res.ok) { setNewKey(d.apiKey); setMsg('کلید ساخته شد — همین حالا کپی کن؛ دیگر نمایش داده نمیشود.'); }
-    else setMsg(d.error ?? 'خطا');
+    if (res.ok) { setNewKey(d.apiKey); setMsg(tr('keyCreated')); }
+    else setMsg(d.error ?? tr('error'));
     load();
   }
 
   async function revokeApiKey(id: string) {
     await fetch(`${API}/api/v1/admin/api-keys/${id}`, { method: 'DELETE', headers: H() });
-    setMsg('کلید باطل شد'); load();
+    setMsg(tr('msgKeyRevoked')); load();
   }
 
   async function createWebhook(url: string, secret: string, events: string) {
@@ -196,7 +206,7 @@ export default function AdminPage() {
       body: JSON.stringify({ url, secret, events: events.split(',').map((s) => s.trim()).filter(Boolean) }),
     });
     const d = await res.json().catch(() => ({}));
-    setMsg(res.ok ? 'وبهوک ثبت شد' : (d.error ?? 'خطا'));
+    setMsg(res.ok ? tr('msgWebhookCreated') : (d.error ?? tr('error')));
     load();
   }
 
@@ -205,7 +215,9 @@ export default function AdminPage() {
     const res = await fetch(`${API}/api/v1/admin/webhooks/${id}/test`, { method: 'POST', headers: { ...H() } });
     const d = await res.json().catch(() => ({}));
     setBusy('');
-    setMsg(res.ok ? `ارسال موفق (${d.status})` : `ارسال ناموفق (${d.status ?? '—'})`);
+    setMsg(res.ok
+      ? tr('msgWebhookTestOk', { status: d.status ?? tr('dash') })
+      : tr('msgWebhookTestFail', { status: d.status ?? tr('dash') }));
     load();
   }
 
@@ -219,20 +231,22 @@ export default function AdminPage() {
     const res = await fetch(`${API}/api/v1/admin/webhooks/deliveries/${id}/retry`, { method: 'POST', headers: { ...H() } });
     const d = await res.json().catch(() => ({}));
     setBusy('');
-    setMsg(res.ok ? `تلاش مجدد: ${d.status === 0 ? 'باز هم ناموفق' : 'موفق (' + d.status + ')'}` : (d.error ?? 'خطا'));
+    setMsg(res.ok
+      ? tr(d.status === 0 ? 'msgRetryAgainFailed' : 'msgRetryAgainOk', { status: d.status })
+      : (d.error ?? tr('error')));
     load();
   }
 
   async function retryDueDeliveries() {
     const res = await fetch(`${API}/api/v1/admin/webhooks/deliveries/retry-due`, { method: 'POST', headers: { ...H() } });
     const d = await res.json().catch(() => ({}));
-    setMsg(res.ok ? `تلاش مجدد برای ${faNum(d.retried ?? 0)} تحویل` : (d.error ?? 'خطا'));
+    setMsg(res.ok ? tr('msgRetriedDue', { n: num(d.retried ?? 0) }) : (d.error ?? tr('error')));
     load();
   }
 
   async function exportAudit() {
     const res = await fetch(`${API}/api/v1/admin/audit/export?limit=1000`, { headers: H() });
-    if (!res.ok) { setMsg('خطا در خروجی'); return; }
+    if (!res.ok) { setMsg(tr('msgExportFailed')); return; }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -247,14 +261,18 @@ export default function AdminPage() {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ days: auditDays }),
     });
     const d = await res.json().catch(() => ({}));
-    setMsg(res.ok ? `نگه‌داشت گزارش: ${d.days ? `${faNum(d.days)} روز` : 'همیشه'}` : (d.error ?? 'خطا'));
+    setMsg(res.ok
+      ? tr('msgRetentionSaved', {
+        days: d.days ? tr('retentionDays', { n: num(d.days) }) : tr('retentionAlways'),
+      })
+      : (d.error ?? tr('error')));
     load();
   }
 
   async function purgeAuditNow() {
     const res = await fetch(`${API}/api/v1/admin/audit/purge`, { method: 'POST', headers: { ...H() } });
     const d = await res.json().catch(() => ({}));
-    setMsg(res.ok ? `حذف شد: ${faNum(d.purged)} رویداد قدیمی` : (d.error ?? 'خطا'));
+    setMsg(res.ok ? tr('msgPurged', { n: num(d.purged) }) : (d.error ?? tr('error')));
     load();
   }
 
@@ -263,13 +281,13 @@ export default function AdminPage() {
     const res = await fetch(`${API}/api/v1/admin/backups`, { method: 'POST', headers: { ...H() } });
     const d = await res.json().catch(() => ({}));
     setBusy('');
-    setMsg(res.ok ? `پشتیبان ساخته شد: ${d.file}` : (d.error ?? 'خطا'));
+    setMsg(res.ok ? tr('msgBackupCreated', { file: d.file }) : (d.error ?? tr('error')));
     load();
   }
 
   async function downloadBackup(name: string) {
     const res = await fetch(`${API}/api/v1/admin/backups/${name}`, { headers: H() });
-    if (!res.ok) { setMsg('خطا در دانلود'); return; }
+    if (!res.ok) { setMsg(tr('msgDownloadFailed')); return; }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -286,7 +304,7 @@ export default function AdminPage() {
       body: JSON.stringify({ name, type, payload, intervalMinutes }),
     });
     const d = await res.json().catch(() => ({}));
-    setMsg(res.ok ? 'کار زمانبندیشده ثبت شد' : (d.error ?? 'خطا'));
+    setMsg(res.ok ? tr('msgJobCreated') : (d.error ?? tr('error')));
     load();
   }
 
@@ -295,7 +313,7 @@ export default function AdminPage() {
     const res = await fetch(`${API}/api/v1/admin/jobs/${id}/run`, { method: 'POST', headers: { ...H() } });
     const d = await res.json().catch(() => ({}));
     setBusy('');
-    setMsg(res.ok ? `اجرا شد: ${d.outcome?.message ?? ''}` : (d.error ?? 'خطا'));
+    setMsg(res.ok ? tr('msgJobRan', { message: d.outcome?.message ?? '' }) : (d.error ?? tr('error')));
     load();
   }
 
@@ -306,7 +324,7 @@ export default function AdminPage() {
 
   async function deleteJob(id: string) {
     await fetch(`${API}/api/v1/admin/jobs/${id}`, { method: 'DELETE', headers: H() });
-    setMsg('کار حذف شد');
+    setMsg(tr('msgJobDeleted'));
     load();
   }
 
@@ -316,11 +334,15 @@ export default function AdminPage() {
     const d = await res.json().catch(() => ({}));
     setBusy('');
     const made = (d.generated ?? []) as Array<{ title: string }>;
-    setMsg(res.ok ? (made.length ? `ساخته شد: ${made.map((m) => m.title).join('، ')}` : 'پخش کافی در بازه نبود') : (d.error ?? 'خطا'));
+    setMsg(res.ok
+      ? (made.length
+        ? tr('msgGenerated', { titles: made.map((m) => m.title).join(tr('listSeparator')) })
+        : tr('msgNotEnoughPlays'))
+      : (d.error ?? tr('error')));
   }
 
   async function mergeCluster(cluster: DupCluster, keepId: string) {
-    const mergeIds = cluster.tracks.filter((t) => t.id !== keepId).map((t) => t.id);
+    const mergeIds = cluster.tracks.filter((track) => track.id !== keepId).map((track) => track.id);
     setBusy(keepId);
     const res = await fetch(`${API}/api/v1/admin/duplicates/merge`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...H() },
@@ -328,7 +350,9 @@ export default function AdminPage() {
     });
     const d = await res.json().catch(() => ({}));
     setBusy('');
-    setMsg(res.ok ? `ادغام شد — ${faNum(d.merged)} تِرک به «${d.keep?.title}»` : (d.error ?? 'خطا'));
+    setMsg(res.ok
+      ? tr('msgMerged', { n: num(d.merged), title: d.keep?.title })
+      : (d.error ?? tr('error')));
     load();
   }
 
@@ -336,7 +360,7 @@ export default function AdminPage() {
     const res = await fetch(`${API}/api/v1/admin/config/${key}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ value }),
     });
-    setMsg(res.ok ? `تنظیم ${key} بهروزرسانی شد` : 'خطا');
+    setMsg(res.ok ? tr('msgFlagUpdated', { key }) : tr('error'));
     load();
   }
 
@@ -347,72 +371,90 @@ export default function AdminPage() {
         const body = Object.fromEntries(new FormData(e.currentTarget));
         const res = await fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify(body) });
         const d = await res.json().catch(() => ({}));
-        setMsg(res.ok ? `${label}: موفق${d.saved !== undefined ? ` — ${faNum(d.saved)} ذخیره` : ''}` : (d.error ?? 'خطا'));
+        setMsg(res.ok
+          ? tr('msgFormOk', { label }) + (d.saved !== undefined ? tr('msgFormSaved', { n: num(d.saved) }) : '')
+          : (d.error ?? tr('error')));
       }} style={formGrid}>
         <b>{label}</b>
-        {fields.map((f) => <input key={f.name} name={f.name} placeholder={f.ph} type={f.type ?? 'text'} required style={input} />)}
-        <button style={btn}>اجرا</button>
+        {fields.map((f) => <input key={f.name} name={f.name} aria-label={f.ph} placeholder={f.ph} type={f.type ?? 'text'} required style={input} />)}
+        <button style={btn}>{tr('runAction')}</button>
       </form>
     );
   }
 
-  if (!token) return <main id="main" style={wrap}><p style={{ color: 'var(--muted)' }}>برای پنل ادمین ابتدا در صفحهی اصلی وارد شو.</p></main>;
+  const header = (
+    <header style={headerRow}>
+      <h1 style={{ fontSize: 26, margin: 0 }}>{tr('adminTitle')}</h1>
+      <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <LocaleToggle style={btnGhost} />
+        <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
+      </span>
+    </header>
+  );
+
+  if (!token) {
+    return (
+      <main id="main" style={wrap}>
+        {header}
+        <p style={{ color: 'var(--muted)' }}>{tr('adminNeedsLogin')}</p>
+      </main>
+    );
+  }
 
   return (
     <main id="main" style={wrap}>
-      <header style={headerRow}>
-        <h1 style={{ fontSize: 26, margin: 0 }}>پنل مدیریت</h1>
-        <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <LocaleToggle style={btnGhost} />
-          <a href="/" style={{ color: 'var(--accent)' }}>← بازگشت به پلیر</a>
-        </span>
-      </header>
-      {msg && <p style={msgStyle}>{msg}</p>}
+      {header}
+      {msg && <p style={msgStyle} role="status" aria-live="polite">{msg}</p>}
       <p style={{ color: 'var(--muted)', fontSize: 12 }}>
-        نقش: <b style={{ direction: 'ltr' }}>{role || '—'}</b> — ماژولهای قابل‌خواندن:{' '}
-        {Object.keys(mine).filter((m) => (mine[m] ?? []).includes('read')).join('، ') || '—'}
+        {tr('adminRoleLine', {
+          role: role || tr('dash'),
+          modules: Object.keys(mine).filter((m) => (mine[m] ?? []).includes('read')).join(tr('listSeparator')) || tr('dash'),
+        })}
       </p>
 
       {canRead('sources') && (
       <section style={card}>
-        <h2 style={h2}>سلامت منابع + اجرای دستی</h2>
+        <h2 style={h2}>{tr('sourcesTitle')}</h2>
         <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 8 }}>
           {sources.map((s) => (
             <li key={s.key} style={row}>
               <div style={{ flex: 1 }}>
                 <b>{s.label}</b>
                 <span style={{ marginInlineStart: 8, fontSize: 12, color: s.enabled ? 'var(--accent)' : '#e05565' }}>
-                  {s.enabled ? '● فعال' : '● غیرفعال'}
+                  {s.enabled ? tr('enabledDot') : tr('disabledDot')}
                 </span>
                 <div style={{ color: 'var(--muted)', fontSize: 12 }}>
-                  {faNum(s.totalItems)} آیتم ذخیرهشده · آخرین اجرا {s.lastRunAt ? new Date(s.lastRunAt).toLocaleString('fa-IR') : '—'}
+                  {tr('sourceStats', {
+                    n: num(s.totalItems),
+                    when: s.lastRunAt ? dateTime(s.lastRunAt) : tr('dash'),
+                  })}
                 </div>
               </div>
               {canWrite('sources') && (
                 <>
                   <button style={btnGhost} onClick={() => toggleSource(s.key, !s.enabled)}>
-                    {s.enabled ? 'غیرفعال کن' : 'فعال کن'}
+                    {s.enabled ? tr('disableSource') : tr('enableSource')}
                   </button>
                   <button style={btn} disabled={busy === s.key || !s.enabled} onClick={() => runSource(s.key)}>
-                    {busy === s.key ? 'در حال اجرا…' : 'اجرا'}
+                    {busy === s.key ? tr('runningAction') : tr('runAction')}
                   </button>
                 </>
               )}
             </li>
           ))}
-          {sources.length === 0 && <li style={{ color: 'var(--muted)' }}>منبعی ثبت نشده</li>}
+          {sources.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('noSources')}</li>}
         </ul>
       </section>
       )}
 
       {canWrite('ingest') && (
         <section style={card}>
-          <h2 style={h2}>ورود محتوا</h2>
+          <h2 style={h2}>{tr('ingestTitle')}</h2>
           <div style={twoCols}>
-            <Form path="/api/v1/tracks/import-url" label="افزودن با URL (پروب اجباری)"
-              fields={[{ name: 'title', ph: 'عنوان' }, { name: 'artistName', ph: 'هنرمند' }, { name: 'streamUrl', ph: 'URL استریم' }]} />
-            <Form path="/api/v1/admin/import-dir" label="ایمپورت پوشهی MP3 محلی"
-              fields={[{ name: 'dir', ph: 'مسیر پوشه روی سرور (مثلا C:\\Music\\mp3)' }]} />
+            <Form path="/api/v1/tracks/import-url" label={tr('addByUrl')}
+              fields={[{ name: 'title', ph: tr('fieldTitle') }, { name: 'artistName', ph: tr('fieldArtist') }, { name: 'streamUrl', ph: tr('fieldStreamUrl') }]} />
+            <Form path="/api/v1/admin/import-dir" label={tr('importDir')}
+              fields={[{ name: 'dir', ph: tr('fieldDir') }]} />
           </div>
         </section>
       )}
@@ -420,29 +462,28 @@ export default function AdminPage() {
       {canRead('downloads') && (
         <section style={card}>
           <div style={headerRow}>
-            <h2 style={{ ...h2, margin: 0 }}>کشف و صف دانلود</h2>
+            <h2 style={{ ...h2, margin: 0 }}>{tr('downloadsTitle')}</h2>
             {canWrite('downloads') && (
               <button style={btnGhost} onClick={fulfilDownloads} disabled={busy === 'fulfil'}>
-                {busy === 'fulfil' ? '…' : 'تکمیل خودکار از آرشیو'}
+                {busy === 'fulfil' ? '…' : tr('autoFulfil')}
               </button>
             )}
           </div>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 8 }}>
-            کشف چیزی را پخشپذیر نمیکند — آیتمها فقط به صف میروند؛ تا وقتی استریم واقعی وصل و پروب نشود، ترکی ساخته نمیشود.
-            «تکمیل خودکار» فقط کاری را میبندد که عنوان و هنرمندش همین حالا در آرشیو موجود است.
+            {tr('downloadsDesc')}
           </p>
           <form onSubmit={(e) => {
             e.preventDefault();
             const fd = new FormData(e.currentTarget);
             discover((fd.get('kind') as 'chart' | 'podcasts') ?? 'chart', String(fd.get('q') ?? ''), Number(fd.get('limit') ?? 20));
           }} style={{ display: canWrite('downloads') ? 'flex' : 'none', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-            <select name="kind" style={{ ...input, maxWidth: 200 }} defaultValue="chart">
-              <option value="chart">چارت Deezer</option>
-              <option value="podcasts">پادکست iTunes</option>
+            <select name="kind" aria-label={tr('discoverAction')} style={{ ...input, maxWidth: 200 }} defaultValue="chart">
+              <option value="chart">{tr('deezerChart')}</option>
+              <option value="podcasts">{tr('itunesPodcasts')}</option>
             </select>
-            <input name="q" placeholder="عبارت جستوجو (برای پادکست)" style={input} />
-            <input name="limit" type="number" defaultValue={20} min={1} max={100} style={{ ...input, maxWidth: 90 }} />
-            <button style={btn} disabled={busy === 'discover'}>{busy === 'discover' ? '…' : 'کشف'}</button>
+            <input name="q" aria-label={tr('searchTermPlaceholder')} placeholder={tr('searchTermPlaceholder')} style={input} />
+            <input name="limit" type="number" aria-label={tr('resultLimit')} defaultValue={20} min={1} max={100} style={{ ...input, maxWidth: 90 }} />
+            <button style={btn} disabled={busy === 'discover'}>{busy === 'discover' ? '…' : tr('discoverAction')}</button>
           </form>
           <div style={{ display: 'grid', gap: 8 }}>
             {downloads.map((d) => (
@@ -450,42 +491,42 @@ export default function AdminPage() {
                 <div style={row}>
                   <div style={{ flex: 1 }}>
                     <b>{d.title}</b> — <span style={{ color: 'var(--muted)' }}>{d.artist}</span>
-                    <span style={{ marginInlineStart: 8, fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? '#e05565' : 'var(--muted)' }}>
+                    <span dir="ltr" style={{ marginInlineStart: 8, fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? '#e05565' : 'var(--muted)' }}>
                       {d.status} · {d.source}
                     </span>
                     {d.attempts > 0 && (
                       <span style={{ marginInlineStart: 8, fontSize: 12, color: 'var(--muted)' }}>
-                        · تلاش {faNum(d.attempts)}{d.nextAttemptAt ? ` · بعدی ${new Date(d.nextAttemptAt).toLocaleString('fa-IR')}` : ''}
+                        {tr('attemptsLabel', { n: num(d.attempts) })}{d.nextAttemptAt ? tr('nextAttemptLabel', { when: dateTime(d.nextAttemptAt) }) : ''}
                       </span>
                     )}
                     {d.error && <div style={{ color: '#e05565', fontSize: 12 }}>{d.error}</div>}
                   </div>
                   {canWrite('downloads') && d.status !== 'DONE' && (
-                    <button style={btnGhost} onClick={() => retryDownload(d.id)}>تلاش مجدد</button>
+                    <button style={btnGhost} onClick={() => retryDownload(d.id)}>{tr('retryAction')}</button>
                   )}
-                  {canWrite('downloads') && <button style={btnGhost} onClick={() => deleteDownload(d.id)}>حذف</button>}
+                  {canWrite('downloads') && <button style={btnGhost} onClick={() => deleteDownload(d.id)}>{tr('deleteAction')}</button>}
                 </div>
                 {canWrite('downloads') && d.status !== 'DONE' && (
                   <form onSubmit={(e) => { e.preventDefault(); const u = new FormData(e.currentTarget).get('streamUrl') as string; if (u) attachStream(d.id, u); }} style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                    <input name="streamUrl" placeholder="URL استریم واقعی (mp3/m4a)" style={input} />
-                    <button style={btn} disabled={busy === d.id}>{busy === d.id ? '…' : 'وصل و پروب'}</button>
+                    <input name="streamUrl" aria-label={tr('realStreamPlaceholder')} placeholder={tr('realStreamPlaceholder')} dir="ltr" style={input} />
+                    <button style={btn} disabled={busy === d.id}>{busy === d.id ? '…' : tr('attachProbe')}</button>
                   </form>
                 )}
               </div>
             ))}
-            {downloads.length === 0 && <span style={{ color: 'var(--muted)' }}>صف خالی است</span>}
+            {downloads.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('adminQueueEmpty')}</span>}
           </div>
         </section>
       )}
 
       {canRead('config') && (
         <section style={card}>
-          <h2 style={h2}>پرچمهای تنظیمات (بدون ریاستارت)</h2>
+          <h2 style={h2}>{tr('flagsTitle')}</h2>
           <div style={row}>
-            <span>ثبتنام کاربران ({flags.registrationEnabled ? 'فعال' : 'غیرفعال'})</span>
+            <span>{tr('registrationFlag', { state: flags.registrationEnabled ? tr('enabled') : tr('disabled') })}</span>
             {canWrite('config') && (
               <button style={btnGhost} onClick={() => toggleFlag('registrationEnabled', !flags.registrationEnabled)}>
-                {flags.registrationEnabled ? 'غیرفعال کن' : 'فعال کن'}
+                {flags.registrationEnabled ? tr('disableSource') : tr('enableSource')}
               </button>
             )}
           </div>
@@ -494,25 +535,31 @@ export default function AdminPage() {
 
       {canRead('keys') && (
         <section style={card}>
-          <h2 style={h2}>کلیدهای API (رباتها)</h2>
+          <h2 style={h2}>{tr('keysTitle')}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
-            کلید فقط یکبار نمایش داده میشود و بهصورت هش ذخیره میگردد. با هدر <code>x-api-key</code> احراز هویت میکند، اما نقشش «bot» است و به مسیرهای ادمین دسترسی ندارد.
+            {tr('keysDesc')}
           </p>
-          {newKey && <p style={{ ...msgStyle, direction: 'ltr', wordBreak: 'break-all' }}>{newKey}</p>}
+          {newKey && <p role="status" style={{ ...msgStyle, direction: 'ltr', wordBreak: 'break-all' }}>{newKey}</p>}
           <form onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'read')); }} style={{ display: canWrite('keys') ? 'flex' : 'none', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            <input name="name" placeholder="نام کلید (مثلا telegram-bot)" style={input} required />
-            <input name="scopes" placeholder="scopes (read,write)" defaultValue="read" style={{ ...input, maxWidth: 200 }} />
-            <button style={btn}>ساخت کلید</button>
+            <input name="name" aria-label={tr('keyNamePlaceholder')} placeholder={tr('keyNamePlaceholder')} style={input} required />
+            <input name="scopes" aria-label={tr('scopesPlaceholder')} placeholder={tr('scopesPlaceholder')} defaultValue="read" dir="ltr" style={{ ...input, maxWidth: 200 }} />
+            <button style={btn}>{tr('createKey')}</button>
           </form>
           <table style={table}>
-            <thead><tr><th style={th}>نام</th><th style={th}>پیشوند</th><th style={th}>آخرین استفاده</th><th style={th}>وضعیت</th><th style={th}></th></tr></thead>
+            <thead><tr>
+              <th scope="col" style={th}>{tr('colName')}</th>
+              <th scope="col" style={th}>{tr('colPrefix')}</th>
+              <th scope="col" style={th}>{tr('colLastUsed')}</th>
+              <th scope="col" style={th}>{tr('colStatus')}</th>
+              <th scope="col" style={th}></th>
+            </tr></thead>
             <tbody>{apiKeys.map((k) => (
               <tr key={k.id}>
                 <td style={td}>{k.name}</td>
                 <td style={{ ...td, direction: 'ltr' }}>{k.prefix}…</td>
-                <td style={td}>{k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleString('fa-IR') : '—'}</td>
-                <td style={{ ...td, color: k.revokedAt ? '#e05565' : 'var(--accent)' }}>{k.revokedAt ? 'باطل' : 'فعال'}</td>
-                <td style={td}>{canWrite('keys') && !k.revokedAt && <button style={btnGhost} onClick={() => revokeApiKey(k.id)}>باطل کن</button>}</td>
+                <td style={td}>{k.lastUsedAt ? dateTime(k.lastUsedAt) : tr('dash')}</td>
+                <td style={{ ...td, color: k.revokedAt ? '#e05565' : 'var(--accent)' }}>{k.revokedAt ? tr('revokedState') : tr('enabled')}</td>
+                <td style={td}>{canWrite('keys') && !k.revokedAt && <button style={btnGhost} onClick={() => revokeApiKey(k.id)}>{tr('revokeAction')}</button>}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -521,66 +568,82 @@ export default function AdminPage() {
 
       {canRead('webhooks') && (
         <section style={card}>
-          <h2 style={h2}>وبهوکها</h2>
+          <h2 style={h2}>{tr('webhooksTitle')}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
-            پس از هر اجرای منبع، رویداد <code>ingest.completed</code> به این آدرسها POST میشود؛ بدنه با <code>X-Jamio-Signature</code> (HMAC-SHA256) امضا میشود.
+            {tr('webhooksDesc')}
           </p>
           <form onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); createWebhook(String(fd.get('url') ?? ''), String(fd.get('secret') ?? ''), String(fd.get('events') ?? '')); }} style={{ display: canWrite('webhooks') ? 'flex' : 'none', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            <input name="url" placeholder="https://example.com/hook" style={input} required />
-            <input name="secret" placeholder="secret (اختیاری)" style={{ ...input, maxWidth: 200 }} />
-            <input name="events" placeholder="events" defaultValue="ingest.completed,download.fulfilled" style={{ ...input, maxWidth: 320 }} />
-            <button style={btn}>افزودن</button>
+            <input name="url" aria-label={tr('colUrl')} placeholder="https://example.com/hook" dir="ltr" style={input} required />
+            <input name="secret" aria-label={tr('secretPlaceholder')} placeholder={tr('secretPlaceholder')} dir="ltr" style={{ ...input, maxWidth: 200 }} />
+            <input name="events" aria-label={tr('eventsPlaceholder')} placeholder={tr('eventsPlaceholder')} defaultValue="ingest.completed,download.fulfilled" dir="ltr" style={{ ...input, maxWidth: 320 }} />
+            <button style={btn}>{tr('add')}</button>
           </form>
           <table style={table}>
-            <thead><tr><th style={th}>آدرس</th><th style={th}>آخرین وضعیت</th><th style={th}></th></tr></thead>
+            <thead><tr>
+              <th scope="col" style={th}>{tr('colUrl')}</th>
+              <th scope="col" style={th}>{tr('colLastStatus')}</th>
+              <th scope="col" style={th}></th>
+            </tr></thead>
             <tbody>{webhooks.map((w) => (
               <tr key={w.id}>
                 <td style={{ ...td, direction: 'ltr' }}>{w.url}</td>
                 <td style={{ ...td, color: w.lastStatus && w.lastStatus >= 200 && w.lastStatus < 300 ? 'var(--accent)' : '#e05565' }}>
-                  {w.lastStatus === null ? 'ارسال نشده' : String(w.lastStatus)}
+                  {w.lastStatus === null ? tr('notSent') : String(w.lastStatus)}
                 </td>
                 <td style={td}>
-                  {canWrite('webhooks') && <button style={btnGhost} disabled={busy === w.id} onClick={() => testWebhook(w.id)}>{busy === w.id ? '…' : 'تست'}</button>}{' '}
-                  {canWrite('webhooks') && <button style={btnGhost} onClick={() => deleteWebhook(w.id)}>حذف</button>}
+                  {canWrite('webhooks') && <button style={btnGhost} disabled={busy === w.id} onClick={() => testWebhook(w.id)}>{busy === w.id ? '…' : tr('testAction')}</button>}{' '}
+                  {canWrite('webhooks') && <button style={btnGhost} onClick={() => deleteWebhook(w.id)}>{tr('deleteAction')}</button>}
                 </td>
               </tr>
             ))}</tbody>
           </table>
           <div style={{ marginTop: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <b>صف ناموفق (DLQ) — {faNum(deadDeliveries.length)}</b>
-              {canWrite('webhooks') && <button style={btnGhost} onClick={retryDueDeliveries}>تلاش مجدد همهٔ سررسیده‌ها</button>}
+              <b>{tr('dlqTitle', { n: num(deadDeliveries.length) })}</b>
+              {canWrite('webhooks') && <button style={btnGhost} onClick={retryDueDeliveries}>{tr('retryAllDue')}</button>}
             </div>
             <table style={table}>
-              <thead><tr><th style={th}>رویداد</th><th style={th}>آدرس</th><th style={th}>تلاش</th><th style={th}>خطا</th><th style={th}></th></tr></thead>
+              <thead><tr>
+                <th scope="col" style={th}>{tr('colEvent')}</th>
+                <th scope="col" style={th}>{tr('colUrl')}</th>
+                <th scope="col" style={th}>{tr('colAttempts')}</th>
+                <th scope="col" style={th}>{tr('colError')}</th>
+                <th scope="col" style={th}></th>
+              </tr></thead>
               <tbody>{deadDeliveries.map((d) => (
                 <tr key={d.id}>
                   <td style={{ ...td, direction: 'ltr' }}>{d.event}</td>
-                  <td style={{ ...td, direction: 'ltr' }}>{d.webhook?.url ?? '—'}</td>
-                  <td style={td}>{faNum(d.attempts)}</td>
-                  <td style={td}>{d.error ?? '—'}</td>
-                  <td style={td}>{canWrite('webhooks') && <button style={btnGhost} disabled={busy === d.id} onClick={() => retryDelivery(d.id)}>{busy === d.id ? '…' : 'تلاش مجدد'}</button>}</td>
+                  <td style={{ ...td, direction: 'ltr' }}>{d.webhook?.url ?? tr('dash')}</td>
+                  <td style={td}>{num(d.attempts)}</td>
+                  <td style={td}>{d.error ?? tr('dash')}</td>
+                  <td style={td}>{canWrite('webhooks') && <button style={btnGhost} disabled={busy === d.id} onClick={() => retryDelivery(d.id)}>{busy === d.id ? '…' : tr('retryAction')}</button>}</td>
                 </tr>
               ))}</tbody>
             </table>
-            {deadDeliveries.length === 0 && <span style={{ color: 'var(--muted)' }}>تحویل ناموفقی نیست</span>}
+            {deadDeliveries.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noDeadDeliveries')}</span>}
           </div>
         </section>
       )}
 
       {canRead('sources') && (
       <section style={card}>
-        <h2 style={h2}>دفتر اجراها (۲۰ مورد اخیر)</h2>
+        <h2 style={h2}>{tr('ledgerTitle')}</h2>
         <table style={table}>
-          <thead><tr><th style={th}>منبع</th><th style={th}>وضعیت</th><th style={th}>آیتم</th><th style={th}>پیام</th><th style={th}>زمان</th></tr></thead>
+          <thead><tr>
+            <th scope="col" style={th}>{tr('colSource')}</th>
+            <th scope="col" style={th}>{tr('colStatus')}</th>
+            <th scope="col" style={th}>{tr('colItems')}</th>
+            <th scope="col" style={th}>{tr('colMessage')}</th>
+            <th scope="col" style={th}>{tr('colTime')}</th>
+          </tr></thead>
           <tbody>
             {jobs.map((j) => (
               <tr key={j.id}>
-                <td style={td}>{j.source}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{j.source}</td>
                 <td style={{ ...td, color: j.status === 'COMPLETED' ? 'var(--accent)' : j.status === 'FAILED' ? '#e05565' : 'inherit' }}>{j.status}</td>
-                <td style={td}>{faNum(j.itemsCount)}</td>
-                <td style={td}>{j.message ?? '—'}</td>
-                <td style={td}>{new Date(j.createdAt).toLocaleString('fa-IR')}</td>
+                <td style={td}>{num(j.itemsCount)}</td>
+                <td style={td}>{j.message ?? tr('dash')}</td>
+                <td style={td}>{dateTime(j.createdAt)}</td>
               </tr>
             ))}
           </tbody>
@@ -590,11 +653,19 @@ export default function AdminPage() {
 
       {canRead('users') && (
         <section style={card}>
-          <h2 style={h2}>کاربران ({faNum(users.length)})</h2>
+          <h2 style={h2}>{tr('usersTitle', { n: num(users.length) })}</h2>
           <table style={table}>
-            <thead><tr><th style={th}>نام</th><th style={th}>ایمیل</th><th style={th}>نقش</th></tr></thead>
+            <thead><tr>
+              <th scope="col" style={th}>{tr('colName')}</th>
+              <th scope="col" style={th}>{tr('colEmail')}</th>
+              <th scope="col" style={th}>{tr('colRole')}</th>
+            </tr></thead>
             <tbody>{users.map((u) => (
-              <tr key={u.id}><td style={td}>{u.displayName}</td><td style={td}>{u.email}</td><td style={td}>{u.role}</td></tr>
+              <tr key={u.id}>
+                <td style={td}>{u.displayName}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{u.email}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{u.role}</td>
+              </tr>
             ))}</tbody>
           </table>
         </section>
@@ -602,19 +673,19 @@ export default function AdminPage() {
 
       {canWrite('tracks') && (
       <section style={card}>
-        <h2 style={h2}>ویرایش ترکها</h2>
+        <h2 style={h2}>{tr('editTracks')}</h2>
         <form onSubmit={async (e) => {
           e.preventDefault();
           const q = new FormData(e.currentTarget).get('q') as string;
           const found = await fetch(`${API}/api/v1/tracks?q=${encodeURIComponent(q)}`).then((r) => r.json());
           setEditList(found.tracks ?? []);
         }} style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-          <input name="q" placeholder="جستوجو برای ویرایش…" style={input} />
-          <button style={btn}>بیاب</button>
+          <input name="q" aria-label={tr('searchToEdit')} placeholder={tr('searchToEdit')} style={input} />
+          <button style={btn}>{tr('findAction')}</button>
         </form>
         <div style={{ display: 'grid', gap: 8 }}>
-          {editList.map((t) => (
-            <TrackEditor key={t.id} t={t} token={token!} H={H} />
+          {editList.map((track) => (
+            <TrackEditor key={track.id} t={track} token={token!} H={H} />
           ))}
         </div>
       </section>
@@ -622,9 +693,9 @@ export default function AdminPage() {
 
       {canRead('tracks') && (
         <section style={card}>
-          <h2 style={h2}>قرنطینه ({faNum(quarantine.length)})</h2>
+          <h2 style={h2}>{tr('quarantineTitle', { n: num(quarantine.length) })}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
-            حذف در این پنل واقعاً پاک نمیکند — ردیف کامل در سرور ذخیره و از اینجا قابل بازیابی است.
+            {tr('quarantineDesc')}
           </p>
           <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 6 }}>
             {quarantine.map((q) => (
@@ -634,39 +705,46 @@ export default function AdminPage() {
                 <button style={btnGhost} onClick={async () => {
                   const res = await fetch(`${API}/api/v1/admin/quarantine/${q.id}/restore`, { method: 'POST', headers: H() });
                   const d = await res.json().catch(() => ({}));
-                  setMsg(res.ok ? 'بازیابی شد' : (d.error ?? 'خطا'));
+                  setMsg(res.ok ? tr('msgRestored') : (d.error ?? tr('error')));
                   load();
-                }}>بازیابی</button>
+                }}>{tr('restoreAction')}</button>
                 )}
               </li>
             ))}
-            {quarantine.length === 0 && <li style={{ color: 'var(--muted)' }}>خالی است</li>}
+            {quarantine.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('emptyText')}</li>}
           </ul>
         </section>
       )}
 
       {canRead('tracks') && (
         <section style={card}>
-          <h2 style={h2}>تکراری‌های احتمالی ({faNum(dups.length)})</h2>
+          <h2 style={h2}>{tr('duplicatesTitle', { n: num(dups.length) })}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
-            گروه‌هایی با اسکلت «نام + خواننده» یکسان (تفاوت نگارش/نقطه‌گذاری). ادغام دستی و ثبت‌شده است — ارجاع‌ها (پخش/لایک/لیست/اتاق) به تِرک نگه‌داشته‌شده منتقل می‌شوند.
+            {tr('duplicatesDesc')}
           </p>
-          {dups.length === 0 && <span style={{ color: 'var(--muted)' }}>تکراری‌ای پیدا نشد</span>}
+          {dups.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noDuplicates')}</span>}
           {dups.map((c) => (
             <div key={c.key} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, marginBottom: 10 }}>
               <table style={table}>
-                <thead><tr><th style={th}>عنوان</th><th style={th}>خواننده</th><th style={th}>منبع</th><th style={th}>نرخ</th><th style={th}>پخش/لایک/لیست</th><th style={th}></th></tr></thead>
-                <tbody>{c.tracks.map((t) => (
-                  <tr key={t.id}>
-                    <td style={td}>{t.title}</td>
-                    <td style={td}>{t.artistName}</td>
-                    <td style={{ ...td, direction: 'ltr' }}>{t.source}</td>
-                    <td style={td}>{t.hasStream ? `${faNum(t.bitrate)}k` : '—'}</td>
-                    <td style={td}>{faNum(t.plays)}/{faNum(t.likes)}/{faNum(t.inPlaylists)}</td>
+                <thead><tr>
+                  <th scope="col" style={th}>{tr('colTitle')}</th>
+                  <th scope="col" style={th}>{tr('colArtist')}</th>
+                  <th scope="col" style={th}>{tr('colSource')}</th>
+                  <th scope="col" style={th}>{tr('colRate')}</th>
+                  <th scope="col" style={th}>{tr('colCounts')}</th>
+                  <th scope="col" style={th}></th>
+                </tr></thead>
+                <tbody>{c.tracks.map((track) => (
+                  <tr key={track.id}>
+                    <td style={td}>{track.title}</td>
+                    <td style={td}>{track.artistName}</td>
+                    <td style={{ ...td, direction: 'ltr' }}>{track.source}</td>
+                    <td style={td}>{track.hasStream ? `${num(track.bitrate)}k` : tr('dash')}</td>
+                    <td style={td}>{num(track.plays)}/{num(track.likes)}/{num(track.inPlaylists)}</td>
                     <td style={td}>
                       {canWrite('tracks') && (
-                        <button style={btnGhost} disabled={busy === t.id} onClick={() => mergeCluster(c, t.id)}>
-                          {busy === t.id ? '…' : 'نگه‌دار و بقیه را ادغام کن'}
+                        <button style={btnGhost} disabled={busy === track.id} onClick={() => mergeCluster(c, track.id)}>
+                          {busy === track.id ? '…' : tr('keepMerge')}
                         </button>
                       )}
                     </td>
@@ -681,40 +759,45 @@ export default function AdminPage() {
       {canRead('backup') && (
         <section style={card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={h2}>پشتیبان‌ها ({faNum(backups.length)})</h2>
+            <h2 style={h2}>{tr('backupsTitle', { n: num(backups.length) })}</h2>
             {canWrite('backup') && (
               <button style={btnGhost} onClick={createBackup} disabled={busy === 'backup'}>
-                {busy === 'backup' ? '…' : 'ساخت پشتیبان'}
+                {busy === 'backup' ? '…' : tr('createBackup')}
               </button>
             )}
           </div>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
-            یک JSON از محتوا و حساب‌ها روی سرور ذخیره می‌شود (بدون نشست‌ها، کلیدهای API و راز وبهوک). فقط سوپرادمین.
+            {tr('backupsDesc')}
           </p>
           <table style={table}>
-            <thead><tr><th style={th}>فایل</th><th style={th}>حجم</th><th style={th}>زمان</th><th style={th}></th></tr></thead>
+            <thead><tr>
+              <th scope="col" style={th}>{tr('colFile')}</th>
+              <th scope="col" style={th}>{tr('colSize')}</th>
+              <th scope="col" style={th}>{tr('colTime')}</th>
+              <th scope="col" style={th}></th>
+            </tr></thead>
             <tbody>{backups.map((b) => (
               <tr key={b.name}>
                 <td style={{ ...td, direction: 'ltr' }}>{b.name}</td>
-                <td style={td}>{faNum(Math.max(1, Math.round(b.bytes / 1024)))} KB</td>
-                <td style={td}>{new Date(b.createdAt).toLocaleString('fa-IR')}</td>
-                <td style={td}><button style={btnGhost} onClick={() => downloadBackup(b.name)}>دانلود</button></td>
+                <td style={td}>{num(Math.max(1, Math.round(b.bytes / 1024)))} KB</td>
+                <td style={td}>{dateTime(b.createdAt)}</td>
+                <td style={td}><button style={btnGhost} onClick={() => downloadBackup(b.name)}>{tr('download')}</button></td>
               </tr>
             ))}</tbody>
           </table>
-          {backups.length === 0 && <span style={{ color: 'var(--muted)' }}>پشتیبانی ساخته نشده</span>}
+          {backups.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noBackups')}</span>}
         </section>
       )}
 
       {canRead('jobs') && (
         <section style={card}>
-          <h2 style={h2}>کارهای زمان‌بندی‌شده ({faNum(schedJobs.length)})</h2>
+          <h2 style={h2}>{tr('jobsTitle', { n: num(schedJobs.length) })}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
-            زمان‌بند درون‌فرایندی هر دقیقه کارهای سررسیده را اجرا می‌کند (اجرای منبع، پشتیبان). فاصله بر حسب دقیقه است.
+            {tr('jobsDesc')}
           </p>
           {canWrite('tracks') && (
             <button style={{ ...btnGhost, marginBottom: 10 }} onClick={genAutoPlaylists} disabled={busy === 'gen'}>
-              {busy === 'gen' ? '…' : 'تولید پلی‌لیست خودکار (هفتگی/ماهانه)'}
+              {busy === 'gen' ? '…' : tr('generatePlaylists')}
             </button>
           )}
           {canWrite('jobs') && (
@@ -724,78 +807,97 @@ export default function AdminPage() {
               createJob(String(fd.get('name') ?? ''), String(fd.get('type') ?? 'source.run'), String(fd.get('key') ?? ''), Number(fd.get('interval') ?? 360));
               e.currentTarget.reset();
             }} style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-              <input name="name" placeholder="نام (مثلا اجرای شبانه)" style={input} required />
-              <select name="type" defaultValue="source.run" style={{ ...input, maxWidth: 220 }}>
-                <option value="source.run">اجرای منبع</option>
-                <option value="backup">پشتیبان</option>
-                <option value="playlist.generate">تولید پلی‌لیست خودکار</option>
+              <input name="name" aria-label={tr('jobNamePlaceholder')} placeholder={tr('jobNamePlaceholder')} style={input} required />
+              <select name="type" aria-label={tr('colType')} defaultValue="source.run" style={{ ...input, maxWidth: 220 }}>
+                <option value="source.run">{tr('jobTypeSource')}</option>
+                <option value="backup">{tr('jobTypeBackup')}</option>
+                <option value="playlist.generate">{tr('jobTypePlaylist')}</option>
               </select>
-              <input name="key" placeholder="source key (برای اجرای منبع)" style={input} />
-              <input name="interval" type="number" min={5} defaultValue={360} style={{ ...input, maxWidth: 150 }} />
-              <button style={btn}>افزودن</button>
+              <input name="key" aria-label={tr('sourceKeyPlaceholder')} placeholder={tr('sourceKeyPlaceholder')} dir="ltr" style={input} />
+              <input name="interval" type="number" aria-label={tr('colInterval')} min={5} defaultValue={360} style={{ ...input, maxWidth: 150 }} />
+              <button style={btn}>{tr('add')}</button>
             </form>
           )}
           <table style={table}>
-            <thead><tr><th style={th}>نام</th><th style={th}>نوع</th><th style={th}>فاصله</th><th style={th}>آخرین اجرا</th><th style={th}>وضعیت</th><th style={th}></th></tr></thead>
+            <thead><tr>
+              <th scope="col" style={th}>{tr('colName')}</th>
+              <th scope="col" style={th}>{tr('colType')}</th>
+              <th scope="col" style={th}>{tr('colInterval')}</th>
+              <th scope="col" style={th}>{tr('colLastRun')}</th>
+              <th scope="col" style={th}>{tr('colStatus')}</th>
+              <th scope="col" style={th}></th>
+            </tr></thead>
             <tbody>{schedJobs.map((j) => (
               <tr key={j.id}>
                 <td style={td}>{j.name}</td>
                 <td style={{ ...td, direction: 'ltr' }}>{j.type}{j.payload?.key ? ` (${j.payload.key})` : ''}</td>
-                <td style={td}>{faNum(j.intervalMinutes)} د</td>
-                <td style={td}>{j.lastRunAt ? new Date(j.lastRunAt).toLocaleString('fa-IR') : '—'}</td>
+                <td style={td}>{tr('minutesShortAdmin', { n: num(j.intervalMinutes) })}</td>
+                <td style={td}>{j.lastRunAt ? dateTime(j.lastRunAt) : tr('dash')}</td>
                 <td style={{ ...td, color: j.lastStatus === 'OK' ? 'var(--accent)' : j.lastStatus === 'FAILED' ? '#e05565' : 'var(--muted)' }}>
-                  {j.enabled ? '' : 'غیرفعال — '}{j.lastStatus ?? '—'}
+                  {j.enabled ? '' : `${tr('disabled')} — `}{j.lastStatus ?? tr('dash')}
                 </td>
                 <td style={td}>
                   {canWrite('jobs') && (
                     <>
-                      <button style={btnGhost} disabled={busy === j.id} onClick={() => runJob(j.id)}>{busy === j.id ? '…' : 'اجرا'}</button>{' '}
-                      <button style={btnGhost} onClick={() => toggleJob(j.id, !j.enabled)}>{j.enabled ? 'غیرفعال' : 'فعال'}</button>{' '}
-                      <button style={btnGhost} onClick={() => deleteJob(j.id)}>حذف</button>
+                      <button style={btnGhost} disabled={busy === j.id} onClick={() => runJob(j.id)}>{busy === j.id ? '…' : tr('runAction')}</button>{' '}
+                      <button style={btnGhost} onClick={() => toggleJob(j.id, !j.enabled)}>{j.enabled ? tr('disabled') : tr('enabled')}</button>{' '}
+                      <button style={btnGhost} onClick={() => deleteJob(j.id)}>{tr('deleteAction')}</button>
                     </>
                   )}
                 </td>
               </tr>
             ))}</tbody>
           </table>
-          {schedJobs.length === 0 && <span style={{ color: 'var(--muted)' }}>کاری ثبت نشده</span>}
+          {schedJobs.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noJobs')}</span>}
         </section>
       )}
 
       {canRead('audit') && (
         <section style={card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={h2}>گزارش رویدادها ({faNum(audit.length)})</h2>
-            <button style={btnGhost} onClick={exportAudit}>خروجی CSV</button>
+            <h2 style={h2}>{tr('auditTitle', { n: num(audit.length) })}</h2>
+            <button style={btnGhost} onClick={exportAudit}>{tr('exportCsv')}</button>
           </div>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
-            هر تغییر ادمین با کنشگر و هدف ثبت میشود — ۵۰ مورد اخیر.
+            {tr('auditDesc')}
           </p>
           <table style={table}>
-            <thead><tr><th style={th}>زمان</th><th style={th}>کنشگر</th><th style={th}>عملیات</th><th style={th}>هدف</th></tr></thead>
+            <thead><tr>
+              <th scope="col" style={th}>{tr('colTime')}</th>
+              <th scope="col" style={th}>{tr('colActor')}</th>
+              <th scope="col" style={th}>{tr('colAction')}</th>
+              <th scope="col" style={th}>{tr('colTarget')}</th>
+            </tr></thead>
             <tbody>{audit.map((a) => (
               <tr key={a.id}>
-                <td style={td}>{new Date(a.createdAt).toLocaleString('fa-IR')}</td>
-                <td style={{ ...td, direction: 'ltr' }}>{a.actorEmail ?? '—'}</td>
+                <td style={td}>{dateTime(a.createdAt)}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{a.actorEmail ?? tr('dash')}</td>
                 <td style={{ ...td, direction: 'ltr' }}>{a.action}</td>
-                <td style={{ ...td, direction: 'ltr' }}>{a.targetType ? `${a.targetType}:${(a.targetId ?? '').slice(0, 8)}` : '—'}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{a.targetType ? `${a.targetType}:${(a.targetId ?? '').slice(0, 8)}` : tr('dash')}</td>
               </tr>
             ))}</tbody>
           </table>
-          {audit.length === 0 && <span style={{ color: 'var(--muted)' }}>هنوز رویدادی ثبت نشده</span>}
+          {audit.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noAudit')}</span>}
           {canWrite('audit') && (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12, flexWrap: 'wrap' }}>
-              <label style={{ fontSize: 13, color: 'var(--muted)' }}>نگه‌داشت گزارش (روز، ۰ = همیشه):</label>
-              <input type="number" min={0} value={auditDays} onChange={(e) => setAuditDays(Number(e.target.value))} style={{ ...input, width: 90 }} />
-              <button style={btnGhost} onClick={saveRetention}>ذخیره</button>
-              <button style={btnGhost} onClick={purgeAuditNow}>حذف قدیمی‌ها</button>
+              <label htmlFor="audit-retention" style={{ fontSize: 13, color: 'var(--muted)' }}>{tr('retentionLabel')}</label>
+              <input
+                id="audit-retention"
+                type="number"
+                min={0}
+                value={auditDays}
+                onChange={(e) => setAuditDays(Number(e.target.value))}
+                style={{ ...input, width: 90 }}
+              />
+              <button style={btnGhost} onClick={saveRetention}>{tr('save')}</button>
+              <button style={btnGhost} onClick={purgeAuditNow}>{tr('purgeOld')}</button>
             </div>
           )}
         </section>
       )}
 
       <p style={{ color: 'var(--muted)', fontSize: 12 }}>
-        فقط اعداد واقعی از جدولها — هیچ metric ساختگیای در این پنل ممنوع است.
+        {tr('adminFooter')}
       </p>
     </main>
   );
@@ -811,7 +913,7 @@ const input: React.CSSProperties = { background: 'var(--bg)', border: '1px solid
 const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
 const table: React.CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: 13 };
 const th: React.CSSProperties = { textAlign: 'start', color: 'var(--muted)', padding: '6px 8px', borderBottom: '1px solid var(--border)' };
-const td: React.CSSProperties = { padding: '6px 8px', borderBottom: '1px solid var(--border)', direction: 'ltr', textAlign: 'start' };
+const td: React.CSSProperties = { padding: '6px 8px', borderBottom: '1px solid var(--border)', textAlign: 'start' };
 const row: React.CSSProperties = { display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', padding: '8px 0' };
 const twoCols: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
 const formGrid: React.CSSProperties = { display: 'grid', gap: 8 };

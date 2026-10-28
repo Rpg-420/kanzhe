@@ -3,6 +3,7 @@ import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { requirePermission } from './acl';
 import { getConfigNumber, setConfigValue } from './config';
+import { csvCell } from './lib';
 
 /** Settings key for the audit retention window (days; 0 = keep forever). */
 export const AUDIT_RETENTION_KEY = 'auditRetentionDays';
@@ -109,10 +110,6 @@ export async function registerAuditRoutes(app: FastifyInstance) {
       orderBy: { createdAt: 'desc' },
       take,
     });
-    const csvCell = (v: unknown): string => {
-      const s = v === null || v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v);
-      return `"${s.replace(/"/g, '""')}"`;
-    };
     const header = ['createdAt', 'actorEmail', 'action', 'targetType', 'targetId', 'before', 'after', 'meta'].map(csvCell).join(',');
     const rows = entries.map((e) =>
       [e.createdAt.toISOString(), e.actorEmail, e.action, e.targetType, e.targetId, e.before, e.after, e.meta].map(csvCell).join(','),

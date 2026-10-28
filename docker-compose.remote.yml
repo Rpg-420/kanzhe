@@ -2,18 +2,24 @@
 # Jamio Music — production / remote host recipe.
 #
 #   DOMAIN=music.example.com POSTGRES_PASSWORD=$(openssl rand -hex 24) \
+#   ADMIN_BOOTSTRAP_EMAIL=you@example.com \
 #     docker compose -f docker-compose.remote.yml up -d --build
 #
 # Differences from the dev docker-compose.yml:
 #   • nothing but Caddy (80/443) is published — the DB and the API are reachable
 #     only on the internal network;
 #   • Caddy terminates TLS automatically (Let's Encrypt) for $DOMAIN and serves
-#     the web app at / and the API at /api/* (+ /docs) on the same origin;
-#   • every service restarts unless stopped.
+#     the web app at / and the API at /api/* on the same origin. The Swagger UI
+#     is NOT published in production (use an SSH tunnel for /docs);
+#   • every service restarts unless stopped;
+#   • the first account whose email matches ADMIN_BOOTSTRAP_EMAIL becomes
+#     superadmin — without it, the all-important first registration is open to
+#     whoever reaches the server first.
 #
 # Required env (put them in a .env file next to this compose file; never commit):
 #   DOMAIN               public hostname, e.g. music.example.com
 #   POSTGRES_PASSWORD    database password
+#   ADMIN_BOOTSTRAP_EMAIL  the account that owns the instance
 # Optional:
 #   COMPOSE_PROJECT_NAME to namespace volumes if you host several stacks.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -33,12 +39,12 @@ services:
       timeout: 5s
       retries: 10
 
-  # One-shot: apply the Prisma schema (and the pg_trgm extension) before the API starts.
+  # One-shot: apply the committed Prisma migrations before the API starts.
   migrate:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    command: ['npx', 'prisma', 'db', 'push', '--schema', 'apps/api/prisma/schema.prisma', '--skip-generate']
+    command: ['npx', 'tsx', 'apps/api/scripts/migrate.ts']
     environment:
       DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD}@postgres:5432/jamiomusic?schema=public
     depends_on:
@@ -50,14 +56,35 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     restart: unless-stopped
+    init: true
     environment:
       DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD}@postgres:5432/jamiomusic?schema=public
       PORT: '4001'
+      CORS_ORIGINS: https://${DOMAIN:?set DOMAIN in .env}
+      # Behind Caddy every request arrives from the proxy; trust X-Forwarded-For
+      # so auth rate limiting is per client, not shared by all users.
+      TRUST_PROXY: '1'
+      ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:?set ADMIN_BOOTSTRAP_EMAIL in .env}
+    volumes:
+      - quarantine:/app/apps/api/.quarantine
+      - backups:/app/apps/api/backups
+      # Local archive files survive redeploys; point admin "import-dir" at /media.
+      - ./media:/media:ro
     depends_on:
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4001/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
 
   web:
     build:
@@ -67,10 +94,22 @@ services:
         # Baked into the client bundle — must be the public origin.
         NEXT_PUBLIC_API_URL: https://${DOMAIN:?set DOMAIN in .env}
     restart: unless-stopped
+    init: true
     environment:
       PORT: '3000'
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
 
   caddy:
     image: caddy:2-alpine
@@ -90,5 +129,7 @@ services:
 
 volumes:
   pgdata:
+  quarantine:
+  backups:
   caddy_data:
   caddy_config:

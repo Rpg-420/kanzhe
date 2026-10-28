@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { Prisma } from '@prisma/client';
 import crypto from 'node:crypto';
 import { prisma } from './db';
-import { hashPassword, verifyPassword, createSession, userFromRequest } from './auth';
+import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession } from './auth';
 import { slugify, probeStream } from './lib';
 import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText } from './lib/search-core';
 import { SOURCES, recordVariant } from './sourcer';
@@ -16,37 +16,58 @@ export async function registerRoutes(app: FastifyInstance) {
   }));
 
   // ── auth ────────────────────────────────────────────────────────────────
-  app.post('/api/v1/auth/register', async (req, reply) => {
+  app.post('/api/v1/auth/register', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req, reply) => {
     if (!(await getConfigFlag('registrationEnabled', true))) {
       return reply.code(403).send({ error: 'ثبتنام در حال حاضر غیرفعال است.' });
     }
-    const { email, password, displayName } = (req.body ?? {}) as Record<string, string>;
-    if (!email?.includes('@') || !password || password.length < 8 || !displayName?.trim()) {
+    const { email, password, displayName } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof email !== 'string' || !email.includes('@') || typeof password !== 'string' || password.length < 8 || typeof displayName !== 'string' || !displayName.trim()) {
       return reply.code(400).send({ error: 'ایمیل معتبر، رمز حداقل ۸ کاراکتر و نام نمایشی لازم است.' });
     }
-    const exists = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+    const normalizedEmail = email.toLowerCase();
+    const exists = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (exists) return reply.code(409).send({ error: 'این ایمیل قبلا ثبت شده.' });
+    // ADMIN_BOOTSTRAP_EMAIL pins the owner account. Falling back to "first
+    // registrant wins" keeps a local `docker compose up` usable, but on a public
+    // host it hands superadmin to whoever finds the server first — warn loudly.
+    const bootstrapEmail = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
     const isFirst = (await prisma.user.count()) === 0;
+    const role = bootstrapEmail ? (normalizedEmail === bootstrapEmail ? 'superadmin' : 'user') : isFirst ? 'superadmin' : 'user';
+    if (!bootstrapEmail && isFirst) {
+      console.warn('[auth] ADMIN_BOOTSTRAP_EMAIL is not set — the first registered account became superadmin.');
+    }
+
     const user = await prisma.user.create({
       data: {
-        email: email.toLowerCase(),
+        email: normalizedEmail,
         displayName: displayName.trim(),
-        passwordHash: hashPassword(password),
-        role: isFirst ? 'superadmin' : 'user',
+        passwordHash: await hashPassword(password),
+        role,
       },
     });
     const { token } = await createSession(user.id);
     return { token, user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role } };
   });
 
-  app.post('/api/v1/auth/login', async (req, reply) => {
-    const { email, password } = (req.body ?? {}) as Record<string, string>;
-    const user = await prisma.user.findUnique({ where: { email: email?.toLowerCase() ?? '' } });
-    if (!user || !verifyPassword(password ?? '', user.passwordHash)) {
+  app.post('/api/v1/auth/login', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const { email, password } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      return reply.code(400).send({ error: 'ایمیل و رمز لازم است.' });
+    }
+    const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+    if (!user || !(await verifyPassword(password, user.passwordHash))) {
       return reply.code(401).send({ error: 'ایمیل یا رمز اشتباه است.' });
     }
     const { token } = await createSession(user.id);
     return { token, user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role } };
+  });
+
+  /** Revoke the bearer session that made this request. */
+  app.post('/api/v1/auth/logout', async (req, reply) => {
+    const token = bearerToken(req.headers);
+    if (!token) return reply.code(401).send({ error: 'unauthenticated' });
+    await revokeSession(token);
+    return { ok: true };
   });
 
   app.get('/api/v1/auth/me', async (req, reply) => {
@@ -56,13 +77,23 @@ export async function registerRoutes(app: FastifyInstance) {
   });
 
   // ── tracks ──────────────────────────────────────────────────────────────
-  app.get('/api/v1/tracks', async (req) => {
-    const { q } = (req.query ?? {}) as { q?: string };
+  app.get('/api/v1/tracks', async (req, reply) => {
+    const { q, ids } = (req.query ?? {}) as { q?: string; ids?: string };
     const select = {
       id: true, slug: true, title: true, artistName: true, albumTitle: true,
       coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true,
       source: true, sourceId: true, isFeatured: true, artistId: true,
     } as const;
+
+    // Queue hydration: DeviceSync stores only track ids, so the player asks for
+    // exactly those rows and relies on the response order to rebuild its queue.
+    const wanted = ids ? [...new Set(ids.split(',').map((id) => id.trim()).filter(Boolean))] : [];
+    if (wanted.length > 0) {
+      if (wanted.length > 100) return reply.code(400).send({ error: 'حداکثر ۱۰۰ شناسه در هر درخواست.' });
+      const rows = await prisma.track.findMany({ where: { id: { in: wanted } }, select });
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      return { tracks: wanted.map((id) => byId.get(id)).filter((row) => row !== undefined) };
+    }
 
     const raw = q?.trim();
     if (!raw) {

@@ -1,16 +1,17 @@
 /**
  * Realtime room sync — WebSocket hub (Phase 3).
- * Protocol: client connects to /api/v1/rooms/ws with Bearer token in the
- * `token` query param; server validates the session, joins the socket to the
- * member's room channel, and broadcasts `room` state snapshots on every
- * add/next/leave. Clients that send `"next"` / `"skip"` trigger the same
- * server-side actions as the REST routes (host/adder guard applies).
+ * Protocol: the client opens /api/v1/rooms/ws and sends
+ * `{"type":"auth","token":"<session>"}` as its first message (the token must
+ * not ride in the URL, where proxies log it). The server validates the session,
+ * joins the socket to the member's room channel, and broadcasts `room` state
+ * snapshots on every add/next/leave. Clients that send `"next"` / `"skip"`
+ * trigger the same server-side actions as the REST routes (host/adder guard
+ * applies). Connections that do not authenticate within 10s are closed.
  */
 import type { FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
-import crypto from 'node:crypto';
 import { prisma } from './db';
-import { userFromRequest } from './auth';
+import { userFromRequest, type AuthedUser } from './auth';
 
 interface Channel {
   sockets: Set<import('ws').WebSocket>;
@@ -54,27 +55,43 @@ export async function broadcastRoom(roomId: string) {
 
 export async function registerRoomWs(app: FastifyInstance) {
   await app.register(websocket);
-  app.get('/api/v1/rooms/ws', { websocket: true }, async (socket: import('ws').WebSocket, req: any) => {
-    const { token } = req.query as { token?: string };
-    if (!token) { socket.close(4401, 'token required'); return; }
-    const fakeReq = { headers: { authorization: `Bearer ${token}` } } as never;
-    const user = await userFromRequest(fakeReq);
-    if (!user) { socket.close(4401, 'invalid session'); return; }
-    const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
-    if (!member) { socket.close(4404, 'not in a room'); return; }
+  app.get('/api/v1/rooms/ws', { websocket: true }, (socket: import('ws').WebSocket) => {
+    let user: AuthedUser | null = null;
+    let roomId: string | null = null;
 
-    const roomId = member.roomId;
-    const channel = channels.get(roomId) ?? { sockets: new Set() };
-    channel.sockets.add(socket);
-    channels.set(roomId, channel);
+    const authTimer = setTimeout(() => {
+      if (!user) socket.close(4401, 'auth required');
+    }, 10_000);
+    authTimer.unref?.();
 
-    await broadcastRoom(roomId); // initial snapshot
+    const join = async (rawToken: string) => {
+      const fakeReq = { headers: { authorization: `Bearer ${rawToken}` } } as never;
+      user = await userFromRequest(fakeReq);
+      if (!user) { socket.close(4401, 'invalid session'); return; }
+      const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
+      if (!member) { socket.close(4404, 'not in a room'); return; }
+      roomId = member.roomId;
+      const channel = channels.get(roomId) ?? { sockets: new Set() };
+      channel.sockets.add(socket);
+      channels.set(roomId, channel);
+      await broadcastRoom(roomId); // initial snapshot
+    };
 
     socket.on('message', async (raw: Buffer) => {
       try {
-        const msg = JSON.parse(raw.toString()) as { type?: string };
-        if (msg.type === 'add' && typeof (msg as any).trackId === 'string') {
-          const track = await prisma.track.findUnique({ where: { id: (msg as any).trackId } });
+        const msg = JSON.parse(raw.toString()) as { type?: string; token?: unknown; trackId?: unknown };
+        if (!user) {
+          if (msg.type === 'auth' && typeof msg.token === 'string') {
+            clearTimeout(authTimer);
+            await join(msg.token);
+          } else {
+            socket.close(4401, 'auth required');
+          }
+          return;
+        }
+        if (!roomId) return;
+        if (msg.type === 'add' && typeof msg.trackId === 'string') {
+          const track = await prisma.track.findUnique({ where: { id: msg.trackId } });
           if (!track) return;
           const position = await prisma.roomQueueItem.count({ where: { roomId, played: false } });
           await prisma.roomQueueItem.create({ data: { roomId, trackId: track.id, addedById: user.id, position } });
@@ -95,7 +112,8 @@ export async function registerRoomWs(app: FastifyInstance) {
     });
 
     socket.on('close', () => {
-      channels.get(roomId)?.sockets.delete(socket);
+      clearTimeout(authTimer);
+      if (roomId) channels.get(roomId)?.sockets.delete(socket);
     });
   });
 }

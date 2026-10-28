@@ -3,7 +3,10 @@
 /** Listen Together — polling-based room sync (v1). Create/join by code,
  * everyone sees the same queue, anyone adds, host/adder advances. */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { faNum } from '@jamiomusic/core';
+import Link from 'next/link';
+import { formatDuration } from '@jamiomusic/core';
+import { usePlayer, type PlayerTrack } from '../player';
+import { LocaleToggle, useLocale } from '../i18n';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
 
@@ -17,11 +20,18 @@ interface RoomState {
 }
 
 export default function RoomPage() {
+  const { locale, t: tr, num } = useLocale();
+  const trRef = useRef(tr);
+  trRef.current = tr;
+  const player = usePlayer();
+  /** Effects subscribe once; this keeps them pointed at the live API object. */
+  const playerRef = useRef(player);
+  playerRef.current = player;
+  const { playing, position } = player.state;
   const [token, setToken] = useState<string | null>(null);
   const [state, setState] = useState<RoomState | null>(null);
   const [catalog, setCatalog] = useState<Array<{ id: string; title: string; artistName: string }>>([]);
   const [msg, setMsg] = useState('');
-  const audioRef = useRef<HTMLAudioElement>(null);
 
   const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
 
@@ -41,16 +51,26 @@ export default function RoomPage() {
     if (!token) return;
     refresh();
     fetch(`${API}/api/v1/tracks`).then((r) => r.json()).then((d) => setCatalog(d.tracks ?? [])).catch(() => {});
-    // real-time: WebSocket snapshot on every add/next/leave
-    const wsUrl = `${API.replace(/^http/, 'ws')}/api/v1/rooms/ws?token=${token}`;
+    // real-time: WebSocket snapshot on every add/next/leave. The session token is
+    // sent as the first message (never in the URL, where proxies would log it).
+    const wsUrl = `${API.replace(/^http/, 'ws')}/api/v1/rooms/ws`;
     let ws: WebSocket | null = null;
     let closed = false;
     let retry: ReturnType<typeof setTimeout>;
     const connect = () => {
       if (closed) return;
       ws = new WebSocket(wsUrl);
-      ws.onmessage = (e) => { try { setState(JSON.parse(e.data)); } catch {} };
-      ws.onclose = () => { if (!closed) retry = setTimeout(connect, 3000); };
+      ws.onopen = () => ws?.send(JSON.stringify({ type: 'auth', token }));
+      ws.onmessage = (e) => {
+        try {
+          const d = JSON.parse(e.data) as { type?: string; inRoom?: boolean; room?: RoomState['room'] };
+          // Snapshots are `{ type: 'room', room }`; REST state is `{ inRoom, room }`.
+          if (d.type === 'room' && d.room) setState({ inRoom: true, room: d.room });
+          else setState(d as RoomState);
+        } catch { /* malformed frame */ }
+      };
+      // 4401 = bad session, 4404 = not in a room — reconnecting cannot fix those.
+      ws.onclose = (e) => { if (!closed && e.code !== 4401 && e.code !== 4404) retry = setTimeout(connect, 3000); };
       ws.onerror = () => ws?.close();
     };
     connect();
@@ -58,51 +78,93 @@ export default function RoomPage() {
   }, [token, refresh]);
 
   const api = async (path: string, body?: unknown) => {
-    const res = await fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(`${API}${path}`, {
+      method: 'POST',
+      // Only declare a JSON body when one is actually sent — Fastify rejects an
+      // empty body that claims to be application/json.
+      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...H() },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
     const d = await res.json().catch(() => ({}));
-    if (!res.ok) setMsg(d.error ?? 'خطا'); else setMsg('');
+    if (!res.ok) setMsg(d.error ?? trRef.current('error')); else setMsg('');
     refresh();
     return d;
   };
 
-  if (!token) return <main id="main" style={wrap}><p style={{ color: 'var(--muted)' }}>برای اتاق ابتدا از صفحهی اصلی وارد شو.</p></main>;
 
-  const front = state?.room?.queue?.[0];
-  const frontSrc = front
-    ? (front.track.streamUrl.startsWith('http') ? front.track.streamUrl : `${API}${front.track.streamUrl}`)
-    : null;
+  const front = state?.inRoom ? state.room?.queue?.[0] : undefined;
+  const roomTracks: PlayerTrack[] = (state?.inRoom ? state.room?.queue ?? [] : []).map((q) => ({
+    id: q.track.id,
+    title: q.track.title,
+    artistName: q.track.artistName,
+    coverUrl: q.track.coverUrl,
+    streamUrl: q.track.streamUrl,
+    duration: q.track.duration,
+  }));
+  const roomTracksRef = useRef<PlayerTrack[]>([]);
+  roomTracksRef.current = roomTracks;
 
-  // auto-advance: when the broadcast front changes, everyone plays it
+  // The broadcast queue is authoritative: when the front item changes, everyone
+  // plays it. Adding to the back of the queue does not restart the current song.
+  const frontItemId = front?.id ?? null;
   useEffect(() => {
-    const a = audioRef.current;
-    if (!a) return;
-    if (frontSrc) {
-      if (a.getAttribute('src') !== frontSrc) { a.src = frontSrc; void a.play().catch(() => {}); }
-    } else {
-      a.pause();
-      a.removeAttribute('src');
-    }
-  }, [frontSrc]);
+    const p = playerRef.current;
+    if (!frontItemId) { p.stop(); return; }
+    p.playQueue(roomTracksRef.current, 0);
+  }, [frontItemId]);
+
+  // A natural end asks the server to advance; returning true keeps the provider
+  // from guessing a "next" of its own (only the host/adder may advance).
+  const nextRef = useRef<() => void>(() => {});
+  nextRef.current = () => { void api('/api/v1/rooms/next'); };
+  useEffect(() => playerRef.current.onEnded(() => { nextRef.current(); return true; }), []);
+
+  // Leaving the room page ends room playback (the dock is hidden here, so
+  // nothing else would offer transport controls).
+  useEffect(() => () => { playerRef.current.stop(); }, []);
+
+  const header = (
+    <header style={headerRow}>
+      <h1 style={{ fontSize: 24, margin: 0 }}>{tr('roomTitle')}</h1>
+      <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <LocaleToggle />
+        <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
+      </span>
+    </header>
+  );
+
+  if (!token) {
+    return (
+      <main id="main" style={wrap}>
+        {header}
+        <p style={{ color: 'var(--muted)' }}>{tr('roomNeedsLogin')}</p>
+      </main>
+    );
+  }
 
   return (
     <main id="main" style={wrap}>
-      <header style={headerRow}>
-        <h1 style={{ fontSize: 24, margin: 0 }}>🎧 شنیدن با هم</h1>
-        <a href="/" style={{ color: 'var(--accent)' }}>← پلیر</a>
-      </header>
-      {msg && <p style={msgStyle}>{msg}</p>}
+      {header}
+      {msg && <p style={msgStyle} role="alert">{msg}</p>}
 
       {!state?.inRoom && (
         <div style={twoCols}>
           <form onSubmit={(e) => { e.preventDefault(); api('/api/v1/rooms', { title: new FormData(e.currentTarget).get('title') }); }} style={card}>
-            <b>ساخت اتاق</b>
-            <input name="title" placeholder="نام اتاق…" style={input} />
-            <button style={btn}>بساز</button>
+            <b>{tr('createRoomTitle')}</b>
+            <input name="title" aria-label={tr('createRoomTitle')} placeholder={tr('roomNamePlaceholder')} style={input} />
+            <button style={btn}>{tr('createRoomAction')}</button>
           </form>
           <form onSubmit={(e) => { e.preventDefault(); api('/api/v1/rooms/join', { code: new FormData(e.currentTarget).get('code') }); }} style={card}>
-            <b>عضویت با کد</b>
-            <input name="code" placeholder="کد اتاق (مثل A1B2C3)" style={input} />
-            <button style={btn}>بپیوند</button>
+            <b>{tr('joinRoomTitle')}</b>
+            <input
+              name="code"
+              aria-label={tr('joinRoomTitle')}
+              placeholder={tr('roomCodePlaceholder')}
+              autoComplete="off"
+              autoCapitalize="characters"
+              style={input}
+            />
+            <button style={btn}>{tr('joinRoomAction')}</button>
           </form>
         </div>
       )}
@@ -116,43 +178,69 @@ export default function RoomPage() {
                 <span style={{ ...codeBox, fontFamily: 'monospace' }}>{state.room.code}</span>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
-                <button style={btn} onClick={() => api('/api/v1/rooms/next')}>بعدی</button>
-                <button style={btnGhost} onClick={async () => { await api('/api/v1/rooms/leave'); }}>ترک اتاق</button>
+                <button style={btn} onClick={() => api('/api/v1/rooms/next')}>{tr('next')}</button>
+                <button style={btnGhost} onClick={async () => { await api('/api/v1/rooms/leave'); player.stop(); }}>{tr('leaveRoom')}</button>
               </div>
             </div>
             <p style={{ color: 'var(--muted)', fontSize: 13, margin: '8px 0 0' }}>
-              میزبان: {state.room.host} · اعضا: {faNum(state.room.members.length)} نفر ({state.room.members.join('، ')})
+              {tr('hostMembers', { host: state.room.host, n: num(state.room.members.length), names: state.room.members.join(tr('listSeparator')) })}
             </p>
           </section>
 
           <section style={card}>
-            <h2 style={h2}>صف مشترک ({faNum(state.room.queue.length)})</h2>
+            <h2 style={h2}>{tr('sharedQueue', { n: num(state.room.queue.length) })}</h2>
             <ol style={{ listStyle: 'none', padding: 0 }}>
               {state.room.queue.map((q, i) => (
                 <li key={q.id} style={{ ...row, fontWeight: i === 0 ? 700 : 400 }}>
                   {i === 0 ? '▶ ' : ''}{q.track.title} — {q.track.artistName}
-                  <span style={{ color: 'var(--muted)', fontSize: 12, marginInlineStart: 8 }}>(بهخواهش {q.addedBy})</span>
+                  <span style={{ color: 'var(--muted)', fontSize: 12, marginInlineStart: 8 }}>{tr('addedBy', { name: q.addedBy })}</span>
                 </li>
               ))}
-              {state.room.queue.length === 0 && <li style={{ color: 'var(--muted)' }}>صف خالی است — از زیر اضافه کن</li>}
+              {state.room.queue.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('roomQueueEmpty')}</li>}
             </ol>
           </section>
 
           <section style={card}>
-            <h2 style={h2}>افزودن به صف</h2>
+            <h2 style={h2}>{tr('addToQueue')}</h2>
             <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 4 }}>
-              {catalog.slice(0, 20).map((t) => (
-                <li key={t.id} style={row}>
-                  {t.title} — <span style={{ color: 'var(--muted)' }}>{t.artistName}</span>
-                  <button style={btnGhost} onClick={() => api('/api/v1/rooms/queue', { trackId: t.id })}>+</button>
+              {catalog.slice(0, 20).map((track) => (
+                <li key={track.id} style={row}>
+                  {track.title} — <span style={{ color: 'var(--muted)' }}>{track.artistName}</span>
+                  <button
+                    style={btnGhost}
+                    onClick={() => api('/api/v1/rooms/queue', { trackId: track.id })}
+                    aria-label={`${tr('addToQueue')}: ${track.title}`}
+                  >+</button>
                 </li>
               ))}
             </ul>
           </section>
 
           {front && (
-            <audio ref={audioRef} src={frontSrc ?? undefined} autoPlay onEnded={() => api('/api/v1/rooms/next')}
-              onPlay={() => setMsg('')} controls style={{ position: 'fixed', bottom: 12, insetInline: 12, width: 'calc(100% - 24px)', zIndex: 10 }} />
+            <div style={transport} role="region" aria-label={tr('roomSyncedPlayback')}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {front.track.title} — {front.track.artistName}
+                </div>
+                <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('roomSyncedPlayback')}</div>
+              </div>
+              <button style={btn} onClick={() => player.toggle()} aria-label={playing ? tr('pause') : tr('play')}>{playing ? '⏸' : '▶'}</button>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(front.track.duration || 0, 1)}
+                value={Math.min(position, Math.max(front.track.duration || 0, 1))}
+                onChange={(e) => player.seek(Number(e.target.value))}
+                aria-label={tr('seekPosition')}
+                style={{ flex: 1, minWidth: 120 }}
+              />
+              <span
+                style={{ color: 'var(--muted)', fontSize: 12, whiteSpace: 'nowrap' }}
+                dir="ltr"
+              >
+                {formatDuration(position, locale)} / {formatDuration(front.track.duration, locale)}
+              </span>
+            </div>
           )}
         </>
       )}
@@ -171,3 +259,4 @@ const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var
 const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' };
 const twoCols: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 };
 const codeBox: React.CSSProperties = { background: 'var(--bg)', border: '1px dashed var(--accent)', color: 'var(--accent)', borderRadius: 8, padding: '2px 10px', marginInlineStart: 10 };
+const transport: React.CSSProperties = { position: 'fixed', bottom: 12, insetInline: 12, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '10px 14px', zIndex: 10, display: 'flex', gap: 10, alignItems: 'center' };

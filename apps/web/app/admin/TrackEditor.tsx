@@ -1,12 +1,14 @@
 'use client';
 
 import { useState } from 'react';
+import { useLocale } from '../i18n';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
 
 interface T { id: string; title: string; artistName: string; coverUrl: string | null; isFeatured: boolean; }
 
 export default function TrackEditor({ t, token, H }: { t: T; token: string; H: () => Record<string, string> }) {
+  const { t: tr } = useLocale();
   const [title, setTitle] = useState(t.title);
   const [cover, setCover] = useState(t.coverUrl ?? '');
   const [featured, setFeatured] = useState(t.isFeatured);
@@ -16,22 +18,22 @@ export default function TrackEditor({ t, token, H }: { t: T; token: string; H: (
     <div style={{ display: 'grid', gap: 6, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
       <b>{t.title} — {t.artistName}</b>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} style={input} />
-        <input value={cover} onChange={(e) => setCover(e.target.value)} placeholder="cover url" style={{ ...input, flex: 2 }} />
+        <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label={tr('fieldTitle')} style={input} />
+        <input value={cover} onChange={(e) => setCover(e.target.value)} aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} dir="ltr" style={{ ...input, flex: 2 }} />
         <button style={btn} onClick={async () => {
           const res = await fetch(`${API}/api/v1/admin/tracks/${t.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ title, coverUrl: cover, isFeatured: featured }) });
-          setSaved(res.ok ? 'ذخیره ✓' : 'خطا');
-        }}>ذخیره</button>
+          setSaved(res.ok ? `${tr('save')} ✓` : tr('error'));
+        }}>{tr('save')}</button>
         <button style={btnGhost} onClick={async () => {
           const res = await fetch(`${API}/api/v1/admin/tracks/${t.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ isFeatured: !featured }) });
-          if (res.ok) { setFeatured(!featured); setSaved(featured ? 'از ویژه خارج شد' : 'ویژه شد'); }
-        }}>{featured ? 'خروج از ویژه' : 'ویژه'}</button>
+          if (res.ok) { setFeatured(!featured); setSaved(featured ? tr('unfeaturedState') : tr('featuredState')); }
+        }}>{featured ? tr('unfeatureAction') : tr('featureAction')}</button>
         <button style={{ ...btnGhost, color: '#e05565' }} onClick={async () => {
-          if (!confirm(`«${t.title}» به قرنطینه برود؟ (قابل بازیابی)`)) return;
+          if (!confirm(tr('quarantineConfirm', { title: t.title }))) return;
           const res = await fetch(`${API}/api/v1/admin/tracks/${t.id}/delete`, { method: 'POST', headers: H() });
-          setSaved(res.ok ? 'به قرنطینه رفت' : 'خطا');
-        }}>حذف</button>
-        {saved && <span style={{ color: 'var(--accent)', alignSelf: 'center' }}>{saved}</span>}
+          setSaved(res.ok ? tr('quarantined') : tr('error'));
+        }}>{tr('deleteAction')}</button>
+        {saved && <span role="status" style={{ color: 'var(--accent)', alignSelf: 'center' }}>{saved}</span>}
       </div>
     </div>
   );

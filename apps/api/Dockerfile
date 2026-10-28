@@ -2,18 +2,31 @@
 FROM node:22-slim
 
 WORKDIR /app
-ENV NODE_ENV=production
 
-# Workspace manifests first, for better layer caching.
-COPY package.json package-lock.json* ./
+# Workspace manifests first, for better layer caching. npm ci validates the
+# lockfile against *every* workspace, so each one must be present.
+COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY apps/mobile/package.json apps/mobile/
 COPY packages/core/package.json packages/core/
-RUN npm install
+COPY packages/sourcer/package.json packages/sourcer/
+COPY packages/ui/package.json packages/ui/
+
+# tsx, prisma and @prisma/client are production dependencies of the API
+# workspace because this image runs the TS source directly and the migrate
+# service shells out to the Prisma CLI.
+ENV NODE_ENV=production
+# Only the API's runtime deps (plus its workspace packages) — not the web build.
+RUN npm ci --omit=dev --workspace @jamiomusic/api
 
 COPY . .
-RUN npx prisma generate --schema apps/api/prisma/schema.prisma
+RUN npx prisma generate --schema apps/api/prisma/schema.prisma \
+ && mkdir -p apps/api/.quarantine apps/api/backups \
+ && chown -R node:node /app
+USER node
 
 EXPOSE 4001
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||4001)+'/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["npm", "run", "start", "--workspace", "apps/api"]

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createReadStream, statSync } from 'node:fs';
 import { prisma } from './db';
 import { SOURCES, runSource, sourceHealth, persist } from './sourcer';
-import { slugify, probeStream } from './lib';
+import { slugify, probeStream, why } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
 import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
 import { backoffFor } from './downloads';
@@ -12,7 +12,14 @@ import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 
 const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
-const quarantineFile = (id: string) => path.join(QUARANTINE_DIR, `${id}.json`);
+const QUARANTINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Resolve a quarantine file, refusing ids that could escape the directory. */
+function quarantineFile(id: string): string | null {
+  if (!QUARANTINE_ID.test(id)) return null;
+  const file = path.resolve(QUARANTINE_DIR, `${id}.json`);
+  return file.startsWith(QUARANTINE_DIR + path.sep) ? file : null;
+}
 
 export async function registerAdminRoutes(app: FastifyInstance) {
   /** SourcesHealth — live ledgers, not simulated rows. */
@@ -43,8 +50,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       const res = await runSource(key, 15);
       await auditFromReq(req, 'source.run', { type: 'source', id: key }, undefined, { saved: res.saved, seen: res.seen });
       return { ok: true, ...res };
-    } catch (err: any) {
-      return reply.code(500).send({ error: err?.message ?? String(err) });
+    } catch (err) {
+      console.warn('[admin] source run failed:', err);
+      return reply.code(500).send({ error: why(err) });
     }
   });
 
@@ -209,8 +217,10 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track) return reply.code(404).send({ error: 'not found' });
+    const file = quarantineFile(id);
+    if (!file) return reply.code(400).send({ error: 'invalid id' });
     fs.mkdirSync(QUARANTINE_DIR, { recursive: true });
-    fs.writeFileSync(quarantineFile(id), JSON.stringify({ ...track, _quarantinedAt: new Date().toISOString() }, null, 2));
+    fs.writeFileSync(file, JSON.stringify({ ...track, _quarantinedAt: new Date().toISOString() }, null, 2));
     await prisma.track.delete({ where: { id } });
     await auditFromReq(req, 'track.delete', { type: 'track', id }, track, undefined);
     return { ok: true, quarantined: true };
@@ -236,6 +246,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const file = quarantineFile(id);
+    if (!file) return reply.code(400).send({ error: 'invalid id' });
     if (!fs.existsSync(file)) return reply.code(404).send({ error: 'not found' });
     const t = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, any>;
     let artistId: string | null = (t.artistId as string) ?? null;
@@ -255,8 +266,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
           isFeatured: Boolean(t.isFeatured),
         },
       });
-    } catch (err: any) {
-      return reply.code(409).send({ error: err?.message ?? 'restore failed' });
+    } catch (err) {
+      return reply.code(409).send({ error: why(err) || 'restore failed' });
     }
     fs.unlinkSync(file);
     await auditFromReq(req, 'track.restore', { type: 'track', id: t.id }, undefined, { title: t.title, artistName: t.artistName });

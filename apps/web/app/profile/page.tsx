@@ -2,7 +2,8 @@
 
 /** Public profile & insights — family profiles, follows, release radar, all from real tables. */
 import { useCallback, useEffect, useState } from 'react';
-import { faNum, type Track } from '@jamiomusic/core';
+import Link from 'next/link';
+import type { Track } from '@jamiomusic/core';
 import {
   Button,
   Card,
@@ -15,6 +16,7 @@ import {
   mutedText,
   pageWrap,
 } from '@jamiomusic/ui';
+import { LocaleToggle, useLocale } from '../i18n';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
 
@@ -35,6 +37,7 @@ const iconBtn: React.CSSProperties = {
 };
 
 export default function ProfilePage() {
+  const { t: tr, num, date } = useLocale();
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<{ displayName: string; email: string; role: string } | null>(null);
   const [likes, setLikes] = useState<Track[]>([]);
@@ -106,8 +109,8 @@ export default function ProfilePage() {
       body: JSON.stringify({ name: newName.trim() }),
     });
     const d = await res.json().catch(() => ({}));
-    if (!res.ok) { setProfMsg(d.error ?? 'خطا در ساخت پروفایل'); return; }
-    setProfMsg(`پروفایل «${d.profile.name}» ساخته شد`);
+    if (!res.ok) { setProfMsg(d.error ?? tr('profileCreateError')); return; }
+    setProfMsg(tr('profileCreated', { name: d.profile.name }));
     setNewName('');
     load();
   };
@@ -120,7 +123,7 @@ export default function ProfilePage() {
   const deleteProfile = async (id: string) => {
     const res = await fetch(`${API}/api/v1/profiles/${id}`, { method: 'DELETE', headers: H() });
     const d = await res.json().catch(() => ({}));
-    if (!res.ok) { setProfMsg(d.error ?? 'خطا در حذف'); return; }
+    if (!res.ok) { setProfMsg(d.error ?? tr('profileDeleteError')); return; }
     setProfMsg('');
     load();
   };
@@ -133,35 +136,53 @@ export default function ProfilePage() {
       body: JSON.stringify({ title: impTitle, text: impText }),
     });
     const d = await res.json().catch(() => ({}));
-    if (!res.ok) { setImpMsg(d.error ?? 'خطا در ورود'); return; }
+    if (!res.ok) { setImpMsg(d.error ?? tr('importError')); return; }
     const unmatched = (d.unmatched ?? []).length;
-    setImpMsg(`«${d.playlist.title}» ساخته شد — ${faNum((d.matched ?? []).length)} تطبیق${unmatched ? `، ${faNum(unmatched)} بدون تطبیق` : ''}`);
+    setImpMsg(
+      tr('imported', { title: d.playlist.title, matched: num((d.matched ?? []).length) }) +
+        (unmatched ? tr('unmatchedSuffix', { n: num(unmatched) }) : ''),
+    );
     setImpText('');
     setImpTitle('');
   };
 
-  if (!token) return <main id="main" style={pageWrap}><p style={mutedText}>برای پروفایل ابتدا وارد شو.</p></main>;
+  const header = (title: string) => (
+    <PageHeader
+      title={title}
+      right={(
+        <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <LocaleToggle />
+          <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
+        </span>
+      )}
+    />
+  );
+
+  if (!token) {
+    return (
+      <main id="main" style={pageWrap}>
+        {header(tr('profileTitle'))}
+        <p style={mutedText}>{tr('profileLoginRequired')}</p>
+      </main>
+    );
+  }
 
   const activeName = profiles.find((p) => p.id === activeProfile)?.name;
 
   return (
     <main id="main" style={pageWrap}>
-      <PageHeader
-        title={`پروفایل${me ? `: ${me.displayName}` : ''}`}
-        right={<a href="/" style={{ color: 'var(--accent)' }}>← پلیر</a>}
-      />
+      {header(`${tr('profileTitle')}${me ? `: ${me.displayName}` : ''}`)}
 
       <Card>
-        <SectionTitle>خانواده — پروفایل‌های این حساب</SectionTitle>
-        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>
-          هر عضو خانواده یک پروفایل دارد؛ لایک‌ها و تاریخچهٔ پخش هرکدام جداست. پروفایل پیش‌فرض حذف نمی‌شود.
-        </p>
+        <SectionTitle>{tr('familyTitle')}</SectionTitle>
+        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('familyDesc')}</p>
         <ul style={{ listStyle: 'none', padding: 0, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {profiles.map((p) => (
             <li key={p.id} style={{ ...chip, display: 'flex', alignItems: 'center', gap: 6 }}>
               <button
                 onClick={() => switchProfile(p.id)}
-                title="این پروفایل را فعال کن"
+                aria-pressed={p.id === activeProfile}
+                aria-label={`${p.name} — ${tr('activateProfile')}`}
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -171,47 +192,46 @@ export default function ProfilePage() {
                   fontFamily: 'inherit',
                 }}
               >
-                {p.name}{p.isDefault ? ' (پیش‌فرض)' : ''}{p.kidMode ? ' · کودک' : ''}
+                {p.name}{p.isDefault ? ` ${tr('defaultTag')}` : ''}{p.kidMode ? ` · ${tr('kidTag')}` : ''}
               </button>
               {!p.isDefault && (
-                <button onClick={() => makeDefault(p.id)} title="پیش‌فرض کن" style={iconBtn}>☆</button>
+                <button onClick={() => makeDefault(p.id)} title={tr('makeDefault')} aria-label={tr('makeDefault')} style={iconBtn}>☆</button>
               )}
               {!p.isDefault && (
-                <button onClick={() => deleteProfile(p.id)} title="حذف" style={iconBtn}>×</button>
+                <button onClick={() => deleteProfile(p.id)} title={tr('deleteAction')} aria-label={`${tr('deleteAction')} ${p.name}`} style={iconBtn}>×</button>
               )}
             </li>
           ))}
-          {profiles.length === 0 && <li style={mutedText}>هنوز پروفایلی نداری (با اولین بازدید ساخته می‌شود)</li>}
+          {profiles.length === 0 && <li style={mutedText}>{tr('noProfiles')}</li>}
         </ul>
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
           <input
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="نام عضو جدید"
+            placeholder={tr('newMemberPlaceholder')}
+            aria-label={tr('newMemberPlaceholder')}
             style={{ ...field, flex: 1 }}
           />
-          <Button onClick={createProfile}>افزودن</Button>
+          <Button onClick={createProfile}>{tr('add')}</Button>
         </div>
-        {profMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }}>{profMsg}</p>}
+        {profMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{profMsg}</p>}
       </Card>
 
       <Card>
-        <SectionTitle>🔔 رادار ریلیز (۱۴ روز اخیر)</SectionTitle>
+        <SectionTitle>{tr('releasesTitle')}</SectionTitle>
         <ul style={{ listStyle: 'none', padding: 0 }}>
           {notifs.map((n) => (
             <li key={n.trackId} style={listRow}>
               <b>{n.artistName}</b> — {n.title}
-              <span style={{ ...mutedText, fontSize: 12, marginInlineStart: 8 }}>
-                {new Date(n.at).toLocaleDateString('fa-IR')}
-              </span>
+              <span style={{ ...mutedText, fontSize: 12, marginInlineStart: 8 }}>{date(n.at)}</span>
             </li>
           ))}
-          {notifs.length === 0 && <li style={mutedText}>ریلیز جدیدی از فالوها نیست (یا هنوز کسی را فالو نکردی)</li>}
+          {notifs.length === 0 && <li style={mutedText}>{tr('noReleases')}</li>}
         </ul>
       </Card>
 
       <Card>
-        <SectionTitle>هنرمندهای فالوشده ({faNum(follows.length)})</SectionTitle>
+        <SectionTitle>{tr('followedArtistsTitle', { n: num(follows.length) })}</SectionTitle>
         <ul style={{ listStyle: 'none', padding: 0, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {follows.map((a) => (
             <li key={a.id} style={{ ...chip, display: 'flex', alignItems: 'center' }}>
@@ -219,58 +239,59 @@ export default function ProfilePage() {
               <button
                 onClick={() => unfollow(a.id)}
                 style={{ background: 'transparent', color: 'var(--muted)', border: 'none', cursor: 'pointer', fontSize: 14, marginInlineStart: 6 }}
-                title="آنفالو"
+                title={tr('unfollow')}
+                aria-label={`${tr('unfollow')} ${a.name}`}
               >
                 ×
               </button>
             </li>
           ))}
-          {follows.length === 0 && <li style={mutedText}>از پلیر هنرمندها را فالو کن تا ریلیزهایشان اینجا بیاید</li>}
+          {follows.length === 0 && <li style={mutedText}>{tr('noFollows')}</li>}
         </ul>
       </Card>
 
       <Card>
-        <SectionTitle>آمار واقعی {activeName ? `— پروفایل «${activeName}»` : 'من'}</SectionTitle>
+        <SectionTitle>{activeName ? tr('statsTitleProfile', { name: activeName }) : tr('statsTitleMe')}</SectionTitle>
         <p style={mutedText}>
-          {faNum(likes.length)} لایک · {faNum(recent.length)} پخش اخیر
+          {tr('statsCounts', { likes: num(likes.length), recent: num(recent.length) })}
         </p>
       </Card>
 
       <Card>
-        <SectionTitle>لایک‌شده‌ها ({faNum(likes.length)})</SectionTitle>
+        <SectionTitle>{tr('likedTitle', { n: num(likes.length) })}</SectionTitle>
         <ul style={{ listStyle: 'none', padding: 0 }}>
-          {likes.map((t) => <li key={t.id} style={listRow}>♪ {t.title} — <MutedText>{t.artistName}</MutedText></li>)}
-          {likes.length === 0 && <li style={mutedText}>این پروفایل هنوز چیزی لایک نکرده</li>}
+          {likes.map((track) => <li key={track.id} style={listRow}>♪ {track.title} — <MutedText>{track.artistName}</MutedText></li>)}
+          {likes.length === 0 && <li style={mutedText}>{tr('nothingLiked')}</li>}
         </ul>
       </Card>
 
       <Card>
-        <SectionTitle>پخش‌های اخیر</SectionTitle>
+        <SectionTitle>{tr('recentPlays')}</SectionTitle>
         <ul style={{ listStyle: 'none', padding: 0 }}>
-          {recent.map((t) => <li key={t.id} style={listRow}>{t.title} — <MutedText>{t.artistName}</MutedText></li>)}
-          {recent.length === 0 && <li style={mutedText}>تاریخچه‌ای ثبت نشده</li>}
+          {recent.map((track) => <li key={track.id} style={listRow}>{track.title} — <MutedText>{track.artistName}</MutedText></li>)}
+          {recent.length === 0 && <li style={mutedText}>{tr('noHistory')}</li>}
         </ul>
       </Card>
       <Card>
-        <SectionTitle>📥 ورود پلی‌لیست (paste list)</SectionTitle>
-        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>
-          هر خط یک ترک: «خواننده - عنوان» یا فقط «عنوان». هر خط فازی با آرشیو تطبیق داده می‌شود و خط‌های بی‌نتیجه گزارش می‌شوند.
-        </p>
+        <SectionTitle>{tr('importTitle')}</SectionTitle>
+        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('importDesc')}</p>
         <input
           value={impTitle}
           onChange={(e) => setImpTitle(e.target.value)}
-          placeholder="نام پلی‌لیست (اختیاری)"
+          placeholder={tr('importNamePlaceholder')}
+          aria-label={tr('importNamePlaceholder')}
           style={{ ...field, marginBottom: 8 }}
         />
         <textarea
           value={impText}
           onChange={(e) => setImpText(e.target.value)}
-          placeholder={'1. خواننده - عنوان\n2. یک ترک دیگر'}
+          placeholder={tr('importTextPlaceholder')}
+          aria-label={tr('importTextPlaceholder')}
           rows={5}
           style={{ ...field, width: '100%', boxSizing: 'border-box', marginBottom: 8 }}
         />
-        <Button onClick={importPlaylist}>وارد کن</Button>
-        {impMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }}>{impMsg}</p>}
+        <Button onClick={importPlaylist}>{tr('importAction')}</Button>
+        {impMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{impMsg}</p>}
       </Card>
     </main>
   );

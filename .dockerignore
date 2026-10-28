@@ -11,6 +11,8 @@ coverage
 .turbo
 .quarantine
 **/.quarantine
+# runtime data belongs in volumes, never in the image
+**/backups
 # secrets stay out of the image; compose passes DATABASE_URL explicitly
 .env
 **/.env

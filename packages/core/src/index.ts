@@ -1,7 +1,10 @@
 /** @jamiomusic/core — the single contract shared by every app (web/api/mobile/desktop). */
 
 export * from './player-engine';
+export * from './stream-url';
 export * from './i18n';
+
+import { faNum, type Locale } from './i18n';
 
 
 export type TrackSource =
@@ -41,14 +44,12 @@ export interface ApiHealth {
   uptimeSeconds: number;
 }
 
-/** Persian (۰۱۲۳۴۵۶۷۸۹) digits — the ONE formatter every surface uses (docs/UI-UX.md §1). */
-export const faNum = (value: number | string): string =>
-  String(value).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
-
-/** `mm:ss` with Persian digits, for track lengths. */
-export const formatDuration = (seconds: number): string => {
+/** `mm:ss` for track lengths, in the locale's digits. */
+export const formatDuration = (seconds: number, locale: Locale = 'fa'): string => {
   const s = Math.max(0, Math.floor(seconds));
-  return `${faNum(Math.floor(s / 60))}:${faNum(String(s % 60).padStart(2, '0'))}`;
+  const mm = String(Math.floor(s / 60));
+  const ss = String(s % 60).padStart(2, '0');
+  return locale === 'fa' ? `${faNum(mm)}:${faNum(ss)}` : `${mm}:${ss}`;
 };
 
 /** Minimal typed API client — grows with the API, one place for every app. */

@@ -1,8 +1,16 @@
 /**
  * i18n — the shared locale contract. Persian-first, with English as the second
- * locale. Apps render with `dir(locale)` and look strings up with `t(locale, key)`;
- * unknown locales fall back to Persian so a bad value never blanks the UI.
+ * locale. Apps render with `dir(locale)`, look strings up with
+ * `t(locale, key, params)`, and format every number/date through the helpers
+ * here so no page hand-rolls Persian vs Latin digits.
+ *
+ * The catalog itself lives in `messages.ts`; Persian defines `MessageKey`, so a
+ * key without an English translation does not compile.
  */
+import { messages, type MessageKey } from './messages';
+
+export { messages };
+export type { MessageKey } from './messages';
 
 export type Locale = 'fa' | 'en';
 
@@ -24,123 +32,61 @@ export function localeTag(locale: Locale): string {
   return locale === 'fa' ? 'fa-IR' : 'en-US';
 }
 
-const fa = {
-  appName: 'جامیو موزیک',
-  skipToContent: 'پرش به محتوای اصلی',
-  search: 'جستوجو',
-  searchPlaceholder: 'جستوجوی آهنگ، هنرمند…',
-  login: 'ورود',
-  register: 'ثبتنام',
-  logout: 'خروج',
-  email: 'ایمیل',
-  password: 'رمز',
-  displayName: 'نام نمایشی',
-  play: 'پخش',
-  pause: 'توقف',
-  next: 'بعدی',
-  previous: 'قبلی',
-  download: 'دانلود',
-  tracks: 'ترکها',
-  playlists: 'پلیلیستها',
-  artists: 'هنرمندان',
-  profile: 'پروفایل',
-  admin: 'پنل مدیریت',
-  room: 'اتاق گوشدادن',
-  noResults: 'نتیجهای نیست',
-  pins: 'پین‌ها',
-  guest: 'مهمان',
-  wrapped: 'جمع‌بندی سال',
-  queue: 'صف پخش',
-  shuffle: 'پخش تصادفی',
-  repeat: 'تکرار',
-  speed: 'سرعت پخش',
-  sleep: 'تایمر خواب',
-  nowPlaying: 'در حال پخش',
-  quality: 'کیفیت',
-  likes: 'لایک‌شده‌ها',
-  following: 'دنبال‌شده‌ها',
-  recentPlays: 'پخش‌های اخیر',
-  follow: 'دنبال کردن',
-  unfollow: 'لغو دنبال',
-  language: 'زبان',
-  loading: 'در حال بارگذاری…',
-  error: 'خطا',
-  cancel: 'انصراف',
-  save: 'ذخیره',
-  close: 'بستن',
-  add: 'افزودن',
-  remove: 'حذف',
-  edit: 'ویرایش',
-  createPlaylist: 'پلی‌لیست جدید',
-  importPlaylist: 'ورود پلی‌لیست',
-  discover: 'کشف',
-  off: 'خاموش',
-  one: 'یکی',
-  all: 'همه',
-} as const;
+const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 
-export type MessageKey = keyof typeof fa;
-
-const en: Record<MessageKey, string> = {
-  appName: 'Jamio Music',
-  skipToContent: 'Skip to main content',
-  search: 'Search',
-  searchPlaceholder: 'Search songs, artists…',
-  login: 'Sign in',
-  register: 'Sign up',
-  logout: 'Sign out',
-  email: 'Email',
-  password: 'Password',
-  displayName: 'Display name',
-  play: 'Play',
-  pause: 'Pause',
-  next: 'Next',
-  previous: 'Previous',
-  download: 'Download',
-  tracks: 'Tracks',
-  playlists: 'Playlists',
-  artists: 'Artists',
-  profile: 'Profile',
-  admin: 'Admin',
-  room: 'Listening room',
-  noResults: 'No results',
-  pins: 'Pins',
-  guest: 'Guest',
-  wrapped: 'Year in review',
-  queue: 'Queue',
-  shuffle: 'Shuffle',
-  repeat: 'Repeat',
-  speed: 'Playback speed',
-  sleep: 'Sleep timer',
-  nowPlaying: 'Now playing',
-  quality: 'Quality',
-  likes: 'Liked',
-  following: 'Following',
-  recentPlays: 'Recent plays',
-  follow: 'Follow',
-  unfollow: 'Unfollow',
-  language: 'Language',
-  loading: 'Loading…',
-  error: 'Error',
-  cancel: 'Cancel',
-  save: 'Save',
-  close: 'Close',
-  add: 'Add',
-  remove: 'Remove',
-  edit: 'Edit',
-  createPlaylist: 'New playlist',
-  importPlaylist: 'Import playlist',
-  discover: 'Discover',
-  off: 'Off',
-  one: 'One',
-  all: 'All',
-};
-
-const DICT: Record<Locale, Record<MessageKey, string>> = { fa, en };
-
-/** Look up a message; falls back to Persian, then the key itself. */
-export function t(locale: Locale, key: MessageKey): string {
-  return DICT[locale]?.[key] ?? DICT[DEFAULT_LOCALE][key] ?? key;
+/** Persian (۰۱۲۳۴۵۶۷۸۹) digits for a string or number. */
+export function faNum(value: number | string): string {
+  return String(value).replace(/\d/g, (d) => FA_DIGITS[Number(d)]);
 }
 
-export const messages = DICT;
+/**
+ * Locale-aware number for display. Persian uses Persian digits; English uses
+ * grouped Latin digits (`Intl.NumberFormat`). Everything user-facing goes
+ * through this instead of `toLocaleString` at the call site.
+ */
+export function formatNumber(
+  locale: Locale,
+  value: number,
+  options?: Intl.NumberFormatOptions,
+): string {
+  const formatted = new Intl.NumberFormat('en-US', { useGrouping: false, ...options }).format(value);
+  return locale === 'fa' ? faNum(formatted) : formatted;
+}
+
+/** Localized date (Jalali for fa-IR via Intl, Gregorian for en-US). */
+export function formatDate(
+  locale: Locale,
+  value: string | number | Date,
+  options: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit' },
+): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat(localeTag(locale), options).format(date);
+}
+
+/** Localized date + time, for ledgers and audit rows. */
+export function formatDateTime(locale: Locale, value: string | number | Date): string {
+  return formatDate(locale, value, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export type MessageParams = Record<string, string | number>;
+
+/** Fill `{name}` placeholders; a missing param keeps the placeholder visible. */
+export function formatMessage(template: string, params?: MessageParams): string {
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    params[name] === undefined ? match : String(params[name]),
+  );
+}
+
+/** Look up a message; falls back to Persian, then the key itself. */
+export function t(locale: Locale, key: MessageKey, params?: MessageParams): string {
+  const template = messages[locale]?.[key] ?? messages[DEFAULT_LOCALE][key] ?? key;
+  return formatMessage(template, params);
+}

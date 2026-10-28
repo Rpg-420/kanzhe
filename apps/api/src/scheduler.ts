@@ -3,6 +3,7 @@ import { fulfilDownloadTasks } from './downloads';
 import { runDueJobs } from './jobs';
 import { purgeOldAudit, AUDIT_RETENTION_KEY } from './audit';
 import { getConfigNumber } from './config';
+import { pruneExpiredSessions } from './auth';
 import { why } from './lib';
 
 /**
@@ -52,6 +53,7 @@ export function startScheduler(): () => void {
   const onFulfilFail = makeReporter('[scheduler] fulfil sweep failed:');
   const onJobFail = makeReporter('[scheduler] job sweep failed:');
   const onPurgeFail = makeReporter('[scheduler] audit prune failed:');
+  const onSessionFail = makeReporter('[scheduler] session prune failed:');
   let running = false;
   const tick = async () => {
     if (running) return; // don't overlap a slow sweep
@@ -86,6 +88,13 @@ export function startScheduler(): () => void {
         if (purged > 0) console.log(`[scheduler] pruned ${purged} audit row(s) older than ${days}d`);
       } catch (err) {
         onPurgeFail.fail(err);
+      }
+      try {
+        const sessions = await pruneExpiredSessions();
+        onSessionFail.ok();
+        if (sessions > 0) console.log(`[scheduler] pruned ${sessions} expired session(s)`);
+      } catch (err) {
+        onSessionFail.fail(err);
       }
     }
     running = false;

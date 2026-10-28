@@ -11,7 +11,6 @@ export interface EngineTrack {
   id: string;
   streamUrl: string;
   duration: number;
-  [key: string]: unknown;
 }
 
 export interface PlayerState {
@@ -101,13 +100,13 @@ export class PlayerEngine {
   // ── mutations ──────────────────────────────────────────────────────────
   setQueue(tracks: EngineTrack[], startIndex = 0): void {
     this.queue = [...tracks];
-    this.order = this.shuffle ? shuffleOrder(this.queue.length) : range(this.queue.length);
     const clipped = Math.max(0, Math.min(startIndex, this.queue.length - 1));
+    this.order = this.shuffle ? shuffleOrder(this.queue.length) : range(this.queue.length);
     // Put the requested track first under shuffle so it plays immediately.
     if (this.shuffle && this.queue.length > 0) {
       this.order = [clipped, ...this.order.filter((i) => i !== clipped)];
     }
-    this.pos = 0;
+    this.pos = this.queue.length === 0 ? 0 : this.order.indexOf(clipped);
     this.position = 0;
     if (this.queue.length === 0) this.playing = false;
     this.emit();
@@ -119,6 +118,56 @@ export class PlayerEngine {
     if (p === -1) return;
     this.pos = p;
     this.position = 0;
+    this.emit();
+  }
+
+  /** Jump to a queue index and start it in one step (clicking a queue row). */
+  playAt(queueIndex: number): void {
+    const p = this.order.indexOf(queueIndex);
+    if (p === -1) return;
+    this.pos = p;
+    this.position = 0;
+    this.playing = true;
+    this.emit();
+  }
+
+  /** Move a queue entry. The track that is playing stays the current track. */
+  move(fromIndex: number, toIndex: number): void {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 || fromIndex >= this.queue.length ||
+      toIndex < 0 || toIndex >= this.queue.length
+    ) return;
+    const [moved] = this.queue.splice(fromIndex, 1);
+    this.queue.splice(toIndex, 0, moved);
+    // Order holds queue indices, so only the stored values need re-mapping —
+    // `pos` keeps pointing at the same entry of the play order.
+    this.order = this.order.map((i) => {
+      if (i === fromIndex) return toIndex;
+      if (fromIndex < toIndex) return i > fromIndex && i <= toIndex ? i - 1 : i;
+      return i >= toIndex && i < fromIndex ? i + 1 : i;
+    });
+    this.emit();
+  }
+
+  /**
+   * Remove a queue entry. Removing the current track starts the next entry in
+   * play order (or stops when the queue empties).
+   */
+  removeAt(index: number): void {
+    if (index < 0 || index >= this.queue.length) return;
+    const wasCurrent = this.currentIndex() === index;
+    this.queue.splice(index, 1);
+    this.order = this.order.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i));
+    if (this.order.length === 0) {
+      this.playing = false;
+      this.position = 0;
+      this.pos = 0;
+      this.emit();
+      return;
+    }
+    this.pos = Math.min(this.pos, this.order.length - 1);
+    if (wasCurrent) this.position = 0;
     this.emit();
   }
 

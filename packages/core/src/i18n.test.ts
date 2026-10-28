@@ -1,6 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dir, isLocale, localeTag, t, messages, LOCALES, DEFAULT_LOCALE, type Locale } from './i18n';
+import {
+  dir,
+  formatDate,
+  formatDateTime,
+  formatMessage,
+  formatNumber,
+  isLocale,
+  localeTag,
+  t,
+  messages,
+  LOCALES,
+  DEFAULT_LOCALE,
+  type Locale,
+} from './i18n';
 
 test('dir() is rtl for Persian and ltr for English', () => {
   assert.equal(dir('fa'), 'rtl');
@@ -38,4 +51,33 @@ test('every locale defines every key (no missing translations)', () => {
       );
     }
   }
+});
+
+test('every placeholder in a Persian message also exists in English', () => {
+  const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+  for (const [key, fa] of Object.entries(messages.fa)) {
+    const en = messages.en[key as keyof typeof messages.en];
+    assert.deepEqual(placeholders(en), placeholders(fa), `placeholders differ for ${key}`);
+  }
+});
+
+test('t() fills {placeholders} and keeps unknown ones visible', () => {
+  assert.equal(t('fa', 'queueTitle', { n: '۳' }), 'صف پخش (۳)');
+  assert.equal(t('en', 'queueTitle', { n: '3' }), 'Queue (3)');
+  assert.equal(formatMessage('{a} + {b}', { a: 1 }), '1 + {b}');
+});
+
+test('formatNumber speaks the locale’s digits', () => {
+  assert.equal(formatNumber('fa', 1234), '۱۲۳۴');
+  assert.equal(formatNumber('en', 1234), '1234');
+  assert.equal(formatNumber('fa', 0.75), '۰.۷۵');
+  assert.equal(formatNumber('en', 1234, { useGrouping: true }), '1,234');
+});
+
+test('formatDate renders Jalali for fa and Gregorian for en', () => {
+  const iso = '2026-10-28T12:00:00Z';
+  assert.equal(formatDate('fa', iso), '۱۴۰۵/۰۸/۰۶');
+  assert.equal(formatDate('en', iso), '10/28/2026');
+  assert.equal(formatDate('fa', 'not-a-date'), '—');
+  assert.ok(formatDateTime('en', iso).includes('2026'));
 });

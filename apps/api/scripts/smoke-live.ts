@@ -6,7 +6,7 @@
  *
  * It creates a throwaway user/keys/hooks, runs the checks, and removes
  * everything it made. Not part of `npm test` (that suite is offline); run it
- * after `prisma db push` to confirm a deployment end-to-end.
+ * after `prisma migrate deploy` to confirm a deployment end-to-end.
  */
 import http from 'node:http';
 import fs from 'node:fs';
