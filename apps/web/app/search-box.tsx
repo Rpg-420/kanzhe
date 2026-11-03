@@ -1,0 +1,211 @@
+'use client';
+
+/**
+ * Live search box for the library.
+ *
+ * The form still owns "search everything" (submit → full list), but while the
+ * visitor types it asks `/tracks?q=` for a short list and offers a play action
+ * right there — the same endpoint and the same Persian skeleton matching, so a
+ * suggestion never disagrees with the results page.
+ */
+import { useEffect, useId, useRef, useState } from 'react';
+import { formatDuration, type Track } from '@jamiomusic/core';
+import { useLocale } from './i18n';
+import { api } from './api';
+
+interface SearchBoxProps {
+  value: string;
+  onChange: (value: string) => void;
+  onSearch: (query: string) => void;
+  onPick: (track: Track, list: Track[]) => void;
+}
+
+export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps) {
+  const { t: tr } = useLocale();
+  const listId = useId();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [items, setItems] = useState<Track[]>([]);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [loading, setLoading] = useState(false);
+
+  // Debounced suggestions. A stale request is ignored, not aborted, so the last
+  // keystroke always wins even if an earlier response arrives later.
+  useEffect(() => {
+    const q = value.trim();
+    if (q.length < 2) {
+      setItems([]);
+      setOpen(false);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      void api.get<{ tracks: Track[] }>('/tracks', { q, limit: 6 }).then((res) => {
+        if (cancelled) return;
+        setItems(res.data?.tracks ?? []);
+        setActive(-1);
+        setOpen(true);
+        setLoading(false);
+      });
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [value]);
+
+  // Clicking anywhere outside closes the menu without stealing the click.
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (event: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+
+  const choose = (track: Track) => {
+    onPick(track, items);
+    setOpen(false);
+    setActive(-1);
+  };
+
+  const submit = () => {
+    setOpen(false);
+    onSearch(value);
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') {
+      setOpen(false);
+      setActive(-1);
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (!open) setOpen(true);
+      setActive((i) => Math.min(i + 1, items.length - 1));
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setActive((i) => Math.max(i - 1, -1));
+      return;
+    }
+    // Enter on a highlighted suggestion plays it; otherwise the form submits.
+    if (event.key === 'Enter' && open && active >= 0 && items[active]) {
+      event.preventDefault();
+      choose(items[active]);
+    }
+  };
+
+  return (
+    <div ref={boxRef} style={{ position: 'relative', flex: 1 }}>
+      <input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onKeyDown}
+        onFocus={() => { if (items.length > 0) setOpen(true); }}
+        placeholder={tr('searchPlaceholder')}
+        aria-label={tr('search')}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
+        autoComplete="off"
+        style={inputStyle}
+      />
+      {open && (
+        <div id={listId} role="listbox" aria-label={tr('searchSuggestions')} style={menu}>
+          <div style={menuTitle}>{tr('searchSuggestions')}</div>
+          {items.length === 0 ? (
+            <div style={empty}>{loading ? tr('loading') : tr('noResults')}</div>
+          ) : (
+            items.map((track, index) => (
+              <button
+                key={track.id}
+                id={`${listId}-${index}`}
+                type="button"
+                role="option"
+                aria-selected={index === active}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => setActive(index)}
+                onClick={() => choose(track)}
+                style={{ ...item, background: index === active ? 'var(--bg)' : 'transparent' }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={track.coverUrl ?? ''} alt="" width={34} height={34} style={cover} />
+                <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
+                  <span style={title}>{track.title}</span>
+                  <span style={subtitle}>{track.artistName}</span>
+                </span>
+                <span style={{ color: 'var(--muted)', fontSize: 11 }}>{formatDuration(track.duration)}</span>
+              </button>
+            ))
+          )}
+          <button
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={submit}
+            style={seeAll}
+          >
+            {tr('searchSeeAll')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const inputStyle: React.CSSProperties = {
+  background: 'var(--bg)',
+  border: '1px solid var(--border)',
+  color: 'var(--fg)',
+  borderRadius: 8,
+  padding: '8px 12px',
+  fontFamily: 'inherit',
+  width: '100%',
+};
+const menu: React.CSSProperties = {
+  position: 'absolute',
+  top: 'calc(100% + 4px)',
+  insetInlineStart: 0,
+  width: '100%',
+  zIndex: 60,
+  background: 'var(--card)',
+  border: '1px solid var(--border)',
+  borderRadius: 10,
+  boxShadow: '0 12px 32px rgba(0, 0, 0, 0.35)',
+  overflow: 'hidden',
+};
+const menuTitle: React.CSSProperties = { fontSize: 11, color: 'var(--muted)', padding: '8px 12px 4px' };
+const empty: React.CSSProperties = { padding: '10px 12px', color: 'var(--muted)', fontSize: 13 };
+const item: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 10,
+  width: '100%',
+  padding: '7px 12px',
+  border: 'none',
+  color: 'var(--fg)',
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+};
+const cover: React.CSSProperties = { width: 34, height: 34, borderRadius: 6, objectFit: 'cover', background: 'var(--border)' };
+const title: React.CSSProperties = { display: 'block', fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
+const subtitle: React.CSSProperties = { display: 'block', fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
+const seeAll: React.CSSProperties = {
+  width: '100%',
+  padding: '9px 12px',
+  border: 'none',
+  borderTop: '1px solid var(--border)',
+  background: 'transparent',
+  color: 'var(--accent)',
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+  fontSize: 12,
+  textAlign: 'start',
+};

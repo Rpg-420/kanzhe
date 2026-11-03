@@ -28,6 +28,7 @@ import { registerScheduleRoutes } from './jobs';
 import { registerDuplicateRoutes } from './duplicates';
 import { registerVariantRoutes } from './variants';
 import { registerProfileRoutes } from './profiles';
+import { registerAnalyticsRoutes } from './analytics';
 import { startScheduler } from './scheduler';
 
 const VERSION = '0.6.0';
@@ -95,6 +96,7 @@ await registerScheduleRoutes(app);
 await registerDuplicateRoutes(app);
 await registerVariantRoutes(app);
 await registerProfileRoutes(app);
+await registerAnalyticsRoutes(app);
 
 // Served last so every route above is in the generated document.
 await app.register(swaggerUi, { routePrefix: '/docs' });

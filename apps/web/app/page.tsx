@@ -11,6 +11,7 @@ import { formatDuration, streamProxyUrl, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from './i18n';
 import { usePlayer } from './player';
 import { SoundPanel } from './sound-panel';
+import { SearchBox } from './search-box';
 import { API, api } from './api';
 
 interface OfflinePin {
@@ -412,6 +413,14 @@ export default function PlayerPage() {
       <header style={header}>
         <h1 style={logo}>{tr('appName')}</h1>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            onClick={() => window.dispatchEvent(new Event('jm-command-open'))}
+            style={btnGhost}
+            aria-label={tr('commandPalette')}
+            title={`${tr('commandPalette')} (${tr('commandHint')})`}
+          >
+            🔍 {tr('search')} <span style={{ color: 'var(--muted)', fontSize: 11 }}>{tr('commandHint')}</span>
+          </button>
           <button onClick={() => setShowPins((v) => !v)} aria-expanded={showPins} style={{ ...btnGhost }}>📌 {tr('pins')}</button>
           {me && me.role && ['superadmin', 'editor'].includes(me.role) && (
             <Link href="/admin" style={btnGhost}>{tr('admin')}</Link>
@@ -471,10 +480,10 @@ export default function PlayerPage() {
       )}
 
       {current && (
-        <div style={nowPlaying}>
+        <div style={nowPlaying} role="region" aria-label={tr('nowPlaying')}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={current.coverUrl ?? ''} alt="" width={56} height={56} style={{ borderRadius: 8, objectFit: 'cover', background: 'var(--border)' }} />
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ flex: 1, minWidth: 200 }}>
             <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{current.title}</div>
             <div style={{ color: 'var(--muted)', fontSize: 13 }}>{current.artistName}</div>
             <input type="range" min={0} max={current.duration || 100} value={Math.min(position, current.duration || 100)}
@@ -730,7 +739,12 @@ export default function PlayerPage() {
       )}
 
       <form onSubmit={(e) => { e.preventDefault(); loadTracks(query); }} style={{ display: 'flex', gap: 8, margin: '24px 0' }} role="search">
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr('searchPlaceholder')} aria-label={tr('search')} style={{ ...input, flex: 1 }} />
+        <SearchBox
+          value={query}
+          onChange={setQuery}
+          onSearch={(q) => loadTracks(q)}
+          onPick={(track, list) => playFrom(list, track)}
+        />
         <button style={btn}>{tr('search')}</button>
       </form>
 
@@ -819,7 +833,7 @@ const input: React.CSSProperties = { background: 'var(--bg)', border: '1px solid
 const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '9px 16px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
 const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontFamily: 'inherit' };
 const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
-const nowPlaying: React.CSSProperties = { position: 'fixed', insetInline: 16, bottom: 16, zIndex: 10, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14, padding: 14, display: 'flex', gap: 14, alignItems: 'center', boxShadow: '0 8px 30px rgba(0,0,0,.45)' };
+const nowPlaying: React.CSSProperties = { position: 'fixed', insetInline: 16, bottom: 16, zIndex: 10, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14, padding: 14, display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', boxShadow: '0 8px 30px rgba(0,0,0,.45)' };
 const row: React.CSSProperties = { display: 'flex', gap: 12, alignItems: 'center', padding: '8px 10px', borderRadius: 10 };
 const chipRow: React.CSSProperties = { listStyle: 'none', padding: 0, display: 'flex', gap: 8, flexWrap: 'wrap' };
 const chip: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 999, padding: '4px 14px', fontSize: 14 };

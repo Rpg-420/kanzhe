@@ -12,6 +12,7 @@ import {
 import { LocaleProvider, SkipLink } from './i18n';
 import { PlayerProvider } from './player';
 import { PlayerDock } from './player-dock';
+import { CommandPalette } from './command-palette';
 import './globals.css';
 
 const vazir = Vazirmatn({ subsets: ['arabic', 'latin'], variable: '--font-vazir' });
@@ -39,6 +40,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <PlayerProvider>
             {children}
             <PlayerDock />
+            <CommandPalette />
           </PlayerProvider>
         </LocaleProvider>
         <script dangerouslySetInnerHTML={{ __html: `if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}))}` }} />
