@@ -49,11 +49,14 @@
       API and the web app consume them instead of local copies
 - [x] DeviceSync — `DeviceSync` model + `GET/PUT /api/v1/sync`; the web player
       resumes the last session on login and pushes state (on transport change + every 10s)
-- [scaffold] Mobile app (`apps/mobile`) — real login + auth'd playback + next, no
-      baked-in IP; full parity with the web player still pending
-- [scaffold] Desktop (Tauri v2) — real `src-tauri` crate + config + placeholder
-      icons; `tauri dev/build` needs the Rust toolchain and is untested here;
-      downloads/quality selector pending
+- [scaffold] Mobile app (`apps/mobile`) — real login + auth'd playback, prev/next,
+      ±15s seek and progress, no baked-in IP; the session token persists in
+      `expo-secure-store` and is validated on launch. Full parity with the web
+      player (profiles, rooms, offline pins) still pending.
+- [scaffold] Desktop (Tauri v2) — real `src-tauri` crate + config; `frontendDist`
+      bundles a server-address screen (not a developer's localhost), the shell has
+      a CSP, and `icon.ico`/`icon.icns` are generated. `tauri dev/build` needs the
+      Rust toolchain and is untested here; downloads/quality selector pending.
 - [x] Lyrics v1: LRCLIB fetch + cached + player pane; full-screen synced view
       (big cover + live lyric line) now shipped
 - [x] Chart ingestion wherever a real file can be resolved: Deezer charts +
@@ -78,9 +81,12 @@
       third-party *code* stays in-repo (`sourcer/`) by design, not remote
 - [x] Public API docs — OpenAPI via `@fastify/swagger`, Swagger UI at `/docs`
 - [x] Bot API keys — `/api/v1/admin/api-keys` (shown once, sha256-hashed,
-      revocable); `x-api-key` authenticates as the owner with the reduced role
-      `bot`. Ingest **webhooks** — `/api/v1/admin/webhooks`, HMAC-signed
-      fire-and-forget POSTs on `ingest.completed` / `download.fulfilled`
+      revocable, optionally expiring); `x-api-key` authenticates as the reduced
+      role `bot` **and is constrained by the key's own scopes** (`module`,
+      `module:read|write`, `read|write`, `*`) — storing scopes without checking
+      them made every key a superadmin key. Ingest **webhooks** —
+      `/api/v1/admin/webhooks`, HMAC-signed (`sha256=<hex>`) fire-and-forget POSTs
+      on `ingest.completed` / `download.fulfilled`, with a secret-rotation route
 - [x] Runtime config flags — `GET /api/v1/config` (public) and
       `/api/v1/admin/config`; `registrationEnabled` gates `/auth/register`
 - [x] **Per-module ACL** — `acl.ts` role×module×action matrix
@@ -100,8 +106,10 @@
       (7/30d) into one upserted public `Playlist` per kind, surfaced on the home
       page via the public `GET /api/v1/playlists/discover` rail
 - [x] **Duplicate merge approval queue** — `/api/v1/admin/duplicates` clusters
-      tracks by consonant skeleton; merge re-points plays/likes/playlist/room
-      references to a chosen canonical track and is audited (`track.merge`)
+      tracks by consonant skeleton; a transactional merge re-points
+      plays/likes/playlist/room **and profile likes/history, track variants and
+      download tasks** to a chosen canonical track, supports a `dryRun` preview,
+      and is audited (`track.merge`) only when it actually ran
 - [x] **Playlist porting** — `POST /api/v1/playlists/import` paste-a-list that
       fuzzy-matches each line against the archive (unknowns returned, never faked)
 - [x] **Quality ladder** — `TrackVariant` keeps every probe-gated stream a source
@@ -149,7 +157,7 @@
 - [x] WebSocket room auth moved out of the URL (first-message `{type:"auth"}`)
 
 **Verified on 2026-10-28:** `npm run typecheck` (now covers
-`apps/api/scripts`), `npm test` (19 API tests) and `npm run build` are green;
+`apps/api/scripts`), `npm test` (19 API tests at the time) and `npm run build` are green;
 the committed migration SQL is byte-identical to
 `prisma migrate diff --from-empty --to-schema-datamodel`; the Next standalone
 bundle (with `outputFileTracingRoot` pinned to the monorepo root) starts and
@@ -276,8 +284,79 @@ shells and a Docker build were **not** exercised here.
 - The in-process scheduler runs every 60s (webhook retries, download auto-fulfil,
   due jobs); disable with `JAMIO_SCHEDULER=0`, retune with `JAMIO_SCHEDULER_MS`.
 - JSON backups are written to `apps/api/backups/` (git-ignored) and downloaded
-  from the panel by a superadmin.
+  from the panel by a superadmin. With `JAMIO_BACKUP_KEY` set they are encrypted
+  with AES-256-GCM; without a key, `passwordHash` is stripped and the snapshot is
+  marked `restorable: false` (reset passwords after restoring). Sessions, API-key
+  hashes and plaintext webhook secrets are never included. Restore with
+  `npm run restore --workspace apps/api -- <backup.json>`; it is additive and
+  skips rows that already exist.
 - Remote deploy: copy `docker-compose.remote.yml` + `deploy/Caddyfile`, set
   `DOMAIN` and `POSTGRES_PASSWORD` in a sibling `.env`, then
   `docker compose -f docker-compose.remote.yml up -d --build`. Only Caddy is
-  published; the API is served under `/api/*` (+ `/docs`) on the same origin.
+  published; the API is served under `/api/*` on the same origin. Swagger UI is
+  **not** proxied in production (the route exists in the API but Caddy does not
+  expose `/docs`).
+
+## Hardening pass — 2026-11-01
+
+A full audit of the code (not the docs) drove this pass. The headings below are
+the concrete changes; anything that was only claimed before is now either real
+or explicitly marked as not exercised.
+
+- **SSRF guard** — IPv6 is parsed into its eight groups, so `::ffff:7f00:1`,
+  `::ffff:127.0.0.1`, NAT64 (`64:ff9b::/96`), 6to4, Teredo, unique-local,
+  link-local and documentation/benchmark ranges are all rejected; redirect hops
+  are re-checked. Tests cover every textual spelling.
+- **Media ranges** — an inverted range (`bytes=500-100`) now returns `416`
+  instead of the rest of the file; the chunk cap and suffix handling are tested.
+- **Local import** — reads only inside `JAMIO_IMPORT_DIR` (default `./imports`),
+  with containment checks, async `readdir`, a 500-file cap, a 500 MB per-file
+  cap and a 512 KB cover cap. It is no longer an arbitrary-filesystem reader.
+- **Webhooks** — signatures use `sha256=<hex>` (the documented format), and
+  `POST /api/v1/admin/webhooks/:id/rotate-secret` rotates a leaked secret.
+- **Backups** — encrypted with AES-256-GCM when `JAMIO_BACKUP_KEY` is set;
+  otherwise `passwordHash` is stripped and the file is marked `restorable: false`.
+- **API keys** — scopes are sanitized, enforced through `scopesAllow`, and keys
+  can expire (`expiresAt`); a bot key is constrained by its own scopes, never by
+  the owner's role.
+- **Database** — new indexes (`Like.trackId`, `PlayEvent(userId, playedAt)`), a
+  partial unique index for one default profile per account, `ApiKey.expiresAt`
+  and `RoomQueueItem.startedAt`; migration
+  `20261101000000_hardening`. The migration is applied from scratch in CI.
+- **Duplicate merge** — one transaction, transfers profile likes/history, track
+  variants and download tasks as well as plays/likes/playlists/rooms, supports
+  `dryRun`, and the admin UI previews the counts and asks for confirmation.
+- **Sourcer** — upserts by the real identity (`title, artistName`), falls back on
+  slug collisions, isolates per-item failures and refuses a second concurrent run
+  of the same source.
+- **Scheduler** — `pg_try_advisory_xact_lock` excludes a second replica from the
+  same tick, the transaction timeout is raised so a long source/backup sweep is
+  not aborted mid-run (which used to release the lock early), and the
+  audit-prune clock advances only after a successful prune.
+- **Player** — turning shuffle off keeps the current track; a listen is recorded
+  from the deck's `playing` event (a failed stream never counts); switching
+  quality keeps the position.
+- **Rooms** — the WebSocket reconnects with exponential backoff (and stops on
+  4401), REST polls every 5s as a fallback, leaving closes the socket, empty
+  channels are dropped, `startedAt` lets a late joiner seek mid-track, and the
+  hourly sweep deletes rooms that have had no members for 24h.
+- **Web UI** — real like/unlike and follow/unfollow with optimistic rollback,
+  nav links to `/room` and `/profile`, a canonical `/track/[id]` share page,
+  CSP + security headers, and a service worker that streams range slices instead
+  of buffering a whole pinned track.
+- **Mobile** — the missing `index.js` entry point and `src/config.ts` exist,
+  the token persists in `expo-secure-store` and is validated on launch, and the
+  player gained prev/next, ±15s seek, a progress bar and duration display.
+- **Desktop** — `frontendDist` points at a bundled server-address screen instead
+  of a developer's `localhost`; the shell has a real CSP and the bundlers get
+  generated `icon.ico` / `icon.icns`.
+- **CI** — lint/typecheck/test/build plus a Postgres service job that runs
+  `prisma validate` and `prisma migrate deploy` from an empty database.
+
+**Verified on 2026-11-01:** `npm run typecheck`, `npm test` (core 49, sourcer
+15, ui 3, api 29 — **96 tests**) and `npm run build` are green. A live Postgres
+16 container also ran `prisma migrate deploy` from an empty database, the
+duplicate-default-profile branch, encrypted backup creation, additive restore
+(encrypted and plaintext), profile like/unlike, room `startedAt`, scoped/expired
+API keys, webhook rotation, and import-dir containment. Still **not** exercised
+here: the full Docker image build, the Tauri build and the mobile app.

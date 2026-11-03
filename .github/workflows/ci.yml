@@ -20,12 +20,44 @@ jobs:
         run: npx prisma generate --schema apps/api/prisma/schema.prisma
       - name: Typecheck
         run: npm run typecheck
+      - name: Lint
+        run: npm run lint
       - name: Test
         run: npm test
       # The production images are only as good as the build step they skip, so
       # build the real thing here instead of discovering it on the server.
       - name: Build
         run: npm run build
+
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: jamio
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/jamio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Validate schema
+        run: npx prisma validate --schema apps/api/prisma/schema.prisma
+      - name: Apply migrations from scratch
+        run: npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
 
   docker:
     runs-on: ubuntu-latest
