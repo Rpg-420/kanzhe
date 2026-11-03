@@ -8,8 +8,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { LocaleToggle, useLocale } from '../i18n';
 import TrackEditor from './TrackEditor';
+import { API, authHeaders } from '../api';
 
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
+// Admin talks to the API with raw fetch on purpose: exports answer with a Blob,
+// several endpoints read the status code itself, and none of that fits the
+// JSON-only client. The base URL and the token still come from app/api.ts.
 
 interface SourceRow { key: string; label: string; strategy: string; enabled: boolean; lastRunAt: string | null; totalItems: number; runs: number }
 interface JobRow { id: string; source: string; status: string; itemsCount: number; message: string | null; createdAt: string }
@@ -54,7 +57,7 @@ export default function AdminPage() {
   const canRead = (m: string) => (mine[m] ?? []).includes('read');
   const canWrite = (m: string) => (mine[m] ?? []).includes('write');
 
-  const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
+  const H = authHeaders;
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -343,6 +346,26 @@ export default function AdminPage() {
 
   async function mergeCluster(cluster: DupCluster, keepId: string) {
     const mergeIds = cluster.tracks.filter((track) => track.id !== keepId).map((track) => track.id);
+    if (mergeIds.length === 0) return;
+    const keep = cluster.tracks.find((track) => track.id === keepId);
+    setBusy(keepId);
+    // Dry run first: merging is destructive, so show what will move (and to
+    // which title) before touching a row.
+    const preview = await fetch(`${API}/api/v1/admin/duplicates/merge`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() },
+      body: JSON.stringify({ keepId, mergeIds, dryRun: true }),
+    });
+    const p = await preview.json().catch(() => ({}));
+    setBusy('');
+    if (!preview.ok) { setMsg(p.error ?? tr('error')); return; }
+    const moved = p.moved ?? {};
+    const confirmed = window.confirm(tr('mergeConfirm', {
+      title: keep?.title ?? '',
+      n: num(mergeIds.length),
+      plays: num(moved.plays ?? 0),
+      likes: num(moved.likes ?? 0),
+    }));
+    if (!confirmed) return;
     setBusy(keepId);
     const res = await fetch(`${API}/api/v1/admin/duplicates/merge`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...H() },
@@ -685,7 +708,7 @@ export default function AdminPage() {
         </form>
         <div style={{ display: 'grid', gap: 8 }}>
           {editList.map((track) => (
-            <TrackEditor key={track.id} t={track} token={token!} H={H} />
+            <TrackEditor key={track.id} t={track} />
           ))}
         </div>
       </section>

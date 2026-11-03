@@ -8,11 +8,13 @@
  * Audio requests arrive with `Range: bytes=...`; they are answered here from the
  * pinned full file so playback and seeking work with no network at all.
  */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL_CACHE = `jm-shell-${VERSION}`;
 const MEDIA_CACHE = 'jm-media';
 const API_CACHE = 'jm-api';
 const SHELL = ['/', '/icon.svg'];
+/** Keep the offline library bounded; a cache with no ceiling fills the disk. */
+const MAX_MEDIA_ENTRIES = 200;
 /** Public GET endpoints whose JSON is safe and useful to keep offline. */
 const CACHEABLE_API = new Set(['/api/v1/tracks', '/api/v1/rails', '/api/v1/playlists/discover']);
 
@@ -47,6 +49,15 @@ self.addEventListener('message', (e) => {
 });
 
 /** Download the whole file once (no Range) so later range requests can slice it. */
+async function trimMediaCache(cache) {
+  const keys = await cache.keys();
+  if (keys.length <= MAX_MEDIA_ENTRIES) return;
+  // Cache API has no LRU; drop the oldest inserted entries first.
+  for (const key of keys.slice(0, keys.length - MAX_MEDIA_ENTRIES)) {
+    await cache.delete(key);
+  }
+}
+
 async function pin(url) {
   const cache = await caches.open(MEDIA_CACHE);
   if (await cache.match(url)) return;
@@ -54,6 +65,7 @@ async function pin(url) {
     const res = await fetch(url, { cache: 'reload' });
     if (res.ok && res.status === 200) {
       await cache.put(url, res.clone());
+      await trimMediaCache(cache);
       return;
     }
   } catch {
@@ -83,28 +95,52 @@ async function fromPinnedAudio(request, url) {
 
   const m = /bytes=(\d+)-(\d*)/.exec(range);
   if (!m) return hit;
-  let body;
-  try {
-    body = await hit.arrayBuffer();
-  } catch {
-    // Opaque legacy entry: no slicing possible. Offline it still plays from the
-    // start; online prefer the real network response.
+  // An opaque legacy entry has no readable body. Offline it still plays from the
+  // start; online prefer the real network response.
+  if (!hit.body) {
     if (navigator.onLine === false) return hit;
     return fetch(request);
   }
-  const size = body.byteLength;
+  const size = Number(hit.headers.get('Content-Length')) || 0;
   const start = Number(m[1]);
-  const end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
-  if (!Number.isFinite(start) || start >= size || end < start) {
+  const end = m[2] ? Number(m[2]) : (size ? size - 1 : Number.MAX_SAFE_INTEGER);
+  if (!Number.isFinite(start) || start < 0 || (size && start >= size) || end < start) {
     return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
   }
-  return new Response(body.slice(start, end + 1), {
+  // Slice the stream instead of buffering the whole track in memory: a pinned
+  // 100 MB file used to be copied into an ArrayBuffer for every seek.
+  const reader = hit.body.getReader();
+  let offset = 0;
+  const body = new ReadableStream({
+    async start(controller) {
+      try {
+        while (offset <= end) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.length === 0) continue;
+          const chunkStart = offset;
+          offset += value.length;
+          if (offset - 1 < start) continue;
+          const from = Math.max(0, start - chunkStart);
+          const to = Math.min(value.length, end - chunkStart + 1);
+          if (to > from) controller.enqueue(value.slice(from, to));
+        }
+        controller.close();
+      } catch (err) {
+        controller.error(err);
+      } finally {
+        reader.cancel().catch(() => {});
+      }
+    },
+    cancel() { reader.cancel().catch(() => {}); },
+  });
+  return new Response(body, {
     status: 206,
     headers: {
       'Content-Type': hit.headers.get('Content-Type') || 'audio/mpeg',
-      'Content-Range': `bytes ${start}-${end}/${size}`,
+      'Content-Range': `bytes ${start}-${end === Number.MAX_SAFE_INTEGER ? '*' : end}/${size || '*'}`,
       'Accept-Ranges': 'bytes',
-      'Content-Length': String(end - start + 1),
+      ...(end !== Number.MAX_SAFE_INTEGER && size ? { 'Content-Length': String(end - start + 1) } : {}),
     },
   });
 }
@@ -145,7 +181,7 @@ self.addEventListener('fetch', (e) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
 
-  if (url.pathname.startsWith('/api/v1/media/')) {
+  if (url.pathname.startsWith('/api/v1/media/') || url.pathname.startsWith('/api/v1/stream/')) {
     e.respondWith(fromPinnedAudio(request, url));
     return;
   }

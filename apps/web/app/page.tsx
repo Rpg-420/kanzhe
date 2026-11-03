@@ -7,17 +7,46 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { formatDuration, resolveStreamUrl, type Track } from '@jamiomusic/core';
+import { formatDuration, streamProxyUrl, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from './i18n';
 import { usePlayer } from './player';
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
+import { SoundPanel } from './sound-panel';
+import { API, api } from './api';
 
 interface OfflinePin {
   id: string;
   title: string;
   /** Absolute URL — the exact key the service worker caches and <audio> requests. */
   url: string;
+}
+
+interface Rails {
+  weeklyTop: Track[];
+  dailyMix: Track[];
+  featured: Track[];
+}
+
+interface CuratedPlaylist {
+  id: string;
+  title: string;
+  description: string | null;
+  coverUrl: string | null;
+  isAuto: boolean;
+  items: Array<{ track: Track }>;
+}
+
+interface FamilyProfile {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  kidMode: boolean;
+}
+
+interface StreamVariant {
+  id: string;
+  url: string;
+  bitrate: number;
+  isDefault: boolean;
 }
 
 export default function PlayerPage() {
@@ -44,55 +73,53 @@ export default function PlayerPage() {
   const [lyrics, setLyrics] = useState<string | null>(null);
   const [showLyrics, setShowLyrics] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
-  const [rails, setRails] = useState<{ weeklyTop: Track[]; dailyMix: Track[]; featured: Track[] } | null>(null);
-  const [curated, setCurated] = useState<Array<{ id: string; title: string; description: string | null; coverUrl: string | null; isAuto: boolean; items: Array<{ track: Track }> }>>([]);
+  const [soundOpen, setSoundOpen] = useState(false);
+  const [rails, setRails] = useState<Rails | null>(null);
+  const [curated, setCurated] = useState<CuratedPlaylist[]>([]);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [sleepLeft, setSleepLeft] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [showNowPlaying, setShowNowPlaying] = useState(false);
-  const [variants, setVariants] = useState<Array<{ id: string; url: string; bitrate: number; isDefault: boolean }>>([]);
-  const [chosenVariant, setChosenVariant] = useState<string | null>(null);
-  const [profiles, setProfiles] = useState<Array<{ id: string; name: string; isDefault: boolean; kidMode: boolean }>>([]);
+  const [variants, setVariants] = useState<StreamVariant[]>([]);
+  const [chosenTier, setChosenTier] = useState<string | null>(null);
+  const [profiles, setProfiles] = useState<FamilyProfile[]>([]);
   const [activeProfile, setActiveProfile] = useState<string | null>(null);
+  /** Real like/follow state — the old buttons fired a POST and always said "done". */
+  const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
+  const [followedArtists, setFollowedArtists] = useState<Set<string>>(new Set());
   const dragItemRef = useRef<string | null>(null);
   /** The family profile a like is attributed to (survives re-renders). */
   const activeProfileRef = useRef<string | null>(null);
 
-  const authHeaders = useCallback(
-    (): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}),
-    [token],
-  );
-
   const loadTracks = useCallback(async (q = '') => {
-    const res = await fetch(`${API}/api/v1/tracks${q ? `?q=${encodeURIComponent(q)}` : ''}`);
-    const data = await res.json();
-    setTracks((data.tracks ?? []) as Track[]);
+    const res = await api.get<{ tracks: Track[] }>('/tracks', q ? { q } : undefined);
+    setTracks(res.data?.tracks ?? []);
   }, []);
 
   const loadPlaylists = useCallback(async () => {
     if (!token) return;
-    const res = await fetch(`${API}/api/v1/playlists`, { headers: authHeaders() });
-    if (res.ok) setPlaylists((await res.json()).playlists ?? []);
-  }, [token, authHeaders]);
+    const res = await api.get<{ playlists: Array<{ id: string; title: string }> }>('/playlists');
+    if (res.ok) setPlaylists(res.data?.playlists ?? []);
+  }, [token]);
 
   useEffect(() => {
     const saved = localStorage.getItem('jm_token');
     if (saved) setToken(saved);
-    // Legacy pins are bare stream URLs. Resolve them now so the stored key is the
-    // absolute URL that <audio> requests and the service worker caches.
+    // A pin is keyed by the exact URL <audio> requests and the worker caches —
+    // the proxy path for that track. Entries from before the proxy have no track
+    // id to rebuild it from, so they are dropped rather than left unclosable.
     let stored: unknown = [];
     try { stored = JSON.parse(localStorage.getItem('jm_pins') ?? '[]'); } catch { /* corrupt pins */ }
     const migrated: OfflinePin[] = (Array.isArray(stored) ? stored : []).flatMap((raw): OfflinePin[] => {
-      if (typeof raw === 'string') return raw ? [{ id: '', title: '', url: resolveStreamUrl(raw, API) }] : [];
       const pin = raw as Partial<OfflinePin> | null;
-      if (!pin?.url) return [];
-      return [{ id: String(pin.id ?? ''), title: String(pin.title ?? ''), url: resolveStreamUrl(String(pin.url), API) }];
+      if (!pin?.id) return [];
+      return [{ id: String(pin.id), title: String(pin.title ?? ''), url: streamProxyUrl(String(pin.id), API) }];
     });
     setPins(migrated);
     try { localStorage.setItem('jm_pins', JSON.stringify(migrated)); } catch { /* storage blocked */ }
     loadTracks();
-    fetch(`${API}/api/v1/rails`).then((r) => r.json()).then((d) => setRails(d)).catch(() => {});
-    fetch(`${API}/api/v1/playlists/discover`).then((r) => r.json()).then((d) => setCurated(d.playlists ?? [])).catch(() => {});
+    void api.get<Rails>('/rails').then((r) => { if (r.data) setRails(r.data); });
+    void api.get<{ playlists: CuratedPlaylist[] }>('/playlists/discover').then((r) => setCurated(r.data?.playlists ?? []));
   }, [loadTracks]);
 
   useEffect(() => {
@@ -105,26 +132,94 @@ export default function PlayerPage() {
 
   useEffect(() => {
     if (!token) { setProfiles([]); return; }
-    fetch(`${API}/api/v1/auth/me`, { headers: authHeaders() })
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d) => setMe(d.user))
-      .catch(() => { setToken(null); localStorage.removeItem('jm_token'); });
+    void (async () => {
+      const meR = await api.get<{ user: { displayName: string; role: string } }>('/auth/me');
+      if (meR.ok && meR.data) setMe(meR.data.user);
+      // Only the server saying "no" signs us out — a dead network must not.
+      else if (meR.status === 401 || meR.status === 403) { setToken(null); localStorage.removeItem('jm_token'); }
+    })();
     loadPlaylists();
     // Family profiles: keep the saved pick if it still exists, else the default.
-    fetch(`${API}/api/v1/profiles`, { headers: authHeaders() })
-      .then((r) => (r.ok ? r.json() : { profiles: [] }))
-      .then((d) => {
-        const list = (d.profiles ?? []) as Array<{ id: string; name: string; isDefault: boolean; kidMode: boolean }>;
-        setProfiles(list);
-        let saved: string | null = null;
-        try { saved = localStorage.getItem('jm_profile'); } catch {}
-        const pick = list.find((p) => p.id === saved)?.id ?? list.find((p) => p.isDefault)?.id ?? list[0]?.id ?? null;
-        setActiveProfile(pick);
-        activeProfileRef.current = pick;
-        if (pick) { try { localStorage.setItem('jm_profile', pick); } catch {} }
-      })
-      .catch(() => {});
-  }, [token, authHeaders, loadPlaylists]);
+    void api.get<{ profiles: FamilyProfile[] }>('/profiles').then((res) => {
+      const list = res.data?.profiles ?? [];
+      setProfiles(list);
+      let saved: string | null = null;
+      try { saved = localStorage.getItem('jm_profile'); } catch {}
+      const pick = list.find((p) => p.id === saved)?.id ?? list.find((p) => p.isDefault)?.id ?? list[0]?.id ?? null;
+      setActiveProfile(pick);
+      activeProfileRef.current = pick;
+      if (pick) { try { localStorage.setItem('jm_profile', pick); } catch {} }
+    });
+    void api.get<{ artists: Array<{ id: string }> }>('/follows').then((res) => {
+      setFollowedArtists(new Set((res.data?.artists ?? []).map((a) => a.id)));
+    });
+  }, [token, loadPlaylists]);
+
+  // Likes are profile-scoped when a family profile is active; reload when the
+  // active profile changes so the hearts show the right member's taste.
+  useEffect(() => {
+    if (!token) { setLikedIds(new Set()); return; }
+    let cancelled = false;
+    // Fall back to the account-level likes when profiles are unavailable.
+    const path = activeProfile ? `/profiles/${activeProfile}/likes` : '/likes';
+    void api.get<{ tracks: Track[] }>(path).then((res) => {
+      if (!cancelled) setLikedIds(new Set((res.data?.tracks ?? []).map((t) => t.id)));
+    });
+    return () => { cancelled = true; };
+  }, [token, activeProfile]);
+
+  const toggleLike = useCallback(async (track: Track) => {
+    if (!token) { setMsg(trRef.current('likeNeedsLogin')); return; }
+    const liked = likedIds.has(track.id);
+    // Optimistic flip; a failed call restores the previous state and says why.
+    setLikedIds((prev) => {
+      const next = new Set(prev);
+      if (liked) next.delete(track.id); else next.add(track.id);
+      return next;
+    });
+    const res = activeProfile
+      ? liked
+        ? await api.del(`/profiles/${activeProfile}/likes/${track.id}`)
+        : await api.put(`/profiles/${activeProfile}/likes/${track.id}`)
+      : liked
+        ? await api.del(`/tracks/${track.id}/like`)
+        : await api.post(`/tracks/${track.id}/like`);
+    if (!res.ok) {
+      setLikedIds((prev) => {
+        const next = new Set(prev);
+        if (liked) next.add(track.id); else next.delete(track.id);
+        return next;
+      });
+      setMsg(res.error ?? trRef.current('msgGenericError'));
+      return;
+    }
+    setMsg(liked ? trRef.current('unlikedToast') : trRef.current('likedToast'));
+  }, [token, activeProfile, likedIds]);
+
+  const toggleFollow = useCallback(async (artistId: string | undefined, artistName: string) => {
+    if (!me || !artistId) { setMsg(trRef.current('followNeedsLogin')); return; }
+    const followed = followedArtists.has(artistId);
+    setFollowedArtists((prev) => {
+      const next = new Set(prev);
+      if (followed) next.delete(artistId); else next.add(artistId);
+      return next;
+    });
+    const res = followed
+      ? await api.del(`/artists/${artistId}/follow`)
+      : await api.post(`/artists/${artistId}/follow`);
+    if (!res.ok) {
+      setFollowedArtists((prev) => {
+        const next = new Set(prev);
+        if (followed) next.add(artistId); else next.delete(artistId);
+        return next;
+      });
+      setMsg(res.error ?? trRef.current('msgGenericError'));
+      return;
+    }
+    setMsg(followed
+      ? trRef.current('unfollowedArtist', { artist: artistName })
+      : trRef.current('followedArtist', { artist: artistName }));
+  }, [me, followedArtists]);
 
   /** Start a track in the context of the list it was clicked in. */
   const playFrom = useCallback((list: Track[], track: Track) => {
@@ -141,10 +236,8 @@ export default function PlayerPage() {
     if (!currentId) { setLyrics(null); return; }
     let cancelled = false;
     setLyrics(null);
-    fetch(`${API}/api/v1/tracks/${currentId}/lyrics`)
-      .then((r) => r.json())
-      .then((d) => { if (!cancelled) setLyrics(d.syncedLyrics ?? null); })
-      .catch(() => { if (!cancelled) setLyrics(null); });
+    void api.get<{ syncedLyrics: string | null }>(`/tracks/${currentId}/lyrics`)
+      .then((res) => { if (!cancelled) setLyrics(res.data?.syncedLyrics ?? null); });
     return () => { cancelled = true; };
   }, [currentId]);
 
@@ -198,13 +291,11 @@ export default function PlayerPage() {
 
   // Quality ladder: load the available tiers for the current track.
   useEffect(() => {
-    setChosenVariant(null);
-    playerRef.current.setSourceOverride(null);
+    setChosenTier(null);
+    playerRef.current.setQualityTier(null);
     if (!currentId) { setVariants([]); return; }
-    fetch(`${API}/api/v1/tracks/${currentId}/variants`)
-      .then((r) => r.json())
-      .then((d) => setVariants(d.variants ?? []))
-      .catch(() => setVariants([]));
+    void api.get<{ variants: StreamVariant[] }>(`/tracks/${currentId}/variants`)
+      .then((res) => setVariants(res.data?.variants ?? []));
   }, [currentId]);
 
   const toggle = () => playerRef.current.toggle();
@@ -230,17 +321,18 @@ export default function PlayerPage() {
 
   // Escape closes whichever overlay is open.
   useEffect(() => {
-    if (!showLyrics && !showNowPlaying && !queueOpen && !pinsOpen) return;
+    if (!showLyrics && !showNowPlaying && !queueOpen && !pinsOpen && !soundOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       setShowLyrics(false);
       setShowNowPlaying(false);
       setQueueOpen(false);
       setPinsOpen(false);
+      setSoundOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showLyrics, showNowPlaying, queueOpen, pinsOpen]);
+  }, [showLyrics, showNowPlaying, queueOpen, pinsOpen, soundOpen]);
 
   // Keyboard transport (ignored while typing in a field).
   useEffect(() => {
@@ -267,10 +359,10 @@ export default function PlayerPage() {
   useEffect(() => { playerRef.current.setRate(speed); }, [speed]);
 
   /** The absolute key the service worker caches and <audio> requests. */
-  const pinUrl = useCallback((track: Pick<Track, 'streamUrl'>) => resolveStreamUrl(track.streamUrl, API), []);
-  const isPinned = useCallback((track: Pick<Track, 'streamUrl'>) => pins.some((p) => p.url === pinUrl(track)), [pins, pinUrl]);
+  const pinUrl = useCallback((track: Pick<Track, 'id'>) => streamProxyUrl(track.id, API), []);
+  const isPinned = useCallback((track: Pick<Track, 'id'>) => pins.some((p) => p.url === pinUrl(track)), [pins, pinUrl]);
 
-  const pinOffline = (track: Pick<Track, 'id' | 'title' | 'streamUrl'>) => {
+  const pinOffline = (track: Pick<Track, 'id' | 'title'>) => {
     const url = pinUrl(track);
     navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url });
     setPins((prev) => {
@@ -292,24 +384,23 @@ export default function PlayerPage() {
   };
 
   async function auth(path: 'login' | 'register', form: FormData) {
-    const res = await fetch(`${API}/api/v1/auth/${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.fromEntries(form)),
-    });
-    const data = await res.json();
-    if (!res.ok) { setMsg(data.error ?? trRef.current('msgGenericError')); return; }
-    localStorage.setItem('jm_token', data.token);
-    setToken(data.token);
-    setMe(data.user);
+    const res = await api.post<{ token: string; user: { displayName: string; role: string } }>(
+      `/auth/${path}`,
+      Object.fromEntries(form),
+    );
+    if (!res.ok || !res.data) { setMsg(res.error ?? trRef.current('msgGenericError')); return; }
+    localStorage.setItem('jm_token', res.data.token);
+    setToken(res.data.token);
+    setMe(res.data.user);
     setMsg('');
     // The global player picks up the token and resumes the synced session.
     window.dispatchEvent(new Event('jm-auth-changed'));
   }
 
   const logout = () => {
-    const saved = localStorage.getItem('jm_token');
-    if (saved) void fetch(`${API}/api/v1/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${saved}` } }).catch(() => {});
+    // The client adds the bearer token itself, so the call must be started
+    // before the token leaves storage; the response is not worth waiting on.
+    if (localStorage.getItem('jm_token')) void api.post('/auth/logout');
     localStorage.removeItem('jm_token');
     setToken(null); setMe(null); setPlaylists([]);
     window.dispatchEvent(new Event('jm-auth-changed'));
@@ -325,6 +416,8 @@ export default function PlayerPage() {
           {me && me.role && ['superadmin', 'editor'].includes(me.role) && (
             <Link href="/admin" style={btnGhost}>{tr('admin')}</Link>
           )}
+          <Link href="/room" style={btnGhost}>{tr('room')}</Link>
+          <Link href="/profile" style={btnGhost}>{tr('profile')}</Link>
           <Link href="/wrapped" style={btnGhost}>{tr('wrapped')}</Link>
           {me && profiles.length > 0 && (
             <select
@@ -390,21 +483,22 @@ export default function PlayerPage() {
               style={{ width: '100%', marginTop: 6 }} />
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button title={tr('followArtist')} aria-label={tr('followArtist')} style={btnGhost}
-              onClick={async () => {
-                if (!me || !current?.artistId) { setMsg(trRef.current('followNeedsLogin')); return; }
-                await fetch(`${API}/api/v1/artists/${current.artistId}/follow`, { method: 'POST', headers: authHeaders() });
-                setMsg(trRef.current('followedArtist', { artist: current.artistName }));
-              }}>⭐ {tr('followCta')}</button>
+            <button
+              title={tr('followArtist')}
+              aria-label={tr('followArtist')}
+              aria-pressed={Boolean(current?.artistId && followedArtists.has(current.artistId))}
+              style={current?.artistId && followedArtists.has(current.artistId) ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}
+              onClick={() => void toggleFollow(current?.artistId, current?.artistName ?? '')}
+            >⭐ {current?.artistId && followedArtists.has(current.artistId) ? tr('followed') : tr('followCta')}</button>
             {variants.length > 1 && (
               <select
                 aria-label={tr('qualityOf')}
-                value={chosenVariant ?? ''}
-                onChange={(e) => { const url = e.target.value || null; setChosenVariant(url); player.setSourceOverride(url); }}
+                value={chosenTier ?? ''}
+                onChange={(e) => { const id = e.target.value || null; setChosenTier(id); player.setQualityTier(id); }}
                 style={{ ...btnGhost, cursor: 'pointer' }}
               >
                 {variants.map((v) => (
-                  <option key={v.id} value={v.isDefault ? '' : v.url}>
+                  <option key={v.id} value={v.isDefault ? '' : v.id}>
                     {num(v.bitrate)}k{v.isDefault ? ` ${tr('qualityDefault')}` : ''}
                   </option>
                 ))}
@@ -416,9 +510,10 @@ export default function PlayerPage() {
             </button>
             <button onClick={() => setQueueOpen((v) => !v)} aria-expanded={queueOpen} style={queueOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('queueAction')}</button>
             <button onClick={() => setPinsOpen((v) => !v)} aria-expanded={pinsOpen} style={pinsOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('pinsAction')}</button>
-            <a href={resolveStreamUrl(current.streamUrl, API)} download style={btnGhost}>{tr('download')}</a>
+            <a href={streamProxyUrl(current.id, API, chosenTier)} download style={btnGhost}>{tr('download')}</a>
             <button onClick={() => current && pinOffline(current)} style={btnGhost}>{tr('offlineAction')}</button>
             <button onClick={() => setShowLyrics((v) => !v)} aria-expanded={showLyrics} style={showLyrics ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('lyricsAction')}</button>
+            <button onClick={() => setSoundOpen((v) => !v)} aria-expanded={soundOpen} style={soundOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('sound')}</button>
             <button onClick={() => step(-1)} style={btnGhost} title={tr('previousTrack')} aria-label={tr('previousTrack')}>⏮ {tr('previous')}</button>
             <button onClick={() => skipBy(-15)} style={btnGhost} title={tr('skipBack15')} aria-label={tr('skipBack15')}>↺ {num(15)}</button>
             <button onClick={toggle} style={btn}>{playing ? tr('pause') : tr('play')}</button>
@@ -448,6 +543,8 @@ export default function PlayerPage() {
           </div>
         </div>
       )}
+
+      {soundOpen && <SoundPanel />}
 
       {current && showLyrics && (
         <div style={{ ...card, position: 'fixed', insetInline: 0, insetBlock: 0, zIndex: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(4,6,8,.92)', borderRadius: 0 }}
@@ -645,7 +742,7 @@ export default function PlayerPage() {
               e.preventDefault();
               const title = new FormData(e.currentTarget).get('title') as string;
               if (!title?.trim()) return;
-              await fetch(`${API}/api/v1/playlists`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ title }) });
+              await api.post('/playlists', { title });
               (e.target as HTMLFormElement).reset();
               loadPlaylists();
             }} style={{ display: 'flex', gap: 8 }}>
@@ -676,18 +773,24 @@ export default function PlayerPage() {
               </div>
               <button title={tr('pinOfflineTitle')} aria-label={tr('pinOfflineTitle')} aria-pressed={isPinned(track)} style={isPinned(track) ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}
                 onClick={() => (isPinned(track) ? unpin(pinUrl(track)) : pinOffline(track))}>📌</button>
-              <button title={tr('likeTitle')} aria-label={tr('likeTitle')} style={btnGhost} onClick={async () => {
-                if (!token) { setMsg(trRef.current('likeNeedsLogin')); return; }
-                await (activeProfileRef.current
-                  ? fetch(`${API}/api/v1/profiles/${activeProfileRef.current}/likes/${track.id}`, { method: 'PUT', headers: authHeaders() })
-                  : fetch(`${API}/api/v1/tracks/${track.id}/like`, { method: 'POST', headers: authHeaders() }));
-                setMsg(trRef.current('likedToast'));
-              }}>♡</button>
+              <button
+                title={likedIds.has(track.id) ? tr('unlikeTitle') : tr('likeTitle')}
+                aria-label={likedIds.has(track.id) ? tr('unlikeTitle') : tr('likeTitle')}
+                aria-pressed={likedIds.has(track.id)}
+                style={likedIds.has(track.id) ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}
+                onClick={() => void toggleLike(track)}
+              >{likedIds.has(track.id) ? '♥' : '♡'}</button>
+              <Link
+                href={`/track/${track.id}`}
+                title={tr('trackLinkTitle', { title: track.title, artist: track.artistName })}
+                aria-label={tr('trackLinkTitle', { title: track.title, artist: track.artistName })}
+                style={{ ...btnGhost, textDecoration: 'none' }}
+              >↗</Link>
               {me && (
                 <select aria-label={tr('addToPlaylist')} style={{ ...input, width: 'auto', padding: '4px 8px' }} defaultValue=""
                   onChange={async (e) => {
                     const pid = e.target.value; if (!pid) return;
-                    const res = await fetch(`${API}/api/v1/playlists/${pid}/items`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify({ trackId: track.id }) });
+                    const res = await api.post(`/playlists/${pid}/items`, { trackId: track.id });
                     setMsg(res.ok ? trRef.current('addedToPlaylist') : trRef.current('addToPlaylistFailed'));
                     e.target.value = '';
                   }}>

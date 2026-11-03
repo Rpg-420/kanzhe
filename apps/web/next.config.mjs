@@ -13,6 +13,38 @@ const nextConfig = {
   outputFileTracingRoot: path.join(here, '../..'),
   // Workspace packages ship TS source; let Next compile them.
   transpilePackages: ['@jamiomusic/core', '@jamiomusic/ui'],
+  poweredByHeader: false,
+  async headers() {
+    // Next injects an inline bootstrap script, so `'unsafe-inline'` is still
+    // required for script-src; everything else is locked down. The API origin is
+    // same-origin in the Caddy recipe and https/http in dev.
+    const csp = [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https:",
+      "media-src 'self' data: blob: https: http:",
+      "connect-src 'self' https: http: ws: wss:",
+      "font-src 'self' data:",
+      "worker-src 'self' blob:",
+      "frame-ancestors 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+    ].join('; ');
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'Content-Security-Policy', value: csp },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Permissions-Policy', value: 'geolocation=(), camera=(), microphone=()' },
+          { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

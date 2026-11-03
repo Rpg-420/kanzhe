@@ -3,11 +3,12 @@
 /**
  * Client-side locale wiring for the web app (packages/core owns the dictionary).
  *
- * The provider is the single source of truth for the active locale: it persists
- * the choice to `localStorage`, keeps `<html lang dir>` in sync (so screen
- * readers and RTL layout follow the switch), and exposes bound `t`/`num`/`date`
- * helpers so pages never format digits or dates by hand. Persian stays the
- * default.
+ * The root layout picks the locale from the `jm_locale` cookie, so the server
+ * renders the right language, digits and writing direction; this provider is the
+ * client half of that contract: it keeps `<html lang dir>` in sync while
+ * switching, writes the cookie back so the next server render agrees, and
+ * exposes bound `t`/`num`/`date` helpers so pages never format by hand.
+ * Persian stays the default.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
@@ -17,6 +18,8 @@ import {
   formatDateTime,
   formatNumber,
   isLocale,
+  LOCALE_COOKIE,
+  LOCALE_STORAGE_KEY,
   localeTag,
   t as translate,
   type Locale,
@@ -52,25 +55,33 @@ const LocaleCtx = createContext<LocaleCtxValue>({
   dir: dirOf(DEFAULT_LOCALE),
 });
 
-export function LocaleProvider({ children }: { children: React.ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>(DEFAULT_LOCALE);
+export function LocaleProvider({ initial, children }: { initial?: Locale; children: React.ReactNode }) {
+  /** The server already picked the locale from the cookie, so the first paint is correct. */
+  const [locale, setLocaleState] = useState<Locale>(initial ?? DEFAULT_LOCALE);
 
-  // Restore the persisted choice after hydration (SSR always renders Persian).
+  // A stored choice the cookie could not carry (private mode, blocked write)
+  // still wins, so a returning visitor keeps their language.
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('jm_locale');
-      if (saved && isLocale(saved)) setLocaleState(saved);
+      const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
+      if (saved && isLocale(saved) && saved !== locale) setLocaleState(saved);
     } catch {
-      /* private mode / storage disabled — keep the default */
+      /* private mode / storage disabled — keep the cookie's choice */
     }
   }, []);
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
     try {
-      localStorage.setItem('jm_locale', next);
+      localStorage.setItem(LOCALE_STORAGE_KEY, next);
     } catch {
       /* ignore persistence failures */
+    }
+    // Read on the next server render too: lang, dir and metadata come from here.
+    try {
+      document.cookie = `${LOCALE_COOKIE}=${next}; path=/; max-age=31536000; samesite=lax`;
+    } catch {
+      /* cookies disabled — localStorage still carries the choice */
     }
   }, []);
 

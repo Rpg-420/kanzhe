@@ -6,8 +6,12 @@ import Link from 'next/link';
 import { formatDuration, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { usePlayer } from '../../player';
+import { api } from '../../api';
 
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
+interface ArtistData {
+  artist: { id: string; name: string; avatarUrl: string | null };
+  tracks: Track[];
+}
 
 export default function ArtistPage({ params }: { params: Promise<{ slug: string }> }) {
   const player = usePlayer();
@@ -15,7 +19,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
   const currentId = player.current?.id;
   const [slug, setSlug] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [data, setData] = useState<{ artist: { id: string; name: string; avatarUrl: string | null }; tracks: Track[] } | null>(null);
+  const [data, setData] = useState<ArtistData | null>(null);
   const [following, setFollowing] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -27,14 +31,17 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
 
   const load = useCallback(async () => {
     if (!slug) return;
-    let d = await fetch(`${API}/api/v1/artists/by-slug/${encodeURIComponent(slug)}`).then((r) => (r.ok ? r.json() : null));
-    if (!d) d = await fetch(`${API}/api/v1/artists/by-id/${encodeURIComponent(slug)}`).then((r) => (r.ok ? r.json() : null));
+    const bySlug = await api.get<ArtistData>(`/artists/by-slug/${encodeURIComponent(slug)}`);
+    let d = bySlug.ok ? bySlug.data : null;
+    if (!d) {
+      const byId = await api.get<ArtistData>(`/artists/by-id/${encodeURIComponent(slug)}`);
+      if (byId.ok) d = byId.data;
+    }
     if (d) setData(d);
     if (token && d) {
-      const f = await fetch(`${API}/api/v1/follows`, { headers: { Authorization: `Bearer ${token}` } });
-      if (f.ok) {
-        const list = (await f.json()).artists ?? [];
-        setFollowing(list.some((a: { id: string }) => a.id === d.artist.id));
+      const f = await api.get<{ artists?: { id: string }[] }>('/follows');
+      if (f.ok && f.data) {
+        setFollowing((f.data.artists ?? []).some((a) => a.id === d!.artist.id));
       }
     }
   }, [slug, token]);
@@ -44,7 +51,9 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
   const toggleFollow = async () => {
     if (!data) return;
     if (!token) { setMsg(tr('followNeedsLogin')); return; }
-    const res = await fetch(`${API}/api/v1/artists/${data.artist.id}/follow`, { method: following ? 'DELETE' : 'POST', headers: { Authorization: `Bearer ${token}` } });
+    const res = following
+      ? await api.del(`/artists/${data.artist.id}/follow`)
+      : await api.post(`/artists/${data.artist.id}/follow`);
     if (res.ok) {
       setFollowing(!following);
       setMsg(following ? tr('artistUnfollowed') : tr('artistFollowedToast'));

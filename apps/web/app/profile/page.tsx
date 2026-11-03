@@ -17,8 +17,7 @@ import {
   pageWrap,
 } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../i18n';
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
+import { api } from '../api';
 
 type Profile = {
   id: string;
@@ -52,20 +51,15 @@ export default function ProfilePage() {
   const [impText, setImpText] = useState('');
   const [impMsg, setImpMsg] = useState('');
 
-  const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
-
   const load = useCallback(async () => {
     if (!token) return;
-    const meR = await fetch(`${API}/api/v1/auth/me`, { headers: H() });
-    if (meR.ok) setMe((await meR.json()).user);
+    const meR = await api.get<{ user: { displayName: string; email: string; role: string } }>('/auth/me');
+    if (meR.ok && meR.data) setMe(meR.data.user);
 
     // Family profiles: resolve the active one (saved pick → default → first).
-    const profR = await fetch(`${API}/api/v1/profiles`, { headers: H() });
-    let profs: Profile[] = [];
-    if (profR.ok) {
-      profs = ((await profR.json()).profiles ?? []) as Profile[];
-      setProfiles(profs);
-    }
+    const profR = await api.get<{ profiles: Profile[] }>('/profiles');
+    const profs = profR.ok ? (profR.data?.profiles ?? []) : [];
+    if (profR.ok) setProfiles(profs);
     let saved: string | null = null;
     try { saved = localStorage.getItem('jm_profile'); } catch {}
     const pick = profs.find((p) => p.id === saved)?.id ?? profs.find((p) => p.isDefault)?.id ?? profs[0]?.id ?? null;
@@ -73,15 +67,15 @@ export default function ProfilePage() {
     if (pick) { try { localStorage.setItem('jm_profile', pick); } catch {} }
 
     // Likes/history come from the active profile when there is one.
-    const likeR = await fetch(pick ? `${API}/api/v1/profiles/${pick}/likes` : `${API}/api/v1/likes`, { headers: H() });
-    if (likeR.ok) setLikes((await likeR.json()).tracks ?? []);
-    const recR = await fetch(pick ? `${API}/api/v1/profiles/${pick}/history` : `${API}/api/v1/recent`, { headers: H() });
-    if (recR.ok) setRecent((await recR.json()).tracks ?? []);
-    const folR = await fetch(`${API}/api/v1/follows`, { headers: H() });
-    if (folR.ok) setFollows((await folR.json()).artists ?? []);
-    const nR = await fetch(`${API}/api/v1/notifications`, { headers: H() });
-    if (nR.ok) setNotifs((await nR.json()).notifications ?? []);
-  }, [token, H]);
+    const likeR = await api.get<{ tracks: Track[] }>(pick ? `/profiles/${pick}/likes` : '/likes');
+    if (likeR.ok) setLikes(likeR.data?.tracks ?? []);
+    const recR = await api.get<{ tracks: Track[] }>(pick ? `/profiles/${pick}/history` : '/recent');
+    if (recR.ok) setRecent(recR.data?.tracks ?? []);
+    const folR = await api.get<{ artists: { id: string; name: string }[] }>('/follows');
+    if (folR.ok) setFollows(folR.data?.artists ?? []);
+    const nR = await api.get<{ notifications: { trackId: string; title: string; artistName: string; at: string }[] }>('/notifications');
+    if (nR.ok) setNotifs(nR.data?.notifications ?? []);
+  }, [token]);
 
   useEffect(() => {
     const saved = localStorage.getItem('jm_token');
@@ -91,7 +85,7 @@ export default function ProfilePage() {
   }, [load]);
 
   const unfollow = async (id: string) => {
-    await fetch(`${API}/api/v1/artists/${id}/follow`, { method: 'DELETE', headers: H() });
+    await api.del(`/artists/${id}/follow`);
     load();
   };
 
@@ -103,43 +97,32 @@ export default function ProfilePage() {
 
   const createProfile = async () => {
     if (!newName.trim()) return;
-    const res = await fetch(`${API}/api/v1/profiles`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...H() },
-      body: JSON.stringify({ name: newName.trim() }),
-    });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) { setProfMsg(d.error ?? tr('profileCreateError')); return; }
-    setProfMsg(tr('profileCreated', { name: d.profile.name }));
+    const res = await api.post<{ profile: { name: string } }>('/profiles', { name: newName.trim() });
+    if (!res.ok) { setProfMsg(res.error ?? tr('profileCreateError')); return; }
+    setProfMsg(tr('profileCreated', { name: res.data?.profile.name ?? '' }));
     setNewName('');
     load();
   };
 
   const makeDefault = async (id: string) => {
-    await fetch(`${API}/api/v1/profiles/${id}/default`, { method: 'POST', headers: H() });
+    await api.post(`/profiles/${id}/default`);
     load();
   };
 
   const deleteProfile = async (id: string) => {
-    const res = await fetch(`${API}/api/v1/profiles/${id}`, { method: 'DELETE', headers: H() });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) { setProfMsg(d.error ?? tr('profileDeleteError')); return; }
+    const res = await api.del(`/profiles/${id}`);
+    if (!res.ok) { setProfMsg(res.error ?? tr('profileDeleteError')); return; }
     setProfMsg('');
     load();
   };
 
   const importPlaylist = async () => {
     if (!impText.trim()) return;
-    const res = await fetch(`${API}/api/v1/playlists/import`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...H() },
-      body: JSON.stringify({ title: impTitle, text: impText }),
-    });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) { setImpMsg(d.error ?? tr('importError')); return; }
-    const unmatched = (d.unmatched ?? []).length;
+    const res = await api.post<{ playlist: { title: string }; matched: unknown[]; unmatched: unknown[] }>('/playlists/import', { title: impTitle, text: impText });
+    if (!res.ok) { setImpMsg(res.error ?? tr('importError')); return; }
+    const unmatched = (res.data?.unmatched ?? []).length;
     setImpMsg(
-      tr('imported', { title: d.playlist.title, matched: num((d.matched ?? []).length) }) +
+      tr('imported', { title: res.data?.playlist.title ?? '', matched: num((res.data?.matched ?? []).length) }) +
         (unmatched ? tr('unmatchedSuffix', { n: num(unmatched) }) : ''),
     );
     setImpText('');

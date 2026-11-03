@@ -1,24 +1,40 @@
 import type { Metadata } from 'next';
+import { cookies } from 'next/headers';
 import { Vazirmatn } from 'next/font/google';
-import { DEFAULT_LOCALE, dir, localeTag } from '@jamiomusic/core';
+import {
+  dir,
+  LOCALE_COOKIE,
+  localeTag,
+  resolveLocale,
+  t,
+  type Locale,
+} from '@jamiomusic/core';
 import { LocaleProvider, SkipLink } from './i18n';
 import { PlayerProvider } from './player';
 import { PlayerDock } from './player-dock';
 import './globals.css';
 
 const vazir = Vazirmatn({ subsets: ['arabic', 'latin'], variable: '--font-vazir' });
-const LOCALE = DEFAULT_LOCALE;
 
-export const metadata: Metadata = {
-  title: 'جامیو موزیک — پلیر موسیقی حرفهای',
-  description: 'پلیر موسیقی متنباز، فارسی-اول، چنددیوایسه: وب، موبایل و دسکتاپ.',
-};
+/** The visitor's locale, known before the first paint because it is a cookie. */
+async function activeLocale(): Promise<Locale> {
+  return resolveLocale((await cookies()).get(LOCALE_COOKIE)?.value);
+}
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export async function generateMetadata(): Promise<Metadata> {
+  const locale = await activeLocale();
+  return {
+    title: `${t(locale, 'appName')} — ${t(locale, 'appTagline')}`,
+    description: t(locale, 'appDescription'),
+  };
+}
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const locale = await activeLocale();
   return (
-    <html lang={localeTag(LOCALE)} dir={dir(LOCALE)}>
+    <html lang={localeTag(locale)} dir={dir(locale)}>
       <body className={vazir.variable}>
-        <LocaleProvider>
+        <LocaleProvider initial={locale}>
           <SkipLink />
           <PlayerProvider>
             {children}

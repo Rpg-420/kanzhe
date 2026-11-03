@@ -1,16 +1,25 @@
 import type { MetadataRoute } from 'next';
+import { cookies } from 'next/headers';
+import {
+  dir,
+  LOCALE_COOKIE,
+  localeTag,
+  resolveLocale,
+  t,
+} from '@jamiomusic/core';
 
-export default function manifest(): MetadataRoute.Manifest {
+export default async function manifest(): Promise<MetadataRoute.Manifest> {
+  const locale = resolveLocale((await cookies()).get(LOCALE_COOKIE)?.value);
   return {
-    name: 'جامیو موزیک',
-    short_name: 'جامیو موزیک',
-    description: 'پلیر موسیقی متنباز، فارسی-اول، چنددیوایسه',
+    name: t(locale, 'appName'),
+    short_name: t(locale, 'appName'),
+    description: t(locale, 'appDescription'),
     start_url: '/',
     display: 'standalone',
     background_color: '#0b0d10',
     theme_color: '#0b0d10',
-    lang: 'fa-IR',
-    dir: 'rtl',
+    lang: localeTag(locale),
+    dir: dir(locale),
     icons: [
       { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
     ],

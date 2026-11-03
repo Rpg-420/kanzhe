@@ -7,8 +7,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { LocaleToggle, useLocale } from '../i18n';
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
+import { api } from '../api';
 
 interface TopTrack { id: string; title: string; artistName: string; coverUrl: string | null; plays: number }
 interface CountRow { name: string; count: number }
@@ -29,18 +28,18 @@ export default function WrappedPage() {
   const [data, setData] = useState<Wrapped | null>(null);
   const [err, setErr] = useState('');
 
-  const load = useCallback(async (auth: string, y: number) => {
-    const res = await fetch(`${API}/api/v1/me/wrapped?year=${y}`, { headers: { Authorization: `Bearer ${auth}` } });
+  const load = useCallback(async (y: number) => {
+    const res = await api.get<Wrapped>('/me/wrapped', { year: y });
     if (res.status === 401) { setErr(tr('wrappedNeedsLogin')); return; }
-    if (!res.ok) { setErr(tr('wrappedLoadFailed')); return; }
+    if (!res.ok || !res.data) { setErr(tr('wrappedLoadFailed')); return; }
     setErr('');
-    setData(await res.json());
+    setData(res.data);
   }, [tr]);
 
   useEffect(() => {
     const saved = localStorage.getItem('jm_token');
     setToken(saved);
-    if (saved) load(saved, year);
+    if (saved) load(year);
   }, [load, year]);
 
   const maxHour = data?.byHour?.length ? Math.max(...data.byHour, 1) : 1;

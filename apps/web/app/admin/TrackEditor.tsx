@@ -2,17 +2,18 @@
 
 import { useState } from 'react';
 import { useLocale } from '../i18n';
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
+import { api } from '../api';
 
 interface T { id: string; title: string; artistName: string; coverUrl: string | null; isFeatured: boolean; }
 
-export default function TrackEditor({ t, token, H }: { t: T; token: string; H: () => Record<string, string> }) {
+export default function TrackEditor({ t }: { t: T }) {
   const { t: tr } = useLocale();
   const [title, setTitle] = useState(t.title);
   const [cover, setCover] = useState(t.coverUrl ?? '');
   const [featured, setFeatured] = useState(t.isFeatured);
   const [saved, setSaved] = useState('');
+
+  const patch = async (body: Record<string, unknown>) => api.post(`/admin/tracks/${t.id}`, body);
 
   return (
     <div style={{ display: 'grid', gap: 6, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
@@ -21,16 +22,16 @@ export default function TrackEditor({ t, token, H }: { t: T; token: string; H: (
         <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label={tr('fieldTitle')} style={input} />
         <input value={cover} onChange={(e) => setCover(e.target.value)} aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} dir="ltr" style={{ ...input, flex: 2 }} />
         <button style={btn} onClick={async () => {
-          const res = await fetch(`${API}/api/v1/admin/tracks/${t.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ title, coverUrl: cover, isFeatured: featured }) });
+          const res = await patch({ title, coverUrl: cover, isFeatured: featured });
           setSaved(res.ok ? `${tr('save')} ✓` : tr('error'));
         }}>{tr('save')}</button>
         <button style={btnGhost} onClick={async () => {
-          const res = await fetch(`${API}/api/v1/admin/tracks/${t.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ isFeatured: !featured }) });
+          const res = await patch({ isFeatured: !featured });
           if (res.ok) { setFeatured(!featured); setSaved(featured ? tr('unfeaturedState') : tr('featuredState')); }
         }}>{featured ? tr('unfeatureAction') : tr('featureAction')}</button>
         <button style={{ ...btnGhost, color: '#e05565' }} onClick={async () => {
           if (!confirm(tr('quarantineConfirm', { title: t.title }))) return;
-          const res = await fetch(`${API}/api/v1/admin/tracks/${t.id}/delete`, { method: 'POST', headers: H() });
+          const res = await api.post(`/admin/tracks/${t.id}/delete`);
           setSaved(res.ok ? tr('quarantined') : tr('error'));
         }}>{tr('deleteAction')}</button>
         {saved && <span role="status" style={{ color: 'var(--accent)', alignSelf: 'center' }}>{saved}</span>}

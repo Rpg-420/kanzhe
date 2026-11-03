@@ -7,15 +7,14 @@ import Link from 'next/link';
 import { formatDuration } from '@jamiomusic/core';
 import { usePlayer, type PlayerTrack } from '../player';
 import { LocaleToggle, useLocale } from '../i18n';
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4001';
+import { API } from '../api';
 
 interface RoomState {
   inRoom: boolean;
   room?: {
     code: string; title: string; host: string;
     members: string[];
-    queue: Array<{ id: string; addedBy: string; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
+    queue: Array<{ id: string; addedBy: string; startedAt?: string | null; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
   };
 }
 
@@ -47,20 +46,37 @@ export default function RoomPage() {
     setToken(saved);
   }, []);
 
+  // Polling is the fallback for the WebSocket: the room state must still move
+  // when a proxy strips the upgrade or the socket dies silently.
   useEffect(() => {
     if (!token) return;
     refresh();
+    const id = setInterval(refresh, 5000);
+    return () => clearInterval(id);
+  }, [token, refresh]);
+
+  useEffect(() => {
+    if (!token) return;
     fetch(`${API}/api/v1/tracks`).then((r) => r.json()).then((d) => setCatalog(d.tracks ?? [])).catch(() => {});
+  }, [token]);
+
+  const roomCode = state?.inRoom ? state.room?.code ?? null : null;
+  useEffect(() => {
+    if (!token || !roomCode) return;
     // real-time: WebSocket snapshot on every add/next/leave. The session token is
     // sent as the first message (never in the URL, where proxies would log it).
     const wsUrl = `${API.replace(/^http/, 'ws')}/api/v1/rooms/ws`;
     let ws: WebSocket | null = null;
     let closed = false;
     let retry: ReturnType<typeof setTimeout>;
+    let backoff = 1000;
     const connect = () => {
       if (closed) return;
       ws = new WebSocket(wsUrl);
-      ws.onopen = () => ws?.send(JSON.stringify({ type: 'auth', token }));
+      ws.onopen = () => {
+        backoff = 1000;
+        ws?.send(JSON.stringify({ type: 'auth', token }));
+      };
       ws.onmessage = (e) => {
         try {
           const d = JSON.parse(e.data) as { type?: string; inRoom?: boolean; room?: RoomState['room'] };
@@ -69,13 +85,20 @@ export default function RoomPage() {
           else setState(d as RoomState);
         } catch { /* malformed frame */ }
       };
-      // 4401 = bad session, 4404 = not in a room — reconnecting cannot fix those.
-      ws.onclose = (e) => { if (!closed && e.code !== 4401 && e.code !== 4404) retry = setTimeout(connect, 3000); };
+      ws.onclose = (e) => {
+        if (closed) return;
+        if (e.code === 4401) { setToken(null); return; }
+        // 4404 = the server no longer has us in a room (leave/kick). Refresh the
+        // REST state; if we are still a member, reconnect with backoff.
+        if (e.code === 4404) { void refresh(); backoff = 1000; retry = setTimeout(connect, 3000); return; }
+        retry = setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 2, 15000);
+      };
       ws.onerror = () => ws?.close();
     };
     connect();
     return () => { closed = true; clearTimeout(retry); ws?.close(); };
-  }, [token, refresh]);
+  }, [token, roomCode, refresh]);
 
   const api = async (path: string, body?: unknown) => {
     const res = await fetch(`${API}${path}`, {
@@ -107,11 +130,19 @@ export default function RoomPage() {
   // The broadcast queue is authoritative: when the front item changes, everyone
   // plays it. Adding to the back of the queue does not restart the current song.
   const frontItemId = front?.id ?? null;
+  const frontStartedAt = front?.startedAt ?? null;
   useEffect(() => {
     const p = playerRef.current;
     if (!frontItemId) { p.stop(); return; }
     p.playQueue(roomTracksRef.current, 0);
-  }, [frontItemId]);
+    // A late joiner lands mid-track: the server stamped when the front item
+    // started, so seek to the elapsed position instead of restarting it.
+    if (!frontStartedAt) return;
+    const elapsed = Math.max(0, (Date.now() - new Date(frontStartedAt).getTime()) / 1000);
+    if (elapsed < 1) return;
+    const id = setTimeout(() => p.seek(elapsed), 700);
+    return () => clearTimeout(id);
+  }, [frontItemId, frontStartedAt]);
 
   // A natural end asks the server to advance; returning true keeps the provider
   // from guessing a "next" of its own (only the host/adder may advance).
@@ -179,7 +210,13 @@ export default function RoomPage() {
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button style={btn} onClick={() => api('/api/v1/rooms/next')}>{tr('next')}</button>
-                <button style={btnGhost} onClick={async () => { await api('/api/v1/rooms/leave'); player.stop(); }}>{tr('leaveRoom')}</button>
+                <button style={btnGhost} onClick={async () => {
+                  await api('/api/v1/rooms/leave');
+                  player.stop();
+                  // Drop `roomCode`, which tears the WebSocket down — leaving
+                  // used to keep the socket (and the ghost member) alive.
+                  setState({ inRoom: false });
+                }}>{tr('leaveRoom')}</button>
               </div>
             </div>
             <p style={{ color: 'var(--muted)', fontSize: 13, margin: '8px 0 0' }}>
