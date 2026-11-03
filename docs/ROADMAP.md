@@ -360,3 +360,34 @@ duplicate-default-profile branch, encrypted backup creation, additive restore
 (encrypted and plaintext), profile like/unlike, room `startedAt`, scoped/expired
 API keys, webhook rotation, and import-dir containment. Still **not** exercised
 here: the full Docker image build, the Tauri build and the mobile app.
+
+## Quick wins — 2026-11-03
+
+Low-risk surface improvements on top of the hardened v1. Every number and
+suggestion comes from the same tables/endpoint the player already uses.
+
+- **Admin analytics** — `GET /api/v1/admin/analytics` (gated by the new
+  `analytics` ACL module) aggregates real counts, 7/30-day windows, active users,
+  top tracks/artists, source mix and a filled 14-day play series. The panel
+  renders stat cards, a CSS bar chart, both leaderboards and the source mix.
+- **Live search** — the home search box asks `/tracks?q=` while typing (debounced,
+  stale responses ignored), offers a keyboard-navigable suggestion list with
+  cover/duration, plays a suggestion in the shared player, and still submits the
+  full search.
+- **Command palette** — `Ctrl/Cmd+K` (or the header trigger) opens a dialog that
+  filters pages locally and searches tracks remotely, with arrow/Enter/Escape
+  handling and `aria-activedescendant`.
+- **Share cards** — `/track/[id]` gained a server `generateMetadata` layout and a
+  dynamic `opengraph-image` (bundled Vazirmatn TTF, inlined cover) plus a
+  copy-link action, so shared links preview with the real track.
+- **Browser tests** — Playwright smoke suite (`e2e/smoke.spec.ts`,
+  `npm run test:e2e`) covers the palette navigation and live-suggestion playback;
+  CI installs Chromium and runs it, uploading the report on failure.
+- **CSP dev fix** — the security policy now adds `'unsafe-eval'` only outside
+  production; without it Next's dev overlay blocked hydration, which the new
+  E2E suite exposed.
+- **Now-playing bar** — the home transport wraps its controls and keeps a
+  200px minimum for the title instead of collapsing it to zero width on desktop.
+
+**Verified on 2026-11-03:** `npm run typecheck`, `npm test` (96 tests),
+`npm run build` and `npx playwright test` (2/2) are green.
