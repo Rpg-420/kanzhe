@@ -40,6 +40,7 @@ export async function broadcastRoom(roomId: string) {
       members: room.members.map((m) => m.user.displayName),
       queue: room.queue.map((q) => ({
         id: q.id,
+        startedAt: q.startedAt?.toISOString() ?? null,
         addedBy: q.addedBy.displayName,
         track: {
           id: q.track.id, title: q.track.title, artistName: q.track.artistName,
@@ -106,6 +107,11 @@ export async function registerRoomWs(app: FastifyInstance) {
           if (!room) return;
           if (room.hostId !== user.id && front.addedById !== user.id) return; // guard
           await prisma.roomQueueItem.update({ where: { id: front.id }, data: { played: true } });
+          const next = await prisma.roomQueueItem.findFirst({
+            where: { roomId, played: false },
+            orderBy: { position: 'asc' },
+          });
+          if (next) await prisma.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
           await broadcastRoom(roomId);
         }
       } catch { /* malformed message — ignore */ }
@@ -113,7 +119,11 @@ export async function registerRoomWs(app: FastifyInstance) {
 
     socket.on('close', () => {
       clearTimeout(authTimer);
-      if (roomId) channels.get(roomId)?.sockets.delete(socket);
+      if (!roomId) return;
+      const channel = channels.get(roomId);
+      channel?.sockets.delete(socket);
+      // Empty channels used to stay in the map forever (one per room ever opened).
+      if (channel && channel.sockets.size === 0) channels.delete(roomId);
     });
   });
 }
