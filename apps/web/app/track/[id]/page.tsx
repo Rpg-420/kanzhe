@@ -24,6 +24,17 @@ export default function TrackPage() {
   const player = usePlayer();
   const [track, setTrack] = useState<TrackDetail | null>(null);
   const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      /* clipboard blocked — the address bar still has the URL */
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -60,7 +71,7 @@ export default function TrackPage() {
         <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'center' }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={track.coverUrl ?? '/jamio-logo.png'}
+            src={track.coverUrl ?? '/icon.svg'}
             alt=""
             width={180}
             height={180}
@@ -81,6 +92,7 @@ export default function TrackPage() {
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button style={btn} onClick={() => player.playTrack(track)}>{tr('play')}</button>
+              <button style={btnGhost} onClick={() => void copyLink()}>{copied ? tr('copiedLink') : tr('copyLink')}</button>
               <a
                 href={streamProxyUrl(track.id, API)}
                 download
