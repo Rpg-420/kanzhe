@@ -45,6 +45,11 @@ apps/api/scripts/tmp-proxy-seed.ts
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
 
+# playwright artifacts
+test-results/
+playwright-report/
+blob-report/
+
 # the Tauri shell's bundled address screen is source, not a build artifact
 !apps/desktop/dist/
 !apps/desktop/dist/index.html

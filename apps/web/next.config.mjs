@@ -18,9 +18,12 @@ const nextConfig = {
     // Next injects an inline bootstrap script, so `'unsafe-inline'` is still
     // required for script-src; everything else is locked down. The API origin is
     // same-origin in the Caddy recipe and https/http in dev.
+    // Dev needs `'unsafe-eval'` for React Refresh; production does not, so the
+    // stricter policy is what ships.
+    const isDev = process.env.NODE_ENV !== 'production';
     const csp = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline'",
+      isDev ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https:",
       "media-src 'self' data: blob: https: http:",
