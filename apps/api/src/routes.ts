@@ -16,7 +16,20 @@ export async function registerRoutes(app: FastifyInstance) {
   }));
 
   // ── auth ────────────────────────────────────────────────────────────────
-  app.post('/api/v1/auth/register', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.post('/api/v1/auth/register', {
+    config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
+    schema: {
+      body: {
+        type: 'object',
+        required: ['email', 'password', 'displayName'],
+        properties: {
+          email: { type: 'string', minLength: 3, maxLength: 320 },
+          password: { type: 'string', minLength: 8, maxLength: 1024 },
+          displayName: { type: 'string', minLength: 1, maxLength: 80 },
+        },
+      },
+    },
+  }, async (req, reply) => {
     if (!(await getConfigFlag('registrationEnabled', true))) {
       return reply.code(403).send({ error: 'ثبتنام در حال حاضر غیرفعال است.' });
     }
@@ -49,7 +62,19 @@ export async function registerRoutes(app: FastifyInstance) {
     return { token, user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role } };
   });
 
-  app.post('/api/v1/auth/login', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.post('/api/v1/auth/login', {
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+    schema: {
+      body: {
+        type: 'object',
+        required: ['email', 'password'],
+        properties: {
+          email: { type: 'string', minLength: 3, maxLength: 320 },
+          password: { type: 'string', minLength: 1, maxLength: 1024 },
+        },
+      },
+    },
+  }, async (req, reply) => {
     const { email, password } = (req.body ?? {}) as Record<string, unknown>;
     if (typeof email !== 'string' || typeof password !== 'string') {
       return reply.code(400).send({ error: 'ایمیل و رمز لازم است.' });
@@ -77,8 +102,22 @@ export async function registerRoutes(app: FastifyInstance) {
   });
 
   // ── tracks ──────────────────────────────────────────────────────────────
-  app.get('/api/v1/tracks', async (req, reply) => {
-    const { q, ids } = (req.query ?? {}) as { q?: string; ids?: string };
+  app.get('/api/v1/tracks', {
+    schema: {
+      querystring: {
+        type: 'object',
+        properties: {
+          q: { type: 'string', maxLength: 200 },
+          ids: { type: 'string', maxLength: 4000 },
+          limit: { type: 'integer', minimum: 1, maximum: 200 },
+          offset: { type: 'integer', minimum: 0 },
+        },
+      },
+    },
+  }, async (req, reply) => {
+    const { q, ids, limit, offset } = (req.query ?? {}) as { q?: string; ids?: string; limit?: string | number; offset?: string | number };
+    const take = Math.min(Math.max(Number(limit) || 100, 1), 200);
+    const skip = Math.max(Number(offset) || 0, 0);
     const select = {
       id: true, slug: true, title: true, artistName: true, albumTitle: true,
       coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true,
@@ -98,7 +137,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const raw = q?.trim();
     if (!raw) {
       const tracks = await prisma.track.findMany({
-        select, orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }], take: 100,
+        select, orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }], take, skip,
       });
       return { tracks };
     }
@@ -121,9 +160,21 @@ export async function registerRoutes(app: FastifyInstance) {
       where: { OR: or },
       select,
       orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
-      take: 200,
+      take: Math.min(take, 200),
+      skip,
     });
     return { tracks };
+  });
+
+  /** One track — the detail page and share links resolve here. */
+  app.get('/api/v1/tracks/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const track = await prisma.track.findUnique({
+      where: { id },
+      include: { artist: { select: { id: true, name: true, slug: true, avatarUrl: true } } },
+    });
+    if (!track) return reply.code(404).send({ error: 'not found' });
+    return { track };
   });
 
   /** Import by URL — the archive-first gate runs here: probe then store. */
@@ -169,21 +220,25 @@ export async function registerRoutes(app: FastifyInstance) {
     return { track };
   });
 
-  app.post('/api/v1/tracks/:id/plays', async (req, reply) => {
+  app.post('/api/v1/tracks/:id/plays', {
+    // Play events are public (a guest listen is real), but an unthrottled
+    // endpoint is a one-line analytics-poisoning tool.
+    config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const user = await userFromRequest(req);
-    const track = await prisma.track.findUnique({ where: { id } });
+    const track = await prisma.track.findUnique({ where: { id }, select: { id: true } });
     if (!track) return reply.code(404).send({ error: 'not found' });
-    await prisma.playEvent.create({ data: { trackId: id, userId: user?.id ?? null } });
     // Family profiles: a play may also be attributed to a profile, when the
-    // caller names one it owns. The global PlayEvent above keeps analytics whole.
+    // caller names one it owns. The global PlayEvent keeps analytics whole.
     const profileId = ((req.body ?? {}) as Record<string, unknown>).profileId;
-    if (user && typeof profileId === 'string' && profileId) {
-      const profile = await prisma.profile.findUnique({ where: { id: profileId } });
-      if (profile?.userId === user.id) {
-        await prisma.profilePlay.create({ data: { profileId, trackId: id } });
-      }
-    }
+    const ownedProfile = user && typeof profileId === 'string' && profileId
+      ? await prisma.profile.findFirst({ where: { id: profileId, userId: user.id }, select: { id: true } })
+      : null;
+    await prisma.$transaction(async (tx) => {
+      await tx.playEvent.create({ data: { trackId: id, userId: user?.id ?? null } });
+      if (ownedProfile) await tx.profilePlay.create({ data: { profileId: ownedProfile.id, trackId: id } });
+    });
     return { ok: true };
   });
 
@@ -201,7 +256,14 @@ export async function registerRoutes(app: FastifyInstance) {
       take: 10,
     });
     const topIds = topRows.map((r) => r.trackId);
-    const weeklyTracks = topIds.length ? await prisma.track.findMany({ where: { id: { in: topIds } } }) : [];
+    const weeklyRows = topIds.length ? await prisma.track.findMany({ where: { id: { in: topIds } } }) : [];
+    // `findMany({ in })` does not preserve the groupBy ranking; rebuild it so
+    // "weekly top" is actually ordered by plays.
+    const weeklyById = new Map(weeklyRows.map((row) => [row.id, row]));
+    const weeklyTracks = topIds.flatMap((id) => {
+      const row = weeklyById.get(id);
+      return row ? [row] : [];
+    });
 
     // Personal daily mix: artists from recent plays whose other tracks we host
     let dailyMix: typeof weeklyTracks = [];
@@ -263,6 +325,9 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
+    // Without this check the insert violates the FK and Fastify answers 500.
+    const track = await prisma.track.findUnique({ where: { id }, select: { id: true } });
+    if (!track) return reply.code(404).send({ error: 'track not found' });
     await prisma.like.upsert({ where: { userId_trackId: { userId: user.id, trackId: id } }, update: {}, create: { userId: user.id, trackId: id } });
     return { ok: true };
   });
@@ -435,9 +500,13 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { year } = (req.query ?? {}) as { year?: string };
-    const y = Number(year) || new Date().getFullYear();
-    const start = new Date(Date.UTC(y, 0, 1));
-    const end = new Date(Date.UTC(y + 1, 0, 1));
+    // Iran is UTC+03:30 year-round (no DST since 2022). A "year" is the Jalali
+    // year the UI shows, so the boundary must be Tehran midnight, not UTC.
+    const TEHRAN_OFFSET_MS = 3.5 * 3600 * 1000;
+    const y = Number(year) || new Date(Date.now() + TEHRAN_OFFSET_MS).getUTCFullYear();
+    const start = new Date(Date.UTC(y, 0, 1) - TEHRAN_OFFSET_MS);
+    const end = new Date(Date.UTC(y + 1, 0, 1) - TEHRAN_OFFSET_MS);
+    const tehran = (d: Date) => new Date(d.getTime() + TEHRAN_OFFSET_MS);
 
     const events = await prisma.playEvent.findMany({
       where: { userId: user.id, playedAt: { gte: start, lt: end } },
@@ -458,8 +527,8 @@ export async function registerRoutes(app: FastifyInstance) {
         byArtist.set(e.track.artistName, (byArtist.get(e.track.artistName) ?? 0) + 1);
         bySource.set(e.track.source, (bySource.get(e.track.source) ?? 0) + 1);
       }
-      byHour[e.playedAt.getUTCHours()] += 1;
-      days.add(e.playedAt.toISOString().slice(0, 10));
+      byHour[tehran(e.playedAt).getUTCHours()] += 1;
+      days.add(tehran(e.playedAt).toISOString().slice(0, 10));
     }
 
     const topIds = [...byTrack.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);

@@ -65,10 +65,15 @@ export async function persist(opts: {
   }
   if (!a) return false;
 
-  const trackSlug = slugify(`${artist}-${title}`, source.slice(0, 4));
-  const searchText = buildTrackSearchText(title, artist);
+  const normalizedTitle = title.trim();
+  const normalizedArtist = artist.trim();
+  const baseSlug = slugify(`${normalizedArtist}-${normalizedTitle}`, source.slice(0, 4));
+  const searchText = buildTrackSearchText(normalizedTitle, normalizedArtist);
+  // Identity is `@@unique([title, artistName])`, not the slug: upserting by slug
+  // let two spellings of the same song create two rows and made a slug collision
+  // abort the whole run.
   const track = await prisma.track.upsert({
-    where: { slug: trackSlug },
+    where: { title_artistName: { title: normalizedTitle, artistName: normalizedArtist } },
     update: {
       streamUrl,
       coverUrl: opts.coverUrl ?? null,
@@ -77,19 +82,42 @@ export async function persist(opts: {
       searchText,
     },
     create: {
-      slug: trackSlug,
-      title: title.trim(),
-      artistName: artist.trim(),
+      slug: baseSlug,
+      title: normalizedTitle,
+      artistName: normalizedArtist,
       artistId: a.id,
       coverUrl: opts.coverUrl ?? null,
       streamUrl,
       qualityBitrate: opts.bitrate ?? 320,
       source,
-      sourceId: opts.sourceId ?? `src-${source}-${trackSlug}`,
+      sourceId: opts.sourceId ?? `src-${source}-${baseSlug}`,
       sourceUrl: opts.sourceUrl ?? null,
       hasMeasuredStream: true,
       searchText,
     },
+  }).catch(async (err: { code?: string }) => {
+    if (err?.code !== 'P2002') throw err;
+    // A different track already owns this slug — keep the identity unique and
+    // give the newcomer a suffixed slug instead of losing it.
+    const slug = `${baseSlug}-${Date.now().toString(36)}`;
+    return prisma.track.upsert({
+      where: { title_artistName: { title: normalizedTitle, artistName: normalizedArtist } },
+      update: { streamUrl, coverUrl: opts.coverUrl ?? null, sourceUrl: opts.sourceUrl ?? null, hasMeasuredStream: true, searchText },
+      create: {
+        slug,
+        title: normalizedTitle,
+        artistName: normalizedArtist,
+        artistId: a.id,
+        coverUrl: opts.coverUrl ?? null,
+        streamUrl,
+        qualityBitrate: opts.bitrate ?? 320,
+        source,
+        sourceId: opts.sourceId ?? `src-${source}-${slug}`,
+        sourceUrl: opts.sourceUrl ?? null,
+        hasMeasuredStream: true,
+        searchText,
+      },
+    });
   });
   // Quality ladder: remember every resolved stream so a better one can be promoted later.
   await recordVariant(track.id, streamUrl, opts.bitrate ?? 320, source).catch(() => null);
@@ -106,7 +134,20 @@ export async function recordVariant(trackId: string, url: string, bitrate: numbe
 }
 
 /* ── source runners ── */
+/** One in-flight run per source: a double-clicked admin button must not run twice. */
+const runningSources = new Set<string>();
+
 export async function runSource(key: string, limit = 20): Promise<{ seen: number; saved: number; ledgerId: string }> {
+  if (runningSources.has(key)) throw new Error(`منبع «${key}» همین حالا در حال اجراست`);
+  runningSources.add(key);
+  try {
+    return await runSourceInner(key, limit);
+  } finally {
+    runningSources.delete(key);
+  }
+}
+
+async function runSourceInner(key: string, limit = 20): Promise<{ seen: number; saved: number; ledgerId: string }> {
   const site = SOURCES.find((s) => s.key === key);
   if (!site) throw new Error(`unknown source: ${key}`);
 
@@ -116,6 +157,7 @@ export async function runSource(key: string, limit = 20): Promise<{ seen: number
   const ledger = await prisma.ingestJob.create({ data: { source: key, status: 'RUNNING', message: `limit=${limit}` } });
   let seen = 0;
   let saved = 0;
+  let failed = 0;
   let status = 'COMPLETED';
   let message = '';
 
@@ -140,7 +182,15 @@ export async function runSource(key: string, limit = 20): Promise<{ seen: number
         const best = pickBestVariant(urls);
         if (!best) continue;
         const { artist, title } = splitArtistTitle(k);
-        if (await persist({ title, artist, streamUrl: best.url, source: site.key, bitrate: best.bitrate, sourceUrl: site.listUrl })) saved += 1;
+        // One bad item (probe failure, slug collision, DB hiccup) must not abort
+        // the rest of the run — count it and keep going.
+        try {
+          if (await persist({ title, artist, streamUrl: best.url, source: site.key, bitrate: best.bitrate, sourceUrl: site.listUrl })) saved += 1;
+          else failed += 1;
+        } catch (err) {
+          failed += 1;
+          console.warn(`[sourcer] item failed (${k}):`, (err as Error)?.message ?? err);
+        }
       }
     } else {
       const postLinks = extractPostLinks(listHtml, site.postLinkFilter, site.baseUrl).slice(0, limit);
@@ -154,7 +204,13 @@ export async function runSource(key: string, limit = 20): Promise<{ seen: number
           const post = parseRadioJavanPost(html, postUrl);
           if (!post) continue;
           // RadioJavan's measured deterministic pattern — probeStream validates it.
-          if (await persist({ title: post.title, artist: post.artist, streamUrl: rjStream(post.slug), source: site.key, coverUrl: post.cover, bitrate: 320, sourceUrl: postUrl, sourceId: `rj-${post.slug}` })) saved += 1;
+          try {
+            if (await persist({ title: post.title, artist: post.artist, streamUrl: rjStream(post.slug), source: site.key, coverUrl: post.cover, bitrate: 320, sourceUrl: postUrl, sourceId: `rj-${post.slug}` })) saved += 1;
+            else failed += 1;
+          } catch (err) {
+            failed += 1;
+            console.warn(`[sourcer] item failed (${postUrl}):`, (err as Error)?.message ?? err);
+          }
           continue;
         }
 
@@ -162,10 +218,16 @@ export async function runSource(key: string, limit = 20): Promise<{ seen: number
         const best = pickBestVariant(extractMp3s(html));
         if (!best) continue;
         const parsed = splitArtistTitle(decodeURIComponent(best.url.split('/').pop()!.replace(/\.mp3$/i, '')));
-        if (await persist({ title: parsed.title, artist: parsed.artist, streamUrl: best.url, source: site.key, coverUrl: ogImage(html), bitrate: best.bitrate, sourceUrl: postUrl })) saved += 1;
+        try {
+          if (await persist({ title: parsed.title, artist: parsed.artist, streamUrl: best.url, source: site.key, coverUrl: ogImage(html), bitrate: best.bitrate, sourceUrl: postUrl })) saved += 1;
+          else failed += 1;
+        } catch (err) {
+          failed += 1;
+          console.warn(`[sourcer] item failed (${postUrl}):`, (err as Error)?.message ?? err);
+        }
       }
     }
-    message = `${saved}/${seen} ذخیره شد`;
+    message = `${saved}/${seen} ذخیره شد${failed ? ` — ${failed} خطا` : ''}`;
   } catch (err: any) {
     status = 'FAILED';
     message = err?.message || String(err);

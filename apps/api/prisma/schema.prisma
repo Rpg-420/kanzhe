@@ -136,6 +136,8 @@ model RoomQueueItem {
   addedBy   User     @relation(fields: [addedById], references: [id], onDelete: Cascade)
   position  Int
   played    Boolean  @default(false)
+  /** When this item became the front of the room queue (late joiners seek here). */
+  startedAt DateTime?
   createdAt DateTime @default(now())
 
   @@index([roomId, played, position])
@@ -239,6 +241,8 @@ model PlayEvent {
 
   @@index([trackId])
   @@index([playedAt])
+  /** Personal history / Wrapped: one user's events in a time window. */
+  @@index([userId, playedAt])
 }
 
 model Like {
@@ -249,6 +253,8 @@ model Like {
   createdAt DateTime @default(now())
 
   @@id([userId, trackId])
+  /** "who liked this track" / merge lookups scan by trackId, not userId. */
+  @@index([trackId])
 }
 
 /**
@@ -272,6 +278,9 @@ model Profile {
 
   @@unique([userId, name])
   @@index([userId])
+  // A partial unique index (one `isDefault = true` row per user) lives in
+  // migration 20261101000000_hardening; Prisma's schema language cannot express
+  // a WHERE clause on an index.
 }
 
 /** A profile-scoped like (the account-level `Like` is the pre-profile path). */
@@ -325,6 +334,8 @@ model ApiKey {
   scopes     String[]  @default(["read"])
   lastUsedAt DateTime?
   revokedAt  DateTime?
+  /** Optional expiry; a key past it is rejected like a revoked one. */
+  expiresAt  DateTime?
   createdAt  DateTime  @default(now())
 
   @@index([userId])

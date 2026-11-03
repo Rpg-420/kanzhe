@@ -76,43 +76,89 @@ export async function detectDuplicates(): Promise<DuplicateCluster[]> {
  * items, room queues) is re-pointed at the canonical track, honouring the
  * composite uniques, then the merged rows are deleted. Returns a movement report.
  */
-export async function mergeTracks(keepId: string, mergeIds: string[]) {
+export async function mergeTracks(keepId: string, mergeIds: string[], opts: { dryRun?: boolean } = {}) {
   const ids = [...new Set(mergeIds)].filter((id) => id && id !== keepId);
   if (!keepId || ids.length === 0) return null;
   const keep = await prisma.track.findUnique({ where: { id: keepId } });
   const merged = await prisma.track.findMany({ where: { id: { in: ids } } });
   if (!keep || merged.length === 0) return null;
+  const mergedIds = merged.map((m) => m.id);
 
-  let plays = 0, likes = 0, items = 0, rooms = 0;
-  for (const m of merged) {
-    plays += (await prisma.playEvent.updateMany({ where: { trackId: m.id }, data: { trackId: keepId } })).count;
-
-    const mLikes = await prisma.like.findMany({ where: { trackId: m.id } });
-    for (const l of mLikes) {
-      const exists = await prisma.like.findUnique({ where: { userId_trackId: { userId: l.userId, trackId: keepId } } });
-      if (exists) await prisma.like.delete({ where: { userId_trackId: { userId: l.userId, trackId: m.id } } });
-      else await prisma.like.update({ where: { userId_trackId: { userId: l.userId, trackId: m.id } }, data: { trackId: keepId } });
-    }
-    likes += mLikes.length;
-
-    const mItems = await prisma.playlistItem.findMany({ where: { trackId: m.id } });
-    for (const it of mItems) {
-      const exists = await prisma.playlistItem.findUnique({ where: { playlistId_trackId: { playlistId: it.playlistId, trackId: keepId } } });
-      if (exists) await prisma.playlistItem.delete({ where: { id: it.id } });
-      else await prisma.playlistItem.update({ where: { id: it.id }, data: { trackId: keepId } });
-    }
-    items += mItems.length;
-
-    rooms += (await prisma.roomQueueItem.updateMany({ where: { trackId: m.id }, data: { trackId: keepId } })).count;
-
-    await prisma.downloadTask.updateMany({ where: { trackId: m.id }, data: { trackId: keepId } }).catch(() => null);
-    await prisma.track.delete({ where: { id: m.id } });
+  if (opts.dryRun) {
+    const [plays, likes, playlistItems, roomQueue, profileLikes, profilePlays, variants, downloads] = await Promise.all([
+      prisma.playEvent.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.like.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.playlistItem.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.roomQueueItem.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.profileLike.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.profilePlay.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.trackVariant.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.downloadTask.count({ where: { trackId: { in: mergedIds } } }),
+    ]);
+    return {
+      keep: { id: keep.id, title: keep.title, artistName: keep.artistName },
+      merged: merged.length,
+      dryRun: true,
+      moved: { plays, likes, playlistItems, roomQueue, profileLikes, profilePlays, variants, downloads },
+    };
   }
+
+  // One transaction: a failure halfway through used to leave half the
+  // references moved and the rest cascade-deleted when the row went away.
+  const moved = await prisma.$transaction(async (tx) => {
+    let plays = 0, likes = 0, items = 0, rooms = 0, profileLikes = 0, profilePlays = 0, variants = 0, downloads = 0;
+    for (const id of mergedIds) {
+      plays += (await tx.playEvent.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
+
+      const mLikes = await tx.like.findMany({ where: { trackId: id } });
+      for (const l of mLikes) {
+        const exists = await tx.like.findUnique({ where: { userId_trackId: { userId: l.userId, trackId: keepId } } });
+        if (exists) await tx.like.delete({ where: { userId_trackId: { userId: l.userId, trackId: id } } });
+        else await tx.like.update({ where: { userId_trackId: { userId: l.userId, trackId: id } }, data: { trackId: keepId } });
+      }
+      likes += mLikes.length;
+
+      const mItems = await tx.playlistItem.findMany({ where: { trackId: id } });
+      for (const it of mItems) {
+        const exists = await tx.playlistItem.findUnique({ where: { playlistId_trackId: { playlistId: it.playlistId, trackId: keepId } } });
+        if (exists) await tx.playlistItem.delete({ where: { id: it.id } });
+        else await tx.playlistItem.update({ where: { id: it.id }, data: { trackId: keepId } });
+      }
+      items += mItems.length;
+
+      // Family profiles hang off the track with the same composite unique; a
+      // plain cascade delete silently erased a member's likes and history.
+      const mProfileLikes = await tx.profileLike.findMany({ where: { trackId: id } });
+      for (const l of mProfileLikes) {
+        const exists = await tx.profileLike.findUnique({ where: { profileId_trackId: { profileId: l.profileId, trackId: keepId } } });
+        if (exists) await tx.profileLike.delete({ where: { profileId_trackId: { profileId: l.profileId, trackId: id } } });
+        else await tx.profileLike.update({ where: { profileId_trackId: { profileId: l.profileId, trackId: id } }, data: { trackId: keepId } });
+      }
+      profileLikes += mProfileLikes.length;
+
+      profilePlays += (await tx.profilePlay.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
+
+      const mVariants = await tx.trackVariant.findMany({ where: { trackId: id } });
+      for (const v of mVariants) {
+        const exists = await tx.trackVariant.findUnique({ where: { trackId_url: { trackId: keepId, url: v.url } } });
+        if (exists) await tx.trackVariant.delete({ where: { id: v.id } });
+        else await tx.trackVariant.update({ where: { id: v.id }, data: { trackId: keepId } });
+      }
+      variants += mVariants.length;
+
+      rooms += (await tx.roomQueueItem.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
+      downloads += (await tx.downloadTask.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
+
+      await tx.track.delete({ where: { id } });
+    }
+    return { plays, likes, playlistItems: items, roomQueue: rooms, profileLikes, profilePlays, variants, downloads };
+  });
 
   return {
     keep: { id: keep.id, title: keep.title, artistName: keep.artistName },
     merged: merged.length,
-    moved: { plays, likes, playlistItems: items, roomQueue: rooms },
+    dryRun: false,
+    moved,
   };
 }
 
@@ -124,11 +170,12 @@ export function registerDuplicateRoutes(app: FastifyInstance) {
 
   app.post('/api/v1/admin/duplicates/merge', async (req, reply) => {
     if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
-    const { keepId, mergeIds } = (req.body ?? {}) as { keepId?: string; mergeIds?: string[] };
+    const { keepId, mergeIds, dryRun } = (req.body ?? {}) as { keepId?: string; mergeIds?: string[]; dryRun?: boolean };
     if (!keepId || !Array.isArray(mergeIds) || mergeIds.length === 0) return reply.code(400).send({ error: 'keepId و mergeIds لازم است.' });
-    const result = await mergeTracks(keepId, mergeIds);
+    const result = await mergeTracks(keepId, mergeIds, { dryRun: dryRun === true });
     if (!result) return reply.code(404).send({ error: 'تِرکی برای ادغام پیدا نشد.' });
-    await auditFromReq(req, 'track.merge', { type: 'track', id: keepId }, undefined, result);
+    // A dry run must not claim the merge happened in the audit trail.
+    if (!result.dryRun) await auditFromReq(req, 'track.merge', { type: 'track', id: keepId }, undefined, result);
     return { ok: true, ...result };
   });
 }

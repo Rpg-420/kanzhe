@@ -1,9 +1,11 @@
+import { prisma } from './db';
 import { retryDueDeliveries } from './webhooks';
 import { fulfilDownloadTasks } from './downloads';
 import { runDueJobs } from './jobs';
 import { purgeOldAudit, AUDIT_RETENTION_KEY } from './audit';
 import { getConfigNumber } from './config';
 import { pruneExpiredSessions } from './auth';
+import { pruneEmptyRooms } from './rooms';
 import { why } from './lib';
 
 /**
@@ -54,10 +56,14 @@ export function startScheduler(): () => void {
   const onJobFail = makeReporter('[scheduler] job sweep failed:');
   const onPurgeFail = makeReporter('[scheduler] audit prune failed:');
   const onSessionFail = makeReporter('[scheduler] session prune failed:');
+  const onRoomFail = makeReporter('[scheduler] room prune failed:');
+  const onLockFail = makeReporter('[scheduler] lock failed:');
   let running = false;
-  const tick = async () => {
-    if (running) return; // don't overlap a slow sweep
-    running = true;
+
+  /** Arbitrary constant shared by every replica: only one may sweep per tick. */
+  const ADVISORY_LOCK_ID = 728_313_001;
+
+  const sweeps = async () => {
     try {
       const retried = await retryDueDeliveries();
       onWebhookFail.ok();
@@ -80,10 +86,12 @@ export function startScheduler(): () => void {
       onJobFail.fail(err);
     }
     if (Date.now() - lastPurgeAt >= PURGE_EVERY_MS) {
-      lastPurgeAt = Date.now();
       try {
         const days = await getConfigNumber(AUDIT_RETENTION_KEY, 0);
         const purged = await purgeOldAudit(days);
+        // Only advance the clock once the work succeeded; a failed prune used to
+        // wait another full hour before retrying.
+        lastPurgeAt = Date.now();
         onPurgeFail.ok();
         if (purged > 0) console.log(`[scheduler] pruned ${purged} audit row(s) older than ${days}d`);
       } catch (err) {
@@ -96,8 +104,41 @@ export function startScheduler(): () => void {
       } catch (err) {
         onSessionFail.fail(err);
       }
+      try {
+        const rooms = await pruneEmptyRooms();
+        onRoomFail.ok();
+        if (rooms > 0) console.log(`[scheduler] pruned ${rooms} empty room(s)`);
+      } catch (err) {
+        onRoomFail.fail(err);
+      }
     }
-    running = false;
+  };
+
+  const tick = async () => {
+    if (running) return; // don't overlap a slow sweep in this process
+    running = true;
+    try {
+      // Session-level advisory locks are tied to one pooled connection, so the
+      // transaction-scoped variant is the one that actually excludes a second
+      // replica for the duration of the sweep.
+      await prisma.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<Array<{ locked: boolean }>>`SELECT pg_try_advisory_xact_lock(${ADVISORY_LOCK_ID}) AS locked`;
+        if (!rows[0]?.locked) return; // another replica owns this tick
+        await sweeps();
+      }, {
+        // A sweep can legitimately outlive the 5s default: a due source run or
+        // backup job may take minutes, and a large audit prune is not instant.
+        // The old default aborted mid-sweep, which released the replica lock
+        // while work was still running and logged a scary timeout every time.
+        timeout: 10 * 60_000,
+        maxWait: 30_000,
+      });
+      onLockFail.ok();
+    } catch (err) {
+      onLockFail.fail(err);
+    } finally {
+      running = false;
+    }
   };
   const timer = setInterval(() => void tick(), TICK_MS);
   timer.unref?.();

@@ -29,11 +29,30 @@ function findProfiles(userId: string) {
   });
 }
 
+/** An avatar must be a real http(s) URL — `javascript:` in an <img src> is an XSS. */
+function sanitizeAvatar(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const trimmed = value.trim();
+  if (trimmed.length > 2000) return null;
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The account's profiles, default first; creates the default on first use. */
 export async function listProfiles(userId: string): Promise<ProfileWithCounts[]> {
   const existing = await prisma.profile.findFirst({ where: { userId }, select: { id: true } });
   if (!existing) {
-    await prisma.profile.create({ data: { userId, name: DEFAULT_PROFILE_NAME, isDefault: true } });
+    try {
+      await prisma.profile.create({ data: { userId, name: DEFAULT_PROFILE_NAME, isDefault: true } });
+    } catch (err) {
+      // Two parallel first reads race here; the partial unique index (or the
+      // name unique) rejects the loser. That is success, not a 500.
+      if ((err as { code?: string }).code !== 'P2002') throw err;
+    }
   }
   return findProfiles(userId);
 }
@@ -73,7 +92,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
       data: {
         userId: user.id,
         name,
-        avatarUrl: typeof body.avatarUrl === 'string' ? body.avatarUrl : null,
+        avatarUrl: sanitizeAvatar(body.avatarUrl),
         kidMode: Boolean(body.kidMode),
       },
     });
@@ -100,7 +119,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
       }
       data.name = name;
     }
-    if ('avatarUrl' in body) data.avatarUrl = typeof body.avatarUrl === 'string' ? body.avatarUrl : null;
+    if ('avatarUrl' in body) data.avatarUrl = sanitizeAvatar(body.avatarUrl);
     if ('kidMode' in body) data.kidMode = Boolean(body.kidMode);
 
     const updated = await prisma.profile.update({ where: { id }, data });
@@ -201,8 +220,12 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     const trackId = typeof body.trackId === 'string' ? body.trackId : '';
     const track = trackId ? await prisma.track.findUnique({ where: { id: trackId } }) : null;
     if (!track) return reply.code(404).send({ error: 'track not found' });
-    await prisma.profilePlay.create({ data: { profileId: id, trackId } });
-    await prisma.playEvent.create({ data: { trackId, userId: user.id } });
+    // Profile history and the global analytics row are one event: a failure
+    // halfway through used to leave them disagreeing forever.
+    await prisma.$transaction([
+      prisma.profilePlay.create({ data: { profileId: id, trackId } }),
+      prisma.playEvent.create({ data: { trackId, userId: user.id } }),
+    ]);
     return { ok: true };
   });
 }
