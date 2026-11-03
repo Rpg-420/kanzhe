@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>جامیو موزیک</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; min-height: 100vh; display: grid; place-items: center;
+        background: #0b0d10; color: #f2f4f8;
+        font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
+      }
+      main { width: min(440px, 92vw); }
+      h1 { font-size: 26px; margin: 0 0 6px; }
+      p { color: #9aa3ad; font-size: 14px; line-height: 1.9; margin: 0 0 18px; }
+      label { display: block; font-size: 13px; color: #9aa3ad; margin-bottom: 6px; }
+      input {
+        width: 100%; padding: 12px 14px; border-radius: 10px;
+        border: 1px solid #23282f; background: #14171c; color: #f2f4f8;
+        font-family: inherit; font-size: 14px; direction: ltr; text-align: left;
+      }
+      input:focus { outline: 2px solid #1db9a3; outline-offset: 1px; }
+      button {
+        width: 100%; margin-top: 14px; padding: 12px 16px; border: 0;
+        border-radius: 10px; background: #1db9a3; color: #04211d;
+        font-family: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+      }
+      button:hover { filter: brightness(1.08); }
+      .hint { margin-top: 12px; font-size: 12px; color: #6b7280; }
+      .error { color: #e05565; font-size: 13px; margin-top: 10px; min-height: 18px; }
+      a { color: #1db9a3; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>جامیو موزیک</h1>
+      <p>
+        آدرس سرور جامیو را وارد کن. این آدرس فقط روی همین دستگاه ذخیره می‌شود و
+        می‌توانی هر وقت از منوی برنامه عوضش کنی.
+      </p>
+      <form id="connect">
+        <label for="server">آدرس سرور</label>
+        <input id="server" type="url" inputmode="url" placeholder="https://music.example.com" autocomplete="url" required />
+        <button type="submit">اتصال</button>
+      </form>
+      <div class="error" id="error" role="alert"></div>
+      <p class="hint">
+        برای اجرای محلی: <a href="http://localhost:3100">http://localhost:3100</a>
+        (اول <code>npm run dev:web</code> را اجرا کن).
+      </p>
+    </main>
+    <script>
+      (function () {
+        var KEY = 'jm_desktop_server';
+        var input = document.getElementById('server');
+        var error = document.getElementById('error');
+        var saved = '';
+        try { saved = localStorage.getItem(KEY) || ''; } catch (_) {}
+        input.value = saved || 'http://localhost:3100';
+
+        function normalize(raw) {
+          var value = String(raw || '').trim();
+          if (!value) return '';
+          if (!/^https?:\/\//i.test(value)) value = 'https://' + value;
+          try {
+            var url = new URL(value);
+            if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+            return url.toString().replace(/\/$/, '');
+          } catch (_) { return ''; }
+        }
+
+        document.getElementById('connect').addEventListener('submit', function (event) {
+          event.preventDefault();
+          var url = normalize(input.value);
+          if (!url) { error.textContent = 'آدرس معتبر نیست — با http:// یا https:// شروع کن.'; return; }
+          try { localStorage.setItem(KEY, url); } catch (_) {}
+          error.textContent = '';
+          window.location.replace(url);
+        });
+      })();
+    </script>
+  </body>
+</html>

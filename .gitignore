@@ -32,7 +32,19 @@ Thumbs.db
 
 # server-side JSON backups (never committed)
 /backups/
+apps/api/backups/
+apps/api/.quarantine/
+
+# local import root + scratch artifacts from manual proxy testing
+/imports/
+apps/api/apps/
+apps/api/.tmp-proxy/
+apps/api/scripts/tmp-proxy-seed.ts
 
 # rust / tauri build artifacts
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
+
+# the Tauri shell's bundled address screen is source, not a build artifact
+!apps/desktop/dist/
+!apps/desktop/dist/index.html
