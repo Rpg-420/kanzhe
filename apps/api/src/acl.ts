@@ -30,8 +30,25 @@ export const ROLE_MATRIX: Record<AdminRole, Partial<Record<AdminModule, Action[]
 
 export const ADMIN_MODULES: AdminModule[] = ['sources', 'tracks', 'ingest', 'downloads', 'users', 'keys', 'webhooks', 'config', 'audit', 'jobs', 'backup'];
 
-export function can(role: string, module: AdminModule, action: Action): boolean {
+/**
+ * API-key scopes are module names (`tracks`), module:action pairs
+ * (`tracks:read`) or the coarse `read` / `write` grants. `*` and `admin` mean
+ * everything. A write grant implies read; the reverse does not hold.
+ */
+export function scopesAllow(scopes: string[], module: AdminModule, action: Action): boolean {
+  if (scopes.includes('*') || scopes.includes('admin')) return true;
+  if (scopes.includes(action)) return true;
+  if (scopes.includes(module)) return true;
+  if (scopes.includes(`${module}:${action}`)) return true;
+  return action === 'read' && scopes.includes(`${module}:write`);
+}
+
+export function can(role: string, module: AdminModule, action: Action, scopes?: string[]): boolean {
   if (role === 'superadmin') return true;
+  // A bot key authenticates as its owner but is constrained by its own scopes,
+  // never by the owner's role. Storing scopes and not checking them made every
+  // key effectively a superadmin key.
+  if (role === 'bot') return scopesAllow(scopes ?? [], module, action);
   const mods = ROLE_MATRIX[role as AdminRole];
   if (!mods) return false;
   const actions = mods[module];
@@ -44,7 +61,7 @@ export async function requirePermission(
   action: Action,
 ) {
   const user = await userFromRequest(req);
-  if (!user || !can(user.role, module, action)) return null;
+  if (!user || !can(user.role, module, action, user.scopes)) return null;
   return user;
 }
 

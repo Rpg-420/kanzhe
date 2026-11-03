@@ -20,7 +20,9 @@ export type WebhookEvent = 'ingest.completed' | 'download.fulfilled';
 export const WEBHOOK_EVENTS: WebhookEvent[] = ['ingest.completed', 'download.fulfilled'];
 
 function sign(secret: string, body: string): string {
-  return crypto.createHmac('sha256', secret).update(body).digest('hex');
+  // `sha256=<hex>` is the format the docs promise and the format receivers
+  // (Stripe-style) already parse; a bare hex digest broke every verifier.
+  return `sha256=${crypto.createHmac('sha256', secret).update(body).digest('hex')}`;
 }
 
 interface DeliveryResult {
@@ -228,6 +230,20 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     await auditFromReq(req, 'webhook.test', { type: 'webhook', id }, undefined, { status });
     if (status === 0) return reply.code(502).send({ ok: false, status, error: result.error ?? 'delivery failed' });
     return { ok: status >= 200 && status < 300, status, error: result.error };
+  });
+
+  /** Rotate the signing secret without recreating the hook (old one stops working). */
+  app.post('/api/v1/admin/webhooks/:id/rotate-secret', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const hook = await prisma.webhook.findUnique({ where: { id } });
+    if (!hook) return reply.code(404).send({ error: 'not found' });
+    const { secret } = (req.body ?? {}) as { secret?: string };
+    const next = typeof secret === 'string' && secret.trim() ? secret.trim() : crypto.randomBytes(24).toString('hex');
+    await prisma.webhook.update({ where: { id }, data: { secret: next } });
+    await auditFromReq(req, 'webhook.rotate-secret', { type: 'webhook', id }, undefined, { rotated: true });
+    // The new secret is returned exactly once, like an API key.
+    return { ok: true, secret: next };
   });
 
   app.delete('/api/v1/admin/webhooks/:id', async (req, reply) => {

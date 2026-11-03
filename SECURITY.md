@@ -19,6 +19,14 @@ not as a public issue. Response within 72h; credit in release notes after the fi
 - Sessions are 32-byte random tokens, stored SHA-256-hashed; passwords use
   scrypt with per-user salt.
 - Admin routes are role-gated server-side; the web admin page is a view, not
-  the gate.
+  the gate. Bot API keys authenticate as `bot` and are constrained by their own
+  scopes — a key never inherits its owner's role.
+- Backups are encrypted with AES-256-GCM when `JAMIO_BACKUP_KEY` is set. Without
+  a key the snapshot omits `passwordHash` and is marked `restorable: false`;
+  sessions, API-key hashes and plaintext webhook secrets are never included.
+- Webhook payloads are signed as `sha256=<hex>`; rotate a leaked secret with
+  `POST /api/v1/admin/webhooks/:id/rotate-secret`.
+- The stream proxy is bounded (concurrent streams, bytes per stream, idle
+  timeout) and every upstream URL, including redirects, passes the SSRF guard.
 - No secrets belong in the repo — CI fails on usage, `.env.example` carries
   placeholders only.

@@ -33,6 +33,8 @@ export interface AuthedUser {
   email: string;
   displayName: string;
   role: string;
+  /** API-key scopes; a session-authenticated user has none (their role decides). */
+  scopes?: string[];
 }
 
 /**
@@ -77,10 +79,11 @@ export async function userFromRequest(req: { headers: Record<string, string | st
   const apiRaw = Array.isArray(apiHeader) ? apiHeader[0] : apiHeader;
   if (apiRaw) {
     const key = await prisma.apiKey.findUnique({ where: { keyHash: hashApiKey(apiRaw) }, include: { user: true } });
-    if (key && !key.revokedAt) {
+    const expired = key?.expiresAt ? key.expiresAt.getTime() <= Date.now() : false;
+    if (key && !key.revokedAt && !expired) {
       // Best-effort telemetry only — never blocks the request.
       prisma.apiKey.update({ where: { id: key.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
-      return { id: key.user.id, email: key.user.email, displayName: key.user.displayName, role: 'bot' };
+      return { id: key.user.id, email: key.user.email, displayName: key.user.displayName, role: 'bot', scopes: key.scopes };
     }
   }
   return null;

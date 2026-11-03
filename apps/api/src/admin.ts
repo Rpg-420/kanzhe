@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createReadStream, statSync } from 'node:fs';
 import { prisma } from './db';
 import { SOURCES, runSource, sourceHealth, persist } from './sourcer';
 import { slugify, probeStream, why } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
+import { streamLocalFile } from './lib/media-file';
 import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
 import { backoffFor } from './downloads';
 import { auditFromReq } from './audit';
@@ -13,6 +13,31 @@ import { requirePermission } from './acl';
 
 const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
 const QUARANTINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Local imports are only ever read from one operator-configured root. The old
+ * route accepted any server path (`dir: "/"`), which turned an ingest permission
+ * into arbitrary filesystem read access; resolve + containment keeps it a
+ * library import, not a file browser.
+ */
+const IMPORT_ROOT = path.resolve(process.env.JAMIO_IMPORT_DIR ?? path.join(process.cwd(), 'imports'));
+/** A single audio file larger than this is almost certainly not a track. */
+const MAX_IMPORT_FILE_BYTES = 500 * 1024 * 1024;
+/** Covers live in the DB as data URLs; a huge embedded image would bloat a row. */
+const MAX_COVER_BYTES = 512 * 1024;
+const MAX_IMPORT_FILES = 500;
+
+function resolveImportDir(raw: string): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const resolved = path.resolve(IMPORT_ROOT, raw);
+  if (resolved !== IMPORT_ROOT && !resolved.startsWith(IMPORT_ROOT + path.sep)) return null;
+  try {
+    if (!fs.statSync(resolved).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  return resolved;
+}
 
 /** Resolve a quarantine file, refusing ids that could escape the directory. */
 function quarantineFile(id: string): string | null {
@@ -71,22 +96,38 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const admin = await requirePermission(req, 'ingest', 'write');
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const { dir } = (req.body ?? {}) as { dir?: string };
-    if (!dir || !fs.existsSync(dir)) return reply.code(400).send({ error: 'پوشه وجود ندارد.' });
+    const root = resolveImportDir(dir ?? '');
+    if (!root) {
+      return reply.code(400).send({
+        error: `پوشه معتبر نیست — فقط داخل ${path.relative(process.cwd(), IMPORT_ROOT) || IMPORT_ROOT} مجاز است.`,
+      });
+    }
 
-    const files = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.mp3')).slice(0, 500);
+    let entries: string[];
+    try {
+      entries = await fs.promises.readdir(root);
+    } catch {
+      return reply.code(400).send({ error: 'پوشه خوانده نشد.' });
+    }
+    const files = entries
+      .filter((f) => f.toLowerCase().endsWith('.mp3'))
+      .slice(0, MAX_IMPORT_FILES);
     let saved = 0;
     for (const file of files) {
-      const full = path.join(dir, file);
+      const full = path.join(root, path.basename(file));
       let tags: { title?: string; artist?: string; album?: string; duration?: number; picture?: { data: Buffer; format: string } } = {};
       try {
+        const stat = await fs.promises.stat(full);
+        if (!stat.isFile() || stat.size > MAX_IMPORT_FILE_BYTES) continue;
         const mm = await import('music-metadata');
         const parsed = await mm.parseFile(full, { duration: true });
+        const picture = parsed.common.picture?.[0];
         tags = {
           title: parsed.common.title,
           artist: parsed.common.artist,
           album: parsed.common.album,
           duration: parsed.format.duration ? Math.round(parsed.format.duration) : undefined,
-          picture: parsed.common.picture?.[0] ? { data: parsed.common.picture[0].data as Buffer, format: parsed.common.picture[0].format } : undefined,
+          picture: picture && picture.data.length <= MAX_COVER_BYTES ? { data: picture.data as Buffer, format: picture.format } : undefined,
         };
       } catch { /* tagless file — fall back to filename */ }
       const base = file.replace(/\.mp3$/i, '');
@@ -126,8 +167,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       });
       saved += 1;
     }
-    await prisma.ingestJob.create({ data: { source: 'local-import', status: 'COMPLETED', itemsCount: saved, message: `dir=${dir} files=${files.length}` } });
-    await auditFromReq(req, 'track.import-dir', { type: 'dir', id: dir }, undefined, { files: files.length, saved });
+    await prisma.ingestJob.create({ data: { source: 'local-import', status: 'COMPLETED', itemsCount: saved, message: `dir=${path.relative(IMPORT_ROOT, root) || '.'} files=${files.length}` } });
+    await auditFromReq(req, 'track.import-dir', { type: 'dir', id: path.relative(IMPORT_ROOT, root) || '.' }, undefined, { files: files.length, saved });
     return { saved, seen: files.length };
   });
 
@@ -136,24 +177,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const { slug } = req.params as { slug: string };
     const track = await prisma.track.findUnique({ where: { slug } });
     if (!track || !track.streamUrl.startsWith('/api/v1/media/')) return reply.code(404).send({ error: 'not found' });
-    const file = track.sourceUrl ?? '';
-    if (!file || !fs.existsSync(file)) return reply.code(404).send({ error: 'file missing' });
-    const size = statSync(file).size;
-    if (size === 0) return reply.code(416).headers({ 'Content-Range': 'bytes */0' }).send();
-    const range = req.headers.range;
-    if (range) {
-      const m = /bytes=(\d+)-(\d*)/.exec(range);
-      const start = m ? parseInt(m[1], 10) : 0;
-      if (!Number.isFinite(start) || start >= size) {
-        return reply.code(416).headers({ 'Content-Range': `bytes */${size}` }).send();
-      }
-      let end = m && m[2] ? parseInt(m[2], 10) : Math.min(start + 1_000_000, size - 1);
-      end = Math.min(end, size - 1);
-      if (end < start) end = size - 1;
-      const stream = createReadStream(file, { start, end });
-      return reply.code(206).headers({ 'Content-Range': `bytes ${start}-${end}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1), 'Content-Type': 'audio/mpeg' }).send(stream);
-    }
-    return reply.headers({ 'Accept-Ranges': 'bytes', 'Content-Length': String(size), 'Content-Type': 'audio/mpeg' }).send(createReadStream(file));
+    return streamLocalFile(reply, track.sourceUrl ?? '', req.headers.range);
   });
 
   /** Lyrics — LRCLIB (open API); cached into the track row after first fetch. */

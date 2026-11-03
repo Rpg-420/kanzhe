@@ -11,6 +11,7 @@ import rateLimit from '@fastify/rate-limit';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { registerRoutes } from './routes';
+import { registerStreamRoutes } from './stream';
 import { registerAdminRoutes } from './admin';
 import { registerSocialRoutes } from './social';
 import { registerDiscoverRoutes } from './discover';
@@ -55,8 +56,9 @@ await app.register(cors, {
     cb(null, !origin || allowedOrigins().includes(origin.replace(/\/$/, '')));
   },
 });
-// Global off — only the routes that opt in (auth) are throttled.
-await app.register(rateLimit, { global: false });
+// A baseline for every route; auth/plays/rooms add stricter per-route limits.
+// Without this, an unlisted endpoint had no ceiling at all.
+await app.register(rateLimit, { global: true, max: 300, timeWindow: '1 minute' });
 await app.register(swagger, {
   openapi: {
     info: {
@@ -76,6 +78,7 @@ app.get('/api/v1/health', async () => ({
 }));
 
 await registerRoutes(app);
+await registerStreamRoutes(app);
 await registerAdminRoutes(app);
 await registerSocialRoutes(app);
 await registerDiscoverRoutes(app);

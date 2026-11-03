@@ -20,7 +20,7 @@ export async function registerApiKeyRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/api-keys', async (req, reply) => {
     if (!(await requirePermission(req, 'keys', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const keys = await prisma.apiKey.findMany({
-      select: { id: true, name: true, prefix: true, scopes: true, lastUsedAt: true, revokedAt: true, createdAt: true },
+      select: { id: true, name: true, prefix: true, scopes: true, lastUsedAt: true, revokedAt: true, expiresAt: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
     });
     return { keys };
@@ -29,12 +29,23 @@ export async function registerApiKeyRoutes(app: FastifyInstance) {
   app.post('/api/v1/admin/api-keys', async (req, reply) => {
     const admin = await requireAdmin(req);
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
-    const { name, scopes } = (req.body ?? {}) as { name?: string; scopes?: string[] };
+    const { name, scopes, expiresAt } = (req.body ?? {}) as { name?: string; scopes?: string[]; expiresAt?: string };
     if (!name?.trim()) return reply.code(400).send({ error: 'name لازم است' });
+    const cleanScopes = Array.isArray(scopes)
+      ? [...new Set(scopes.filter((s): s is string => typeof s === 'string' && /^[a-z]+(?::(?:read|write))?$|^\*$/.test(s)))]
+      : [];
+    let expiry: Date | null = null;
+    if (typeof expiresAt === 'string' && expiresAt) {
+      const parsed = new Date(expiresAt);
+      if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+        return reply.code(400).send({ error: 'expiresAt باید تاریخ آینده باشد.' });
+      }
+      expiry = parsed;
+    }
     const { raw, prefix, keyHash } = generateApiKey();
     const key = await prisma.apiKey.create({
-      data: { name: name.trim(), prefix, keyHash, userId: admin.id, scopes: scopes?.length ? scopes : ['read'] },
-      select: { id: true, name: true, prefix: true, scopes: true, createdAt: true },
+      data: { name: name.trim(), prefix, keyHash, userId: admin.id, scopes: cleanScopes.length ? cleanScopes : ['read'], expiresAt: expiry },
+      select: { id: true, name: true, prefix: true, scopes: true, expiresAt: true, createdAt: true },
     });
     // `key` (plaintext) is shown exactly once and is unrecoverable afterwards.
     await auditFromReq(req, 'apikey.create', { type: 'apikey', id: key.id }, undefined, { name: key.name, scopes: key.scopes });
