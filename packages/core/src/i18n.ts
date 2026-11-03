@@ -22,6 +22,15 @@ export function isLocale(value: string): value is Locale {
   return (LOCALES as readonly string[]).includes(value);
 }
 
+/** Where the locale lives: a cookie the server can read, plus a local mirror. */
+export const LOCALE_COOKIE = 'jm_locale';
+export const LOCALE_STORAGE_KEY = 'jm_locale';
+
+/** Cookie/storage values are untrusted input: anything odd means "Persian". */
+export function resolveLocale(value: string | null | undefined): Locale {
+  return value && isLocale(value) ? value : DEFAULT_LOCALE;
+}
+
 /** Writing direction for a locale. */
 export function dir(locale: Locale): 'rtl' | 'ltr' {
   return locale === 'fa' ? 'rtl' : 'ltr';

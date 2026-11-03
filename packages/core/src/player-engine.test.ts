@@ -86,6 +86,17 @@ test('shuffle keeps the selected track and next() never repeats within one pass'
   assert.equal(seen.size, 3); // all three visited once
 });
 
+test('turning shuffle off keeps the current track instead of jumping to queue[0]', () => {
+  const e = new PlayerEngine();
+  e.setQueue(THREE);
+  e.playAt(2); // c
+  e.setShuffle(true);
+  assert.equal(e.current()?.id, 'c');
+  e.setShuffle(false);
+  assert.equal(e.current()?.id, 'c');
+  assert.equal(e.getState().index, 2);
+});
+
 test('subscription fires with the new state', () => {
   const e = new PlayerEngine();
   const states: string[] = [];
@@ -180,4 +191,53 @@ test('snapshot/restore round-trips track, position and mode', () => {
   assert.equal(e2.getState().repeat, 'all');
   assert.equal(e2.getState().playing, true);
   assert.deepEqual(e2.getState().queue.map((t) => t.id), ['a', 'b', 'c']);
+});
+
+test('peekNext predicts next() all the way through a queue', () => {
+  for (const repeat of ['off', 'all'] as const) {
+    const e = new PlayerEngine();
+    e.setQueue(THREE);
+    e.setRepeat(repeat);
+    e.play();
+    for (let step = 0; step < 4; step += 1) {
+      const predicted = e.peekNext(true);
+      const last = e.current()?.id;
+      e.next(true);
+      if (predicted === null) {
+        // Nothing follows: next() stops instead of selecting a track.
+        assert.equal(e.getState().playing, false, `${repeat} step ${step}`);
+        assert.equal(e.current()?.id, last, `${repeat} step ${step}`);
+        break;
+      }
+      assert.equal(e.current()?.id, predicted.id, `${repeat} step ${step}`);
+    }
+  }
+});
+
+test('peekNext returns null when the queue really is over', () => {
+  const e = new PlayerEngine();
+  e.setQueue(THREE);
+  e.setRepeat('off');
+  e.setQueue(THREE, 2);
+  assert.equal(e.peekNext(true), null);
+  assert.equal(e.getState().playing, false);
+  assert.equal(new PlayerEngine().peekNext(true), null);
+});
+
+test('repeat one restarts in place, so there is nothing to preload', () => {
+  const e = new PlayerEngine();
+  e.setQueue(THREE);
+  e.setRepeat('one');
+  assert.equal(e.peekNext(true), null);
+  // A manual skip still moves on — repeat one only binds the natural end.
+  assert.equal(e.peekNext(false)?.id, 'b');
+});
+
+test('peekNext follows the shuffled order, not the queue order', () => {
+  const e = new PlayerEngine();
+  e.setShuffle(true);
+  e.setQueue(THREE);
+  const predicted = e.peekNext(true)?.id;
+  e.next(true);
+  assert.equal(e.current()?.id, predicted);
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveStreamUrl } from './stream-url';
+import { resolveStreamUrl, streamProxyPath, streamProxyUrl } from './stream-url';
 
 test('relative media paths resolve against the API base', () => {
   assert.equal(resolveStreamUrl('/api/v1/media/a', 'http://localhost:4001'), 'http://localhost:4001/api/v1/media/a');
@@ -22,4 +22,16 @@ test('a bare path still gets a separator', () => {
 
 test('empty input stays empty', () => {
   assert.equal(resolveStreamUrl('', 'http://localhost:4001'), '');
+});
+
+test('the proxy path is one per track, plus an optional variant', () => {
+  assert.equal(streamProxyPath('t 1'), '/api/v1/stream/t%201');
+  assert.equal(streamProxyPath('t1', 'v9'), '/api/v1/stream/t1?variant=v9');
+  assert.equal(streamProxyPath('t1', null), '/api/v1/stream/t1');
+});
+
+test('the proxy URL follows the same base rules as any stream URL', () => {
+  assert.equal(streamProxyUrl('t1', 'http://localhost:4001'), 'http://localhost:4001/api/v1/stream/t1');
+  assert.equal(streamProxyUrl('t1', ''), '/api/v1/stream/t1');
+  assert.equal(streamProxyUrl('t1', 'https://music.example/', 'v2'), 'https://music.example/api/v1/stream/t1?variant=v2');
 });

@@ -3,6 +3,7 @@
 export * from './player-engine';
 export * from './stream-url';
 export * from './i18n';
+export * from './api-client';
 
 import { faNum, type Locale } from './i18n';
 
@@ -51,16 +52,3 @@ export const formatDuration = (seconds: number, locale: Locale = 'fa'): string =
   const ss = String(s % 60).padStart(2, '0');
   return locale === 'fa' ? `${faNum(mm)}:${faNum(ss)}` : `${mm}:${ss}`;
 };
-
-/** Minimal typed API client — grows with the API, one place for every app. */
-export function createApiClient(baseUrl: string) {
-  const get = async <T>(path: string): Promise<T> => {
-    const res = await fetch(`${baseUrl.replace(/\/$/, '')}${path}`);
-    if (!res.ok) throw new Error(`API ${res.status} on ${path}`);
-    return (await res.json()) as T;
-  };
-  return {
-    health: () => get<ApiHealth>('/api/v1/health'),
-    tracks: () => get<{ tracks: Track[] }>('/api/v1/tracks'),
-  };
-}

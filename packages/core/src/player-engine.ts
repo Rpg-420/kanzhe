@@ -192,8 +192,15 @@ export class PlayerEngine {
     const current = this.currentIndex();
     this.shuffle = on;
     this.order = on ? shuffleOrder(this.queue.length) : range(this.queue.length);
-    if (on && current >= 0) this.order = [current, ...this.order.filter((i) => i !== current)];
-    this.pos = 0;
+    if (current >= 0) {
+      // Keep the track the listener is hearing at the head of the new order.
+      // The old code reset `pos` to 0, so turning shuffle off jumped to
+      // queue[0] instead of staying on the current song.
+      if (on) this.order = [current, ...this.order.filter((i) => i !== current)];
+      this.pos = Math.max(0, this.order.indexOf(current));
+    } else {
+      this.pos = 0;
+    }
     this.emit();
   }
 
@@ -241,6 +248,21 @@ export class PlayerEngine {
     else if (this.repeat === 'all') this.pos = this.order.length - 1;
     this.position = 0;
     this.emit();
+  }
+
+  /**
+   * The track `next()` will pick when the current one finishes — decided by the
+   * same order `next` walks, without mutating anything. A player that wants to
+   * crossfade or preload has to know the upcoming track seconds before it starts.
+   *
+   * `null` when nothing follows, and also under `repeat: 'one'`: that loop
+   * restarts the same source in place instead of handing over to another deck.
+   */
+  peekNext(fromEnd = true): EngineTrack | null {
+    if (this.queue.length === 0 || (fromEnd && this.repeat === 'one')) return null;
+    if (this.pos + 1 < this.order.length) return this.queue[this.order[this.pos + 1]] ?? null;
+    if (this.repeat === 'all') return this.queue[this.order[0]] ?? null;
+    return null;
   }
 
   // ── DeviceSync ─────────────────────────────────────────────────────────

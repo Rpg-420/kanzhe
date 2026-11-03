@@ -1,0 +1,127 @@
+/**
+ * api-client — the one place an app talks to the server.
+ *
+ * The base URL, the bearer token, the JSON envelope and the `{ error }` shape
+ * are identical everywhere; keeping them in one client is what stops each page
+ * from re-inventing (and re-breaking) them.
+ *
+ * Methods resolve instead of throwing on an HTTP error. Every screen has a real
+ * state for a failed call — empty, offline, "session expired" — so the caller
+ * decides what a non-`ok` result means instead of wrapping 80 call sites in
+ * try/catch. Network failures resolve to `status: 0`.
+ */
+import type { ApiHealth, Track } from './index';
+
+export const API_PREFIX = '/api/v1';
+
+export interface ApiResult<T> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  /** The server's human-readable reason, when it sent one. */
+  error: string | null;
+}
+
+export interface ApiClientOptions {
+  /** Absolute origin (e.g. `http://localhost:4001`) or `''` for same-origin. */
+  baseUrl?: string;
+  getToken?: () => string | null;
+  fetchImpl?: typeof fetch;
+}
+
+type QueryValue = string | number | boolean | undefined | null;
+
+/**
+ * Where the API lives. An explicit `NEXT_PUBLIC_API_URL` always wins; a
+ * production build with none is assumed to serve the API on the same origin
+ * (the remote compose does exactly that), and only local dev falls back to the
+ * default API port.
+ */
+export function resolveApiBase(envValue?: string, nodeEnv?: string): string {
+  const trimmed = envValue?.trim();
+  if (trimmed) return trimmed.replace(/\/+$/, '');
+  return nodeEnv === 'production' ? '' : 'http://localhost:4001';
+}
+
+function buildUrl(baseUrl: string, path: string, params?: Record<string, QueryValue>): string {
+  const clean = path.startsWith('/') ? path : `/${path}`;
+  const url = `${baseUrl}${clean.startsWith(API_PREFIX) ? '' : API_PREFIX}${clean}`;
+  if (!params) return url;
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null) query.set(key, String(value));
+  }
+  const qs = query.toString();
+  return qs ? `${url}?${qs}` : url;
+}
+
+function errorMessage(body: unknown, res: Response): string | null {
+  if (body && typeof body === 'object') {
+    const record = body as Record<string, unknown>;
+    for (const key of ['error', 'message']) {
+      const value = record[key];
+      if (typeof value === 'string' && value.trim()) return value;
+    }
+  }
+  return res.ok ? null : `HTTP ${res.status}`;
+}
+
+export interface JmioClient {
+  baseUrl: string;
+  get<T>(path: string, params?: Record<string, QueryValue>): Promise<ApiResult<T>>;
+  post<T>(path: string, body?: unknown, params?: Record<string, QueryValue>): Promise<ApiResult<T>>;
+  put<T>(path: string, body?: unknown): Promise<ApiResult<T>>;
+  del<T>(path: string): Promise<ApiResult<T>>;
+  health(): Promise<ApiResult<ApiHealth>>;
+  /** Batched hydration: order is preserved by the server, max 100 ids. */
+  tracks(ids?: string[]): Promise<ApiResult<{ tracks: Track[] }>>;
+}
+
+export function createApiClient(options: ApiClientOptions = {}): JmioClient {
+  const baseUrl = options.baseUrl ?? resolveApiBase(process.env.NEXT_PUBLIC_API_URL, process.env.NODE_ENV);
+  const doFetch = options.fetchImpl ?? fetch;
+
+  async function request<T>(method: string, path: string, body?: unknown, params?: Record<string, QueryValue>): Promise<ApiResult<T>> {
+    const headers: Record<string, string> = {};
+    const token = options.getToken?.() ?? null;
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+
+    let res: Response;
+    try {
+      res = await doFetch(buildUrl(baseUrl, path, params), {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      return { ok: false, status: 0, data: null, error: null };
+    }
+
+    const text = await res.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
+    }
+    return {
+      ok: res.ok,
+      status: res.status,
+      data: res.ok ? (parsed as T) : null,
+      error: res.ok ? null : errorMessage(parsed, res),
+    };
+  }
+
+  return {
+    baseUrl,
+    get: <T>(path: string, params?: Record<string, QueryValue>) => request<T>('GET', path, undefined, params),
+    post: <T>(path: string, body?: unknown, params?: Record<string, QueryValue>) => request<T>('POST', path, body, params),
+    put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
+    del: <T>(path: string) => request<T>('DELETE', path),
+    health: () => request<ApiHealth>('GET', '/health'),
+    tracks: (ids?: string[]) => request<{ tracks: Track[] }>('GET', '/tracks', undefined, ids?.length ? { ids: ids.join(',') } : undefined),
+  };
+}

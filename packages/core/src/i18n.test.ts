@@ -8,6 +8,8 @@ import {
   formatNumber,
   isLocale,
   localeTag,
+  LOCALE_COOKIE,
+  resolveLocale,
   t,
   messages,
   LOCALES,
@@ -80,4 +82,13 @@ test('formatDate renders Jalali for fa and Gregorian for en', () => {
   assert.equal(formatDate('en', iso), '10/28/2026');
   assert.equal(formatDate('fa', 'not-a-date'), '—');
   assert.ok(formatDateTime('en', iso).includes('2026'));
+});
+
+test('resolveLocale accepts only supported values and names the cookie', () => {
+  assert.equal(LOCALE_COOKIE, 'jm_locale');
+  assert.equal(resolveLocale('en'), 'en');
+  assert.equal(resolveLocale('fa'), 'fa');
+  for (const junk of [undefined, null, '', 'de', 'EN', '   ', 'en US', 'Robert); drop tables']) {
+    assert.equal(resolveLocale(junk), DEFAULT_LOCALE);
+  }
 });
