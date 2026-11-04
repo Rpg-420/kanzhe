@@ -28,6 +28,7 @@ import { registerScheduleRoutes } from './jobs';
 import { registerDuplicateRoutes } from './duplicates';
 import { registerVariantRoutes } from './variants';
 import { registerProfileRoutes } from './profiles';
+import { registerUserRoutes } from './users';
 import { registerAnalyticsRoutes } from './analytics';
 import { startScheduler } from './scheduler';
 
@@ -96,6 +97,7 @@ await registerScheduleRoutes(app);
 await registerDuplicateRoutes(app);
 await registerVariantRoutes(app);
 await registerProfileRoutes(app);
+await registerUserRoutes(app);
 await registerAnalyticsRoutes(app);
 
 // Served last so every route above is in the generated document.

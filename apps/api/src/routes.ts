@@ -7,6 +7,7 @@ import { slugify, probeStream } from './lib';
 import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText } from './lib/search-core';
 import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
+import { canEditPlaylist, canManagePlaylist, isMemberRole, playlistRole } from './playlist-access';
 
 export async function registerRoutes(app: FastifyInstance) {
   // ── source registry (public) ─────────────────────────────────────────────
@@ -352,11 +353,21 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const playlists = await prisma.playlist.findMany({
-      where: { ownerId: user.id },
-      include: { items: { orderBy: { position: 'asc' }, include: { track: true } } },
-      orderBy: { createdAt: 'desc' },
+      where: { OR: [{ ownerId: user.id }, { members: { some: { userId: user.id } } }] },
+      include: {
+        items: { orderBy: { position: 'asc' }, include: { track: true } },
+        members: { include: { user: { select: { id: true, displayName: true } } } },
+      },
+      orderBy: { updatedAt: 'desc' },
     });
-    return { playlists };
+    // Invite codes are an owner-only secret; collaborators still need the list.
+    return {
+      playlists: playlists.map((playlist) => {
+        const role = playlistRole(playlist.ownerId, user.id, playlist.members.find((m) => m.userId === user.id));
+        const { inviteCode, inviteRole, ...rest } = playlist;
+        return { ...rest, role, ...(role === 'owner' ? { inviteCode, inviteRole } : {}) };
+      }),
+    };
   });
 
   app.post('/api/v1/playlists', async (req, reply) => {
@@ -379,6 +390,180 @@ export async function registerRoutes(app: FastifyInstance) {
       take: 20,
     });
     return { playlists };
+  });
+
+  /** Resolve a playlist plus the caller's role; null when the playlist is gone. */
+  async function playlistWithRole(id: string, userId: string | null) {
+    const playlist = await prisma.playlist.findUnique({
+      where: { id },
+      include: {
+        owner: { select: { id: true, displayName: true } },
+        items: { orderBy: { position: 'asc' }, include: { track: true } },
+        members: { include: { user: { select: { id: true, displayName: true } } } },
+      },
+    });
+    if (!playlist) return null;
+    const membership = userId ? playlist.members.find((member) => member.userId === userId) : undefined;
+    return { playlist, role: playlistRole(playlist.ownerId, userId, membership) };
+  }
+
+  /** One playlist: public lists are readable, private ones need a role. */
+  app.get('/api/v1/playlists/:id', async (req, reply) => {
+    const viewer = await userFromRequest(req);
+    const { id } = req.params as { id: string };
+    const found = await playlistWithRole(id, viewer?.id ?? null);
+    if (!found) return reply.code(404).send({ error: 'not found' });
+    const { playlist, role } = found;
+    if (!playlist.isPublic && !role) return reply.code(404).send({ error: 'not found' });
+    const { inviteCode, inviteRole, ...rest } = playlist;
+    return {
+      playlist: {
+        ...rest,
+        role,
+        canEdit: canEditPlaylist(role),
+        canManage: canManagePlaylist(role),
+        ...(role === 'owner' ? { inviteCode, inviteRole } : {}),
+      },
+    };
+  });
+
+  /** Owner edits metadata (collaborators cannot rename or publish). */
+  app.patch('/api/v1/playlists/:id', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { id } = req.params as { id: string };
+    const found = await playlistWithRole(id, user.id);
+    if (!found) return reply.code(404).send({ error: 'not found' });
+    if (!canManagePlaylist(found.role)) return reply.code(403).send({ error: 'فقط سازنده می‌تواند پلی‌لیست را تغییر دهد.' });
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const data: { title?: string; description?: string | null; isPublic?: boolean } = {};
+    if (typeof body.title === 'string') {
+      if (body.title.trim().length < 2) return reply.code(400).send({ error: 'عنوان پلی‌لیست خیلی کوتاه است.' });
+      data.title = body.title.trim().slice(0, 80);
+    }
+    if (typeof body.description === 'string' || body.description === null) {
+      data.description = typeof body.description === 'string' ? body.description.trim().slice(0, 500) || null : null;
+    }
+    if (typeof body.isPublic === 'boolean') data.isPublic = body.isPublic;
+    const playlist = await prisma.playlist.update({ where: { id }, data });
+    return { playlist };
+  });
+
+  app.delete('/api/v1/playlists/:id', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { id } = req.params as { id: string };
+    const found = await playlistWithRole(id, user.id);
+    if (!found) return reply.code(404).send({ error: 'not found' });
+    if (!canManagePlaylist(found.role)) return reply.code(403).send({ error: 'فقط سازنده می‌تواند پلی‌لیست را حذف کند.' });
+    await prisma.playlist.delete({ where: { id } });
+    return { ok: true };
+  });
+
+  /** Owner adds a collaborator by the email of an existing account. */
+  app.post('/api/v1/playlists/:id/members', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { id } = req.params as { id: string };
+    const found = await playlistWithRole(id, user.id);
+    if (!found) return reply.code(404).send({ error: 'not found' });
+    if (!canManagePlaylist(found.role)) return reply.code(403).send({ error: 'فقط سازنده می‌تواند همکار اضافه کند.' });
+    const body = (req.body ?? {}) as { email?: unknown; role?: unknown };
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (!email) return reply.code(400).send({ error: 'ایمیل همکار لازم است.' });
+    const target = await prisma.user.findUnique({ where: { email }, select: { id: true, displayName: true } });
+    if (!target) return reply.code(404).send({ error: 'کاربری با این ایمیل پیدا نشد.' });
+    if (target.id === found.playlist.ownerId) return reply.code(400).send({ error: 'سازنده از قبل مالک پلی‌لیست است.' });
+    const role = isMemberRole(body.role) ? body.role : 'editor';
+    const member = await prisma.playlistMember.upsert({
+      where: { playlistId_userId: { playlistId: id, userId: target.id } },
+      update: { role },
+      create: { playlistId: id, userId: target.id, role },
+    });
+    return { member: { ...member, user: target } };
+  });
+
+  /** Owner changes a collaborator's role. */
+  app.patch('/api/v1/playlists/:id/members/:userId', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { id, userId } = req.params as { id: string; userId: string };
+    const found = await playlistWithRole(id, user.id);
+    if (!found) return reply.code(404).send({ error: 'not found' });
+    if (!canManagePlaylist(found.role)) return reply.code(403).send({ error: 'فقط سازنده می‌تواند نقش‌ها را تغییر دهد.' });
+    const body = (req.body ?? {}) as { role?: unknown };
+    if (!isMemberRole(body.role)) return reply.code(400).send({ error: 'نقش باید editor یا viewer باشد.' });
+    const result = await prisma.playlistMember.updateMany({ where: { playlistId: id, userId }, data: { role: body.role } });
+    if (result.count === 0) return reply.code(404).send({ error: 'همکار پیدا نشد.' });
+    return { ok: true, role: body.role };
+  });
+
+  /** Owner removes a collaborator; a collaborator can remove themselves. */
+  app.delete('/api/v1/playlists/:id/members/:userId', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { id, userId } = req.params as { id: string; userId: string };
+    if (userId !== user.id) {
+      const found = await playlistWithRole(id, user.id);
+      if (!found) return reply.code(404).send({ error: 'not found' });
+      if (!canManagePlaylist(found.role)) return reply.code(403).send({ error: 'فقط سازنده می‌تواند همکار را حذف کند.' });
+    }
+    await prisma.playlistMember.deleteMany({ where: { playlistId: id, userId } });
+    return { ok: true };
+  });
+
+  /** Create or rotate the join code (owner only). */
+  app.post('/api/v1/playlists/:id/invite', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { id } = req.params as { id: string };
+    const found = await playlistWithRole(id, user.id);
+    if (!found) return reply.code(404).send({ error: 'not found' });
+    if (!canManagePlaylist(found.role)) return reply.code(403).send({ error: 'فقط سازنده می‌تواند لینک دعوت بسازد.' });
+    const body = (req.body ?? {}) as { role?: unknown };
+    const role = isMemberRole(body.role) ? body.role : 'editor';
+    // 5 bytes -> 10 hex chars; a collision just retries.
+    let inviteCode: string | null = null;
+    for (let attempt = 0; attempt < 5 && !inviteCode; attempt += 1) {
+      const candidate = crypto.randomBytes(5).toString('hex');
+      const taken = await prisma.playlist.findUnique({ where: { inviteCode: candidate }, select: { id: true } });
+      if (!taken) inviteCode = candidate;
+    }
+    if (!inviteCode) return reply.code(503).send({ error: 'ساخت کد دعوت ممکن نشد.' });
+    await prisma.playlist.update({ where: { id }, data: { inviteCode, inviteRole: role } });
+    return { inviteCode, inviteRole: role };
+  });
+
+  app.delete('/api/v1/playlists/:id/invite', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { id } = req.params as { id: string };
+    const found = await playlistWithRole(id, user.id);
+    if (!found) return reply.code(404).send({ error: 'not found' });
+    if (!canManagePlaylist(found.role)) return reply.code(403).send({ error: 'فقط سازنده می‌تواند لینک دعوت را ببندد.' });
+    await prisma.playlist.update({ where: { id }, data: { inviteCode: null } });
+    return { ok: true };
+  });
+
+  /** Join a playlist through its invite code; the code decides the role. */
+  app.post('/api/v1/playlists/join', {
+    config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const body = (req.body ?? {}) as { code?: unknown };
+    const code = typeof body.code === 'string' ? body.code.trim().toLowerCase() : '';
+    if (!code) return reply.code(400).send({ error: 'کد دعوت لازم است.' });
+    const playlist = await prisma.playlist.findUnique({ where: { inviteCode: code } });
+    if (!playlist) return reply.code(404).send({ error: 'کد دعوت معتبر نیست.' });
+    if (playlist.ownerId === user.id) return reply.code(400).send({ error: 'این پلی‌لیست مال خودت است.' });
+    const role = isMemberRole(playlist.inviteRole) ? playlist.inviteRole : 'editor';
+    await prisma.playlistMember.upsert({
+      where: { playlistId_userId: { playlistId: playlist.id, userId: user.id } },
+      update: { role },
+      create: { playlistId: playlist.id, userId: user.id, role },
+    });
+    return { playlist: { id: playlist.id, title: playlist.title }, role };
   });
 
   /**
@@ -460,8 +645,10 @@ export async function registerRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const { trackId } = (req.body ?? {}) as { trackId?: string };
     if (!trackId) return reply.code(400).send({ error: 'trackId لازم است.' });
-    const playlist = await prisma.playlist.findUnique({ where: { id } });
-    if (!playlist || playlist.ownerId !== user.id) return reply.code(404).send({ error: 'not found' });
+    const found = await playlistWithRole(id, user.id);
+    if (!found) return reply.code(404).send({ error: 'not found' });
+    if (!found.role) return reply.code(404).send({ error: 'not found' });
+    if (!canEditPlaylist(found.role)) return reply.code(403).send({ error: 'این پلی‌لیست برای تو فقط خواندنی است.' });
     const position = await prisma.playlistItem.count({ where: { playlistId: id } });
     const item = await prisma.playlistItem.upsert({
       where: { playlistId_trackId: { playlistId: id, trackId } },
@@ -475,8 +662,9 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id, itemId } = req.params as { id: string; itemId: string };
-    const playlist = await prisma.playlist.findUnique({ where: { id } });
-    if (!playlist || playlist.ownerId !== user.id) return reply.code(404).send({ error: 'not found' });
+    const found = await playlistWithRole(id, user.id);
+    if (!found || !found.role) return reply.code(404).send({ error: 'not found' });
+    if (!canEditPlaylist(found.role)) return reply.code(403).send({ error: 'این پلی‌لیست برای تو فقط خواندنی است.' });
     await prisma.playlistItem.deleteMany({ where: { id: itemId, playlistId: id } });
     return { ok: true };
   });

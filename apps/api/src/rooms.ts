@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { broadcastRoom } from './rooms-ws';
+import { broadcastRoom, broadcastRoomMessage } from './rooms-ws';
 
 /**
  * Listen Together v1 — shared rooms. Host creates a room, members join by code,
@@ -83,6 +83,11 @@ export async function registerRoomRoutes(app: FastifyInstance) {
         host: { select: { displayName: true } },
         members: { include: { user: { select: { displayName: true } } } },
         queue: { where: { played: false }, orderBy: { position: 'asc' }, include: { track: true, addedBy: { select: { displayName: true } } } },
+        messages: {
+          orderBy: { createdAt: 'desc' },
+          take: 20,
+          include: { user: { select: { id: true, displayName: true } } },
+        },
       },
     });
     if (!room) return { inRoom: false };
@@ -93,6 +98,14 @@ export async function registerRoomRoutes(app: FastifyInstance) {
         title: room.title,
         host: room.host.displayName,
         members: room.members.map((m) => m.user.displayName),
+        // Newest-first query keeps the cap on the latest messages; the UI wants
+        // them oldest-first so the conversation reads top to bottom.
+        messages: [...room.messages].reverse().map((message) => ({
+          id: message.id,
+          body: message.body,
+          createdAt: message.createdAt.toISOString(),
+          user: message.user,
+        })),
         queue: room.queue.map((q) => ({
           id: q.id,
           startedAt: q.startedAt?.toISOString() ?? null,
@@ -104,6 +117,57 @@ export async function registerRoomRoutes(app: FastifyInstance) {
         })),
       },
     };
+  });
+
+  /** Chat history for the caller's current room (members only). */
+  app.get('/api/v1/rooms/messages', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
+    if (!member) return reply.code(400).send({ error: 'در اتاقی نیستی.' });
+    const { after } = (req.query ?? {}) as { after?: string };
+    const afterDate = after ? new Date(after) : null;
+    const validAfter = afterDate && !Number.isNaN(afterDate.getTime()) ? afterDate : null;
+    const messages = await prisma.roomMessage.findMany({
+      where: { roomId: member.roomId, ...(validAfter ? { createdAt: { gt: validAfter } } : {}) },
+      orderBy: { createdAt: 'asc' },
+      take: 100,
+      include: { user: { select: { id: true, displayName: true } } },
+    });
+    return {
+      messages: messages.map((message) => ({
+        id: message.id,
+        body: message.body,
+        createdAt: message.createdAt.toISOString(),
+        user: message.user,
+      })),
+    };
+  });
+
+  app.post('/api/v1/rooms/messages', {
+    // Chat is cheap to spam; keep it at a conversational pace per connection.
+    config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
+    if (!member) return reply.code(400).send({ error: 'در اتاقی نیستی.' });
+    const { body } = (req.body ?? {}) as { body?: unknown };
+    const text = typeof body === 'string' ? body.trim() : '';
+    if (!text) return reply.code(400).send({ error: 'پیام خالی است.' });
+    if (text.length > 500) return reply.code(400).send({ error: 'پیام حداکثر ۵۰۰ نویسه است.' });
+    const message = await prisma.roomMessage.create({
+      data: { roomId: member.roomId, userId: user.id, body: text },
+      include: { user: { select: { id: true, displayName: true } } },
+    });
+    const payload = {
+      id: message.id,
+      body: message.body,
+      createdAt: message.createdAt.toISOString(),
+      user: message.user,
+    };
+    await broadcastRoomMessage(member.roomId, payload);
+    return { message: payload };
   });
 
   app.post('/api/v1/rooms/queue', async (req, reply) => {

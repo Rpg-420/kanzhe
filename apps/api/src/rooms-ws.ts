@@ -6,7 +6,9 @@
  * joins the socket to the member's room channel, and broadcasts `room` state
  * snapshots on every add/next/leave. Clients that send `"next"` / `"skip"`
  * trigger the same server-side actions as the REST routes (host/adder guard
- * applies). Connections that do not authenticate within 10s are closed.
+ * applies). Chat is `{"type":"chat","body":"..."}`: the server stores the row,
+ * broadcasts `{"type":"message","message":{...}}` and throttles each socket.
+ * Connections that do not authenticate within 10s are closed.
  */
 import type { FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
@@ -54,11 +56,32 @@ export async function broadcastRoom(roomId: string) {
   }
 }
 
+export interface RoomMessagePayload {
+  id: string;
+  body: string;
+  createdAt: string;
+  user: { id: string; displayName: string };
+}
+
+/** Push one chat message to the room channel without resending the whole queue. */
+export async function broadcastRoomMessage(roomId: string, message: RoomMessagePayload) {
+  const channel = channels.get(roomId);
+  if (!channel || channel.sockets.size === 0) return;
+  const payload = JSON.stringify({ type: 'message', message });
+  for (const ws of channel.sockets) {
+    try { ws.send(payload); } catch { /* connection closing */ }
+  }
+}
+
 export async function registerRoomWs(app: FastifyInstance) {
   await app.register(websocket);
   app.get('/api/v1/rooms/ws', { websocket: true }, (socket: import('ws').WebSocket) => {
     let user: AuthedUser | null = null;
     let roomId: string | null = null;
+    // Per-socket chat budget; the REST route has a Fastify limiter, raw sockets
+    // need their own so one client cannot flood the room.
+    let chatWindowStart = Date.now();
+    let chatCount = 0;
 
     const authTimer = setTimeout(() => {
       if (!user) socket.close(4401, 'auth required');
@@ -80,7 +103,7 @@ export async function registerRoomWs(app: FastifyInstance) {
 
     socket.on('message', async (raw: Buffer) => {
       try {
-        const msg = JSON.parse(raw.toString()) as { type?: string; token?: unknown; trackId?: unknown };
+        const msg = JSON.parse(raw.toString()) as { type?: string; token?: unknown; trackId?: unknown; body?: unknown };
         if (!user) {
           if (msg.type === 'auth' && typeof msg.token === 'string') {
             clearTimeout(authTimer);
@@ -113,6 +136,26 @@ export async function registerRoomWs(app: FastifyInstance) {
           });
           if (next) await prisma.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
           await broadcastRoom(roomId);
+        } else if (msg.type === 'chat' && typeof msg.body === 'string') {
+          const text = msg.body.trim();
+          if (!text || text.length > 500) return;
+          const now = Date.now();
+          if (now - chatWindowStart > 10_000) {
+            chatWindowStart = now;
+            chatCount = 0;
+          }
+          chatCount += 1;
+          if (chatCount > 10) return;
+          const message = await prisma.roomMessage.create({
+            data: { roomId, userId: user.id, body: text },
+            include: { user: { select: { id: true, displayName: true } } },
+          });
+          await broadcastRoomMessage(roomId, {
+            id: message.id,
+            body: message.body,
+            createdAt: message.createdAt.toISOString(),
+            user: message.user,
+          });
         }
       } catch { /* malformed message — ignore */ }
     });

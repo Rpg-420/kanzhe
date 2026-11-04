@@ -15,6 +15,8 @@ model User {
   displayName  String
   passwordHash String
   role         String   @default("user") // user | editor | moderator | superadmin
+  /** Opt-in: show likes/plays on the public profile and in followers' feeds. */
+  showActivity Boolean  @default(false)
   createdAt    DateTime @default(now())
   sessions     Session[]
   playlists    Playlist[]
@@ -27,6 +29,26 @@ model User {
   deviceSync   DeviceSync?
   apiKeys      ApiKey[]
   profiles     Profile[]
+  following    UserFollow[] @relation("UserFollowing")
+  followers    UserFollow[] @relation("UserFollowers")
+  playlistMemberships PlaylistMember[]
+  roomMessages RoomMessage[]
+}
+
+/**
+ * UserFollow — one listener following another. Artist follows are a separate
+ * table (`ArtistFollow`) because an artist is not a login. Composite primary key
+ * makes duplicate follows impossible; the index answers "who follows me".
+ */
+model UserFollow {
+  followerId  String
+  follower    User     @relation("UserFollowing", fields: [followerId], references: [id], onDelete: Cascade)
+  followingId String
+  following   User     @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+  since       DateTime @default(now())
+
+  @@id([followerId, followingId])
+  @@index([followingId])
 }
 
 model Session {
@@ -112,6 +134,7 @@ model Room {
   host      User         @relation(fields: [hostId], references: [id], onDelete: Cascade)
   members   RoomMember[]
   queue     RoomQueueItem[]
+  messages  RoomMessage[]
   createdAt DateTime     @default(now())
 }
 
@@ -141,6 +164,23 @@ model RoomQueueItem {
   createdAt DateTime @default(now())
 
   @@index([roomId, played, position])
+}
+
+/**
+ * RoomMessage — chat inside a listening room. Membership is the only ACL: you
+ * can read and write messages for the room you are currently in (RoomMember is
+ * unique per user, so there is exactly one such room).
+ */
+model RoomMessage {
+  id        String   @id @default(uuid())
+  roomId    String
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([roomId, createdAt])
 }
 
 model IngestJob {
@@ -211,12 +251,34 @@ model Playlist {
   coverUrl    String?
   isAuto      Boolean        @default(false)
   autoKind    String?
+  /** Rotatable join code; null means the owner has not opened collaboration. */
+  inviteCode  String?        @unique
+  /** Role granted by the invite link: editor (default) or viewer. */
+  inviteRole  String         @default("editor")
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @default(now()) @updatedAt
   items       PlaylistItem[]
+  members     PlaylistMember[]
 
   @@index([ownerId])
   @@index([isAuto, autoKind])
+}
+
+/**
+ * PlaylistMember — a collaborator on someone else's playlist. Owners are not
+ * rows here (ownership is `Playlist.ownerId`), which keeps the role check
+ * unambiguous. Editors may change items; viewers can only read.
+ */
+model PlaylistMember {
+  playlistId String
+  playlist   Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       String   @default("editor") // editor | viewer
+  addedAt    DateTime @default(now())
+
+  @@id([playlistId, userId])
+  @@index([userId])
 }
 
 model PlaylistItem {
