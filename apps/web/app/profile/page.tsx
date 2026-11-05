@@ -27,6 +27,16 @@ type Profile = {
   _count?: { likes: number; plays: number };
 };
 
+type PlaylistRole = 'owner' | 'editor' | 'viewer';
+
+type PlaylistSummary = {
+  id: string;
+  title: string;
+  role: PlaylistRole;
+  inviteCode?: string | null;
+  members?: Array<{ userId: string; role: string; user: { id: string; displayName: string } }>;
+};
+
 const iconBtn: React.CSSProperties = {
   background: 'transparent',
   color: 'var(--muted)',
@@ -35,10 +45,33 @@ const iconBtn: React.CSSProperties = {
   fontSize: 14,
 };
 
+const miniBtn: React.CSSProperties = {
+  background: 'transparent',
+  color: 'var(--fg)',
+  border: '1px solid var(--border)',
+  borderRadius: 8,
+  padding: '3px 9px',
+  cursor: 'pointer',
+  fontSize: 12,
+  fontFamily: 'inherit',
+};
+
+const codeChip: React.CSSProperties = {
+  background: 'var(--bg)',
+  border: '1px dashed var(--accent)',
+  color: 'var(--accent)',
+  borderRadius: 8,
+  padding: '2px 8px',
+  fontSize: 12,
+};
+
 export default function ProfilePage() {
   const { t: tr, num, date } = useLocale();
   const [token, setToken] = useState<string | null>(null);
-  const [me, setMe] = useState<{ displayName: string; email: string; role: string } | null>(null);
+  const [me, setMe] = useState<{ id: string; displayName: string; email: string; role: string } | null>(null);
+  const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
+  const [joinCode, setJoinCode] = useState('');
+  const [collabMsg, setCollabMsg] = useState('');
   const [likes, setLikes] = useState<Track[]>([]);
   const [recent, setRecent] = useState<Track[]>([]);
   const [follows, setFollows] = useState<Array<{ id: string; name: string }>>([]);
@@ -53,8 +86,13 @@ export default function ProfilePage() {
 
   const load = useCallback(async () => {
     if (!token) return;
-    const meR = await api.get<{ user: { displayName: string; email: string; role: string } }>('/auth/me');
+    const meR = await api.get<{ user: { id: string; displayName: string; email: string; role: string } }>('/auth/me');
     if (meR.ok && meR.data) setMe(meR.data.user);
+
+    // Owned + shared playlists; the API adds the caller's role and hides invite
+    // codes from everyone but the owner.
+    const plR = await api.get<{ playlists: PlaylistSummary[] }>('/playlists');
+    if (plR.ok) setPlaylists(plR.data?.playlists ?? []);
 
     // Family profiles: resolve the active one (saved pick → default → first).
     const profR = await api.get<{ profiles: Profile[] }>('/profiles');
@@ -113,6 +151,42 @@ export default function ProfilePage() {
     const res = await api.del(`/profiles/${id}`);
     if (!res.ok) { setProfMsg(res.error ?? tr('profileDeleteError')); return; }
     setProfMsg('');
+    load();
+  };
+
+  const roleLabel = (role: PlaylistRole) => (
+    role === 'owner' ? tr('collabRoleOwner') : role === 'viewer' ? tr('collabRoleViewer') : tr('collabRoleEditor')
+  );
+
+  const createInvite = async (id: string) => {
+    const res = await api.post<{ inviteCode: string }>(`/playlists/${id}/invite`, { role: 'editor' });
+    if (!res.ok) { setCollabMsg(res.error ?? tr('error')); return; }
+    setCollabMsg(tr('collabInviteCode', { code: res.data?.inviteCode ?? '' }));
+    load();
+  };
+
+  const revokeInvite = async (id: string) => {
+    const res = await api.del(`/playlists/${id}/invite`);
+    if (!res.ok) { setCollabMsg(res.error ?? tr('error')); return; }
+    setCollabMsg('');
+    load();
+  };
+
+  const joinPlaylist = async () => {
+    const code = joinCode.trim();
+    if (!code) return;
+    const res = await api.post<{ playlist: { id: string; title: string } }>('/playlists/join', { code });
+    if (!res.ok) { setCollabMsg(res.error ?? tr('collabJoinError')); return; }
+    setCollabMsg(tr('collabJoinSuccess', { title: res.data?.playlist.title ?? '' }));
+    setJoinCode('');
+    load();
+  };
+
+  const leavePlaylist = async (id: string) => {
+    if (!me) return;
+    const res = await api.del(`/playlists/${id}/members/${me.id}`);
+    if (!res.ok) { setCollabMsg(res.error ?? tr('error')); return; }
+    setCollabMsg('');
     load();
   };
 
@@ -198,6 +272,59 @@ export default function ProfilePage() {
           <Button onClick={createProfile}>{tr('add')}</Button>
         </div>
         {profMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{profMsg}</p>}
+      </Card>
+
+      <Card>
+        <SectionTitle>{tr('collabTitle')}</SectionTitle>
+        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('collabDesc')}</p>
+        <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 8, margin: 0 }}>
+          {playlists.map((p) => (
+            <li key={p.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <span>
+                  <b>{p.title}</b>{' '}
+                  <span style={{ ...mutedText, fontSize: 11 }}>{roleLabel(p.role)}</span>
+                </span>
+                <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {p.role === 'owner' ? (
+                    p.inviteCode ? (
+                      <>
+                        <code style={codeChip} dir="ltr">{p.inviteCode}</code>
+                        <button style={miniBtn} onClick={() => void revokeInvite(p.id)}>{tr('collabRevokeInvite')}</button>
+                      </>
+                    ) : (
+                      <button style={miniBtn} onClick={() => void createInvite(p.id)}>{tr('collabCreateInvite')}</button>
+                    )
+                  ) : (
+                    <button style={miniBtn} onClick={() => void leavePlaylist(p.id)}>{tr('collabLeave')}</button>
+                  )}
+                </span>
+              </div>
+              <div style={{ ...mutedText, fontSize: 11, marginTop: 4 }}>
+                {tr('collabMembers', { n: num(p.members?.length ?? 0) })}
+                {p.members && p.members.length > 0
+                  ? ` · ${p.members.map((m) => m.user.displayName).join(tr('listSeparator'))}`
+                  : ''}
+              </div>
+            </li>
+          ))}
+          {playlists.length === 0 && <li style={mutedText}>{tr('collabEmpty')}</li>}
+        </ul>
+        <form
+          onSubmit={(e) => { e.preventDefault(); void joinPlaylist(); }}
+          style={{ display: 'flex', gap: 8, marginTop: 12 }}
+        >
+          <input
+            value={joinCode}
+            onChange={(e) => setJoinCode(e.target.value)}
+            placeholder={tr('collabJoinPlaceholder')}
+            aria-label={tr('collabJoinTitle')}
+            autoComplete="off"
+            style={{ ...field, flex: 1 }}
+          />
+          <Button onClick={() => void joinPlaylist()} disabled={!joinCode.trim()}>{tr('collabJoinAction')}</Button>
+        </form>
+        {collabMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{collabMsg}</p>}
       </Card>
 
       <Card>
