@@ -55,6 +55,8 @@ export default function AdminPage() {
   const [downloads, setDownloads] = useState<DownloadRow[]>([]);
   const [apiKeys, setApiKeys] = useState<ApiKeyRow[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookRow[]>([]);
+  const [editHookId, setEditHookId] = useState('');
+  const [webhookEvents, setWebhookEvents] = useState<Record<string, string>>({});
   const [flags, setFlags] = useState<Record<string, boolean>>({});
   const [newKey, setNewKey] = useState('');
   const [audit, setAudit] = useState<AuditRow[]>([]);
@@ -241,6 +243,14 @@ export default function AdminPage() {
 
   async function deleteWebhook(id: string) {
     await fetch(`${API}/api/v1/admin/webhooks/${id}`, { method: 'DELETE', headers: H() });
+    load();
+  }
+
+  async function saveWebhookEvents(id: string, eventsCsv: string) {
+    const events = eventsCsv.split(',').map((s) => s.trim()).filter(Boolean);
+    const res = await fetch(`${API}/api/v1/admin/webhooks/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ events }) });
+    const d = await res.json().catch(() => ({}));
+    setMsg(res.ok ? tr('msgWebhookUpdated') : (d.error ?? tr('error')));
     load();
   }
 
@@ -744,7 +754,14 @@ export default function AdminPage() {
                 </td>
                 <td style={td}>
                   {canWrite('webhooks') && <button style={btnGhost} disabled={busy === w.id} onClick={() => testWebhook(w.id)}>{busy === w.id ? '…' : tr('testAction')}</button>}{' '}
+                  {canWrite('webhooks') && <button style={btnGhost} onClick={() => setEditHookId(w.id)}>{tr('edit')}</button>}{' '}
                   {canWrite('webhooks') && <button style={btnGhost} onClick={() => deleteWebhook(w.id)}>{tr('deleteAction')}</button>}
+                  {canWrite('webhooks') && editHookId === w.id && (
+                    <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', marginInlineStart: 8 }}>
+                      <input value={webhookEvents[w.id] ?? w.events.join(',')} onChange={(e) => setWebhookEvents({ ...webhookEvents, [w.id]: e.target.value })} placeholder={tr('eventsPlaceholder')} dir="ltr" style={{ ...input, width: 240 }} />
+                      <button style={btnGhost} disabled={busy === w.id} onClick={() => saveWebhookEvents(w.id, webhookEvents[w.id] ?? '')}>{busy === w.id ? '…' : tr('runAction')}</button>
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}</tbody>

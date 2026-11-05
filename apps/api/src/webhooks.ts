@@ -171,6 +171,19 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     return { webhook: maskWebhook(webhook) };
   });
 
+  /** Re-subscribe a hook to specific events (per-event subscriptions). */
+  app.patch('/api/v1/admin/webhooks/:id', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const { events } = (req.body ?? {}) as { events?: string[] };
+    const existing = await prisma.webhook.findUnique({ where: { id } });
+    if (!existing) return reply.code(404).send({ error: 'not found' });
+    const evs = (events?.length ? events : WEBHOOK_EVENTS).filter((e): e is WebhookEvent => WEBHOOK_EVENTS.includes(e as WebhookEvent));
+    const webhook = await prisma.webhook.update({ where: { id }, data: { events: evs.length ? evs : WEBHOOK_EVENTS } });
+    await auditFromReq(req, 'webhook.update', { type: 'webhook', id }, undefined, { events: webhook.events });
+    return { webhook: maskWebhook(webhook) };
+  });
+
   /** The dead-letter queue: FAILED deliveries across every hook, newest first. */
   app.get('/api/v1/admin/webhooks/deliveries/dead', async (req, reply) => {
     if (!(await requirePermission(req, 'webhooks', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
