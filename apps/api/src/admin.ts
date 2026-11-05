@@ -88,7 +88,18 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       select: { id: true, email: true, displayName: true, role: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
     });
-    return { users };
+    const [followersByUser, followingByUser] = await Promise.all([
+      prisma.userFollow.groupBy({ by: ['followingId'], _count: true }),
+      prisma.userFollow.groupBy({ by: ['followerId'], _count: true }),
+    ]);
+    const followersMap = new Map(followersByUser.map((r) => [r.followingId, r._count]));
+    const followingMap = new Map(followingByUser.map((r) => [r.followerId, r._count]));
+    const withSocial = users.map((u) => ({
+      ...u,
+      followers: followersMap.get(u.id) ?? 0,
+      following: followingMap.get(u.id) ?? 0,
+    }));
+    return { users: withSocial };
   });
 
   /** Local folder import — reads real ID3 tags via music-metadata, streams via /media. */

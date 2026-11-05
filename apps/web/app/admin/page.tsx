@@ -17,7 +17,7 @@ import { API, authHeaders } from '../api';
 
 interface SourceRow { key: string; label: string; strategy: string; enabled: boolean; lastRunAt: string | null; totalItems: number; runs: number }
 interface JobRow { id: string; source: string; status: string; itemsCount: number; message: string | null; createdAt: string }
-interface UserRow { id: string; email: string; displayName: string; role: string }
+interface UserRow { id: string; email: string; displayName: string; role: string; followers: number; following: number }
 interface QuarantineRow { id: string; title: string; artistName: string; quarantinedAt: string }
 interface DownloadRow { id: string; title: string; artist: string; kind: string; source: string; status: string; streamUrl: string | null; trackId: string | null; error: string | null; attempts: number; nextAttemptAt: string | null; fulfilledAt: string | null; createdAt: string }
 interface ApiKeyRow { id: string; name: string; prefix: string; scopes: string[]; lastUsedAt: string | null; revokedAt: string | null; createdAt: string }
@@ -811,12 +811,16 @@ export default function AdminPage() {
               <th scope="col" style={th}>{tr('colName')}</th>
               <th scope="col" style={th}>{tr('colEmail')}</th>
               <th scope="col" style={th}>{tr('colRole')}</th>
+              <th scope="col" style={th}>{tr('colFollowers')}</th>
+              <th scope="col" style={th}>{tr('colFollowing')}</th>
             </tr></thead>
             <tbody>{users.map((u) => (
               <tr key={u.id}>
                 <td style={td}>{u.displayName}</td>
                 <td style={{ ...td, direction: 'ltr' }}>{u.email}</td>
                 <td style={{ ...td, direction: 'ltr' }}>{u.role}</td>
+                <td style={td}>{num(u.followers)}</td>
+                <td style={td}>{num(u.following)}</td>
               </tr>
             ))}</tbody>
           </table>
