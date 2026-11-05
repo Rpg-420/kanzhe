@@ -254,6 +254,12 @@ const fa = {
   roomQueueEmpty: 'صف خالی است — از فهرست پایین اضافه کن',
   addToQueue: 'افزودن به صف',
   roomSyncedPlayback: 'پخش همگام اتاق — جلو بردن با میزبان',
+  roomChatTitle: 'گفت‌وگوی اتاق',
+  roomChatEmpty: 'هنوز پیامی نیست — اول تو شروع کن.',
+  roomChatPlaceholder: 'پیامت را بنویس…',
+  roomChatSend: 'بفرست',
+  roomChatYou: 'تو',
+  roomChatLimit: 'پیام حداکثر ۵۰۰ نویسه است.',
 
   // ── admin ──────────────────────────────────────────────────────────────
   adminNeedsLogin: 'برای پنل ادمین ابتدا در صفحهٔ اصلی وارد شو.',
@@ -696,6 +702,12 @@ const en: Record<MessageKey, string> = {
   roomQueueEmpty: 'The queue is empty — add something below',
   addToQueue: 'Add to the queue',
   roomSyncedPlayback: 'Synced room playback — the host advances it',
+  roomChatTitle: 'Room chat',
+  roomChatEmpty: 'No messages yet — start the conversation.',
+  roomChatPlaceholder: 'Write a message…',
+  roomChatSend: 'Send',
+  roomChatYou: 'You',
+  roomChatLimit: 'Messages are limited to 500 characters.',
 
   adminNeedsLogin: 'Sign in from the home page first to open the admin panel.',
   adminTitle: 'Admin panel',

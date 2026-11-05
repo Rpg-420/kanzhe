@@ -9,13 +9,35 @@ import { usePlayer, type PlayerTrack } from '../player';
 import { LocaleToggle, useLocale } from '../i18n';
 import { API } from '../api';
 
+interface RoomMessage {
+  id: string;
+  body: string;
+  createdAt: string;
+  user: { id: string; displayName: string };
+}
+
 interface RoomState {
   inRoom: boolean;
   room?: {
     code: string; title: string; host: string;
     members: string[];
+    messages?: RoomMessage[];
     queue: Array<{ id: string; addedBy: string; startedAt?: string | null; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
   };
+}
+
+/** Snapshots and chat frames arrive out of order; dedupe by id and cap the log. */
+function mergeMessages(prev: RoomMessage[], incoming: RoomMessage[]): RoomMessage[] {
+  if (incoming.length === 0) return prev;
+  const seen = new Set(prev.map((m) => m.id));
+  const next = [...prev];
+  for (const message of incoming) {
+    if (seen.has(message.id)) continue;
+    seen.add(message.id);
+    next.push(message);
+  }
+  next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return next.slice(-100);
 }
 
 export default function RoomPage() {
@@ -30,14 +52,27 @@ export default function RoomPage() {
   const [token, setToken] = useState<string | null>(null);
   const [state, setState] = useState<RoomState | null>(null);
   const [catalog, setCatalog] = useState<Array<{ id: string; title: string; artistName: string }>>([]);
+  const [messages, setMessages] = useState<RoomMessage[]>([]);
+  const [draft, setDraft] = useState('');
+  const [meId, setMeId] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
+  const chatListRef = useRef<HTMLUListElement | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
 
   const H = useCallback((): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}), [token]);
 
   const refresh = useCallback(async () => {
     if (!token) return;
     const res = await fetch(`${API}/api/v1/rooms/state`, { headers: H() });
-    if (res.ok) setState(await res.json());
+    if (!res.ok) return;
+    const data = (await res.json()) as RoomState;
+    setState(data);
+    if (data.room?.messages) {
+      const history = data.room.messages;
+      setMessages((prev) => mergeMessages(prev, history));
+    } else if (!data.inRoom) {
+      setMessages([]);
+    }
   }, [token, H]);
 
   useEffect(() => {
@@ -45,6 +80,21 @@ export default function RoomPage() {
     if (!saved) return;
     setToken(saved);
   }, []);
+
+  // Only used to align our own chat bubbles.
+  useEffect(() => {
+    if (!token) { setMeId(null); return; }
+    fetch(`${API}/api/v1/auth/me`, { headers: H() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { user?: { id?: string } } | null) => setMeId(d?.user?.id ?? null))
+      .catch(() => {});
+  }, [token, H]);
+
+  // Keep the chat pinned to the newest message without scrolling the whole page.
+  useEffect(() => {
+    const el = chatListRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages.length]);
 
   // Polling is the fallback for the WebSocket: the room state must still move
   // when a proxy strips the upgrade or the socket dies silently.
@@ -73,19 +123,34 @@ export default function RoomPage() {
     const connect = () => {
       if (closed) return;
       ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
       ws.onopen = () => {
         backoff = 1000;
         ws?.send(JSON.stringify({ type: 'auth', token }));
       };
       ws.onmessage = (e) => {
         try {
-          const d = JSON.parse(e.data) as { type?: string; inRoom?: boolean; room?: RoomState['room'] };
+          const d = JSON.parse(e.data) as {
+            type?: string;
+            inRoom?: boolean;
+            room?: RoomState['room'];
+            message?: RoomMessage;
+          };
           // Snapshots are `{ type: 'room', room }`; REST state is `{ inRoom, room }`.
-          if (d.type === 'room' && d.room) setState({ inRoom: true, room: d.room });
-          else setState(d as RoomState);
+          if (d.type === 'room' && d.room) {
+            const snapshot = d.room;
+            setState({ inRoom: true, room: snapshot });
+            if (snapshot.messages) setMessages((prev) => mergeMessages(prev, snapshot.messages ?? []));
+          } else if (d.type === 'message' && d.message) {
+            const message = d.message;
+            setMessages((prev) => mergeMessages(prev, [message]));
+          } else {
+            setState(d as RoomState);
+          }
         } catch { /* malformed frame */ }
       };
       ws.onclose = (e) => {
+        if (wsRef.current === ws) wsRef.current = null;
         if (closed) return;
         if (e.code === 4401) { setToken(null); return; }
         // 4404 = the server no longer has us in a room (leave/kick). Refresh the
@@ -97,7 +162,7 @@ export default function RoomPage() {
       ws.onerror = () => ws?.close();
     };
     connect();
-    return () => { closed = true; clearTimeout(retry); ws?.close(); };
+    return () => { closed = true; clearTimeout(retry); wsRef.current = null; ws?.close(); };
   }, [token, roomCode, refresh]);
 
   const api = async (path: string, body?: unknown) => {
@@ -114,6 +179,19 @@ export default function RoomPage() {
     return d;
   };
 
+  const sendMessage = async () => {
+    const text = draft.trim();
+    if (!text) return;
+    setDraft('');
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'chat', body: text }));
+      return;
+    }
+    // Socket down: the REST route persists the message and broadcasts it, so
+    // the conversation keeps working behind a proxy that blocks upgrades.
+    await api('/api/v1/rooms/messages', { body: text });
+  };
 
   const front = state?.inRoom ? state.room?.queue?.[0] : undefined;
   const roomTracks: PlayerTrack[] = (state?.inRoom ? state.room?.queue ?? [] : []).map((q) => ({
@@ -216,6 +294,8 @@ export default function RoomPage() {
                   // Drop `roomCode`, which tears the WebSocket down — leaving
                   // used to keep the socket (and the ghost member) alive.
                   setState({ inRoom: false });
+                  setMessages([]);
+                  setDraft('');
                 }}>{tr('leaveRoom')}</button>
               </div>
             </div>
@@ -251,6 +331,48 @@ export default function RoomPage() {
                 </li>
               ))}
             </ul>
+          </section>
+
+          <section style={card}>
+            <h2 style={h2}>{tr('roomChatTitle')}</h2>
+            <ul
+              ref={chatListRef}
+              role="log"
+              aria-live="polite"
+              aria-label={tr('roomChatTitle')}
+              style={chatList}
+            >
+              {messages.map((message) => {
+                const mine = meId !== null && message.user.id === meId;
+                return (
+                  <li key={message.id} style={{ display: 'flex', flexDirection: 'column', alignItems: mine ? 'flex-end' : 'flex-start' }}>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                      {mine ? tr('roomChatYou') : message.user.displayName}
+                    </span>
+                    <span style={{ ...chatBubble, ...(mine ? chatBubbleMine : {}) }} dir="auto">{message.body}</span>
+                  </li>
+                );
+              })}
+              {messages.length === 0 && <li style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('roomChatEmpty')}</li>}
+            </ul>
+            <form
+              onSubmit={(e) => { e.preventDefault(); void sendMessage(); }}
+              style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center' }}
+            >
+              <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={tr('roomChatPlaceholder')}
+                aria-label={tr('roomChatPlaceholder')}
+                maxLength={500}
+                autoComplete="off"
+                style={{ ...input, margin: 0, flex: 1 }}
+              />
+              <button style={btn} disabled={!draft.trim()}>{tr('roomChatSend')}</button>
+            </form>
+            {draft.length >= 450 && (
+              <p style={{ color: 'var(--muted)', fontSize: 11, margin: '6px 0 0' }}>{tr('roomChatLimit')}</p>
+            )}
           </section>
 
           {front && (
@@ -297,3 +419,6 @@ const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center'
 const twoCols: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 };
 const codeBox: React.CSSProperties = { background: 'var(--bg)', border: '1px dashed var(--accent)', color: 'var(--accent)', borderRadius: 8, padding: '2px 10px', marginInlineStart: 10 };
 const transport: React.CSSProperties = { position: 'fixed', bottom: 12, insetInline: 12, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '10px 14px', zIndex: 10, display: 'flex', gap: 10, alignItems: 'center' };
+const chatList: React.CSSProperties = { listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8, maxHeight: 280, overflowY: 'auto' };
+const chatBubble: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 10, padding: '6px 10px', maxWidth: '85%', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' };
+const chatBubbleMine: React.CSSProperties = { borderColor: 'var(--accent)' };
