@@ -1000,6 +1000,27 @@ export default function AdminPage() {
             ))}</tbody>
           </table>
           {schedJobs.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noJobs')}</span>}
+          {schedJobs.filter((j) => j.lastStatus === 'FAILED').length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <h3 style={h3}>{tr('adminAttentionJobs', { n: num(schedJobs.filter((j) => j.lastStatus === 'FAILED').length) })}</h3>
+              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
+                {schedJobs.filter((j) => j.lastStatus === 'FAILED').map((j) => (
+                  <li key={j.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10 }}>
+                    <div style={row}>
+                      <div>
+                        <b>{j.name}</b>{' '}
+                        <span style={{ color: 'var(--muted)', fontSize: 12 }}>{j.type}{j.payload?.key ? ` (${j.payload.key})` : ''}</span>
+                        <div style={{ color: '#e05565', fontSize: 12, marginTop: 4 }}>{j.lastMessage}</div>
+                      </div>
+                      {canWrite('jobs') && (
+                        <button style={btnGhost} disabled={busy === j.id} onClick={() => runJob(j.id)}>{busy === j.id ? '…' : tr('runAction')}</button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 
