@@ -75,7 +75,13 @@
 ## Phase 3 — Community & polish
 
 - [x] Listen Together rooms — REST + WebSocket hub; every REST mutation and WS
-      action broadcasts a fresh room snapshot
+      action broadcasts a fresh room snapshot, and **room chat** ships over the
+      same socket (`{type:"chat"}` → `{type:"message"}`) with REST fallback
+- [x] **Public profiles + follows + activity feed** — `/u/[id]` (public
+      playlists, opt-in activity, follow button) and `/feed` (public playlists
+      and opt-in likes/plays from followed users)
+- [x] **Collaborative playlists** — roles (owner/editor/viewer), owner-managed
+      invite codes with join-by-code, and self-leave; all managed from `/profile`
 - [x] Source registry — public `GET /api/v1/sources` plus DB-backed
       enable/disable (`SourceConfig` + `/api/v1/admin/source-config`); installing
       third-party *code* stays in-repo (`sourcer/`) by design, not remote
@@ -391,3 +397,27 @@ suggestion comes from the same tables/endpoint the player already uses.
 
 **Verified on 2026-11-03:** `npm run typecheck`, `npm test` (96 tests),
 `npm run build` and `npx playwright test` (2/2) are green.
+
+## Social layer & admin polish — 2026-11-06
+
+- **Social API** — `UserFollow`, `PlaylistMember`, `RoomMessage`, opt-in
+  `showActivity`, and playlist `inviteCode`/`inviteRole`; public profile +
+  activity feed endpoints (`apps/api/src/users.ts`) and shared
+  `playlist-access.ts` role checks.
+- **Public profile & feed** — `/u/[id]` and `/feed`, with follow/unfollow and
+  opt-in activity; reachable from the home and profile headers.
+- **Collaborative playlists** — invite codes, editor/viewer roles,
+  join-by-code and self-leave from `/profile`; invite codes stay owner-only.
+- **Room chat** — WS `chat` frames with a per-socket budget, REST fallback,
+  500-char cap, deduped last-100 history, and own-message alignment.
+- **Admin panel** — grouped sidebar shell fed by one module registry, a
+  needs-attention rollup on the overview, dead-letter scheduled-job view,
+  per-hook webhook event subscriptions, `releaseRadarEnabled` flag, follow
+  counts in analytics/users, and user role changes + force-logout (audited,
+  with self-demotion/last-superadmin guards).
+- **E2E determinism** — Playwright blocks the service worker so `page.route`
+  stubs intercept `/api/v1/*` instead of hitting the real API.
+
+**Verified on 2026-11-06:** `npm run typecheck`, `npm test` (99 tests),
+`npm run build` and `npx playwright test` (2/2) are green. Docker, Tauri and a
+live-Postgres run of the new migrations remain unexercised here.

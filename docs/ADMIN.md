@@ -5,17 +5,22 @@ system does automatically must be visible, understandable, editable and
 overridable in the admin panel** — and every dashboard number must trace to a
 real table.
 
-> **Status (2026-10-16):** this document describes the *target* admin surface.
-> **Shipped today:** sources health + manual run + enable/disable, users list,
-> editable tracks, restorable quarantine, the discovery→`DownloadTask` queue
+> **Status (2026-11-06):** this document describes the *target* admin surface.
+> **Shipped today:** a grouped admin **shell + module registry** with anchor deep
+> links and a needs-attention rollup, sources health + manual run +
+> enable/disable, users list with **role changes + force-logout**, editable
+> tracks, restorable quarantine, the discovery→`DownloadTask` queue
 > (with attempts/backoff + retry and an auto-fulfil watcher), bot **API keys**,
-> ingest **webhooks** (with a delivery log, retry/DLQ and a background retry
-> sweep), runtime **config flags**, an admin **audit log** (who/what/before-after
-> JSON + in-panel viewer + CSV export), **per-module ACL**, **JSON backups**, a
-> **scheduled-jobs manager** (source runs + backups + auto-playlists),
-> **auto-curated playlists** (Weekly/Monthly Top from real plays), a
-> **duplicate merge approval queue**, and **playlist porting** (paste a list).
-> Everything else below is roadmap, not implemented yet.
+> ingest **webhooks** (with a delivery log, retry/DLQ, a background retry sweep
+> and per-hook event subscriptions), runtime **config flags** (incl.
+> `releaseRadarEnabled`), an admin **audit log** (who/what/before-after JSON +
+> in-panel viewer + CSV export), **per-module ACL**, **JSON backups**, a
+> **scheduled-jobs manager** (source runs + backups + auto-playlists) with a
+> **dead-letter view** for failed runs, **auto-curated playlists**
+> (Weekly/Monthly Top from real plays), a **duplicate merge approval queue**, and
+> **playlist porting** (paste a list). The community surface behind it —
+> public profiles, user follows/feed, collaborative playlists and room chat —
+> is also live. Everything else below is roadmap, not implemented yet.
 >
 > **First admin (2026-10-28):** set `ADMIN_BOOTSTRAP_EMAIL` to the owner's email
 > before the first registration — only that account becomes `superadmin`. With
@@ -27,9 +32,9 @@ real table.
 
 | Shipped now | Target (roadmap) |
 |---|---|
-| Sources health + run-now + enable/disable | Per-user management (tier, ban/mute, force-logout, devices) |
+| Sources health + run-now + enable/disable | — |
 | **Per-module ACL** (roles × modules × read/write) | Impersonation, ACL override table |
-| Users list (superadmin) | — |
+| Users list (superadmin) + **role change** + **force-logout** | Tier, ban/mute, device list |
 | Editable tracks (title/artist/cover/feature) | Re-probe stream |
 | **Quality ladder** (`TrackVariant`: probe-gated add/promote/delete, player picker) | Auto-populated variants from crawlers |
 | **Duplicate detection + merge approval queue** (skeleton clusters, audited merge) | Bulk/auto merge |
@@ -37,11 +42,11 @@ real table.
 | Delete → restorable quarantine | Reason field + bulk restore |
 | Discovery → DownloadTask queue + probe-gated promote; attempts/backoff + retry; auto-fulfil watcher | Auto-downloading crawlers, low-confidence approval queue |
 | Bot API keys (hashed/revocable) | — |
-| Ingest webhooks + **delivery log, retry/DLQ, retry sweep** | Per-event subscriptions UI |
-| Runtime config flags (registration, …) | Full flag catalogue + per-domain routing |
+| Ingest webhooks + **delivery log, retry/DLQ, retry sweep, per-event subscriptions** | — |
+| Runtime config flags (registration, release radar, …) | Full flag catalogue + per-domain routing |
 | **Audit log** (who/what/before-after + viewer + **CSV export**) | Retention policy |
 | Source registry + run ledger | — |
-| **Scheduled-jobs manager** (source.run, backup, playlist.generate) + run-now/toggle | Dead-letter view for failed runs |
+| **Scheduled-jobs manager** (source.run, backup, playlist.generate) + run-now/toggle + **dead-letter view** | — |
 | **JSON backups** (create/list/download) | Scheduled `pg_dump` + retention |
 | **Auto-playlists** (Weekly/Monthly Top from real plays) + public discover rail | Per-user Daily Mix generators |
 
@@ -53,7 +58,11 @@ real table.
   touches (`requirePermission`), and `GET /api/v1/admin/acl` exposes the matrix
   plus the caller's effective permissions (the panel shapes itself from it).
   Only `superadmin` reaches `users` and `backup`; `bot`/`user` reach nothing.
-  Impersonation and an editable override table remain roadmap.
+  **Per-user management** now covers role changes and force-logout
+  (`PATCH /api/v1/admin/users/:id`, `POST /api/v1/admin/users/:id/force-logout`):
+  self-demotion, demoting the last superadmin, and non-allow-listed roles are
+  rejected, both actions are audited, and force-logout revokes every session.
+  Impersonation, ban/mute and devices remain roadmap.
 - **Audit log** on every admin mutation (who, what, before/after JSON) with an
   in-panel viewer, **CSV export** and a **retention policy** shipped
   (`AuditLog` model + `GET /api/v1/admin/audit*`; `auditRetentionDays` window,
@@ -128,7 +137,13 @@ quarantine with a reason — nothing hard-deleted by accident.
 
 ## 4. User profile & community
 
-- Public profile: avatar, display name, public playlists, top artists/tracks, pinned playlist; privacy toggles per section.
-- Follow (artists + users), notifications center, reading the same events the
-  release radar produces.
-- Listening insights (personal Wrapped) — computed from real PlayEvents only.
+- ✅ Public profile (`/u/[id]`): display name, follower/following counts, public
+  playlists, and opt-in likes/plays (`showActivity`). Follow users from the
+  profile; the bell/notifications centre still reads release-radar events.
+  Avatar, pinned playlist and per-section privacy toggles remain roadmap.
+- ✅ Follow (artists + users) and a follower **activity feed** (`/feed`).
+- ✅ Collaborative playlists: owner/editor/viewer roles, invite codes created and
+  revoked by the owner, join-by-code, and self-leave from the profile page.
+- ✅ Listen-together **room chat**: WS `chat` frames with a per-socket budget and
+  REST fallback, 500-char cap, last-100 deduped history.
+- ✅ Listening insights (personal Wrapped) — computed from real PlayEvents only.
