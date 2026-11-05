@@ -19,6 +19,10 @@ export default defineConfig({
     baseURL: 'http://localhost:3100',
     trace: 'on-first-retry',
     locale: 'fa-IR',
+    // The production service worker intercepts `/api/v1/*` itself, which would
+    // bypass `page.route()` stubs and hit the real (often absent) API. The smoke
+    // suite is about the UI contract, so keep the SW out of its way.
+    serviceWorkers: 'block',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
