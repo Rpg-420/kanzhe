@@ -102,6 +102,51 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     return { users: withSocial };
   });
 
+  /** Roles a superadmin may assign; `bot`/`viewer` are not login roles. */
+  const ASSIGNABLE_ROLES = ['user', 'moderator', 'editor', 'superadmin'] as const;
+
+  app.patch('/api/v1/admin/users/:id', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const { role } = (req.body ?? {}) as { role?: unknown };
+    if (typeof role !== 'string' || !ASSIGNABLE_ROLES.includes(role as (typeof ASSIGNABLE_ROLES)[number])) {
+      return reply.code(400).send({ error: 'نقش معتبر نیست.' });
+    }
+    // A self-demotion locks the operator out of the panel with no recovery path.
+    if (id === admin.id) return reply.code(400).send({ error: 'نقش خودت را نمی‌توانی عوض کنی.' });
+    const target = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, displayName: true, role: true },
+    });
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    if (target.role === role) return { user: target, unchanged: true };
+    if (target.role === 'superadmin' && role !== 'superadmin') {
+      const supers = await prisma.user.count({ where: { role: 'superadmin' } });
+      if (supers <= 1) return reply.code(400).send({ error: 'آخرین سوپرادمین را نمی‌توان تنزل داد.' });
+    }
+    const user = await prisma.user.update({
+      where: { id },
+      data: { role },
+      select: { id: true, email: true, displayName: true, role: true },
+    });
+    await auditFromReq(req, 'user.role', { type: 'user', id }, { role: target.role }, { role });
+    return { user };
+  });
+
+  /** Force-logout — revoke every session for a user (support / stolen device). */
+  app.post('/api/v1/admin/users/:id/force-logout', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    if (id === admin.id) return reply.code(400).send({ error: 'برای خروج خودت از دکمهٔ خروج استفاده کن.' });
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true, displayName: true } });
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    const revoked = await prisma.session.deleteMany({ where: { userId: id } });
+    await auditFromReq(req, 'user.force-logout', { type: 'user', id }, undefined, { revoked: revoked.count });
+    return { ok: true, revoked: revoked.count };
+  });
+
   /** Local folder import — reads real ID3 tags via music-metadata, streams via /media. */
   app.post('/api/v1/admin/import-dir', async (req, reply) => {
     const admin = await requirePermission(req, 'ingest', 'write');

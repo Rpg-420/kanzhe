@@ -149,6 +149,33 @@ export default function AdminPage() {
     load();
   }
 
+  async function setUserRole(id: string, role: string) {
+    setBusy(id); setMsg('');
+    const res = await fetch(`${API}/api/v1/admin/users/${id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ role }),
+    });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    setMsg(res.ok
+      ? tr('adminRoleUpdated', { name: d.user?.displayName ?? '', role })
+      : (d.error ?? tr('error')));
+    load();
+  }
+
+  async function forceLogout(id: string, name: string) {
+    if (!window.confirm(tr('adminForceLogoutConfirm', { name }))) return;
+    setBusy(id); setMsg('');
+    const res = await fetch(`${API}/api/v1/admin/users/${id}/force-logout`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...H() },
+    });
+    const d = await res.json().catch(() => ({}));
+    setBusy('');
+    setMsg(res.ok
+      ? tr('adminSessionsRevoked', { n: num(d.revoked ?? 0), name })
+      : (d.error ?? tr('error')));
+    load();
+  }
+
   async function toggleSource(key: string, enabled: boolean) {
     const res = await fetch(`${API}/api/v1/admin/source-config/${key}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...H() }, body: JSON.stringify({ enabled }),
@@ -838,14 +865,38 @@ export default function AdminPage() {
               <th scope="col" style={th}>{tr('colRole')}</th>
               <th scope="col" style={th}>{tr('colFollowers')}</th>
               <th scope="col" style={th}>{tr('colFollowing')}</th>
+              {canWrite('users') && <th scope="col" style={th}>{tr('colActions')}</th>}
             </tr></thead>
             <tbody>{users.map((u) => (
               <tr key={u.id}>
                 <td style={td}>{u.displayName}</td>
                 <td style={{ ...td, direction: 'ltr' }}>{u.email}</td>
-                <td style={{ ...td, direction: 'ltr' }}>{u.role}</td>
+                <td style={td}>
+                  {canWrite('users') ? (
+                    <select
+                      value={u.role}
+                      onChange={(e) => void setUserRole(u.id, e.target.value)}
+                      aria-label={`${tr('adminUserRoleAction')}: ${u.displayName}`}
+                      disabled={busy === u.id}
+                      style={cellSelect}
+                    >
+                      {['user', 'moderator', 'editor', 'superadmin'].map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                    </select>
+                  ) : <span style={{ direction: 'ltr' }}>{u.role}</span>}
+                </td>
                 <td style={td}>{num(u.followers)}</td>
                 <td style={td}>{num(u.following)}</td>
+                {canWrite('users') && (
+                  <td style={td}>
+                    <button
+                      style={btnGhost}
+                      disabled={busy === u.id}
+                      onClick={() => void forceLogout(u.id, u.displayName)}
+                    >{tr('adminForceLogout')}</button>
+                  </td>
+                )}
               </tr>
             ))}</tbody>
           </table>
@@ -1117,6 +1168,7 @@ const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var
 const table: React.CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: 13 };
 const th: React.CSSProperties = { textAlign: 'start', color: 'var(--muted)', padding: '6px 8px', borderBottom: '1px solid var(--border)' };
 const td: React.CSSProperties = { padding: '6px 8px', borderBottom: '1px solid var(--border)', textAlign: 'start' };
+const cellSelect: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 6, padding: '3px 6px', fontFamily: 'inherit', fontSize: 12 };
 const row: React.CSSProperties = { display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', padding: '8px 0' };
 const twoCols: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
 const formGrid: React.CSSProperties = { display: 'grid', gap: 8 };
