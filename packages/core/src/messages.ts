@@ -431,6 +431,12 @@ const fa = {
   msgFormOk: '{label}: موفق',
   msgFormSaved: ' — {n} ذخیره',
   msgGenericError: 'خطا',
+  adminNeedsAttention: 'نیاز به توجه ({n})',
+  adminAttentionJobs: 'Jobهای ناموفق ({n})',
+  adminAttentionDownloads: 'دانلودهای ناموفق ({n})',
+  adminAttentionDeliveries: 'تحویل‌های وب‌روگوشت ناموفق ({n})',
+  adminAttentionQuarantine: 'ترک در حبس ({n})',
+  adminAttentionDuplicates: 'پلی‌لیست‌های تکراری ({n})',
   listSeparator: '، ',
 } as const;
 
@@ -845,6 +851,12 @@ const en: Record<MessageKey, string> = {
   msgFormOk: '{label}: done',
   msgFormSaved: ' — {n} saved',
   msgGenericError: 'Something went wrong',
+  adminNeedsAttention: 'Needs attention ({n})',
+  adminAttentionJobs: 'Failed jobs ({n})',
+  adminAttentionDownloads: 'Failed downloads ({n})',
+  adminAttentionDeliveries: 'Failed deliveries ({n})',
+  adminAttentionQuarantine: 'Tracks in quarantine ({n})',
+  adminAttentionDuplicates: 'Possible duplicates ({n})',
   listSeparator: ', ',
 };
 

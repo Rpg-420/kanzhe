@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { LocaleToggle, useLocale } from '../i18n';
+import type { MessageKey } from '@jamiomusic/core';
 import TrackEditor from './TrackEditor';
 import { API, authHeaders } from '../api';
 
@@ -440,6 +441,18 @@ export default function AdminPage() {
 
   const chartMax = analytics ? Math.max(...analytics.byDay.map((d) => d.plays), 1) : 1;
 
+  // Needs-attention rollup for the overview: real ledger signals only, each
+  // item deep-links to the section that holds the action.
+  const attentionItems: Array<{ key: MessageKey; hash: string; count: number }> = [];
+  if (canRead('jobs')) attentionItems.push({ key: 'adminAttentionJobs', hash: '#admin-jobs', count: schedJobs.filter((j) => j.lastStatus === 'FAILED').length });
+  if (canRead('downloads')) attentionItems.push({ key: 'adminAttentionDownloads', hash: '#admin-downloads', count: downloads.filter((d) => d.status === 'FAILED').length });
+  if (canRead('webhooks')) attentionItems.push({ key: 'adminAttentionDeliveries', hash: '#admin-webhooks', count: deadDeliveries.filter((d) => d.status === 'FAILED').length });
+  if (canRead('tracks')) {
+    attentionItems.push({ key: 'adminAttentionQuarantine', hash: '#admin-quarantine', count: quarantine.length });
+    attentionItems.push({ key: 'adminAttentionDuplicates', hash: '#admin-dups', count: dups.filter((c) => c.tracks.length > 1).length });
+  }
+  const attentionTotal = attentionItems.reduce((n, i) => n + i.count, 0);
+
   return (
     <main id="main" style={wrap}>
       {header}
@@ -450,6 +463,22 @@ export default function AdminPage() {
           modules: Object.keys(mine).filter((m) => (mine[m] ?? []).includes('read')).join(tr('listSeparator')) || tr('dash'),
         })}
       </p>
+
+      {attentionTotal > 0 && (
+        <section id="admin-attention" style={card}>
+          <h2 style={h2}>{tr('adminNeedsAttention', { n: num(attentionTotal) })}</h2>
+          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
+            {attentionItems.filter((i) => i.count > 0).map((i) => (
+              <li key={i.hash}>
+                <a href={i.hash} style={attentionLink}>
+                  <span>{tr(i.key)}</span>
+                  <span style={{ color: 'var(--muted)' }}>{num(i.count)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {canRead('analytics') && analytics && (
         <section id="admin-analytics" style={card}>
@@ -1025,6 +1054,7 @@ export default function AdminPage() {
   );
 }
 
+const attentionLink: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card)', color: 'var(--fg)', textDecoration: 'none' };
 const wrap: React.CSSProperties = { maxWidth: 920, marginInline: 'auto', padding: '36px 20px' };
 const headerRow: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 };
 const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 18px', marginBottom: 16 };
