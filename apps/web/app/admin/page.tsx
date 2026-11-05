@@ -452,7 +452,7 @@ export default function AdminPage() {
       </p>
 
       {canRead('analytics') && analytics && (
-        <section style={card}>
+        <section id="admin-analytics" style={card}>
           <h2 style={h2}>{tr('analyticsTitle')}</h2>
           <div style={statGrid}>
             {([
@@ -535,7 +535,7 @@ export default function AdminPage() {
       )}
 
       {canRead('sources') && (
-      <section style={card}>
+      <section id="admin-sources" style={card}>
         <h2 style={h2}>{tr('sourcesTitle')}</h2>
         <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 8 }}>
           {sources.map((s) => (
@@ -570,7 +570,7 @@ export default function AdminPage() {
       )}
 
       {canWrite('ingest') && (
-        <section style={card}>
+        <section id="admin-ingest" style={card}>
           <h2 style={h2}>{tr('ingestTitle')}</h2>
           <div style={twoCols}>
             <Form path="/api/v1/tracks/import-url" label={tr('addByUrl')}
@@ -582,7 +582,7 @@ export default function AdminPage() {
       )}
 
       {canRead('downloads') && (
-        <section style={card}>
+        <section id="admin-downloads" style={card}>
           <div style={headerRow}>
             <h2 style={{ ...h2, margin: 0 }}>{tr('downloadsTitle')}</h2>
             {canWrite('downloads') && (
@@ -642,7 +642,7 @@ export default function AdminPage() {
       )}
 
       {canRead('config') && (
-        <section style={card}>
+        <section id="admin-flags" style={card}>
           <h2 style={h2}>{tr('flagsTitle')}</h2>
           <div style={row}>
             <span>{tr('registrationFlag', { state: flags.registrationEnabled ? tr('enabled') : tr('disabled') })}</span>
@@ -656,7 +656,7 @@ export default function AdminPage() {
       )}
 
       {canRead('keys') && (
-        <section style={card}>
+        <section id="admin-keys" style={card}>
           <h2 style={h2}>{tr('keysTitle')}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
             {tr('keysDesc')}
@@ -689,7 +689,7 @@ export default function AdminPage() {
       )}
 
       {canRead('webhooks') && (
-        <section style={card}>
+        <section id="admin-webhooks" style={card}>
           <h2 style={h2}>{tr('webhooksTitle')}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
             {tr('webhooksDesc')}
@@ -748,7 +748,7 @@ export default function AdminPage() {
       )}
 
       {canRead('sources') && (
-      <section style={card}>
+      <section id="admin-ledger" style={card}>
         <h2 style={h2}>{tr('ledgerTitle')}</h2>
         <table style={table}>
           <thead><tr>
@@ -774,7 +774,7 @@ export default function AdminPage() {
       )}
 
       {canRead('users') && (
-        <section style={card}>
+        <section id="admin-users" style={card}>
           <h2 style={h2}>{tr('usersTitle', { n: num(users.length) })}</h2>
           <table style={table}>
             <thead><tr>
@@ -794,7 +794,7 @@ export default function AdminPage() {
       )}
 
       {canWrite('tracks') && (
-      <section style={card}>
+      <section id="admin-edits" style={card}>
         <h2 style={h2}>{tr('editTracks')}</h2>
         <form onSubmit={async (e) => {
           e.preventDefault();
@@ -814,7 +814,7 @@ export default function AdminPage() {
       )}
 
       {canRead('tracks') && (
-        <section style={card}>
+        <section id="admin-quarantine" style={card}>
           <h2 style={h2}>{tr('quarantineTitle', { n: num(quarantine.length) })}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
             {tr('quarantineDesc')}
@@ -839,7 +839,7 @@ export default function AdminPage() {
       )}
 
       {canRead('tracks') && (
-        <section style={card}>
+        <section id="admin-dups" style={card}>
           <h2 style={h2}>{tr('duplicatesTitle', { n: num(dups.length) })}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
             {tr('duplicatesDesc')}
@@ -879,7 +879,7 @@ export default function AdminPage() {
       )}
 
       {canRead('backup') && (
-        <section style={card}>
+        <section id="admin-backups" style={card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={h2}>{tr('backupsTitle', { n: num(backups.length) })}</h2>
             {canWrite('backup') && (
@@ -912,7 +912,7 @@ export default function AdminPage() {
       )}
 
       {canRead('jobs') && (
-        <section style={card}>
+        <section id="admin-jobs" style={card}>
           <h2 style={h2}>{tr('jobsTitle', { n: num(schedJobs.length) })}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>
             {tr('jobsDesc')}
@@ -975,7 +975,7 @@ export default function AdminPage() {
       )}
 
       {canRead('audit') && (
-        <section style={card}>
+        <section id="admin-audit" style={card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 style={h2}>{tr('auditTitle', { n: num(audit.length) })}</h2>
             <button style={btnGhost} onClick={exportAudit}>{tr('exportCsv')}</button>
