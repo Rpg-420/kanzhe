@@ -309,6 +309,7 @@ const fa = {
   adminQueueEmpty: 'صف خالی است',
   flagsTitle: 'پرچم‌های تنظیمات (بدون ری‌استارت)',
   registrationFlag: 'ثبت‌نام کاربران ({state})',
+  releaseRadarFlag: 'آینده نگری ({state})',
   keysTitle: 'کلیدهای API (ربات‌ها)',
   keysDesc:
     'کلید فقط یک‌بار نمایش داده می‌شود و به‌صورت هش ذخیره می‌گردد. با هدر x-api-key احراز هویت می‌کند، اما نقشش «bot» است و به مسیرهای ادمین دسترسی ندارد.',
@@ -742,6 +743,7 @@ const en: Record<MessageKey, string> = {
   adminQueueEmpty: 'The queue is empty',
   flagsTitle: 'Config flags (no restart needed)',
   registrationFlag: 'User registration ({state})',
+  releaseRadarFlag: 'Release radar ({state})',
   keysTitle: 'API keys (bots)',
   keysDesc:
     'A key is shown once and stored hashed. It authenticates via the x-api-key header, but its role is “bot” and it cannot reach admin routes.',

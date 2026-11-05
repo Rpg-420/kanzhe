@@ -12,6 +12,7 @@ import { requirePermission } from './acl';
  */
 export const CONFIG_DEFAULTS: Record<string, boolean> = {
   registrationEnabled: true,
+  releaseRadarEnabled: true,
 };
 
 export async function getConfigFlag(key: string, fallback = false): Promise<boolean> {

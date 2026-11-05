@@ -692,6 +692,14 @@ export default function AdminPage() {
               </button>
             )}
           </div>
+          <div style={row}>
+            <span>{tr('releaseRadarFlag', { state: flags.releaseRadarEnabled ? tr('enabled') : tr('disabled') })}</span>
+            {canWrite('config') && (
+              <button style={btnGhost} onClick={() => toggleFlag('releaseRadarEnabled', !flags.releaseRadarEnabled)}>
+                {flags.releaseRadarEnabled ? tr('disableSource') : tr('enableSource')}
+              </button>
+            )}
+          </div>
         </section>
       )}
 
