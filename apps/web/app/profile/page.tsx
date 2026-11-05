@@ -207,8 +207,10 @@ export default function ProfilePage() {
     <PageHeader
       title={title}
       right={(
-        <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <span style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <LocaleToggle />
+          <Link href="/feed" style={{ color: 'var(--accent)' }}>{tr('feedTitle')}</Link>
+          {me && <Link href={`/u/${me.id}`} style={{ color: 'var(--accent)' }}>{tr('myPublicProfile')}</Link>}
           <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
         </span>
       )}

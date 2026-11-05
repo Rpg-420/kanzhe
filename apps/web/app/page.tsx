@@ -426,6 +426,7 @@ export default function PlayerPage() {
             <Link href="/admin" style={btnGhost}>{tr('admin')}</Link>
           )}
           <Link href="/room" style={btnGhost}>{tr('room')}</Link>
+          <Link href="/feed" style={btnGhost}>{tr('feedTitle')}</Link>
           <Link href="/profile" style={btnGhost}>{tr('profile')}</Link>
           <Link href="/wrapped" style={btnGhost}>{tr('wrapped')}</Link>
           {me && profiles.length > 0 && (
