@@ -29,7 +29,7 @@ interface ScheduledJobRow { id: string; name: string; type: string; payload: { k
 interface DupTrack { id: string; title: string; artistName: string; source: string; bitrate: number; hasStream: boolean; plays: number; likes: number; inPlaylists: number }
 interface DupCluster { key: string; confidence: string; tracks: DupTrack[] }
 interface Analytics {
-  totals: { users: number; tracks: number; artists: number; playlists: number; rooms: number; plays: number };
+  totals: { users: number; tracks: number; artists: number; playlists: number; rooms: number; plays: number; follows: number };
   windows: { today: number; last7d: number; last30d: number };
   activeUsers7d: number;
   topTracks: Array<{ id: string; title: string; artistName: string; coverUrl: string | null; plays: number }>;
@@ -491,6 +491,7 @@ export default function AdminPage() {
               ['analyticsPlaylists', analytics.totals.playlists],
               ['analyticsRooms', analytics.totals.rooms],
               ['analyticsPlays', analytics.totals.plays],
+              ['analyticsFollows', analytics.totals.follows],
             ] as const).map(([key, value]) => (
               <div key={key} style={statCard}>
                 <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr(key)}</div>

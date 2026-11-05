@@ -59,6 +59,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance) {
       topArtists,
       sourceTracks,
       sourcePlays,
+      follows,
     ] = await Promise.all([
       prisma.user.count(),
       prisma.track.count(),
@@ -106,6 +107,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance) {
         GROUP BY 1
         ORDER BY plays DESC
       `,
+      prisma.userFollow.count(),
     ]);
 
     // `findMany({ in })` does not preserve the groupBy ranking, so rebuild it.
@@ -132,7 +134,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance) {
       .sort((a, b) => b.plays - a.plays || b.tracks - a.tracks);
 
     return {
-      totals: { users, tracks, artists, playlists, rooms, plays },
+      totals: { users, tracks, artists, playlists, rooms, plays, follows },
       windows: { today: playsToday, last7d: plays7d, last30d: plays30d },
       activeUsers7d: activeUsers.length,
       topTracks: rankedTracks,
