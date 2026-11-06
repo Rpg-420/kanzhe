@@ -75,3 +75,50 @@ test('search box offers live suggestions and plays one', async ({ page }) => {
   const nowPlaying = page.getByRole('region', { name: /در حال پخش|Now playing/ });
   await expect(nowPlaying.getByText('آهنگ آزمایشی')).toBeVisible();
 });
+
+test('playlist page renders a public playlist from the API', async ({ page }) => {
+  await page.route(/\/api\/v1\/playlists\/pl-e2e$/, async (route) => {
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: {
+        playlist: {
+          id: 'pl-e2e',
+          title: 'پلی‌لیست آزمایشی',
+          description: 'توضیح آزمایشی',
+          isPublic: true,
+          role: null,
+          canEdit: false,
+          canManage: false,
+          owner: { id: 'owner-e2e', displayName: 'مالک آزمایشی' },
+          members: [],
+          items: [
+            {
+              id: 'item-e2e',
+              position: 0,
+              track: {
+                id: 'track-e2e',
+                slug: 'track-e2e',
+                title: 'آهنگ آزمایشی',
+                artistName: 'هنرمند آزمایشی',
+                albumTitle: null,
+                coverUrl: null,
+                streamUrl: 'http://localhost:4001/api/v1/stream/track-e2e',
+                duration: 185,
+                qualityBitrate: 320,
+                source: 'LOCAL',
+                sourceId: null,
+                isFeatured: false,
+                artistId: null,
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  await page.goto('/playlist/pl-e2e');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('پلی‌لیست آزمایشی');
+  await expect(page.getByText('آهنگ آزمایشی')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'مالک آزمایشی' })).toHaveAttribute('href', '/u/owner-e2e');
+});
