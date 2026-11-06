@@ -10,6 +10,7 @@ import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './d
 import { backoffFor } from './downloads';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
+import { isAssignableRole, roleChangeError } from './user-admin';
 
 const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
 const QUARANTINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -102,29 +103,24 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     return { users: withSocial };
   });
 
-  /** Roles a superadmin may assign; `bot`/`viewer` are not login roles. */
-  const ASSIGNABLE_ROLES = ['user', 'moderator', 'editor', 'superadmin'] as const;
-
   app.patch('/api/v1/admin/users/:id', async (req, reply) => {
     const admin = await requirePermission(req, 'users', 'write');
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const { role } = (req.body ?? {}) as { role?: unknown };
-    if (typeof role !== 'string' || !ASSIGNABLE_ROLES.includes(role as (typeof ASSIGNABLE_ROLES)[number])) {
-      return reply.code(400).send({ error: 'نقش معتبر نیست.' });
-    }
-    // A self-demotion locks the operator out of the panel with no recovery path.
-    if (id === admin.id) return reply.code(400).send({ error: 'نقش خودت را نمی‌توانی عوض کنی.' });
+    if (!isAssignableRole(role)) return reply.code(400).send({ error: 'نقش معتبر نیست.' });
     const target = await prisma.user.findUnique({
       where: { id },
       select: { id: true, email: true, displayName: true, role: true },
     });
     if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    const superadminCount = target.role === 'superadmin' && role !== 'superadmin'
+      ? await prisma.user.count({ where: { role: 'superadmin' } })
+      : 0;
+    // Self-demotion and demoting the last superadmin would lock the panel out.
+    const refusal = roleChangeError({ actorId: admin.id, target, role, superadminCount });
+    if (refusal) return reply.code(400).send({ error: refusal });
     if (target.role === role) return { user: target, unchanged: true };
-    if (target.role === 'superadmin' && role !== 'superadmin') {
-      const supers = await prisma.user.count({ where: { role: 'superadmin' } });
-      if (supers <= 1) return reply.code(400).send({ error: 'آخرین سوپرادمین را نمی‌توان تنزل داد.' });
-    }
     const user = await prisma.user.update({
       where: { id },
       data: { role },
