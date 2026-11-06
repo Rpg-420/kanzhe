@@ -284,7 +284,7 @@ export default function ProfilePage() {
             <li key={p.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                 <span>
-                  <b>{p.title}</b>{' '}
+                  <Link href={`/playlist/${p.id}`} style={{ color: 'var(--fg)', fontWeight: 700 }}>{p.title}</Link>{' '}
                   <span style={{ ...mutedText, fontSize: 11 }}>{roleLabel(p.role)}</span>
                 </span>
                 <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>

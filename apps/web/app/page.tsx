@@ -766,7 +766,11 @@ export default function PlayerPage() {
             </form>
           </div>
           <ul style={chipRow}>
-            {playlists.map((p) => <li key={p.id} style={chip}>{p.title}</li>)}
+            {playlists.map((p) => (
+              <li key={p.id} style={chip}>
+                <Link href={`/playlist/${p.id}`} style={{ color: 'inherit', textDecoration: 'none' }}>{p.title}</Link>
+              </li>
+            ))}
             {playlists.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('noPlaylists')}</li>}
           </ul>
         </section>
