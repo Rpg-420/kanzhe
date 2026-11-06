@@ -420,6 +420,7 @@ suggestion comes from the same tables/endpoint the player already uses.
 - **E2E determinism** — Playwright blocks the service worker so `page.route`
   stubs intercept `/api/v1/*` instead of hitting the real API.
 
-**Verified on 2026-11-06:** `npm run typecheck`, `npm test` (99 tests),
-`npm run build` and `npx playwright test` (2/2) are green. Docker, Tauri and a
-live-Postgres run of the new migrations remain unexercised here.
+**Verified on 2026-11-06:** `npm run typecheck`, `npm test` (103 tests — the
+admin role-change lockout guards are unit-tested), `npm run build` and
+`npx playwright test` (2/2) are green. Docker, Tauri and a live-Postgres run of
+the new migrations remain unexercised here.
