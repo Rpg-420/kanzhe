@@ -407,7 +407,9 @@ suggestion comes from the same tables/endpoint the player already uses.
 - **Public profile & feed** — `/u/[id]` and `/feed`, with follow/unfollow and
   opt-in activity; reachable from the home and profile headers.
 - **Collaborative playlists** — invite codes, editor/viewer roles,
-  join-by-code and self-leave from `/profile`; invite codes stay owner-only.
+  join-by-code and self-leave from `/profile`, and a shareable
+  `/playlist/[id]` page (play-all, owner invite controls); invite codes stay
+  owner-only.
 - **Room chat** — WS `chat` frames with a per-socket budget, REST fallback,
   500-char cap, deduped last-100 history, and own-message alignment.
 - **Admin panel** — grouped sidebar shell fed by one module registry, a

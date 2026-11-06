@@ -143,7 +143,8 @@ quarantine with a reason — nothing hard-deleted by accident.
   Avatar, pinned playlist and per-section privacy toggles remain roadmap.
 - ✅ Follow (artists + users) and a follower **activity feed** (`/feed`).
 - ✅ Collaborative playlists: owner/editor/viewer roles, invite codes created and
-  revoked by the owner, join-by-code, and self-leave from the profile page.
+  revoked by the owner, join-by-code, self-leave from the profile page, and a
+  shareable `/playlist/[id]` page with play-all and owner invite controls.
 - ✅ Listen-together **room chat**: WS `chat` frames with a per-socket budget and
   REST fallback, 500-char cap, last-100 deduped history.
 - ✅ Listening insights (personal Wrapped) — computed from real PlayEvents only.
