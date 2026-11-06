@@ -422,5 +422,6 @@ suggestion comes from the same tables/endpoint the player already uses.
 
 **Verified on 2026-11-06:** `npm run typecheck`, `npm test` (103 tests — the
 admin role-change lockout guards are unit-tested), `npm run build` and
-`npx playwright test` (2/2) are green. Docker, Tauri and a live-Postgres run of
-the new migrations remain unexercised here.
+`npx playwright test` (3/3, including the public playlist page) are green.
+Docker, Tauri and a live-Postgres run of the new migrations remain
+unexercised here.
