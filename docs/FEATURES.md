@@ -17,10 +17,9 @@
 - ✅ queue panel (jump, reorder via ↑/↓ **and drag**, remove); 🌙 play-next / add-to-queue
 - Lyrics: ✅ synced (LRCLIB, LRC/timed) in the player pane; 🔮 karaoke highlight
 - ✅ full-screen Now Playing (big cover, transport, live lyric line); 🌙 mini-player, swipe-back
-- ✅ Offline on web: pin tracks/playlists into the PWA cache (persisted absolute
-  stream URLs; the service worker answers `Range` with 206). 🌙 **not** on
-  mobile yet — app-storage pinning is pending with the mobile client scaffold
-  (see [ROADMAP.md](ROADMAP.md), Phase 2: "offline pins still pending").
+- ✅ Offline on web and mobile: pin tracks into the PWA cache / app filesystem
+  (the service worker and the native player serve ranged/local playback). Full
+  airplane-mode browsing beyond pinned tracks is still 🌙.
 
 ## Library & discovery (✅ v1)
 

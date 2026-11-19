@@ -4,6 +4,7 @@
  * /admin/duplicates — same-track clusters with a keep-and-merge action.
  * Reads only `/admin/duplicates`.
  */
+import { useState } from 'react';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
@@ -19,6 +20,17 @@ export default function DuplicatesPage() {
   const res = useResource<{ clusters?: DupCluster[] }>(allowed ? '/admin/duplicates' : null);
   const dups = res.data?.clusters ?? [];
   const writable = canWrite('tracks');
+  const [undoIds, setUndoIds] = useState<string[]>([]);
+
+  async function undoMerge() {
+    for (const id of undoIds) {
+      const res = await adminRequest(`/admin/quarantine/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+      if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    }
+    setUndoIds([]);
+    setMsg(tr('deleteUndone'));
+    res.retry();
+  }
 
   async function mergeCluster(cluster: DupCluster, keepId: string) {
     const mergeIds = cluster.tracks.filter((track) => track.id !== keepId).map((track) => track.id);
@@ -45,11 +57,12 @@ export default function DuplicatesPage() {
     }));
     if (!confirmed) return;
     setBusy(keepId);
-    const out = await adminRequest<{ merged?: number; keep?: { title?: string } }>('/admin/duplicates/merge', {
+    const out = await adminRequest<{ merged?: number; quarantinedIds?: string[]; keep?: { title?: string } }>('/admin/duplicates/merge', {
       method: 'POST',
       body: { keepId, mergeIds },
     });
     setBusy('');
+    if (out.ok && out.data?.quarantinedIds?.length) setUndoIds(out.data.quarantinedIds);
     setMsg(out.ok
       ? tr('msgMerged', { n: num(out.data?.merged ?? 0), title: out.data?.keep?.title ?? keep?.title ?? '' })
       : (out.error ?? tr('error')));
@@ -62,6 +75,13 @@ export default function DuplicatesPage() {
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {res.data !== null && (
         <AdminSection title={tr('duplicatesTitle', { n: num(dups.length) })}>
+          {undoIds.length > 0 && (
+            <p style={{ display: 'flex', gap: 10, alignItems: 'center', color: 'var(--accent)', fontSize: 13 }}>
+              <span>{tr('undoDeletePrompt')}</span>
+              <button style={btnGhost} onClick={() => void undoMerge()}>{tr('undo')}</button>
+              <button style={btnGhost} onClick={() => setUndoIds([])}>{tr('close')}</button>
+            </p>
+          )}
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>{tr('duplicatesDesc')}</p>
           {dups.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noDuplicates')}</span>}
           {dups.map((c) => (

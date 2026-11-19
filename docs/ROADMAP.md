@@ -58,7 +58,8 @@
 - [scaffold] Mobile app (`apps/mobile`) — real login + auth'd playback, prev/next,
       ±15s seek and progress, no baked-in IP; the session token persists in
       `expo-secure-store` and is validated on launch. Full parity with the web
-      player (profiles, rooms, offline pins) still pending.
+      player (profiles, rooms, full airplane-mode browsing) still pending;
+      offline pinning now works via the app filesystem.
 - [scaffold] Desktop (Tauri v2) — real `src-tauri` crate + config; `frontendDist`
       bundles a server-address screen (not a developer's localhost), the shell has
       a CSP, and `icon.ico`/`icon.icns` are generated. `tauri dev/build` needs the

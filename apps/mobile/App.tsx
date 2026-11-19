@@ -18,6 +18,8 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { Audio } from 'expo-av';
 import * as SecureStore from 'expo-secure-store';
+// @ts-ignore installed with `npx expo install expo-file-system`
+import * as FileSystem from 'expo-file-system';
 import {
   DEFAULT_LOCALE, PlayerEngine, faNum, formatDuration, t,
   type Locale, type MessageKey, type MessageParams, type PlayerState, type Track,
@@ -45,10 +47,14 @@ const MOBILE_STRINGS = {
   notConfiguredHint: 'EXPO_PUBLIC_API_URL را ست کن (مثلاً http://192.168.1.10:4001) و دوباره اجرا کن.',
   catalogFailed: 'بارگذاری کاتالوگ نشد',
   networkFailed: 'اتصال به سرور برقرار نشد',
+  pinFailed: 'پین نشد — اتصال یا فایل موجود نیست',
 } as const;
 
 /** Seconds skipped by the −15 / +15 buttons. */
 const SKIP_SECONDS = 15;
+const PINS_FILE = `${FileSystem.cacheDirectory ?? ''}jm-pins.json`;
+
+type LocalPin = { id: string; title: string; uri: string };
 
 interface Me {
   displayName: string;
@@ -68,6 +74,9 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [showAuth, setShowAuth] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
+  const [pins, setPins] = useState<LocalPin[]>([]);
+  const pinsRef = useRef<LocalPin[]>([]);
+  useEffect(() => { pinsRef.current = pins; }, [pins]);
 
   // One engine per app instance. `repeat: 'all'` keeps the queue looping, which
   // is what the old modulo-based next/prev did by hand.
@@ -87,6 +96,44 @@ export default function App() {
     (): Record<string, string> => (token ? { authorization: `Bearer ${token}` } : {}),
     [token],
   );
+
+  // Pins live in the app cache with a small JSON manifest. No AsyncStorage
+  // dependency: FileSystem ships with Expo and survives app restarts.
+  useEffect(() => {
+    void (async () => {
+      try {
+        const raw = await FileSystem.readAsStringAsync(PINS_FILE);
+        const parsed = JSON.parse(raw) as LocalPin[];
+        if (Array.isArray(parsed)) setPins(parsed);
+      } catch { /* no manifest yet */ }
+    })();
+  }, []);
+
+  const savePins = useCallback(async (next: LocalPin[]) => {
+    setPins(next);
+    try { await FileSystem.writeAsStringAsync(PINS_FILE, JSON.stringify(next)); } catch { /* cache full */ }
+  }, []);
+
+  const pinFor = useCallback((id: string) => pins.find((p) => p.id === id), [pins]);
+
+  const togglePin = useCallback(async (track: Track) => {
+    const existing = pinFor(track.id);
+    if (existing) {
+      await FileSystem.deleteAsync(existing.uri, { idempotent: true }).catch(() => {});
+      await savePins(pins.filter((p) => p.id !== track.id));
+      setMsg(tr('remove') + ': ' + track.title);
+      return;
+    }
+    const uri = `${FileSystem.cacheDirectory ?? ''}jm-pin-${track.id}.mp3`;
+    try {
+      const result = await FileSystem.downloadAsync(absoluteUrl(track.streamUrl), uri, { headers: authHeaders() });
+      if (result.status !== 200) throw new Error(String(result.status));
+      await savePins([...pins, { id: track.id, title: track.title, uri: result.uri }]);
+      setMsg(tr('pinnedOffline'));
+    } catch {
+      setMsg(MOBILE_STRINGS.pinFailed);
+    }
+  }, [authHeaders, pinFor, pins, savePins]);
 
   useEffect(() => {
     Audio.setAudioModeAsync({ playsInSilentModeIOS: true, interruptionModeAndroid: 1, staysActiveInBackground: true }).catch(() => {});
@@ -167,8 +214,9 @@ export default function App() {
         soundRef.current = null;
         if (previous) await previous.unloadAsync().catch(() => {});
         if (cancelled) return;
+        const local = pinsRef.current.find((p) => p.id === track.id)?.uri;
         const { sound } = await Audio.Sound.createAsync(
-          { uri: absoluteUrl(track.streamUrl) },
+          { uri: local ?? absoluteUrl(track.streamUrl) },
           { shouldPlay: false, progressUpdateIntervalMillis: 500 },
         );
         if (cancelled) { await sound.unloadAsync().catch(() => {}); return; }
@@ -360,11 +408,16 @@ export default function App() {
         keyExtractor={(item) => item.id}
         contentContainerStyle={{ paddingBottom: 210 }}
         ListEmptyComponent={loadingTracks ? null : <Text style={s.artist}>{tr('noResults')}</Text>}
-        renderItem={({ item, index }) => (
-          <Pressable onPress={() => { engine.playAt(index); }} style={s.row}>
-            <Text style={[s.title, currentId === item.id && { color: '#1db9a3' }]}>{item.title}</Text>
-            <Text style={s.artist}>{item.artistName}</Text>
-          </Pressable>
+        renderItem={({ item }) => (
+          <View style={s.row}>
+            <Pressable style={{ flex: 1 }} onPress={() => { const fullIndex = tracks.findIndex((x) => x.id === item.id); if (fullIndex >= 0) engine.playAt(fullIndex); }}>
+              <Text style={[s.title, currentId === item.id && { color: '#1db9a3' }]}>{item.title}</Text>
+              <Text style={s.artist}>{item.artistName}</Text>
+            </Pressable>
+            <Pressable accessibilityLabel={tr('offlineAction')} onPress={() => void togglePin(item)}>
+              <Text style={s.link}>{pinFor(item.id) ? '✓' : '📌'}</Text>
+            </Pressable>
+          </View>
         )}
       />
       {current && (

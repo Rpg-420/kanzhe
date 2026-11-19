@@ -1,8 +1,20 @@
 import type { FastifyInstance } from 'fastify';
+import fs from 'node:fs';
+import path from 'node:path';
 import { prisma } from './db';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 import { normalizeFa, skeleton } from './lib/search-core';
+
+/** Same quarantine directory the single-track delete route uses. */
+const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
+const QUARANTINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+function quarantineFile(id: string): string | null {
+  if (!QUARANTINE_ID.test(id)) return null;
+  const file = path.resolve(QUARANTINE_DIR, `${id}.json`);
+  return file.startsWith(QUARANTINE_DIR + path.sep) ? file : null;
+}
 
 /**
  * Duplicate detection + approval queue (docs/ADMIN.md §3 — "merge duplicates,
@@ -227,6 +239,15 @@ export async function mergeTracks(keepId: string, mergeIds: string[], opts: { dr
       rooms += (await tx.roomQueueItem.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
       downloads += (await tx.downloadTask.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
 
+      // A merge is destructive: keep the full row in the same quarantine the
+      // single-track delete uses, so the admin panel can restore it later.
+      const file = quarantineFile(id);
+      if (file) {
+        fs.mkdirSync(QUARANTINE_DIR, { recursive: true });
+        const row = merged.find((m) => m.id === id);
+        fs.writeFileSync(file, JSON.stringify({ ...row, _quarantinedAt: new Date().toISOString() }, null, 2));
+      }
+
       await tx.track.delete({ where: { id } });
     }
     return { plays, likes, playlistItems: items, roomQueue: rooms, profileLikes, profilePlays, variants, downloads };
@@ -236,6 +257,7 @@ export async function mergeTracks(keepId: string, mergeIds: string[], opts: { dr
     keep: { id: keep.id, title: keep.title, artistName: keep.artistName },
     merged: merged.length,
     dryRun: false,
+    quarantinedIds: mergedIds.filter((id) => quarantineFile(id) !== null),
     moved,
   };
 }

@@ -22,9 +22,10 @@ A professional, self-hostable, multi-source music player — **web, mobile & des
 > adaptive bitrate, OLED theme and Telegram queue-from-chat. There is a
 > production compose + Caddy recipe.
 >
-> **Honest caveats:** the mobile and desktop clients are still scaffolds;
-> chart → file fulfilment is manual by design; mobile offline pinning and
-> full airplane-mode playback are not implemented. See
+> **Honest caveats:** the mobile client can browse/search/queue and play pinned
+> tracks offline but is still a thin shell next to the web player; the desktop
+> shell wraps the web player with a native menubar/tray transport; chart → file
+> fulfilment is manual by design. See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the audited phase status,
 > [CHANGELOG.md](CHANGELOG.md) for the dated verification record, and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the technical plan.
