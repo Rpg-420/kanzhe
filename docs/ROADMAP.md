@@ -62,8 +62,10 @@
       offline pinning now works via the app filesystem.
 - [scaffold] Desktop (Tauri v2) — real `src-tauri` crate + config; `frontendDist`
       bundles a server-address screen (not a developer's localhost), the shell has
-      a CSP, and `icon.ico`/`icon.icns` are generated. `tauri dev/build` needs the
-      Rust toolchain and is untested here; downloads/quality selector pending.
+      a CSP, and `icon.ico`/`icon.icns` are generated. Native menubar, system
+      tray and OS media keys drive the same transport as the web player.
+      `tauri dev/build` needs the Rust toolchain and is untested here;
+      downloads/quality selector pending.
 - [x] Lyrics v1: LRCLIB fetch + cached + player pane; full-screen synced view
       (big cover + live lyric line) now shipped
 - [x] Chart ingestion wherever a real file can be resolved: Deezer charts +

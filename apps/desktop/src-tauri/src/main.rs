@@ -104,6 +104,34 @@ fn main() {
                 .menu(&tray_menu)
                 .on_menu_event(|app, event| dispatch(app, &event.id().0))
                 .build(app)?;
+
+            // OS-level media keys. GNOME/multi-media hubs often already own
+            // these, so a failed registration is logged instead of aborting the
+            // shell — the menubar/tray controls still work.
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_global_shortcut::{
+                    Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+                };
+                let play = Shortcut::new(None::<Modifiers>, Code::MediaPlayPause);
+                let next = Shortcut::new(None::<Modifiers>, Code::MediaTrackNext);
+                let prev = Shortcut::new(None::<Modifiers>, Code::MediaTrackPrevious);
+                handle.plugin(
+                    tauri_plugin_global_shortcut::Builder::new()
+                        .with_handler(move |app, shortcut, event| {
+                            if event.state() != ShortcutState::Pressed { return; }
+                            if shortcut == &play { dispatch(app, PLAY_PAUSE); }
+                            else if shortcut == &next { dispatch(app, NEXT_TRACK); }
+                            else if shortcut == &prev { dispatch(app, PREV_TRACK); }
+                        })
+                        .build(),
+                )?;
+                for shortcut in [play, next, prev] {
+                    if let Err(err) = handle.global_shortcut().register(shortcut) {
+                        eprintln!("global media key unavailable: {err}");
+                    }
+                }
+            }
             Ok(())
         })
         .on_menu_event(|app, event| dispatch(app, &event.id().0))
