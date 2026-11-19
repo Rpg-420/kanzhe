@@ -65,6 +65,9 @@ export default function App() {
   const [durationMs, setDurationMs] = useState(0);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState('');
+  const [showAuth, setShowAuth] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
 
   // One engine per app instance. `repeat: 'all'` keeps the queue looping, which
   // is what the old modulo-based next/prev did by hand.
@@ -132,13 +135,19 @@ export default function App() {
     }
   }, [engine]);
 
+  // Anonymous listening is allowed (the web player allows it too): a missing
+  // token only disables personal features, it does not hide the catalogue.
   useEffect(() => {
-    if (!token) return;
     loadTracks().catch(() => setMsg(MOBILE_STRINGS.catalogFailed));
-  }, [token, loadTracks]);
+  }, [loadTracks]);
 
   const currentId = player.index >= 0 ? player.queue[player.index]?.id ?? null : null;
   const current = useMemo(() => tracks.find((x) => x.id === currentId) ?? null, [tracks, currentId]);
+  const visibleTracks = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return tracks;
+    return tracks.filter((x) => `${x.title} ${x.artistName}`.toLowerCase().includes(q));
+  }, [tracks, query]);
 
   // Load the source whenever the engine's current track changes. Playback intent
   // comes from the engine (see the playing effect below), so a paused listener
@@ -270,6 +279,7 @@ export default function App() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setMsg(data.error ?? tr('error')); return; }
       await persistSession(data.token, data.user ?? null);
+      setShowAuth(false);
     } catch {
       setMsg(MOBILE_STRINGS.networkFailed);
     } finally {
@@ -296,8 +306,6 @@ export default function App() {
     );
   }
 
-  if (!token) return <AuthScreen busy={busy} msg={msg} onSubmit={submit} />;
-
   const progress = durationMs > 0 ? Math.min(1, positionMs / durationMs) : 0;
 
   return (
@@ -305,14 +313,50 @@ export default function App() {
       <StatusBar style="light" />
       <View style={s.header}>
         <Text style={s.logo}>{tr('appName')}</Text>
-        <Pressable onPress={() => void logout()}>
-          <Text style={s.logout}>{me?.displayName ?? tr('guest')} · {tr('logout')}</Text>
-        </Pressable>
+        {token ? (
+          <Pressable onPress={() => void logout()}>
+            <Text style={s.logout}>{me?.displayName ?? tr('guest')} · {tr('logout')}</Text>
+          </Pressable>
+        ) : (
+          <Pressable onPress={() => setShowAuth(true)}><Text style={s.logout}>{tr('login')} / {tr('register')}</Text></Pressable>
+        )}
       </View>
+      {showAuth && !token && (
+        <View style={{ marginBottom: 10 }}>
+          <AuthScreen compact busy={busy} msg={msg} onSubmit={submit} />
+          <Pressable onPress={() => setShowAuth(false)}><Text style={s.link}>{tr('close')}</Text></Pressable>
+        </View>
+      )}
+      <TextInput
+        accessibilityLabel={tr('searchPlaceholder')}
+        style={s.input}
+        placeholder={tr('searchPlaceholder')}
+        placeholderTextColor="#6b7280"
+        value={query}
+        onChangeText={setQuery}
+      />
+      <Pressable onPress={() => setShowQueue((v) => !v)} accessibilityLabel={tr('queueAction')} style={{ marginTop: 8 }}>
+        <Text style={s.link}>{tr('queueAction')} ({player.queue.length}) {showQueue ? '▴' : '▾'}</Text>
+      </Pressable>
+      {showQueue && (
+        <View style={{ maxHeight: 160 }}>
+          <FlatList
+            data={player.queue}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item, index }) => (
+              <Pressable onPress={() => engine.playAt(index)} style={s.row}>
+                <Text style={[s.title, index === player.index && { color: '#1db9a3' }]}>
+                  {tracks.find((x) => x.id === item.id)?.title ?? item.id}
+                </Text>
+              </Pressable>
+            )}
+          />
+        </View>
+      )}
       {msg ? <Text style={s.msg}>{msg}</Text> : null}
       {loadingTracks && tracks.length === 0 ? <Text style={s.artist}>{tr('loading')}</Text> : null}
       <FlatList
-        data={tracks}
+        data={visibleTracks}
         keyExtractor={(item) => item.id}
         contentContainerStyle={{ paddingBottom: 210 }}
         ListEmptyComponent={loadingTracks ? null : <Text style={s.artist}>{tr('noResults')}</Text>}
@@ -369,9 +413,10 @@ export default function App() {
   );
 }
 
-function AuthScreen({ busy, msg, onSubmit }: {
+function AuthScreen({ busy, msg, onSubmit, compact = false }: {
   busy: boolean;
   msg: string;
+  compact?: boolean;
   onSubmit: (path: 'login' | 'register', email: string, password: string, displayName: string) => void;
 }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -379,7 +424,7 @@ function AuthScreen({ busy, msg, onSubmit }: {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.center}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={compact ? [s.center, s.compact] : s.center}>
       <StatusBar style="light" />
       <Text style={s.logo}>{tr('appName')}</Text>
       <Text style={s.artist}>{mode === 'login' ? tr('login') : tr('register')}</Text>
@@ -426,6 +471,7 @@ function AuthScreen({ busy, msg, onSubmit }: {
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0b0d10', paddingTop: 48, paddingHorizontal: 16 },
   center: { flex: 1, backgroundColor: '#0b0d10', paddingTop: 80, paddingHorizontal: 24, justifyContent: 'flex-start' },
+  compact: { flex: 0, paddingTop: 0, paddingHorizontal: 0 },
   header: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
   logo: { color: '#f2f4f8', fontSize: 26, fontWeight: '700', textAlign: 'right' },
   logout: { color: '#9aa3ad', fontSize: 13 },

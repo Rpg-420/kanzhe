@@ -59,6 +59,9 @@
         var saved = '';
         try { saved = localStorage.getItem(KEY) || ''; } catch (_) {}
         input.value = saved || 'http://localhost:3100';
+        // Once a server has been chosen, show the real player on every launch.
+        // The address screen is only the first-run setup (or after "change server").
+        if (saved) { window.location.replace(saved); }
 
         function normalize(raw) {
           var value = String(raw || '').trim();

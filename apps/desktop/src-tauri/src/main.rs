@@ -6,6 +6,14 @@ use tauri::Manager;
 
 /// Menu id of the "change server address" item, matched in `on_menu_event`.
 const CHANGE_SERVER: &str = "change-server";
+const PLAY_PAUSE: &str = "play-pause";
+const NEXT_TRACK: &str = "next-track";
+const PREV_TRACK: &str = "prev-track";
+
+/** Native playback controls click the same data-attributes the web transport uses. */
+const PLAY_PAUSE_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="play-pause"]');if(b){b.click();return;}var a=document.querySelector('audio');if(a){a.paused?a.play():a.pause();}})();"#;
+const NEXT_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="next"]');if(b)b.click();})();"#;
+const PREV_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="prev"]');if(b)b.click();})();"#;
 
 /// Label of the window declared in tauri.conf.json.
 const MAIN_WINDOW: &str = "main";
@@ -41,10 +49,16 @@ fn main() {
         .setup(|app| {
             let change_server =
                 MenuItem::with_id(app, CHANGE_SERVER, "تغییر آدرس سرور…", true, None::<&str>)?;
+            let play_pause = MenuItem::with_id(app, PLAY_PAUSE, "پخش / توقف", true, None::<&str>)?;
+            let next = MenuItem::with_id(app, NEXT_TRACK, "آهنگ بعدی", true, None::<&str>)?;
+            let prev = MenuItem::with_id(app, PREV_TRACK, "آهنگ قبلی", true, None::<&str>)?;
+            // Media controls live in a dedicated menu so they are reachable even
+            // while the webview is showing a page without its own transport bar.
+            let player_menu = Submenu::with_items(app, "پخش", true, &[&play_pause, &next, &prev])?;
             // macOS only allows submenus in the global menubar, so the item lives
             // in an app submenu on every platform (harmless on Windows/Linux).
             let app_menu = Submenu::with_items(app, "Jamio Music", true, &[&change_server])?;
-            let menu = Menu::with_items(app, &[&app_menu])?;
+            let menu = Menu::with_items(app, &[&app_menu, &player_menu])?;
             // `setup` hands out an `&mut App`; `set_menu` lives on `AppHandle`
             // (`App` only exposes the `menu()` getter), so go through the handle.
             app.handle().set_menu(menu)?;
@@ -53,10 +67,28 @@ fn main() {
         .on_menu_event(|app, event| {
             // `MenuId` is a tuple struct around a `String`; comparing the inner
             // str avoids the ambiguous `AsRef` impls (`str` vs `Path`).
-            if event.id().0.as_str() == CHANGE_SERVER {
-                if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-                    let _ = window.eval(CHANGE_SERVER_JS);
+            match event.id().0.as_str() {
+                CHANGE_SERVER => {
+                    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                        let _ = window.eval(CHANGE_SERVER_JS);
+                    }
                 }
+                PLAY_PAUSE => {
+                    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                        let _ = window.eval(PLAY_PAUSE_JS);
+                    }
+                }
+                NEXT_TRACK => {
+                    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                        let _ = window.eval(NEXT_JS);
+                    }
+                }
+                PREV_TRACK => {
+                    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                        let _ = window.eval(PREV_JS);
+                    }
+                }
+                _ => {}
             }
         })
         .run(tauri::generate_context!())

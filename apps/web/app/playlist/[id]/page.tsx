@@ -6,7 +6,7 @@
  * manages the invite code and collaborators here; owners and editors can also
  * remove and reorder items inline. Everyone else gets the role they were granted.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { formatDuration, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from '../../i18n';
@@ -52,6 +52,13 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
   const [desc, setDesc] = useState('');
   const [isPublic, setIsPublic] = useState(false);
   const [memberEmail, setMemberEmail] = useState('');
+  const [addQuery, setAddQuery] = useState('');
+  const [addResults, setAddResults] = useState<Track[]>([]);
+  const [addSearched, setAddSearched] = useState(false);
+  const [undoItem, setUndoItem] = useState<{ id: string; trackId: string } | null>(null);
+  const [undoDeleted, setUndoDeleted] = useState<{
+    title: string; description: string | null; isPublic: boolean; trackIds: string[];
+  } | null>(null);
 
   const { data: loaded, status, error, retry: reload } = useResource<{ playlist: PlaylistData }>(
     id ? `/playlists/${encodeURIComponent(id)}` : null,
@@ -135,15 +142,50 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
     if (!data || !window.confirm(tr('playlistDeleteConfirm'))) return;
     const res = await api.del(`/playlists/${data.id}`);
     if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
-    // The list is gone: a reload would render a 404, so go home instead.
-    window.location.href = '/';
+    // Keep a snapshot so the operator can undo before leaving the screen.
+    setUndoDeleted({
+      title: data.title,
+      description: data.description,
+      isPublic: data.isPublic,
+      trackIds: data.items.map((item) => item.track.id),
+    });
+  };
+
+  const undoDeletedPlaylist = async () => {
+    if (!undoDeleted) return;
+    const created = await api.post<{ playlist: { id: string } }>('/playlists', {
+      title: undoDeleted.title,
+      description: undoDeleted.description,
+      isPublic: undoDeleted.isPublic,
+    });
+    if (!created.ok || !created.data?.playlist) {
+      setMsg(created.error ?? tr('error'));
+      return;
+    }
+    for (const trackId of undoDeleted.trackIds) {
+      await api.post(`/playlists/${created.data.playlist.id}/items`, { trackId });
+    }
+    setMsg(tr('deleteUndone'));
+    setUndoDeleted(null);
+    window.location.href = `/playlist/${created.data.playlist.id}`;
   };
 
   const removeItem = async (itemId: string) => {
     if (!data) return;
+    const item = data.items.find((entry) => entry.id === itemId);
     const res = await api.del(`/playlists/${data.id}/items/${itemId}`);
     if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    if (item) setUndoItem({ id: item.id, trackId: item.track.id });
     setMsg('');
+    reload();
+  };
+
+  const undoItemRemove = async () => {
+    if (!undoItem || !data) return;
+    const res = await api.post(`/playlists/${data.id}/items`, { trackId: undoItem.trackId });
+    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    setMsg(tr('deleteUndone'));
+    setUndoItem(null);
     reload();
   };
 
@@ -158,6 +200,22 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
     if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
     setMsg('');
     reload();
+  };
+
+  /** Find archive tracks to add without leaving the playlist screen. */
+  const findAddable = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const q = addQuery.trim();
+    if (!q) return;
+    const res = await api.get<{ tracks: Track[] }>('/tracks', { q, limit: 20 });
+    setAddResults(res.data?.tracks ?? []);
+    setAddSearched(true);
+  };
+
+  const addTrack = async (track: Track) => {
+    const res = await api.post(`/playlists/${encodeURIComponent(id ?? '')}/items`, { trackId: track.id });
+    setMsg(res.ok ? tr('trackAddedToPlaylist') : (res.error ?? tr('error')));
+    if (res.ok) reload();
   };
 
   /** Download the list as a file — M3U for any player, JSON for porting. */
@@ -187,7 +245,21 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
 
       {msg && <p style={msgStyle} role="status" aria-live="polite">{msg}</p>}
 
-      {data && (
+      {undoDeleted && (
+        <section style={panel} aria-live="polite">
+          <p style={{ marginTop: 0 }}>{tr('undoDeletePrompt')} «{undoDeleted.title}»</p>
+          <button style={btn} onClick={() => void undoDeletedPlaylist()}>{tr('undo')}</button>{' '}
+          <button style={btnGhost} onClick={() => { setUndoDeleted(null); window.location.href = '/'; }}>{tr('close')}</button>
+        </section>
+      )}
+      {undoItem && (
+        <p style={{ display: 'flex', gap: 10, alignItems: 'center', color: 'var(--accent)', fontSize: 13 }}>
+          <span>{tr('undoDeletePrompt')}</span>
+          <button type="button" onClick={() => void undoItemRemove()} style={btnGhost}>{tr('undo')}</button>
+        </p>
+      )}
+
+      {data && !undoDeleted && (
         <>
           <header style={hero}>
             <div style={{ minWidth: 0 }}>
@@ -287,6 +359,37 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
                     <button type="button" style={btnGhost} onClick={() => setEditing(false)}>{tr('cancel')}</button>
                   </span>
                 </form>
+              )}
+            </section>
+          )}
+
+          {data.canEdit && (
+            <section style={panel} aria-labelledby="jm-add-tracks">
+              <h2 id="jm-add-tracks" style={{ fontSize: 18, margin: '0 0 10px' }}>{tr('addTracksTitle')}</h2>
+              <form onSubmit={(e) => void findAddable(e)} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  value={addQuery}
+                  onChange={(e) => setAddQuery(e.target.value)}
+                  placeholder={tr('searchPlaceholder')}
+                  aria-label={tr('searchPlaceholder')}
+                  style={input}
+                />
+                <button type="submit" style={btn}>{tr('search')}</button>
+              </form>
+              {addSearched && addResults.length === 0 && (
+                <p style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('noAddResults')}</p>
+              )}
+              {addResults.length > 0 && (
+                <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 4, marginTop: 8 }}>
+                  {addResults.map((track) => (
+                    <li key={track.id} style={{ ...row, justifyContent: 'space-between' }}>
+                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {track.title} <span style={{ color: 'var(--muted)', fontSize: 12 }}>— {track.artistName}</span>
+                      </span>
+                      <button style={iconBtn} onClick={() => void addTrack(track)} aria-label={`${tr('queueAddAction')}: ${track.title}`}>＋</button>
+                    </li>
+                  ))}
+                </ul>
               )}
             </section>
           )}

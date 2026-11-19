@@ -801,10 +801,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (a !== activeEl()) return;
         const id = a.dataset.jmTrack?.split('|')[0];
         if (!id || lastRecordedRef.current === id) return;
-        lastRecordedRef.current = id;
         let profileId: string | undefined;
         try { profileId = localStorage.getItem('jm_profile') || undefined; } catch { /* storage blocked */ }
-        void client.post(`/tracks/${id}/plays`, { profileId });
+        // Mark the listen only after the server accepted it; one retry covers a
+        // transient offline blip without double-counting on a slow response.
+        const record = async (attempt: number): Promise<boolean> => {
+          const res = await client.post(`/tracks/${id}/plays`, { profileId });
+          if (res.ok) { lastRecordedRef.current = id; return true; }
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 1200));
+            if (await record(1)) return true;
+          }
+          // Give up after one retry; never spam the API for a broken stream.
+          lastRecordedRef.current = id;
+          return false;
+        };
+        void record(0);
       };
 
       a.addEventListener('timeupdate', onTime);

@@ -85,6 +85,7 @@ export default function PlayerPage() {
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<{ displayName: string; role: string } | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [pins, setPins] = useState<OfflinePin[]>([]);
   const [showPins, setShowPins] = useState(false);
@@ -116,8 +117,13 @@ export default function PlayerPage() {
   useDialog(nowPlayingRef, showNowPlaying, () => setShowNowPlaying(false));
 
   const loadTracks = useCallback(async (q = '') => {
-    const res = await api.get<{ tracks: Track[] }>('/tracks', q ? { q } : undefined);
-    setTracks(res.data?.tracks ?? []);
+    setLoading(true);
+    try {
+      const res = await api.get<{ tracks: Track[] }>('/tracks', q ? { q } : undefined);
+      setTracks(res.data?.tracks ?? []);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   const loadPlaylists = useCallback(async () => {
@@ -554,11 +560,11 @@ export default function PlayerPage() {
             <button onClick={() => setShowLyrics((v) => !v)} aria-expanded={showLyrics} style={showLyrics ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('lyricsAction')}</button>
             <RadioButton track={current} style={btnGhost} />
             <button onClick={() => setSoundOpen((v) => !v)} aria-expanded={soundOpen} style={soundOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('sound')}</button>
-            <button onClick={() => step(-1)} style={btnGhost} title={tr('previousTrack')} aria-label={tr('previousTrack')}>⏮ {tr('previous')}</button>
+            <button onClick={() => step(-1)} data-jm-action="prev" style={btnGhost} title={tr('previousTrack')} aria-label={tr('previousTrack')}>⏮ {tr('previous')}</button>
             <button onClick={() => skipBy(-15)} style={btnGhost} title={tr('skipBack15')} aria-label={tr('skipBack15')}>↺ {num(15)}</button>
-            <button onClick={toggle} style={btn}>{playing ? tr('pause') : tr('play')}</button>
+            <button onClick={toggle} data-jm-action="play-pause" style={btn}>{playing ? tr('pause') : tr('play')}</button>
             <button onClick={() => skipBy(15)} style={btnGhost} title={tr('skipForward15')} aria-label={tr('skipForward15')}>{num(15)} ↻</button>
-            <button onClick={() => step(1)} style={btnGhost} title={tr('nextTrack')} aria-label={tr('nextTrack')}>{tr('next')} ⏭</button>
+            <button onClick={() => step(1)} data-jm-action="next" style={btnGhost} title={tr('nextTrack')} aria-label={tr('nextTrack')}>{tr('next')} ⏭</button>
             <select
               aria-label={tr('sleep')}
               value={sleepMinutes}
@@ -609,11 +615,11 @@ export default function PlayerPage() {
           <SeekRange trackId={current.id} max={current.duration || 100} label={tr('seekPosition')} height={34} style={{ width: 'min(640px, 90vw)' }} />
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
             <button onClick={() => player.setShuffle(!shuffle)} aria-pressed={shuffle} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>{tr('shuffleAction')}</button>
-            <button onClick={() => step(-1)} style={btnGhost} aria-label={tr('previousTrack')}>⏮</button>
+            <button onClick={() => step(-1)} data-jm-action="prev" style={btnGhost} aria-label={tr('previousTrack')}>⏮</button>
             <button onClick={() => skipBy(-15)} style={btnGhost} aria-label={tr('skipBack15')}>↺ {num(15)}</button>
-            <button onClick={toggle} style={{ ...btn, fontSize: 18, padding: '12px 28px' }}>{playing ? tr('pause') : tr('play')}</button>
+            <button onClick={toggle} data-jm-action="play-pause" style={{ ...btn, fontSize: 18, padding: '12px 28px' }}>{playing ? tr('pause') : tr('play')}</button>
             <button onClick={() => skipBy(15)} style={btnGhost} aria-label={tr('skipForward15')}>{num(15)} ↻</button>
-            <button onClick={() => step(1)} style={btnGhost} aria-label={tr('nextTrack')}>⏭</button>
+            <button onClick={() => step(1)} data-jm-action="next" style={btnGhost} aria-label={tr('nextTrack')}>⏭</button>
             <button onClick={() => player.setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} style={repeat !== 'off' ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>
               {repeat === 'one' ? tr('repeatOne') : repeat === 'all' ? tr('repeatAll') : tr('repeatAction')}
             </button>
@@ -737,6 +743,16 @@ export default function PlayerPage() {
         </section>
       )}
 
+      {tracks.length === 0 && !loading && (
+        <section style={card} aria-labelledby="jm-empty-library">
+          <h2 id="jm-empty-library" style={h2}>{tr('emptyLibraryTitle')}</h2>
+          <p style={{ color: 'var(--muted)', fontSize: 13, marginTop: 0 }}>
+            {tr('emptyLibraryHint')}{' '}
+            {me && <Link href="/admin/tracks" style={{ color: 'var(--accent)' }}>{tr('admin')} →</Link>}
+          </p>
+        </section>
+      )}
+
       <form onSubmit={(e) => { e.preventDefault(); loadTracks(query); }} style={{ display: 'flex', gap: 8, margin: '24px 0' }} role="search">
         <SearchBox
           value={query}
@@ -750,6 +766,11 @@ export default function PlayerPage() {
           onError={setMsg}
         />
         <button style={btn}>{tr('search')}</button>
+        {query && (
+          <button type="button" onClick={() => { setQuery(''); void loadTracks(''); }} style={btnGhost} aria-label={tr('clearSearch')}>
+            ✕ {tr('clearSearch')}
+          </button>
+        )}
       </form>
 
       {me && (
@@ -760,9 +781,14 @@ export default function PlayerPage() {
               e.preventDefault();
               const title = new FormData(e.currentTarget).get('title') as string;
               if (!title?.trim()) return;
-              await api.post('/playlists', { title });
+              const res = await api.post('/playlists', { title });
+              if (!res.ok) {
+                setMsg(res.error ?? trRef.current('msgGenericError'));
+                return;
+              }
               (e.target as HTMLFormElement).reset();
-              loadPlaylists();
+              setMsg(trRef.current('playlistCreated'));
+              void loadPlaylists();
             }} style={{ display: 'flex', gap: 8 }}>
               <input name="title" placeholder={tr('createPlaylist')} aria-label={tr('createPlaylist')} style={{ ...input, padding: '6px 10px' }} />
               <button style={btn}>{tr('createAction')}</button>

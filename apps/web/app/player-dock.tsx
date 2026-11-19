@@ -34,9 +34,9 @@ export function PlayerDock() {
             <div style={muted}>{current.artistName}</div>
           </div>
           <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-            <button onClick={prev} style={iconBtn} aria-label={t('previousTrack')} title={t('previousTrack')}>⏮</button>
-            <button onClick={toggle} style={playBtn} aria-label={state.playing ? t('pause') : t('play')}>{state.playing ? '⏸' : '▶'}</button>
-            <button onClick={next} style={iconBtn} aria-label={t('nextTrack')} title={t('nextTrack')}>⏭</button>
+            <button onClick={prev} data-jm-action="prev" style={iconBtn} aria-label={t('previousTrack')} title={t('previousTrack')}>⏮</button>
+            <button onClick={toggle} data-jm-action="play-pause" style={playBtn} aria-label={state.playing ? t('pause') : t('play')}>{state.playing ? '⏸' : '▶'}</button>
+            <button onClick={next} data-jm-action="next" style={iconBtn} aria-label={t('nextTrack')} title={t('nextTrack')}>⏭</button>
             <RadioButton track={current} style={{ ...iconBtn, padding: '4px 8px' }} />
             <button onClick={stop} style={iconBtn} aria-label={t('closePlayer')} title={t('closePlayer')}>✕</button>
           </div>

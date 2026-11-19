@@ -673,6 +673,16 @@ const fa = {
   ruleErrArtist: 'نام خواننده حداکثر {max} نویسه است.',
   ruleErrEmpty: 'دست‌کم یک فیلتر یا یک ترتیب انتخاب کن.',
   listSeparator: '، ',
+  emptyLibraryTitle: 'آرشیو موسیقی خالی است',
+  emptyLibraryHint: 'برای شروع، از پنل مدیریت یک آهنگ وارد کن یا یک منبع اضافه کن.',
+  clearSearch: 'پاکسازی جستجو',
+  undo: 'لغو',
+  addTracksTitle: 'افزودن آهنگ به این پلیلیست',
+  noAddResults: 'هیچ آهنگی با این جستجو پیدا نشد.',
+  trackAddedToPlaylist: 'آهنگ به پلیلیست اضافه شد.',
+  playlistCreated: 'پلیلیست ساخته شد.',
+  deleteUndone: 'حذف لغو شد.',
+  undoDeletePrompt: 'حذف شد — میخواهید عملیات را لغو کنید؟',
 } as const;
 
 export type MessageKey = keyof typeof fa;
@@ -1329,6 +1339,16 @@ const en: Record<MessageKey, string> = {
   ruleErrArtist: 'The artist name is at most {max} characters.',
   ruleErrEmpty: 'Pick at least one filter or an order.',
   listSeparator: ', ',
+  emptyLibraryTitle: 'Your music library is empty',
+  emptyLibraryHint: 'Import a track from the admin panel or add a source to get started.',
+  clearSearch: 'Clear search',
+  undo: 'Undo',
+  addTracksTitle: 'Add tracks to this playlist',
+  noAddResults: 'No tracks matched that search.',
+  trackAddedToPlaylist: 'Track added to the playlist.',
+  playlistCreated: 'Playlist created.',
+  deleteUndone: 'Deletion undone.',
+  undoDeletePrompt: 'Deleted — undo?',
 };
 
 export const messages = { fa, en } as const;

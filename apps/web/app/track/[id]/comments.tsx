@@ -160,6 +160,7 @@ export function TrackComments({ track }: { track: PlayerTrack }) {
   const [removed, setRemoved] = useState<string[]>([]);
   const [deleting, setDeleting] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [undoComment, setUndoComment] = useState<TrackComment | null>(null);
 
   const comments = useMemo(() => {
     const seen = new Set<string>();
@@ -231,6 +232,24 @@ export function TrackComments({ track }: { track: PlayerTrack }) {
       return;
     }
     setRemoved((prev) => [...prev, comment.id]);
+    setUndoComment(comment);
+    retry();
+  };
+
+  /** Recreate a just-deleted comment: the server assigns a fresh id. */
+  const undoRemove = async () => {
+    if (!undoComment) return;
+    const res = await api.post<{ comment: TrackComment }>(
+      `/tracks/${encodeURIComponent(track.id)}/comments`,
+      { atSeconds: undoComment.atSeconds, body: undoComment.body },
+    );
+    if (!res.ok || !res.data?.comment) {
+      setActionError(res.error ?? tr('commentsPostFailed'));
+      return;
+    }
+    setRemoved((prev) => prev.filter((id) => id !== undoComment.id));
+    setAdded((prev) => [...prev, res.data!.comment]);
+    setUndoComment(null);
     retry();
   };
 
@@ -245,6 +264,13 @@ export function TrackComments({ track }: { track: PlayerTrack }) {
     <section style={card} aria-labelledby="jm-comments-title">
       <h2 id="jm-comments-title" style={{ margin: '0 0 4px', fontSize: 19 }}>{tr('commentsTitle')}</h2>
       <p style={{ ...meta, marginTop: 0 }}>{tr('commentsDesc')}</p>
+      {undoComment && (
+        <p style={{ display: 'flex', gap: 10, alignItems: 'center', color: 'var(--accent)', fontSize: 13 }}>
+          <span>{tr('undoDeletePrompt')}</span>
+          <button type="button" onClick={() => void undoRemove()} style={chip}>{tr('undo')}</button>
+          <button type="button" onClick={() => setUndoComment(null)} style={chip}>✕</button>
+        </p>
+      )}
 
       {firstLoad && <p style={meta}>{tr('loading')}</p>}
       <ResourceMessage status={status} error={error} retry={retry} />
