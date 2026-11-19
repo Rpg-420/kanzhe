@@ -5,13 +5,17 @@
  * empty list — never fabricated data.
  */
 import 'dotenv/config'; // local dev: apps/api/.env (no-op in the container, where compose sets env)
+import fs from 'node:fs';
 import Fastify from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { registerRoutes } from './routes';
-import { registerStreamRoutes } from './stream';
+import { why } from './lib';
+import { registerStreamRoutes, streamStats } from './stream';
+import { prisma } from './db';
 import { registerAdminRoutes } from './admin';
 import { registerSocialRoutes } from './social';
 import { registerDiscoverRoutes } from './discover';
@@ -28,11 +32,27 @@ import { registerScheduleRoutes } from './jobs';
 import { registerDuplicateRoutes } from './duplicates';
 import { registerVariantRoutes } from './variants';
 import { registerProfileRoutes } from './profiles';
+import { registerRadioRoutes } from './radio';
+import { registerExportRoutes } from './library-export';
+import { registerLastfmRoutes } from './lastfm';
 import { registerUserRoutes } from './users';
 import { registerAnalyticsRoutes } from './analytics';
+import { registerSourceHealthRoutes } from './source-health';
+import { registerCommentRoutes } from './comments';
+import { registerPlaylistRuleRoutes } from './playlist-rules';
+import { registerTelegramRoutes } from './telegram';
 import { startScheduler } from './scheduler';
 
-const VERSION = '0.6.0';
+const VERSION = (() => {
+  // One source of truth: the workspace manifest. `VERSION` had drifted to
+  // '0.6.0' while every package.json said '0.1.0'.
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: string };
+    return pkg.version ?? '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+})();
 const PORT = Number(process.env.PORT ?? 4001);
 const startedAt = Date.now();
 
@@ -40,9 +60,12 @@ const startedAt = Date.now();
  * Cross-origin allowlist. In the single-origin Caddy recipe the browser only
  * calls its own host, so production sets CORS_ORIGINS to that origin (or leaves
  * it empty for same-origin-only); dev defaults to the two local web ports.
+ * `localhost` and `127.0.0.1` are different origins to the browser, and opening
+ * http://127.0.0.1:3100 used to fail every call with an opaque CORS error.
  */
 function allowedOrigins(): string[] {
-  return (process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3100')
+  return (process.env.CORS_ORIGINS
+    ?? 'http://localhost:3000,http://localhost:3100,http://127.0.0.1:3000,http://127.0.0.1:3100')
     .split(',')
     .map((origin) => origin.trim().replace(/\/$/, ''))
     .filter(Boolean);
@@ -51,7 +74,92 @@ function allowedOrigins(): string[] {
 // Behind Caddy every request appears to come from the proxy; trust the
 // X-Forwarded-For header only when the operator says so (TRUST_PROXY=1), since
 // untrusted proxies would let clients spoof their IP past the rate limiter.
-const app = Fastify({ logger: { transport: undefined }, trustProxy: process.env.TRUST_PROXY === '1' });
+// ── app factory ────────────────────────────────────────────────────────────
+// Exported so tests can `buildApp()` + `app.inject()` without binding a port or
+// starting the scheduler; `start()` below is the only thing that listens.
+export async function buildApp(): Promise<FastifyInstance> {
+// The node test runner drives hundreds of injected requests; pino would drown the
+// assertions in JSON. Silence it there, keep it everywhere else.
+const app = Fastify({ logger: process.env.NODE_TEST_CONTEXT ? false : { transport: undefined }, trustProxy: process.env.TRUST_PROXY === '1' });
+
+/**
+ * One error shape for the whole API. Fastify's default handler echoes
+ * `err.message`, and a Prisma message embeds the failing call **and the absolute
+ * source path** — a bad `trackId` at `POST /playlists/:id/items` answered
+ * 500 "Invalid `prisma.playlistItem.upsert()` invocation in
+ * D:\\...\\apps\\api\\src\\routes.ts:722". Client mistakes get their real
+ * status; anything unexpected becomes a generic 500 with the detail logged
+ * server-side only.
+ */
+const PRISMA_ERROR_STATUS: Record<string, number> = {
+  P2000: 400, // value too long for the column
+  P2001: 404, // record searched for does not exist
+  P2002: 409, // unique constraint
+  P2003: 409, // foreign key constraint
+  P2025: 404, // dependent record not found (update/delete on a missing row)
+  P2028: 503, // interactive transaction timed out
+  P2034: 503, // write conflict / deadlock, retry
+  P1001: 503, // cannot reach the database
+  P1002: 503, // database timed out
+  P1008: 503, // operation timed out
+  P1017: 503, // server closed the connection
+};
+
+const ERROR_TEXT: Record<number, string> = {
+  400: 'درخواست نامعتبر است.',
+  404: 'not found',
+  409: 'این عملیات با وضعیت فعلی داده سازگار نیست.',
+  503: 'سرویس موقتاً در دسترس نیست؛ دوباره تلاش کن.',
+};
+
+app.setErrorHandler((err, req, reply) => {
+  const code = (err as { code?: unknown }).code;
+  if (typeof code === 'string' && PRISMA_ERROR_STATUS[code]) {
+    const status = PRISMA_ERROR_STATUS[code];
+    req.log.warn(`[jamio-music api] prisma ${code} → ${status}: ${why(err)}`);
+    return reply.code(status).send({ error: ERROR_TEXT[status] ?? 'request failed' });
+  }
+  const status = (err as { statusCode?: number }).statusCode ?? 500;
+  if (status >= 400 && status < 500) {
+    // Fastify's own 4xx (schema validation, unsupported media type) carry a
+    // safe, actionable message — keep it, minus any stack.
+    const detail = err as { name?: string; message?: string };
+    return reply.code(status).send({ statusCode: status, error: detail.name ?? 'Bad Request', message: detail.message ?? '' });
+  }
+  req.log.error(`[jamio-music api] unhandled error: ${why(err)}`);
+  return reply.code(500).send({ error: 'internal error' });
+});
+
+/**
+ * Baseline hardening without pulling in @fastify/helmet: none of these depend on
+ * the deployment (Caddy sets the CSP/HSTS pair for the browser-facing origin).
+ */
+app.addHook('onSend', async (_req, reply) => {
+  reply.header('x-content-type-options', 'nosniff');
+  reply.header('referrer-policy', 'no-referrer');
+  reply.header('x-frame-options', 'DENY');
+});
+
+/**
+ * An empty `application/json` body means "no fields", not a client error.
+ * Fastify's default parser rejects it (FST_ERR_CTP_EMPTY_JSON_BODY), which broke
+ * every `DELETE`/`POST` sent by a client that always sets the JSON content-type
+ * — axios does, and so did our own probes. Malformed JSON still fails with 400.
+ */
+app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+  const text = typeof body === 'string' ? body : '';
+  if (text.trim() === '') return done(null, {});
+  try {
+    done(null, JSON.parse(text));
+  } catch {
+    const err = Object.assign(new Error('Body is not valid JSON'), {
+      statusCode: 400,
+      code: 'FST_ERR_CTP_INVALID_JSON_BODY',
+    });
+    done(err, undefined);
+  }
+});
+
 await app.register(cors, {
   origin(origin, cb) {
     // Same-origin requests, curl and server-to-server calls send no Origin.
@@ -73,11 +181,23 @@ await app.register(swagger, {
   },
 });
 
+/** Liveness: the process is up and looping. Cheap, never touches dependencies. */
 app.get('/api/v1/health', async () => ({
   ok: true,
   version: VERSION,
   uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
+  streams: streamStats(),
 }));
+
+/** Readiness: can it actually serve traffic — a bounded DB round-trip, 503 when not. */
+app.get('/api/v1/readyz', async (_req, reply) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    return { ok: true, db: true };
+  } catch {
+    return reply.code(503).send({ ok: false, db: false });
+  }
+});
 
 await registerRoutes(app);
 await registerStreamRoutes(app);
@@ -97,13 +217,67 @@ await registerScheduleRoutes(app);
 await registerDuplicateRoutes(app);
 await registerVariantRoutes(app);
 await registerProfileRoutes(app);
+await registerRadioRoutes(app);
+await registerExportRoutes(app);
+await registerLastfmRoutes(app);
 await registerUserRoutes(app);
 await registerAnalyticsRoutes(app);
+await registerSourceHealthRoutes(app);
+await registerCommentRoutes(app);
+await registerPlaylistRuleRoutes(app);
+await registerTelegramRoutes(app);
 
-// Served last so every route above is in the generated document.
-await app.register(swaggerUi, { routePrefix: '/docs' });
+// Served last so every route above is in the generated document. The Swagger UI
+// publishes the whole admin surface, so it is off by default in production: keep
+// it for dev, and opt back in with JAMIO_ENABLE_DOCS=1 (Caddy never proxies /docs,
+// so an operator reaching :4001 directly is the only exposure).
+const docsEnabled = process.env.JAMIO_ENABLE_DOCS === '1' || process.env.NODE_ENV !== 'production';
+if (docsEnabled) {
+  await app.register(swaggerUi, { routePrefix: '/docs' });
+}
 
-app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
-  console.log(`[jamio-music api] listening on :${PORT} (v${VERSION})`);
-  startScheduler();
-});
+  return app;
+}
+
+/**
+ * Graceful shutdown: a container stop used to kill the process mid-write with
+ * sockets and Prisma still open. `app.close()` closes the server (including the
+ * websocket plugin) and lets in-flight requests finish.
+ */
+async function shutdown(app: FastifyInstance, signal: string) {
+  console.log(`[jamio-music api] ${signal} received — shutting down`);
+  try {
+    await app.close();
+    await prisma.$disconnect();
+    process.exit(0);
+  } catch (err) {
+    console.error('[jamio-music api] shutdown failed:', err instanceof Error ? err.message : err);
+    process.exit(1);
+  }
+}
+
+/**
+ * Boot the HTTP server. Kept behind a function (and behind `JAMIO_NO_LISTEN=1`)
+ * so a test can import the app factory without a port or a scheduler.
+ */
+export async function start(): Promise<FastifyInstance> {
+  const app = await buildApp();
+  process.once('SIGTERM', () => void shutdown(app, 'SIGTERM'));
+  process.once('SIGINT', () => void shutdown(app, 'SIGINT'));
+  app.listen({ port: PORT, host: '0.0.0.0' })
+    .then(() => {
+      console.log(`[jamio-music api] listening on :${PORT} (v${VERSION})`);
+      startScheduler();
+    })
+    .catch((err: unknown) => {
+      // A taken port used to surface as an unhandled rejection with no message.
+      console.error('[jamio-music api] failed to listen:', err instanceof Error ? err.message : err);
+      process.exit(1);
+    });
+  return app;
+}
+
+// Importing this module from a test must not open a port: the node test runner
+// sets NODE_TEST_CONTEXT in every child process, and JAMIO_NO_LISTEN covers any
+// other embedding (scripts, future SSR use).
+if (process.env.JAMIO_NO_LISTEN !== '1' && !process.env.NODE_TEST_CONTEXT) await start();

@@ -1,0 +1,196 @@
+/**
+ * The row shapes the admin routes render.
+ *
+ * One definition each, shared by the route that reads it and the overview that
+ * counts it — the panel used to declare these inside its single page, which is
+ * why a second copy of a table meant a second copy of its type.
+ */
+
+export interface SourceRow {
+  key: string;
+  label: string;
+  strategy: string;
+  enabled: boolean;
+  lastRunAt: string | null;
+  totalItems: number;
+  runs: number;
+}
+
+/**
+ * One row of `/admin/source-health`: the ingest ledger summarised per source
+ * over the last 24 hours. `runs24h === 0` means "no recorded run", not zero
+ * activity — the UI must show that as a dash.
+ */
+export interface SourceHealthRow {
+  key: string;
+  label: string;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  lastMessage: string | null;
+  runs24h: number;
+  failures24h: number;
+  throttled24h: number;
+  lastThrottleAt: string | null;
+}
+
+export interface JobRow {
+  id: string;
+  source: string;
+  status: string;
+  itemsCount: number;
+  message: string | null;
+  createdAt: string;
+}
+
+export interface UserRow {
+  id: string;
+  email: string;
+  displayName: string;
+  role: string;
+  followers: number;
+  following: number;
+}
+
+export interface QuarantineRow {
+  id: string;
+  title: string;
+  artistName: string;
+  quarantinedAt: string;
+}
+
+export interface DownloadRow {
+  id: string;
+  title: string;
+  artist: string;
+  kind: string;
+  source: string;
+  status: string;
+  streamUrl: string | null;
+  trackId: string | null;
+  error: string | null;
+  attempts: number;
+  nextAttemptAt: string | null;
+  fulfilledAt: string | null;
+  createdAt: string;
+}
+
+export interface ApiKeyRow {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+}
+
+export interface WebhookRow {
+  id: string;
+  url: string;
+  events: string[];
+  enabled: boolean;
+  lastStatus: number | null;
+  lastDeliveryAt: string | null;
+  createdAt: string;
+}
+
+export interface AuditRow {
+  id: string;
+  actorEmail: string | null;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  createdAt: string;
+}
+
+export interface DeliveryRow {
+  id: string;
+  event: string;
+  status: string;
+  attempts: number;
+  responseStatus: number | null;
+  error: string | null;
+  nextAttemptAt: string | null;
+  createdAt: string;
+  webhook?: { url: string };
+}
+
+export interface BackupRow {
+  name: string;
+  bytes: number;
+  createdAt: string;
+}
+
+export interface ScheduledJobRow {
+  id: string;
+  name: string;
+  type: string;
+  payload: { key?: string; limit?: number } | null;
+  intervalMinutes: number;
+  enabled: boolean;
+  lastRunAt: string | null;
+  nextRunAt: string | null;
+  lastStatus: string | null;
+  lastMessage: string | null;
+}
+
+export interface DupTrack {
+  id: string;
+  title: string;
+  artistName: string;
+  source: string;
+  bitrate: number;
+  hasStream: boolean;
+  plays: number;
+  likes: number;
+  inPlaylists: number;
+}
+
+export interface DupCluster {
+  key: string;
+  confidence: string;
+  tracks: DupTrack[];
+}
+
+export interface Analytics {
+  totals: { users: number; tracks: number; artists: number; playlists: number; rooms: number; plays: number; follows: number };
+  windows: { today: number; last7d: number; last30d: number };
+  activeUsers7d: number;
+  topTracks: Array<{ id: string; title: string; artistName: string; coverUrl: string | null; plays: number }>;
+  topArtists: Array<{ name: string; plays: number; tracks: number }>;
+  sources: Array<{ source: string; tracks: number; plays: number }>;
+  byDay: Array<{ day: string; plays: number }>;
+}
+
+export interface EditTrackRow {
+  id: string;
+  title: string;
+  artistName: string;
+  coverUrl: string | null;
+  isFeatured: boolean;
+}
+
+/**
+ * One auto-playlist rule as `/admin/playlist-rules` returns it. `rule` is the
+ * stored, server-validated query; the panel only ever echoes it back.
+ */
+export interface PlaylistRuleSpecRow {
+  source?: string;
+  artistName?: string;
+  minPlays?: number;
+  days?: number;
+  limit?: number;
+  sort?: string;
+}
+
+export interface PlaylistRuleRow {
+  id: string;
+  name: string;
+  schedule: 'daily' | 'weekly' | 'manual';
+  enabled: boolean;
+  lastRunAt: string | null;
+  rule: PlaylistRuleSpecRow;
+  createdAt: string;
+  updatedAt: string;
+}

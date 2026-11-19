@@ -3,15 +3,25 @@ import type { MessageKey } from '@jamiomusic/core';
 /**
  * Admin module registry — the single source of truth for the /admin sidebar.
  *
- * Groups of navigable sections. The overview group maps straight onto the
- * analytics section (`#admin-analytics`); every other group item deep-links to
- * a real `<section id="...">` rendered by the admin page. When the panel grows
- * sub-routes (`/admin/[module]`), both the nav and the page read from here.
+ * Each item is a real route (one screen per module, so a screen loads only its
+ * own endpoints). `module` names the permission the API gates that route with;
+ * the shell hides an item the caller cannot read, but the API stays the source
+ * of truth — hiding is presentation only.
  */
 export interface AdminNavItem {
   id: string;
   labelKey: MessageKey;
-  hash: string;
+  /** Route the item links to, e.g. `/admin/users`. */
+  href: string;
+  /** Permission module that gates the item (read). Omit = always visible. */
+  module?: string;
+  /** Require `write` on `module` instead of `read` (e.g. the rule builder). */
+  write?: boolean;
+  /**
+   * Alternative capabilities that also make the item visible (OR). Used for
+   * screens whose page accepts more than one permission.
+   */
+  anyOf?: Array<{ module: string; access?: 'read' | 'write' }>;
   params?: Record<string, string | number>;
 }
 
@@ -25,27 +35,28 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
   {
     id: 'overview',
     titleKey: 'adminNavOverview',
-    items: [{ id: 'dashboard', labelKey: 'adminTitle', hash: '#admin-analytics' }],
+    items: [{ id: 'dashboard', labelKey: 'adminTitle', href: '/admin' }],
   },
   {
     id: 'sections',
     titleKey: 'adminNavSections',
     items: [
-      { id: 'analytics', labelKey: 'analyticsTitle', hash: '#admin-analytics' },
-      { id: 'sources', labelKey: 'sourcesTitle', hash: '#admin-sources' },
-      { id: 'ingest', labelKey: 'ingestTitle', hash: '#admin-ingest' },
-      { id: 'downloads', labelKey: 'downloadsTitle', hash: '#admin-downloads' },
-      { id: 'flags', labelKey: 'flagsTitle', hash: '#admin-flags' },
-      { id: 'keys', labelKey: 'keysTitle', hash: '#admin-keys' },
-      { id: 'webhooks', labelKey: 'webhooksTitle', hash: '#admin-webhooks' },
-      { id: 'ledger', labelKey: 'ledgerTitle', hash: '#admin-ledger' },
-      { id: 'users', labelKey: 'adminNavUsers', hash: '#admin-users' },
-      { id: 'edits', labelKey: 'editTracks', hash: '#admin-edits' },
-      { id: 'quarantine', labelKey: 'adminNavQuarantine', hash: '#admin-quarantine' },
-      { id: 'dups', labelKey: 'adminNavDuplicates', hash: '#admin-dups' },
-      { id: 'backups', labelKey: 'adminNavBackups', hash: '#admin-backups' },
-      { id: 'jobs', labelKey: 'adminNavJobs', hash: '#admin-jobs' },
-      { id: 'audit', labelKey: 'adminNavAudit', hash: '#admin-audit' },
+      { id: 'analytics', labelKey: 'analyticsTitle', href: '/admin/analytics', module: 'analytics' },
+      { id: 'sources', labelKey: 'sourcesTitle', href: '/admin/sources', module: 'sources' },
+      { id: 'downloads', labelKey: 'downloadsTitle', href: '/admin/downloads', module: 'downloads' },
+      { id: 'flags', labelKey: 'flagsTitle', href: '/admin/config', module: 'config' },
+      { id: 'keys', labelKey: 'keysTitle', href: '/admin/keys', module: 'keys' },
+      { id: 'webhooks', labelKey: 'webhooksTitle', href: '/admin/webhooks', module: 'webhooks' },
+      { id: 'users', labelKey: 'adminNavUsers', href: '/admin/users', module: 'users' },
+      // Track editing, quarantine and track/playlist creation are one screen.
+      { id: 'edits', labelKey: 'editTracks', href: '/admin/tracks', module: 'tracks', anyOf: [{ module: 'ingest', access: 'write' }] },
+      { id: 'dups', labelKey: 'adminNavDuplicates', href: '/admin/duplicates', module: 'tracks' },
+      // Auto-playlist rules live under the same permission as the track editor:
+      // the API gates the whole module with `tracks:write`.
+      { id: 'rules', labelKey: 'rulePlaylistsTitle', href: '/admin/rules', module: 'tracks', write: true },
+      { id: 'backups', labelKey: 'adminNavBackups', href: '/admin/backups', module: 'backup' },
+      { id: 'jobs', labelKey: 'adminNavJobs', href: '/admin/jobs', module: 'jobs' },
+      { id: 'audit', labelKey: 'adminNavAudit', href: '/admin/audit', module: 'audit' },
     ],
   },
 ];

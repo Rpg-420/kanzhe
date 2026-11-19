@@ -70,6 +70,16 @@ test('network failures and unusable bodies never throw', async () => {
   const result = await garbage.get<{ tracks: unknown[] }>('/tracks');
   assert.equal(result.ok, true);
   assert.equal(result.data, null);
+
+  // Headers arrived, then the connection died mid-body: text() rejects.
+  const dropped = createApiClient({
+    baseUrl: '',
+    fetchImpl: (async () => ({ ok: true, status: 200, text: () => Promise.reject(new TypeError('terminated')) })) as unknown as typeof fetch,
+  });
+  const cut = await dropped.get('/rails');
+  assert.equal(cut.ok, false);
+  assert.equal(cut.status, 0);
+  assert.equal(cut.data, null);
 });
 
 test('same-origin clients keep relative /api/v1 URLs', async () => {

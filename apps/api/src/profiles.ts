@@ -14,6 +14,15 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
+import { hasPersonalAccess } from './acl';
+import { asBool, publicTracks } from './lib';
+import { enqueueScrobble } from './lastfm';
+
+/** Profiles are personal data: a bot key needs the explicit personal:read scope. */
+async function profileUser(req: { headers: Record<string, string | string[] | undefined> }) {
+  const user = await userFromRequest(req);
+  return user && hasPersonalAccess(user) ? user : null;
+}
 
 /** A shared account can hold at most this many family profiles. */
 export const MAX_PROFILES = 6;
@@ -66,13 +75,13 @@ async function own(userId: string, id: string) {
 export async function registerProfileRoutes(app: FastifyInstance) {
   // ── the set ─────────────────────────────────────────────────────────────
   app.get('/api/v1/profiles', async (req, reply) => {
-    const user = await userFromRequest(req);
+    const user = await profileUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     return { profiles: await listProfiles(user.id), max: MAX_PROFILES };
   });
 
   app.post('/api/v1/profiles', async (req, reply) => {
-    const user = await userFromRequest(req);
+    const user = await profileUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const body = (req.body ?? {}) as Record<string, unknown>;
     const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -93,14 +102,14 @@ export async function registerProfileRoutes(app: FastifyInstance) {
         userId: user.id,
         name,
         avatarUrl: sanitizeAvatar(body.avatarUrl),
-        kidMode: Boolean(body.kidMode),
+        kidMode: asBool(body.kidMode),
       },
     });
     return { profile };
   });
 
   app.patch('/api/v1/profiles/:id', async (req, reply) => {
-    const user = await userFromRequest(req);
+    const user = await profileUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     const profile = await own(user.id, id);
@@ -120,14 +129,14 @@ export async function registerProfileRoutes(app: FastifyInstance) {
       data.name = name;
     }
     if ('avatarUrl' in body) data.avatarUrl = sanitizeAvatar(body.avatarUrl);
-    if ('kidMode' in body) data.kidMode = Boolean(body.kidMode);
+    if ('kidMode' in body) data.kidMode = asBool(body.kidMode);
 
     const updated = await prisma.profile.update({ where: { id }, data });
     return { profile: updated };
   });
 
   app.delete('/api/v1/profiles/:id', async (req, reply) => {
-    const user = await userFromRequest(req);
+    const user = await profileUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     const profile = await own(user.id, id);
@@ -141,7 +150,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
 
   /** Promote one profile to default (exactly one default per account). */
   app.post('/api/v1/profiles/:id/default', async (req, reply) => {
-    const user = await userFromRequest(req);
+    const user = await profileUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     const profile = await own(user.id, id);
@@ -155,7 +164,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
 
   // ── likes ───────────────────────────────────────────────────────────────
   app.get('/api/v1/profiles/:id/likes', async (req, reply) => {
-    const user = await userFromRequest(req);
+    const user = await profileUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     if (!(await own(user.id, id))) return reply.code(404).send({ error: 'not found' });
@@ -164,11 +173,11 @@ export async function registerProfileRoutes(app: FastifyInstance) {
       include: { track: true },
       orderBy: { createdAt: 'desc' },
     });
-    return { tracks: likes.map((l) => l.track) };
+    return { tracks: publicTracks(likes.map((l) => l.track)) };
   });
 
   app.put('/api/v1/profiles/:id/likes/:trackId', async (req, reply) => {
-    const user = await userFromRequest(req);
+    const user = await profileUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id, trackId } = req.params as { id: string; trackId: string };
     if (!(await own(user.id, id))) return reply.code(404).send({ error: 'not found' });
@@ -183,7 +192,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/v1/profiles/:id/likes/:trackId', async (req, reply) => {
-    const user = await userFromRequest(req);
+    const user = await profileUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id, trackId } = req.params as { id: string; trackId: string };
     if (!(await own(user.id, id))) return reply.code(404).send({ error: 'not found' });
@@ -193,7 +202,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
 
   // ── history ─────────────────────────────────────────────────────────────
   app.get('/api/v1/profiles/:id/history', async (req, reply) => {
-    const user = await userFromRequest(req);
+    const user = await profileUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     if (!(await own(user.id, id))) return reply.code(404).send({ error: 'not found' });
@@ -204,7 +213,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
       distinct: ['trackId'],
       include: { track: true },
     });
-    return { tracks: plays.map((p) => p.track) };
+    return { tracks: publicTracks(plays.map((p) => p.track)) };
   });
 
   /**
@@ -212,7 +221,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
    * platform-wide rails/Wrapped keep counting the same play exactly once.
    */
   app.post('/api/v1/profiles/:id/history', async (req, reply) => {
-    const user = await userFromRequest(req);
+    const user = await profileUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     if (!(await own(user.id, id))) return reply.code(404).send({ error: 'not found' });
@@ -226,6 +235,8 @@ export async function registerProfileRoutes(app: FastifyInstance) {
       prisma.profilePlay.create({ data: { profileId: id, trackId } }),
       prisma.playEvent.create({ data: { trackId, userId: user.id } }),
     ]);
+    // Same opt-in Last.fm queue as the account-level play route; fire-and-forget.
+    void enqueueScrobble(user.id, track);
     return { ok: true };
   });
 }

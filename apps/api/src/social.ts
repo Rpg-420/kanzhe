@@ -1,11 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
+import { hasPersonalAccess } from './acl';
+import { asBool } from './lib';
 
 /** Follow-radar: فالو هنرمند → اعلانهای ریلیز از جدول واقعی Track، بدون عدد ساختگی. */
 export async function registerSocialRoutes(app: FastifyInstance) {
   async function me(req: { headers: Record<string, string | string[] | undefined> }) {
-    return userFromRequest(req);
+    const user = await userFromRequest(req);
+    // A bot key needs the explicit personal:read scope for follow/feed/sync data.
+    return user && hasPersonalAccess(user) ? user : null;
   }
 
   app.post('/api/v1/artists/:id/follow', async (req, reply) => {
@@ -92,11 +96,11 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const data = {
       trackId: typeof body.trackId === 'string' ? body.trackId : null,
-      position: typeof body.position === 'number' ? body.position : 0,
-      isPlaying: Boolean(body.playing),
-      shuffle: Boolean(body.shuffle),
-      repeat: typeof body.repeat === 'string' ? body.repeat : 'off',
-      queueIds: Array.isArray(body.queueIds) ? (body.queueIds.filter((x) => typeof x === 'string') as string[]) : [],
+      position: typeof body.position === 'number' && Number.isFinite(body.position) ? Math.max(0, body.position) : 0,
+      isPlaying: asBool(body.playing),
+      shuffle: asBool(body.shuffle),
+      repeat: body.repeat === 'all' || body.repeat === 'one' ? body.repeat : 'off',
+      queueIds: Array.isArray(body.queueIds) ? (body.queueIds.filter((x) => typeof x === 'string') as string[]).slice(0, 500) : [],
     };
     await prisma.deviceSync.upsert({
       where: { userId: user.id },

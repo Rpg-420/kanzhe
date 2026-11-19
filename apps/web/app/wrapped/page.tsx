@@ -4,12 +4,25 @@
  * Personal Wrapped — a year of the listener's real PlayEvents, aggregated.
  * Nothing here is simulated: if there are no plays, it says so.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { LocaleToggle, useLocale } from '../i18n';
-import { api } from '../api';
+import { ResourceMessage } from '../resource-state';
+import { useResource } from '../use-resource';
+import { jalaliYearOfTehran } from '@jamiomusic/core';
+import { storageGet } from '../storage';
 
-interface TopTrack { id: string; title: string; artistName: string; coverUrl: string | null; plays: number }
+/** `publicTrack` from the API carries the artist id and the track slug — use
+ * those for links, never the (non-unique, translatable) artist name. */
+interface TopTrack {
+  id: string;
+  title: string;
+  artistName: string;
+  artistId?: string | null;
+  slug?: string | null;
+  coverUrl: string | null;
+  plays: number;
+}
 interface CountRow { name: string; count: number }
 interface Wrapped {
   year: number;
@@ -24,23 +37,34 @@ interface Wrapped {
 export default function WrappedPage() {
   const { t: tr, num } = useLocale();
   const [token, setToken] = useState<string | null>(null);
-  const [year, setYear] = useState(new Date().getFullYear());
-  const [data, setData] = useState<Wrapped | null>(null);
-  const [err, setErr] = useState('');
+  // The Jalali year depends on the current clock. Computing it during render
+  // would make the server and the browser disagree across a year boundary (and
+  // whenever their clocks/timezones differ), so set it after hydration.
+  const [year, setYear] = useState<number | null>(null);
 
-  const load = useCallback(async (y: number) => {
-    const res = await api.get<Wrapped>('/me/wrapped', { year: y });
-    if (res.status === 401) { setErr(tr('wrappedNeedsLogin')); return; }
-    if (!res.ok || !res.data) { setErr(tr('wrappedLoadFailed')); return; }
-    setErr('');
-    setData(res.data);
-  }, [tr]);
+  // Year is part of the path, so switching the year chip is a new request.
+  const { data: fetched, status, error, retry } = useResource<Wrapped>(
+    token && year !== null ? `/me/wrapped?year=${year}` : null,
+  );
+  /** Never show the previous year's report while the new one is in flight. */
+  const [data, setData] = useState<Wrapped | null>(null);
 
   useEffect(() => {
-    const saved = localStorage.getItem('jm_token');
-    setToken(saved);
-    if (saved) load(year);
-  }, [load, year]);
+    setYear(jalaliYearOfTehran(new Date()));
+  }, []);
+
+  useEffect(() => {
+    setData(fetched ?? null);
+  }, [fetched]);
+
+  useEffect(() => {
+    setToken(storageGet('jm_token'));
+  }, []);
+
+  const chooseYear = (y: number) => {
+    setData(null);
+    setYear(y);
+  };
 
   const maxHour = data?.byHour?.length ? Math.max(...data.byHour, 1) : 1;
 
@@ -54,13 +78,21 @@ export default function WrappedPage() {
         </span>
       </header>
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-        {[year, year - 1, year - 2].map((y) => (
-          <button key={y} onClick={() => setYear(y)} aria-pressed={y === year} style={y === year ? btn : btnGhost}>{num(y)}</button>
-        ))}
-      </div>
+      {year !== null && (
+        <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          {[year, year - 1, year - 2].map((y) => (
+            <button key={y} onClick={() => chooseYear(y)} aria-pressed={y === year} style={y === year ? btn : btnGhost}>{num(y)}</button>
+          ))}
+        </div>
+      )}
 
-      {err && <p style={card} role="alert">{err}</p>}
+      {status === 'loading' && <p style={card}>{tr('loading')}</p>}
+      <ResourceMessage
+        status={status}
+        error={error}
+        retry={retry}
+        messages={{ unauthorized: 'wrappedNeedsLogin', error: 'wrappedLoadFailed' }}
+      />
 
       {data && data.totals.plays === 0 && (
         <p style={card}>{tr('wrappedEmpty')}</p>
@@ -83,15 +115,24 @@ export default function WrappedPage() {
           <section style={card}>
             <h2 style={h2}>{tr('topTracks')}</h2>
             <ol style={{ paddingInlineStart: 20, display: 'grid', gap: 8 }}>
-              {data.topTracks.map((track, i) => (
-                <li key={track.id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <b style={{ color: 'var(--accent)' }}>{num(i + 1)}</b>
-                  <Link href={`/artist/${encodeURIComponent(track.artistName)}`} style={{ flex: 1, color: 'inherit', textDecoration: 'none' }}>
-                    {track.title} — <span style={{ color: 'var(--muted)' }}>{track.artistName}</span>
-                  </Link>
-                  <span style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('playsCount', { n: num(track.plays) })}</span>
-                </li>
-              ))}
+              {data.topTracks.map((track, i) => {
+                // The API's publicTrack carries the artist id (and the track
+                // slug); both are stable route params. The display name is not.
+                const artistKey = track.artistId ?? track.slug;
+                const artistHref = artistKey ? `/artist/${encodeURIComponent(artistKey)}` : null;
+                const label = <>{track.title} — <span style={{ color: 'var(--muted)' }}>{track.artistName}</span></>;
+                return (
+                  <li key={track.id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <b style={{ color: 'var(--accent)' }}>{num(i + 1)}</b>
+                    {artistHref ? (
+                      <Link href={artistHref} style={{ flex: 1, color: 'inherit', textDecoration: 'none' }}>{label}</Link>
+                    ) : (
+                      <span style={{ flex: 1 }}>{label}</span>
+                    )}
+                    <span style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('playsCount', { n: num(track.plays) })}</span>
+                  </li>
+                );
+              })}
             </ol>
           </section>
 

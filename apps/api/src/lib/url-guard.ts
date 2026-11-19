@@ -15,9 +15,12 @@ import net from 'node:net';
  * must be checked too. Parsing the address into its eight groups is the only
  * reliable way to catch every textual spelling.
  *
- * Note: DNS can change between this check and the actual fetch (TOCTOU); this
- * is a meaningful mitigation, not a sandbox. Redirects are re-checked at every
- * hop by the callers that follow them.
+ * Note: on its own this is a check-then-use pattern, so DNS could in principle
+ * change between this check and the socket connect (a TOCTOU). The guarded
+ * egress sites do not call `fetch` directly — they go through `safeFetch`
+ * (see ./safe-fetch.ts), which re-validates the resolved address at connect
+ * time via a pinned `lookup`, closing that gap. Redirect hops are still
+ * re-checked by the callers that follow them.
  */
 export class UnsafeUrlError extends Error {}
 
@@ -35,6 +38,7 @@ function isPrivateOrReservedV4(address: string): boolean {
     (a === 172 && b >= 16 && b <= 31) || // private
     (a === 192 && b === 168) || // private
     (a === 192 && b === 0 && c === 0) || // IETF protocol assignments
+    (a === 192 && b === 88 && c === 99) || // IPv4-to-IPv6 relay (deprecated)
     (a === 192 && b === 0 && c === 2) || // TEST-NET-1
     (a === 198 && (b === 18 || b === 19)) || // benchmarking
     (a === 198 && b === 51 && c === 100) || // TEST-NET-2
@@ -95,8 +99,10 @@ function isPrivateOrReservedV6(address: string): boolean {
     return isPrivateOrReservedV4(`${g6 >> 8}.${g6 & 0xff}.${g7 >> 8}.${g7 & 0xff}`);
   }
 
-  // fc00::/7 unique-local, fe80::/10 link-local, ff00::/8 multicast.
+  // fc00::/7 unique-local, fe80::/10 link-local, ff00::/8 multicast,
+  // fec0::/10 deprecated site-local.
   if ((g0 & 0xfe00) === 0xfc00) return true;
+  if ((g0 & 0xffc0) === 0xfec0) return true;
   if ((g0 & 0xffc0) === 0xfe80) return true;
   if ((g0 & 0xff00) === 0xff00) return true;
 
@@ -130,7 +136,7 @@ export function isPrivateOrReservedIp(address: string): boolean {
   return false;
 }
 
-const BLOCKED_HOSTNAME = /(^|\.)(localhost|local|internal|home\.arpa)$/i;
+const BLOCKED_HOSTNAME = /(^|\.)(localhost|local|localdomain|internal|home\.arpa)$/i;
 
 /** Throws UnsafeUrlError unless `raw` is an http(s) URL that resolves publicly. */
 export async function assertPublicUrl(raw: string): Promise<URL> {

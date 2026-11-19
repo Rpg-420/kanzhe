@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The window is a plain webview loader (no IPC): the bundled address screen uses DOM APIs only and the remote app talks to its own API over HTTP, so nothing beyond the core defaults is granted. Add a permission here only when the shell itself starts calling a Tauri command or a plugin.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

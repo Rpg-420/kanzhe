@@ -9,13 +9,18 @@
   (lockscreen) controls, next-track preload
 - ✅ sleep timer, 15s skip (buttons, headset `seekbackward/forward`, arrow/`J`/`K`/`L` keys)
 - ✅ playback speed 0.75×–2× (`preservesPitch`, safe on every source)
-- 🌙 gapless (sample-accurate), crossfade, 10-band equalizer — all need Web Audio
-  (`MediaElementSource`); external stream hosts without CORS would render **silence**,
-  so this ships only behind a same-origin media proxy (or CORS-enabled sources)
+- ✅ crossfade (0/2/4/6/8/12s, two decks) + a **3-band** equaliser (±12 dB on
+  low/mid/high, with flat/bass/vocal/bright presets) — both run the element through
+  Web Audio (`MediaElementSource`), so they engage only behind the same-origin media
+  proxy or CORS-enabled sources (otherwise: silence, and the panel says so);
+  🌙 sample-accurate gapless still needs Web Audio scheduling
 - ✅ queue panel (jump, reorder via ↑/↓ **and drag**, remove); 🌙 play-next / add-to-queue
 - Lyrics: ✅ synced (LRCLIB, LRC/timed) in the player pane; 🔮 karaoke highlight
 - ✅ full-screen Now Playing (big cover, transport, live lyric line); 🌙 mini-player, swipe-back
-- ✅ Offline: pin tracks/playlists (PWA cache on web; app storage on mobile)
+- ✅ Offline on web: pin tracks/playlists into the PWA cache (persisted absolute
+  stream URLs; the service worker answers `Range` with 206). 🌙 **not** on
+  mobile yet — app-storage pinning is pending with the mobile client scaffold
+  (see [ROADMAP.md](ROADMAP.md), Phase 2: "offline pins still pending").
 
 ## Library & discovery (✅ v1)
 
@@ -48,13 +53,14 @@
   (auto-TLS, single origin) for a public host
 - Admin dashboard: source health (live ledgers), users, analytics (honest
   numbers only), download-task queue with attempts/backoff + retry
-- Open API (typed; live Swagger UI at `/docs`) ✅ + API keys for bots ✅
+- Open API (typed; Swagger UI at `/docs` in dev — production serves it only with
+  `JAMIO_ENABLE_DOCS=1`, and Caddy never proxies it) ✅ + API keys for bots ✅
   (hashed, revocable, `x-api-key`, reduced `bot` role) + ingest webhooks ✅
   with a delivery log, retry/DLQ and a background retry sweep
 - Runtime config flags (e.g. registration on/off) changeable without redeploy ✅
 - Per-module ACL (roles × modules × read/write) ✅ · admin audit log + CSV export + retention ✅
 - Scheduled jobs (source runs, backups, auto-playlists) with run-now/toggle ✅ · JSON backups
-  (create/list/download, superadmin) ✅
+  (create/list/download, gated by the `backup:read` permission) ✅
 - Auto-curated playlists — Weekly/Monthly Top built from real plays, editable,
   shown on the home page ✅
 - Duplicate merge approval queue ✅ · playlist porting (paste a list, fuzzy-match) ✅

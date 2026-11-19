@@ -7,12 +7,18 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { formatDuration, streamProxyUrl, type Track } from '@jamiomusic/core';
+import { activeLrcIndex, formatDuration, parseLrc, streamProxyUrl, type LrcLine, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from './i18n';
-import { usePlayer } from './player';
+import { usePlayer, usePlayerPosition } from './player';
+import { WaveformSeekBar } from './waveform-seek';
 import { SoundPanel } from './sound-panel';
 import { SearchBox } from './search-box';
-import { API, api } from './api';
+import { RadioButton } from './radio-button';
+import { VoiceSearchButton } from './voice-search';
+import { accentVars, useCoverAccent } from './cover-color';
+import { API, api, downloadUrl } from './api';
+import { useDialog } from './use-dialog';
+import { storageGet, storageJson, storageRemove, storageSet } from './storage';
 
 interface OfflinePin {
   id: string;
@@ -50,6 +56,12 @@ interface StreamVariant {
   isDefault: boolean;
 }
 
+/**
+ * The queue panel is not virtualised: 500 rows is already more than a listener
+ * can scroll past, and anything larger would cost a frame per position tick.
+ */
+const QUEUE_RENDER_LIMIT = 500;
+
 export default function PlayerPage() {
   const { locale, t: tr, num } = useLocale();
   const player = usePlayer();
@@ -60,7 +72,15 @@ export default function PlayerPage() {
   const trRef = useRef(tr);
   trRef.current = tr;
   const { current, queue, state: playerState } = player;
-  const { playing, position, shuffle, repeat } = playerState;
+  const { playing, shuffle, repeat } = playerState;
+  /**
+   * The queue panel is a plain list with no virtualisation, so it renders a cap
+   * — but the header counts exactly what is on screen (it used to say the full
+   * length while rendering 30 rows).
+   */
+  const queueRows = queue.slice(0, QUEUE_RENDER_LIMIT);
+  /** The accent the now-playing panel takes from the cover art (null = theme accent). */
+  const coverAccent = useCoverAccent(current?.coverUrl ?? null);
 
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<{ displayName: string; role: string } | null>(null);
@@ -91,6 +111,9 @@ export default function PlayerPage() {
   const dragItemRef = useRef<string | null>(null);
   /** The family profile a like is attributed to (survives re-renders). */
   const activeProfileRef = useRef<string | null>(null);
+  /** The fullscreen "now playing" dialog: Escape closes it and focus goes back. */
+  const nowPlayingRef = useRef<HTMLDivElement>(null);
+  useDialog(nowPlayingRef, showNowPlaying, () => setShowNowPlaying(false));
 
   const loadTracks = useCallback(async (q = '') => {
     const res = await api.get<{ tracks: Track[] }>('/tracks', q ? { q } : undefined);
@@ -104,20 +127,19 @@ export default function PlayerPage() {
   }, [token]);
 
   useEffect(() => {
-    const saved = localStorage.getItem('jm_token');
+    const saved = storageGet('jm_token');
     if (saved) setToken(saved);
     // A pin is keyed by the exact URL <audio> requests and the worker caches —
     // the proxy path for that track. Entries from before the proxy have no track
     // id to rebuild it from, so they are dropped rather than left unclosable.
-    let stored: unknown = [];
-    try { stored = JSON.parse(localStorage.getItem('jm_pins') ?? '[]'); } catch { /* corrupt pins */ }
+    const stored: unknown = storageJson<unknown>('jm_pins', []);
     const migrated: OfflinePin[] = (Array.isArray(stored) ? stored : []).flatMap((raw): OfflinePin[] => {
       const pin = raw as Partial<OfflinePin> | null;
       if (!pin?.id) return [];
       return [{ id: String(pin.id), title: String(pin.title ?? ''), url: streamProxyUrl(String(pin.id), API) }];
     });
     setPins(migrated);
-    try { localStorage.setItem('jm_pins', JSON.stringify(migrated)); } catch { /* storage blocked */ }
+    storageSet('jm_pins', JSON.stringify(migrated));
     loadTracks();
     void api.get<Rails>('/rails').then((r) => { if (r.data) setRails(r.data); });
     void api.get<{ playlists: CuratedPlaylist[] }>('/playlists/discover').then((r) => setCurated(r.data?.playlists ?? []));
@@ -137,7 +159,7 @@ export default function PlayerPage() {
       const meR = await api.get<{ user: { displayName: string; role: string } }>('/auth/me');
       if (meR.ok && meR.data) setMe(meR.data.user);
       // Only the server saying "no" signs us out — a dead network must not.
-      else if (meR.status === 401 || meR.status === 403) { setToken(null); localStorage.removeItem('jm_token'); }
+      else if (meR.status === 401 || meR.status === 403) { setToken(null); storageRemove('jm_token'); }
     })();
     loadPlaylists();
     // Family profiles: keep the saved pick if it still exists, else the default.
@@ -168,6 +190,22 @@ export default function PlayerPage() {
     });
     return () => { cancelled = true; };
   }, [token, activeProfile]);
+
+  // Another surface (the /profile page) may switch the family profile. It
+  // writes localStorage and fires this event, so the header select and the
+  // hearts follow without a full reload — which was the old behaviour.
+  useEffect(() => {
+    const sync = () => {
+      let saved: string | null = null;
+      try { saved = localStorage.getItem('jm_profile'); } catch { /* storage blocked */ }
+      if (!saved || saved === activeProfileRef.current) return;
+      activeProfileRef.current = saved;
+      // The likes effect above depends on this, so it reloads by itself.
+      setActiveProfile(saved);
+    };
+    window.addEventListener('jm-profile-changed', sync);
+    return () => window.removeEventListener('jm-profile-changed', sync);
+  }, []);
 
   const toggleLike = useCallback(async (track: Track) => {
     if (!token) { setMsg(trRef.current('likeNeedsLogin')); return; }
@@ -247,40 +285,16 @@ export default function PlayerPage() {
     setActiveProfile(id);
     activeProfileRef.current = id;
     try { localStorage.setItem('jm_profile', id); } catch {}
+    // Same event the /profile page fires, so both stay in step.
+    window.dispatchEvent(new Event('jm-profile-changed'));
     setMsg(trRef.current('profileSwitched', { name: profiles.find((p) => p.id === id)?.name ?? '' }));
   }, [profiles]);
 
-  // LRC parse: [{time,text}] with the timestamps stripped from display
-  const parsedLyrics: Array<{ at: number; text: string }> = (() => {
-    if (!lyrics || !/\[\d+:\d+/.test(lyrics)) return [];
-    const out: Array<{ at: number; text: string }> = [];
-    for (const line of lyrics.split(/\r?\n/)) {
-      const times = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
-      const text = line.replace(/\[[^\]]*\]/g, '').trim();
-      for (const match of times) out.push({ at: Number(match[1]) * 60 + Number(match[2]), text });
-    }
-    return out.sort((a, b) => a.at - b.at);
-  })();
-
-  const activeLine = (() => {
-    if (parsedLyrics.length === 0) return -1;
-    let idx = -1;
-    for (let i = 0; i < parsedLyrics.length; i++) {
-      if (parsedLyrics[i].at <= position + 0.25) idx = i;
-      else break;
-    }
-    return idx;
-  })();
-
-  const lyricsBoxRef = useRef<HTMLDivElement>(null);
-  const activeLineRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (showLyrics && activeLineRef.current && lyricsBoxRef.current) {
-      const box = lyricsBoxRef.current;
-      const line = activeLineRef.current;
-      box.scrollTo({ top: line.offsetTop - box.clientHeight / 2 + line.clientHeight / 2, behavior: 'smooth' });
-    }
-  }, [activeLine, showLyrics]);
+  // LRC parse lives in @jamiomusic/core (shared with mobile/desktop, unit-tested):
+  // cues become time-ordered {at,text} with the timestamp brackets stripped.
+  // The active line needs the playhead, so it is resolved inside the two lyric
+  // components below — never here, which would re-render the whole page on tick.
+  const parsedLyrics = parseLrc(lyrics);
 
   const step = useCallback((dir: 1 | -1) => {
     if (dir === 1) playerRef.current.next();
@@ -341,6 +355,12 @@ export default function PlayerPage() {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
       if (e.key === ' ') {
+        // A focused button/link already activates on Space, and a dialog owns its
+        // own keys — handling it here would toggle playback a second time.
+        const active = document.activeElement as HTMLElement | null;
+        const owned = (node: HTMLElement | null) =>
+          !!node?.closest('button, a, [role="button"], [role="dialog"], dialog, [contenteditable="true"]');
+        if (owned(el) || owned(active)) return;
         e.preventDefault();
         playerRef.current.toggle();
       } else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'L') playerRef.current.skipBy(15);
@@ -390,7 +410,7 @@ export default function PlayerPage() {
       Object.fromEntries(form),
     );
     if (!res.ok || !res.data) { setMsg(res.error ?? trRef.current('msgGenericError')); return; }
-    localStorage.setItem('jm_token', res.data.token);
+    storageSet('jm_token', res.data.token);
     setToken(res.data.token);
     setMe(res.data.user);
     setMsg('');
@@ -401,8 +421,8 @@ export default function PlayerPage() {
   const logout = () => {
     // The client adds the bearer token itself, so the call must be started
     // before the token leaves storage; the response is not worth waiting on.
-    if (localStorage.getItem('jm_token')) void api.post('/auth/logout');
-    localStorage.removeItem('jm_token');
+    if (storageGet('jm_token')) void api.post('/auth/logout');
+    storageRemove('jm_token');
     setToken(null); setMe(null); setPlaylists([]);
     window.dispatchEvent(new Event('jm-auth-changed'));
   };
@@ -422,7 +442,10 @@ export default function PlayerPage() {
             🔍 {tr('search')} <span style={{ color: 'var(--muted)', fontSize: 11 }}>{tr('commandHint')}</span>
           </button>
           <button onClick={() => setShowPins((v) => !v)} aria-expanded={showPins} style={{ ...btnGhost }}>📌 {tr('pins')}</button>
-          {me && me.role && ['superadmin', 'editor'].includes(me.role) && (
+          {/* Entry link for any role that holds at least one admin module (the
+              ROLE_MATRIX admin roles). The panel itself hides every section the
+              viewer lacks, so this only decides visibility of the door. */}
+          {me && me.role && ['superadmin', 'editor', 'moderator', 'viewer'].includes(me.role) && (
             <Link href="/admin" style={btnGhost}>{tr('admin')}</Link>
           )}
           <Link href="/room" style={btnGhost}>{tr('room')}</Link>
@@ -458,7 +481,7 @@ export default function PlayerPage() {
       {!me && (
         <section style={card} aria-labelledby="auth-heading">
           <h2 id="auth-heading" style={h2}>{tr('login')} / {tr('register')}</h2>
-          <div style={twoCols}>
+          <div className="jm-cols-2">
             <form onSubmit={(e) => { e.preventDefault(); auth('login', new FormData(e.currentTarget)); }} style={formGrid}>
               <b>{tr('login')}</b>
               <input name="email" type="email" autoComplete="email" placeholder={tr('email')} aria-label={tr('email')} required style={input} />
@@ -481,16 +504,13 @@ export default function PlayerPage() {
       )}
 
       {current && (
-        <div style={nowPlaying} role="region" aria-label={tr('nowPlaying')}>
+        <div className="jm-nowplaying" style={{ ...nowPlaying, ...accentVars(coverAccent), accentColor: 'var(--jm-cover-accent, var(--accent))' }} role="region" aria-label={tr('nowPlaying')}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={current.coverUrl ?? ''} alt="" width={56} height={56} style={{ borderRadius: 8, objectFit: 'cover', background: 'var(--border)' }} />
+          <img src={current.coverUrl ?? '/icon.svg'} alt="" width={56} height={56} style={{ borderRadius: 8, objectFit: 'cover', background: 'var(--border)' }} />
           <div style={{ flex: 1, minWidth: 200 }}>
             <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{current.title}</div>
             <div style={{ color: 'var(--muted)', fontSize: 13 }}>{current.artistName}</div>
-            <input type="range" min={0} max={current.duration || 100} value={Math.min(position, current.duration || 100)}
-              onChange={(e) => player.seek(Number(e.target.value))}
-              aria-label={tr('seekPosition')}
-              style={{ width: '100%', marginTop: 6 }} />
+            <SeekRange trackId={current.id} max={current.duration || 100} label={tr('seekPosition')} height={30} style={{ width: '100%', marginTop: 6 }} />
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
@@ -501,18 +521,25 @@ export default function PlayerPage() {
               onClick={() => void toggleFollow(current?.artistId, current?.artistName ?? '')}
             >⭐ {current?.artistId && followedArtists.has(current.artistId) ? tr('followed') : tr('followCta')}</button>
             {variants.length > 1 && (
-              <select
-                aria-label={tr('qualityOf')}
-                value={chosenTier ?? ''}
-                onChange={(e) => { const id = e.target.value || null; setChosenTier(id); player.setQualityTier(id); }}
-                style={{ ...btnGhost, cursor: 'pointer' }}
-              >
-                {variants.map((v) => (
-                  <option key={v.id} value={v.isDefault ? '' : v.id}>
-                    {num(v.bitrate)}k{v.isDefault ? ` ${tr('qualityDefault')}` : ''}
-                  </option>
-                ))}
-              </select>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <select
+                  aria-label={tr('qualityOf')}
+                  value={chosenTier ?? ''}
+                  onChange={(e) => { const id = e.target.value || null; setChosenTier(id); player.setQualityTier(id); }}
+                  style={{ ...btnGhost, cursor: 'pointer' }}
+                >
+                  {variants.map((v) => (
+                    <option key={v.id} value={v.isDefault ? '' : v.id}>
+                      {num(v.bitrate)}k{v.isDefault ? ` ${tr('qualityDefault')}` : ''}
+                    </option>
+                  ))}
+                </select>
+                {/* Adaptive bitrate picked a rung on its own — a whisper, not a
+                    dialog. Pinning a tier replaces it immediately. */}
+                {player.adaptiveQuality && (
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>{tr('adaptiveQuality')}</span>
+                )}
+              </span>
             )}
             <button onClick={() => player.setShuffle(!shuffle)} aria-pressed={shuffle} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>{tr('shuffleAction')}</button>
             <button onClick={() => player.setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} style={repeat !== 'off' ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>
@@ -520,9 +547,12 @@ export default function PlayerPage() {
             </button>
             <button onClick={() => setQueueOpen((v) => !v)} aria-expanded={queueOpen} style={queueOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('queueAction')}</button>
             <button onClick={() => setPinsOpen((v) => !v)} aria-expanded={pinsOpen} style={pinsOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('pinsAction')}</button>
-            <a href={streamProxyUrl(current.id, API, chosenTier)} download style={btnGhost}>{tr('download')}</a>
+            {/* `download` is ignored cross-origin; `?download=1` makes the API
+                answer with Content-Disposition: attachment, which really saves. */}
+            <a href={downloadUrl(current.id, chosenTier)} style={btnGhost}>{tr('download')}</a>
             <button onClick={() => current && pinOffline(current)} style={btnGhost}>{tr('offlineAction')}</button>
             <button onClick={() => setShowLyrics((v) => !v)} aria-expanded={showLyrics} style={showLyrics ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('lyricsAction')}</button>
+            <RadioButton track={current} style={btnGhost} />
             <button onClick={() => setSoundOpen((v) => !v)} aria-expanded={soundOpen} style={soundOpen ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}>{tr('sound')}</button>
             <button onClick={() => step(-1)} style={btnGhost} title={tr('previousTrack')} aria-label={tr('previousTrack')}>⏮ {tr('previous')}</button>
             <button onClick={() => skipBy(-15)} style={btnGhost} title={tr('skipBack15')} aria-label={tr('skipBack15')}>↺ {num(15)}</button>
@@ -549,7 +579,7 @@ export default function PlayerPage() {
               {[0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => <option key={s} value={s}>{num(s)}×</option>)}
             </select>
             <button onClick={() => setShowNowPlaying(true)} style={btnGhost} title={tr('fullscreen')} aria-label={tr('fullscreen')}>⛶ {tr('fullscreen')}</button>
-            {sleepMinutes > 0 && <span style={{ color: 'var(--muted)', fontSize: 12, alignSelf: 'center' }}>{formatDuration(sleepLeft, locale)}</span>}
+            {sleepMinutes > 0 && <span style={{ color: 'var(--muted)', fontSize: 12, alignSelf: 'center' }}><span dir="ltr">{formatDuration(sleepLeft, locale)}</span></span>}
           </div>
         </div>
       )}
@@ -557,55 +587,26 @@ export default function PlayerPage() {
       {soundOpen && <SoundPanel />}
 
       {current && showLyrics && (
-        <div style={{ ...card, position: 'fixed', insetInline: 0, insetBlock: 0, zIndex: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(4,6,8,.92)', borderRadius: 0 }}
-          role="dialog" aria-modal="true" aria-label={tr('lyricsAction')}
-          onClick={() => setShowLyrics(false)}>
-          <button onClick={() => setShowLyrics(false)} style={{ ...btnGhost, position: 'absolute', top: 16, insetInlineEnd: 16 }} autoFocus>
-            ✕ {tr('close')}
-          </button>
-          <div
-            ref={lyricsBoxRef}
-            style={{ maxWidth: 640, maxHeight: '70vh', overflowY: 'auto', padding: '48px 24px', textAlign: 'center' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {parsedLyrics.length > 0
-              ? parsedLyrics.map((line, i) => (
-                  <div
-                    key={i}
-                    ref={i === activeLine ? activeLineRef : undefined}
-                    style={{
-                      fontSize: i === activeLine ? 24 : 17,
-                      fontWeight: i === activeLine ? 800 : 400,
-                      color: i === activeLine ? 'var(--accent)' : 'var(--muted)',
-                      padding: '8px 0',
-                      transition: 'all .25s ease',
-                      direction: /[؀-ۿ]/.test(line.text) ? 'rtl' : 'ltr',
-                    }}
-                  >
-                    {line.text || '♪'}
-                  </div>
-                ))
-              : <p style={{ color: 'var(--muted)' }}>{lyrics ? lyrics.trim() : tr('lyricsMissing')}</p>}
-          </div>
-        </div>
+        <LyricsSheet
+          cues={parsedLyrics}
+          raw={lyrics}
+          onClose={() => setShowLyrics(false)}
+        />
       )}
 
       {current && showNowPlaying && (
-        <div style={{ ...card, position: 'fixed', inset: 0, zIndex: 20, borderRadius: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, background: 'linear-gradient(180deg, rgba(4,6,8,.98), rgba(10,12,16,.98))' }}
+        <div ref={nowPlayingRef} style={{ ...card, ...accentVars(coverAccent), position: 'fixed', inset: 0, zIndex: 20, borderRadius: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, background: 'linear-gradient(180deg, rgba(4,6,8,.98), rgba(10,12,16,.98))' }}
           role="dialog" aria-modal="true" aria-label={tr('nowPlaying')}>
           <button onClick={() => setShowNowPlaying(false)} style={{ ...btnGhost, position: 'absolute', top: 16, insetInlineEnd: 16 }} autoFocus>
             ✕ {tr('close')}
           </button>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={current.coverUrl ?? ''} alt="" width={240} height={240} style={{ borderRadius: 16, objectFit: 'cover', background: 'var(--border)', boxShadow: '0 20px 60px rgba(0,0,0,.5)' }} />
+          <img src={current.coverUrl ?? '/icon.svg'} alt="" width={240} height={240} style={{ borderRadius: 16, objectFit: 'cover', background: 'var(--border)', boxShadow: '0 20px 60px rgba(0,0,0,.5)' }} />
           <div style={{ textAlign: 'center', maxWidth: 640 }}>
-            <div style={{ fontSize: 24, fontWeight: 800 }}>{current.title}</div>
+            <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--jm-cover-accent, var(--accent))' }}>{current.title}</div>
             <div style={{ color: 'var(--muted)', fontSize: 15, marginTop: 4 }}>{current.artistName}</div>
           </div>
-          <input type="range" min={0} max={current.duration || 100} value={Math.min(position, current.duration || 100)}
-            onChange={(e) => player.seek(Number(e.target.value))}
-            aria-label={tr('seekPosition')}
-            style={{ width: 'min(640px, 90vw)' }} />
+          <SeekRange trackId={current.id} max={current.duration || 100} label={tr('seekPosition')} height={34} style={{ width: 'min(640px, 90vw)' }} />
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
             <button onClick={() => player.setShuffle(!shuffle)} aria-pressed={shuffle} style={shuffle ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btnGhost}>{tr('shuffleAction')}</button>
             <button onClick={() => step(-1)} style={btnGhost} aria-label={tr('previousTrack')}>⏮</button>
@@ -620,25 +621,22 @@ export default function PlayerPage() {
               {[0.75, 1, 1.25, 1.5, 1.75, 2].map((s) => <option key={s} value={s}>{num(s)}×</option>)}
             </select>
           </div>
-          {parsedLyrics.length > 0 && (
-            <div style={{ maxHeight: 132, overflowY: 'auto', textAlign: 'center', width: 'min(640px, 90vw)' }}>
-              {[activeLine - 1, activeLine, activeLine + 1].filter((i) => i >= 0 && i < parsedLyrics.length).map((i) => (
-                <div key={i} style={{ color: i === activeLine ? 'var(--accent)' : 'var(--muted)', fontWeight: i === activeLine ? 700 : 400, fontSize: i === activeLine ? 17 : 14, padding: '3px 0', direction: /[؀-ۿ]/.test(parsedLyrics[i].text) ? 'rtl' : 'ltr' }}>
-                  {parsedLyrics[i].text || '♪'}
-                </div>
-              ))}
-            </div>
-          )}
+          {parsedLyrics.length > 0 && <ActiveLyricWindow cues={parsedLyrics} />}
         </div>
       )}
 
       {queueOpen && (
-        <section aria-label={tr('queueTitle', { n: num(queue.length) })} style={{ ...card, position: 'fixed', insetInline: 16, bottom: current ? 150 : 16, zIndex: 9, maxHeight: '46vh', overflowY: 'auto' }}>
+        <section aria-label={tr('queueTitle', { n: num(queueRows.length) })} style={{ ...card, position: 'fixed', insetInline: 16, bottom: current ? 150 : 16, zIndex: 9, maxHeight: '46vh', overflowY: 'auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-            <b>{tr('queueTitle', { n: num(queue.length) })}</b>
+            <b>{tr('queueTitle', { n: num(queueRows.length) })}</b>
             <button style={btnGhost} onClick={() => setQueueOpen(false)}>{tr('close')}</button>
           </div>
-          {queue.slice(0, 30).map((track, i) => (
+          {queue.length > queueRows.length && (
+            <p style={{ color: 'var(--muted)', fontSize: 11, margin: '0 0 6px' }}>
+              {tr('queueTruncated', { shown: num(queueRows.length), total: num(queue.length) })}
+            </p>
+          )}
+          {queueRows.map((track, i) => (
             <div
               key={track.id}
               draggable
@@ -654,7 +652,7 @@ export default function PlayerPage() {
                 {track.title} — {track.artistName}
               </button>
               <button style={{ ...btnGhost, padding: '2px 8px' }} title={tr('moveUp')} aria-label={tr('moveUp')} disabled={i === 0} onClick={() => moveInQueue(track.id, -1)}>↑</button>
-              <button style={{ ...btnGhost, padding: '2px 8px' }} title={tr('moveDown')} aria-label={tr('moveDown')} disabled={i === queue.length - 1} onClick={() => moveInQueue(track.id, 1)}>↓</button>
+              <button style={{ ...btnGhost, padding: '2px 8px' }} title={tr('moveDown')} aria-label={tr('moveDown')} disabled={i === queueRows.length - 1} onClick={() => moveInQueue(track.id, 1)}>↓</button>
               <button style={{ ...btnGhost, padding: '2px 8px' }} title={tr('removeFromQueue')} aria-label={tr('removeFromQueue')} onClick={() => removeFromQueue(track.id)}>✕</button>
             </div>
           ))}
@@ -669,7 +667,7 @@ export default function PlayerPage() {
             {rails.featured.map((track) => (
               <button key={track.id} onClick={() => play(track)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={track.coverUrl ?? ''} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
+                <img src={track.coverUrl ?? '/icon.svg'} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
                 <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{track.title}</div>
                 <div style={{ fontSize: 11, color: 'var(--muted)' }}>{track.artistName}</div>
               </button>
@@ -685,7 +683,7 @@ export default function PlayerPage() {
             {rails.weeklyTop.map((track) => (
               <button key={track.id} onClick={() => play(track)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={track.coverUrl ?? ''} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
+                <img src={track.coverUrl ?? '/icon.svg'} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
                 <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{track.title}</div>
                 <div style={{ fontSize: 11, color: 'var(--muted)' }}>{track.artistName}</div>
               </button>
@@ -715,7 +713,7 @@ export default function PlayerPage() {
             {p.items.filter((it) => it.track).map((it) => (
               <button key={it.track.id} onClick={() => play(it.track)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={it.track.coverUrl ?? ''} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
+                <img src={it.track.coverUrl ?? '/icon.svg'} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
                 <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{it.track.title}</div>
                 <div style={{ fontSize: 11, color: 'var(--muted)' }}>{it.track.artistName}</div>
               </button>
@@ -746,6 +744,11 @@ export default function PlayerPage() {
           onSearch={(q) => loadTracks(q)}
           onPick={(track, list) => playFrom(list, track)}
         />
+        {/* Persian speech input; reuses the page's status line for failures. */}
+        <VoiceSearchButton
+          onTranscript={(text) => { setQuery(text); void loadTracks(text); }}
+          onError={setMsg}
+        />
         <button style={btn}>{tr('search')}</button>
       </form>
 
@@ -763,6 +766,22 @@ export default function PlayerPage() {
             }} style={{ display: 'flex', gap: 8 }}>
               <input name="title" placeholder={tr('createPlaylist')} aria-label={tr('createPlaylist')} style={{ ...input, padding: '6px 10px' }} />
               <button style={btn}>{tr('createAction')}</button>
+            </form>
+            {/* Joining with an invite code existed in the API but had no door on
+                the main surface — it lives beside "new playlist". */}
+            <form onSubmit={async (e) => {
+              e.preventDefault();
+              const formEl = e.currentTarget;
+              const code = String(new FormData(formEl).get('code') ?? '').trim();
+              if (!code) return;
+              const res = await api.post<{ playlist: { id: string; title: string }; role: string }>('/playlists/join', { code });
+              if (!res.ok) { setMsg(res.error ?? trRef.current('collabJoinError')); return; }
+              formEl.reset();
+              setMsg(trRef.current('collabJoinSuccess', { title: res.data?.playlist.title ?? '' }));
+              loadPlaylists();
+            }} style={{ display: 'flex', gap: 8 }}>
+              <input name="code" placeholder={tr('collabJoinPlaceholder')} aria-label={tr('collabJoinTitle')} autoComplete="off" style={{ ...input, padding: '6px 10px' }} />
+              <button style={btnGhost}>{tr('collabJoinAction')}</button>
             </form>
           </div>
           <ul style={chipRow}>
@@ -782,16 +801,23 @@ export default function PlayerPage() {
           {tracks.map((track) => (
             <li key={track.id} style={{ ...row, background: current?.id === track.id ? 'var(--card)' : undefined }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={track.coverUrl ?? ''} alt="" width={40} height={40} style={{ borderRadius: 6, objectFit: 'cover', background: 'var(--border)' }} />
+              <img src={track.coverUrl ?? '/icon.svg'} alt="" width={40} height={40} style={{ borderRadius: 6, objectFit: 'cover', background: 'var(--border)' }} />
               <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
                 <button onClick={() => play(track)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit', fontWeight: 600, padding: 0, maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{track.title}</button>
                 <span style={{ color: 'var(--muted)', fontSize: 13 }}>
                   {track.artistId ? <Link href={`/artist/${track.artistId}`} style={{ color: 'var(--accent)', textDecoration: 'underline' }}>{track.artistName}</Link> : track.artistName}
-                  {' · '}{num(track.qualityBitrate)} kbps{track.duration > 0 ? ` · ${formatDuration(track.duration, locale)}` : ''}
+                  {' · '}{num(track.qualityBitrate)} kbps{track.duration > 0 ? <> · <span dir="ltr">{formatDuration(track.duration, locale)}</span></> : ''}
                 </span>
               </div>
               <button title={tr('pinOfflineTitle')} aria-label={tr('pinOfflineTitle')} aria-pressed={isPinned(track)} style={isPinned(track) ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}
                 onClick={() => (isPinned(track) ? unpin(pinUrl(track)) : pinOffline(track))}>📌</button>
+              <RadioButton track={track} style={btnGhost} />
+              {/* Queue controls: the engine keeps one row per track, so a second
+                  click is a no-op and the notice says so implicitly. */}
+              <button title={tr('queueNextAction')} aria-label={tr('queueNextAction')} style={btnGhost}
+                onClick={() => player.queueNext(track)}>⏭＋</button>
+              <button title={tr('queueAddAction')} aria-label={tr('queueAddAction')} style={btnGhost}
+                onClick={() => player.enqueue(track)}>＋</button>
               <button
                 title={likedIds.has(track.id) ? tr('unlikeTitle') : tr('likeTitle')}
                 aria-label={likedIds.has(track.id) ? tr('unlikeTitle') : tr('likeTitle')}
@@ -826,13 +852,114 @@ export default function PlayerPage() {
   );
 }
 
+/* ── playhead leaves ──────────────────────────────────────────────────────
+ * Everything below subscribes to the playhead separately: a progress bar or a
+ * highlighted lyric line must not drag the 800-line page into a 4×/second
+ * re-render. They share the page's card/btn style tokens above.
+ */
+
+/** The seek bar for the now-playing card and the fullscreen dialog. */
+function SeekRange({ trackId, max, label, height = 30, style }: {
+  trackId: string;
+  max: number;
+  label: string;
+  height?: number;
+  style?: React.CSSProperties;
+}) {
+  return <WaveformSeekBar trackId={trackId} max={max} label={label} height={height} style={style} />;
+}
+
+/** Synced lyrics, full screen: the active line follows the playhead. */
+function LyricsSheet({ cues, raw, onClose }: { cues: LrcLine[]; raw: string | null; onClose: () => void }) {
+  const { t: tr } = useLocale();
+  const position = usePlayerPosition();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const activeRef = useRef<HTMLDivElement>(null);
+  useDialog(dialogRef, true, onClose);
+  const activeLine = activeLrcIndex(cues, position);
+
+  useEffect(() => {
+    if (!activeRef.current || !boxRef.current) return;
+    const box = boxRef.current;
+    const line = activeRef.current;
+    box.scrollTo({ top: line.offsetTop - box.clientHeight / 2 + line.clientHeight / 2, behavior: 'smooth' });
+  }, [activeLine]);
+
+  return (
+    <div
+      ref={dialogRef}
+      style={{ ...card, position: 'fixed', insetInline: 0, insetBlock: 0, zIndex: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(4,6,8,.92)', borderRadius: 0 }}
+      role="dialog"
+      aria-modal="true"
+      aria-label={tr('lyricsAction')}
+      onClick={onClose}
+    >
+      <button onClick={onClose} style={{ ...btnGhost, position: 'absolute', top: 16, insetInlineEnd: 16 }} autoFocus>
+        ✕ {tr('close')}
+      </button>
+      <div
+        ref={boxRef}
+        style={{ maxWidth: 640, maxHeight: '70vh', overflowY: 'auto', padding: '48px 24px', textAlign: 'center' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {cues.length > 0
+          ? cues.map((line, i) => (
+              <div
+                key={i}
+                ref={i === activeLine ? activeRef : undefined}
+                // `dir="auto"` lets the browser decide per line instead of this
+                // page guessing the language from a code-point range.
+                dir="auto"
+                style={{
+                  fontSize: i === activeLine ? 24 : 17,
+                  fontWeight: i === activeLine ? 800 : 400,
+                  color: i === activeLine ? 'var(--accent)' : 'var(--muted)',
+                  padding: '8px 0',
+                  transition: 'all .25s ease',
+                }}
+              >
+                {line.text || '♪'}
+              </div>
+            ))
+          : <p style={{ color: 'var(--muted)' }}>{raw ? raw.trim() : tr('lyricsMissing')}</p>}
+      </div>
+    </div>
+  );
+}
+
+/** The three-line lyric preview inside the fullscreen dialog. */
+function ActiveLyricWindow({ cues }: { cues: LrcLine[] }) {
+  const position = usePlayerPosition();
+  const activeLine = activeLrcIndex(cues, position);
+  return (
+    <div style={{ maxHeight: 132, overflowY: 'auto', textAlign: 'center', width: 'min(640px, 90vw)' }}>
+      {[activeLine - 1, activeLine, activeLine + 1]
+        .filter((i) => i >= 0 && i < cues.length)
+        .map((i) => (
+          <div
+            key={i}
+            dir="auto"
+            style={{
+              color: i === activeLine ? 'var(--accent)' : 'var(--muted)',
+              fontWeight: i === activeLine ? 700 : 400,
+              fontSize: i === activeLine ? 17 : 14,
+              padding: '3px 0',
+            }}
+          >
+            {cues[i].text || '♪'}
+          </div>
+        ))}
+    </div>
+  );
+}
+
 /* ── styles (tokens per docs/UI-UX.md) ── */
 const wrap: React.CSSProperties = { maxWidth: 860, marginInline: 'auto', padding: '36px 20px 140px' };
 const header: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 };
 const logo: React.CSSProperties = { fontSize: 30, margin: 0 };
 const h2: React.CSSProperties = { fontSize: 18, margin: '0 0 10px' };
 const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 18px', marginBottom: 18 };
-const twoCols: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
 const formGrid: React.CSSProperties = { display: 'grid', gap: 8 };
 const input: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '9px 12px', fontFamily: 'inherit' };
 const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '9px 16px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };

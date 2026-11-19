@@ -6,6 +6,12 @@
 > Legend: `[x]` shipped · `[scaffold]` skeleton committed, not wired end-to-end ·
 > `[ ]` not started.
 
+> **Canonical test count:** the latest recorded full green run is **371 tests**
+> (core 131, sourcer 19, ui 3, api 218). The per-sprint "Verified" notes below
+> captured the count at the moment each phase shipped — they are historical
+> snapshots, not a running tally. [CHANGELOG.md](../CHANGELOG.md) is the
+> authoritative, dated verification record.
+
 ## Phase 0 — Bootstrap ✅ DONE
 
 - [x] Repo, docs, license (AGPL-3.0), backlog
@@ -72,7 +78,7 @@
       PlayEvents (totals, top tracks/artists/sources, hourly histogram); web page
       at `/wrapped`
 
-## Phase 3 — Community & polish
+## Phase 3 — Community & polish ✅ DONE (2026-11-06)
 
 - [x] Listen Together rooms — REST + WebSocket hub; every REST mutation and WS
       action broadcasts a fresh room snapshot, and **room chat** ships over the
@@ -163,7 +169,7 @@
 - [x] WebSocket room auth moved out of the URL (first-message `{type:"auth"}`)
 
 **Verified on 2026-10-28:** `npm run typecheck` (now covers
-`apps/api/scripts`), `npm test` (19 API tests at the time) and `npm run build` are green;
+`apps/api/scripts`), `npm test` and `npm run build` are green;
 the committed migration SQL is byte-identical to
 `prisma migrate diff --from-empty --to-schema-datamodel`; the Next standalone
 bundle (with `outputFileTracingRoot` pinned to the monorepo root) starts and
@@ -208,7 +214,7 @@ dev machine; CI's `docker` job builds both images on every push.
       rejected for an empty JSON body
 
 **Verified on 2026-10-28 (live API + Postgres, headless Chromium):**
-`npm run typecheck` (all workspaces), core 30 tests, API 19 tests and
+`npm run typecheck` (all workspaces), `npm test` and
 `next build` are green. Browser run: clicking a row deep in the list played
 that row; playback continued across a home → artist navigation with exactly one
 `<audio>`; offline pinning stored the absolute URL in `jm-media` and a simulated
@@ -248,8 +254,7 @@ exercised here.
       MediaSession album falls back to the localized app name
 
 **Verified on 2026-10-28 (production `next build` + `next start` on :3100 with
-the live API):** web `tsc`, the full `npm run typecheck`, `npm test` (core 35,
-sourcer 15, ui 3, api 19) and `next build` are green. In Chromium the FA/EN
+the live API):** web `tsc`, the full `npm run typecheck`, `npm test` and `next build` are green. In Chromium the FA/EN
 toggle flipped `<html lang dir>` between `fa-IR/rtl` and `en-US/ltr` on every
 page, persisted across reloads, and swapped digits + Jalali/en-US dates
 together; the signed-in pages (profile, room, admin) and their signed-out
@@ -260,6 +265,105 @@ locales (the only entries left in axe's "incomplete" bucket were
 `color-contrast` and, on admin, `th-has-data-cells` — checks axe cannot decide
 consistently from the DOM alone). Airplane-mode playback, the mobile/desktop
 shells and a Docker build were **not** exercised here.
+
+## Phase 4 — radio, portability, loudness, scrobbling ✅ DONE (2026-11-17)
+
+- [x] **Radio mode** — `GET /api/v1/tracks/:id/radio?limit=20`; similarity from
+      the row itself (artist by id *or* name, identical folded corpus, shared
+      consonant skeleton), same-source only as a tie-break, bounded read and a
+      shuffle inside relevance tiers. Web: a radio button on every row, playlist
+      row, dock and now-playing bar that queues `[seed, …similar]`.
+- [x] **Whole-library export** — `GET /api/v1/me/export` (account, profiles,
+      playlists+items, likes, newest 5000 plays) as a JSON attachment, and an
+      "export my library" button in the profile page. No hashes, tokens, invite
+      codes or stream/source URLs.
+- [x] **Loudness normalisation** — `Track.gainDb`/`peak` in the public payload,
+      admin `PATCH /admin/tracks/:id/gain` (audited + validated) plus
+      `POST /admin/tracks/:id/measure-loudness` (ffmpeg EBU R128, optional
+      binary, import-root/SSRF-guarded input), and the web player trims through
+      its Web Audio chain using `10^(dB/20)` clamped so `peak × factor ≤ 0.99`,
+      behind a persisted preference (default on). A null gain is honest
+      "not measured", never a guess.
+- [x] **Last.fm scrobbling** — opt-in per user: `auth.getToken` →
+      `auth.getSession` handshake, a `Scrobble` queue drained by the scheduler
+      with lease + exponential backoff and `api_sig` signing, first-attempt
+      dead-lettering for `ignored` plays, and no session key in any response or
+      backup. The whole surface returns `configured:false` (and `/start` a clear
+      `503`) when the operator has not set `LASTFM_API_KEY`/`_SHARED_SECRET`.
+- [x] **Persian voice search** — `SpeechRecognition` with `lang="fa-IR"`, hidden
+      when unsupported, feeding the existing live search.
+- [x] **Accent from cover art** — pure histogram + WCAG-AA contrast check applied
+      as a scoped `--jm-cover-accent`, silent fallback for missing/tainted covers.
+- [x] **`npm run status`** — `docs/STATUS.md` is generated from the tree
+      (workspaces, test files, every route, migrations, env vars, i18n parity).
+
+**Verified on 2026-11-17:** `npm run typecheck`, `npm run lint` and `next build`
+clean; `npm test` with a live Postgres and four consecutive API runs are green. Live probes: radio
+returned the seeded same-artist siblings with `gainDb`/`peak` and no
+`sourceUrl`; `/me/export` → `200` + attachment (and `401` signed out);
+`/me/lastfm` → `configured:true` with `/start` surfacing Last.fm's rejection as a
+clean `502`; headless Chromium queued B and C from a radio click and resolved
+`#1e88e5` from the cover. Not exercised: audible normalisation, the Last.fm
+linked state (needs a real key) and the tainted-cover fallback.
+
+## Phase 5 — waveform, dedupe, routing, rate-limit board ✅ DONE (2026-11-17)
+
+- [x] **Waveform seek bar** — `GET /tracks/:id/waveform` (200 bins, ffmpeg EBU-free
+      PCM decode, cached on `Track.waveform`), drawn behind the accessible range
+      input in the home transport and the dock, with a silent fallback.
+- [x] **Import dedupe by duration** — duplicate clusters now need compatible
+      durations (both known, within `max(6 s, 4 %)`), anchored per sub-cluster so
+      a chain of slightly-different lengths cannot collapse distinct takes.
+- [x] **Media routing** — `Config.mediaRouting { mode, hosts }` + admin editor.
+      `proxy` (default) keeps everything on `/stream/:id`; `direct` hands out CDN
+      URLs except for the listed hosts, and a failed direct load is retried once
+      through the gateway (a CDN without CORS cannot feed the audio graph).
+- [x] **Source rate-limit board** — `GET /admin/source-health` from the ingest
+      ledger only (24 h runs/failures/throttles + last throttle, `—` when a source
+      never ran), rendered as a second table on `/admin/sources`.
+
+**Verified on 2026-11-17:** typecheck, lint and `next build` clean; `npm test` (with Postgres + ffmpeg) on three consecutive runs, nothing
+skipped; a real tone produced 200 bins and a 0.06 s cached read; the routing
+PATCH rejected `CDN.Example.com`/`https://x/y` with `400`; headless Chromium
+proved proxy-mode playback through `/api/v1/stream/<id>` and the direct-mode
+gateway fallback. Not exercised: `prefers-reduced-motion`, a throttled source.
+
+## Phase 6 — timed comments, rule-built playlists ✅ DONE (2026-11-17)
+
+- [x] **Timed comments** — `TrackComment` + `GET/POST/DELETE
+      /tracks/:id/comments` (public list windowed and capped, `atSeconds` clamped
+      to the track duration, per-user rate limit, author-or-moderator delete) and
+      a timeline on `/track/[id]` whose `mm:ss` chips seek the shared player.
+- [x] **Auto-playlist rule builder** — `PlaylistRule` with a strict rule schema
+      (unknown keys are rejected; a rule with no filter and no sort is refused),
+      transactional rewrite of one stable public `isAuto` playlist, admin
+      CRUD + run-now under `/admin/playlist-rules`, a `/admin/rules` panel, and a
+      scheduler sweep (daily >20 h, weekly >6 days, 5 per tick).
+
+**Verified on 2026-11-17:** typecheck, lint and `next build` clean; `npm test` with a real Postgres and two consecutive API runs are green. Headless Chromium proved the comment timeline
+(chip → seek to 42 s, then to 100 s), posting through the UI, the signed-out
+state, and the whole rule lifecycle including the server's 409. Not exercised:
+deleting a comment through the UI (API-tested) and the per-user 429 path.
+
+## Phase 7 — adaptive bitrate, OLED, queue from chat ✅ DONE (2026-11-17)
+
+- [x] **Adaptive bitrate** — pure `pickVariant()` over `navigator.connection`
+      (`slow-2g`/`2g` → lowest, `3g` → middle, `4g`/absent → highest,
+      `saveData` → lowest), variants cached per track, re-picked on `change`, a
+      pinned tier always wins, and the position survives the switch.
+- [x] **OLED theme** — `theme: default | oled` in the audio prefs, applied as
+      `data-theme` on `<html>` with a pre-paint restore and a pure-black token
+      block; layout untouched.
+- [x] **Queue from chat** — Telegram `/link <jamk_…>`, `/unlink`,
+      `/queue <query>` appending to the account's DeviceSync queue, plus a
+      session-authed `/api/v1/me/telegram` mirror; search folding now lives in one
+      shared helper used by the API, the import and the bot.
+
+**Verified on 2026-11-17:** typecheck and lint clean; `npm test` with a real Postgres and three consecutive API runs are green. Headless Chromium proved every adaptive rung
+(3g→middle, 4g→highest, saveData→lowest, no API→highest, pinned tier wins, live
+`change` re-pick) and the OLED toggle (`--bg #000000`, survives reload
+pre-paint, 12 element rects identical). Not exercised: position across a real
+downgrade and the bot's Persian replies (script long-polls Telegram).
 
 ## Locked decisions (owner, 2026-10-15)
 
@@ -285,12 +389,15 @@ shells and a Docker build were **not** exercised here.
 - Live smoke test (needs a running API + DB, cleans up after itself):
   `npx tsx scripts/smoke-live.ts` from `apps/api`
   (`SMOKE_API=http://localhost:4010/api/v1` to point elsewhere). It covers API
-  keys, webhooks (+ DLQ/retry), config flags, ACL, download retry/auto-fulfil,
-  audit (incl. CSV export), backups and scheduled jobs, and Wrapped.
+  keys, config flags, ACL, download retry/auto-fulfil, audit (incl. CSV export),
+  backups and scheduled jobs, and Wrapped. The webhook, DLQ and probe-gated
+  variant sections need a **publicly routable** callback target — the API's SSRF
+  guard rejects loopback/private URLs — so on a local run they print `SKIP` with
+  the reason instead of failing.
 - The in-process scheduler runs every 60s (webhook retries, download auto-fulfil,
   due jobs); disable with `JAMIO_SCHEDULER=0`, retune with `JAMIO_SCHEDULER_MS`.
 - JSON backups are written to `apps/api/backups/` (git-ignored) and downloaded
-  from the panel by a superadmin. With `JAMIO_BACKUP_KEY` set they are encrypted
+  from the panel with the `backup:read` permission (`superadmin` by default). With `JAMIO_BACKUP_KEY` set they are encrypted
   with AES-256-GCM; without a key, `passwordHash` is stripped and the snapshot is
   marked `restorable: false` (reset passwords after restoring). Sessions, API-key
   hashes and plaintext webhook secrets are never included. Restore with
@@ -359,8 +466,7 @@ or explicitly marked as not exercised.
 - **CI** — lint/typecheck/test/build plus a Postgres service job that runs
   `prisma validate` and `prisma migrate deploy` from an empty database.
 
-**Verified on 2026-11-01:** `npm run typecheck`, `npm test` (core 49, sourcer
-15, ui 3, api 29 — **96 tests**) and `npm run build` are green. A live Postgres
+**Verified on 2026-11-01:** `npm run typecheck`, `npm test` and `npm run build` are green. A live Postgres
 16 container also ran `prisma migrate deploy` from an empty database, the
 duplicate-default-profile branch, encrypted backup creation, additive restore
 (encrypted and plaintext), profile like/unlike, room `startedAt`, scoped/expired
@@ -395,7 +501,7 @@ suggestion comes from the same tables/endpoint the player already uses.
 - **Now-playing bar** — the home transport wraps its controls and keeps a
   200px minimum for the title instead of collapsing it to zero width on desktop.
 
-**Verified on 2026-11-03:** `npm run typecheck`, `npm test` (96 tests),
+**Verified on 2026-11-03:** `npm run typecheck`, `npm test`,
 `npm run build` and `npx playwright test` (2/2) are green.
 
 ## Social layer & admin polish — 2026-11-06
@@ -420,8 +526,8 @@ suggestion comes from the same tables/endpoint the player already uses.
 - **E2E determinism** — Playwright blocks the service worker so `page.route`
   stubs intercept `/api/v1/*` instead of hitting the real API.
 
-**Verified on 2026-11-06:** `npm run typecheck`, `npm test` (103 tests — the
-admin role-change lockout guards are unit-tested), `npm run build` and
+**Verified on 2026-11-06:** `npm run typecheck`, `npm test` (the admin
+role-change lockout guards are unit-tested), `npm run build` and
 `npx playwright test` (3/3, including the public playlist page) are green.
 Docker, Tauri and a live-Postgres run of the new migrations remain
 unexercised here.

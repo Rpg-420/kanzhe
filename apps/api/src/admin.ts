@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { prisma } from './db';
 import { SOURCES, runSource, sourceHealth, persist } from './sourcer';
-import { slugify, probeStream, why } from './lib';
+import { slugify, probeStream, asBool, publicTrack } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
 import { streamLocalFile } from './lib/media-file';
 import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
@@ -11,6 +11,12 @@ import { backoffFor } from './downloads';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 import { isAssignableRole, roleChangeError } from './user-admin';
+import { revokeApiKeys } from './auth';
+import { IMPORT_ROOT, resolveMeasurableInput } from './lib/media-input';
+import { measureLoudness, toMeasurement, FfmpegUnavailableError } from './lib/loudness-scan';
+
+/** Rank used only to decide "is this a demotion" (and therefore a key revocation). */
+const ROLE_RANK: Record<string, number> = { user: 0, moderator: 1, editor: 2, superadmin: 3 };
 
 const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
 const QUARANTINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -21,12 +27,13 @@ const QUARANTINE_ID = /^[A-Za-z0-9_-]{1,64}$/;
  * into arbitrary filesystem read access; resolve + containment keeps it a
  * library import, not a file browser.
  */
-const IMPORT_ROOT = path.resolve(process.env.JAMIO_IMPORT_DIR ?? path.join(process.cwd(), 'imports'));
 /** A single audio file larger than this is almost certainly not a track. */
 const MAX_IMPORT_FILE_BYTES = 500 * 1024 * 1024;
 /** Covers live in the DB as data URLs; a huge embedded image would bloat a row. */
 const MAX_COVER_BYTES = 512 * 1024;
 const MAX_IMPORT_FILES = 500;
+/** Audio containers the media streamer can serve (mirrors lib/media-file.ts). */
+const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|weba)$/i;
 
 function resolveImportDir(raw: string): string | null {
   if (typeof raw !== 'string' || !raw.trim()) return null;
@@ -78,20 +85,29 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       return { ok: true, ...res };
     } catch (err) {
       console.warn('[admin] source run failed:', err);
-      return reply.code(500).send({ error: why(err) });
+      return reply.code(500).send({ error: 'internal error' });
     }
   });
 
   app.get('/api/v1/admin/users', async (req, reply) => {
     const admin = await requirePermission(req, 'users', 'read');
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    // The list ignored limit/offset and returned the whole user table on every
+    // panel load; the panel now pages it.
+    const { limit, offset } = (req.query ?? {}) as { limit?: string; offset?: string };
+    const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    const skip = Math.max(Number(offset) || 0, 0);
     const users = await prisma.user.findMany({
       select: { id: true, email: true, displayName: true, role: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
+      take,
+      skip,
     });
-    const [followersByUser, followingByUser] = await Promise.all([
-      prisma.userFollow.groupBy({ by: ['followingId'], _count: true }),
-      prisma.userFollow.groupBy({ by: ['followerId'], _count: true }),
+    const ids = users.map((u) => u.id);
+    const [followersByUser, followingByUser, total] = await Promise.all([
+      prisma.userFollow.groupBy({ by: ['followingId'], _count: true, where: { followingId: { in: ids } } }),
+      prisma.userFollow.groupBy({ by: ['followerId'], _count: true, where: { followerId: { in: ids } } }),
+      prisma.user.count(),
     ]);
     const followersMap = new Map(followersByUser.map((r) => [r.followingId, r._count]));
     const followingMap = new Map(followingByUser.map((r) => [r.followerId, r._count]));
@@ -100,7 +116,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       followers: followersMap.get(u.id) ?? 0,
       following: followingMap.get(u.id) ?? 0,
     }));
-    return { users: withSocial };
+    return { users: withSocial, total, limit: take, offset: skip };
   });
 
   app.patch('/api/v1/admin/users/:id', async (req, reply) => {
@@ -126,11 +142,16 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       data: { role },
       select: { id: true, email: true, displayName: true, role: true },
     });
-    await auditFromReq(req, 'user.role', { type: 'user', id }, { role: target.role }, { role });
-    return { user };
+    // A key authenticates as `bot` with its OWN scopes, never the owner's role, so
+    // demoting someone left their `backup:read` key working forever (docs/ADMIN.md
+    // calls backups superadmin-only). Only a demotion needs this — promotions and
+    // lateral moves keep the keys their owner already trusted.
+    const revokedKeys = ROLE_RANK[role] < ROLE_RANK[target.role] ? await revokeApiKeys(id) : 0;
+    await auditFromReq(req, 'user.role', { type: 'user', id }, { role: target.role }, { role, revokedKeys });
+    return { user, revokedKeys };
   });
 
-  /** Force-logout — revoke every session for a user (support / stolen device). */
+  /** Force-logout — revoke every session AND api key for a user (support / stolen device). */
   app.post('/api/v1/admin/users/:id/force-logout', async (req, reply) => {
     const admin = await requirePermission(req, 'users', 'write');
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
@@ -138,9 +159,12 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (id === admin.id) return reply.code(400).send({ error: 'برای خروج خودت از دکمهٔ خروج استفاده کن.' });
     const target = await prisma.user.findUnique({ where: { id }, select: { id: true, displayName: true } });
     if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    // Sessions alone were not enough: a stolen device also holds a `jamk_…` key
+    // that keeps working after the logout.
     const revoked = await prisma.session.deleteMany({ where: { userId: id } });
-    await auditFromReq(req, 'user.force-logout', { type: 'user', id }, undefined, { revoked: revoked.count });
-    return { ok: true, revoked: revoked.count };
+    const revokedKeys = await revokeApiKeys(id);
+    await auditFromReq(req, 'user.force-logout', { type: 'user', id }, undefined, { revoked: revoked.count, revokedKeys });
+    return { ok: true, revoked: revoked.count, revokedKeys };
   });
 
   /** Local folder import — reads real ID3 tags via music-metadata, streams via /media. */
@@ -162,64 +186,85 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'پوشه خوانده نشد.' });
     }
     const files = entries
-      .filter((f) => f.toLowerCase().endsWith('.mp3'))
+      .filter((f) => AUDIO_EXT.test(f))
       .slice(0, MAX_IMPORT_FILES);
     let saved = 0;
+    let failed = 0;
     for (const file of files) {
-      const full = path.join(root, path.basename(file));
-      let tags: { title?: string; artist?: string; album?: string; duration?: number; picture?: { data: Buffer; format: string } } = {};
+      // Guard EACH file: one duplicate-key (P2002) conflict must not abort the
+      // whole directory. Log the loss and carry on with the remaining files.
       try {
-        const stat = await fs.promises.stat(full);
-        if (!stat.isFile() || stat.size > MAX_IMPORT_FILE_BYTES) continue;
-        const mm = await import('music-metadata');
-        const parsed = await mm.parseFile(full, { duration: true });
-        const picture = parsed.common.picture?.[0];
-        tags = {
-          title: parsed.common.title,
-          artist: parsed.common.artist,
-          album: parsed.common.album,
-          duration: parsed.format.duration ? Math.round(parsed.format.duration) : undefined,
-          picture: picture && picture.data.length <= MAX_COVER_BYTES ? { data: picture.data as Buffer, format: picture.format } : undefined,
-        };
-      } catch { /* tagless file — fall back to filename */ }
-      const base = file.replace(/\.mp3$/i, '');
-      const dash = base.indexOf(' - ');
-      const artist = tags.artist?.trim() || (dash > 0 ? base.slice(0, dash).replace(/[-_]+/g, ' ').trim() : 'Unknown Artist');
-      const title = tags.title?.trim() || (dash > 0 ? base.slice(dash + 3).replace(/[-_]+/g, ' ').trim() : base.replace(/[-_]+/g, ' ').trim());
-      if (title.length < 2) continue;
+        const full = path.join(root, path.basename(file));
+        let tags: { title?: string; artist?: string; album?: string; duration?: number; picture?: { data: Buffer; format: string } } = {};
+        try {
+          const stat = await fs.promises.stat(full);
+          if (!stat.isFile() || stat.size > MAX_IMPORT_FILE_BYTES) continue;
+          const mm = await import('music-metadata');
+          const parsed = await mm.parseFile(full, { duration: true });
+          const picture = parsed.common.picture?.[0];
+          tags = {
+            title: parsed.common.title,
+            artist: parsed.common.artist,
+            album: parsed.common.album,
+            duration: parsed.format.duration ? Math.round(parsed.format.duration) : undefined,
+            picture: picture && picture.data.length <= MAX_COVER_BYTES ? { data: picture.data as Buffer, format: picture.format } : undefined,
+          };
+        } catch { /* tagless file — fall back to filename */ }
+        const base = file.replace(AUDIO_EXT, '');
+        const dash = base.indexOf(' - ');
+        const artist = tags.artist?.trim() || (dash > 0 ? base.slice(0, dash).replace(/[-_]+/g, ' ').trim() : 'Unknown Artist');
+        const title = tags.title?.trim() || (dash > 0 ? base.slice(dash + 3).replace(/[-_]+/g, ' ').trim() : base.replace(/[-_]+/g, ' ').trim());
+        if (title.length < 2) continue;
 
-      let a = await prisma.artist.findFirst({ where: { name: artist } });
-      if (!a) {
-        try { a = await prisma.artist.create({ data: { name: artist, slug: slugify(artist, 'artist') } }); }
-        catch { a = await prisma.artist.findFirst({ where: { name: artist } }); }
-      }
-      if (!a) continue;
-      const slug = slugify(`${artist}-${title}`, 'local');
-      const cover = tags.picture ? `data:${tags.picture.format};base64,${tags.picture.data.toString('base64')}` : undefined;
-      const searchText = buildTrackSearchText(title, artist);
-      await prisma.track.upsert({
-        where: { slug },
-        update: { streamUrl: `/api/v1/media/${slug}`, sourceUrl: full, duration: tags.duration ?? 0, hasMeasuredStream: true, searchText },
-        create: {
-          slug,
+        let a = await prisma.artist.findFirst({ where: { name: artist } });
+        if (!a) {
+          try { a = await prisma.artist.create({ data: { name: artist, slug: slugify(artist, 'artist') } }); }
+          catch { a = await prisma.artist.findFirst({ where: { name: artist } }); }
+        }
+        if (!a) continue;
+        // Identity is the unique (title, artistName) pair — the same key the
+        // sourcer uses. Upserting by slug let two spellings create two rows.
+        const baseSlug = slugify(`${artist}-${title}`, 'local');
+        const cover = tags.picture ? `data:${tags.picture.format};base64,${tags.picture.data.toString('base64')}` : undefined;
+        const searchText = buildTrackSearchText(title, artist);
+        const update = { streamUrl: `/api/v1/media/${baseSlug}`, sourceUrl: full, duration: tags.duration ?? 0, hasMeasuredStream: true, searchText };
+        const create = {
+          slug: baseSlug,
           title,
           artistName: artist,
           artistId: a.id,
           albumTitle: tags.album ?? null,
-          coverUrl: cover ?? '/jamio-logo.png',
-          streamUrl: `/api/v1/media/${slug}`,
+          coverUrl: cover ?? '/icon.svg',
+          streamUrl: `/api/v1/media/${baseSlug}`,
           source: 'LOCAL_FILE',
           qualityBitrate: 320,
-          sourceId: `local-${slug}`,
+          sourceId: `local-${baseSlug}`,
           sourceUrl: full,
           duration: tags.duration ?? 0,
           hasMeasuredStream: true,
           searchText,
-        },
-      });
-      saved += 1;
+        };
+        const identity = { title, artistName: artist };
+        try {
+          await prisma.track.upsert({ where: { title_artistName: identity }, update, create });
+        } catch (err) {
+          if ((err as { code?: string })?.code !== 'P2002') throw err;
+          // Another track owns the slug (or sourceId); keep the identity unique
+          // and retry with fresh unique keys instead of dropping the file.
+          const slug = `${baseSlug}-${Date.now().toString(36)}`;
+          await prisma.track.upsert({
+            where: { title_artistName: identity },
+            update,
+            create: { ...create, slug, sourceId: `local-${slug}` },
+          });
+        }
+        saved += 1;
+      } catch (err) {
+        failed += 1;
+        console.warn(`[admin] import ${file} failed:`, (err as Error)?.message ?? err);
+      }
     }
-    await prisma.ingestJob.create({ data: { source: 'local-import', status: 'COMPLETED', itemsCount: saved, message: `dir=${path.relative(IMPORT_ROOT, root) || '.'} files=${files.length}` } });
+    await prisma.ingestJob.create({ data: { source: 'local-import', status: 'COMPLETED', itemsCount: saved, message: `dir=${path.relative(IMPORT_ROOT, root) || '.'} files=${files.length}${failed ? ` failed=${failed}` : ''}` } });
     await auditFromReq(req, 'track.import-dir', { type: 'dir', id: path.relative(IMPORT_ROOT, root) || '.' }, undefined, { files: files.length, saved });
     return { saved, seen: files.length };
   });
@@ -232,8 +277,14 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     return streamLocalFile(reply, track.sourceUrl ?? '', req.headers.range);
   });
 
-  /** Lyrics — LRCLIB (open API); cached into the track row after first fetch. */
-  app.get('/api/v1/tracks/:id/lyrics', async (req, reply) => {
+  /** Lyrics — LRCLIB (open API); cached into the track row after first fetch.
+   *
+   * A cache hit never touches the network, but a flood of distinct uncached ids
+   * would turn this into an open proxy against LRCLIB (and a writer of arbitrary
+   * rows), so it carries a tighter per-IP limit than the global one. */
+  app.get('/api/v1/tracks/:id/lyrics', {
+    config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track) return reply.code(404).send({ error: 'not found' });
@@ -264,7 +315,15 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const data: Record<string, unknown> = {};
     if (typeof title === 'string' && title.trim()) data.title = title.trim();
     if (typeof artistName === 'string' && artistName.trim()) data.artistName = artistName.trim();
-    if (typeof coverUrl === 'string' && coverUrl.startsWith('http')) data.coverUrl = coverUrl;
+    // Accept only a well-formed http(s) cover URL. `startsWith('http')` alone
+    // would take `httpx://…` and schemeless junk; parse so the stored value is a
+    // real image origin the browser can load over the page's own scheme.
+    if (typeof coverUrl === 'string') {
+      try {
+        const u = new URL(coverUrl);
+        if (u.protocol === 'http:' || u.protocol === 'https:') data.coverUrl = coverUrl;
+      } catch { /* not a URL — leave the existing cover untouched */ }
+    }
     if (typeof streamUrl === 'string') {
       if (!streamUrl.startsWith('/api/v1/media/') && !(await probeStream(streamUrl))) {
         return reply.code(422).send({ error: 'استریم جدید پروب نشد — ذخیره نشد.' });
@@ -282,6 +341,99 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const track = await prisma.track.update({ where: { id }, data });
     await auditFromReq(req, 'track.update', { type: 'track', id }, existing, track);
     return { track };
+  });
+
+  /**
+   * Loudness (ReplayGain) for one track. Values arrive from an import scan or an
+   * operator's `ffmpeg -af loudnorm` pass; both may be null to clear the pair.
+   * Bounds are sanity rails, not policy: ±30 dB covers every real master, and a
+   * peak above 4 means the measurement is broken, not that the file is loud.
+   */
+  app.patch('/api/v1/admin/tracks/:id/gain', async (req, reply) => {
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { gainDb?: unknown; peak?: unknown };
+    if (body.gainDb === undefined && body.peak === undefined) {
+      return reply.code(400).send({ error: 'gainDb and peak are required' });
+    }
+    const gainDb = body.gainDb === undefined ? undefined : body.gainDb === null ? null : Number(body.gainDb);
+    if (gainDb !== undefined && gainDb !== null && (!Number.isFinite(gainDb) || gainDb < -30 || gainDb > 30)) {
+      return reply.code(400).send({ error: 'gainDb must be null or a number between -30 and 30' });
+    }
+    const peak = body.peak === undefined ? undefined : body.peak === null ? null : Number(body.peak);
+    if (peak !== undefined && peak !== null && (!Number.isFinite(peak) || peak <= 0 || peak > 4)) {
+      return reply.code(400).send({ error: 'peak must be null or a number greater than 0 and at most 4' });
+    }
+
+    const existing = await prisma.track.findUnique({
+      where: { id },
+      select: { id: true, gainDb: true, peak: true },
+    });
+    if (!existing) return reply.code(404).send({ error: 'not found' });
+    const track = await prisma.track.update({
+      where: { id },
+      data: { ...(gainDb !== undefined ? { gainDb } : {}), ...(peak !== undefined ? { peak } : {}) },
+    });
+    await auditFromReq(req, 'track.gain', { type: 'track', id }, { gainDb: existing.gainDb, peak: existing.peak }, {
+      gainDb: track.gainDb,
+      peak: track.peak,
+    });
+    return { track: publicTrack(track) };
+  });
+
+  /**
+   * Measure a track's loudness with ffmpeg (EBU R128) and store the gain/peak.
+   *
+   * A measurement reads audio, so the input must be one the server already
+   * trusts: a file inside the import root (same containment rule as local
+   * import) or a public http(s) URL (the same SSRF guard as stream probes).
+   * Everything else is refused rather than handing ffmpeg an arbitrary path.
+   */
+  app.post('/api/v1/admin/tracks/:id/measure-loudness', async (req, reply) => {
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const existing = await prisma.track.findUnique({
+      where: { id },
+      select: { id: true, sourceUrl: true, streamUrl: true, gainDb: true, peak: true },
+    });
+    if (!existing) return reply.code(404).send({ error: 'not found' });
+
+    const source = await resolveMeasurableInput(existing);
+    if ('error' in source) {
+      if (source.error === 'not-public') return reply.code(400).send({ error: 'track stream URL is not a public http(s) address' });
+      return reply.code(400).send({ error: 'no measurable audio source for this track (local import file or public stream URL)' });
+    }
+    const input = source.input;
+
+    let measurement;
+    try {
+      measurement = toMeasurement(await measureLoudness(input));
+    } catch (err) {
+      if (err instanceof FfmpegUnavailableError) return reply.code(503).send({ error: err.message });
+      return reply.code(502).send({ error: String((err as Error)?.message ?? 'measurement failed').slice(0, 300) });
+    }
+
+    const track = await prisma.track.update({
+      where: { id },
+      data: { gainDb: measurement.gainDb, peak: measurement.peak },
+    });
+    await auditFromReq(req, 'track.gain', { type: 'track', id }, { gainDb: existing.gainDb, peak: existing.peak }, {
+      gainDb: track.gainDb,
+      peak: track.peak,
+      measured: {
+        integratedLufs: measurement.integratedLufs,
+        truePeakDb: measurement.truePeakDb,
+      },
+    });
+    return {
+      track: publicTrack(track),
+      measurement: {
+        integratedLufs: measurement.integratedLufs,
+        truePeakDb: measurement.truePeakDb,
+        gainDb: measurement.gainDb,
+        peak: measurement.peak,
+      },
+    };
   });
 
   /**
@@ -343,7 +495,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         },
       });
     } catch (err) {
-      return reply.code(409).send({ error: why(err) || 'restore failed' });
+      console.warn('[admin] quarantine restore failed:', err);
+      return reply.code(409).send({ error: 'internal error' });
     }
     fs.unlinkSync(file);
     await auditFromReq(req, 'track.restore', { type: 'track', id: t.id }, undefined, { title: t.title, artistName: t.artistName });
@@ -370,7 +523,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         items = await fetchDeezerChart(limit ?? 30);
       }
     } catch (err) {
-      return reply.code(502).send({ error: 'کشف انجام نشد', detail: (err as Error)?.message });
+      console.warn('[admin] discovery failed:', err);
+      return reply.code(502).send({ error: 'کشف انجام نشد' });
     }
     const created = await prisma.downloadTask.createMany({
       data: items.map((i) => ({
@@ -436,15 +590,23 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     return { configs: await prisma.sourceConfig.findMany() };
   });
 
-  app.post('/api/v1/admin/source-config/:key', async (req, reply) => {
+  app.post('/api/v1/admin/source-config/:key', {
+    schema: {
+      body: {
+        type: 'object',
+        required: ['enabled'],
+        properties: { enabled: { type: 'boolean' } },
+      },
+    },
+  }, async (req, reply) => {
     if (!(await requirePermission(req, 'sources', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { key } = req.params as { key: string };
     if (!SOURCES.some((s) => s.key === key)) return reply.code(404).send({ error: 'unknown source' });
-    const { enabled } = (req.body ?? {}) as { enabled?: boolean };
+    const { enabled } = (req.body ?? {}) as { enabled?: unknown };
     const config = await prisma.sourceConfig.upsert({
       where: { key },
-      update: { enabled: Boolean(enabled) },
-      create: { key, enabled: Boolean(enabled) },
+      update: { enabled: asBool(enabled, false) },
+      create: { key, enabled: asBool(enabled, false) },
     });
     await auditFromReq(req, 'source.toggle', { type: 'source', id: key }, undefined, { enabled: config.enabled });
     return { config };

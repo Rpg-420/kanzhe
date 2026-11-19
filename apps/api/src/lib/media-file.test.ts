@@ -28,10 +28,16 @@ test('an inverted range is unsatisfiable instead of returning the rest of the fi
   assert.deepEqual(planByteRange('bytes=999-0', 1000), { mode: 'unsatisfiable' });
 });
 
-test('a start past the end is unsatisfiable, and so is any range on an empty file', () => {
+test('a start past the end is unsatisfiable, and so is any RANGE on an empty file', () => {
   assert.deepEqual(planByteRange('bytes=1000-', 1000), { mode: 'unsatisfiable' });
-  assert.deepEqual(planByteRange(undefined, 0), { mode: 'unsatisfiable' });
   assert.deepEqual(planByteRange('bytes=0-10', 0), { mode: 'unsatisfiable' });
+});
+
+test('an empty file with no range is served as an empty 200, not a 416', () => {
+  // The old code answered 416 for `GET /media/x` on a 0-byte file even though the
+  // client never asked for a range; a media element treats that as a dead track.
+  assert.deepEqual(planByteRange(undefined, 0), { mode: 'full' });
+  assert.deepEqual(planByteRange('', 0), { mode: 'full' });
 });
 
 test('junk headers are ignored rather than answered with a 416', () => {

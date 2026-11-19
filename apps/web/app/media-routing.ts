@@ -1,0 +1,116 @@
+'use client';
+
+/**
+ * The operator's media-routing table, read once per session.
+ *
+ * `/config` is public and changes rarely, so the whole client shares one
+ * module-level copy: the player needs it before it can decide between a track's
+ * own CDN URL and the `/stream/:id` gateway, and a per-render fetch would put a
+ * request in front of every play. A window `focus` revalidates it, but at most
+ * once a minute — coming back to the tab must not hammer the API.
+ *
+ * `mode` is the part that keeps behaviour safe: **`proxy` is the default and
+ * means "everything through `/stream/:id`"** — what every deployment did before
+ * routing existed, and the only mode that works against a CDN without
+ * `Access-Control-Allow-Origin` (the audio graph needs CORS). `direct` hands the
+ * player the CDN URL unless the host is listed.
+ *
+ * When the read fails the cached table is kept (proxy/empty at cold start).
+ */
+import { useEffect, useState } from 'react';
+import { normaliseRoutingHosts } from '@jamiomusic/core';
+import { api } from './api';
+
+export type PlaybackMode = 'proxy' | 'direct';
+
+export interface RoutingConfig {
+  mode: PlaybackMode;
+  /** Hosts that must still go through the gateway when `mode` is `direct`. */
+  hosts: string[];
+}
+
+interface ConfigPayload {
+  mediaRouting?: { hosts?: unknown; mode?: unknown };
+}
+
+/** How stale the table may get before a focus event refetches it. */
+const REVALIDATE_MS = 60_000;
+
+const FALLBACK: RoutingConfig = { mode: 'proxy', hosts: [] };
+
+let cached: RoutingConfig | null = null;
+let inflight: Promise<RoutingConfig> | null = null;
+let lastLoadedAt = 0;
+
+function readRouting(payload: ConfigPayload | null): RoutingConfig {
+  const hosts = payload?.mediaRouting?.hosts;
+  const mode = payload?.mediaRouting?.mode;
+  return {
+    mode: mode === 'direct' ? 'direct' : 'proxy',
+    hosts: Array.isArray(hosts)
+      ? normaliseRoutingHosts(hosts.filter((h): h is string => typeof h === 'string'))
+      : [],
+  };
+}
+
+function same(a: RoutingConfig, b: RoutingConfig): boolean {
+  return a.mode === b.mode && a.hosts.length === b.hosts.length && a.hosts.every((h, i) => h === b.hosts[i]);
+}
+
+/** The last known table, or null before the first successful read. */
+export function cachedRouting(): RoutingConfig | null {
+  return cached;
+}
+
+/** Read `/config` once; concurrent callers share the in-flight request. */
+export function loadRouting(force = false): Promise<RoutingConfig> {
+  if (!force && cached !== null) return Promise.resolve(cached);
+  if (inflight) return inflight;
+  inflight = api
+    .get<ConfigPayload>('/config')
+    .then((res) => {
+      if (res.ok) cached = readRouting(res.data);
+      else if (cached === null) cached = { ...FALLBACK };
+      lastLoadedAt = Date.now();
+      return cached;
+    })
+    .catch(() => {
+      if (cached === null) cached = { ...FALLBACK };
+      return cached;
+    })
+    .finally(() => {
+      inflight = null;
+    });
+  return inflight;
+}
+
+/** Focus revalidation, throttled to `REVALIDATE_MS`; null when it is too soon. */
+export function revalidateRouting(): Promise<RoutingConfig> | null {
+  if (cached === null) return loadRouting();
+  if (Date.now() - lastLoadedAt < REVALIDATE_MS) return null;
+  return loadRouting(true);
+}
+
+/** The routing table as React state — stable identity until it really changes. */
+export function useRoutingConfig(): RoutingConfig {
+  const [routing, setRouting] = useState<RoutingConfig>(() => cached ?? FALLBACK);
+  useEffect(() => {
+    let alive = true;
+    const apply = (next: RoutingConfig) => {
+      // Same contents, new object: keep the old reference so `sourceFor` (and the
+      // deck's source effect) does not restart the stream for nothing.
+      setRouting((prev) => (same(prev, next) ? prev : next));
+    };
+    void loadRouting().then((next) => { if (alive) apply(next); });
+    const onFocus = () => {
+      const pending = revalidateRouting();
+      if (pending) void pending.then((next) => { if (alive) apply(next); });
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      alive = false;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
+  return routing;
+}

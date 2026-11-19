@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { userFromRequest } from './auth';
+import { userFromRequest, type AuthedUser } from './auth';
 
 /**
  * Per-module ACL (docs/ADMIN.md §1). A role is granted `read`/`write` on a set
@@ -31,13 +31,46 @@ export const ROLE_MATRIX: Record<AdminRole, Partial<Record<AdminModule, Action[]
 export const ADMIN_MODULES: AdminModule[] = ['sources', 'tracks', 'ingest', 'downloads', 'users', 'keys', 'webhooks', 'config', 'audit', 'jobs', 'backup', 'analytics'];
 
 /**
+ * Modules whose data is too sensitive for a coarse `read`/`write` grant: an API
+ * key issued for "read" used to reach every one of them, so a bot key could
+ * download the whole backup, the user table and the audit trail. A key now has
+ * to name them explicitly (`users:read`, `backup:read`, …). Personal data has
+ * its own `personal:read` scope — see `hasPersonalAccess`.
+ */
+export const SENSITIVE_MODULES: AdminModule[] = ['users', 'keys', 'backup', 'audit', 'config', 'webhooks'];
+
+/**
+ * Personal data (likes, playlists, listening history, profiles, follows,
+ * notifications, rooms/chat) is NOT an admin module and is never granted by a
+ * coarse `read`/`write` scope. A key must name it explicitly, and even then it
+ * never receives owner-only secrets such as a playlist's invite code.
+ */
+export const PERSONAL_READ_SCOPE = 'personal:read';
+
+/** One scope per API key: a module, a module:action pair, `read`/`write`, or `*`. */
+export const VALID_API_SCOPE = /^[a-z]+(?::(?:read|write))?$|^\*$/;
+
+export function isValidApiScope(value: unknown): value is string {
+  return typeof value === 'string' && VALID_API_SCOPE.test(value);
+}
+
+/** True for an interactive session, or a key explicitly scoped for personal data. */
+export function hasPersonalAccess(user: Pick<AuthedUser, 'kind' | 'scopes'>): boolean {
+  return user.kind === 'session' || (user.scopes ?? []).includes(PERSONAL_READ_SCOPE);
+}
+
+/**
  * API-key scopes are module names (`tracks`), module:action pairs
  * (`tracks:read`) or the coarse `read` / `write` grants. `*` and `admin` mean
  * everything. A write grant implies read; the reverse does not hold.
+ *
+ * The coarse grants deliberately skip SENSITIVE_MODULES — `read` is a "public
+ * catalogue" grant, not a master key.
  */
 export function scopesAllow(scopes: string[], module: AdminModule, action: Action): boolean {
   if (scopes.includes('*') || scopes.includes('admin')) return true;
-  if (scopes.includes(action)) return true;
+  const coarse = !SENSITIVE_MODULES.includes(module);
+  if (coarse && scopes.includes(action)) return true;
   if (scopes.includes(module)) return true;
   if (scopes.includes(`${module}:${action}`)) return true;
   return action === 'read' && scopes.includes(`${module}:write`);
@@ -65,16 +98,32 @@ export async function requirePermission(
   return user;
 }
 
+/**
+ * True when the caller can reach the admin panel at all — i.e. holds read on at
+ * least one module. Used to gate `GET /admin/acl` itself: the old check keyed on
+ * `sources:read`, so a moderator (tracks/downloads/audit/analytics only) was
+ * locked out of the endpoint that describes what they *can* see, and the panel
+ * rendered empty. `bot` counts if its scopes grant any module.
+ */
+export function hasAnyAdmin(role: string, scopes?: string[]): boolean {
+  if (role === 'superadmin') return true;
+  if (role === 'bot') return (scopes ?? []).some((s) => s === '*' || s === 'admin' || s === 'read' || s === 'write' || ADMIN_MODULES.includes(s.split(':')[0] as AdminModule));
+  const mods = ROLE_MATRIX[role as AdminRole];
+  return !!mods && Object.keys(mods).length > 0;
+}
+
 export async function registerAclRoutes(app: FastifyInstance) {
   /** The matrix + the caller's own effective permissions (used to shape the panel). */
   app.get('/api/v1/admin/acl', async (req, reply) => {
     const user = await userFromRequest(req);
-    if (!user || !can(user.role, 'sources', 'read')) return reply.code(403).send({ error: 'unauthorized' });
+    // Anyone with at least one admin module may read their own effective access;
+    // the panel uses `mine` to decide which sections to fetch and show.
+    if (!user || !hasAnyAdmin(user.role, user.scopes)) return reply.code(403).send({ error: 'unauthorized' });
     const mine: Record<string, Action[]> = {};
     for (const m of ADMIN_MODULES) {
       const a: Action[] = [];
-      if (can(user.role, m, 'read')) a.push('read');
-      if (can(user.role, m, 'write')) a.push('write');
+      if (can(user.role, m, 'read', user.scopes)) a.push('read');
+      if (can(user.role, m, 'write', user.scopes)) a.push('write');
       if (a.length) mine[m] = a;
     }
     // Resolve superadmin's implicit full access into an explicit map for display.

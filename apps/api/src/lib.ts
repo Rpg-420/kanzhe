@@ -1,4 +1,6 @@
+import type { Prisma } from '@prisma/client';
 import { assertPublicUrl } from './lib/url-guard';
+import { safeFetch } from './lib/safe-fetch';
 
 /** Shared helpers: slugs + the archive-first stream probe (Phase-1 port). */
 export function slugify(input: string, prefix = ''): string {
@@ -21,6 +23,72 @@ export function why(err: unknown): string {
   const first = text.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? '';
   return first.length > 200 ? `${first.slice(0, 197)}…` : first;
 }
+
+/**
+ * Coerce a JSON body value to a boolean. `Boolean('false')` is `true`, so the
+ * naive cast published private playlists (`isPublic: Boolean(body.isPublic)`),
+ * enabled sources and switched kid mode ON when the client sent the string
+ * "false". Only real booleans and the literal strings/numbers count; anything
+ * else falls back to the declared default.
+ */
+export function asBool(value: unknown, fallback = false): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value === 1 ? true : value === 0 ? false : fallback;
+  if (typeof value === 'string') {
+    const text = value.trim().toLowerCase();
+    if (text === 'true' || text === '1') return true;
+    if (text === 'false' || text === '0') return false;
+  }
+  return fallback;
+}
+
+/**
+ * Track columns that are server-internal and must never leave the API:
+ * `sourceUrl` is a filesystem path for locally imported tracks, `searchText` is
+ * the folded search corpus, `sourceId` is the upstream id and `syncedLyrics` is
+ * served separately by `GET /tracks/:id/lyrics`. Every public track payload goes
+ * through `publicTrack`/`publicTracks` — `GET /tracks` already selected a subset,
+ * but the detail/rails/artist/playlist routes returned the raw row.
+ *
+ * `gainDb`/`peak` are intentionally NOT here: a player needs them to normalise
+ * loudness, and they describe the audio, not the server.
+ *
+ * `waveform` IS here: 200 peak columns per row would bloat every detail/list
+ * payload, and it has its own endpoint (`GET /tracks/:id/waveform`), so the
+ * public track shape is unchanged by the profile being cached.
+ */
+export const TRACK_SECRET_KEYS = ['sourceUrl', 'searchText', 'sourceId', 'syncedLyrics', 'waveform'] as const;
+
+export function publicTrack<T extends object>(track: T): T {
+  const copy = { ...track } as Record<string, unknown>;
+  for (const key of TRACK_SECRET_KEYS) delete copy[key];
+  return copy as T;
+}
+
+export function publicTracks<T extends object>(tracks: T[]): T[] {
+  return tracks.map((track) => publicTrack(track));
+}
+
+/** The subset of a Track row any client may receive (same keys publicTrack keeps). */
+export const TRACK_PUBLIC_SELECT = {
+  id: true,
+  slug: true,
+  title: true,
+  artistName: true,
+  artistId: true,
+  albumTitle: true,
+  coverUrl: true,
+  streamUrl: true,
+  duration: true,
+  qualityBitrate: true,
+  source: true,
+  hasMeasuredStream: true,
+  isFeatured: true,
+  /** Loudness normalisation inputs (lib/loudness.ts turns them into a factor). */
+  gainDb: true,
+  peak: true,
+  createdAt: true,
+} satisfies Prisma.TrackSelect;
 
 /**
  * Archive-first gate: a stream URL is only trustworthy if a live Range request
@@ -70,7 +138,7 @@ export async function probeStream(url: string): Promise<boolean> {
   try {
     let current = await assertPublicUrl(url);
     for (let hop = 0; hop < 4; hop += 1) {
-      const res = await fetch(current, {
+      const res = await safeFetch(current, {
         redirect: 'manual',
         headers: { Range: 'bytes=0-511', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
         signal: AbortSignal.timeout(15000),
@@ -91,10 +159,10 @@ export async function probeStream(url: string): Promise<boolean> {
         await res.body?.cancel().catch(() => undefined);
         return false; // error page / JSON API, not audio
       }
-      // A content-type alone is spoofable; require audio magic bytes unless the
-      // server declared a streaming playlist we cannot sniff.
+      // A content-type is client-controlled; the archive-first rule says the bytes
+      // themselves must be audio. The old order accepted `audio/*` without ever
+      // looking at the body, so a page served as `audio/mpeg` entered the archive.
       const head = await readHead(res);
-      if (type.startsWith('audio/') || type.includes('ogg') || type.includes('mpegurl')) return true;
       return looksLikeAudio(head);
     }
     return false; // too many redirects
@@ -109,6 +177,6 @@ export async function probeStream(url: string): Promise<boolean> {
  */
 export function csvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : typeof value === 'string' ? value : JSON.stringify(value);
-  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  const safe = /^\s*[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return `"${safe.replace(/"/g, '""')}"`;
 }

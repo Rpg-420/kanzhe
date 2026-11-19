@@ -1,11 +1,13 @@
 import { prisma } from './db';
-import { retryDueDeliveries } from './webhooks';
+import { retryDueDeliveries, reapStuckDeliveries } from './webhooks';
+import { flushScrobbles } from './lastfm';
 import { fulfilDownloadTasks } from './downloads';
 import { runDueJobs } from './jobs';
 import { purgeOldAudit, AUDIT_RETENTION_KEY } from './audit';
 import { getConfigNumber } from './config';
 import { pruneExpiredSessions } from './auth';
 import { pruneEmptyRooms } from './rooms';
+import { runDuePlaylistRules } from './playlist-rules';
 import { why } from './lib';
 
 /**
@@ -14,8 +16,10 @@ import { why } from './lib';
  * opens the admin panel:
  *
  *   - retry due webhook deliveries (dead-letter backoff)
+ *   - flush due Last.fm scrobbles (same lease/backoff pattern)
  *   - auto-fulfil download tasks the archive can now satisfy
  *   - run due scheduled jobs (source runs, backups, auto-playlists)
+ *   - re-run due auto-playlist rules (the operator rule builder)
  *   - prune audit rows past the configured retention window (at most hourly)
  *
  * Disable with `JAMIO_SCHEDULER=0`. Set `JAMIO_SCHEDULER_MS` to change the tick.
@@ -52,11 +56,13 @@ export function startScheduler(): () => void {
     return () => {};
   }
   const onWebhookFail = makeReporter('[scheduler] webhook sweep failed:');
+  const onScrobbleFail = makeReporter('[scheduler] scrobble sweep failed:');
   const onFulfilFail = makeReporter('[scheduler] fulfil sweep failed:');
   const onJobFail = makeReporter('[scheduler] job sweep failed:');
   const onPurgeFail = makeReporter('[scheduler] audit prune failed:');
   const onSessionFail = makeReporter('[scheduler] session prune failed:');
   const onRoomFail = makeReporter('[scheduler] room prune failed:');
+  const onRuleFail = makeReporter('[scheduler] playlist-rule sweep failed:');
   const onLockFail = makeReporter('[scheduler] lock failed:');
   let running = false;
 
@@ -65,11 +71,27 @@ export function startScheduler(): () => void {
 
   const sweeps = async () => {
     try {
+      // Rows left PENDING by a crash between "created" and "delivered" were never
+      // retried — flip stale ones to FAILED so the backoff sweep picks them up.
+      const reaped = await reapStuckDeliveries();
+      if (reaped > 0) console.log(`[scheduler] re-queued ${reaped} interrupted webhook deliver${reaped === 1 ? 'y' : 'ies'}`);
+    } catch (err) {
+      onWebhookFail.fail(err);
+    }
+    try {
       const retried = await retryDueDeliveries();
       onWebhookFail.ok();
       if (retried > 0) console.log(`[scheduler] retried ${retried} webhook deliver${retried === 1 ? 'y' : 'ies'}`);
     } catch (err) {
       onWebhookFail.fail(err);
+    }
+    // Silent no-op when the server has no Last.fm credentials or nobody linked.
+    try {
+      const scrobbled = await flushScrobbles();
+      onScrobbleFail.ok();
+      if (scrobbled > 0) console.log(`[scheduler] scrobbled ${scrobbled} play(s) to Last.fm`);
+    } catch (err) {
+      onScrobbleFail.fail(err);
     }
     try {
       const fulfilled = await fulfilDownloadTasks();
@@ -85,6 +107,17 @@ export function startScheduler(): () => void {
     } catch (err) {
       onJobFail.fail(err);
     }
+    // Operator-defined auto-playlist rules: daily after 20 h, weekly after 6
+    // days, manual never. At most 5 per tick keeps one sweep cheap. Each due
+    // rule is claimed first with a conditional `lastRunAt` update, so this tick
+    // cannot duplicate a rule an admin (or another replica) already started.
+    try {
+      const rules = await runDuePlaylistRules();
+      onRuleFail.ok();
+      if (rules > 0) console.log(`[scheduler] ran ${rules} playlist rule(s)`);
+    } catch (err) {
+      onRuleFail.fail(err);
+    }
     if (Date.now() - lastPurgeAt >= PURGE_EVERY_MS) {
       try {
         const days = await getConfigNumber(AUDIT_RETENTION_KEY, 0);
@@ -95,6 +128,9 @@ export function startScheduler(): () => void {
         onPurgeFail.ok();
         if (purged > 0) console.log(`[scheduler] pruned ${purged} audit row(s) older than ${days}d`);
       } catch (err) {
+        // A permanently failing prune (missing Config table, DB hiccup) used to
+        // re-run three heavy sweeps on EVERY tick because the clock never moved.
+        lastPurgeAt = Date.now() - PURGE_EVERY_MS + 5 * 60_000; // retry in 5 min
         onPurgeFail.fail(err);
       }
       try {
@@ -118,21 +154,18 @@ export function startScheduler(): () => void {
     if (running) return; // don't overlap a slow sweep in this process
     running = true;
     try {
-      // Session-level advisory locks are tied to one pooled connection, so the
-      // transaction-scoped variant is the one that actually excludes a second
-      // replica for the duration of the sweep.
-      await prisma.$transaction(async (tx) => {
+      // The lock only decides WHICH replica sweeps this tick. It is released as
+      // soon as that is known: holding it for the whole sweep pinned one DB
+      // connection for up to ten minutes and (because the old code ran a source
+      // run inside the transaction) stalled webhook retries cluster-wide.
+      // Cross-replica safety now comes from the atomic claim each sweep does
+      // (webhook lease, download-task claim, job claim).
+      const mine = await prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<Array<{ locked: boolean }>>`SELECT pg_try_advisory_xact_lock(${ADVISORY_LOCK_ID}) AS locked`;
-        if (!rows[0]?.locked) return; // another replica owns this tick
-        await sweeps();
-      }, {
-        // A sweep can legitimately outlive the 5s default: a due source run or
-        // backup job may take minutes, and a large audit prune is not instant.
-        // The old default aborted mid-sweep, which released the replica lock
-        // while work was still running and logged a scary timeout every time.
-        timeout: 10 * 60_000,
-        maxWait: 30_000,
-      });
+        return Boolean(rows[0]?.locked);
+      }, { timeout: 10_000, maxWait: 10_000 });
+      if (!mine) return; // another replica owns this tick
+      await sweeps();
       onLockFail.ok();
     } catch (err) {
       onLockFail.fail(err);

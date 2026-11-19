@@ -8,12 +8,13 @@
  * live database never deletes rows that are not in the snapshot. Accounts whose
  * snapshot had no `passwordHash` (a plaintext backup) are inserted with an
  * unusable placeholder hash, so every one of them must reset its password.
+ * Webhook secrets are never snapshotted, so restored hooks need a rotation.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { prisma } from '../src/db';
-import { backupKey, decryptBackup } from '../src/backup';
+import { backupKey, decryptBackup, BACKUP_TABLES } from '../src/backup';
 
 type Snapshot = {
   version?: number;
@@ -63,27 +64,14 @@ async function main() {
     return { ...user, passwordHash: typeof user.passwordHash === 'string' && user.passwordHash.includes(':') ? user.passwordHash : PLACEHOLDER_HASH };
   });
 
-  // Dependency order: artists before tracks, users before everything user-owned.
-  const order: Array<[string, unknown[]]> = [
-    ['user', users],
-    ['artist', t.artists ?? []],
-    ['track', t.tracks ?? []],
-    ['playlist', t.playlists ?? []],
-    ['playlistItem', t.playlistItems ?? []],
-    ['artistFollow', t.artistFollows ?? []],
-    ['like', t.likes ?? []],
-    ['playEvent', t.playEvents ?? []],
-    ['sourceConfig', t.sourceConfigs ?? []],
-    ['config', t.configs ?? []],
-    ['downloadTask', t.downloadTasks ?? []],
-    ['deviceSync', t.deviceSyncs ?? []],
-    ['scheduledJob', t.scheduledJobs ?? []],
-  ];
-
+  // Dependency order comes from BACKUP_TABLES — the same list the snapshot
+  // walks — so a table can never be captured but not restored.
   let total = 0;
-  for (const [model, rows] of order) {
+  for (const [model, key] of BACKUP_TABLES) {
+    const rows = key === 'users' ? users : (t[key] ?? []);
     if (rows.length === 0) continue;
-    const delegate = (prisma as unknown as Record<string, { createMany?: (args: unknown) => Promise<{ count: number }> }>)[model];
+    const delegateName = model.charAt(0).toLowerCase() + model.slice(1);
+    const delegate = (prisma as unknown as Record<string, { createMany?: (args: unknown) => Promise<{ count: number }> }>)[delegateName];
     if (!delegate?.createMany) {
       console.warn(`[restore] ${model}: createMany در دسترس نیست، رد شد.`);
       continue;

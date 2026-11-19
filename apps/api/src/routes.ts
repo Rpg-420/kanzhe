@@ -2,12 +2,18 @@ import type { FastifyInstance } from 'fastify';
 import { Prisma } from '@prisma/client';
 import crypto from 'node:crypto';
 import { prisma } from './db';
-import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession } from './auth';
-import { slugify, probeStream } from './lib';
-import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText } from './lib/search-core';
+import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions } from './auth';
+import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT } from './lib';
+import { normalizeFa, buildTrackSearchText, trackSearchArms } from './lib/search-core';
 import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
+import { asWaveform, computeWaveform } from './lib/waveform';
+import { FfmpegUnavailableError } from './lib/loudness-scan';
+import { resolveMeasurableInput } from './lib/media-input';
 import { canEditPlaylist, canManagePlaylist, isMemberRole, playlistRole } from './playlist-access';
+import { requirePermission, hasPersonalAccess } from './acl';
+import { enqueueScrobble } from './lastfm';
+import { buildM3U, jalaliYearOfTehran, jalaliYearStartUtc } from '@jamiomusic/core';
 
 export async function registerRoutes(app: FastifyInstance) {
   // ── source registry (public) ─────────────────────────────────────────────
@@ -45,22 +51,32 @@ export async function registerRoutes(app: FastifyInstance) {
     // registrant wins" keeps a local `docker compose up` usable, but on a public
     // host it hands superadmin to whoever finds the server first — warn loudly.
     const bootstrapEmail = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
-    const isFirst = (await prisma.user.count()) === 0;
-    const role = bootstrapEmail ? (normalizedEmail === bootstrapEmail ? 'superadmin' : 'user') : isFirst ? 'superadmin' : 'user';
-    if (!bootstrapEmail && isFirst) {
-      console.warn('[auth] ADMIN_BOOTSTRAP_EMAIL is not set — the first registered account became superadmin.');
-    }
-
-    const user = await prisma.user.create({
-      data: {
-        email: normalizedEmail,
-        displayName: displayName.trim(),
-        passwordHash: await hashPassword(password),
-        role,
-      },
+    // The count() and the create used to run as separate statements, so two
+    // simultaneous first registrations both saw an empty table and BOTH became
+    // superadmin. Serializable isolation 500'd under a 4-way race in testing
+    // (the abort surfaced as a generic transaction error), so the registrations
+    // are serialized with a Postgres transaction-scoped advisory lock instead:
+    // whichever session takes the lock first sees the truly-empty table; the
+    // rest then see it non-empty and become plain users. Exactly one wins.
+    const user = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(74291)`;
+      const isFirst = (await tx.user.count()) === 0;
+      const role = bootstrapEmail ? (normalizedEmail === bootstrapEmail ? 'superadmin' : 'user') : isFirst ? 'superadmin' : 'user';
+      if (!bootstrapEmail && isFirst) {
+        console.warn('[auth] ADMIN_BOOTSTRAP_EMAIL is not set — the first registered account became superadmin.');
+      }
+      return tx.user.create({
+        data: {
+          email: normalizedEmail,
+          displayName: displayName.trim(),
+          passwordHash: await hashPassword(password),
+          role,
+        },
+        select: { id: true, email: true, displayName: true, role: true },
+      });
     });
     const { token } = await createSession(user.id);
-    return { token, user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role } };
+    return { token, user };
   });
 
   app.post('/api/v1/auth/login', {
@@ -102,6 +118,86 @@ export async function registerRoutes(app: FastifyInstance) {
     return { user };
   });
 
+  /**
+   * Change the password and drop every OTHER session — the point of rotating a
+   * leaked password is that the attacker's session stops working. There was no
+   * route for this at all, so a user could never rotate a compromised password.
+   */
+  app.post('/api/v1/auth/password', {
+    schema: {
+      body: {
+        type: 'object',
+        required: ['currentPassword', 'newPassword'],
+        properties: {
+          currentPassword: { type: 'string', minLength: 1, maxLength: 200 },
+          newPassword: { type: 'string', minLength: 8, maxLength: 200 },
+        },
+      },
+    },
+  }, async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!bearerToken(req.headers)) return reply.code(400).send({ error: 'این عملیات با کلید API ممکن نیست؛ با رمز وارد شو.' });
+    const { currentPassword, newPassword } = (req.body ?? {}) as { currentPassword?: unknown; newPassword?: unknown };
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+      return reply.code(400).send({ error: 'رمز فعلی و رمز جدید لازم است.' });
+    }
+    if (newPassword.length < 8 || newPassword.length > 200) {
+      return reply.code(400).send({ error: 'رمز جدید باید حداقل ۸ کاراکتر باشد.' });
+    }
+    if (newPassword === currentPassword) return reply.code(400).send({ error: 'رمز جدید با رمز فعلی یکی است.' });
+    const row = await prisma.user.findUnique({ where: { id: user.id }, select: { passwordHash: true } });
+    if (!row || !(await verifyPassword(currentPassword, row.passwordHash))) {
+      return reply.code(401).send({ error: 'رمز فعلی درست نیست.' });
+    }
+    await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(newPassword) } });
+    // Keep the session that asked for the change, kill the rest.
+    const revoked = await revokeAllSessions(user.id, bearerToken(req.headers));
+    return { ok: true, revokedSessions: revoked };
+  });
+
+  /** Sign out on every device (sessions only — API keys are separate, revocable in the panel). */
+  app.post('/api/v1/auth/logout-all', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const revoked = await revokeAllSessions(user.id);
+    return { ok: true, revokedSessions: revoked };
+  });
+
+  /**
+   * Self-service account deletion (GDPR-style "right to erasure"). Every User
+   * relation cascades, so the row and its data go in one statement; the password
+   * is required so a borrowed session cannot destroy the account.
+   */
+  app.delete('/api/v1/auth/account', {
+    schema: {
+      body: {
+        type: 'object',
+        required: ['password', 'confirm'],
+        properties: {
+          password: { type: 'string', minLength: 1, maxLength: 200 },
+          confirm: { type: 'string' },
+        },
+      },
+    },
+  }, async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { password, confirm } = (req.body ?? {}) as { password?: unknown; confirm?: unknown };
+    if (typeof password !== 'string') return reply.code(400).send({ error: 'رمز عبور لازم است.' });
+    if (confirm !== 'DELETE') return reply.code(400).send({ error: 'برای تأیید، عبارت DELETE را بفرست.' });
+    const row = await prisma.user.findUnique({ where: { id: user.id }, select: { passwordHash: true, role: true } });
+    if (!row || !(await verifyPassword(password, row.passwordHash))) {
+      return reply.code(401).send({ error: 'رمز عبور درست نیست.' });
+    }
+    // Never let the last superadmin erase the only way back in.
+    if (row.role === 'superadmin' && (await prisma.user.count({ where: { role: 'superadmin' } })) <= 1) {
+      return reply.code(409).send({ error: 'آخرین سوپرادمین را نمی‌توان حذف کرد.' });
+    }
+    await prisma.user.delete({ where: { id: user.id } });
+    return { ok: true };
+  });
+
   // ── tracks ──────────────────────────────────────────────────────────────
   app.get('/api/v1/tracks', {
     schema: {
@@ -119,11 +215,9 @@ export async function registerRoutes(app: FastifyInstance) {
     const { q, ids, limit, offset } = (req.query ?? {}) as { q?: string; ids?: string; limit?: string | number; offset?: string | number };
     const take = Math.min(Math.max(Number(limit) || 100, 1), 200);
     const skip = Math.max(Number(offset) || 0, 0);
-    const select = {
-      id: true, slug: true, title: true, artistName: true, albumTitle: true,
-      coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true,
-      source: true, sourceId: true, isFeatured: true, artistId: true,
-    } as const;
+    // One definition of "what a client may see of a Track" (lib.TRACK_PUBLIC_SELECT);
+    // this list used to carry its own copy and drift from the other routes.
+    const select = TRACK_PUBLIC_SELECT;
 
     // Queue hydration: DeviceSync stores only track ids, so the player asks for
     // exactly those rows and relies on the response order to rebuild its queue.
@@ -145,17 +239,9 @@ export async function registerRoutes(app: FastifyInstance) {
 
     // Persian skeleton search (came from the jamio platform): the folded query and
     // its consonant skeleton match the precomputed, trigram-indexed `searchText`
-    // column — matching happens in Postgres, not by walking the whole table.
-    const qNorm = normalizeFa(raw);
-    const qSkel = skeleton(raw);
-    const qLatin = skeleton(latinToPersian(raw));
-    const or: Prisma.TrackWhereInput[] = [
-      { searchText: { contains: qNorm } },
-      { title: { contains: raw, mode: 'insensitive' } },
-      { artistName: { contains: raw, mode: 'insensitive' } },
-    ];
-    if (qSkel.length >= 3) or.push({ searchText: { contains: qSkel } });
-    if (qLatin.length >= 3 && qLatin !== qSkel) or.push({ searchText: { contains: qLatin } });
+    // column — matching happens in Postgres, not by walking the whole table. The
+    // arms come from lib/search-core so the Telegram bot folds identically.
+    const or = trackSearchArms(raw);
 
     const tracks = await prisma.track.findMany({
       where: { OR: or },
@@ -175,13 +261,54 @@ export async function registerRoutes(app: FastifyInstance) {
       include: { artist: { select: { id: true, name: true, slug: true, avatarUrl: true } } },
     });
     if (!track) return reply.code(404).send({ error: 'not found' });
-    return { track };
+    return { track: publicTrack(track) };
+  });
+
+  /**
+   * Seek-bar profile for one track (public — the read tier every other track
+   * endpoint uses: no auth, the baseline limiter).
+   *
+   * `Track.waveform` is the only source a client ever sees; the public track
+   * payload stays unchanged, so a list of 200 tracks never carries 200 numbers
+   * each. A cache miss resolves a measurable input the same way the loudness
+   * route does, computes once, persists, and returns.
+   */
+  app.get('/api/v1/tracks/:id/waveform', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const track = await prisma.track.findUnique({
+      where: { id },
+      select: { id: true, waveform: true, sourceUrl: true, streamUrl: true },
+    });
+    if (!track) return reply.code(404).send({ error: 'not found' });
+    const cached = asWaveform(track.waveform);
+    if (cached) return { bins: cached };
+
+    const source = await resolveMeasurableInput(track);
+    // `/api/v1/media/...` paths resolve to this server, and a track with no
+    // local file and no public stream has nothing to profile — say so instead of
+    // inventing a flat line.
+    if ('error' in source) return reply.code(404).send({ error: 'no measurable audio source for this track' });
+
+    let bins: number[];
+    try {
+      bins = await computeWaveform(source.input);
+    } catch (err) {
+      if (err instanceof FfmpegUnavailableError) return reply.code(503).send({ error: err.message });
+      return reply.code(502).send({ error: String((err as Error)?.message ?? 'waveform failed').slice(0, 300) });
+    }
+
+    // Cache it so the next read is a plain row fetch. A failed write must not
+    // fail the response: the client already has the peaks it asked for.
+    await prisma.track.update({ where: { id }, data: { waveform: bins } }).catch(() => null);
+    return { bins };
   });
 
   /** Import by URL — the archive-first gate runs here: probe then store. */
   app.post('/api/v1/tracks/import-url', async (req, reply) => {
-    const user = await userFromRequest(req);
-    if (!user || !['superadmin', 'editor'].includes(user.role)) return reply.code(403).send({ error: 'unauthorized' });
+    // Route through the ACL matrix (not an inline role list) so it matches every
+    // other track write: editors/superadmins pass, and a `tracks:write` API key
+    // is honoured too — the old check denied a correctly scoped bot.
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const body = (req.body ?? {}) as { title?: string; artistName?: string; streamUrl?: string; coverUrl?: string; albumTitle?: string; source?: string };
     const title = body.title?.trim();
     const artistName = body.artistName?.trim();
@@ -201,22 +328,43 @@ export async function registerRoutes(app: FastifyInstance) {
     }
     if (!artist) return reply.code(500).send({ error: 'artist create failed' });
 
-    const track = await prisma.track.upsert({
-      where: { sourceId: `manual-${slugify(`${artistName}-${title}`)}` },
-      update: { streamUrl, coverUrl: body.coverUrl ?? null, hasMeasuredStream: true, searchText: buildTrackSearchText(title, artistName) },
-      create: {
-        slug: slugify(`${artistName}-${title}`, 'rjplay'),
-        title, artistName, artistId: artist.id,
-        coverUrl: body.coverUrl ?? null,
-        streamUrl,
-        qualityBitrate: 320,
-        source: body.source ?? 'LOCAL',
-        sourceId: `manual-${slugify(`${artistName}-${title}`)}`,
-        hasMeasuredStream: true,
-        albumTitle: body.albumTitle ?? null,
-        searchText: buildTrackSearchText(title, artistName),
-      },
-    });
+    // Identity is the unique (title, artistName) pair — the same key the
+    // sourcer's persist() uses. Upserting by a fabricated sourceId let two
+    // spellings of one song create two rows; a slug collision aborted the import.
+    const normalizedTitle = title.trim();
+    const normalizedArtist = artistName.trim();
+    const baseSlug = slugify(`${normalizedArtist}-${normalizedTitle}`, 'rjplay');
+    const identity = { title: normalizedTitle, artistName: normalizedArtist };
+    const searchText = buildTrackSearchText(normalizedTitle, normalizedArtist);
+    const update = { streamUrl, coverUrl: body.coverUrl ?? null, hasMeasuredStream: true, searchText };
+    const create = {
+      slug: baseSlug,
+      title: normalizedTitle,
+      artistName: normalizedArtist,
+      artistId: artist.id,
+      coverUrl: body.coverUrl ?? null,
+      streamUrl,
+      qualityBitrate: 320,
+      source: body.source ?? 'LOCAL',
+      sourceId: `manual-${baseSlug}`,
+      hasMeasuredStream: true,
+      albumTitle: body.albumTitle ?? null,
+      searchText,
+    };
+    let track: { id: string; qualityBitrate: number };
+    try {
+      track = await prisma.track.upsert({ where: { title_artistName: identity }, update, create });
+    } catch (err) {
+      if ((err as { code?: string })?.code !== 'P2002') throw err;
+      // A different row owns the slug/sourceId: keep the identity and retry
+      // with fresh unique keys instead of losing the track.
+      const slug = `${baseSlug}-${Date.now().toString(36)}`;
+      track = await prisma.track.upsert({
+        where: { title_artistName: identity },
+        update,
+        create: { ...create, slug, sourceId: `manual-${slug}` },
+      });
+    }
     await recordVariant(track.id, streamUrl, track.qualityBitrate, body.source ?? 'LOCAL').catch(() => null);
     return { track };
   });
@@ -228,7 +376,10 @@ export async function registerRoutes(app: FastifyInstance) {
   }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const user = await userFromRequest(req);
-    const track = await prisma.track.findUnique({ where: { id }, select: { id: true } });
+    const track = await prisma.track.findUnique({
+      where: { id },
+      select: { id: true, title: true, artistName: true, albumTitle: true, duration: true },
+    });
     if (!track) return reply.code(404).send({ error: 'not found' });
     // Family profiles: a play may also be attributed to a profile, when the
     // caller names one it owns. The global PlayEvent keeps analytics whole.
@@ -236,28 +387,71 @@ export async function registerRoutes(app: FastifyInstance) {
     const ownedProfile = user && typeof profileId === 'string' && profileId
       ? await prisma.profile.findFirst({ where: { id: profileId, userId: user.id }, select: { id: true } })
       : null;
+    // Honest counting: a single listen can fire this endpoint more than once (a
+    // resume, a re-focused tab, a double-tap). For an identified listener, ignore
+    // a re-report of the same track inside a short window. Guests (userId null)
+    // are not deduped here — collapsing them would undercount real listeners; the
+    // per-IP rate limit is their ceiling. Genuine repeat plays past the window
+    // still count, so the window stays well under a song's length.
+    const PLAY_DEDUPE_MS = 30_000;
+    if (user) {
+      const since = new Date(Date.now() - PLAY_DEDUPE_MS);
+      const recent = await prisma.playEvent.findFirst({
+        where: { userId: user.id, trackId: id, playedAt: { gte: since } },
+        select: { id: true },
+      });
+      if (recent) return { ok: true, deduped: true };
+    }
     await prisma.$transaction(async (tx) => {
       await tx.playEvent.create({ data: { trackId: id, userId: user?.id ?? null } });
       if (ownedProfile) await tx.profilePlay.create({ data: { profileId: ownedProfile.id, trackId: id } });
     });
+    // Last.fm is opt-in and best-effort: the enqueue runs after the play is
+    // recorded, and `enqueueScrobble` swallows its own failures, so a slow or
+    // broken Last.fm can never affect the play response.
+    if (user) void enqueueScrobble(user.id, track);
     return { ok: true };
   });
 
   // ── platform rails (measured only: counts from real tables) ──────────────
-  app.get('/api/v1/rails', async (req, reply) => {
+  app.get('/api/v1/rails', async (req) => {
     const user = await userFromRequest(req);
 
     // Weekly top: real play events in the last 7 days
     const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000);
-    const topRows = await prisma.playEvent.groupBy({
-      by: ['trackId'],
-      where: { playedAt: { gte: weekAgo } },
-      _count: true,
-      orderBy: { _count: { trackId: 'desc' } },
-      take: 10,
-    });
+    // The three rails begin from independent reads, so run them concurrently
+    // instead of three sequential round-trips to Postgres.
+    const [topRows, recent, featured] = await Promise.all([
+      prisma.playEvent.groupBy({
+        by: ['trackId'],
+        where: { playedAt: { gte: weekAgo } },
+        _count: true,
+        orderBy: { _count: { trackId: 'desc' } },
+        take: 10,
+      }),
+      user
+        ? prisma.playEvent.findMany({
+            where: { userId: user.id },
+            orderBy: { playedAt: 'desc' },
+            take: 30,
+            include: { track: { select: { artistName: true } } },
+          })
+        : Promise.resolve([] as never[]),
+      prisma.track.findMany({ where: { isFeatured: true }, take: 12 }),
+    ]);
+
+    // Round 2: hydrate the two rails that depend on round-1 ids, again in parallel.
     const topIds = topRows.map((r) => r.trackId);
-    const weeklyRows = topIds.length ? await prisma.track.findMany({ where: { id: { in: topIds } } }) : [];
+    const artists = [...new Set(recent.map((e) => e.track.artistName))].slice(0, 5);
+    const [weeklyRows, dailyMix] = await Promise.all([
+      topIds.length ? prisma.track.findMany({ where: { id: { in: topIds } } }) : Promise.resolve([]),
+      artists.length
+        ? prisma.track.findMany({
+            where: { artistName: { in: artists }, NOT: { id: { in: recent.map((e) => e.trackId) } } },
+            take: 12,
+          })
+        : Promise.resolve([]),
+    ]);
     // `findMany({ in })` does not preserve the groupBy ranking; rebuild it so
     // "weekly top" is actually ordered by plays.
     const weeklyById = new Map(weeklyRows.map((row) => [row.id, row]));
@@ -266,45 +460,54 @@ export async function registerRoutes(app: FastifyInstance) {
       return row ? [row] : [];
     });
 
-    // Personal daily mix: artists from recent plays whose other tracks we host
-    let dailyMix: typeof weeklyTracks = [];
-    if (user) {
-      const recent = await prisma.playEvent.findMany({
-        where: { userId: user.id },
-        orderBy: { playedAt: 'desc' },
-        take: 30,
-        include: { track: { select: { artistName: true } } },
-      });
-      const artists = [...new Set(recent.map((e) => e.track.artistName))].slice(0, 5);
-      if (artists.length) {
-        dailyMix = await prisma.track.findMany({
-          where: { artistName: { in: artists }, NOT: { id: { in: recent.map((e) => e.trackId) } } },
-          take: 12,
-        });
-      }
-    }
-
-    // Featured (admin/curator flag) as a third rail
-    const featured = await prisma.track.findMany({ where: { isFeatured: true }, take: 12 });
-
     return {
-      weeklyTop: weeklyTracks,
-      dailyMix,
-      featured,
+      weeklyTop: publicTracks(weeklyTracks),
+      dailyMix: publicTracks(dailyMix),
+      featured: publicTracks(featured),
       meta: { weeklyTopMeasured: topIds.length > 0 },
     };
   });
 
+  /** Artist autocomplete — the search box offers artists alongside tracks. */
+  app.get('/api/v1/artists', {
+    schema: {
+      querystring: {
+        type: 'object',
+        properties: {
+          q: { type: 'string', maxLength: 200 },
+          limit: { type: 'integer', minimum: 1, maximum: 20 },
+        },
+      },
+    },
+  }, async (req) => {
+    const { q, limit } = (req.query ?? {}) as { q?: string; limit?: string | number };
+    const take = Math.min(Math.max(Number(limit) || 5, 1), 20);
+    const raw = q?.trim();
+    if (!raw) return { artists: [] };
+    // Same Persian folding as track search (ي/ك variants); artist names are
+    // short, so a contains match on the raw + folded form is enough.
+    const qNorm = normalizeFa(raw);
+    const artists = await prisma.artist.findMany({
+      where: { OR: [{ name: { contains: raw, mode: 'insensitive' } }, { name: { contains: qNorm } }] },
+      select: { id: true, name: true, slug: true, avatarUrl: true },
+      orderBy: { name: 'asc' },
+      take,
+    });
+    return { artists };
+  });
+
   app.get('/api/v1/artists/by-slug/:slug', async (req, reply) => {
     const { slug } = req.params as { slug: string };
+    // find-my-way already percent-decodes path params; decoding a second time
+    // throws on a literal '%' and mangles names containing escape sequences.
     const artist = await prisma.artist.findFirst({
-      where: { OR: [{ slug }, { name: { equals: decodeURIComponent(slug), mode: 'insensitive' } }] },
+      where: { OR: [{ slug }, { name: { equals: slug, mode: 'insensitive' } }] },
       include: { tracks: { orderBy: { createdAt: 'desc' }, take: 60 } },
     });
     if (!artist) return reply.code(404).send({ error: 'not found' });
     return {
       artist: { id: artist.id, name: artist.name, slug: artist.slug, avatarUrl: artist.avatarUrl },
-      tracks: artist.tracks,
+      tracks: publicTracks(artist.tracks),
     };
   });
 
@@ -317,7 +520,7 @@ export async function registerRoutes(app: FastifyInstance) {
     if (!artist) return reply.code(404).send({ error: 'not found' });
     return {
       artist: { id: artist.id, name: artist.name, slug: artist.slug, avatarUrl: artist.avatarUrl },
-      tracks: artist.tracks,
+      tracks: publicTracks(artist.tracks),
     };
   });
 
@@ -325,6 +528,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/tracks/:id/like', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id } = req.params as { id: string };
     // Without this check the insert violates the FK and Fastify answers 500.
     const track = await prisma.track.findUnique({ where: { id }, select: { id: true } });
@@ -336,6 +540,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete('/api/v1/tracks/:id/like', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id } = req.params as { id: string };
     await prisma.like.deleteMany({ where: { userId: user.id, trackId: id } });
     return { ok: true };
@@ -344,14 +549,16 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get('/api/v1/likes', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const likes = await prisma.like.findMany({ where: { userId: user.id }, include: { track: true }, orderBy: { createdAt: 'desc' } });
-    return { tracks: likes.map((l) => l.track) };
+    return { tracks: publicTracks(likes.map((l) => l.track)) };
   });
 
   // ── playlists ───────────────────────────────────────────────────────────
   app.get('/api/v1/playlists', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const playlists = await prisma.playlist.findMany({
       where: { OR: [{ ownerId: user.id }, { members: { some: { userId: user.id } } }] },
       include: {
@@ -365,18 +572,37 @@ export async function registerRoutes(app: FastifyInstance) {
       playlists: playlists.map((playlist) => {
         const role = playlistRole(playlist.ownerId, user.id, playlist.members.find((m) => m.userId === user.id));
         const { inviteCode, inviteRole, ...rest } = playlist;
-        return { ...rest, role, ...(role === 'owner' ? { inviteCode, inviteRole } : {}) };
+        return {
+          ...rest,
+          items: rest.items.map((item) => ({ ...item, track: publicTrack(item.track) })),
+          role,
+          ...(role === 'owner' && user.kind === 'session' ? { inviteCode, inviteRole } : {}),
+        };
       }),
     };
   });
 
-  app.post('/api/v1/playlists', async (req, reply) => {
+  app.post('/api/v1/playlists', {
+    // A typed body makes the contract explicit and stops the `isPublic: "false"`
+    // class at the edge (AJV coerces "false" → false for a boolean property).
+    schema: {
+      body: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', minLength: 2, maxLength: 80 },
+          description: { type: ['string', 'null'], maxLength: 500 },
+          isPublic: { type: 'boolean' },
+        },
+      },
+    },
+  }, async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { title, description, isPublic } = (req.body ?? {}) as Record<string, unknown>;
     if (typeof title !== 'string' || title.trim().length < 2) return reply.code(400).send({ error: 'عنوان پلیلیست لازم است.' });
     const playlist = await prisma.playlist.create({
-      data: { ownerId: user.id, title: title.trim(), description: typeof description === 'string' ? description : null, isPublic: Boolean(isPublic) },
+      data: { ownerId: user.id, title: title.trim(), description: typeof description === 'string' ? description : null, isPublic: asBool(isPublic) },
     });
     return { playlist };
   });
@@ -385,7 +611,25 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get('/api/v1/playlists/discover', async () => {
     const playlists = await prisma.playlist.findMany({
       where: { isPublic: true, items: { some: {} } },
-      include: { items: { orderBy: { position: 'asc' }, include: { track: true } } },
+      // Explicit select: the raw row carries `inviteCode`, and a leaked invite
+      // code let an anonymous visitor join any public playlist as `editor`.
+      select: {
+        id: true,
+        ownerId: true,
+        title: true,
+        description: true,
+        coverUrl: true,
+        isAuto: true,
+        autoKind: true,
+        createdAt: true,
+        updatedAt: true,
+        owner: { select: { id: true, displayName: true } },
+        items: {
+          orderBy: { position: 'asc' },
+          take: 100,
+          select: { id: true, position: true, track: { select: { id: true, slug: true, title: true, artistName: true, coverUrl: true, duration: true } } },
+        },
+      },
       orderBy: { updatedAt: 'desc' },
       take: 20,
     });
@@ -410,27 +654,50 @@ export async function registerRoutes(app: FastifyInstance) {
   /** One playlist: public lists are readable, private ones need a role. */
   app.get('/api/v1/playlists/:id', async (req, reply) => {
     const viewer = await userFromRequest(req);
+    if (viewer && !hasPersonalAccess(viewer)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, viewer?.id ?? null);
     if (!found) return reply.code(404).send({ error: 'not found' });
     const { playlist, role } = found;
     if (!playlist.isPublic && !role) return reply.code(404).send({ error: 'not found' });
-    const { inviteCode, inviteRole, ...rest } = playlist;
+    const { inviteCode, inviteRole, members, ...rest } = playlist;
+    // Collaborator identities are for the people who share the list. A public
+    // playlist is readable by anyone with the link, so an anonymous visitor got
+    // the full member list (ids + display names) — a privacy leak with no
+    // product value. Non-members now get a count instead.
+    const visibleMembers = role ? members : [];
     return {
       playlist: {
         ...rest,
+        // Same reason the list endpoint selects explicitly: `sourceUrl` on a
+        // locally imported track is a server path, not a client field.
+        items: rest.items.map((item) => ({ ...item, track: publicTrack(item.track) })),
+        members: visibleMembers,
+        memberCount: members.length,
         role,
         canEdit: canEditPlaylist(role),
         canManage: canManagePlaylist(role),
-        ...(role === 'owner' ? { inviteCode, inviteRole } : {}),
+        ...(role === 'owner' && viewer?.kind === 'session' ? { inviteCode, inviteRole } : {}),
       },
     };
   });
 
   /** Owner edits metadata (collaborators cannot rename or publish). */
-  app.patch('/api/v1/playlists/:id', async (req, reply) => {
+  app.patch('/api/v1/playlists/:id', {
+    schema: {
+      body: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', minLength: 2, maxLength: 80 },
+          description: { type: ['string', 'null'], maxLength: 500 },
+          isPublic: { type: 'boolean' },
+        },
+      },
+    },
+  }, async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -452,6 +719,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete('/api/v1/playlists/:id', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -464,6 +732,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/playlists/:id/members', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -487,6 +756,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.patch('/api/v1/playlists/:id/members/:userId', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id, userId } = req.params as { id: string; userId: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -502,6 +772,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete('/api/v1/playlists/:id/members/:userId', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id, userId } = req.params as { id: string; userId: string };
     if (userId !== user.id) {
       const found = await playlistWithRole(id, user.id);
@@ -516,6 +787,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/playlists/:id/invite', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -531,12 +803,15 @@ export async function registerRoutes(app: FastifyInstance) {
     }
     if (!inviteCode) return reply.code(503).send({ error: 'ساخت کد دعوت ممکن نشد.' });
     await prisma.playlist.update({ where: { id }, data: { inviteCode, inviteRole: role } });
-    return { inviteCode, inviteRole: role };
+    // A scoped key may rotate a code but only a session may read the secret;
+    // the owner session gets it from the playlist detail route.
+    return { ok: true, ...(user.kind === 'session' ? { inviteCode, inviteRole: role } : {}) };
   });
 
   app.delete('/api/v1/playlists/:id/invite', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -551,6 +826,7 @@ export async function registerRoutes(app: FastifyInstance) {
   }, async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const body = (req.body ?? {}) as { code?: unknown };
     const code = typeof body.code === 'string' ? body.code.trim().toLowerCase() : '';
     if (!code) return reply.code(400).send({ error: 'کد دعوت لازم است.' });
@@ -575,6 +851,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/playlists/import', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const body = (req.body ?? {}) as { title?: string; text?: string; isPublic?: boolean };
     const text = typeof body.text === 'string' ? body.text : '';
     const lines = text
@@ -591,19 +868,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const artistWhere = (a: string): Prisma.TrackWhereInput => ({
       OR: [{ artistName: { contains: a, mode: 'insensitive' } }, { searchText: { contains: normalizeFa(a) } }],
     });
-    const looseWhere = (q: string): Prisma.TrackWhereInput => {
-      const qNorm = normalizeFa(q);
-      const qSkel = skeleton(q);
-      const qLatin = skeleton(latinToPersian(q));
-      const or: Prisma.TrackWhereInput[] = [
-        { searchText: { contains: qNorm } },
-        { title: { contains: q, mode: 'insensitive' } },
-        { artistName: { contains: q, mode: 'insensitive' } },
-      ];
-      if (qSkel.length >= 3) or.push({ searchText: { contains: qSkel } });
-      if (qLatin.length >= 3 && qLatin !== qSkel) or.push({ searchText: { contains: qLatin } });
-      return { OR: or };
-    };
+    const looseWhere = (q: string): Prisma.TrackWhereInput => ({ OR: trackSearchArms(q) });
     const matchLine = async (cleaned: string) => {
       const parts = cleaned.split(/\s+[–—]\s+|\s+-\s+|\t|\s*\|\s*/).map((s) => s.trim()).filter(Boolean);
       if (parts.length >= 2) {
@@ -631,7 +896,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
     if (matched.length === 0) return reply.code(422).send({ error: 'هیچ تِرکی تطبیق داده نشد.', unmatched, matched: [] });
     const title = (typeof body.title === 'string' && body.title.trim() ? body.title.trim() : `ورودی ${new Date().toISOString().slice(0, 10)}`).slice(0, 80);
-    const playlist = await prisma.playlist.create({ data: { ownerId: user.id, title, description: 'واردشده از فهرست متنی', isPublic: Boolean(body.isPublic) } });
+    const playlist = await prisma.playlist.create({ data: { ownerId: user.id, title, description: 'واردشده از فهرست متنی', isPublic: asBool(body.isPublic) } });
     await prisma.playlistItem.createMany({
       data: matched.map((m, i) => ({ playlistId: playlist.id, trackId: m.trackId, position: i })),
       skipDuplicates: true,
@@ -642,14 +907,22 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/playlists/:id/items', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id } = req.params as { id: string };
-    const { trackId } = (req.body ?? {}) as { trackId?: string };
-    if (!trackId) return reply.code(400).send({ error: 'trackId لازم است.' });
+    const { trackId } = (req.body ?? {}) as { trackId?: unknown };
+    // A non-string (or unknown) id used to reach Prisma: an object produced a
+    // P2003 and a 500 that echoed the query and this file's absolute path.
+    if (typeof trackId !== 'string' || trackId.trim() === '') return reply.code(400).send({ error: 'trackId لازم است.' });
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
     if (!found.role) return reply.code(404).send({ error: 'not found' });
     if (!canEditPlaylist(found.role)) return reply.code(403).send({ error: 'این پلی‌لیست برای تو فقط خواندنی است.' });
-    const position = await prisma.playlistItem.count({ where: { playlistId: id } });
+    const exists = await prisma.track.findUnique({ where: { id: trackId }, select: { id: true } });
+    if (!exists) return reply.code(404).send({ error: 'track not found' });
+    // `count()` reuses a position after a delete, so two rows could share one
+    // and the rendered order became non-deterministic.
+    const last = await prisma.playlistItem.aggregate({ where: { playlistId: id }, _max: { position: true } });
+    const position = (last._max.position ?? -1) + 1;
     const item = await prisma.playlistItem.upsert({
       where: { playlistId_trackId: { playlistId: id, trackId } },
       update: {},
@@ -661,6 +934,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete('/api/v1/playlists/:id/items/:itemId', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { id, itemId } = req.params as { id: string; itemId: string };
     const found = await playlistWithRole(id, user.id);
     if (!found || !found.role) return reply.code(404).send({ error: 'not found' });
@@ -669,10 +943,81 @@ export async function registerRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /** Reorder items: the body must be a full permutation of the current ids. */
+  app.post('/api/v1/playlists/:id/reorder', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    const { id } = req.params as { id: string };
+    const found = await playlistWithRole(id, user.id);
+    if (!found || !found.role) return reply.code(404).send({ error: 'not found' });
+    if (!canEditPlaylist(found.role)) return reply.code(403).send({ error: 'این پلی‌لیست برای تو فقط خواندنی است.' });
+    const { itemIds } = (req.body ?? {}) as { itemIds?: unknown };
+    const current = found.playlist.items.map((item) => item.id);
+    if (
+      !Array.isArray(itemIds) ||
+      itemIds.length !== current.length ||
+      new Set(itemIds).size !== current.length ||
+      !itemIds.every((itemId) => typeof itemId === 'string' && current.includes(itemId))
+    ) {
+      return reply.code(400).send({ error: 'فهرست باید جایگشت کامل آیتم‌های فعلی باشد.' });
+    }
+    await prisma.$transaction(
+      (itemIds as string[]).map((itemId, position) => prisma.playlistItem.update({ where: { id: itemId }, data: { position } })),
+    );
+    return { ok: true };
+  });
+
+  /** Export a playlist (M3U for any player, JSON for porting) — same visibility as reading it. */
+  app.get('/api/v1/playlists/:id/export', {
+    schema: {
+      querystring: {
+        type: 'object',
+        properties: { format: { type: 'string', enum: ['m3u', 'json'] } },
+      },
+    },
+  }, async (req, reply) => {
+    const viewer = await userFromRequest(req);
+    if (viewer && !hasPersonalAccess(viewer)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    const { id } = req.params as { id: string };
+    const { format } = (req.query ?? {}) as { format?: string };
+    const found = await playlistWithRole(id, viewer?.id ?? null);
+    if (!found) return reply.code(404).send({ error: 'not found' });
+    const { playlist, role } = found;
+    if (!playlist.isPublic && !role) return reply.code(404).send({ error: 'not found' });
+
+    // Relative media URLs only resolve inside this app; make them absolute so
+    // the exported file plays in any player on any device.
+    const origin = `${req.protocol}://${req.headers.host ?? 'localhost'}`;
+    const entries = playlist.items.map((item) => ({
+      title: item.track.title,
+      artistName: item.track.artistName,
+      duration: item.track.duration,
+      streamUrl: /^https?:\/\//i.test(item.track.streamUrl) ? item.track.streamUrl : `${origin}${item.track.streamUrl}`,
+    }));
+    const safeName = playlist.title.replace(/[\\/:*?"<>|\r\n]+/g, '').trim().slice(0, 60) || 'playlist';
+    const ext = format === 'json' ? 'json' : 'm3u';
+    const disposition = `attachment; filename="playlist.${ext}"; filename*=UTF-8''${encodeURIComponent(`${safeName}.${ext}`)}`;
+    if (format === 'json') {
+      return reply
+        .type('application/json; charset=utf-8')
+        .header('Content-Disposition', disposition)
+        .send({
+          playlist: { id: playlist.id, title: playlist.title, description: playlist.description, createdAt: playlist.createdAt },
+          items: entries,
+        });
+    }
+    return reply
+      .type('audio/x-mpegurl; charset=utf-8')
+      .header('Content-Disposition', disposition)
+      .send(buildM3U(entries));
+  });
+
   // ── recent (real PlayEvents) ────────────────────────────────────────────
   app.get('/api/v1/recent', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const events = await prisma.playEvent.findMany({
       where: { userId: user.id },
       orderBy: { playedAt: 'desc' },
@@ -680,20 +1025,30 @@ export async function registerRoutes(app: FastifyInstance) {
       distinct: ['trackId'],
       include: { track: true },
     });
-    return { tracks: events.map((e) => e.track) };
+    return { tracks: publicTracks(events.map((e) => e.track)) };
   });
 
   // ── Personal Wrapped: a year of real PlayEvents, aggregated ──────────────
   app.get('/api/v1/me/wrapped', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const { year } = (req.query ?? {}) as { year?: string };
     // Iran is UTC+03:30 year-round (no DST since 2022). A "year" is the Jalali
-    // year the UI shows, so the boundary must be Tehran midnight, not UTC.
+    // year the UI shows, so the window runs Nowruz-to-Nowruz in Tehran time —
+    // Gregorian Jan 1 boundaries would split Farvardin across two reports.
     const TEHRAN_OFFSET_MS = 3.5 * 3600 * 1000;
-    const y = Number(year) || new Date(Date.now() + TEHRAN_OFFSET_MS).getUTCFullYear();
-    const start = new Date(Date.UTC(y, 0, 1) - TEHRAN_OFFSET_MS);
-    const end = new Date(Date.UTC(y + 1, 0, 1) - TEHRAN_OFFSET_MS);
+    const requested = Number(year);
+    // An out-of-range year used to fall back to the current one silently; the
+    // client then rendered a report for a year it never asked for.
+    if (year !== undefined && (!Number.isInteger(requested) || requested < 1300 || requested > 2100)) {
+      return reply.code(400).send({ error: 'سال باید بین ۱۳۰۰ و ۲۱۰۰ باشد.' });
+    }
+    const y = Number.isInteger(requested) && requested >= 1300 && requested <= 2100
+      ? requested
+      : jalaliYearOfTehran(new Date());
+    const start = jalaliYearStartUtc(y);
+    const end = jalaliYearStartUtc(y + 1);
     const tehran = (d: Date) => new Date(d.getTime() + TEHRAN_OFFSET_MS);
 
     const events = await prisma.playEvent.findMany({
@@ -726,7 +1081,8 @@ export async function registerRoutes(app: FastifyInstance) {
     const rank = new Map(topIds.map((x, i) => [x[0], i]));
     const topTracks = topRows
       .map((t) => ({ ...t, plays: byTrack.get(t.id) ?? 0 }))
-      .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
+      .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0))
+      .map((t) => publicTrack(t));
 
     const rankList = (m: Map<string, number>) =>
       [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, count]) => ({ name, count }));

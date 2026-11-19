@@ -33,7 +33,7 @@ export const USER_AGENT =
  * `extractMp3s` rather than reusing the regex with `exec`, which would leak
  * `lastIndex` between calls.
  */
-export const MP3_RE = /https?:\/\/[^\s"'<>]+\.mp3/gi;
+export const MP3_RE = /https?:\/\/[^\s"'<>]+\.mp3(?:[?#][^\s"'<>]*)?/gi;
 
 /** The sites the ingest pipeline understands today. */
 export const SOURCES: SourceDef[] = [
@@ -83,6 +83,19 @@ export const rjStream = (slug: string): string =>
 
 /* ── pure parsing helpers ── */
 
+/**
+ * Percent-decode that never throws. Real-world filenames carry literal `%`
+ * ("100%.mp3") or broken escapes; `decodeURIComponent` would abort the whole
+ * ingest batch over one bad URL, so fall back to the raw string instead.
+ */
+export const safeDecode = (s: string): string => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
 /** Drop `[...]` and `(...)` decorations (quality tags, years) and collapse space. */
 export const stripQuality = (s: string): string =>
   s.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
@@ -90,14 +103,14 @@ export const stripQuality = (s: string): string =>
 /** The identity of a track as it appears in a media filename, quality stripped. */
 export const songKey = (u: string): string =>
   stripQuality(
-    decodeURIComponent((u.split('/').pop() || '').replace(/\.mp3$/i, '')),
+    safeDecode((u.split('/').pop() || '').split(/[?#]/)[0].replace(/\.mp3$/i, '')),
   ).toLowerCase();
 
 /** Bitrate implied by a filename; unknown defaults to 320 (the best we assume). */
 export const bitrateOf = (u: string): number => {
-  const d = decodeURIComponent(u);
-  if (/\b64\]|\(64\)|-64\./i.test(d)) return 64;
-  if (/128/.test(d)) return 128;
+  const d = safeDecode(u);
+  if (/(?:^|[^0-9])64(?![0-9])|\(64\)|\[64\]/.test(d)) return 64;
+  if (/(?:^|[^0-9])128(?![0-9])|\(128\)|\[128\]/.test(d)) return 128;
   return 320;
 };
 
@@ -122,12 +135,15 @@ export const extractPostLinks = (
   const re = /href="([^"]+)"/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(html))) {
-    let url = m[1];
-    if (!url.startsWith('http')) url = `${baseUrl}${url.startsWith('/') ? '' : '/'}${url}`;
-    if (!url.startsWith(baseUrl)) continue;
-    if (filter && !filter.test(url)) continue;
-    if (/\.(jpg|jpeg|png|webp|css|js|ico|svg|woff2?)(\?|$)/i.test(url)) continue;
-    out.add(url.split('#')[0]);
+    let url: URL;
+    try { url = new URL(m[1], baseUrl); } catch { continue; }
+    let base: URL;
+    try { base = new URL(baseUrl); } catch { continue; }
+    // A string prefix would accept https://site.example.attacker.com or userinfo tricks.
+    if (url.origin !== base.origin) continue;
+    if (filter && !filter.test(url.toString())) continue;
+    if (/\.(jpg|jpeg|png|webp|css|js|ico|svg|woff2?)(\?|$)/i.test(url.pathname)) continue;
+    out.add(`${url.origin}${url.pathname}`);
   }
   return [...out];
 };
@@ -155,26 +171,42 @@ export interface RadioJavanPost {
  * Pull a RadioJavan song page's identity from its URL + OpenGraph tags. Returns
  * `null` when the URL is not a song page (the caller skips it).
  */
+/** Read a <meta> by property/name in either order and either quote style. */
+function metaContent(html: string, key: string): string | undefined {
+  const re = /<meta\b([^>]*)>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    const attrs = m[1];
+    const keyPattern = new RegExp(
+      `(?:property|name)\\s*=\\s*(["'])(?:og:)?${key}\\1`,
+      'i',
+    );
+    if (!keyPattern.test(attrs)) continue;
+    const content = /content\s*=\s*(["'])(.*?)\1/i.exec(attrs);
+    if (content?.[2]) return content[2];
+  }
+  return undefined;
+}
+
 export const parseRadioJavanPost = (html: string, postUrl: string): RadioJavanPost | null => {
   const m = /\/song\/([a-z0-9-]+)/.exec(postUrl);
   if (!m) return null;
   const slug = m[1];
-  const ogTitle = /<meta property="og:title" content="([^"]+)"/.exec(html)?.[1] ?? slug;
+  const ogTitle = metaContent(html, 'title') ?? slug;
   const by = /^(.*?)\s*(?:-\s*(?:Single|EP|Remix))?\s+by\s+(.+)$/i.exec(ogTitle);
   const title = (by ? by[1] : ogTitle).trim();
   const artist =
     (by
       ? by[2].trim()
-      : decodeURIComponent(
+      : safeDecode(
           (/play\.radiojavan\.com\/artist\/(?!radio)([^"'&/]+)/.exec(html)?.[1] ?? '').replace(
             /\+/g,
             ' ',
           ),
         ).trim()) || 'Unknown Artist';
-  const cover = /<meta property="og:image" content="([^"]+)"/.exec(html)?.[1];
+  const cover = metaContent(html, 'image');
   return { slug, title, artist, cover };
 };
 
 /** The OpenGraph image of a page, if any. */
-export const ogImage = (html: string): string | undefined =>
-  /<meta property="og:image" content="([^"]+)"/.exec(html)?.[1];
+export const ogImage = (html: string): string | undefined => metaContent(html, 'image');

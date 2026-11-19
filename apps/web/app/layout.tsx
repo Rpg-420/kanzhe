@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
-import { cookies } from 'next/headers';
-import { Vazirmatn } from 'next/font/google';
+import { cookies, headers } from 'next/headers';
+// Bundled Vazirmatn (next/font/local): the build never reaches out to Google,
+// so it also works on restricted networks and in offline CI/Docker builds.
+import { vazirmatnVariable } from 'next-persian-fonts/vazirmatn-variable';
 import {
   dir,
   LOCALE_COOKIE,
@@ -15,16 +17,72 @@ import { PlayerDock } from './player-dock';
 import { CommandPalette } from './command-palette';
 import './globals.css';
 
-const vazir = Vazirmatn({ subsets: ['arabic', 'latin'], variable: '--font-vazir' });
-
 /** The visitor's locale, known before the first paint because it is a cookie. */
 async function activeLocale(): Promise<Locale> {
   return resolveLocale((await cookies()).get(LOCALE_COOKIE)?.value);
 }
 
+/**
+ * Origin used to turn the routes' relative OG/Twitter image URLs into absolute
+ * ones — crawlers do not resolve relative URLs. A deploy declares
+ * `NEXT_PUBLIC_WEB_URL`; behind a proxy we fall back to the forwarded host of
+ * the request being rendered. The host header is attacker-controlled, so it is
+ * shape-checked before it becomes a URL.
+ */
+const FALLBACK_ORIGIN = 'http://localhost:3100';
+
+/** Validate a forwarded Host before it is allowed to become an absolute URL. */
+function originFromHost(host: string, hinted: string | undefined): string | null {
+  // Host is attacker-controlled: allow only the characters a host/port can
+  // legally contain, and cap the length so a giant header cannot be echoed.
+  if (!host || host.length > 255 || !/^[A-Za-z0-9.:[\]-]+$/.test(host)) return null;
+
+  const isIpv6 = host.startsWith('[');
+  const close = host.indexOf(']');
+  if (isIpv6 && close < 0) return null;
+  const hostname = isIpv6 ? host.slice(1, close) : host.split(':')[0];
+  if (!hostname) return null;
+  // Bare (unbracketed) IPv6 has more than one colon and cannot be a host:port.
+  if (!isIpv6 && host.split(':').length > 2) return null;
+
+  const portText = isIpv6 ? host.slice(close + 1).replace(/^:/, '') : (host.split(':')[1] ?? '');
+  if (portText && (!/^\d{1,5}$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535)) {
+    return null;
+  }
+
+  const proto = hinted === 'http' || hinted === 'https'
+    ? hinted
+    : /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) ? 'http' : 'https';
+  return `${proto}://${host}`;
+}
+
+async function metadataOrigin(): Promise<string> {
+  // Any of these reads/parses can throw on a hostile or merely malformed
+  // header. A metadata URL must never take the page down with it.
+  try {
+    const explicit = process.env.NEXT_PUBLIC_WEB_URL?.trim();
+    if (explicit) {
+      const parsed = new URL(explicit);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.origin;
+    }
+  } catch {
+    // Fall through to the request's forwarded host.
+  }
+
+  try {
+    const h = await headers();
+    const host = (h.get('x-forwarded-host') ?? h.get('host') ?? '').split(',')[0].trim();
+    const hinted = h.get('x-forwarded-proto')?.split(',')[0].trim();
+    return originFromHost(host, hinted) ?? FALLBACK_ORIGIN;
+  } catch {
+    return FALLBACK_ORIGIN;
+  }
+}
+
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await activeLocale();
   return {
+    metadataBase: new URL(await metadataOrigin()),
     title: `${t(locale, 'appName')} — ${t(locale, 'appTagline')}`,
     description: t(locale, 'appDescription'),
   };
@@ -34,7 +92,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const locale = await activeLocale();
   return (
     <html lang={localeTag(locale)} dir={dir(locale)}>
-      <body className={vazir.variable}>
+      <body className={vazirmatnVariable.variable}>
+        {/* Restore the palette before the first paint. The choice lives in
+            localStorage, which the server cannot read, so an effect alone
+            would flash the default palette on every reload; this runs while
+            the document is still parsing, ahead of anything painting. */}
+        <script dangerouslySetInnerHTML={{ __html: `try{var p=JSON.parse(localStorage.getItem('jm_audio')||'{}');if(p&&p.theme==='oled')document.documentElement.setAttribute('data-theme','oled')}catch(e){}` }} />
         <LocaleProvider initial={locale}>
           <SkipLink />
           <PlayerProvider>

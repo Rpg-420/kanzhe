@@ -18,12 +18,99 @@ import { requirePermission } from './acl';
  *     `restorable: false`. A hash dump in a plaintext file was the original
  *     problem; a snapshot that needs a password reset on restore is the honest
  *     trade-off.
- * `Session`, `ApiKey.keyHash` and the plaintext `Webhook.secret` are always
- * excluded.
+ * `Session`, `ApiKey` and the plaintext `Webhook.secret` are always excluded;
+ * a restored webhook therefore needs a secret rotation. `Room*` rows are
+ * ephemeral runtime state (the hourly sweep deletes memberless rooms) and are
+ * deliberately not snapshotted. Every other model is covered — the offline
+ * coverage test (`backup.test.ts`) fails if a new model drifts out of the list.
  */
 const BACKUP_DIR = path.resolve(process.cwd(), 'backups');
 const NAME_RE = /^[A-Za-z0-9._-]+\.json$/;
 const ALGORITHM = 'aes-256-gcm';
+
+/**
+ * Model → snapshot key, in restore-safe dependency order (parents first). The
+ * snapshot and the restore script both walk this one list, so a table can never
+ * be captured but not restored — or silently skipped by both.
+ */
+export const BACKUP_TABLES = [
+  ['User', 'users'],
+  ['Artist', 'artists'],
+  ['Track', 'tracks'],
+  ['Playlist', 'playlists'],
+  ['PlaylistItem', 'playlistItems'],
+  ['TrackComment', 'trackComments'],
+  ['PlaylistRule', 'playlistRules'],
+  ['ArtistFollow', 'artistFollows'],
+  ['Like', 'likes'],
+  ['PlayEvent', 'playEvents'],
+  ['SourceConfig', 'sourceConfigs'],
+  ['Config', 'configs'],
+  ['DownloadTask', 'downloadTasks'],
+  ['DeviceSync', 'deviceSyncs'],
+  ['ScheduledJob', 'scheduledJobs'],
+  ['Profile', 'profiles'],
+  ['ProfileLike', 'profileLikes'],
+  ['ProfilePlay', 'profilePlays'],
+  ['PlaylistMember', 'playlistMembers'],
+  ['UserFollow', 'userFollows'],
+  ['TrackVariant', 'trackVariants'],
+  ['Webhook', 'webhooks'],
+  ['WebhookDelivery', 'webhookDeliveries'],
+  ['AuditLog', 'auditLogs'],
+  ['IngestJob', 'ingestJobs'],
+] as const;
+
+/**
+ * Deliberately excluded: credentials and ephemeral room state.
+ *
+ * `LastfmLink` holds a per-user `sessionKey` (a bearer credential, like
+ * `Session`/`ApiKey`) and `Scrobble` is a delivery queue for it — restoring the
+ * queue without its link would either strand every row or re-scrobble plays
+ * Last.fm already has. Both are re-creatable by the user in two clicks.
+ *
+ * `TelegramLink` is excluded for the same reason as `ApiKey`: a chat binding is
+ * *derived* from a bot key, so restoring it without the key would leave a link
+ * nobody can prove owns it. One `/link <key>` in the chat rebuilds it.
+ */
+export const BACKUP_EXCLUDED_MODELS = [
+  'Session', 'ApiKey', 'Room', 'RoomMember', 'RoomQueueItem', 'RoomMessage', 'Scrobble', 'LastfmLink', 'TelegramLink',
+] as const;
+
+/** The subset of Prisma's delegate surface a restore needs, so one map can cover every table. */
+interface TableDelegate {
+  createMany(args: { data: never[]; skipDuplicates?: boolean }): Promise<{ count: number }>;
+  deleteMany(args?: Record<string, never>): Promise<{ count: number }>;
+  count(): Promise<number>;
+}
+
+const DELEGATES: Record<string, TableDelegate> = {
+  users: prisma.user as unknown as TableDelegate,
+  artists: prisma.artist as unknown as TableDelegate,
+  tracks: prisma.track as unknown as TableDelegate,
+  playlists: prisma.playlist as unknown as TableDelegate,
+  playlistItems: prisma.playlistItem as unknown as TableDelegate,
+  trackComments: prisma.trackComment as unknown as TableDelegate,
+  playlistRules: prisma.playlistRule as unknown as TableDelegate,
+  artistFollows: prisma.artistFollow as unknown as TableDelegate,
+  likes: prisma.like as unknown as TableDelegate,
+  playEvents: prisma.playEvent as unknown as TableDelegate,
+  sourceConfigs: prisma.sourceConfig as unknown as TableDelegate,
+  configs: prisma.config as unknown as TableDelegate,
+  downloadTasks: prisma.downloadTask as unknown as TableDelegate,
+  deviceSyncs: prisma.deviceSync as unknown as TableDelegate,
+  scheduledJobs: prisma.scheduledJob as unknown as TableDelegate,
+  profiles: prisma.profile as unknown as TableDelegate,
+  profileLikes: prisma.profileLike as unknown as TableDelegate,
+  profilePlays: prisma.profilePlay as unknown as TableDelegate,
+  playlistMembers: prisma.playlistMember as unknown as TableDelegate,
+  userFollows: prisma.userFollow as unknown as TableDelegate,
+  trackVariants: prisma.trackVariant as unknown as TableDelegate,
+  webhooks: prisma.webhook as unknown as TableDelegate,
+  webhookDeliveries: prisma.webhookDelivery as unknown as TableDelegate,
+  auditLogs: prisma.auditLog as unknown as TableDelegate,
+  ingestJobs: prisma.ingestJob as unknown as TableDelegate,
+};
 
 export function backupKey(): Buffer | null {
   const raw = process.env.JAMIO_BACKUP_KEY?.trim();
@@ -61,13 +148,15 @@ export function decryptBackup(body: string, key: Buffer): string {
 
 export async function createBackup(): Promise<{ file: string; bytes: number; counts: Record<string, number>; encrypted: boolean; restorable: boolean }> {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  const [users, artists, tracks, playlists, playlistItems, artistFollows, likes, playEvents, sourceConfigs, configs, downloadTasks, deviceSyncs, scheduledJobs] =
+  const [users, artists, tracks, playlists, playlistItems, trackComments, playlistRules, artistFollows, likes, playEvents, sourceConfigs, configs, downloadTasks, deviceSyncs, scheduledJobs, profiles, profileLikes, profilePlays, playlistMembers, userFollows, trackVariants, webhooks, webhookDeliveries, auditLogs, ingestJobs] =
     await Promise.all([
       prisma.user.findMany(),
       prisma.artist.findMany(),
       prisma.track.findMany(),
       prisma.playlist.findMany(),
       prisma.playlistItem.findMany(),
+      prisma.trackComment.findMany(),
+      prisma.playlistRule.findMany(),
       prisma.artistFollow.findMany(),
       prisma.like.findMany(),
       prisma.playEvent.findMany(),
@@ -76,19 +165,31 @@ export async function createBackup(): Promise<{ file: string; bytes: number; cou
       prisma.downloadTask.findMany(),
       prisma.deviceSync.findMany(),
       prisma.scheduledJob.findMany(),
+      prisma.profile.findMany(),
+      prisma.profileLike.findMany(),
+      prisma.profilePlay.findMany(),
+      prisma.playlistMember.findMany(),
+      prisma.userFollow.findMany(),
+      prisma.trackVariant.findMany(),
+      prisma.webhook.findMany(),
+      prisma.webhookDelivery.findMany(),
+      prisma.auditLog.findMany(),
+      prisma.ingestJob.findMany(),
     ]);
 
   const key = backupKey();
   const safeUsers = key
     ? users
     : users.map(({ passwordHash: _passwordHash, ...user }) => user);
+  // A webhook secret is a credential: never snapshot it, even encrypted.
+  const safeWebhooks = webhooks.map(({ secret: _secret, ...hook }) => hook);
 
-  const data = { users: safeUsers, artists, tracks, playlists, playlistItems, artistFollows, likes, playEvents, sourceConfigs, configs, downloadTasks, deviceSyncs, scheduledJobs };
+  const data = { users: safeUsers, artists, tracks, playlists, playlistItems, trackComments, playlistRules, artistFollows, likes, playEvents, sourceConfigs, configs, downloadTasks, deviceSyncs, scheduledJobs, profiles, profileLikes, profilePlays, playlistMembers, userFollows, trackVariants, webhooks: safeWebhooks, webhookDeliveries, auditLogs, ingestJobs };
   const counts = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, (v as unknown[]).length]));
   const name = `jamio-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
   const file = path.join(BACKUP_DIR, name);
   const plaintext = JSON.stringify({
-    version: 2,
+    version: 3,
     createdAt: new Date().toISOString(),
     encrypted: Boolean(key),
     restorable: Boolean(key),
@@ -112,6 +213,122 @@ function listBackups(): Array<{ name: string; bytes: number; createdAt: string }
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** Read + decrypt a snapshot, validating only the shape a restore relies on. */
+export async function readBackupFile(name: string): Promise<{
+  version: number;
+  createdAt: string;
+  encrypted: boolean;
+  restorable: boolean;
+  data: Record<string, Array<Record<string, unknown>>>;
+}> {
+  if (!NAME_RE.test(name)) throw new Error('bad backup name');
+  const file = path.join(BACKUP_DIR, name);
+  if (!fs.existsSync(file)) throw new Error('backup not found');
+  let body = await fs.promises.readFile(file, 'utf8');
+  const key = backupKey();
+  if (body.trimStart().startsWith('{')) {
+    const probe = JSON.parse(body) as { format?: string };
+    if (probe.format === 'jamio-backup-encrypted-v1') {
+      if (!key) throw new Error('this backup is encrypted and JAMIO_BACKUP_KEY is not set');
+      body = decryptBackup(body, key);
+    }
+  }
+  const parsed = JSON.parse(body) as { version?: number; createdAt?: string; encrypted?: boolean; restorable?: boolean; data?: Record<string, unknown> };
+  if (!parsed.data || typeof parsed.data !== 'object') throw new Error('not a Jamio backup');
+  if (typeof parsed.version !== 'number' || parsed.version < 1) throw new Error('unknown backup version');
+  return {
+    version: parsed.version,
+    createdAt: parsed.createdAt ?? '',
+    encrypted: Boolean(parsed.encrypted),
+    restorable: Boolean(parsed.restorable),
+    data: parsed.data as Record<string, Array<Record<string, unknown>>>,
+  };
+}
+
+export interface RestoreReport {
+  dryRun: boolean;
+  mode: 'merge' | 'replace';
+  backup: { version: number; createdAt: string; encrypted: boolean; restorable: boolean };
+  tables: Array<{ table: string; inBackup: number; existing: number; written: number }>;
+  /** Users whose password hash was stripped at snapshot time: they must reset it. */
+  usersNeedingReset: string[];
+}
+
+/**
+ * Restore a snapshot.
+ *
+ * `dryRun` reports what would change and writes nothing — the panel always asks
+ * for one before the real thing. `merge` (default) inserts rows that are missing
+ * and leaves existing ones untouched; `replace` empties every snapshotted table
+ * first, in reverse dependency order, inside one transaction.
+ *
+ * A plaintext snapshot has no password hashes (see the module note), so those
+ * users get an unusable random hash and are reported back instead of silently
+ * becoming passwordless.
+ */
+export async function restoreBackup(
+  name: string,
+  options: { dryRun?: boolean; mode?: 'merge' | 'replace' } = {},
+): Promise<RestoreReport> {
+  const mode = options.mode === 'replace' ? 'replace' : 'merge';
+  const dryRun = options.dryRun !== false;
+  const backup = await readBackupFile(name);
+  const tables: RestoreReport['tables'] = [];
+  const usersNeedingReset: string[] = [];
+
+  if (dryRun) {
+    for (const [, key] of BACKUP_TABLES) {
+      const rows = backup.data[key] ?? [];
+      const delegate = DELEGATES[key];
+      const existing = delegate ? await delegate.count() : 0;
+      tables.push({ table: key, inBackup: rows.length, existing, written: 0 });
+    }
+    return { dryRun: true, mode, backup: { version: backup.version, createdAt: backup.createdAt, encrypted: backup.encrypted, restorable: backup.restorable }, tables, usersNeedingReset };
+  }
+
+  const existingCounts = new Map<string, number>();
+  for (const [, key] of BACKUP_TABLES) {
+    const delegate = DELEGATES[key];
+    existingCounts.set(key, delegate ? await delegate.count() : 0);
+  }
+
+  await prisma.$transaction(async () => {
+    if (mode === 'replace') {
+      for (const [, key] of [...BACKUP_TABLES].reverse()) {
+        const delegate = DELEGATES[key];
+        if (delegate) await delegate.deleteMany();
+      }
+    }
+    for (const [, key] of BACKUP_TABLES) {
+      const delegate = DELEGATES[key];
+      const rows = backup.data[key] ?? [];
+      if (!delegate || rows.length === 0) {
+        tables.push({ table: key, inBackup: rows.length, existing: existingCounts.get(key) ?? 0, written: 0 });
+        continue;
+      }
+      const prepared = key === 'users' ? sanitizeRestoredUsers(rows, usersNeedingReset) : rows;
+      const res = await delegate.createMany({ data: prepared as never[], skipDuplicates: true });
+      tables.push({ table: key, inBackup: rows.length, existing: existingCounts.get(key) ?? 0, written: res.count });
+    }
+  }, { timeout: 120_000, maxWait: 30_000 });
+
+  return { dryRun: false, mode, backup: { version: backup.version, createdAt: backup.createdAt, encrypted: backup.encrypted, restorable: backup.restorable }, tables, usersNeedingReset };
+}
+
+/** A snapshot taken without JAMIO_BACKUP_KEY has no password hashes; never restore a blank one. */
+function sanitizeRestoredUsers(rows: Array<Record<string, unknown>>, needingReset: string[]): Array<Record<string, unknown>> {
+  return rows.map((row) => {
+    // hashPassword() produces exactly `32-hex-salt:128-hex-scrypt-hash`.
+    // A backup whose hash does not match this shape is treated as stripped.
+    if (typeof row.passwordHash === 'string' && /^[0-9a-f]{32}:[0-9a-f]{128}$/i.test(row.passwordHash)) return row;
+    const email = typeof row.email === 'string' ? row.email : String(row.id ?? 'unknown');
+    needingReset.push(email);
+    // Same shape as hashPassword(): `salt:hex`. Nothing matches it, so the account
+    // can only be reached through an operator-issued password reset.
+    return { ...row, passwordHash: `${crypto.randomBytes(16).toString('hex')}:${crypto.randomBytes(64).toString('hex')}` };
+  });
+}
+
 export async function registerBackupRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/backups', async (req, reply) => {
     if (!(await requirePermission(req, 'backup', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
@@ -133,7 +350,43 @@ export async function registerBackupRoutes(app: FastifyInstance) {
     if (!fs.existsSync(file)) return reply.code(404).send({ error: 'not found' });
     return reply
       .header('content-type', 'application/json; charset=utf-8')
+      // A snapshot may be an encrypted credential dump; never let a proxy cache it.
+      .header('cache-control', 'no-store')
       .header('content-disposition', `attachment; filename="${name}"`)
       .send(fs.createReadStream(file));
+  });
+
+  /**
+   * Restore a snapshot. `dryRun` is the DEFAULT: it only reports what would be
+   * written. A real restore must repeat the file name in `confirm` (so a stray
+   * click cannot rewrite the database) and is superadmin-only — `backup:write`
+   * alone is enough to create a snapshot, not to overwrite production rows.
+   */
+  app.post('/api/v1/admin/backups/:name/restore', async (req, reply) => {
+    const actor = await requirePermission(req, 'backup', 'write');
+    if (!actor) return reply.code(403).send({ error: 'unauthorized' });
+    if (actor.role !== 'superadmin') return reply.code(403).send({ error: 'بازیابی فقط برای سوپرادمین است.' });
+    const { name } = req.params as { name: string };
+    if (!NAME_RE.test(name)) return reply.code(400).send({ error: 'bad name' });
+    const body = (req.body ?? {}) as { dryRun?: unknown; mode?: unknown; confirm?: unknown };
+    const dryRun = body.dryRun !== false;
+    const mode = body.mode === 'replace' ? 'replace' : 'merge';
+    if (!dryRun && body.confirm !== name) {
+      return reply.code(400).send({ error: 'برای بازیابی واقعی، نام فایل را در فیلد confirm تکرار کن.' });
+    }
+    try {
+      const report = await restoreBackup(name, { dryRun, mode });
+      if (!dryRun) {
+        await auditFromReq(req, 'backup.restore', { type: 'backup', id: name }, undefined, {
+          mode,
+          written: report.tables.reduce((sum, t) => sum + t.written, 0),
+          usersNeedingReset: report.usersNeedingReset.length,
+        });
+      }
+      return report;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return reply.code(/not found/.test(message) ? 404 : 400).send({ error: message });
+    }
   });
 }

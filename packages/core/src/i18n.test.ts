@@ -72,8 +72,9 @@ test('t() fills {placeholders} and keeps unknown ones visible', () => {
 test('formatNumber speaks the locale’s digits', () => {
   assert.equal(formatNumber('fa', 1234), '۱۲۳۴');
   assert.equal(formatNumber('en', 1234), '1234');
-  assert.equal(formatNumber('fa', 0.75), '۰.۷۵');
+  assert.equal(formatNumber('fa', 0.75), '۰٫۷۵'); // Persian decimal separator
   assert.equal(formatNumber('en', 1234, { useGrouping: true }), '1,234');
+  assert.equal(formatNumber('fa', 1234, { useGrouping: true }), '۱٬۲۳۴');
 });
 
 test('formatDate renders Jalali for fa and Gregorian for en', () => {

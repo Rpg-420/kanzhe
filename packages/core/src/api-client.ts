@@ -71,14 +71,17 @@ export interface JmioClient {
   get<T>(path: string, params?: Record<string, QueryValue>): Promise<ApiResult<T>>;
   post<T>(path: string, body?: unknown, params?: Record<string, QueryValue>): Promise<ApiResult<T>>;
   put<T>(path: string, body?: unknown): Promise<ApiResult<T>>;
-  del<T>(path: string): Promise<ApiResult<T>>;
+  patch<T>(path: string, body?: unknown): Promise<ApiResult<T>>;
+  /** DELETE, with an optional body (account erasure requires one). */
+  del<T>(path: string, body?: unknown): Promise<ApiResult<T>>;
   health(): Promise<ApiResult<ApiHealth>>;
   /** Batched hydration: order is preserved by the server, max 100 ids. */
   tracks(ids?: string[]): Promise<ApiResult<{ tracks: Track[] }>>;
 }
 
 export function createApiClient(options: ApiClientOptions = {}): JmioClient {
-  const baseUrl = options.baseUrl ?? resolveApiBase(process.env.NEXT_PUBLIC_API_URL, process.env.NODE_ENV);
+  const env = typeof process !== 'undefined' ? process.env : ({} as NodeJS.ProcessEnv);
+  const baseUrl = options.baseUrl ?? resolveApiBase(env.NEXT_PUBLIC_API_URL, env.NODE_ENV);
   const doFetch = options.fetchImpl ?? fetch;
 
   async function request<T>(method: string, path: string, body?: unknown, params?: Record<string, QueryValue>): Promise<ApiResult<T>> {
@@ -87,32 +90,60 @@ export function createApiClient(options: ApiClientOptions = {}): JmioClient {
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
 
-    let res: Response;
-    try {
-      res = await doFetch(buildUrl(baseUrl, path, params), {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-    } catch {
-      return { ok: false, status: 0, data: null, error: null };
-    }
-
-    const text = await res.text();
-    let parsed: unknown = null;
-    if (text) {
+    // Bounded retries for idempotent GETs only. A transient 429/5xx or a dropped
+    // socket must not surface as a dead screen; mutations are never retried.
+    const attempts = method === 'GET' ? 3 : 1;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      let res: Response | null = null;
       try {
-        parsed = JSON.parse(text);
+        res = await doFetch(buildUrl(baseUrl, path, params), {
+          method,
+          headers,
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: controller.signal,
+        });
       } catch {
-        parsed = null;
+        res = null;
+      } finally {
+        clearTimeout(timer);
       }
+
+      const retryableStatus = res !== null && (res.status === 429 || res.status >= 500);
+      if ((res === null || retryableStatus) && attempt < attempts - 1) {
+        // Jitter avoids a thundering herd when many devices retry together.
+        const backoff = 200 * 2 ** attempt + Math.floor(Math.random() * 150);
+        await new Promise((r) => setTimeout(r, backoff));
+        continue;
+      }
+      if (res === null) return { ok: false, status: 0, data: null, error: null };
+
+      let text: string;
+      try {
+        text = await res.text();
+      } catch {
+        // A body stream that dies mid-response is a network failure too; keep
+        // the never-throw contract instead of rejecting into the caller.
+        return { ok: false, status: 0, data: null, error: null };
+      }
+      let parsed: unknown = null;
+      if (text) {
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          parsed = null;
+        }
+      }
+      return {
+        ok: res.ok,
+        status: res.status,
+        data: res.ok ? (parsed as T) : null,
+        error: res.ok ? null : errorMessage(parsed, res),
+      };
     }
-    return {
-      ok: res.ok,
-      status: res.status,
-      data: res.ok ? (parsed as T) : null,
-      error: res.ok ? null : errorMessage(parsed, res),
-    };
+    // Unreachable (the loop always returns on its last attempt), kept for TS.
+    return { ok: false, status: 0, data: null, error: null };
   }
 
   return {
@@ -120,7 +151,8 @@ export function createApiClient(options: ApiClientOptions = {}): JmioClient {
     get: <T>(path: string, params?: Record<string, QueryValue>) => request<T>('GET', path, undefined, params),
     post: <T>(path: string, body?: unknown, params?: Record<string, QueryValue>) => request<T>('POST', path, body, params),
     put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
-    del: <T>(path: string) => request<T>('DELETE', path),
+    patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
+    del: <T>(path: string, body?: unknown) => request<T>('DELETE', path, body),
     health: () => request<ApiHealth>('GET', '/health'),
     tracks: (ids?: string[]) => request<{ tracks: Track[] }>('GET', '/tracks', undefined, ids?.length ? { ids: ids.join(',') } : undefined),
   };

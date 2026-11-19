@@ -39,7 +39,7 @@ const withBand = (bands: EqBands, key: keyof EqBands, value: number): EqBands =>
 
 export function SoundPanel() {
   const { t, num } = useLocale();
-  const { crossfade, setCrossfade, eqOn, setEqOn, eqBands, setEqBands } = usePlayer();
+  const { crossfade, setCrossfade, eqOn, setEqOn, eqBands, setEqBands, normaliseOn, setNormalise, theme, setTheme } = usePlayer();
   /** The sliders are disabled until the graph exists, so say so once it is on. */
   const [eqWorks, setEqWorks] = useState(true);
   /** Persian digits for a signed decibel value, e.g. «+۴ dB». */
@@ -70,6 +70,35 @@ export function SoundPanel() {
       </div>
 
       <p style={hint}>{t('gaplessHint')}</p>
+
+      <div style={group}>
+        {/* Loudness normalisation shares the Web Audio chain with the EQ; the
+            preference is remembered per browser and on by default. */}
+        <button
+          type="button"
+          onClick={() => setNormalise(!normaliseOn)}
+          aria-pressed={normaliseOn}
+          style={normaliseOn ? { ...toggle, color: 'var(--accent)', borderColor: 'var(--accent)' } : toggle}
+        >
+          {t('normalise')}
+        </button>
+        <p style={hint}>{t('normaliseHint')}</p>
+      </div>
+
+      <div style={group}>
+        {/* Appearance sits next to the sound switches: both are per-browser
+            preferences the player restores on the next visit. OLED only swaps
+            colour tokens, so nothing on the page moves. */}
+        <button
+          type="button"
+          onClick={() => setTheme(theme === 'oled' ? 'default' : 'oled')}
+          aria-pressed={theme === 'oled'}
+          style={theme === 'oled' ? { ...toggle, color: 'var(--accent)', borderColor: 'var(--accent)' } : toggle}
+        >
+          {t('oledTheme')}
+        </button>
+        <p style={hint}>{t('oledThemeHint')}</p>
+      </div>
 
       <div style={group}>
         <button

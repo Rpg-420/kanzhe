@@ -7,19 +7,42 @@
  * snapshots on every add/next/leave. Clients that send `"next"` / `"skip"`
  * trigger the same server-side actions as the REST routes (host/adder guard
  * applies). Chat is `{"type":"chat","body":"..."}`: the server stores the row,
- * broadcasts `{"type":"message","message":{...}}` and throttles each socket.
+ * broadcasts `{"type":"message","message":{...}}` and throttles each socket;
+ * queue adds carry their own per-socket budget.
  * Connections that do not authenticate within 10s are closed.
  */
 import type { FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
 import { prisma } from './db';
 import { userFromRequest, type AuthedUser } from './auth';
+import { hasPersonalAccess } from './acl';
 
 interface Channel {
   sockets: Set<import('ws').WebSocket>;
 }
 
 const channels = new Map<string, Channel>(); // roomId → sockets
+/** socket → authenticated user id, so a REST `leave` can close the live socket. */
+const socketUsers = new Map<import('ws').WebSocket, string>();
+
+function detach(socket: import('ws').WebSocket, roomId: string | null) {
+  if (!roomId) return;
+  const channel = channels.get(roomId);
+  channel?.sockets.delete(socket);
+  if (channel && channel.sockets.size === 0) channels.delete(roomId);
+}
+
+/**
+ * Close every live socket of a user. Called when they leave the room over REST:
+ * membership is re-checked on every socket action too, but closing immediately
+ * also stops the snapshot stream (which carries track stream URLs).
+ */
+export function closeSocketsForUser(userId: string, code = 4403, reason = 'left the room') {
+  for (const [socket, uid] of socketUsers) {
+    if (uid !== userId) continue;
+    try { socket.close(code, reason); } catch { /* already closing */ }
+  }
+}
 
 export async function broadcastRoom(roomId: string) {
   const channel = channels.get(roomId);
@@ -78,10 +101,12 @@ export async function registerRoomWs(app: FastifyInstance) {
   app.get('/api/v1/rooms/ws', { websocket: true }, (socket: import('ws').WebSocket) => {
     let user: AuthedUser | null = null;
     let roomId: string | null = null;
-    // Per-socket chat budget; the REST route has a Fastify limiter, raw sockets
+    // Per-socket budgets; the REST routes have a Fastify limiter, raw sockets
     // need their own so one client cannot flood the room.
     let chatWindowStart = Date.now();
     let chatCount = 0;
+    let addWindowStart = Date.now();
+    let addCount = 0;
 
     const authTimer = setTimeout(() => {
       if (!user) socket.close(4401, 'auth required');
@@ -91,10 +116,11 @@ export async function registerRoomWs(app: FastifyInstance) {
     const join = async (rawToken: string) => {
       const fakeReq = { headers: { authorization: `Bearer ${rawToken}` } } as never;
       user = await userFromRequest(fakeReq);
-      if (!user) { socket.close(4401, 'invalid session'); return; }
+      if (!user || !hasPersonalAccess(user)) { socket.close(4401, 'invalid session'); return; }
       const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
       if (!member) { socket.close(4404, 'not in a room'); return; }
       roomId = member.roomId;
+      socketUsers.set(socket, user.id);
       const channel = channels.get(roomId) ?? { sockets: new Set() };
       channel.sockets.add(socket);
       channels.set(roomId, channel);
@@ -114,13 +140,43 @@ export async function registerRoomWs(app: FastifyInstance) {
           return;
         }
         if (!roomId) return;
+        // Membership can change while the socket stays open (REST leave/join).
+        // `roomId` is bound once at auth time, so every action re-validates it:
+        // a former member used to keep adding tracks and chatting, and kept
+        // receiving snapshots, after leaving the room.
+        const current = await prisma.roomMember.findUnique({ where: { userId: user.id } });
+        if (!current) {
+          socket.close(4403, 'left the room');
+          return;
+        }
+        if (current.roomId !== roomId) {
+          detach(socket, roomId);
+          roomId = current.roomId;
+          const switched = channels.get(roomId) ?? { sockets: new Set() };
+          switched.sockets.add(socket);
+          channels.set(roomId, switched);
+          await broadcastRoom(roomId);
+        }
         if (msg.type === 'add' && typeof msg.trackId === 'string') {
+          const now = Date.now();
+          if (now - addWindowStart > 10_000) {
+            addWindowStart = now;
+            addCount = 0;
+          }
+          addCount += 1;
+          if (addCount > 20) return;
           const track = await prisma.track.findUnique({ where: { id: msg.trackId } });
           if (!track) return;
-          const position = await prisma.roomQueueItem.count({ where: { roomId, played: false } });
-          await prisma.roomQueueItem.create({ data: { roomId, trackId: track.id, addedById: user.id, position } });
+          const last = await prisma.roomQueueItem.aggregate({ where: { roomId, played: false }, _max: { position: true } });
+          const position = (last._max.position ?? -1) + 1;
+          // The first item is already playing, so its clock starts now (the REST
+          // route did this; the socket path left it null, so late joiners could
+          // not seek until the first `next`).
+          await prisma.roomQueueItem.create({
+            data: { roomId, trackId: track.id, addedById: user.id, position, startedAt: position === 0 ? new Date() : null },
+          });
           await broadcastRoom(roomId);
-        } else if (msg.type === 'next') {
+        } else if (msg.type === 'next' || msg.type === 'skip') {
           const front = await prisma.roomQueueItem.findFirst({
             where: { roomId, played: false },
             orderBy: { position: 'asc' },
@@ -162,11 +218,9 @@ export async function registerRoomWs(app: FastifyInstance) {
 
     socket.on('close', () => {
       clearTimeout(authTimer);
-      if (!roomId) return;
-      const channel = channels.get(roomId);
-      channel?.sockets.delete(socket);
+      socketUsers.delete(socket);
       // Empty channels used to stay in the map forever (one per room ever opened).
-      if (channel && channel.sockets.size === 0) channels.delete(roomId);
+      detach(socket, roomId);
     });
   });
 }

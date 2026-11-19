@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { generateApiKey } from './auth';
 import { auditFromReq } from './audit';
-import { requirePermission } from './acl';
+import { requirePermission, isValidApiScope } from './acl';
 
 /**
  * Admin CRUD for bot API keys (docs/ADMIN.md §3).
@@ -31,9 +31,21 @@ export async function registerApiKeyRoutes(app: FastifyInstance) {
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const { name, scopes, expiresAt } = (req.body ?? {}) as { name?: string; scopes?: string[]; expiresAt?: string };
     if (!name?.trim()) return reply.code(400).send({ error: 'name لازم است' });
-    const cleanScopes = Array.isArray(scopes)
-      ? [...new Set(scopes.filter((s): s is string => typeof s === 'string' && /^[a-z]+(?::(?:read|write))?$|^\*$/.test(s)))]
-      : [];
+    const rawScopes = Array.isArray(scopes) ? scopes : [];
+    // Duplicates are harmless — store each scope once. Only genuinely malformed
+    // values are rejected; counting `rawScopes.length - cleanScopes.length`
+    // mistook a repeated valid scope for an invalid one (and listed nothing).
+    const invalidScopes = rawScopes.filter((s) => !isValidApiScope(s));
+    const cleanScopes = [...new Set(rawScopes.filter(isValidApiScope))];
+    // An empty scope list used to silently become `['read']`, which read as a
+    // harmless catalogue grant but actually opened every admin module. Refuse
+    // instead of guessing what the operator meant.
+    if (cleanScopes.length === 0) {
+      return reply.code(400).send({ error: 'حداقل یک scope لازم است — مثلاً tracks:read یا playlists:read.' });
+    }
+    if (invalidScopes.length > 0) {
+      return reply.code(400).send({ error: `scope نامعتبر: ${invalidScopes.join(', ')}` });
+    }
     let expiry: Date | null = null;
     if (typeof expiresAt === 'string' && expiresAt) {
       const parsed = new Date(expiresAt);
@@ -44,7 +56,7 @@ export async function registerApiKeyRoutes(app: FastifyInstance) {
     }
     const { raw, prefix, keyHash } = generateApiKey();
     const key = await prisma.apiKey.create({
-      data: { name: name.trim(), prefix, keyHash, userId: admin.id, scopes: cleanScopes.length ? cleanScopes : ['read'], expiresAt: expiry },
+      data: { name: name.trim(), prefix, keyHash, userId: admin.id, scopes: cleanScopes, expiresAt: expiry },
       select: { id: true, name: true, prefix: true, scopes: true, expiresAt: true, createdAt: true },
     });
     // `key` (plaintext) is shown exactly once and is unrecoverable afterwards.

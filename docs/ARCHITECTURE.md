@@ -18,10 +18,9 @@ mymusic/
 │   ├── mobile/       # Expo / React Native — Android + iOS
 │   └── desktop/      # Tauri v2 shell (wraps the web player for Win/macOS/Linux)
 ├── packages/
-│   ├── core/         # shared types, formatters, PlayerEngine, i18n contract
+│   ├── core/         # types, formatters, PlayerEngine, i18n, typed api-client
 │   ├── sourcer/      # source registry + pure HTML/URL parsers (no DB, no HTTP)
-│   ├── ui/           # shared style tokens + primitives (React is a peer)
-│   └── (planned)     # a typed api-client shared by web/mobile/desktop
+│   └── ui/           # shared style tokens + primitives (React is a peer)
 ├── docs/
 ├── docker-compose.yml        # dev: postgres + migrate + api + web
 ├── docker-compose.remote.yml # prod: + Caddy (auto-TLS), only 80/443 published
@@ -30,9 +29,10 @@ mymusic/
 ```
 
 **Rule:** every app consumes the server through the shared contract in
-`packages/core` (the typed api-client belongs here but is **planned** — today
-clients call `fetch` directly). No app talks to Prisma directly except
-`apps/api`.
+`packages/core`. Its typed client (`packages/core/src/api-client.ts`,
+`createApiClient({ getToken })`) is what `apps/web` uses (`apps/web/app/api.ts`);
+the mobile/desktop shells still call `fetch` directly and should move to it. No
+app talks to Prisma directly except `apps/api`.
 
 ## 2. Server core models
 
@@ -93,9 +93,11 @@ One concern per file, all wired in `server.ts`:
 
 ## 3. The source-sourcer plugin system
 
-`apps/api/src/sourcer` defines the plugins today (`SourceDef` + `SOURCES` +
-`runSource`, with a run ledger); extracting them into a `packages/sourcer`
-package is planned. The intended interface:
+`apps/api/src/sourcer` runs the plugins: the registry and the pure HTML/URL
+parsers live in `packages/sourcer` (imported by `apps/api` as
+`@jamiomusic/sourcer`), while `apps/api/src/sourcer` keeps the side effects —
+the probe gate, the run ledger, download fulfilment, webhook dispatch. The
+plugin contract:
 
 ```ts
 export interface MusicSource {
@@ -140,13 +142,17 @@ export interface MusicSource {
   changes.
 - Web: MediaSession API (lockscreen controls), playback speed with pitch
   preservation, per-track quality override, and in-queue editing
-  (`playAt`/`move`/`removeAt`). A full-screen Now Playing view and next-track
-  **preloading** for near-gapless transitions remain planned; so do
-  sample-accurate gapless (Web Audio scheduling), crossfade and an equalizer:
-  they require routing the element through an `AudioContext`
-  (`MediaElementSource`), which silences cross-origin streams whose hosts omit
-  CORS headers — so they ship behind a same-origin media proxy or CORS-enabled
-  sources.
+  (`playAt`/`move`/`removeAt`). Two `<audio>` decks (`apps/web/app/player.tsx`)
+  make the handover gapless: the standby deck is **preloaded** 20s before the
+  end (`PRELOAD_SECONDS`) and takes over without re-fetching, with a
+  **crossfade** of 0/2/4/6/8/12s
+  (default off). A **3-band equaliser** (low 140 Hz / mid 1.1 kHz / high 5.2 kHz,
+  ±12 dB, flat/bass/vocal/bright presets) lives in `apps/web/app/audio-graph.ts`
+  and is driven by the sound panel (`sound-panel.tsx`); sample-accurate gapless
+  via Web Audio scheduling is still roadmap. All of the Web Audio work needs the
+  element routed through an `AudioContext` (`MediaElementSource`), which silences
+  cross-origin streams whose hosts omit CORS headers — so it engages only behind
+  a same-origin media proxy or CORS-enabled sources.
 - Offline: pinning caches the **absolute** stream URL (not the relative one) in
   the `jm-media` Cache, downloaded with CORS and, if the host refuses CORS,
   stored as an opaque `no-cors` response. The Service Worker

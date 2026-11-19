@@ -1,4 +1,5 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
+import { extname } from 'node:path';
 import type { FastifyReply } from 'fastify';
 
 /**
@@ -20,13 +21,37 @@ export type RangePlan =
  */
 const MAX_CHUNK_BYTES = 1_000_000;
 
+/**
+ * The container a local import actually is. Hard-coding `audio/mpeg` mislabelled
+ * every `.flac`/`.ogg`/`.m4a` on disk — browsers sniff for playback, but the
+ * header should still tell the truth (and a `Content-Type` is what a downloader
+ * saves the extension from).
+ */
+const MIME_BY_EXT: Record<string, string> = {
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.wav': 'audio/wav',
+  '.flac': 'audio/flac',
+  '.weba': 'audio/webm',
+};
+
+function mimeFor(file: string): string {
+  return MIME_BY_EXT[extname(file).toLowerCase()] ?? 'audio/mpeg';
+}
+
 export function planByteRange(header: string | undefined, size: number): RangePlan {
-  if (size <= 0) return { mode: 'unsatisfiable' };
   const first = (header ?? '').split(',')[0]?.trim();
   const match = first ? /^bytes=(\d*)-(\d*)$/.exec(first) : null;
+  // No (or unparsable) Range means the whole entity — including a 0-byte file,
+  // which used to answer 416 even though nothing was asked for.
   if (!match) return { mode: 'full' };
   const [, rawStart, rawEnd] = match;
   if (!rawStart && !rawEnd) return { mode: 'full' };
+  if (size <= 0) return { mode: 'unsatisfiable' };
   // `bytes=-N` asks for the last N bytes (what a player does to read an ID3 tag).
   if (!rawStart) {
     const suffix = Math.min(Number(rawEnd), size);
@@ -42,15 +67,23 @@ export function planByteRange(header: string | undefined, size: number): RangePl
   return { mode: 'partial', start, end };
 }
 
-/** Stream a file on disk with Range support; 404 when it is gone, 416 when the range is not. */
-export function streamLocalFile(reply: FastifyReply, file: string, rangeHeader?: string) {
+/**
+ * Stream a file on disk with Range support; 404 when it is gone, 416 when the
+ * range is not. Passing `downloadAs` adds `Content-Disposition: attachment` so a
+ * cross-origin link (where browsers ignore the `download` attribute) still saves.
+ */
+export function streamLocalFile(reply: FastifyReply, file: string, rangeHeader?: string, downloadAs?: string) {
   if (!file || !existsSync(file)) return reply.code(404).send({ error: 'file missing' });
   const size = statSync(file).size;
+  const contentType = mimeFor(file);
   const plan = planByteRange(rangeHeader, size);
-  if (plan.mode === 'unsatisfiable') return reply.code(416).headers({ 'Content-Range': `bytes */${size}` }).send();
+  const disposition = downloadAs
+    ? { 'Content-Disposition': `attachment; filename="${downloadAs}${extname(file)}"; filename*=UTF-8''${encodeURIComponent(`${downloadAs}${extname(file)}`)}` }
+    : {};
+  if (plan.mode === 'unsatisfiable') return reply.code(416).headers({ 'Content-Range': `bytes */${size}`, ...disposition }).send();
   if (plan.mode === 'full') {
     return reply
-      .headers({ 'Accept-Ranges': 'bytes', 'Content-Length': String(size), 'Content-Type': 'audio/mpeg' })
+      .headers({ 'Accept-Ranges': 'bytes', 'Content-Length': String(size), 'Content-Type': contentType, ...disposition })
       .send(size ? createReadStream(file) : undefined);
   }
   const { start, end } = plan;
@@ -60,7 +93,8 @@ export function streamLocalFile(reply: FastifyReply, file: string, rangeHeader?:
       'Content-Range': `bytes ${start}-${end}/${size}`,
       'Accept-Ranges': 'bytes',
       'Content-Length': String(end - start + 1),
-      'Content-Type': 'audio/mpeg',
+      'Content-Type': contentType,
+      ...disposition,
     })
     .send(createReadStream(file, { start, end }));
 }

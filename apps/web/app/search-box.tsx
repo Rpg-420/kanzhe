@@ -4,14 +4,23 @@
  * Live search box for the library.
  *
  * The form still owns "search everything" (submit → full list), but while the
- * visitor types it asks `/tracks?q=` for a short list and offers a play action
- * right there — the same endpoint and the same Persian skeleton matching, so a
- * suggestion never disagrees with the results page.
+ * visitor types it asks `/tracks?q=` and `/artists?q=` for a short list and
+ * offers a play action (or an artist page) right there — the same endpoints and
+ * the same Persian skeleton matching, so a suggestion never disagrees with the
+ * results page.
  */
 import { useEffect, useId, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { formatDuration, type Track } from '@jamiomusic/core';
 import { useLocale } from './i18n';
 import { api } from './api';
+
+interface ArtistHit {
+  id: string;
+  name: string;
+  slug: string;
+  avatarUrl: string | null;
+}
 
 interface SearchBoxProps {
   value: string;
@@ -22,12 +31,16 @@ interface SearchBoxProps {
 
 export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps) {
   const { t: tr } = useLocale();
+  const router = useRouter();
   const listId = useId();
   const boxRef = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState<Track[]>([]);
+  const [artists, setArtists] = useState<ArtistHit[]>([]);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [loading, setLoading] = useState(false);
+  // One keyboard cursor over both sections: artists first, then tracks.
+  const total = artists.length + items.length;
 
   // Debounced suggestions. A stale request is ignored, not aborted, so the last
   // keystroke always wins even if an earlier response arrives later.
@@ -35,6 +48,7 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
     const q = value.trim();
     if (q.length < 2) {
       setItems([]);
+      setArtists([]);
       setOpen(false);
       setLoading(false);
       return;
@@ -42,9 +56,13 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
     let cancelled = false;
     setLoading(true);
     const timer = window.setTimeout(() => {
-      void api.get<{ tracks: Track[] }>('/tracks', { q, limit: 6 }).then((res) => {
+      void Promise.all([
+        api.get<{ tracks: Track[] }>('/tracks', { q, limit: 6 }),
+        api.get<{ artists: ArtistHit[] }>('/artists', { q, limit: 3 }),
+      ]).then(([trackRes, artistRes]) => {
         if (cancelled) return;
-        setItems(res.data?.tracks ?? []);
+        setItems(trackRes.data?.tracks ?? []);
+        setArtists(artistRes.data?.artists ?? []);
         setActive(-1);
         setOpen(true);
         setLoading(false);
@@ -66,10 +84,20 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
 
-  const choose = (track: Track) => {
-    onPick(track, items);
-    setOpen(false);
-    setActive(-1);
+  const pick = (index: number) => {
+    const artist = artists[index];
+    if (artist) {
+      setOpen(false);
+      setActive(-1);
+      router.push(`/artist/${encodeURIComponent(artist.slug)}`);
+      return;
+    }
+    const track = items[index - artists.length];
+    if (track) {
+      onPick(track, items);
+      setOpen(false);
+      setActive(-1);
+    }
   };
 
   const submit = () => {
@@ -86,7 +114,7 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (!open) setOpen(true);
-      setActive((i) => Math.min(i + 1, items.length - 1));
+      setActive((i) => Math.min(i + 1, total - 1));
       return;
     }
     if (event.key === 'ArrowUp') {
@@ -94,10 +122,10 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
       setActive((i) => Math.max(i - 1, -1));
       return;
     }
-    // Enter on a highlighted suggestion plays it; otherwise the form submits.
-    if (event.key === 'Enter' && open && active >= 0 && items[active]) {
+    // Enter on a highlighted suggestion opens it; otherwise the form submits.
+    if (event.key === 'Enter' && open && active >= 0 && active < total) {
       event.preventDefault();
-      choose(items[active]);
+      pick(active);
     }
   };
 
@@ -120,29 +148,51 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
       />
       {open && (
         <div id={listId} role="listbox" aria-label={tr('searchSuggestions')} style={menu}>
-          <div style={menuTitle}>{tr('searchSuggestions')}</div>
+          {artists.length > 0 && (
+            <>
+              <div style={menuTitle}>{tr('artists')}</div>
+              {artists.map((artist, index) => (
+                <button
+                  key={artist.id}
+                  id={`${listId}-${index}`}
+                  type="button"
+                  role="option"
+                  aria-selected={index === active}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => pick(index)}
+                  style={{ ...item, background: index === active ? 'var(--bg)' : 'transparent' }}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={artist.avatarUrl ?? '/icon.svg'} alt="" width={34} height={34} style={cover} />
+                  <span style={{ ...title, flex: 1, minWidth: 0, textAlign: 'start' }}>{artist.name}</span>
+                </button>
+              ))}
+            </>
+          )}
+          {(items.length > 0 || artists.length === 0) && <div style={menuTitle}>{tr('searchSuggestions')}</div>}
           {items.length === 0 ? (
-            <div style={empty}>{loading ? tr('loading') : tr('noResults')}</div>
+            artists.length === 0 && <div style={empty}>{loading ? tr('loading') : tr('noResults')}</div>
           ) : (
             items.map((track, index) => (
               <button
                 key={track.id}
-                id={`${listId}-${index}`}
+                id={`${listId}-${artists.length + index}`}
                 type="button"
                 role="option"
-                aria-selected={index === active}
+                aria-selected={artists.length + index === active}
                 onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => choose(track)}
-                style={{ ...item, background: index === active ? 'var(--bg)' : 'transparent' }}
+                onMouseEnter={() => setActive(artists.length + index)}
+                onClick={() => pick(artists.length + index)}
+                style={{ ...item, background: artists.length + index === active ? 'var(--bg)' : 'transparent' }}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={track.coverUrl ?? ''} alt="" width={34} height={34} style={cover} />
+                <img src={track.coverUrl ?? '/icon.svg'} alt="" width={34} height={34} style={cover} />
                 <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
                   <span style={title}>{track.title}</span>
                   <span style={subtitle}>{track.artistName}</span>
                 </span>
-                <span style={{ color: 'var(--muted)', fontSize: 11 }}>{formatDuration(track.duration)}</span>
+                <span style={{ color: 'var(--muted)', fontSize: 11 }} dir="ltr">{formatDuration(track.duration)}</span>
               </button>
             ))
           )}

@@ -64,7 +64,9 @@ export function LocaleProvider({ initial, children }: { initial?: Locale; childr
   useEffect(() => {
     try {
       const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
-      if (saved && isLocale(saved) && saved !== locale) setLocaleState(saved);
+      // Compare against the live value inside the updater so this stays a
+      // mount-only bootstrap that needs no `locale` dependency.
+      if (saved && isLocale(saved)) setLocaleState((cur) => (saved !== cur ? saved : cur));
     } catch {
       /* private mode / storage disabled — keep the cookie's choice */
     }

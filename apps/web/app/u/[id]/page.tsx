@@ -4,12 +4,16 @@
  * Public user profile — opt-in activity, public playlists, follow.
  * The API only returns likes/plays for accounts that opted in via
  * `User.showActivity`; everything here renders what the server actually sent.
+ * A 404 (no such user, or not public) renders a real message, not a spinner.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { usePlayer } from '../../player';
+import { ResourceMessage } from '../../resource-state';
+import { useResource } from '../../use-resource';
 import { api } from '../../api';
+import { storageGet } from '../../storage';
 
 interface PublicUser {
   id: string;
@@ -60,30 +64,27 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
   const { t: tr, num } = useLocale();
   const [id, setId] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [data, setData] = useState<PublicProfileData | null>(null);
   const [following, setFollowing] = useState(false);
   const [msg, setMsg] = useState('');
 
+  const { data, status, error, retry } = useResource<PublicProfileData>(
+    id ? `/users/${encodeURIComponent(id)}` : null,
+  );
+
   useEffect(() => { params.then((p) => setId(p.id)); }, [params]);
 
-  useEffect(() => { setToken(localStorage.getItem('jm_token')); }, []);
+  useEffect(() => { setToken(storageGet('jm_token')); }, []);
 
-  const load = useCallback(async () => {
-    if (!id) return;
-    const res = await api.get<PublicProfileData>(`/users/${encodeURIComponent(id)}`);
-    if (res.ok && res.data) {
-      setData(res.data);
-      setFollowing(Boolean(res.data.isFollowing));
-    }
-  }, [id]);
-
-  useEffect(() => { load(); }, [load]);
+  // The follow button starts from whatever the server said about this viewer.
+  const isFollowing = data?.isFollowing;
+  useEffect(() => { setFollowing(Boolean(isFollowing)); }, [isFollowing]);
 
   const toggleFollow = async () => {
     if (!data) return;
     if (!token) { setMsg(tr('followNeedsLogin')); return; }
     const res = following ? await api.del(`/users/${data.user.id}/follow`) : await api.post(`/users/${data.user.id}/follow`);
     if (res.ok) setFollowing(!following);
+    else setMsg(res.error ?? tr('msgGenericError'));
   };
 
   const playTrack = (t: MinimalTrack) => {
@@ -96,26 +97,28 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
     player.playTrack(track as never, list.length ? list : [track as never]);
   };
 
-  const playPlaylistTrack = (item: PublicPlaylistItem) => {
+  const playPlaylistTrack = (item: PublicPlaylistItem | undefined) => {
+    // A public playlist may legitimately be empty; p.items[0] is undefined then.
+    if (!item?.track?.id) return;
     const t = item.track;
     player.playTrack({ ...t, streamUrl: '', duration: 0 } as never, [{ ...t, streamUrl: '', duration: 0 } as never]);
   };
 
-  if (!id) {
-    return (
-      <main id="main" style={wrap}>
-        <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
-      </main>
-    );
-  }
+  const header = (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+      <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
+      <LocaleToggle />
+    </div>
+  );
 
   return (
     <main id="main" style={wrap}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-        <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
-        <LocaleToggle />
-      </div>
-      {data ? (
+      {header}
+      {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {status !== 'ok' && status !== 'loading' && (
+        <ResourceMessage status={status} error={error} retry={retry} />
+      )}
+      {data && (
         <>
           <header style={hero}>
             <div>
@@ -145,7 +148,7 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
               <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 6 }}>
                 {data.playlists.map((p) => (
                   <li key={p.id} style={{ ...row, background: 'var(--card)' }}>
-                    <button onClick={() => void playPlaylistTrack(p.items[0])} style={{ ...inlineBtn, flex: 1, justifyContent: 'flex-start' }}>
+                    <button onClick={() => void playPlaylistTrack(p.items[0])} disabled={p.items.length === 0} style={{ ...inlineBtn, flex: 1, justifyContent: 'flex-start', opacity: p.items.length ? 1 : 0.5 }}>
                       <span style={{ fontWeight: 600 }}>{p.title}</span>
                       <span style={{ color: 'var(--muted)', fontSize: 13 }}>{num(p._count?.items ?? p.items.length)} {tr('analyticsTracks')}</span>
                     </button>
@@ -176,8 +179,6 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
             <p style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('userNoActivity')}</p>
           )}
         </>
-      ) : (
-        <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
       )}
     </main>
   );

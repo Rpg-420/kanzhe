@@ -5,13 +5,16 @@
  * there was no canonical URL to send someone. This page resolves a track by id
  * and lets the shared player start it.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { formatDuration, streamProxyUrl, type Track } from '@jamiomusic/core';
+import { formatDuration, type Track } from '@jamiomusic/core';
 import { useLocale } from '../../i18n';
 import { usePlayer } from '../../player';
-import { API, api } from '../../api';
+import { ResourceMessage } from '../../resource-state';
+import { useResource } from '../../use-resource';
+import { downloadUrl } from '../../api';
+import { TrackComments } from './comments';
 
 interface TrackDetail extends Track {
   artist?: { id: string; name: string; slug: string; avatarUrl: string | null } | null;
@@ -22,9 +25,12 @@ export default function TrackPage() {
   const { id } = useParams<{ id: string }>();
   const { locale, t: tr, num } = useLocale();
   const player = usePlayer();
-  const [track, setTrack] = useState<TrackDetail | null>(null);
-  const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+
+  // 404/403/offline each get their own sentence and a retry button instead of
+  // the old permanent "loading…".
+  const { data, status, error, retry } = useResource<{ track: TrackDetail }>(id ? `/tracks/${encodeURIComponent(id)}` : null);
+  const track = data?.track ?? null;
 
   const copyLink = async () => {
     try {
@@ -36,30 +42,13 @@ export default function TrackPage() {
     }
   };
 
-  useEffect(() => {
-    if (!id) return;
-    let cancelled = false;
-    void api.get<{ track: TrackDetail }>(`/tracks/${id}`).then((res) => {
-      if (cancelled) return;
-      if (res.ok && res.data?.track) setTrack(res.data.track);
-      else setError(res.error ?? tr('msgGenericError'));
-    });
-    return () => { cancelled = true; };
-  }, [id, tr]);
-
-  if (error) {
-    return (
-      <main id="main" style={wrap}>
-        <p role="alert" style={msg}>{error}</p>
-        <Link href="/" style={link}>{tr('backToPlayer')}</Link>
-      </main>
-    );
-  }
-
   if (!track) {
     return (
       <main id="main" style={wrap}>
-        <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
+        <Link href="/" style={link}>{tr('backToPlayer')}</Link>
+        {status === 'loading'
+          ? <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
+          : <ResourceMessage status={status} error={error} retry={retry} />}
       </main>
     );
   }
@@ -87,15 +76,16 @@ export default function TrackPage() {
             </p>
             <p style={{ margin: '0 0 14px', color: 'var(--muted)', fontSize: 13 }}>
               {num(track.qualityBitrate)} kbps
-              {track.duration > 0 ? ` · ${formatDuration(track.duration, locale)}` : ''}
+              {track.duration > 0 ? <> · <span dir="ltr">{formatDuration(track.duration, locale)}</span></> : ''}
               {` · ${track.source}`}
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button style={btn} onClick={() => player.playTrack(track)}>{tr('play')}</button>
               <button style={btnGhost} onClick={() => void copyLink()}>{copied ? tr('copiedLink') : tr('copyLink')}</button>
+              {/* `download` is ignored on a cross-origin link; `?download=1`
+                  makes the API send Content-Disposition: attachment. */}
               <a
-                href={streamProxyUrl(track.id, API)}
-                download
+                href={downloadUrl(track.id)}
                 style={{ ...btnGhost, textDecoration: 'none' }}
               >{tr('download')}</a>
               {typeof navigator !== 'undefined' && navigator.share && (
@@ -108,6 +98,9 @@ export default function TrackPage() {
           </div>
         </div>
       </section>
+      {/* The comment timeline is its own read: a broken list must not take the
+          player above it down with it. */}
+      <TrackComments track={track} />
     </main>
   );
 }
@@ -117,4 +110,3 @@ const card: React.CSSProperties = { background: 'var(--card)', border: '1px soli
 const link: React.CSSProperties = { color: 'var(--accent)' };
 const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '9px 16px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
 const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px', cursor: 'pointer', fontFamily: 'inherit' };
-const msg: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 14px' };

@@ -6,11 +6,15 @@
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:3100",
-    "beforeDevCommand": "npm run dev:web --workspace apps/web"
+    "beforeDevCommand": {
+      "script": "npm run dev:web",
+      "cwd": "../../.."
+    }
   },
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "جامیو موزیک",
         "width": 1200,
         "height": 800,

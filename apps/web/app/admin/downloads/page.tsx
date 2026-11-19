@@ -1,0 +1,137 @@
+'use client';
+
+/**
+ * /admin/downloads — the queue, discovery and manual stream attaching.
+ * Reads only `/admin/downloads`.
+ */
+import { useLocale } from '../../i18n';
+import { useResource } from '../../use-resource';
+import { ResourceMessage } from '../../resource-state';
+import { useAdmin } from '../admin-context';
+import { adminRequest } from '../admin-fetch';
+import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, muted, row } from '../admin-ui';
+import type { DownloadRow } from '../types';
+
+export default function DownloadsPage() {
+  const { t: tr, num, dateTime } = useLocale();
+  const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
+  const allowed = canRead('downloads');
+  const res = useResource<{ tasks?: DownloadRow[] }>(allowed ? '/admin/downloads' : null);
+  const downloads = res.data?.tasks ?? [];
+  const writable = canWrite('downloads');
+
+  async function discover(kind: 'chart' | 'podcasts', q: string, limit: number) {
+    setBusy('discover');
+    setMsg('');
+    const out = await adminRequest<{ discovered?: number; created?: number }>('/admin/downloads/discover', { method: 'POST', body: { kind, q, limit } });
+    setBusy('');
+    setMsg(out.ok
+      ? tr('msgDiscovered', { n: num(out.data?.discovered ?? 0), created: num(out.data?.created ?? 0) })
+      : (out.error ?? tr('error')));
+    res.retry();
+  }
+
+  async function attachStream(id: string, streamUrl: string) {
+    setBusy(id);
+    setMsg('');
+    const out = await adminRequest(`/admin/downloads/${id}/attach`, { method: 'POST', body: { streamUrl } });
+    setBusy('');
+    setMsg(out.ok ? tr('msgStreamAttached') : (out.error ?? tr('error')));
+    res.retry();
+  }
+
+  async function deleteDownload(task: DownloadRow) {
+    if (!window.confirm(tr('confirmDeleteDownload', { title: task.title }))) return;
+    setBusy(task.id);
+    setMsg('');
+    const out = await adminRequest(`/admin/downloads/${task.id}`, { method: 'DELETE' });
+    setBusy('');
+    setMsg(out.ok ? tr('msgDownloadDeleted') : (out.error ?? tr('error')));
+    res.retry();
+  }
+
+  async function retryDownload(id: string) {
+    setBusy(id);
+    setMsg('');
+    const out = await adminRequest<{ task?: { attempts?: number } }>(`/admin/downloads/${id}/retry`, { method: 'POST' });
+    setBusy('');
+    setMsg(out.ok ? tr('msgRetryRecorded', { n: num(out.data?.task?.attempts ?? 0) }) : (out.error ?? tr('error')));
+    res.retry();
+  }
+
+  async function fulfilDownloads() {
+    setBusy('fulfil');
+    setMsg('');
+    const out = await adminRequest<{ fulfilled?: number }>('/admin/downloads/fulfil', { method: 'POST' });
+    setBusy('');
+    setMsg(out.ok ? tr('msgFulfilled', { n: num(out.data?.fulfilled ?? 0) }) : (out.error ?? tr('error')));
+    res.retry();
+  }
+
+  return (
+    <AdminGate allow={allowed}>
+      <AdminLoading status={res.status} hasData={res.data !== null} />
+      <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
+      {res.data !== null && (
+        <AdminSection
+          title={tr('downloadsTitle')}
+          actions={writable && (
+            <button style={btnGhost} onClick={() => void fulfilDownloads()} disabled={busy === 'fulfil'}>
+              {busy === 'fulfil' ? '…' : tr('autoFulfil')}
+            </button>
+          )}
+        >
+          <p style={{ ...muted, marginTop: 0 }}>{tr('downloadsDesc')}</p>
+          <form onSubmit={(e) => {
+            e.preventDefault();
+            const fd = new FormData(e.currentTarget);
+            void discover((fd.get('kind') as 'chart' | 'podcasts') ?? 'chart', String(fd.get('q') ?? ''), Number(fd.get('limit') ?? 20));
+          }} style={{ display: writable ? 'flex' : 'none', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+            <select name="kind" aria-label={tr('discoverAction')} style={{ ...input, maxWidth: 200 }} defaultValue="chart">
+              <option value="chart">{tr('deezerChart')}</option>
+              <option value="podcasts">{tr('itunesPodcasts')}</option>
+            </select>
+            <input name="q" aria-label={tr('searchTermPlaceholder')} placeholder={tr('searchTermPlaceholder')} style={input} />
+            <input name="limit" type="number" aria-label={tr('resultLimit')} defaultValue={20} min={1} max={100} style={{ ...input, maxWidth: 90 }} />
+            <button style={btn} disabled={busy === 'discover'}>{busy === 'discover' ? '…' : tr('discoverAction')}</button>
+          </form>
+          <div style={{ display: 'grid', gap: 8 }}>
+            {downloads.map((d) => (
+              <div key={d.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10 }}>
+                <div style={row}>
+                  <div style={{ flex: 1 }}>
+                    <b>{d.title}</b> — <span style={muted}>{d.artist}</span>
+                    <span dir="ltr" style={{ marginInlineStart: 8, fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? '#e05565' : 'var(--muted)' }}>
+                      {d.status} · {d.source}
+                    </span>
+                    {d.attempts > 0 && (
+                      <span style={{ marginInlineStart: 8, fontSize: 12, color: 'var(--muted)' }}>
+                        {tr('attemptsLabel', { n: num(d.attempts) })}{d.nextAttemptAt ? tr('nextAttemptLabel', { when: dateTime(d.nextAttemptAt) }) : ''}
+                      </span>
+                    )}
+                    {d.error && <div style={{ color: '#e05565', fontSize: 12 }}>{d.error}</div>}
+                  </div>
+                  {writable && d.status !== 'DONE' && (
+                    <button style={btnGhost} disabled={busy === d.id} onClick={() => void retryDownload(d.id)}>{tr('retryAction')}</button>
+                  )}
+                  {writable && <button style={btnGhost} disabled={busy === d.id} onClick={() => void deleteDownload(d)}>{tr('deleteAction')}</button>}
+                </div>
+                {writable && d.status !== 'DONE' && (
+                  <form onSubmit={(e) => {
+                    e.preventDefault();
+                    const u = new FormData(e.currentTarget).get('streamUrl') as string;
+                    if (u) void attachStream(d.id, u);
+                  }} style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <input name="streamUrl" aria-label={tr('realStreamPlaceholder')} placeholder={tr('realStreamPlaceholder')} dir="ltr" style={input} />
+                    <button style={btn} disabled={busy === d.id}>{busy === d.id ? '…' : tr('attachProbe')}</button>
+                  </form>
+                )}
+              </div>
+            ))}
+            {downloads.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('adminQueueEmpty')}</span>}
+          </div>
+        </AdminSection>
+      )}
+    </AdminGate>
+  );
+}

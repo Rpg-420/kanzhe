@@ -6,15 +6,14 @@
  * before anything is stored, and every run writes an IngestJob ledger row the
  * admin dashboard reads — measured state, never silence.
  */
-import axios from 'axios';
 import { prisma } from '../db';
 import { probeStream, slugify } from '../lib';
+import { fetchHtml } from './fetch-html';
 import { buildTrackSearchText } from '../lib/search-core';
 import { fulfilDownloadTasks } from '../downloads';
 import { dispatchWebhooks } from '../webhooks';
 import {
   SOURCES,
-  USER_AGENT,
   rjStream,
   extractMp3s,
   extractPostLinks,
@@ -22,6 +21,7 @@ import {
   guessFormat,
   pickBestVariant,
   parseRadioJavanPost,
+  safeDecode,
   songKey,
   splitArtistTitle,
   type SourceDef,
@@ -30,18 +30,10 @@ import {
 export { SOURCES, rjStream };
 export type { SourceDef };
 
-const HEADERS = { 'User-Agent': USER_AGENT };
-
 /* ── fetch ── */
-const getHtml = async (url: string): Promise<string | null> => {
-  try {
-    const res = await axios.get(url, { headers: HEADERS, timeout: 20000, responseType: 'text' });
-    return typeof res.data === 'string' ? res.data : null;
-  } catch (err: any) {
-    console.warn(`[sourcer] GET ${url} failed:`, err?.message || err);
-    return null;
-  }
-};
+// SSRF-safe HTML fetch (redirects re-guarded every hop) lives in ./fetch-html so
+// it is unit-testable in isolation; the runners keep calling getHtml.
+const getHtml = fetchHtml;
 
 /* ── persistence (probe first, then upsert identity-first) ── */
 export async function persist(opts: {
@@ -215,10 +207,12 @@ async function runSourceInner(key: string, limit = 20): Promise<{ seen: number; 
         }
 
         // nex1 / irmusic: one song per post page; highest-bitrate MP3 wins.
-        const best = pickBestVariant(extractMp3s(html));
-        if (!best) continue;
-        const parsed = splitArtistTitle(decodeURIComponent(best.url.split('/').pop()!.replace(/\.mp3$/i, '')));
+        // Parsing stays inside the per-item guard so one malformed filename
+        // cannot abort the rest of the batch.
         try {
+          const best = pickBestVariant(extractMp3s(html));
+          if (!best) continue;
+          const parsed = splitArtistTitle(safeDecode(best.url.split('/').pop()!.replace(/\.mp3$/i, '')));
           if (await persist({ title: parsed.title, artist: parsed.artist, streamUrl: best.url, source: site.key, coverUrl: ogImage(html), bitrate: best.bitrate, sourceUrl: postUrl })) saved += 1;
           else failed += 1;
         } catch (err) {
@@ -228,12 +222,19 @@ async function runSourceInner(key: string, limit = 20): Promise<{ seen: number; 
       }
     }
     message = `${saved}/${seen} ذخیره شد${failed ? ` — ${failed} خطا` : ''}`;
+    // A run that saved nothing out of N is not "completed": the ledger is what the
+    // panel and the webhook report, so say PARTIAL instead of claiming success.
+    if (status !== 'FAILED' && seen > 0 && saved < seen) status = 'PARTIAL';
   } catch (err: any) {
     status = 'FAILED';
     message = err?.message || String(err);
   }
 
-  await prisma.ingestJob.update({ where: { id: ledger.id }, data: { status, itemsCount: saved, message } });
+  // A failure to write the ledger must not lose the run: log it and keep going,
+  // otherwise the row stays RUNNING forever with no watchdog to close it.
+  await prisma.ingestJob
+    .update({ where: { id: ledger.id }, data: { status, itemsCount: saved, message } })
+    .catch((err) => console.warn('[sourcer] could not close the run ledger:', (err as Error)?.message ?? err));
 
   // Post-run automation, best-effort: close discovery tasks the archive can now
   // satisfy, then tell subscribers. Neither step may fail the ingest itself.

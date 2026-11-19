@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText } from './search-core';
+import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText, trackSearchArms } from './search-core';
 
 test('normalizeFa folds Arabic/Persian letter variants and ZWNJ to a space', () => {
   assert.equal(normalizeFa('كتاب\u200Cها'), 'کتاب ها'); // Arabic kaf + ZWNJ → Persian kaf + space
@@ -34,4 +34,21 @@ test('buildTrackSearchText carries the folded title+artist and the Persian respe
 
 test('buildTrackSearchText caps the corpus at 600 chars', () => {
   assert.equal(buildTrackSearchText('a'.repeat(1000), 'b').length, 600);
+});
+
+test('trackSearchArms is the one folding definition both /tracks and the bot use', () => {
+  const arms = trackSearchArms('می‌شود');
+  // The folded query, not the raw one, is what the trigram index sees.
+  assert.deepEqual(arms[0], { searchText: { contains: normalizeFa('می‌شود') } });
+  assert.deepEqual(arms[1], { title: { contains: 'می‌شود', mode: 'insensitive' } });
+  assert.deepEqual(arms[2], { artistName: { contains: 'می‌شود', mode: 'insensitive' } });
+});
+
+test('trackSearchArms skips the short-vowel arms a query is too short for', () => {
+  // 'ab' folds to a 1-char skeleton; the trigram index cannot use it.
+  assert.equal(trackSearchArms('ab').length, 3);
+  // A Latin word long enough to skeletonise adds its consonant arm.
+  const latin = trackSearchArms('tantei');
+  assert.ok(latin.length >= 4);
+  assert.ok(latin.some((arm) => (arm.searchText as { contains?: string } | undefined)?.contains === skeleton('tantei')));
 });

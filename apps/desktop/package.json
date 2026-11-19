@@ -1,0 +1,16 @@
+{
+  "name": "@jamiomusic/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Jamio Music desktop shell (Tauri v2) — wraps the web player",
+  "scripts": {
+    "tauri": "npx --no-install tauri",
+    "tauri:dev": "npx --no-install tauri dev",
+    "tauri:build": "npx --no-install tauri build",
+    "test": "node --import tsx --test scripts/*.test.ts"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}

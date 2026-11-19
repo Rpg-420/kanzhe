@@ -10,19 +10,32 @@
  * is set, the two overlap with a volume ramp instead of switching. PlayerEngine
  * remains the source of truth for queue order and transport state.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   PlayerEngine,
+  resolvePlaybackUrl,
   resolveStreamUrl,
   streamProxyUrl,
+  sanitizeAudioPrefs,
+  clampEqBand,
+  DEFAULT_AUDIO_PREFS,
+  DEFAULT_THEME,
+  THEMES,
+  loudnessFactor,
+  pickVariant,
+  type AudioPrefs,
   type EngineTrack,
+  type NetworkHint,
   type PlayerState,
   type RepeatMode,
+  type StreamVariantLike,
   type SyncSnapshot,
+  type ThemePref,
 } from '@jamiomusic/core';
-import { AudioFx, EQ_FLAT, type EqBands } from './audio-graph';
+import { AudioFx, type EqBands } from './audio-graph';
 import { useLocale } from './i18n';
 import { api as client } from './api';
+import { useRoutingConfig } from './media-routing';
 
 /** Start preloading the next deck this far from the end (crossfade window may be longer). */
 const PRELOAD_SECONDS = 20;
@@ -37,33 +50,23 @@ const DECK_CLOCK_MS = 250;
 /** Crossfade choices offered in the sound panel. */
 export const CROSSFADE_CHOICES = [0, 2, 4, 6, 8, 12];
 
-interface AudioPrefs {
-  crossfade: number;
-  eqOn: boolean;
-  bands: EqBands;
-}
+/**
+ * How often the playhead may notify React. `timeupdate` fires about four times
+ * a second; re-rendering the whole tree at that rate is what this file's split
+ * exists to prevent, and 250ms is still smooth for a progress bar.
+ */
+const POSITION_TICK_MS = 250;
 
 const PREFS_KEY = 'jm_audio';
-const DEFAULT_PREFS: AudioPrefs = { crossfade: 0, eqOn: false, bands: EQ_FLAT };
 
-const clampBand = (value: unknown): number => {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  return Math.min(12, Math.max(-12, n));
-};
-
+// Parsing and range-safety live in core (`sanitizeAudioPrefs`, unit-tested);
+// this wrapper only owns the localStorage side of the round-trip.
 function readPrefs(): AudioPrefs {
-  if (typeof window === 'undefined') return DEFAULT_PREFS;
+  if (typeof window === 'undefined') return DEFAULT_AUDIO_PREFS;
   try {
-    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<AudioPrefs>;
-    const bands = { ...EQ_FLAT, ...(raw.bands ?? {}) };
-    return {
-      crossfade: CROSSFADE_CHOICES.includes(Number(raw.crossfade)) ? Number(raw.crossfade) : 0,
-      eqOn: raw.eqOn === true,
-      bands: { low: clampBand(bands.low), mid: clampBand(bands.mid), high: clampBand(bands.high) },
-    };
+    return sanitizeAudioPrefs(JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}'), CROSSFADE_CHOICES);
   } catch {
-    return DEFAULT_PREFS;
+    return DEFAULT_AUDIO_PREFS;
   }
 }
 
@@ -72,8 +75,70 @@ function writePrefs(prefs: AudioPrefs): void {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* storage blocked */ }
 }
 
+// ── adaptive bitrate ───────────────────────────────────────────────────────
+/** The slice of `navigator.connection` the quality decision reads. */
+interface ConnectionLike {
+  effectiveType?: string;
+  saveData?: boolean;
+  addEventListener?(type: 'change', listener: () => void): void;
+  removeEventListener?(type: 'change', listener: () => void): void;
+}
+
+/**
+ * `navigator.connection` is Chromium-only (and absent in tests/SSR), so every
+ * read goes through here and a missing object simply means "no hint".
+ */
+function networkConnection(): ConnectionLike | null {
+  if (typeof navigator === 'undefined') return null;
+  return (navigator as Navigator & { connection?: ConnectionLike }).connection ?? null;
+}
+
+function readNetworkHint(): NetworkHint {
+  const c = networkConnection();
+  return { effectiveType: c?.effectiveType ?? null, saveData: c?.saveData === true };
+}
+
+/**
+ * Quality ladders already fetched in this session, keyed by track id. The list
+ * is a property of the archive row, not of the listener, so one request per
+ * track is enough — and the cache keeps a re-render from becoming a re-fetch.
+ */
+const variantCache = new Map<string, StreamVariantLike[]>();
+const VARIANT_CACHE_LIMIT = 100;
+
+function rememberVariants(trackId: string, list: StreamVariantLike[]): void {
+  if (variantCache.size >= VARIANT_CACHE_LIMIT && !variantCache.has(trackId)) {
+    const oldest = variantCache.keys().next();
+    if (!oldest.done) variantCache.delete(oldest.value);
+  }
+  variantCache.set(trackId, list);
+}
+
 /** The identity of a deck's loaded source: a track at a specific quality tier. */
 const deckKey = (trackId: string, source: string): string => `${trackId}|${source}`;
+
+/**
+ * Compare two stream URLs ignoring only the `variant` query parameter. Two
+ * URLs that differ just in that suffix are the same audio track at different
+ * quality tiers — recognising that lets us avoid reloading a song that has
+ * already started when the adaptive pick arrives a moment late.
+ */
+function withoutVariant(url: string): string {
+  return url.replace(/([?&])variant=[^&]*/, '$1').replace(/[?&]$/, '');
+}
+
+/**
+ * Did anything but the playhead change? Only structural changes may re-render
+ * `usePlayer()` consumers. `PlayerEngine` treats the queue as copy-on-write, so
+ * identity comparison catches every reorder/removal without walking the list.
+ */
+function sameTransport(a: PlayerState, b: PlayerState): boolean {
+  return a.queue === b.queue
+    && a.index === b.index
+    && a.playing === b.playing
+    && a.shuffle === b.shuffle
+    && a.repeat === b.repeat;
+}
 
 /** What the UI needs from a track; `Track` satisfies it structurally. */
 export interface PlayerTrack extends EngineTrack {
@@ -84,15 +149,25 @@ export interface PlayerTrack extends EngineTrack {
   albumTitle?: string | null;
   qualityBitrate?: number;
   slug?: string;
+  /** Measured loudness (dB) and true peak (0…1) — absent until the API analysed it. */
+  gainDb?: number | null;
+  peak?: number | null;
 }
 
 interface PlayerApi {
-  state: PlayerState;
+  /**
+   * Everything except the playhead. `position` lives behind
+   * `usePlayerPosition()` so a 4×/second timeupdate cannot re-render every
+   * consumer of this context.
+   */
+  state: PlayerTransportState;
   queue: PlayerTrack[];
   current: PlayerTrack | null;
   /** Transient message (e.g. resumed on another device); auto-clears. */
   notice: string | null;
   error: string | null;
+  /** Say something in the shared status line (radio results, voice errors). */
+  announce(message: string): void;
   playQueue(tracks: PlayerTrack[], startIndex?: number): void;
   playTrack(track: PlayerTrack, list?: PlayerTrack[]): void;
   playAt(queueIndex: number): void;
@@ -109,6 +184,14 @@ interface PlayerApi {
   setRate(rate: number): void;
   /** Play a specific quality tier for the current track (`null` = default). */
   setQualityTier(variantId: string | null): void;
+  /**
+   * The variant adaptive bitrate chose for the current track, or `null` when
+   * the listener pinned a tier, the track has no ladder, or the API had none.
+   */
+  adaptiveQuality: { variantId: string; bitrate: number } | null;
+  /** Appearance: `default` (dark palette) or `oled` (pure black). Persisted. */
+  theme: ThemePref;
+  setTheme(theme: ThemePref): void;
   /** Seconds of overlap between the end of one track and the start of the next. */
   crossfade: number;
   setCrossfade(seconds: number): void;
@@ -117,12 +200,24 @@ interface PlayerApi {
   eqBands: EqBands;
   setEqOn(on: boolean): void;
   setEqBands(bands: Partial<EqBands>): void;
+  /** Loudness normalisation ("Normalise volume"); persisted with the audio prefs. */
+  normaliseOn: boolean;
+  setNormalise(on: boolean): void;
   moveInQueue(fromId: string, toId: string): void;
   nudgeInQueue(id: string, dir: -1 | 1): void;
   removeFromQueue(id: string): void;
+  /** Queue this track right after the current one; false when it is already queued. */
+  queueNext(track: PlayerTrack): boolean;
+  /** Append this track to the end of the queue; false when it is already queued. */
+  enqueue(track: PlayerTrack): boolean;
   /** Natural end of a track. Returning true claims the event (the caller advances). */
   onEnded(listener: () => boolean | void): () => void;
+  /** The playhead right now, without subscribing to it (drift checks, sync push). */
+  getPosition(): number;
 }
+
+/** The transport state minus the playhead — what `usePlayer().state` carries. */
+export type PlayerTransportState = Omit<PlayerState, 'position'>;
 
 const PlayerCtx = createContext<PlayerApi | null>(null);
 
@@ -131,6 +226,77 @@ export function usePlayer(): PlayerApi {
   const ctx = useContext(PlayerCtx);
   if (!ctx) throw new Error('usePlayer must be used inside <PlayerProvider>');
   return ctx;
+}
+
+/**
+ * A tiny external store for the playhead.
+ *
+ * The engine emits on every `timeupdate`; routing that through the main context
+ * re-rendered every consumer of `usePlayer()` four times a second. Here the
+ * notifications are coalesced to `POSITION_TICK_MS`, and only the few leaf
+ * components that actually paint a progress bar or timestamp subscribe.
+ */
+interface PositionStore {
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): number;
+  getServerSnapshot(): number;
+}
+
+function createPositionStore(engine: PlayerEngine): PositionStore {
+  const listeners = new Set<() => void>();
+  let value = engine.getState().position;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  /** Attached only while something is subscribed — a store nobody reads costs nothing. */
+  let detachEngine: (() => void) | null = null;
+
+  const flush = () => {
+    timer = null;
+    const next = engine.getState().position;
+    if (next === value) return; // a seek back to the same spot is not a change
+    value = next;
+    for (const listener of listeners) listener();
+  };
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      if (!detachEngine) {
+        value = engine.getState().position;
+        detachEngine = engine.subscribe(() => {
+          if (timer !== null) return; // already scheduled: the flush reads the latest
+          timer = setTimeout(flush, POSITION_TICK_MS);
+        });
+      }
+      return () => {
+        listeners.delete(listener);
+        // React 19 mounts effects twice in development; releasing on the last
+        // unsubscribe (instead of a one-shot dispose) keeps that harmless.
+        if (listeners.size > 0 || !detachEngine) return;
+        detachEngine();
+        detachEngine = null;
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        value = engine.getState().position; // resync for the next mount
+      };
+    },
+    getSnapshot: () => value,
+    // The provider also renders on the server (layout prerender); the playhead
+    // there is always the start of the session.
+    getServerSnapshot: () => 0,
+  };
+}
+
+const PositionCtx = createContext<PositionStore | null>(null);
+
+/**
+ * The current playback position in seconds, re-rendering only the component
+ * that calls it (throttled to ~250ms). Use it for progress bars, timestamps and
+ * lyric highlighting; everything else belongs on `usePlayer()`.
+ */
+export function usePlayerPosition(): number {
+  const store = useContext(PositionCtx);
+  if (!store) throw new Error('usePlayerPosition must be used inside <PlayerProvider>');
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
 }
 
 const readToken = (): string | null => {
@@ -155,6 +321,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const tRef = useRef(t);
   tRef.current = t;
 
+  /**
+   * The operator's media-routing table. Read once per session from `/config`
+   * (revalidated on focus, at most once a minute); every track whose own host
+   * is listed plays through the API gateway instead.
+   */
+  const routing = useRoutingConfig();
+
   const engineRef = useRef<PlayerEngine | null>(null);
   if (!engineRef.current) engineRef.current = new PlayerEngine();
   const engine = engineRef.current;
@@ -175,6 +348,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [prefs, setPrefs] = useState<AudioPrefs>(readPrefs);
   /** Quality tier chosen for the current track, tied to the track it was picked for. */
   const [tier, setTier] = useState<{ trackId: string; variantId: string } | null>(null);
+  /**
+   * The variant adaptive bitrate settled on, tied to the track it was picked
+   * for — a track change must never inherit the previous track's rung.
+   */
+  const [adaptive, setAdaptive] = useState<{ trackId: string; variantId: string; bitrate: number } | null>(null);
+  /**
+   * Track id whose adaptive pick has settled (a variant chosen, or ruled out).
+   * The source-loading effect waits for this before assigning a URL: otherwise
+   * the default source starts and the variant landing moments later calls
+   * `load()` again, restarting the song a couple of seconds in.
+   */
+  const [variantReadyFor, setVariantReadyFor] = useState<string | null>(null);
+  /** Bumped by `navigator.connection`'s `change` event to re-run the pick. */
+  const [netTick, setNetTick] = useState(0);
 
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
@@ -198,7 +385,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     () => (activeDeckRef.current === 'b' ? deckARef.current : deckBRef.current),
     []);
 
-  useEffect(() => engine.subscribe(setState), [engine]);
+  // Only transport changes re-render the tree; the playhead has its own store
+  // (see `usePlayerPosition`) so a 4×/second timeupdate costs nothing here.
+  useEffect(() => engine.subscribe((next) => {
+    setState((prev) => (sameTransport(prev, next) ? prev : next));
+  }), [engine]);
+
+  /** The playhead subscription, created once for this engine. */
+  const positionStoreRef = useRef<PositionStore | null>(null);
+  if (!positionStoreRef.current) positionStoreRef.current = createPositionStore(engine);
+  const positionStore = positionStoreRef.current;
 
   // ── auth changes (login/logout happens on the home page) ────────────────
   useEffect(() => {
@@ -211,17 +407,84 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const queue = state.queue as PlayerTrack[];
   const current = state.index >= 0 ? queue[state.index] ?? null : null;
   const currentId = current?.id ?? null;
+  /**
+   * Reset the variant gate synchronously on a track change (a render-phase
+   * update, allowed for the same component). A stale "ready" from the previous
+   * track must never let a new track load its URL before its own pick settles.
+   */
+  const gateTrackRef = useRef<string | null>(null);
+  if (gateTrackRef.current !== currentId) {
+    gateTrackRef.current = currentId;
+    if (variantReadyFor !== null) setVariantReadyFor(null);
+  }
+  /** The audible track, for effects/callbacks that must not re-bind on every render. */
+  const currentRef = useRef<PlayerTrack | null>(current);
+  currentRef.current = current;
 
-  /** The proxy URL a deck must request for a track, honouring the picked tier. */
+  /**
+   * Bring the Web Audio graph in line with the listener's preferences.
+   *
+   * Two features share one chain: the equaliser and loudness normalisation. The
+   * graph is only built when one of them actually needs it — a track with no
+   * loudness data and the EQ off keeps the plain playback path, exactly as
+   * before, and a browser without Web Audio silently keeps it too.
+   */
+  const syncGraph = useCallback((next: AudioPrefs) => {
+    const fx = fxRef.current;
+    if (!fx) return;
+    const track = currentRef.current;
+    const factor = next.normalise ? loudnessFactor(track?.gainDb, track?.peak) : 1;
+    if (next.eqOn || factor !== 1) {
+      if (!fx.enable(next.bands)) {
+        // Plain playback is the fallback; only the EQ has something to say.
+        if (next.eqOn) setError(tRef.current('eqUnavailable'));
+        return;
+      }
+      fx.setGain(factor, false);
+    } else {
+      fx.disable();
+    }
+  }, []);
+
+  /** The URL a deck must request for a track, honouring the picked tier. */
   const sourceFor = useCallback(
-    (trackId: string) =>
-      streamProxyUrl(trackId, client.baseUrl, tier?.trackId === trackId ? tier.variantId : null),
-    [tier]);
+    (track: PlayerTrack) => {
+      // A pinned tier always wins; otherwise the adaptive pick (if it landed on
+      // a real variant row) is the rung we ask for. Both live behind the
+      // gateway (variants are separate rows the API resolves), so they always
+      // go through `/stream`.
+      const pinned = tier?.trackId === track.id ? tier.variantId : null;
+      const automatic = adaptive?.trackId === track.id ? adaptive.variantId : null;
+      const variantId = pinned ?? automatic;
+      if (variantId) {
+        return streamProxyUrl(track.id, client.baseUrl, variantId);
+      }
+      // Otherwise the operator's routing table decides. `proxy` — the default,
+      // and what every deployment did before routing existed — keeps every
+      // stream on our gateway (a CDN without CORS headers would break the audio
+      // graph otherwise); `direct` hands out the CDN URL except for the hosts
+      // the operator listed.
+      if (routing.mode !== 'direct') return streamProxyUrl(track.id, client.baseUrl);
+      // A track we already had to rescue plays from the gateway from then on.
+      if (gatewayFallback.current.has(track.id)) return streamProxyUrl(track.id, client.baseUrl);
+      return resolvePlaybackUrl(track, routing.hosts, client.baseUrl);
+    },
+    [tier, adaptive, routing.mode, routing.hosts]);
+  /**
+   * Tracks that failed to play straight from their CDN and were retried through
+   * `/stream/:id`. The audio graph needs CORS, so a CDN that sends no
+   * `Access-Control-Allow-Origin` makes a direct load fail outright — the
+   * gateway is the only way that track will ever play.
+   */
+  const gatewayFallback = useRef<Set<string>>(new Set());
   /** The deck handlers live for the provider's lifetime, so they read it through a ref. */
   const sourceForRef = useRef(sourceFor);
   sourceForRef.current = sourceFor;
+  /** Same reason: the error handler needs the current mode without re-binding. */
+  const routingModeRef = useRef(routing.mode);
+  routingModeRef.current = routing.mode;
 
-  const resolvedSource = current ? sourceFor(current.id) : null;
+  const resolvedSource = current ? sourceFor(current) : null;
 
   // ── deck plumbing ───────────────────────────────────────────────────────
   /** Put a deck back in the garage: silent, unloaded, ready for the next preload. */
@@ -246,7 +509,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   /** Make `el` the audible deck and hand the listener over to `track`. */
-  const promote = useCallback((el: HTMLAudioElement, track: PlayerTrack, source: string) => {
+  const promote = useCallback((el: HTMLAudioElement, track: PlayerTrack, _source: string) => {
     const other = el === deckARef.current ? deckBRef.current : deckARef.current;
     fadeRef.current = null;
     activeDeckRef.current = el === deckBRef.current ? 'b' : 'a';
@@ -271,7 +534,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     fxRef.current?.unlock();
     if (engine.getState().playing && el.paused) void el.play().catch(() => { /* the transport effect retries */ });
-  }, [parkDeck]);
+  }, [parkDeck, engine]);
 
   /**
    * Move the ramp on, to completion if the outgoing deck has run out of track.
@@ -318,13 +581,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // A wrap onto the track already playing (repeat on a one-song queue) is a
     // restart, not a handover — crossfading it would layer the song on itself.
     const upcoming = next && next.id !== cur.id ? next : null;
-    const wantedKey = upcoming ? deckKey(upcoming.id, sourceFor(upcoming.id)) : null;
+    const wantedKey = upcoming ? deckKey(upcoming.id, sourceFor(upcoming)) : null;
 
     // Preload ahead of the crossfade window so the standby deck is buffered by
     // the time the ramp starts; `readyState` decides whether it is ready to play.
     if (upcoming && inn.dataset.jmTrack !== wantedKey && remaining <= Math.max(PRELOAD_SECONDS, xf)) {
-      inn.dataset.jmTrack = deckKey(upcoming.id, sourceFor(upcoming.id));
-      inn.src = sourceFor(upcoming.id);
+      inn.dataset.jmTrack = deckKey(upcoming.id, sourceFor(upcoming));
+      inn.src = sourceFor(upcoming);
       inn.load();
       inn.volume = 0;
       inn.playbackRate = rateRef.current;
@@ -342,12 +605,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       out,
       inn,
       track: upcoming,
-      source: sourceFor(upcoming.id),
+      source: sourceFor(upcoming),
     };
     fadeRef.current = f;
     inn.volume = 0;
     void inn.play().catch(cancelFade);
-  }, [activeEl, advanceFade, cancelFade, engine, promote, sourceFor, standbyEl]);
+  }, [activeEl, advanceFade, cancelFade, engine, sourceFor, standbyEl]);
   tickRef.current = tick;
 
   // ── source loading ──────────────────────────────────────────────────────
@@ -363,6 +626,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    // Wait for the adaptive pick for THIS track to settle before assigning a
+    // source. Without the gate the default URL starts, then the chosen variant
+    // arrives and `load()` restarts the song from the beginning.
+    if (variantReadyFor !== current.id) return;
+
     const key = deckKey(current.id, resolvedSource);
     if (active.dataset.jmTrack === key) {
       // Already the audible source — the engine just caught up with a handover.
@@ -373,6 +641,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // The preload paid off: hand over without re-fetching.
       cancelFade();
       promote(standby, current, resolvedSource);
+      return;
+    }
+
+    // The adaptive pick can land just after a crossfade handed us a deck that
+    // is already playing this track's default URL. Only the quality suffix
+    // changed: reloading here would restart a song the listener can hear.
+    // A pinned tier is a deliberate switch and still reloads below.
+    const loaded = active.dataset.jmTrack;
+    if (
+      tier?.trackId !== current.id &&
+      pendingSeekRef.current == null &&
+      loaded?.startsWith(`${current.id}|`) &&
+      withoutVariant(loaded.slice(current.id.length + 1)) === withoutVariant(resolvedSource)
+    ) {
+      active.dataset.jmTrack = key;
+      tick();
       return;
     }
 
@@ -396,13 +680,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     promote(active, current, resolvedSource);
     tick();
-  }, [current, resolvedSource, activeEl, standbyEl, cancelFade, parkDeck, promote, tick]);
+  }, [current, resolvedSource, variantReadyFor, tier, activeEl, standbyEl, cancelFade, parkDeck, promote, tick]);
 
   // ── transport ← engine ──────────────────────────────────────────────────
   useEffect(() => {
     const a = activeEl();
     if (!a || !currentId) return;
     if (state.playing) {
+      // The source is assigned only once the variant pick settles; until then
+      // the deck holds no source for this track. `promote()` starts it then, so
+      // calling play() here would only reject against an empty element.
+      if (!(a.dataset.jmTrack?.startsWith(`${currentId}|`) ?? false)) return;
       if (a.paused) {
         void a.play().catch((err: DOMException) => {
           engine.pause();
@@ -463,7 +751,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // follows, promote it before React re-renders — that is the whole gap.
         const upcoming = engine.peekNext(true) as PlayerTrack | null;
         if (upcoming) {
-          const source = sourceForRef.current(upcoming.id);
+          const source = sourceForRef.current(upcoming);
           const key = deckKey(upcoming.id, source);
           const inn = standbyEl();
           if (inn && inn.dataset.jmTrack === key) {
@@ -483,6 +771,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const onError = () => {
         if (a !== activeEl()) {
           parkDeck(a); // a failed preload must not poison the next handover
+          return;
+        }
+        // Direct mode can fail for a reason the listener cannot fix: a CDN that
+        // sends no CORS headers refuses the media element outright (the graph
+        // needs CORS). Retry that track through our gateway once — and remember
+        // it, so the rest of the queue does not hit the same wall.
+        const failedId = a.dataset.jmTrack?.split('|')[0];
+        const cur = engine.current();
+        if (
+          failedId && cur && cur.id === failedId &&
+          routingModeRef.current === 'direct' &&
+          !gatewayFallback.current.has(failedId)
+        ) {
+          gatewayFallback.current.add(failedId);
+          a.dataset.jmTrack = deckKey(failedId, streamProxyUrl(failedId, client.baseUrl));
+          a.src = streamProxyUrl(failedId, client.baseUrl);
+          a.load();
+          void a.play().catch(() => {});
           return;
         }
         engine.pause();
@@ -528,14 +834,122 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const stored = readPrefs();
     setPrefs(stored);
-    if (stored.eqOn) fxRef.current?.enable(stored.bands);
-  }, []);
+    syncGraph(stored);
+  }, [syncGraph]);
+
+  /**
+   * Re-level on every track change and whenever either preference moves.
+   * `syncGraph` reads the live track through a ref, so the listed fields are
+   * what actually decide whether the graph is engaged.
+   */
+  useEffect(() => {
+    syncGraph(prefs);
+  }, [syncGraph, prefs, currentId, current?.gainDb, current?.peak]);
 
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => setNotice(null), 6000);
     return () => clearTimeout(id);
   }, [notice]);
+
+  // ── adaptive bitrate ────────────────────────────────────────────────────
+  /** Re-pick when the browser reports a different network (Chromium only). */
+  useEffect(() => {
+    const c = networkConnection();
+    if (!c?.addEventListener) return;
+    const onChange = () => setNetTick((n) => n + 1);
+    c.addEventListener('change', onChange);
+    return () => c.removeEventListener?.('change', onChange);
+  }, []);
+
+  /**
+   * Choose a quality rung for the track that just started, unless the listener
+   * pinned one. The fetch is per track (module cache), the pick is pure
+   * (`pickVariant` in core), and a failed or empty answer leaves `adaptive`
+   * null so the default URL plays exactly as it did before this existed.
+   */
+  useEffect(() => {
+    // A pinned tier is a promise: never second-guess it. Settling immediately
+    // is fine here — the pinned source is already known and needs no fetch.
+    const pinned = tier !== null && tier.trackId === currentId;
+    if (!currentId || pinned) {
+      setAdaptive(null);
+      setVariantReadyFor(currentId);
+      return;
+    }
+    const trackId = currentId;
+    let cancelled = false;
+    let settled = false;
+    // A hung request must not hold playback hostage: after a short grace period
+    // settle on the default URL. A late answer from that request is ignored.
+    const timer = setTimeout(() => {
+      if (!settled) { settled = true; setVariantReadyFor(trackId); }
+    }, 2500);
+    const finish = () => {
+      if (settled) { clearTimeout(timer); return false; }
+      settled = true;
+      clearTimeout(timer);
+      return true;
+    };
+
+    const apply = (list: StreamVariantLike[]): void => {
+      if (cancelled || !finish()) return;
+      // The synthetic `default` row is the track's own streamUrl, not a rung:
+      // it would tie with the top tier and, asked for as `?variant=default`,
+      // 404. The ladder is the stored variant rows; no rung means the default
+      // URL plays, which is exactly what the default row would have given.
+      const picked = pickVariant(list.filter((v) => v.id !== 'default'), readNetworkHint());
+      const chosen = picked ? { trackId, variantId: picked.id, bitrate: picked.bitrate } : null;
+      setAdaptive((prev) => (
+        prev && chosen && prev.trackId === chosen.trackId && prev.variantId === chosen.variantId ? prev : chosen
+      ));
+      // Both updates batch into one render, so the source effect sees the
+      // settled gate and the final URL together — one assignment, one load.
+      setVariantReadyFor(trackId);
+    };
+
+    const cached = variantCache.get(trackId);
+    if (cached) { apply(cached); return () => { cancelled = true; clearTimeout(timer); }; }
+
+    void client.get<{ variants: StreamVariantLike[] }>(`/tracks/${trackId}/variants`)
+      .then(({ ok, data }) => {
+        if (cancelled) return;
+        const list = ok && Array.isArray(data?.variants) ? data.variants : [];
+        // A single row means the default only — no ladder to choose from. That
+        // is also what a 404 leaves behind: play the default URL as before.
+        if (ok) rememberVariants(trackId, list);
+        apply(list);
+      })
+      .catch(() => {
+        // Offline: settle on the default URL instead of leaving the gate shut.
+        if (cancelled || !finish()) return;
+        setVariantReadyFor(trackId);
+      });
+
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [currentId, tier, netTick]);
+
+  // ── appearance ──────────────────────────────────────────────────────────
+  /**
+   * Tokens only: `<html data-theme="oled">` swaps a handful of CSS variables
+   * and touches no layout. The inline script in the root layout restores it
+   * from storage before the first paint; this keeps it in step afterwards.
+   */
+  useEffect(() => {
+    const el = document.documentElement;
+    if (prefs.theme === 'oled') el.setAttribute('data-theme', 'oled');
+    else el.removeAttribute('data-theme');
+  }, [prefs.theme]);
+
+  const setTheme = useCallback((next: ThemePref) => {
+    setPrefs((prev) => {
+      const value: ThemePref = THEMES.includes(next) ? next : DEFAULT_THEME;
+      if (value === prev.theme) return prev;
+      const updated: AudioPrefs = { ...prev, theme: value };
+      writePrefs(updated);
+      return updated;
+    });
+  }, []);
 
   // ── transport commands ──────────────────────────────────────────────────
   const playQueue = useCallback((tracks: PlayerTrack[], startIndex = 0) => {
@@ -595,15 +1009,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [cancelFade]);
 
   const setEqOn = useCallback((on: boolean) => {
-    const fx = fxRef.current;
-    if (on && fx && !fx.enable(prefsRef.current.bands)) {
-      setError(tRef.current('eqUnavailable'));
-      return;
-    }
-    if (on) fx?.enable(prefsRef.current.bands);
-    else fx?.disable();
+    // The graph follows the preference in the effect above (`syncGraph`), so a
+    // failed enable is reported there, once, instead of in every caller.
     setPrefs((prev) => {
       const next: AudioPrefs = { ...prev, eqOn: on };
+      writePrefs(next);
+      return next;
+    });
+  }, []);
+
+  /** Loudness normalisation on/off. Persisted; the graph follows in an effect. */
+  const setNormalise = useCallback((on: boolean) => {
+    setPrefs((prev) => {
+      const next: AudioPrefs = { ...prev, normalise: on };
       writePrefs(next);
       return next;
     });
@@ -612,9 +1030,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const setEqBands = useCallback((partial: Partial<EqBands>) => {
     setPrefs((prev) => {
       const bands: EqBands = {
-        low: clampBand(partial.low ?? prev.bands.low),
-        mid: clampBand(partial.mid ?? prev.bands.mid),
-        high: clampBand(partial.high ?? prev.bands.high),
+        low: clampEqBand(partial.low ?? prev.bands.low),
+        mid: clampEqBand(partial.mid ?? prev.bands.mid),
+        high: clampEqBand(partial.high ?? prev.bands.high),
       };
       const next: AudioPrefs = { ...prev, bands };
       writePrefs(next);
@@ -631,6 +1049,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       current,
       notice,
       error,
+      announce: (message) => setNotice(message),
       playQueue,
       playTrack,
       playAt: (index) => engine.playAt(index),
@@ -649,12 +1068,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const id = engine.current()?.id;
         setTier(variantId && id ? { trackId: id, variantId } : null);
       },
+      /**
+       * Adaptive bitrate only speaks while nothing is pinned, and only about
+       * the track it actually picked for.
+       */
+      adaptiveQuality: !(tier?.trackId === currentId) && adaptive && adaptive.trackId === currentId
+        ? { variantId: adaptive.variantId, bitrate: adaptive.bitrate }
+        : null,
+      theme: prefs.theme,
+      setTheme,
       crossfade: prefs.crossfade,
       setCrossfade,
       eqOn: prefs.eqOn,
       eqBands: prefs.bands,
       setEqOn,
       setEqBands,
+      normaliseOn: prefs.normalise,
+      setNormalise,
       moveInQueue: (fromId, toId) => {
         const from = indexOf(fromId);
         const to = indexOf(toId);
@@ -671,12 +1101,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           tickRef.current();
         }
       },
+      queueNext: (track) => {
+        const added = engine.insertNext(track);
+        if (added) setNotice(tRef.current('queuedNext', { title: track.title }));
+        return added;
+      },
+      enqueue: (track) => {
+        const added = engine.enqueue(track);
+        if (added) setNotice(tRef.current('queuedLast', { title: track.title }));
+        return added;
+      },
       onEnded: (listener) => {
         endedListenersRef.current.add(listener);
         return () => { endedListenersRef.current.delete(listener); };
       },
+      getPosition: () => engine.getState().position,
     };
-  }, [state, queue, current, notice, error, prefs, playQueue, playTrack, seek, skipBy, stop, setCrossfade, setEqOn, setEqBands, engine]);
+  }, [state, queue, current, currentId, adaptive, tier, notice, error, prefs, playQueue, playTrack, seek, skipBy, stop, setCrossfade, setEqOn, setEqBands, setNormalise, setTheme, engine]);
 
   // ── DeviceSync: pull once per session, then push debounced + periodically ─
   useEffect(() => {
@@ -734,7 +1175,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <PlayerCtx.Provider value={player}>
-      {children}
+      <PositionCtx.Provider value={positionStore}>
+        {children}
+      </PositionCtx.Provider>
       {/* Two decks so the next track can buffer while this one plays.
           crossOrigin keeps the stream CORS-visible: a tainted source is silent
           once it is routed through Web Audio (crossfade, equaliser). */}

@@ -4,11 +4,13 @@
  * Activity feed — public playlists from followed users plus likes/plays from
  * the people who opted in. Everything comes from real tables via the API.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { LocaleToggle, useLocale } from '../i18n';
 import { usePlayer } from '../player';
-import { api } from '../api';
+import { ResourceMessage } from '../resource-state';
+import { useResource } from '../use-resource';
+import { storageGet } from '../storage';
 
 interface FeedTrack {
   id: string;
@@ -32,17 +34,10 @@ export default function FeedPage() {
   const player = usePlayer();
   const { t: tr, num, dateTime } = useLocale();
   const [token, setToken] = useState<string | null>(null);
-  const [data, setData] = useState<FeedData | null>(null);
 
-  useEffect(() => { setToken(localStorage.getItem('jm_token')); }, []);
+  const { data, status, error, retry } = useResource<FeedData>(token ? '/feed' : null);
 
-  const load = useCallback(async () => {
-    if (!token) return;
-    const res = await api.get<FeedData>('/feed');
-    if (res.ok && res.data) setData(res.data);
-  }, [token]);
-
-  useEffect(() => { if (token) void load(); }, [token, load]);
+  useEffect(() => { setToken(storageGet('jm_token')); }, []);
 
   const play = (track: FeedTrack) => {
     const t = { ...track, streamUrl: '', duration: track.duration ?? 0 } as never;
@@ -69,7 +64,9 @@ export default function FeedPage() {
       </div>
       <h1 style={{ fontSize: 26, margin: '18px 0 16px' }}>{tr('feedTitle')}</h1>
       {!data || data.items.length === 0 ? (
-        <p style={{ color: 'var(--muted)' }}>{tr('feedEmpty')}</p>
+        status === 'loading'
+          ? <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
+          : <p style={{ color: 'var(--muted)' }}>{tr('feedEmpty')}</p>
       ) : (
         <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 10 }}>
           {data.items.map((item, i) => (
@@ -99,6 +96,9 @@ export default function FeedPage() {
         </ul>
       )}
       {data && <p style={footnote}>{data.following} {tr('following')}</p>}
+      {status !== 'ok' && status !== 'loading' && status !== 'idle' && (
+        <ResourceMessage status={status} error={error} retry={retry} />
+      )}
     </main>
   );
 }

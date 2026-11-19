@@ -24,7 +24,9 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       url: `/playlist/${id}`,
     },
     twitter: {
-      card: 'summary',
+      // `opengraph-image.tsx` emits a 1200×630 card, so the small summary card
+      // would crop it to a thumbnail.
+      card: 'summary_large_image',
       title: playlist.title,
       description,
     },

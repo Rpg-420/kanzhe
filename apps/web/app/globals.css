@@ -5,6 +5,22 @@
   --accent: #1db9a3;
   --card: #14171c;
   --border: #23282f;
+  /* Dark-only palette: tells the browser to paint form controls, scrollbars and
+     the canvas dark instead of the default light chrome. */
+  color-scheme: dark;
+}
+
+/* ── OLED palette ──────────────────────────────────────────────────────────
+   A third appearance, applied as `data-theme="oled"` on <html>. Only tokens
+   change — nothing here touches sizes, spacing or type, so no layout moves.
+   Pure black is what an OLED panel can actually switch off. */
+html[data-theme='oled'] {
+  --bg: #000000;
+  --fg: #f2f4f8;
+  --muted: #8b949e;
+  --accent: #1db9a3;
+  --card: #080808;
+  --border: #1a1a1a;
 }
 
 * { box-sizing: border-box; }
@@ -13,7 +29,7 @@ html, body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font-family: var(--font-vazir), 'Segoe UI', Tahoma, sans-serif;
+  font-family: var(--font-vazirmatn-variable), 'Segoe UI', Tahoma, sans-serif;
 }
 
 a { color: inherit; text-decoration: none; }
@@ -43,6 +59,70 @@ a { color: inherit; text-decoration: none; }
 }
 
 img { max-width: 100%; height: auto; }
+
+/* Two-column panels (auth forms, room create/join). Inline styles cannot be
+   media-queried, so the layout lives here where the breakpoint can reach it. */
+.jm-cols-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+/* ── phones (≤640px): one column, and the transport bar stops overflowing ── */
+@media (max-width: 640px) {
+  .jm-cols-2 { grid-template-columns: 1fr; }
+
+  /* Both bars are fixed with inline `inset-inline: 12–16px`; tighten them and
+     let the control row scroll sideways instead of blowing past the edge. */
+  .jm-nowplaying {
+    inset-inline: 8px !important;
+    bottom: 8px !important;
+    padding: 10px !important;
+    gap: 10px !important;
+  }
+  .jm-nowplaying > div:last-child { overflow-x: auto; flex-wrap: nowrap !important; }
+
+  .jm-dock {
+    inset-inline: 8px !important;
+    bottom: 8px !important;
+    padding: 8px 10px !important;
+  }
+}
+
+/* ── Waveform seek bar ──────────────────────────────────────────────────────
+   The canvas paints the peaks; the range input sits on top as the real control.
+   Its native track is made transparent so only the peaks show through, and the
+   thumb becomes a thin playhead line. Without a waveform the input keeps its
+   default look (the component skips `.jm-seek` entirely). */
+.jm-seek input[type='range'] {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+.jm-seek input[type='range']::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+.jm-seek input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 6px;
+  height: 100%;
+  border: 0;
+  border-radius: 3px;
+  background: var(--fg);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+.jm-seek input[type='range']::-moz-range-track {
+  height: 100%;
+  background: transparent;
+}
+.jm-seek input[type='range']::-moz-range-thumb {
+  width: 6px;
+  height: 100%;
+  border: 0;
+  border-radius: 3px;
+  background: var(--fg);
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

@@ -13,6 +13,18 @@
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		# A defence-in-depth CSP, shipped as REPORT-ONLY first. This policy is new
+		# and not yet browser-validated; enforcing it risks blocking a real origin
+		# (ws/streaming/`connect-src`), so we observe violations in the console
+		# without breaking playback. `unsafe-inline` for script/style is unavoidable
+		# for the Next.js App Router, which inlines its streamed RSC payload and
+		# hydration styles — so this is not the primary XSS control (React's
+		# escaping is). What it does close once enforced: object/base/form sinks,
+		# framing, and the schemes origins may be loaded from.
+		# To enforce: confirm zero console violations, then rename the directive to
+		# `Content-Security-Policy` (drop -Report-Only).
+		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' https: wss: ws:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 	}
 
 	handle /api/* {

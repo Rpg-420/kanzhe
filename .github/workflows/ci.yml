@@ -5,6 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+# One run per branch/PR: a new push cancels the in-flight run instead of paying
+# for two full install+build+e2e cycles. `github.ref` also keys PRs, so the PR
+# and the branch push of the same commit do not cancel each other's matrix legs.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
     runs-on: ubuntu-latest
@@ -16,18 +23,63 @@ jobs:
           cache: npm
       - name: Install
         run: npm ci
+      # engines.node says >=22; the runner image is not a contract, so fail loudly
+      # here rather than in a confusing TS/esbuild error later.
+      - name: Assert Node satisfies engines
+        run: |
+          node -e '
+            const required = require("./package.json").engines.node;
+            const major = Number(process.versions.node.split(".")[0]);
+            if (major < 22) {
+              console.error(`Node ${process.versions.node} does not satisfy engines.node ${required}`);
+              process.exit(1);
+            }
+            console.log(`Node ${process.versions.node} satisfies engines.node ${required}`);
+          '
       - name: Generate Prisma client
         run: npx prisma generate --schema apps/api/prisma/schema.prisma
       - name: Typecheck
         run: npm run typecheck
       - name: Lint
         run: npm run lint
+      # docs/STATUS.md is generated from the tree; a stale copy means a route,
+      # migration, env var or i18n key changed without anyone noticing.
+      - name: docs/STATUS.md is current
+        run: npm run status && git diff --exit-code docs/STATUS.md
       - name: Test
         run: npm test
       # The production images are only as good as the build step they skip, so
       # build the real thing here instead of discovering it on the server.
       - name: Build
         run: npm run build
+
+  # apps/mobile has its own tsconfig and is NOT in the root `typecheck` script
+  # (it needs Expo/React Native types), so without this job the app was never
+  # typechecked anywhere and drifted silently.
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Typecheck the Expo app
+        run: npx tsc --noEmit -p apps/mobile/tsconfig.json
+
+  # The Tauri shell is Rust; none of the Node jobs compile it, so a broken
+  # main.rs or Cargo.toml only surfaced at release time. ubuntu-latest ships a
+  # Rust toolchain; dtolnay/rust-toolchain pins a known-good stable one, so the
+  # step is real (no continue-on-error) rather than silently skipped.
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cargo check (Tauri shell)
+        run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
 
   e2e:
     runs-on: ubuntu-latest
@@ -39,6 +91,17 @@ jobs:
           cache: npm
       - name: Install
         run: npm ci
+      # The browser download is ~150MB and was re-fetched on every run. The cache
+      # holds the binaries; `playwright install --with-deps` is idempotent (it
+      # skips an already-downloaded browser) and still installs the OS packages
+      # a fresh runner needs, which the cache does not cover.
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: playwright-${{ runner.os }}-
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Browser smoke tests
@@ -52,7 +115,8 @@ jobs:
           retention-days: 7
 
   migrations:
-    runs-on: ubuntu-latest    services:
+    runs-on: ubuntu-latest
+    services:
       postgres:
         image: postgres:16
         env:
@@ -79,10 +143,29 @@ jobs:
         run: npx prisma validate --schema apps/api/prisma/schema.prisma
       - name: Apply migrations from scratch
         run: npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
+      # A clean `migrate deploy` is not proof the chain matches the datamodel:
+      # an empty or drifted migration passes deploy and silently skips tables.
+      # `--exit-code` fails the job when the deployed shape disagrees with
+      # schema.prisma.
+      - name: Migration ↔ schema parity
+        run: |
+          npx prisma migrate diff \
+            --from-url "$DATABASE_URL" \
+            --to-schema-datamodel apps/api/prisma/schema.prisma \
+            --exit-code
+      - name: Generate Prisma client
+        run: npx prisma generate --schema apps/api/prisma/schema.prisma
+      # Only the job with a live Postgres runs the DB integration tests
+      # (backup/restore round-trip, schema invariants); elsewhere they self-skip.
+      - name: Database integration tests
+        run: npm run test:integration --workspace apps/api
 
   docker:
     runs-on: ubuntu-latest
-    needs: quality
+    # Building the images is only meaningful once the code they contain passed
+    # typecheck/lint/test/build and the browser smoke tests: this used to run (and
+    # pass) against a tree the quality job would have rejected.
+    needs: [quality, e2e]
     steps:
       - uses: actions/checkout@v4
       - name: Build API image

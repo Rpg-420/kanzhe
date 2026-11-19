@@ -4,6 +4,7 @@ import { PlayerEngine, type EngineTrack } from './player-engine';
 
 const T = (id: string): EngineTrack => ({ id, streamUrl: `/api/v1/media/${id}`, duration: 100 });
 const THREE = [T('a'), T('b'), T('c')];
+const FOUR = [T('a'), T('b'), T('c'), T('d')];
 
 test('setQueue starts at the first track', () => {
   const e = new PlayerEngine();
@@ -148,6 +149,67 @@ test('removeAt before the current track keeps it current', () => {
   assert.equal(e.current()?.id, 'c');
 });
 
+test('removeAt before the current track in a longer queue keeps it current', () => {
+  // With three tracks the old code survived by clamping `pos`; the off-by-one
+  // only surfaced from four entries on, where it advanced to the neighbour.
+  const e = new PlayerEngine();
+  e.setQueue(FOUR);
+  e.select(2); // c
+  e.removeAt(0);
+  assert.deepEqual(e.getState().queue.map((t) => t.id), ['b', 'c', 'd']);
+  assert.equal(e.current()?.id, 'c');
+});
+
+test('removing any other entry of a shuffled queue never changes the current track', () => {
+  for (const drop of [0, 1, 3]) {
+    const e = new PlayerEngine();
+    e.setQueue(FOUR);
+    e.setShuffle(true);
+    e.select(2); // c — its position in the play order is randomized
+    e.removeAt(drop);
+    assert.equal(e.current()?.id, 'c', `removing index ${drop} kept c current`);
+    assert.equal(e.getState().queue.length, 3);
+  }
+});
+
+test('insertNext plays the new track right after the current one', () => {
+  const e = new PlayerEngine();
+  e.setQueue(THREE);
+  e.select(1); // b
+  assert.equal(e.insertNext(T('x')), true);
+  assert.equal(e.current()?.id, 'b', 'the current track keeps playing');
+  e.next();
+  assert.equal(e.current()?.id, 'x');
+  e.next();
+  assert.equal(e.current()?.id, 'c', 'the rest of the queue is untouched');
+});
+
+test('insertNext on an empty queue starts it', () => {
+  const e = new PlayerEngine();
+  e.insertNext(T('a'));
+  assert.equal(e.current()?.id, 'a');
+  assert.equal(e.getState().index, 0);
+});
+
+test('enqueue appends without moving the current track', () => {
+  const e = new PlayerEngine();
+  e.setQueue(THREE);
+  e.select(0); // a
+  assert.equal(e.enqueue(T('z')), true);
+  assert.equal(e.current()?.id, 'a');
+  assert.deepEqual(e.getState().queue.map((t) => t.id), ['a', 'b', 'c', 'z']);
+  e.select(3);
+  assert.equal(e.current()?.id, 'z');
+});
+
+test('a track already in the queue is not added twice', () => {
+  const e = new PlayerEngine();
+  e.setQueue(THREE);
+  assert.equal(e.insertNext(T('b')), false);
+  assert.equal(e.enqueue(T('c')), false);
+  assert.equal(e.getState().queue.length, 3);
+});
+
 test('removeAt of the current track advances to the next entry', () => {
   const e = new PlayerEngine();
   e.setQueue(THREE);
@@ -240,4 +302,26 @@ test('peekNext follows the shuffled order, not the queue order', () => {
   const predicted = e.peekNext(true)?.id;
   e.next(true);
   assert.equal(e.current()?.id, predicted);
+});
+
+test('reorder and removal allocate a new queue array, a position tick does not', () => {
+  // The web player memoises on `state.queue` identity to decide whether the
+  // queue panel must re-render; an in-place splice would mutate the array every
+  // consumer already holds and the rows would never move on screen.
+  const e = new PlayerEngine();
+  e.setQueue(THREE);
+  const before = e.getState().queue;
+
+  e.setPosition(12); // a playhead tick must not look like a structural change
+  assert.equal(e.getState().queue, before);
+
+  e.move(0, 2);
+  const moved = e.getState().queue;
+  assert.notEqual(moved, before);
+  assert.deepEqual(moved.map((x) => x.id), ['b', 'c', 'a']);
+
+  e.removeAt(0);
+  const removed = e.getState().queue;
+  assert.notEqual(removed, moved);
+  assert.deepEqual(removed.map((x) => x.id), ['c', 'a']);
 });

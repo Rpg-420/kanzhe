@@ -16,7 +16,7 @@ import { normalizeFa, skeleton } from './lib/search-core';
  * automatic.
  */
 
-type TrackRow = {
+export type TrackRow = {
   id: string;
   title: string;
   artistName: string;
@@ -37,6 +37,104 @@ export type DuplicateCluster = {
   }>;
 };
 
+/**
+ * How far two durations may differ and still describe the same recording:
+ * 4% of the shorter one, with a 6-second floor. 4% covers the padding a lossy
+ * encoder/muxer adds (a 3:12 track routinely lands at 3:12.4, and re-encodes
+ * drift by a second), while 6 s keeps a short track tolerant too. A 3:12 studio
+ * take and its 5:40 live take fall outside it by a wide margin — the old
+ * skeleton-only grouping merged exactly those two.
+ */
+export function durationWindow(a: number, b: number): number {
+  return Math.max(6, Math.round(0.04 * Math.min(a, b)));
+}
+
+/**
+ * Duration compatibility for clustering. `duration` is seconds and `0` means
+ * "unknown" (a row stored before metadata was read, or an unprobed import).
+ *
+ * A zero on either side keeps the *old* behaviour and stays grouped: an unknown
+ * duration is not evidence of a different arrangement, and dropping such a row
+ * would hide the pairing most likely to be a broken re-import of the same song.
+ */
+export function durationsCompatible(a: number, b: number): boolean {
+  const known = (n: number) => Number.isFinite(n) && n > 0;
+  if (!known(a) || !known(b)) return true;
+  return Math.abs(a - b) <= durationWindow(a, b);
+}
+
+/** Sort key for clustering: unknown durations first so they group broadly. */
+function durationOf(track: TrackRow): number {
+  return Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0;
+}
+
+/**
+ * Pure clustering half of `detectDuplicates`: group tracks by the consonant
+ * skeleton of title+artist, drop rows whose key carries no signal (both sides
+ * fold empty), keep only groups of two or more, and order the clusters by size
+ * so the biggest suspected-duplicate set is reviewed first. No DB, no I/O —
+ * fully unit-testable.
+ *
+ * Within one skeleton, arrangement length decides: tracks are sorted by duration
+ * and each joins the first sub-cluster whose *anchor* (its shortest member —
+ * unknown durations sort first and anchor the broadest group) is duration-
+ * compatible with it. Anchoring on the first member rather than chaining from
+ * the previous one bounds the window, so 200 s, 204 s, 208 s, 212 s cannot all
+ * ride one drift chain into a single merge suggestion.
+ */
+export function clusterDuplicateTracks(tracks: TrackRow[]): DuplicateCluster[] {
+  const groups = new Map<string, TrackRow[]>();
+  for (const t of tracks) {
+    const key = `${skeleton(normalizeFa(t.title))}|${skeleton(normalizeFa(t.artistName))}`;
+    if (key === '|') continue; // both sides empty — not a signal
+    const g = groups.get(key);
+    if (g) g.push(t);
+    else groups.set(key, [t]);
+  }
+
+  const clusters: DuplicateCluster[] = [];
+  const usedKeys = new Set<string>();
+  for (const [groupKey, group] of groups) {
+    if (group.length < 2) continue;
+    const ordered = [...group].sort(
+      (a, b) => durationOf(a) - durationOf(b) || a.createdAt.getTime() - b.createdAt.getTime(),
+    );
+    const subclusters: Array<{ anchor: number; rows: TrackRow[] }> = [];
+    for (const track of ordered) {
+      const duration = durationOf(track);
+      const match = subclusters.find((sub) => durationsCompatible(sub.anchor, duration));
+      if (match) match.rows.push(track);
+      else subclusters.push({ anchor: duration, rows: [track] });
+    }
+
+    for (const sub of subclusters) {
+      // A sub-cluster split off from a multi-row skeleton is kept even when it
+      // ends up with one member: "same folded title+artist, a different
+      // arrangement length" is a finding the reviewer should see, and the panel
+      // already counts only clusters with more than one track. A skeleton group
+      // with a single row was never a finding at all (skipped above).
+      //
+      // The skeleton alone no longer identifies a cluster, so the key names the
+      // arrangement length too — the panel uses it as a stable row id.
+      const base = `${groupKey}#${Math.round(sub.anchor)}`;
+      let key = base;
+      for (let n = 2; usedKeys.has(key); n += 1) key = `${base}-${n}`;
+      usedKeys.add(key);
+      clusters.push({
+        key,
+        confidence: 'likely' as const,
+        tracks: sub.rows.map((t) => ({
+          id: t.id, title: t.title, artistName: t.artistName, duration: t.duration, source: t.source,
+          bitrate: t.qualityBitrate, hasStream: t.hasMeasuredStream, plays: t._count.playEvents,
+          likes: t._count.likes, inPlaylists: t._count.playlistItems, createdAt: t.createdAt,
+        })),
+      });
+    }
+  }
+
+  return clusters.sort((a, b) => b.tracks.length - a.tracks.length);
+}
+
 export async function detectDuplicates(): Promise<DuplicateCluster[]> {
   const tracks = (await prisma.track.findMany({
     select: {
@@ -48,27 +146,7 @@ export async function detectDuplicates(): Promise<DuplicateCluster[]> {
     take: 10000,
   })) as TrackRow[];
 
-  const groups = new Map<string, TrackRow[]>();
-  for (const t of tracks) {
-    const key = `${skeleton(normalizeFa(t.title))}|${skeleton(normalizeFa(t.artistName))}`;
-    if (key === '|') continue; // both sides empty — not a signal
-    const g = groups.get(key);
-    if (g) g.push(t);
-    else groups.set(key, [t]);
-  }
-
-  return [...groups.entries()]
-    .filter(([, g]) => g.length > 1)
-    .map(([key, g]) => ({
-      key,
-      confidence: 'likely' as const,
-      tracks: g.map((t) => ({
-        id: t.id, title: t.title, artistName: t.artistName, duration: t.duration, source: t.source,
-        bitrate: t.qualityBitrate, hasStream: t.hasMeasuredStream, plays: t._count.playEvents,
-        likes: t._count.likes, inPlaylists: t._count.playlistItems, createdAt: t.createdAt,
-      })),
-    }))
-    .sort((a, b) => b.tracks.length - a.tracks.length);
+  return clusterDuplicateTracks(tracks);
 }
 
 /**

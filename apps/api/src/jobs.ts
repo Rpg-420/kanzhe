@@ -53,12 +53,19 @@ export async function runDueJobs(limit = 10): Promise<number> {
   }
   let ran = 0;
   for (const job of due) {
+    // Claim BEFORE running: a crash (or a failed update below) used to leave
+    // `nextRunAt` in the past, so the same job re-fired every 60 s forever.
+    const nextRunAt = new Date(Date.now() + job.intervalMinutes * 60_000);
+    const claim = await prisma.scheduledJob.updateMany({
+      where: { id: job.id, enabled: true, OR: [{ nextRunAt: null }, { nextRunAt: { lte: new Date() } }] },
+      data: { nextRunAt },
+    }).catch(() => ({ count: 0 }));
+    if (claim.count === 0) continue;
     const outcome = await execute(job);
-    const now = new Date();
     await prisma.scheduledJob
       .update({
         where: { id: job.id },
-        data: { lastRunAt: now, nextRunAt: new Date(now.getTime() + job.intervalMinutes * 60_000), lastStatus: outcome.status, lastMessage: outcome.message },
+        data: { lastRunAt: new Date(), nextRunAt, lastStatus: outcome.status, lastMessage: outcome.message },
       })
       .catch(() => {});
     ran += 1;
@@ -98,29 +105,45 @@ export async function registerScheduleRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/admin/jobs/:id/run', async (req, reply) => {
-    if (!(await requirePermission(req, 'jobs', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const user = await requirePermission(req, 'jobs', 'write');
+    if (!user) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const job = await prisma.scheduledJob.findUnique({ where: { id } });
     if (!job) return reply.code(404).send({ error: 'not found' });
+    // Same gate as job creation: a pre-existing backup job must not become a
+    // superadmin-only action's escape hatch through the run endpoint.
+    if (job.type === 'backup' && user.role !== 'superadmin') return reply.code(403).send({ error: 'اجرای backup فقط برای سوپرادمین است' });
     const outcome = await execute(job);
-    const now = new Date();
+    // A manual run must not move the schedule: rewriting `nextRunAt` here made
+    // every "run now" click push the job's cadence out (accumulating drift).
     const updated = await prisma.scheduledJob.update({
       where: { id },
-      data: { lastRunAt: now, nextRunAt: new Date(now.getTime() + job.intervalMinutes * 60_000), lastStatus: outcome.status, lastMessage: outcome.message },
+      data: { lastRunAt: new Date(), lastStatus: outcome.status, lastMessage: outcome.message },
     });
     await auditFromReq(req, 'job.run', { type: 'job', id }, undefined, outcome);
     return { job: updated, outcome };
   });
 
-  app.post('/api/v1/admin/jobs/:id/toggle', async (req, reply) => {
+  app.post('/api/v1/admin/jobs/:id/toggle', {
+    schema: {
+      body: {
+        type: 'object',
+        required: ['enabled'],
+        properties: { enabled: { type: 'boolean' } },
+      },
+    },
+  }, async (req, reply) => {
     if (!(await requirePermission(req, 'jobs', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
-    const { enabled } = (req.body ?? {}) as { enabled?: boolean };
+    const { enabled } = (req.body ?? {}) as { enabled?: unknown };
     if (typeof enabled !== 'boolean') return reply.code(400).send({ error: 'enabled باید boolean باشد' });
-    const job = await prisma.scheduledJob.update({
+    // `update` on a missing row raised P2025 → 500 before the error handler existed.
+    const res = await prisma.scheduledJob.updateMany({
       where: { id },
       data: { enabled, nextRunAt: enabled ? new Date(Date.now() + 60_000) : null },
     });
+    if (res.count === 0) return reply.code(404).send({ error: 'not found' });
+    const job = await prisma.scheduledJob.findUnique({ where: { id } });
     await auditFromReq(req, 'job.toggle', { type: 'job', id }, undefined, { enabled });
     return { job };
   });

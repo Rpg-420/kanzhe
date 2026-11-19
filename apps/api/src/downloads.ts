@@ -22,7 +22,16 @@ export { backoffFor };
  * archive. Called after every source run (and on demand from the admin panel).
  */
 export async function fulfilDownloadTasks(): Promise<number> {
-  const pending = await prisma.downloadTask.findMany({ where: { status: 'PENDING' }, take: 200 });
+  // Honour the backoff the retry route records, and never scan the same undelivered
+  // task every 60 s: `nextAttemptAt: null` means "due now".
+  const pending = await prisma.downloadTask.findMany({
+    where: {
+      status: 'PENDING',
+      OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: new Date() } }],
+    },
+    orderBy: [{ nextAttemptAt: 'asc' }, { createdAt: 'asc' }],
+    take: 200,
+  });
   let fulfilled = 0;
   for (const task of pending) {
     const track = await prisma.track.findFirst({
@@ -32,10 +41,13 @@ export async function fulfilDownloadTasks(): Promise<number> {
       },
     });
     if (!track) continue;
-    await prisma.downloadTask.update({
-      where: { id: task.id },
+    // Claim the task atomically: two watchers (scheduler tick + a source run, or
+    // two replicas) both used to see PENDING and both fired the webhook.
+    const claim = await prisma.downloadTask.updateMany({
+      where: { id: task.id, status: 'PENDING' },
       data: { status: 'DONE', trackId: track.id, fulfilledAt: new Date(), error: null },
     });
+    if (claim.count === 0) continue;
     fulfilled += 1;
     await dispatchWebhooks('download.fulfilled', {
       taskId: task.id,
@@ -58,6 +70,7 @@ export async function registerDownloadRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const task = await prisma.downloadTask.findUnique({ where: { id } });
     if (!task) return reply.code(404).send({ error: 'not found' });
+    if (task.status === 'DONE') return reply.code(409).send({ error: 'این تسک قبلاً انجام شده است.' });
     const attempts = task.attempts + 1;
     const updated = await prisma.downloadTask.update({
       where: { id },

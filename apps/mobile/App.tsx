@@ -5,16 +5,50 @@
  * There is no baked-in server address: if the env var is missing the app says so.
  * The session token is kept in the OS keychain (expo-secure-store), so closing
  * the app no longer logs the listener out.
+ *
+ * Playback state — queue order, next/prev, shuffle, repeat, position — lives in
+ * the shared `PlayerEngine` from @jamiomusic/core, the same brain the web and
+ * desktop players use, so the three surfaces cannot drift. This file owns only
+ * the expo-av `Sound` and the rendering.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, FlatList, I18nManager, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Audio } from 'expo-av';
 import * as SecureStore from 'expo-secure-store';
-import { formatDuration, type Track } from '@jamiomusic/core';
+import {
+  DEFAULT_LOCALE, PlayerEngine, faNum, formatDuration, t,
+  type Locale, type MessageKey, type MessageParams, type PlayerState, type Track,
+} from '@jamiomusic/core';
 import { absoluteUrl, apiUrl, isConfigured, STORAGE_KEYS } from './src/config';
+
+// The app ships a single Persian locale. `rtl` in app.json is not an Expo key,
+// so the supported switch is I18nManager: set the native layout direction once
+// at startup, before any screen renders (the OS applies it on next reload).
+I18nManager.allowRTL(true);
+if (!I18nManager.isRTL) I18nManager.forceRTL(true);
+
+const LOCALE: Locale = DEFAULT_LOCALE;
+
+/** `t()` bound to the app locale, so no screen hand-rolls a Persian literal. */
+const tr = (key: MessageKey, params?: MessageParams): string => t(LOCALE, key, params);
+
+/**
+ * The two mobile-only screens (missing EXPO_PUBLIC_API_URL, network down) have
+ * no key in the shared catalog yet. Named once here rather than inlined at each
+ * use, so they are one patch away from moving into packages/core/messages.ts.
+ */
+const MOBILE_STRINGS = {
+  notConfigured: 'تنظیم نشده',
+  notConfiguredHint: 'EXPO_PUBLIC_API_URL را ست کن (مثلاً http://192.168.1.10:4001) و دوباره اجرا کن.',
+  catalogFailed: 'بارگذاری کاتالوگ نشد',
+  networkFailed: 'اتصال به سرور برقرار نشد',
+} as const;
+
+/** Seconds skipped by the −15 / +15 buttons. */
+const SKIP_SECONDS = 15;
 
 interface Me {
   displayName: string;
@@ -26,21 +60,28 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [tracks, setTracks] = useState<Track[]>([]);
-  const [current, setCurrent] = useState<Track | null>(null);
-  const [playing, setPlaying] = useState(false);
+  const [loadingTracks, setLoadingTracks] = useState(false);
   const [positionMs, setPositionMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // One engine per app instance. `repeat: 'all'` keeps the queue looping, which
+  // is what the old modulo-based next/prev did by hand.
+  const [engine] = useState(() => new PlayerEngine({ repeat: 'all' }));
+  const [player, setPlayer] = useState<PlayerState>(() => engine.getState());
+
   const soundRef = useRef<Audio.Sound | null>(null);
-  const currentRef = useRef<Track | null>(null);
+  const playerRef = useRef(player);
   const tracksRef = useRef<Track[]>([]);
-  useEffect(() => { currentRef.current = current; }, [current]);
+  const lastEngineSecond = useRef(-1);
+
+  useEffect(() => engine.subscribe(setPlayer), [engine]);
+  useEffect(() => { playerRef.current = player; }, [player]);
   useEffect(() => { tracksRef.current = tracks; }, [tracks]);
 
   const authHeaders = useCallback(
-    (): Record<string, string> => (token ? { Authorization: `Bearer ${token}` } : {}),
+    (): Record<string, string> => (token ? { authorization: `Bearer ${token}` } : {}),
     [token],
   );
 
@@ -57,7 +98,7 @@ export default function App() {
       try {
         const saved = await SecureStore.getItemAsync(STORAGE_KEYS.token).catch(() => null);
         if (!saved || !isConfigured) return;
-        const res = await fetch(apiUrl('/api/v1/auth/me'), { headers: { Authorization: `Bearer ${saved}` } });
+        const res = await fetch(apiUrl('/api/v1/auth/me'), { headers: { authorization: `Bearer ${saved}` } });
         if (cancelled) return;
         if (!res.ok) {
           await SecureStore.deleteItemAsync(STORAGE_KEYS.token).catch(() => undefined);
@@ -78,71 +119,101 @@ export default function App() {
 
   const loadTracks = useCallback(async () => {
     if (!isConfigured) return;
-    const res = await fetch(apiUrl('/api/v1/tracks'));
-    const data = await res.json();
-    setTracks(data.tracks ?? []);
-  }, []);
-
-  useEffect(() => { if (token) loadTracks().catch(() => setMsg('بارگذاری کاتالوگ نشد')); }, [token, loadTracks]);
-
-  async function play(t: Track) {
-    if (!isConfigured) return;
+    setLoadingTracks(true);
     try {
-      if (soundRef.current) { await soundRef.current.unloadAsync(); soundRef.current = null; }
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: absoluteUrl(t.streamUrl) },
-        { shouldPlay: true, progressUpdateIntervalMillis: 500 },
-      );
-      soundRef.current = sound;
-      setCurrent(t);
-      setPlaying(true);
-      setPositionMs(0);
-      setDurationMs(Math.max(0, (t.duration ?? 0) * 1000));
-      sound.setOnPlaybackStatusUpdate((st) => {
-        if (!st.isLoaded) return;
-        setPositionMs(st.positionMillis ?? 0);
-        if (st.durationMillis) setDurationMs(st.durationMillis);
-        setPlaying(Boolean(st.isPlaying));
-        if (st.didJustFinish) void playNext(true);
-      });
-      // Only a successfully created sound counts as a listen.
-      fetch(apiUrl(`/api/v1/tracks/${t.id}/plays`), { method: 'POST', headers: authHeaders() }).catch(() => {});
-    } catch {
-      setPlaying(false);
-      setMsg('این استریم پخش نشد');
+      const res = await fetch(apiUrl('/api/v1/tracks'));
+      const data = await res.json();
+      const list: Track[] = data.tracks ?? [];
+      setTracks(list);
+      // The engine owns the queue: hand it the catalogue in display order.
+      engine.setQueue(list, 0);
+    } finally {
+      setLoadingTracks(false);
     }
-  }
+  }, [engine]);
 
-  // Reads refs, not the captured render state — fixes the stale-closure skip.
-  async function playNext(auto = false) {
-    const list = tracksRef.current;
-    const cur = currentRef.current;
-    if (!cur || list.length === 0) return;
-    const idx = list.findIndex((t) => t.id === cur.id);
-    const next = list[(idx + 1) % list.length];
-    if (!next) return;
-    if (auto && idx === list.length - 1) {
-      // End of the queue on auto-advance: stop instead of silently looping.
-      setPlaying(false);
+  useEffect(() => {
+    if (!token) return;
+    loadTracks().catch(() => setMsg(MOBILE_STRINGS.catalogFailed));
+  }, [token, loadTracks]);
+
+  const currentId = player.index >= 0 ? player.queue[player.index]?.id ?? null : null;
+  const current = useMemo(() => tracks.find((x) => x.id === currentId) ?? null, [tracks, currentId]);
+
+  // Load the source whenever the engine's current track changes. Playback intent
+  // comes from the engine (see the playing effect below), so a paused listener
+  // who advances the queue does not get audio started behind their back.
+  useEffect(() => {
+    if (!isConfigured || !currentId) {
+      void soundRef.current?.unloadAsync().catch(() => {});
+      soundRef.current = null;
       return;
     }
-    await play(next);
-  }
+    const track = tracksRef.current.find((x) => x.id === currentId);
+    if (!track) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const previous = soundRef.current;
+        soundRef.current = null;
+        if (previous) await previous.unloadAsync().catch(() => {});
+        if (cancelled) return;
+        const { sound } = await Audio.Sound.createAsync(
+          { uri: absoluteUrl(track.streamUrl) },
+          { shouldPlay: false, progressUpdateIntervalMillis: 500 },
+        );
+        if (cancelled) { await sound.unloadAsync().catch(() => {}); return; }
+        soundRef.current = sound;
+        lastEngineSecond.current = -1;
+        setPositionMs(0);
+        setDurationMs(Math.max(0, (track.duration ?? 0) * 1000));
+        sound.setOnPlaybackStatusUpdate((st) => {
+          if (!st.isLoaded) return;
+          const ms = st.positionMillis ?? 0;
+          setPositionMs(ms);
+          if (st.durationMillis) setDurationMs(st.durationMillis);
+          // Keep the engine's position honest at 1 Hz — emitting on every 500ms
+          // tick would re-render the screen twice as often for no gain.
+          const secs = Math.floor(ms / 1000);
+          if (secs !== lastEngineSecond.current) {
+            lastEngineSecond.current = secs;
+            engine.setPosition(secs);
+          }
+          if (st.didJustFinish) {
+            const wasId = engine.current()?.id ?? null;
+            engine.next(true);
+            // A one-track queue (or repeat: 'one') hands back the same id, so the
+            // load effect — keyed on the id — would not run: restart the deck.
+            if ((engine.current()?.id ?? null) === wasId) {
+              void sound.setPositionAsync(0).then(() => sound.playAsync()).catch(() => undefined);
+            }
+          }
+        });
+        if (playerRef.current.playing) {
+          await sound.playAsync();
+          // A listen is recorded only after playback actually starts: a paused
+          // deck (or a failed playAsync) must never bump the play count.
+          fetch(apiUrl(`/api/v1/tracks/${track.id}/plays`), { method: 'POST', headers: authHeaders() }).catch(() => {});
+        }
+      } catch {
+        engine.pause();
+        setMsg(tr('streamPlayFailed'));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [currentId, engine, authHeaders]);
 
-  async function playPrev() {
-    const list = tracksRef.current;
-    const cur = currentRef.current;
-    if (!cur || list.length === 0) return;
-    const idx = list.findIndex((t) => t.id === cur.id);
-    await play(list[Math.max(0, idx - 1)] ?? cur);
-  }
-
-  async function toggle() {
-    if (!soundRef.current) return;
-    const st = await soundRef.current.getStatusAsync();
-    if (st.isLoaded && st.isPlaying) { await soundRef.current.pauseAsync(); setPlaying(false); }
-    else if (st.isLoaded) { await soundRef.current.playAsync(); setPlaying(true); }
-  }
+  // Mirror the engine's play/pause intent onto the expo-av sound.
+  useEffect(() => {
+    const sound = soundRef.current;
+    if (!sound) return;
+    void (async () => {
+      const st = await sound.getStatusAsync();
+      if (!st.isLoaded) return;
+      if (player.playing && !st.isPlaying) await sound.playAsync();
+      else if (!player.playing && st.isPlaying) await sound.pauseAsync();
+    })().catch(() => undefined);
+  }, [player.playing]);
 
   async function seekBy(seconds: number) {
     const sound = soundRef.current;
@@ -151,6 +222,8 @@ export default function App() {
     if (!st.isLoaded) return;
     const next = Math.min(Math.max(0, (st.positionMillis ?? 0) + seconds * 1000), st.durationMillis ?? 0);
     await sound.setPositionAsync(next);
+    lastEngineSecond.current = Math.floor(next / 1000);
+    engine.setPosition(next / 1000);
     setPositionMs(next);
   }
 
@@ -160,13 +233,29 @@ export default function App() {
     await SecureStore.setItemAsync(STORAGE_KEYS.token, nextToken).catch(() => undefined);
   }
 
+  /**
+   * Log out on both sides. Clearing the keychain alone left the 30-day server
+   * session alive, so a token lifted off the device stayed valid long after the
+   * listener believed they had signed out.
+   */
   async function logout() {
+    const sessionToken = token;
+    if (sessionToken && isConfigured) {
+      await fetch(apiUrl('/api/v1/auth/logout'), {
+        method: 'POST',
+        headers: { authorization: `Bearer ${sessionToken}` },
+      }).catch(() => undefined);
+    }
     await soundRef.current?.unloadAsync().catch(() => undefined);
     soundRef.current = null;
+    engine.setQueue([], 0);
+    engine.pause();
+    setTracks([]);
+    setPositionMs(0);
+    setDurationMs(0);
     setToken(null);
     setMe(null);
-    setCurrent(null);
-    setPlaying(false);
+    setMsg('');
     await SecureStore.deleteItemAsync(STORAGE_KEYS.token).catch(() => undefined);
   }
 
@@ -179,10 +268,10 @@ export default function App() {
         body: JSON.stringify(path === 'register' ? { email, password, displayName } : { email, password }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) { setMsg(data.error ?? 'خطا'); return; }
+      if (!res.ok) { setMsg(data.error ?? tr('error')); return; }
       await persistSession(data.token, data.user ?? null);
     } catch {
-      setMsg('اتصال به سرور برقرار نشد');
+      setMsg(MOBILE_STRINGS.networkFailed);
     } finally {
       setBusy(false);
     }
@@ -192,8 +281,8 @@ export default function App() {
     return (
       <View style={s.center}>
         <StatusBar style="light" />
-        <Text style={s.title}>تنظیم نشده</Text>
-        <Text style={s.artist}>EXPO_PUBLIC_API_URL را ست کن (مثلاً http://192.168.1.10:4001) و دوباره اجرا کن.</Text>
+        <Text style={s.title}>{MOBILE_STRINGS.notConfigured}</Text>
+        <Text style={s.artist}>{MOBILE_STRINGS.notConfiguredHint}</Text>
       </View>
     );
   }
@@ -215,19 +304,21 @@ export default function App() {
     <View style={s.root}>
       <StatusBar style="light" />
       <View style={s.header}>
-        <Text style={s.logo}>جامیو موزیک</Text>
+        <Text style={s.logo}>{tr('appName')}</Text>
         <Pressable onPress={() => void logout()}>
-          <Text style={s.logout}>{me?.displayName ?? 'کاربر'} · خروج</Text>
+          <Text style={s.logout}>{me?.displayName ?? tr('guest')} · {tr('logout')}</Text>
         </Pressable>
       </View>
       {msg ? <Text style={s.msg}>{msg}</Text> : null}
+      {loadingTracks && tracks.length === 0 ? <Text style={s.artist}>{tr('loading')}</Text> : null}
       <FlatList
         data={tracks}
-        keyExtractor={(t) => t.id}
-        contentContainerStyle={{ paddingBottom: 190 }}
-        renderItem={({ item }) => (
-          <Pressable onPress={() => void play(item)} style={s.row}>
-            <Text style={[s.title, current?.id === item.id && { color: '#1db9a3' }]}>{item.title}</Text>
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ paddingBottom: 210 }}
+        ListEmptyComponent={loadingTracks ? null : <Text style={s.artist}>{tr('noResults')}</Text>}
+        renderItem={({ item, index }) => (
+          <Pressable onPress={() => { engine.playAt(index); }} style={s.row}>
+            <Text style={[s.title, currentId === item.id && { color: '#1db9a3' }]}>{item.title}</Text>
             <Text style={s.artist}>{item.artistName}</Text>
           </Pressable>
         )}
@@ -240,15 +331,38 @@ export default function App() {
             <View style={[s.progressFill, { width: `${Math.round(progress * 100)}%` }]} />
           </View>
           <Text style={s.time}>
-            {formatDuration(Math.floor(positionMs / 1000), 'fa')} / {formatDuration(Math.floor(durationMs / 1000), 'fa')}
+            {formatDuration(Math.floor(positionMs / 1000), LOCALE)} / {formatDuration(Math.floor(durationMs / 1000), LOCALE)}
           </Text>
           <View style={s.controls}>
-            <Pressable onPress={() => void seekBy(-15)} style={s.ghostBtn}><Text style={s.ghostText}>‎−۱۵</Text></Pressable>
-            <Pressable onPress={() => void playPrev()} style={s.ghostBtn}><Text style={s.ghostText}>قبلی</Text></Pressable>
-            <Pressable onPress={() => void toggle()} style={s.btn}><Text style={s.btnText}>{playing ? 'توقف' : 'پخش'}</Text></Pressable>
-            <Pressable onPress={() => void playNext()} style={s.ghostBtn}><Text style={s.ghostText}>بعدی</Text></Pressable>
-            <Pressable onPress={() => void seekBy(15)} style={s.ghostBtn}><Text style={s.ghostText}>‎+۱۵</Text></Pressable>
+            <Pressable accessibilityLabel={tr('skipBack15')} onPress={() => void seekBy(-SKIP_SECONDS)} style={s.ghostBtn}>
+              <Text style={s.ghostText}>−{faNum(SKIP_SECONDS)}</Text>
+            </Pressable>
+            <Pressable accessibilityLabel={tr('previous')} onPress={() => { engine.prev(); }} style={s.ghostBtn}>
+              <Text style={s.ghostText}>{tr('previous')}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel={player.playing ? tr('pause') : tr('play')}
+              onPress={() => { if (player.playing) engine.pause(); else engine.play(); }}
+              style={s.btn}
+            >
+              <Text style={s.btnText}>{player.playing ? tr('pause') : tr('play')}</Text>
+            </Pressable>
+            <Pressable accessibilityLabel={tr('next')} onPress={() => { engine.next(); }} style={s.ghostBtn}>
+              <Text style={s.ghostText}>{tr('next')}</Text>
+            </Pressable>
+            <Pressable accessibilityLabel={tr('skipForward15')} onPress={() => void seekBy(SKIP_SECONDS)} style={s.ghostBtn}>
+              <Text style={s.ghostText}>+{faNum(SKIP_SECONDS)}</Text>
+            </Pressable>
           </View>
+          <Pressable
+            accessibilityLabel={tr('shuffle')}
+            onPress={() => { engine.toggleShuffle(); }}
+            style={[s.shuffleBtn, player.shuffle && s.shuffleOn]}
+          >
+            <Text style={[s.ghostText, player.shuffle && s.shuffleTextOn]}>
+              {tr('shuffle')} · {player.shuffle ? tr('enabled') : tr('disabled')}
+            </Text>
+          </Pressable>
         </View>
       )}
     </View>
@@ -267,19 +381,43 @@ function AuthScreen({ busy, msg, onSubmit }: {
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.center}>
       <StatusBar style="light" />
-      <Text style={s.logo}>جامیو موزیک</Text>
-      <Text style={s.artist}>{mode === 'login' ? 'ورود به حساب' : 'ساخت حساب'}</Text>
+      <Text style={s.logo}>{tr('appName')}</Text>
+      <Text style={s.artist}>{mode === 'login' ? tr('login') : tr('register')}</Text>
       {mode === 'register' && (
-        <TextInput style={s.input} placeholder="نام نمایشی" placeholderTextColor="#6b7280" value={displayName} onChangeText={setDisplayName} />
+        <TextInput
+          accessibilityLabel={tr('displayName')}
+          style={s.input}
+          placeholder={tr('displayName')}
+          placeholderTextColor="#6b7280"
+          value={displayName}
+          onChangeText={setDisplayName}
+        />
       )}
-      <TextInput style={s.input} placeholder="ایمیل" placeholderTextColor="#6b7280" autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail} />
-      <TextInput style={s.input} placeholder="رمز" placeholderTextColor="#6b7280" secureTextEntry value={password} onChangeText={setPassword} />
+      <TextInput
+        accessibilityLabel={tr('email')}
+        style={s.input}
+        placeholder={tr('email')}
+        placeholderTextColor="#6b7280"
+        autoCapitalize="none"
+        keyboardType="email-address"
+        value={email}
+        onChangeText={setEmail}
+      />
+      <TextInput
+        accessibilityLabel={tr('password')}
+        style={s.input}
+        placeholder={tr('password')}
+        placeholderTextColor="#6b7280"
+        secureTextEntry
+        value={password}
+        onChangeText={setPassword}
+      />
       {msg ? <Text style={s.msg}>{msg}</Text> : null}
       <Pressable disabled={busy} style={s.btn} onPress={() => onSubmit(mode, email, password, displayName)}>
-        <Text style={s.btnText}>{busy ? '…' : mode === 'login' ? 'ورود' : 'ساخت حساب'}</Text>
+        <Text style={s.btnText}>{busy ? '…' : mode === 'login' ? tr('login') : tr('register')}</Text>
       </Pressable>
       <Pressable onPress={() => { setMode(mode === 'login' ? 'register' : 'login'); }}>
-        <Text style={s.link}>{mode === 'login' ? 'حساب نداری؟ ثبت‌نام کن' : 'قبلاً ثبت‌نام کردی؟ وارد شو'}</Text>
+        <Text style={s.link}>{mode === 'login' ? tr('register') : tr('login')}</Text>
       </Pressable>
     </KeyboardAvoidingView>
   );
@@ -307,4 +445,7 @@ const s = StyleSheet.create({
   btnText: { color: '#04211d', fontWeight: '700' },
   ghostBtn: { paddingHorizontal: 12, borderRadius: 10, paddingVertical: 12, borderWidth: 1, borderColor: '#23282f', alignItems: 'center' },
   ghostText: { color: '#f2f4f8' },
+  shuffleBtn: { marginTop: 8, borderRadius: 10, paddingVertical: 10, alignItems: 'center', borderWidth: 1, borderColor: '#23282f' },
+  shuffleOn: { backgroundColor: '#1db9a3', borderColor: '#1db9a3' },
+  shuffleTextOn: { color: '#04211d' },
 });

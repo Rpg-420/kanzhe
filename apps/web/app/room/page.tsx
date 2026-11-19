@@ -4,10 +4,13 @@
  * everyone sees the same queue, anyone adds, host/adder advances. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { formatDuration } from '@jamiomusic/core';
-import { usePlayer, type PlayerTrack } from '../player';
+import { formatDuration, mergeRoomMessages } from '@jamiomusic/core';
+import { usePlayer, usePlayerPosition, type PlayerTrack } from '../player';
 import { LocaleToggle, useLocale } from '../i18n';
+import { ResourceMessage } from '../resource-state';
+import { resourceStatusOf, type ResourceStatus } from '../use-resource';
 import { API } from '../api';
+import { storageGet } from '../storage';
 
 interface RoomMessage {
   id: string;
@@ -26,29 +29,19 @@ interface RoomState {
   };
 }
 
-/** Snapshots and chat frames arrive out of order; dedupe by id and cap the log. */
-function mergeMessages(prev: RoomMessage[], incoming: RoomMessage[]): RoomMessage[] {
-  if (incoming.length === 0) return prev;
-  const seen = new Set(prev.map((m) => m.id));
-  const next = [...prev];
-  for (const message of incoming) {
-    if (seen.has(message.id)) continue;
-    seen.add(message.id);
-    next.push(message);
-  }
-  next.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return next.slice(-100);
-}
+/** Snapshots and chat frames arrive out of order; core dedupes by id and caps
+ * the log (referentially stable for unchanged frames). */
+const mergeMessages = mergeRoomMessages;
 
 export default function RoomPage() {
-  const { locale, t: tr, num } = useLocale();
+  const { t: tr, num } = useLocale();
   const trRef = useRef(tr);
   trRef.current = tr;
   const player = usePlayer();
   /** Effects subscribe once; this keeps them pointed at the live API object. */
   const playerRef = useRef(player);
   playerRef.current = player;
-  const { playing, position } = player.state;
+  const { playing } = player.state;
   const [token, setToken] = useState<string | null>(null);
   const [state, setState] = useState<RoomState | null>(null);
   const [catalog, setCatalog] = useState<Array<{ id: string; title: string; artistName: string }>>([]);
@@ -56,6 +49,14 @@ export default function RoomPage() {
   const [draft, setDraft] = useState('');
   const [meId, setMeId] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
+  /** Synchronous WebSocket construction can throw (bad/empty URL); say so. */
+  const [wsError, setWsError] = useState('');
+  /**
+   * The room polls instead of using `useResource` (it also owns a WebSocket and
+   * a 5s clock), but the first snapshot still needs real failure states: the
+   * page used to ignore a 401/403/404 and sit on an empty shell.
+   */
+  const [loadStatus, setLoadStatus] = useState<ResourceStatus>('loading');
   const chatListRef = useRef<HTMLUListElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -63,20 +64,29 @@ export default function RoomPage() {
 
   const refresh = useCallback(async () => {
     if (!token) return;
-    const res = await fetch(`${API}/api/v1/rooms/state`, { headers: H() });
-    if (!res.ok) return;
-    const data = (await res.json()) as RoomState;
-    setState(data);
-    if (data.room?.messages) {
-      const history = data.room.messages;
-      setMessages((prev) => mergeMessages(prev, history));
-    } else if (!data.inRoom) {
-      setMessages([]);
+    try {
+      const res = await fetch(`${API}/api/v1/rooms/state`, { headers: H() });
+      if (!res.ok) {
+        setLoadStatus(resourceStatusOf(res.status));
+        return;
+      }
+      const data = (await res.json()) as RoomState;
+      setLoadStatus('ok');
+      setState(data);
+      if (data.room?.messages) {
+        const history = data.room.messages;
+        setMessages((prev) => mergeMessages(prev, history));
+      } else if (!data.inRoom) {
+        setMessages([]);
+      }
+    } catch {
+      // Network blip: say so once, then keep the last snapshot; the poll retries.
+      setLoadStatus((prev) => (prev === 'ok' ? prev : 'offline'));
     }
   }, [token, H]);
 
   useEffect(() => {
-    const saved = localStorage.getItem('jm_token');
+    const saved = storageGet('jm_token');
     if (!saved) return;
     setToken(saved);
   }, []);
@@ -107,22 +117,41 @@ export default function RoomPage() {
 
   useEffect(() => {
     if (!token) return;
-    fetch(`${API}/api/v1/tracks`).then((r) => r.json()).then((d) => setCatalog(d.tracks ?? [])).catch(() => {});
-  }, [token]);
+    // Guard the status too: a 500 answers HTML, and `r.json()` on it would
+    // reject into an unhandled error instead of just leaving the list empty.
+    fetch(`${API}/api/v1/tracks`, { headers: H() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setCatalog(d?.tracks ?? []))
+      .catch(() => {});
+  }, [token, H]);
 
   const roomCode = state?.inRoom ? state.room?.code ?? null : null;
   useEffect(() => {
     if (!token || !roomCode) return;
     // real-time: WebSocket snapshot on every add/next/leave. The session token is
     // sent as the first message (never in the URL, where proxies would log it).
-    const wsUrl = `${API.replace(/^http/, 'ws')}/api/v1/rooms/ws`;
+    // On a same-origin deploy NEXT_PUBLIC_API_URL is empty: `''.replace(...)`
+    // would be an invalid URL and `new WebSocket('')` throws synchronously.
+    // Derive an absolute ws(s) URL from the page's own origin in that case.
+    const base = API || (typeof location !== 'undefined' ? location.origin : 'http://localhost:3000');
+    const wsUrl = `${base.replace(/^http/, 'ws')}/api/v1/rooms/ws`;
     let ws: WebSocket | null = null;
     let closed = false;
     let retry: ReturnType<typeof setTimeout>;
     let backoff = 1000;
     const connect = () => {
       if (closed) return;
-      ws = new WebSocket(wsUrl);
+      let socket: WebSocket;
+      try {
+        socket = new WebSocket(wsUrl);
+      } catch {
+        // A malformed URL throws before any socket exists. Show it, and leave
+        // the 5s REST poll as the room's fallback transport.
+        setWsError(`${trRef.current('error')}: WebSocket`);
+        return;
+      }
+      setWsError('');
+      ws = socket;
       wsRef.current = ws;
       ws.onopen = () => {
         backoff = 1000;
@@ -166,13 +195,19 @@ export default function RoomPage() {
   }, [token, roomCode, refresh]);
 
   const api = async (path: string, body?: unknown) => {
-    const res = await fetch(`${API}${path}`, {
-      method: 'POST',
-      // Only declare a JSON body when one is actually sent — Fastify rejects an
-      // empty body that claims to be application/json.
-      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...H() },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${API}${path}`, {
+        method: 'POST',
+        // Only declare a JSON body when one is actually sent — Fastify rejects an
+        // empty body that claims to be application/json.
+        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...H() },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      setMsg(trRef.current('error'));
+      return {};
+    }
     const d = await res.json().catch(() => ({}));
     if (!res.ok) setMsg(d.error ?? trRef.current('error')); else setMsg('');
     refresh();
@@ -209,6 +244,7 @@ export default function RoomPage() {
   // plays it. Adding to the back of the queue does not restart the current song.
   const frontItemId = front?.id ?? null;
   const frontStartedAt = front?.startedAt ?? null;
+  const frontDuration = front?.track.duration ?? 0;
   useEffect(() => {
     const p = playerRef.current;
     if (!frontItemId) { p.stop(); return; }
@@ -221,6 +257,28 @@ export default function RoomPage() {
     const id = setTimeout(() => p.seek(elapsed), 700);
     return () => clearTimeout(id);
   }, [frontItemId, frontStartedAt]);
+
+  // Drift correction: the one-shot seek above only helps a joiner at the moment
+  // the front item changes. A buffer stall or a tab throttled in the background
+  // can then leave local playback seconds behind. Every 15s, while we are in a
+  // room and actually playing, snap back if we are more than 4s off the time the
+  // server stamped for this track.
+  useEffect(() => {
+    if (!frontItemId || !frontStartedAt) return;
+    const id = setInterval(() => {
+      const p = playerRef.current;
+      if (!p.state.playing) return;
+      const expected = (Date.now() - new Date(frontStartedAt).getTime()) / 1000;
+      if (expected < 0) return;
+      // Read the live playhead, not the React state slot: the context no longer
+      // carries `position` (it would re-render every consumer on each tick).
+      if (Math.abs(p.getPosition() - expected) <= 4) return;
+      // Clamp inside the track so a stalled-ahead clock does not seek past the
+      // end and fire a spurious `ended` (which would try to advance the room).
+      p.seek(Math.max(0, Math.min(expected, (frontDuration || expected) - 0.5)));
+    }, 15000);
+    return () => clearInterval(id);
+  }, [frontItemId, frontStartedAt, frontDuration]);
 
   // A natural end asks the server to advance; returning true keeps the provider
   // from guessing a "next" of its own (only the host/adder may advance).
@@ -255,9 +313,20 @@ export default function RoomPage() {
     <main id="main" style={wrap}>
       {header}
       {msg && <p style={msgStyle} role="alert">{msg}</p>}
+      {wsError && <p style={msgStyle} role="alert" dir="auto">{wsError}</p>}
+
+      {loadStatus === 'loading' && !state && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+
+      {loadStatus !== 'ok' && loadStatus !== 'loading' && (
+        <ResourceMessage
+          status={loadStatus}
+          error={null}
+          retry={() => { void refresh(); }}
+        />
+      )}
 
       {!state?.inRoom && (
-        <div style={twoCols}>
+        <div className="jm-cols-2" style={{ gap: 14 }}>
           <form onSubmit={(e) => { e.preventDefault(); api('/api/v1/rooms', { title: new FormData(e.currentTarget).get('title') }); }} style={card}>
             <b>{tr('createRoomTitle')}</b>
             <input name="title" aria-label={tr('createRoomTitle')} placeholder={tr('roomNamePlaceholder')} style={input} />
@@ -376,34 +445,55 @@ export default function RoomPage() {
           </section>
 
           {front && (
-            <div style={transport} role="region" aria-label={tr('roomSyncedPlayback')}>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {front.track.title} — {front.track.artistName}
-                </div>
-                <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('roomSyncedPlayback')}</div>
-              </div>
-              <button style={btn} onClick={() => player.toggle()} aria-label={playing ? tr('pause') : tr('play')}>{playing ? '⏸' : '▶'}</button>
-              <input
-                type="range"
-                min={0}
-                max={Math.max(front.track.duration || 0, 1)}
-                value={Math.min(position, Math.max(front.track.duration || 0, 1))}
-                onChange={(e) => player.seek(Number(e.target.value))}
-                aria-label={tr('seekPosition')}
-                style={{ flex: 1, minWidth: 120 }}
-              />
-              <span
-                style={{ color: 'var(--muted)', fontSize: 12, whiteSpace: 'nowrap' }}
-                dir="ltr"
-              >
-                {formatDuration(position, locale)} / {formatDuration(front.track.duration, locale)}
-              </span>
-            </div>
+            <RoomTransport
+              title={front.track.title}
+              artistName={front.track.artistName}
+              duration={front.track.duration}
+              playing={playing}
+            />
           )}
         </>
       )}
     </main>
+  );
+}
+
+/**
+ * The room's synced transport. It owns its own playhead subscription so the
+ * room page (queue, chat, catalog) does not re-render four times a second.
+ */
+function RoomTransport({ title, artistName, duration, playing }: {
+  title: string;
+  artistName: string;
+  duration: number;
+  playing: boolean;
+}) {
+  const { t: tr, locale } = useLocale();
+  const { toggle, seek } = usePlayer();
+  const position = usePlayerPosition();
+  const max = Math.max(duration || 0, 1);
+  return (
+    <div style={transport} role="region" aria-label={tr('roomSyncedPlayback')}>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {title} — {artistName}
+        </div>
+        <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('roomSyncedPlayback')}</div>
+      </div>
+      <button style={btn} onClick={() => toggle()} aria-label={playing ? tr('pause') : tr('play')}>{playing ? '⏸' : '▶'}</button>
+      <input
+        type="range"
+        min={0}
+        max={max}
+        value={Math.min(position, max)}
+        onChange={(e) => seek(Number(e.target.value))}
+        aria-label={tr('seekPosition')}
+        style={{ flex: 1, minWidth: 120 }}
+      />
+      <span style={{ color: 'var(--muted)', fontSize: 12, whiteSpace: 'nowrap' }} dir="ltr">
+        {formatDuration(position, locale)} / {formatDuration(duration, locale)}
+      </span>
+    </div>
   );
 }
 
@@ -416,7 +506,6 @@ const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(-
 const input: React.CSSProperties = { display: 'block', background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '8px 12px', margin: '8px 0', fontFamily: 'inherit', width: '100%' };
 const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
 const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' };
-const twoCols: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 };
 const codeBox: React.CSSProperties = { background: 'var(--bg)', border: '1px dashed var(--accent)', color: 'var(--accent)', borderRadius: 8, padding: '2px 10px', marginInlineStart: 10 };
 const transport: React.CSSProperties = { position: 'fixed', bottom: 12, insetInline: 12, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '10px 14px', zIndex: 10, display: 'flex', gap: 10, alignItems: 'center' };
 const chatList: React.CSSProperties = { listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8, maxHeight: 280, overflowY: 'auto' };

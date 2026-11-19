@@ -33,6 +33,12 @@ export interface AuthedUser {
   email: string;
   displayName: string;
   role: string;
+  /**
+   * Trust boundary: `session` is an interactive login and may reach the owner's
+   * personal data; `apiKey` authenticates as the owner with reduced rights and
+   * must be explicitly granted `personal:read` for likes/playlists/history/etc.
+   */
+  kind: 'session' | 'apiKey';
   /** API-key scopes; a session-authenticated user has none (their role decides). */
   scopes?: string[];
 }
@@ -71,7 +77,7 @@ export async function userFromRequest(req: { headers: Record<string, string | st
       include: { user: true },
     });
     if (session && session.expiresAt >= new Date()) {
-      return { id: session.user.id, email: session.user.email, displayName: session.user.displayName, role: session.user.role };
+      return { id: session.user.id, email: session.user.email, displayName: session.user.displayName, role: session.user.role, kind: 'session' };
     }
   }
 
@@ -83,7 +89,7 @@ export async function userFromRequest(req: { headers: Record<string, string | st
     if (key && !key.revokedAt && !expired) {
       // Best-effort telemetry only — never blocks the request.
       prisma.apiKey.update({ where: { id: key.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
-      return { id: key.user.id, email: key.user.email, displayName: key.user.displayName, role: 'bot', scopes: key.scopes };
+      return { id: key.user.id, email: key.user.email, displayName: key.user.displayName, role: 'bot', kind: 'apiKey', scopes: key.scopes };
     }
   }
   return null;
@@ -105,5 +111,28 @@ export async function revokeSession(token: string): Promise<boolean> {
 /** Drop sessions past their expiry — called by the maintenance scheduler. */
 export async function pruneExpiredSessions(): Promise<number> {
   const res = await prisma.session.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+  return res.count;
+}
+
+/** Sign out everywhere: every session of this account, except optionally the current one. */
+export async function revokeAllSessions(userId: string, keepToken?: string | null): Promise<number> {
+  const where = keepToken
+    ? { userId, NOT: { tokenHash: sha256(keepToken) } }
+    : { userId };
+  const res = await prisma.session.deleteMany({ where });
+  return res.count;
+}
+
+/**
+ * Revoke every API key of a user. Called when an admin forces a logout (a stolen
+ * laptop keeps its bearer token *and* its stored key) and when a role is demoted
+ * (a key created by a superadmin kept `backup:read` forever otherwise — the key
+ * authenticates as `bot` with its own scopes, never the owner's new role).
+ */
+export async function revokeApiKeys(userId: string): Promise<number> {
+  const res = await prisma.apiKey.updateMany({
+    where: { userId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
   return res.count;
 }

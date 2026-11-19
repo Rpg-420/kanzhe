@@ -10,14 +10,23 @@
 
 A professional, self-hostable, multi-source music player — **web, mobile & desktop from one monorepo**. Persian-first (RTL) with full English support. Plays from your own archive or any source you attach via the pluggable source system. Real files only: no fake previews, no dead links.
 
-> 🚧 **Status: working v1.** Auth → catalogue → real playback → admin → sources
-> run end-to-end; Phase 2 (PlayerEngine + DeviceSync) and most of Phase 3
-> (Listen Together rooms, Telegram bot, source registry, API docs, the
-> discovery→download queue with auto-fulfil + retry, bot API keys, ingest
-> webhooks, runtime config flags, Personal Wrapped) are shipped, along with a
-> production compose + Caddy recipe. Mobile/desktop are scaffolds and the
-> chart→file downloader is manual by design. See
-> [docs/ROADMAP.md](docs/ROADMAP.md) for the audited phase status and
+> ✅ **Status: working v1 — Phases 3–7 done** (Phase 0–2 core shipped earlier).
+> Auth → catalogue → real playback → admin → sources run end-to-end. Since the
+> MVP we have added Phase 3's Listen Together rooms, public profiles/follows/feed,
+> collaborative playlists, source registry, OpenAPI docs, bot API keys, ingest
+> webhooks with retry/DLQ, per-module ACL, audit trail, jobs + backups,
+> auto-curated playlists, duplicate merge and the quality ladder; Phase 4's
+> radio, whole-library export, loudness normalisation and Last.fm scrobbling;
+> Phase 5's waveform seek, import dedupe, media routing and source rate-limit
+> board; Phase 6's timed comments and rule-built playlists; and Phase 7's
+> adaptive bitrate, OLED theme and Telegram queue-from-chat. There is a
+> production compose + Caddy recipe.
+>
+> **Honest caveats:** the mobile and desktop clients are still scaffolds;
+> chart → file fulfilment is manual by design; mobile offline pinning and
+> full airplane-mode playback are not implemented. See
+> [docs/ROADMAP.md](docs/ROADMAP.md) for the audited phase status,
+> [CHANGELOG.md](CHANGELOG.md) for the dated verification record, and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the technical plan.
 >
 > **Brand:** Jamio Music / جامیو موزیک · **Primary language:** Persian, RTL-first · **License:** AGPL-3.0
@@ -40,7 +49,7 @@ Most players fail at one of two ends: either your library is locked to a central
 1. **Archive-first** — playback only from files that actually exist; discovery sources (charts, playlists, artists) are a *discovery layer* and fall back to a download-request pipeline instead of dead rows.
 2. **Self-host + multi-device** — the server is yours (VPS/Docker); web, mobile and desktop clients sync playback state, playlists, and library across devices.
 
-## Planned stack
+## Stack
 
 | Layer | Choice | Why |
 |---|---|---|
@@ -50,20 +59,31 @@ Most players fail at one of two ends: either your library is locked to a central
 | Mobile | Expo / React Native | one codebase → Android + iOS |
 | Desktop | Tauri (web shell) | tiny binary, macOS/Win/Linux |
 | Shared | `packages/core` (types, formatters, PlayerEngine, i18n) | contract between everything |
+| Sources | `packages/sourcer` (source registry + pure HTML/URL parsers) | one source ABI, no DB/HTTP; API and web share it |
+| UI kit | `packages/ui` (design tokens + primitives, React as a peer) | one visual language across player and admin |
 
 ## Getting started
 
 ```bash
 npm install
+npx prisma generate     # @prisma/client ships no client until this runs; the API imports it
 
-# 1) bring up Postgres + api + web (applies the Prisma schema for you)
+# A) everything in Docker — Postgres (:5438), the migrator, api (:4001), web (:3100)
 docker compose up --build
 
-# …or run the pieces locally against your own Postgres:
-cp apps/api/.env.example apps/api/.env      # then set DATABASE_URL
-(cd apps/api && npx prisma migrate deploy)  # applies apps/api/prisma/migrations
-npm run dev:api                             # http://localhost:4001
-npm run dev:web                             # http://localhost:3100
+# B) …or run the app processes locally against the compose database:
+docker compose up -d postgres              # Postgres only, published on :5438
+cp apps/api/.env.example apps/api/.env     # DATABASE_URL already points at :5438
+(cd apps/api && npx prisma migrate deploy) # applies apps/api/prisma/migrations
+npm run dev:api                            # http://localhost:4001
+npm run dev:web                            # http://localhost:3100
+
+# C) …or with no Docker at all: put any PostgreSQL ≥ 16 URL in
+#    apps/api/.env as DATABASE_URL, then:
+(cd apps/api && npx prisma migrate deploy)
+npm run dev:api
+
+# Don't mix A with B/C — both publish the API on :4001 and the web app on :3100.
 
 # quality gates
 npm run typecheck

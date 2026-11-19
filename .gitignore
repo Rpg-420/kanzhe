@@ -9,8 +9,8 @@ coverage/
 
 # env & secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # OS
 .DS_Store
@@ -27,6 +27,7 @@ Thumbs.db
 
 # local runtime state (telegram bot + admin quarantine)
 .tg-chats.json
+.tg-offset.json
 .tg-radar-seen.json
 .quarantine/
 

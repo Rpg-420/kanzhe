@@ -138,8 +138,13 @@ export class PlayerEngine {
       fromIndex < 0 || fromIndex >= this.queue.length ||
       toIndex < 0 || toIndex >= this.queue.length
     ) return;
-    const [moved] = this.queue.splice(fromIndex, 1);
-    this.queue.splice(toIndex, 0, moved);
+    // Copy-on-write: UI layers memoise on `state.queue`, so an in-place splice
+    // would reorder the rows in memory while every memo kept the old identity
+    // and skipped the re-render.
+    const queue = [...this.queue];
+    const [moved] = queue.splice(fromIndex, 1);
+    queue.splice(toIndex, 0, moved);
+    this.queue = queue;
     // Order holds queue indices, so only the stored values need re-mapping —
     // `pos` keeps pointing at the same entry of the play order.
     this.order = this.order.map((i) => {
@@ -156,8 +161,15 @@ export class PlayerEngine {
    */
   removeAt(index: number): void {
     if (index < 0 || index >= this.queue.length) return;
-    const wasCurrent = this.currentIndex() === index;
-    this.queue.splice(index, 1);
+    // `pos` indexes the play ORDER, not the queue, so removing a queue entry
+    // that sat earlier in the order (e.g. under shuffle, or any entry before the
+    // current one) shifted every later position by one — the engine then played
+    // its neighbour. Track where the removed entry was before splicing.
+    const orderPos = this.order.indexOf(index);
+    const wasCurrent = orderPos === this.pos;
+    // Copy-on-write for the same reason as `move`: the UI diffing a queue row
+    // list needs a new array identity to notice the removal.
+    this.queue = this.queue.filter((_, i) => i !== index);
     this.order = this.order.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i));
     if (this.order.length === 0) {
       this.playing = false;
@@ -166,9 +178,56 @@ export class PlayerEngine {
       this.emit();
       return;
     }
-    this.pos = Math.min(this.pos, this.order.length - 1);
-    if (wasCurrent) this.position = 0;
+    if (wasCurrent) {
+      // The next entry slid into `pos`; clamping covers removing the last one.
+      this.pos = Math.min(this.pos, this.order.length - 1);
+      this.position = 0;
+    } else if (orderPos >= 0 && orderPos < this.pos) {
+      this.pos -= 1;
+    } else {
+      this.pos = Math.min(this.pos, this.order.length - 1);
+    }
     this.emit();
+  }
+
+  /**
+   * Play this track right after the current one. The new entry goes at the end of
+   * `queue` (that array owns the rows) and its index is spliced into the play
+   * order at `pos + 1`, so the current track — and every position the UI holds —
+   * keeps playing.
+   *
+   * A track already in the queue is a no-op: `removeFromQueue`/`moveInQueue` in
+   * the UI address rows by id, and a silent duplicate would make them act on the
+   * wrong one.
+   */
+  insertNext(track: EngineTrack): boolean {
+    if (this.queue.some((t) => t.id === track.id)) return false;
+    this.queue = [...this.queue, track];
+    const index = this.queue.length - 1;
+    if (this.order.length === 0) {
+      this.order = [index];
+      this.pos = 0;
+      this.position = 0;
+    } else {
+      const order = [...this.order];
+      order.splice(this.pos + 1, 0, index);
+      this.order = order;
+    }
+    this.emit();
+    return true;
+  }
+
+  /** Append to the end of the queue ("add to queue"); same no-op rule as above. */
+  enqueue(track: EngineTrack): boolean {
+    if (this.queue.some((t) => t.id === track.id)) return false;
+    this.queue = [...this.queue, track];
+    this.order = [...this.order, this.queue.length - 1];
+    if (this.order.length === 1) {
+      this.pos = 0;
+      this.position = 0;
+    }
+    this.emit();
+    return true;
   }
 
   play(): void {
@@ -183,7 +242,7 @@ export class PlayerEngine {
   }
 
   setPosition(seconds: number): void {
-    this.position = Math.max(0, seconds);
+    this.position = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
     this.emit();
   }
 
@@ -289,7 +348,7 @@ export class PlayerEngine {
     if (idx >= 0) {
       if (snapshot.shuffle) this.order = [idx, ...this.order.filter((i) => i !== idx)];
       this.pos = Math.max(0, this.order.indexOf(idx));
-      this.position = snapshot.position;
+      this.position = Number.isFinite(snapshot.position) ? Math.max(0, snapshot.position) : 0;
       this.playing = snapshot.playing;
     } else {
       this.pos = 0;

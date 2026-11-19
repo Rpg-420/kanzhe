@@ -15,8 +15,8 @@ real table.
 > and per-hook event subscriptions), runtime **config flags** (incl.
 > `releaseRadarEnabled`), an admin **audit log** (who/what/before-after JSON +
 > in-panel viewer + CSV export), **per-module ACL**, **JSON backups**, a
-> **scheduled-jobs manager** (source runs + backups + auto-playlists) with a
-> **dead-letter view** for failed runs, **auto-curated playlists**
+> **scheduled-jobs manager** (source runs + backups + auto-playlists),
+> **auto-curated playlists**
 > (Weekly/Monthly Top from real plays), a **duplicate merge approval queue**, and
 > **playlist porting** (paste a list). The community surface behind it —
 > public profiles, user follows/feed, collaborative playlists and room chat —
@@ -27,6 +27,24 @@ real table.
 > it unset, the first registrant wins (a local-dev convenience, a takeover risk
 > on a public server). The production Caddy config does **not** publish `/docs`;
 > reach Swagger via an SSH tunnel.
+>
+> **Hardening (2026-11):** JSON backups are exercised end-to-end (encrypt →
+> decrypt → restore-idempotent) by a DB-gated integration test that runs in the
+> CI `migrations` job and self-skips elsewhere; the production CSP ships
+> **report-only** until its rules are browser-validated. Full list in
+> [`CHANGELOG.md`](../CHANGELOG.md).
+>
+> **API-key trust boundary:** an `x-api-key` authenticates as the key owner with
+> role `bot`, so it can never reach an admin route. Scope gates the admin modules;
+> personal-data routes (playlists, likes, history, sync, profiles, follows,
+> rooms) additionally require a session **or** the new `personal:read` scope — a
+> narrow `tracks:read` key cannot read a private playlist or its invite code.
+>
+> **Telegram link:** the bot's `/linktoken` command sends a single-use, 10-minute
+> chat. The web panel redeems it at `POST /api/v1/me/telegram/linktoken` with
+> only `{ token }` (the chat id is embedded in the signed token); the older
+> `/me/telegram/link` also accepts a chat id plus the same token. A bare chat id
+> is not proof of ownership and is refused with 403.
 
 ## 0. Shipped vs target (quick map)
 
@@ -46,7 +64,7 @@ real table.
 | Runtime config flags (registration, release radar, …) | Full flag catalogue + per-domain routing |
 | **Audit log** (who/what/before-after + viewer + **CSV export**) | Retention policy |
 | Source registry + run ledger | — |
-| **Scheduled-jobs manager** (source.run, backup, playlist.generate) + run-now/toggle + **dead-letter view** | — |
+| **Scheduled-jobs manager** (source.run, backup, playlist.generate) + run-now/toggle | Dead-letter view for failed runs |
 | **JSON backups** (create/list/download) | Scheduled `pg_dump` + retention |
 | **Auto-playlists** (Weekly/Monthly Top from real plays) + public discover rail | Per-user Daily Mix generators |
 
@@ -57,7 +75,10 @@ real table.
   single role×module×action matrix, every admin route asks for the module it
   touches (`requirePermission`), and `GET /api/v1/admin/acl` exposes the matrix
   plus the caller's effective permissions (the panel shapes itself from it).
-  Only `superadmin` reaches `users` and `backup`; `bot`/`user` reach nothing.
+  `users` and `backup` are the two modules no built-in role holds except
+  `superadmin`; an API key reaches them only by naming `users:read` /
+  `backup:read` (the coarse `read` grant skips these sensitive modules). `bot`/`user`
+  reach nothing.
   **Per-user management** now covers role changes and force-logout
   (`PATCH /api/v1/admin/users/:id`, `POST /api/v1/admin/users/:id/force-logout`):
   self-demotion, demoting the last superadmin, and non-allow-listed roles are
@@ -121,7 +142,8 @@ quarantine with a reason — nothing hard-deleted by accident.
   catalogue (ads, public playlists, gateway routing per domain).
 - **Backups** — ✅ create/list/download a self-contained JSON snapshot of the
   content + account tables from the panel (`POST/GET /api/v1/admin/backups`,
-  superadmin-only, files land in `./backups/`). It omits sessions, API-key
+  gated by the `backup:read` permission — `superadmin` by default, or an API key
+  explicitly scoped `backup:read`; files land in `./backups/`). It omits sessions, API-key
   hashes and webhook secrets so a backup can't leak credentials, but keeps
   password hashes so it is restorable. 🌙 Scheduled `pg_dump` + retention for
   self-hosters is still roadmap (a `backup` scheduled job covers the JSON case).

@@ -12,6 +12,7 @@ import { useRouter } from 'next/navigation';
 import { formatDuration, type MessageKey, type Track } from '@jamiomusic/core';
 import { useLocale } from './i18n';
 import { usePlayer } from './player';
+import { useDialog } from './use-dialog';
 import { api } from './api';
 
 interface PageEntry {
@@ -38,6 +39,7 @@ export function CommandPalette() {
   const player = usePlayer();
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -50,9 +52,9 @@ export function CommandPalette() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setOpen((value) => !value);
-      } else if (event.key === 'Escape') {
-        setOpen(false);
       }
+      // Escape is handled by `useDialog` while the palette is open, so it can
+      // also restore focus to whatever opened the palette.
     };
     const onOpen = () => setOpen(true);
     window.addEventListener('keydown', onKey);
@@ -70,6 +72,9 @@ export function CommandPalette() {
     setActive(0);
     inputRef.current?.focus();
   }, [open]);
+
+  // Escape closes, Tab stays inside, focus goes back to the trigger.
+  useDialog(dialogRef, open, () => setOpen(false));
 
   // Debounced track lookup; pages are filtered locally and instantly.
   useEffect(() => {
@@ -129,7 +134,7 @@ export function CommandPalette() {
 
   return (
     <div style={backdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
-      <div role="dialog" aria-modal="true" aria-label={tr('commandPalette')} style={dialog}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={tr('commandPalette')} style={dialog}>
         <input
           ref={inputRef}
           value={query}
@@ -185,7 +190,7 @@ export function CommandPalette() {
                   <span style={trackTitle}>{track.title}</span>
                   <span style={trackArtist}>{track.artistName}</span>
                 </span>
-                <span style={hint}>{formatDuration(track.duration)}</span>
+                <span style={hint}><span dir="ltr">{formatDuration(track.duration)}</span></span>
               </button>
             );
           })}

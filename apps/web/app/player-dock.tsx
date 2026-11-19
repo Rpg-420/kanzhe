@@ -1,20 +1,30 @@
 'use client';
 
-/** Persistent transport bar — shown on every page that does not own a full player. */
+/**
+ * Persistent transport bar — shown on every page that does not own a full player.
+ *
+ * The progress slider is a child component on purpose: the playhead ticks four
+ * times a second and must not re-render the bar (or its buttons) with it.
+ */
 import { usePathname } from 'next/navigation';
 import { usePlayer } from './player';
+import { WaveformSeekBar } from './waveform-seek';
 import { useLocale } from './i18n';
+import { RadioButton } from './radio-button';
+import { accentVars, useCoverAccent } from './cover-color';
 
 export function PlayerDock() {
   const pathname = usePathname() ?? '/';
-  const { current, state, notice, toggle, next, prev, seek, stop } = usePlayer();
+  const { current, state, notice, toggle, next, prev, stop } = usePlayer();
   const { t } = useLocale();
+  // Called before the early return below: hooks cannot follow a bail-out.
+  const accent = useCoverAccent(current?.coverUrl ?? null);
 
   // Home already renders the full player; the room page renders its own transport.
   if (!current || pathname === '/' || pathname.startsWith('/room')) return null;
 
   return (
-    <div style={dock} role="region" aria-label={t('dockLabel')}>
+    <div className="jm-dock" style={{ ...dock, ...accentVars(accent) }} role="region" aria-label={t('dockLabel')}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={current.coverUrl ?? '/icon.svg'} alt="" width={44} height={44} style={cover} />
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -27,17 +37,16 @@ export function PlayerDock() {
             <button onClick={prev} style={iconBtn} aria-label={t('previousTrack')} title={t('previousTrack')}>⏮</button>
             <button onClick={toggle} style={playBtn} aria-label={state.playing ? t('pause') : t('play')}>{state.playing ? '⏸' : '▶'}</button>
             <button onClick={next} style={iconBtn} aria-label={t('nextTrack')} title={t('nextTrack')}>⏭</button>
+            <RadioButton track={current} style={{ ...iconBtn, padding: '4px 8px' }} />
             <button onClick={stop} style={iconBtn} aria-label={t('closePlayer')} title={t('closePlayer')}>✕</button>
           </div>
         </div>
-        <input
-          type="range"
-          min={0}
+        <WaveformSeekBar
+          trackId={current.id}
           max={current.duration || 100}
-          value={Math.min(state.position, current.duration || 100)}
-          onChange={(e) => seek(Number(e.target.value))}
-          aria-label={t('seekPosition')}
-          style={range}
+          label={t('seekPosition')}
+          height={24}
+          style={{ ...range, marginTop: 4 }}
         />
         {notice && <div style={noticeStyle} role="status">{notice}</div>}
       </div>
@@ -54,7 +63,7 @@ const dock: React.CSSProperties = {
 const cover: React.CSSProperties = { borderRadius: 8, objectFit: 'cover', background: 'var(--border)' };
 const title: React.CSSProperties = { fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
 const muted: React.CSSProperties = { color: 'var(--muted)', fontSize: 12 };
-const range: React.CSSProperties = { width: '100%', marginTop: 4 };
+const range: React.CSSProperties = { width: '100%', marginTop: 4, accentColor: 'var(--jm-cover-accent, var(--accent))' };
 const iconBtn: React.CSSProperties = {
   background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)',
   borderRadius: 8, padding: '4px 9px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13,

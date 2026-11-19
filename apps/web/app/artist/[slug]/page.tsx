@@ -1,12 +1,20 @@
 'use client';
 
-/** Artist page — avatar, all tracks, follow button, inline play. */
-import { useCallback, useEffect, useState } from 'react';
+/**
+ * Artist page — avatar, all tracks, follow button, inline play.
+ *
+ * The route param may be a slug or an id, so the load tries both; a 404 on both
+ * is a real "not found" screen now instead of an endless "loading…".
+ */
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { formatDuration, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { usePlayer } from '../../player';
+import { ResourceMessage } from '../../resource-state';
+import { useResource } from '../../use-resource';
 import { api } from '../../api';
+import { storageGet } from '../../storage';
 
 interface ArtistData {
   artist: { id: string; name: string; avatarUrl: string | null };
@@ -19,34 +27,28 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
   const currentId = player.current?.id;
   const [slug, setSlug] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [data, setData] = useState<ArtistData | null>(null);
   const [following, setFollowing] = useState(false);
   const [msg, setMsg] = useState('');
 
-  useEffect(() => {
-    setToken(localStorage.getItem('jm_token'));
-  }, []);
+  const { data, status, error, retry } = useResource<ArtistData>(
+    slug ? [`/artists/by-slug/${encodeURIComponent(slug)}`, `/artists/by-id/${encodeURIComponent(slug)}`] : null,
+  );
+
+  useEffect(() => { setToken(storageGet('jm_token')); }, []);
 
   useEffect(() => { params.then((p) => setSlug(p.slug)); }, [params]);
 
-  const load = useCallback(async () => {
-    if (!slug) return;
-    const bySlug = await api.get<ArtistData>(`/artists/by-slug/${encodeURIComponent(slug)}`);
-    let d = bySlug.ok ? bySlug.data : null;
-    if (!d) {
-      const byId = await api.get<ArtistData>(`/artists/by-id/${encodeURIComponent(slug)}`);
-      if (byId.ok) d = byId.data;
-    }
-    if (d) setData(d);
-    if (token && d) {
-      const f = await api.get<{ artists?: { id: string }[] }>('/follows');
-      if (f.ok && f.data) {
-        setFollowing((f.data.artists ?? []).some((a) => a.id === d!.artist.id));
-      }
-    }
-  }, [slug, token]);
-
-  useEffect(() => { load(); }, [load]);
+  // Follow state belongs to whichever artist actually loaded.
+  const artistId = data?.artist.id;
+  useEffect(() => {
+    if (!token || !artistId) return;
+    let cancelled = false;
+    void api.get<{ artists?: { id: string }[] }>('/follows').then((res) => {
+      if (cancelled || !res.ok || !res.data) return;
+      setFollowing((res.data.artists ?? []).some((a) => a.id === artistId));
+    });
+    return () => { cancelled = true; };
+  }, [token, artistId]);
 
   const toggleFollow = async () => {
     if (!data) return;
@@ -57,6 +59,8 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
     if (res.ok) {
       setFollowing(!following);
       setMsg(following ? tr('artistUnfollowed') : tr('artistFollowedToast'));
+    } else {
+      setMsg(res.error ?? tr('msgGenericError'));
     }
   };
 
@@ -97,7 +101,8 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
               <button onClick={() => play(track)} style={{ ...inlineBtn, flex: 1, justifyContent: 'flex-start' }}>
                 <span style={{ fontWeight: 600 }}>{track.title}</span>
                 <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-                  {num(track.qualityBitrate)} kbps{track.duration ? ` · ${formatDuration(track.duration, locale)}` : ''}
+                  {num(track.qualityBitrate)} kbps
+                  {track.duration ? <> · <span dir="ltr">{formatDuration(track.duration, locale)}</span></> : ''}
                 </span>
               </button>
             </li>
@@ -105,7 +110,10 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
           {data.tracks.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('artistNoTracks')}</li>}
         </ul>
       )}
-      {!data && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {status !== 'ok' && status !== 'loading' && (
+        <ResourceMessage status={status} error={error} retry={retry} />
+      )}
     </main>
   );
 }

@@ -13,6 +13,7 @@ import {
   pickBestVariant,
   parseRadioJavanPost,
   ogImage,
+  safeDecode,
 } from './index';
 
 test('the registry is well-formed and key-unique', () => {
@@ -115,4 +116,28 @@ test('parseRadioJavanPost returns null for a non-song URL', () => {
 test('ogImage extracts the OpenGraph image', () => {
   assert.equal(ogImage('<meta property="og:image" content="https://cdn/a.png" />'), 'https://cdn/a.png');
   assert.equal(ogImage('<html></html>'), undefined);
+});
+
+test('safeDecode falls back to the raw string on broken escapes', () => {
+  assert.equal(safeDecode('Singer%20-%20Song'), 'Singer - Song');
+  assert.equal(safeDecode('100%'), '100%');
+  assert.equal(safeDecode('%E0%A4%A'), '%E0%A4%A');
+});
+
+test('songKey survives literal percent signs in filenames', () => {
+  assert.equal(songKey('https://x/100%25.mp3'), '100%');
+  assert.equal(songKey('https://x/100%.mp3'), '100%');
+});
+
+test('bitrateOf and pickBestVariant tolerate malformed escapes', () => {
+  assert.equal(bitrateOf('https://x/100%.mp3'), 320);
+  assert.deepEqual(pickBestVariant(['https://x/100%.mp3']), { url: 'https://x/100%.mp3', bitrate: 320 });
+});
+
+test('parseRadioJavanPost artist fallback tolerates percent signs', () => {
+  const mk = (artist: string) => `
+    <meta property="og:title" content="Standalone" />
+    <a href="https://play.radiojavan.com/artist/${artist}">a</a>`;
+  assert.equal(parseRadioJavanPost(mk('100%25'), 'https://play.radiojavan.com/song/x')?.artist, '100%');
+  assert.equal(parseRadioJavanPost(mk('100%'), 'https://play.radiojavan.com/song/x')?.artist, '100%');
 });

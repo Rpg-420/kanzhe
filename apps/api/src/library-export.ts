@@ -1,0 +1,156 @@
+/**
+ * `GET /api/v1/me/export` — one portable JSON document of everything this
+ * account owns (GDPR-style portability, docs/FEATURES.md).
+ *
+ * Deliberate omissions: password hashes, session tokens, API keys, Last.fm
+ * session keys, playlist invite codes, and every stream/source URL. Exports are
+ * the easiest thing in the app to email or drop in a public bucket, so the
+ * document carries library *metadata*, never credentials or server paths.
+ *
+ * Every list is bounded (see the caps below): the export is a snapshot of the
+ * user's own library, not a reason to stream the whole PlayEvent table.
+ */
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+import { userFromRequest } from './auth';
+import { hasPersonalAccess } from './acl';
+
+export const EXPORT_VERSION = 1;
+/** Newest N plays are enough for portability; a decade of history is not a DTO. */
+export const EXPORT_HISTORY_LIMIT = 5000;
+const EXPORT_LIKES_LIMIT = 5000;
+const EXPORT_PLAYLISH_LIMIT = 500;
+const EXPORT_ITEMS_PER_PLAYLIST = 1000;
+const EXPORT_PROFILE_LIMIT = 50;
+
+type DateLike = Date | string;
+
+export interface ExportInput {
+  user: { email: string; displayName: string; role: string; createdAt: DateLike };
+  profiles: Array<{ name: string; kidMode: boolean; createdAt: DateLike }>;
+  playlists: Array<{
+    title: string;
+    description: string | null;
+    isPublic: boolean;
+    createdAt: DateLike;
+    items: Array<{ track: { title: string; artistName: string; albumTitle: string | null } }>;
+  }>;
+  likes: Array<{ createdAt: DateLike; track: { title: string; artistName: string } }>;
+  history: Array<{ playedAt: DateLike; track: { title: string; artistName: string } }>;
+  exportedAt?: DateLike;
+}
+
+export interface ExportDocument {
+  version: number;
+  exportedAt: string;
+  user: { email: string; displayName: string; role: string; createdAt: string };
+  profiles: Array<{ name: string; kidMode: boolean; createdAt: string }>;
+  playlists: Array<{
+    title: string;
+    description: string | null;
+    isPublic: boolean;
+    createdAt: string;
+    items: Array<{ title: string; artistName: string; albumTitle: string | null; addedAt: string | null }>;
+  }>;
+  likes: Array<{ title: string; artistName: string; likedAt: string }>;
+  history: Array<{ title: string; artistName: string; playedAt: string }>;
+}
+
+const iso = (value: DateLike): string => (value instanceof Date ? value.toISOString() : new Date(value).toISOString());
+
+/**
+ * Pure document builder — the DB rows in, the contract out. Kept separate from
+ * the route so the shape (and the absence of secrets) is asserted without a DB.
+ *
+ * `addedAt` is null because `PlaylistItem` has no timestamp column: the schema
+ * tracks order, not the moment of insertion, and inventing one would be a lie.
+ */
+export function buildExportDocument(input: ExportInput): ExportDocument {
+  return {
+    version: EXPORT_VERSION,
+    exportedAt: iso(input.exportedAt ?? new Date()),
+    user: {
+      email: input.user.email,
+      displayName: input.user.displayName,
+      role: input.user.role,
+      createdAt: iso(input.user.createdAt),
+    },
+    profiles: input.profiles.map((p) => ({ name: p.name, kidMode: p.kidMode, createdAt: iso(p.createdAt) })),
+    playlists: input.playlists.map((p) => ({
+      title: p.title,
+      description: p.description,
+      isPublic: p.isPublic,
+      createdAt: iso(p.createdAt),
+      items: p.items.map((item) => ({
+        title: item.track.title,
+        artistName: item.track.artistName,
+        albumTitle: item.track.albumTitle,
+        addedAt: null,
+      })),
+    })),
+    likes: input.likes.map((l) => ({ title: l.track.title, artistName: l.track.artistName, likedAt: iso(l.createdAt) })),
+    history: input.history.map((h) => ({ title: h.track.title, artistName: h.track.artistName, playedAt: iso(h.playedAt) })),
+  };
+}
+
+export function exportFilename(at: Date = new Date()): string {
+  return `jamio-export-${at.toISOString().slice(0, 10)}.json`;
+}
+
+export async function registerExportRoutes(app: FastifyInstance) {
+  app.get('/api/v1/me/export', async (req, reply) => {
+    const authed = await userFromRequest(req);
+    if (!authed || !hasPersonalAccess(authed)) return reply.code(401).send({ error: 'unauthenticated' });
+
+    const user = await prisma.user.findUnique({
+      where: { id: authed.id },
+      select: { email: true, displayName: true, role: true, createdAt: true },
+    });
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+
+    const [profiles, playlists, likes, history] = await Promise.all([
+      prisma.profile.findMany({
+        where: { userId: authed.id },
+        select: { name: true, kidMode: true, createdAt: true },
+        orderBy: { createdAt: 'asc' },
+        take: EXPORT_PROFILE_LIMIT,
+      }),
+      prisma.playlist.findMany({
+        where: { ownerId: authed.id },
+        select: {
+          title: true,
+          description: true,
+          isPublic: true,
+          createdAt: true,
+          items: {
+            orderBy: { position: 'asc' },
+            take: EXPORT_ITEMS_PER_PLAYLIST,
+            select: { track: { select: { title: true, artistName: true, albumTitle: true } } },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+        take: EXPORT_PLAYLISH_LIMIT,
+      }),
+      prisma.like.findMany({
+        where: { userId: authed.id },
+        select: { createdAt: true, track: { select: { title: true, artistName: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: EXPORT_LIKES_LIMIT,
+      }),
+      prisma.playEvent.findMany({
+        where: { userId: authed.id },
+        select: { playedAt: true, track: { select: { title: true, artistName: true } } },
+        orderBy: { playedAt: 'desc' },
+        take: EXPORT_HISTORY_LIMIT,
+      }),
+    ]);
+
+    const document = buildExportDocument({ user, profiles, playlists, likes, history });
+    // Always a download: the document is opened in a spreadsheet/backup tool,
+    // not rendered in a tab, and ?download=1 was redundant next to that.
+    return reply
+      .header('content-type', 'application/json; charset=utf-8')
+      .header('content-disposition', `attachment; filename="${exportFilename()}"`)
+      .send(JSON.stringify(document, null, 2));
+  });
+}

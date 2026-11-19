@@ -10,6 +10,7 @@
  * here ZWNJ FOLDS TO A SPACE, because a query "می شود" and a stored "می‌شود" must
  * compare equal as prose. One module, one behaviour.
  */
+import type { Prisma } from '@prisma/client';
 
 // Visually-equivalent Persian/Arabic variants → one code point.
 const LETTER_FOLD = {
@@ -110,6 +111,30 @@ export const skeleton = (text: string): string => {
 /** any source text that is not worth indexing (markup, junk punctuation). */
 const cleanFragment = (text: string | null | undefined): string =>
   String(text || '').replace(HTML_TAGS, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * The `OR` arms for a catalogue query — ONE definition, shared by
+ * `GET /api/v1/tracks?q=` and the Telegram bot (`/search`, `/queue`).
+ *
+ * The folded query and its consonant skeleton match the precomputed,
+ * trigram-indexed `searchText` column, so matching happens in Postgres rather
+ * than by walking the table. The two callers used to carry their own copy of
+ * this; a bot that folded differently silently answered "nothing found".
+ */
+export function trackSearchArms(raw: string): Prisma.TrackWhereInput[] {
+  const qNorm = normalizeFa(raw);
+  const qSkel = skeleton(raw);
+  const qLatin = skeleton(latinToPersian(raw));
+  const or: Prisma.TrackWhereInput[] = [
+    { searchText: { contains: qNorm } },
+    { title: { contains: raw, mode: 'insensitive' } },
+    { artistName: { contains: raw, mode: 'insensitive' } },
+  ];
+  // A 2-char skeleton matches half the table; the trigram index needs 3.
+  if (qSkel.length >= 3) or.push({ searchText: { contains: qSkel } });
+  if (qLatin.length >= 3 && qLatin !== qSkel) or.push({ searchText: { contains: qLatin } });
+  return or;
+}
 
 /**
  * The search corpus for one Track row — a single indexed `searchText` string that

@@ -3,20 +3,54 @@
  * Three caches with different lifecycles:
  *   jm-shell  — the app shell + hashed build assets (replaced on every deploy)
  *   jm-media  — pinned audio, keyed by the absolute stream URL (kept across deploys)
- *   jm-api    — public catalogue snapshots, so the library still renders offline
+ *   jm-api-vN — anonymous public catalogue snapshots, so the library still
+ *               renders offline (replaced on every deploy: personalised rails
+ *               must never outlive the session that produced them)
  *
  * Audio requests arrive with `Range: bytes=...`; they are answered here from the
  * pinned full file so playback and seeking work with no network at all.
  */
-const VERSION = 'v3';
+const VERSION = 'v5';
 const SHELL_CACHE = `jm-shell-${VERSION}`;
 const MEDIA_CACHE = 'jm-media';
-const API_CACHE = 'jm-api';
+const API_CACHE = `jm-api-${VERSION}`;
 const SHELL = ['/', '/icon.svg'];
 /** Keep the offline library bounded; a cache with no ceiling fills the disk. */
 const MAX_MEDIA_ENTRIES = 200;
-/** Public GET endpoints whose JSON is safe and useful to keep offline. */
-const CACHEABLE_API = new Set(['/api/v1/tracks', '/api/v1/rails', '/api/v1/playlists/discover']);
+/** Same ceiling for the anonymous API snapshots (search URLs pile up fast). */
+const MAX_API_ENTRIES = 60;
+/**
+ * Anonymous snapshots go stale: a track added five minutes ago must not stay
+ * missing from the offline list for a whole deploy's worth of sessions.
+ */
+const API_CACHE_TTL_MS = 5 * 60 * 1000;
+/** Public GET endpoints whose JSON is safe and useful to keep offline — but
+ * only for anonymous requests; see networkFirstApi. `/rails` is deliberately
+ * NOT here: its dailyMix is personalised even for a request without an
+ * Authorization header (profile cookies/device hints), so it is network-only.
+ */
+const CACHEABLE_API = new Set(['/api/v1/tracks', '/api/v1/playlists/discover']);
+
+/** Store the cache time beside the response so age can be checked on a hit. */
+function stamp(res) {
+  const headers = new Headers(res.headers);
+  headers.set('x-jm-cached-at', String(Date.now()));
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+function expired(res) {
+  const at = Number(res?.headers.get('x-jm-cached-at') ?? 0);
+  return !at || Date.now() - at > API_CACHE_TTL_MS;
+}
+
+/** Drop expired API entries on every successful fetch, not just on a miss. */
+async function sweepExpiredApi(cache) {
+  const keys = await cache.keys();
+  await Promise.all(keys.map(async (key) => {
+    const hit = await cache.match(key);
+    if (!hit || expired(hit)) await cache.delete(key);
+  }));
+}
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
@@ -30,7 +64,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      // Pinned audio and API snapshots survive deploys; stale shells do not.
+      // Pinned audio survives deploys; stale shells and API snapshots do not.
       .then((keys) => Promise.all(keys
         .filter((k) => k !== SHELL_CACHE && k !== MEDIA_CACHE && k !== API_CACHE)
         .map((k) => caches.delete(k))))
@@ -50,11 +84,17 @@ self.addEventListener('message', (e) => {
 
 /** Download the whole file once (no Range) so later range requests can slice it. */
 async function trimMediaCache(cache) {
-  const keys = await cache.keys();
-  if (keys.length <= MAX_MEDIA_ENTRIES) return;
-  // Cache API has no LRU; drop the oldest inserted entries first.
-  for (const key of keys.slice(0, keys.length - MAX_MEDIA_ENTRIES)) {
-    await cache.delete(key);
+  await trimCache(cache, MAX_MEDIA_ENTRIES);
+}
+
+/** Keep a cache bounded, oldest inserted entries first (the Cache API has no LRU). */
+async function trimCache(cache, max) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= max) return;
+    for (const key of keys.slice(0, keys.length - max)) await cache.delete(key);
+  } catch {
+    // A failed trim must never fail the request that triggered it.
   }
 }
 
@@ -75,7 +115,11 @@ async function pin(url) {
     // Opaque response: playable offline from the start, but not seekable (no
     // headers or body access), so only used when the host forbids CORS.
     const opaque = await fetch(url, { mode: 'no-cors', cache: 'reload' });
-    if (opaque.type === 'opaque') await cache.put(url, opaque);
+    if (opaque.type === 'opaque') {
+      await cache.put(url, opaque);
+      // Trim here too, or the 200-entry ceiling is only enforced for CORS hosts.
+      await trimMediaCache(cache);
+    }
   } catch {
     // Offline or unreachable — the button can be pressed again later.
   }
@@ -93,8 +137,8 @@ async function fromPinnedAudio(request, url) {
   const range = request.headers.get('range');
   if (!range) return hit;
 
-  const m = /bytes=(\d+)-(\d*)/.exec(range);
-  if (!m) return hit;
+  const m = /^bytes=(\d*)(?:-(\d*))$/.exec(range);
+  if (!m || (m[1] === '' && !m[2])) return hit;
   // An opaque legacy entry has no readable body. Offline it still plays from the
   // start; online prefer the real network response.
   if (!hit.body) {
@@ -102,8 +146,14 @@ async function fromPinnedAudio(request, url) {
     return fetch(request);
   }
   const size = Number(hit.headers.get('Content-Length')) || 0;
-  const start = Number(m[1]);
-  const end = m[2] ? Number(m[2]) : (size ? size - 1 : Number.MAX_SAFE_INTEGER);
+  // A suffix range (`bytes=-N`, the last N bytes) has an empty start. Without a
+  // known size we cannot resolve it, so serve the whole file instead of guessing.
+  const suffix = m[1] === '';
+  if (suffix && !size) return hit;
+  // A suffix longer than the entity selects the whole representation (RFC 9110),
+  // so clamp to 0 rather than failing the range that the old code simply served.
+  const start = suffix ? Math.max(0, size - Number(m[2])) : Number(m[1]);
+  const end = !suffix && m[2] ? Number(m[2]) : (size ? size - 1 : Number.MAX_SAFE_INTEGER);
   if (!Number.isFinite(start) || start < 0 || (size && start >= size) || end < start) {
     return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
   }
@@ -146,14 +196,26 @@ async function fromPinnedAudio(request, url) {
 }
 
 async function networkFirstApi(request) {
+  // `/rails` answers a personalised dailyMix for signed-in users. A shared
+  // URL-keyed cache would hand one account's mix to the next, so anything
+  // carrying credentials stays network-only — read and write.
+  if (request.headers.get('authorization')) return fetch(request);
   const cache = await caches.open(API_CACHE);
   try {
     const res = await fetch(request);
-    if (res.ok) await cache.put(request, res.clone());
+    if (res.ok) {
+      await cache.put(request, stamp(res.clone()));
+      // The API cache is keyed by the full URL (search terms included) and had
+      // no ceiling: weeks of use left hundreds of stale JSON entries on disk.
+      void trimCache(cache, MAX_API_ENTRIES);
+      void sweepExpiredApi(cache);
+    }
     return res;
   } catch (err) {
     const hit = await cache.match(request);
-    if (hit) return hit;
+    if (hit && !expired(hit)) return hit;
+    // An expired snapshot is worse than no snapshot: drop it and fail through.
+    if (hit) await cache.delete(request);
     throw err;
   }
 }

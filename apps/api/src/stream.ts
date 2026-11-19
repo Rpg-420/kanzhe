@@ -3,6 +3,7 @@ import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from './db';
 import { assertPublicUrl, UnsafeUrlError } from './lib/url-guard';
+import { safeFetch } from './lib/safe-fetch';
 import { streamLocalFile } from './lib/media-file';
 
 /**
@@ -26,43 +27,86 @@ const MAX_REDIRECTS = 3;
 /** Applied to the request for headers only — a body may legitimately stream for minutes. */
 const CONNECT_TIMEOUT_MS = 15_000;
 const UPSTREAM_HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
-/** A proxy without a ceiling is a bandwidth amplifier; keep both bounded. */
-const MAX_CONCURRENT_STREAMS = Math.max(1, Number(process.env.JAMIO_MAX_STREAMS ?? 64));
-const MAX_STREAM_BYTES = Math.max(1, Number(process.env.JAMIO_MAX_STREAM_BYTES ?? 500 * 1024 * 1024));
+
+/** A positive finite number from the environment, or the fallback. */
+function envNumber(name: string, fallback: number): number {
+  const raw = Number(process.env[name] ?? '');
+  // `JAMIO_MAX_STREAMS=abc` used to make the ceiling `NaN`, and `active >= NaN`
+  // is always false — the bandwidth cap silently disappeared.
+  return Number.isFinite(raw) && raw > 0 ? raw : fallback;
+}
+
+/** A proxy without a ceiling is a bandwidth amplifier; keep every one of them bounded. */
+const MAX_CONCURRENT_STREAMS = Math.max(1, Math.floor(envNumber('JAMIO_MAX_STREAMS', 64)));
+const MAX_STREAMS_PER_IP = Math.max(1, Math.floor(envNumber('JAMIO_MAX_STREAMS_PER_IP', 8)));
+const MAX_STREAM_BYTES = Math.floor(envNumber('JAMIO_MAX_STREAM_BYTES', 500 * 1024 * 1024));
 /** Destroy a stalled upstream instead of holding a socket open forever. */
 const IDLE_TIMEOUT_MS = 30_000;
 let activeStreams = 0;
+const perIp = new Map<string, number>();
+
+/** Live relay load, for the health endpoint and capacity alarms. */
+export function streamStats(): { active: number; max: number; ips: number } {
+  return { active: activeStreams, max: MAX_CONCURRENT_STREAMS, ips: perIp.size };
+}
 
 /** The file behind an `/api/v1/media/<slug>` URL, or null when the URL is remote. */
 async function localFileFor(url: string, ownerSlug: string, ownerSourceUrl: string | null): Promise<string | null> {
   if (!url.startsWith(LOCAL_MEDIA_PREFIX)) return null;
-  const slug = decodeURIComponent(url.slice(LOCAL_MEDIA_PREFIX.length));
+  let slug: string;
+  try {
+    slug = decodeURIComponent(url.slice(LOCAL_MEDIA_PREFIX.length));
+  } catch {
+    // A stored URL with a stray '%' (or a bad percent escape) threw URIError
+    // outside every try/catch and answered 500 with a stack.
+    return null;
+  }
   if (slug === ownerSlug) return ownerSourceUrl;
   const owner = await prisma.track.findUnique({ where: { slug }, select: { sourceUrl: true } });
   return owner?.sourceUrl ?? null;
 }
 
-function relayHeaders(upstream: Response): Record<string, string> {
+/**
+ * Only relay a content type a media element can consume. Following the upstream
+ * header verbatim meant an audio-gated ingest could still hand a browser
+ * `text/html` from our own origin (an XSS/phishing surface).
+ */
+function safeContentType(upstream: Response): string | null {
+  const raw = (upstream.headers.get('content-type') ?? '').toLowerCase();
+  const type = raw.split(';')[0]?.trim() ?? '';
+  if (type === '') return 'application/octet-stream';
+  if (type.startsWith('audio/')) return type;
+  if (type === 'application/ogg' || type === 'application/octet-stream' || type === 'binary/octet-stream') return type;
+  return null; // text/html, application/json, … — not a stream
+}
+
+function relayHeaders(upstream: Response, contentType: string): Record<string, string> {
   const headers: Record<string, string> = {
-    'Content-Type': upstream.headers.get('content-type') ?? 'audio/mpeg',
+    'Content-Type': contentType,
     'Accept-Ranges': 'bytes',
     // Upstreams that send no cache policy make every seek a fresh origin fetch.
     'Cache-Control': upstream.headers.get('cache-control') ?? 'public, max-age=3600',
   };
-  for (const name of ['content-length', 'content-range'] as const) {
-    const value = upstream.headers.get(name);
-    if (value) headers[name] = value;
-  }
+  // `content-length` is deliberately NOT relayed: the guard can cut the body
+  // short (size cap / idle / error), and a client promised N bytes waits forever
+  // for the missing tail. `content-range` still carries the total.
+  const range = upstream.headers.get('content-range');
+  if (range) headers['content-range'] = range;
   return headers;
 }
 
-/** Count bytes and enforce an idle deadline; both errors destroy the pipeline. */
-function guarded(source: Readable): { stream: Transform; stop: () => void } {
+/** Count bytes and enforce an idle deadline; either condition kills the response too. */
+function guarded(source: Readable, onFatal: () => void): { stream: Transform; stop: () => void } {
   let bytes = 0;
   let timer: NodeJS.Timeout;
+  /** Stop our own clock first, then let the caller tear the pipeline down. */
+  const fatal = () => {
+    clearTimeout(timer);
+    onFatal();
+  };
   const reset = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => source.destroy(new Error('upstream idle timeout')), IDLE_TIMEOUT_MS);
+    timer = setTimeout(() => { fatal(); source.destroy(new Error('upstream idle timeout')); }, IDLE_TIMEOUT_MS);
     timer.unref?.();
   };
   const stream = new Transform({
@@ -70,6 +114,7 @@ function guarded(source: Readable): { stream: Transform; stop: () => void } {
       bytes += chunk.length;
       if (bytes > MAX_STREAM_BYTES) {
         cb(new Error('upstream stream exceeds the size limit'));
+        fatal();
         return;
       }
       reset();
@@ -80,16 +125,25 @@ function guarded(source: Readable): { stream: Transform; stop: () => void } {
   return { stream, stop: () => clearTimeout(timer) };
 }
 
-async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHeader?: string) {
+async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHeader: string | undefined, ip: string) {
   if (activeStreams >= MAX_CONCURRENT_STREAMS) {
     return reply.code(503).header('retry-after', '5').send({ error: 'too many concurrent streams' });
   }
+  const forIp = perIp.get(ip) ?? 0;
+  if (forIp >= MAX_STREAMS_PER_IP) {
+    // The global cap alone let one client take all 64 slots.
+    return reply.code(429).header('retry-after', '5').send({ error: 'too many concurrent streams from this address' });
+  }
   activeStreams += 1;
+  perIp.set(ip, forIp + 1);
   let released = false;
   const release = () => {
     if (released) return;
     released = true;
     activeStreams -= 1;
+    const left = (perIp.get(ip) ?? 1) - 1;
+    if (left <= 0) perIp.delete(ip);
+    else perIp.set(ip, left);
   };
 
   try {
@@ -99,7 +153,7 @@ async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHeader?: s
       const timer = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
       let upstream: Response;
       try {
-        upstream = await fetch(current, {
+        upstream = await safeFetch(current, {
           redirect: 'manual',
           headers: rangeHeader ? { ...UPSTREAM_HEADERS, Range: rangeHeader } : UPSTREAM_HEADERS,
           signal: controller.signal,
@@ -121,6 +175,12 @@ async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHeader?: s
         continue;
       }
 
+      const contentType = safeContentType(upstream);
+      if (!contentType) {
+        await upstream.body?.cancel().catch(() => undefined);
+        release();
+        return reply.code(502).send({ error: 'upstream did not return audio' });
+      }
       const declared = Number(upstream.headers.get('content-length') ?? 0);
       if (declared > MAX_STREAM_BYTES) {
         await upstream.body?.cancel().catch(() => undefined);
@@ -132,12 +192,19 @@ async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHeader?: s
         return reply.code(upstream.status === 200 ? 502 : upstream.status).send({ error: 'upstream sent no body' });
       }
       const source = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
-      const guard = guarded(source);
-      const cleanup = () => { guard.stop(); source.destroy(); release(); };
+      // Closing the HTTP response on a fatal relay error is what the guard could
+      // not do before: the client (and any proxy) kept the socket open.
+      const onFatal = () => {
+        source.destroy();
+        if (!reply.raw.writableEnded) reply.raw.destroy();
+        release();
+      };
+      const guard = guarded(source, onFatal);
       source.on('end', release);
-      source.on('error', release);
-      reply.raw.on('close', cleanup);
-      return reply.code(upstream.status).headers(relayHeaders(upstream)).send(source.pipe(guard.stream));
+      source.on('error', onFatal);
+      guard.stream.on('error', onFatal);
+      reply.raw.on('close', () => { guard.stop(); source.destroy(); release(); });
+      return reply.code(upstream.status).headers(relayHeaders(upstream, contentType)).send(source.pipe(guard.stream));
     }
     release();
     return reply.code(502).send({ error: 'too many redirects' });
@@ -148,9 +215,12 @@ async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHeader?: s
 }
 
 export function registerStreamRoutes(app: FastifyInstance) {
-  app.get('/api/v1/stream/:trackId', async (req, reply) => {
+  // No implicit HEAD: Fastify mirrors GET routes for HEAD, so every HEAD cost a
+  // full upstream fetch — a free amplifier for crawlers.
+  app.get('/api/v1/stream/:trackId', { exposeHeadRoute: false }, async (req, reply) => {
     const { trackId } = req.params as { trackId: string };
-    const { variant } = req.query as { variant?: string };
+    const { variant, download } = req.query as { variant?: string; download?: string };
+    const wantsDownload = download === '1';
     const track = await prisma.track.findUnique({
       where: { id: trackId },
       select: { slug: true, streamUrl: true, sourceUrl: true },
@@ -168,11 +238,14 @@ export function registerStreamRoutes(app: FastifyInstance) {
     if (url.startsWith(LOCAL_MEDIA_PREFIX)) {
       const file = await localFileFor(url, track.slug, track.sourceUrl);
       if (!file) return reply.code(404).send({ error: 'file missing' });
-      return streamLocalFile(reply, file, req.headers.range);
+      return streamLocalFile(reply, file, req.headers.range, wantsDownload ? track.slug : undefined);
     }
 
+    // A cross-origin `<a download>` is ignored by browsers, so a real save needs
+    // `Content-Disposition` from this same origin.
+    if (wantsDownload) reply.header('content-disposition', `attachment; filename="${track.slug}.audio"`);
     try {
-      return await streamRemote(reply, url, req.headers.range);
+      return await streamRemote(reply, url, req.headers.range, req.ip);
     } catch (err) {
       if (err instanceof UnsafeUrlError) return reply.code(403).send({ error: 'untrusted stream target' });
       return reply.code(502).send({ error: 'stream unavailable' });

@@ -12,7 +12,16 @@ export const alt = 'Jamio Music track';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
-async function loadFont(): Promise<ArrayBuffer | null> {
+/** Keep the brand card fresh for crawlers, but let the CDN serve it cheaply. */
+const CACHE = 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400';
+
+/**
+ * The Persian font is read once per server process. OG generation is hot on
+ * social crawlers, and re-reading the file per card was pure waste.
+ */
+let fontPromise: Promise<ArrayBuffer | null> | null = null;
+
+async function loadFontUncached(): Promise<ArrayBuffer | null> {
   const candidates = [
     path.join(process.cwd(), 'public', 'fonts', 'Vazirmatn-Bold.ttf'),
     path.join(process.cwd(), 'apps', 'web', 'public', 'fonts', 'Vazirmatn-Bold.ttf'),
@@ -26,6 +35,11 @@ async function loadFont(): Promise<ArrayBuffer | null> {
     }
   }
   return null;
+}
+
+function loadFont(): Promise<ArrayBuffer | null> {
+  fontPromise ??= loadFontUncached();
+  return fontPromise;
 }
 
 /** Inline the cover so generation never depends on satori fetching it. */
@@ -102,6 +116,7 @@ export default async function TrackOpengraphImage({ params }: { params: Promise<
     {
       ...size,
       fonts: font ? [{ name: 'Vazirmatn', data: font, weight: 700, style: 'normal' }] : undefined,
+      headers: { 'Cache-Control': CACHE },
     },
   );
 }

@@ -14,14 +14,13 @@
  * through Web Audio outputs silence.
  */
 
-/** Band gains in decibels, −12 dB … +12 dB. */
-export interface EqBands {
-  low: number;
-  mid: number;
-  high: number;
-}
+// The band shape (gains in decibels, −12 dB … +12 dB) and flat preset live in
+// core, tested alongside the prefs sanitizer; re-exported here so existing
+// import sites keep working.
+import { EQ_FLAT, type EqBands } from '@jamiomusic/core';
 
-export const EQ_FLAT: EqBands = { low: 0, mid: 0, high: 0 };
+export { EQ_FLAT, type EqBands };
+
 export const EQ_RANGE = { min: -12, max: 12, step: 1 };
 
 /** Frequency centres: a shelf below the vocal range, a presence peak, an airy shelf. */
@@ -40,6 +39,8 @@ interface Chain {
   low: BiquadFilterNode;
   mid: BiquadFilterNode;
   high: BiquadFilterNode;
+  /** Loudness trim, after the bands so a boost cannot push the trim over the peak. */
+  trim: GainNode;
 }
 
 export class AudioFx {
@@ -49,12 +50,19 @@ export class AudioFx {
   private taps = new WeakMap<HTMLAudioElement, MediaElementAudioSourceNode>();
   /** Where the bands were last set, so a re-enable does not lose the curve. */
   private bands: EqBands = EQ_FLAT;
+  /** The loudness factor the player wants, 1 when nothing is to be applied. */
+  private loudness = 1;
   private engaged = false;
 
   constructor(private readonly elements: HTMLAudioElement[]) {}
 
   get enabled(): boolean {
     return this.engaged;
+  }
+
+  /** The factor currently applied (1 = untouched). */
+  get appliedGain(): number {
+    return this.loudness;
   }
 
   /**
@@ -78,10 +86,15 @@ export class AudioFx {
         const high = ctx.createBiquadFilter();
         high.type = 'highshelf';
         high.frequency.value = HIGH_HZ;
+        // The trim sits last: normalisation is a level, not a tone control, and
+        // applying it after the bands keeps the clamp in loudness.ts honest.
+        const trim = ctx.createGain();
+        trim.gain.value = this.loudness;
         low.connect(mid);
         mid.connect(high);
-        high.connect(ctx.destination);
-        this.chain = { low, mid, high };
+        high.connect(trim);
+        trim.connect(ctx.destination);
+        this.chain = { low, mid, high, trim };
       }
       for (const el of this.elements) {
         let tap = this.taps.get(el);
@@ -102,11 +115,35 @@ export class AudioFx {
     }
   }
 
+  /**
+   * Set the loudness trim. Stored even while the graph is off, so the value is
+   * already right the moment the equaliser (or normalisation) engages it.
+   */
+  setGain(factor: number, smooth = true): void {
+    this.loudness = Number.isFinite(factor) && factor > 0 ? factor : 1;
+    const chain = this.chain;
+    const ctx = this.ctx;
+    if (!chain || !ctx || !this.engaged) return;
+    if (smooth) chain.trim.gain.setTargetAtTime(this.loudness, ctx.currentTime, 0.02);
+    else chain.trim.gain.value = this.loudness;
+  }
+
   /** Silence the curve; the taps stay wired because unplugging them mutes the deck. */
   disable(): void {
     if (!this.chain) return;
     this.bands = EQ_FLAT;
+    this.loudness = 1;
     this.apply(EQ_FLAT, false);
+    // The chain stays in the signal path, so the trim must really go back to 1 —
+    // a pending ramp from `setTargetAtTime` would otherwise keep running.
+    const gain = this.chain.trim.gain;
+    const ctx = this.ctx;
+    if (ctx) {
+      gain.cancelScheduledValues(ctx.currentTime);
+      gain.setValueAtTime(1, ctx.currentTime);
+    } else {
+      gain.value = 1;
+    }
     this.engaged = false;
   }
 

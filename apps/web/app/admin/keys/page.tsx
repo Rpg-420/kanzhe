@@ -1,0 +1,102 @@
+'use client';
+
+/**
+ * /admin/keys — API keys: create (the secret is shown once) and revoke.
+ * Reads only `/admin/api-keys`.
+ */
+import { useState } from 'react';
+import { useLocale } from '../../i18n';
+import { useResource } from '../../use-resource';
+import { ResourceMessage } from '../../resource-state';
+import { useAdmin } from '../admin-context';
+import { adminRequest } from '../admin-fetch';
+import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, msgStyle, muted, srOnly, table, td, th } from '../admin-ui';
+import type { ApiKeyRow } from '../types';
+
+export default function KeysPage() {
+  const { t: tr, dateTime, locale } = useLocale();
+  const { canRead, canWrite, setMsg } = useAdmin();
+  const allowed = canRead('keys');
+  const res = useResource<{ keys?: ApiKeyRow[] }>(allowed ? '/admin/api-keys' : null);
+  const keys = res.data?.keys ?? [];
+  const writable = canWrite('keys');
+  const expired = (k: ApiKeyRow) => !!k.expiresAt && Date.parse(k.expiresAt) < Date.now();
+  const expiredLabel = locale === 'fa' ? 'منقضی' : 'expired';
+  /** The API answers a new secret exactly once; keep it only for this view. */
+  const [newKey, setNewKey] = useState('');
+
+  async function createApiKey(name: string, scopes: string) {
+    setMsg('');
+    const out = await adminRequest<{ apiKey?: string }>('/admin/api-keys', {
+      method: 'POST',
+      body: { name, scopes: scopes.split(',').map((s) => s.trim()).filter(Boolean) },
+    });
+    if (out.ok) {
+      setNewKey(out.data?.apiKey ?? '');
+      setMsg(tr('keyCreated'));
+    } else {
+      setMsg(out.error ?? tr('error'));
+    }
+    res.retry();
+  }
+
+  async function revokeApiKey(key: ApiKeyRow) {
+    if (!window.confirm(tr('confirmRevokeKey', { name: key.name }))) return;
+    setMsg('');
+    const out = await adminRequest(`/admin/api-keys/${key.id}`, { method: 'DELETE' });
+    // This used to report success unconditionally: an admin saw "key revoked"
+    // while the key was still live.
+    setMsg(out.ok ? tr('msgKeyRevoked') : (out.error ?? tr('error')));
+    res.retry();
+  }
+
+  return (
+    <AdminGate allow={allowed}>
+      <AdminLoading status={res.status} hasData={res.data !== null} />
+      <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
+      {res.data !== null && (
+        <AdminSection title={tr('keysTitle')}>
+          <p style={{ ...muted, marginTop: 0 }}>{tr('keysDesc')}</p>
+          {newKey && <p role="status" style={{ ...msgStyle, direction: 'ltr', wordBreak: 'break-all' }}>{newKey}</p>}
+          <form onSubmit={(e) => {
+            e.preventDefault();
+            const fd = new FormData(e.currentTarget);
+            void createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'tracks:read'));
+          }} style={{ display: writable ? 'flex' : 'none', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+            <input name="name" aria-label={tr('keyNamePlaceholder')} placeholder={tr('keyNamePlaceholder')} style={input} required />
+            <input name="scopes" list="jm-key-scopes" aria-label={tr('scopesPlaceholder')} placeholder={tr('scopesPlaceholder')} defaultValue="tracks:read" dir="ltr" style={{ ...input, maxWidth: 200 }} />
+            <datalist id="jm-key-scopes">
+              <option value="tracks:read" />
+              <option value="tracks:write" />
+              <option value="personal:read" />
+              <option value="keys:read" />
+              <option value="webhooks:read" />
+            </datalist>
+            <button style={btn}>{tr('createKey')}</button>
+          </form>
+          <table style={table} aria-labelledby="keys-caption">
+            <caption id="keys-caption" style={srOnly}>{tr('keysTitle')}</caption>
+            <thead><tr>
+              <th scope="col" style={th}>{tr('colName')}</th>
+              <th scope="col" style={th}>{tr('colPrefix')}</th>
+              <th scope="col" style={th}>{tr('colLastUsed')}</th>
+              <th scope="col" style={th}>{tr('colStatus')}</th>
+              <th scope="col" style={th}></th>
+            </tr></thead>
+            <tbody>{keys.map((k) => (
+              <tr key={k.id}>
+                <td style={td}>{k.name}</td>
+                <td style={{ ...td, direction: 'ltr' }}>{k.prefix}…</td>
+                <td style={td}>{k.lastUsedAt ? dateTime(k.lastUsedAt) : tr('dash')}</td>
+                <td style={{ ...td, color: k.revokedAt || expired(k) ? '#e05565' : 'var(--accent)' }}>
+                  {k.revokedAt ? tr('revokedState') : expired(k) ? expiredLabel : tr('enabled')}
+                </td>
+                <td style={td}>{writable && !k.revokedAt && !expired(k) && <button style={btnGhost} onClick={() => void revokeApiKey(k)}>{tr('revokeAction')}</button>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </AdminSection>
+      )}
+    </AdminGate>
+  );
+}

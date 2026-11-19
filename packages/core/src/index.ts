@@ -2,8 +2,18 @@
 
 export * from './player-engine';
 export * from './stream-url';
+export * from './media-routing';
+export * from './waveform';
+export * from './lrc';
+export * from './prefs';
+export * from './variant-picker';
+export * from './room-messages';
 export * from './i18n';
 export * from './api-client';
+export * from './jalali';
+export * from './playlist-export';
+export * from './cover-color';
+export * from './loudness';
 
 import { faNum, type Locale } from './i18n';
 
@@ -30,6 +40,10 @@ export interface Track {
   source: TrackSource;
   /** Catalogue rows exist only after a live stream probe passed (2xx/206). */
   hasMeasuredStream: boolean;
+  /** Measured loudness of the master, in dB (null until the analyser ran). */
+  gainDb?: number | null;
+  /** Measured true peak, 0…1 (null until the analyser ran). */
+  peak?: number | null;
 }
 
 export interface Artist {
@@ -47,7 +61,7 @@ export interface ApiHealth {
 
 /** `mm:ss` for track lengths, in the locale's digits. */
 export const formatDuration = (seconds: number, locale: Locale = 'fa'): string => {
-  const s = Math.max(0, Math.floor(seconds));
+  const s = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
   const mm = String(Math.floor(s / 60));
   const ss = String(s % 60).padStart(2, '0');
   return locale === 'fa' ? `${faNum(mm)}:${faNum(ss)}` : `${mm}:${ss}`;

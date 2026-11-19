@@ -43,6 +43,40 @@ export function localeTag(locale: Locale): string {
 
 const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 
+/**
+ * `Intl` formatters are expensive to construct (locale resolution + ICU data
+ * lookup) and every render of a list used to build a fresh one. Cache them by
+ * their full configuration — the same handful of option objects are used
+ * everywhere, so the cache stays tiny; the cap only guards a caller that builds
+ * a new options object per call.
+ */
+const FORMAT_CACHE_LIMIT = 64;
+const numberFormats = new Map<string, Intl.NumberFormat>();
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+
+function cachedNumberFormat(locale: Locale, options?: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const key = `${locale}|${options ? JSON.stringify(options) : ''}`;
+  const cached = numberFormats.get(key);
+  if (cached) return cached;
+  if (numberFormats.size >= FORMAT_CACHE_LIMIT) numberFormats.clear();
+  const formatter = new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US', {
+    useGrouping: false,
+    ...options,
+  });
+  numberFormats.set(key, formatter);
+  return formatter;
+}
+
+function cachedDateFormat(locale: Locale, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${localeTag(locale)}|${JSON.stringify(options)}`;
+  const cached = dateFormats.get(key);
+  if (cached) return cached;
+  if (dateFormats.size >= FORMAT_CACHE_LIMIT) dateFormats.clear();
+  const formatter = new Intl.DateTimeFormat(localeTag(locale), options);
+  dateFormats.set(key, formatter);
+  return formatter;
+}
+
 /** Persian (۰۱۲۳۴۵۶۷۸۹) digits for a string or number. */
 export function faNum(value: number | string): string {
   return String(value).replace(/\d/g, (d) => FA_DIGITS[Number(d)]);
@@ -58,7 +92,7 @@ export function formatNumber(
   value: number,
   options?: Intl.NumberFormatOptions,
 ): string {
-  const formatted = new Intl.NumberFormat('en-US', { useGrouping: false, ...options }).format(value);
+  const formatted = cachedNumberFormat(locale, options).format(value);
   return locale === 'fa' ? faNum(formatted) : formatted;
 }
 
@@ -70,7 +104,7 @@ export function formatDate(
 ): string {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat(localeTag(locale), options).format(date);
+  return cachedDateFormat(locale, options).format(date);
 }
 
 /** Localized date + time, for ledgers and audit rows. */
@@ -89,7 +123,7 @@ export type MessageParams = Record<string, string | number>;
 /** Fill `{name}` placeholders; a missing param keeps the placeholder visible. */
 export function formatMessage(template: string, params?: MessageParams): string {
   if (!params) return template;
-  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+  return template.replace(/\{([^}]+)\}/g, (match, name: string) =>
     params[name] === undefined ? match : String(params[name]),
   );
 }

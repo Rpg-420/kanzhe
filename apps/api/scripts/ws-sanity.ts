@@ -1,7 +1,50 @@
-/* Quick WS sanity against the running :4001 (uses the existing guest account's room). */
-import { readFileSync } from 'node:fs';
-const A = (JSON.parse(readFileSync('C:/Users/Ahmad/AppData/Local/hermes/cache/scratch/tok.json', 'utf8')) as { token: string }).token;
-const ws = new WebSocket(`ws://localhost:4001/api/v1/rooms/ws?token=${A}`);
-ws.onmessage = (e) => { const d = JSON.parse(e.data); console.log('WS snapshot OK:', d.type, '| queue:', d.room?.queue?.length ?? 0); ws.close(); process.exit(0); };
-ws.onerror = () => { console.log('WS error (probably not in a room — acceptable)'); process.exit(2); };
-setTimeout(() => { console.log('timeout'); process.exit(1); }, 8000);
+/**
+ * Quick WS sanity check against a running API.
+ *
+ * Portable: logs in over HTTP. JAMIO_EMAIL and JAMIO_PASSWORD are required —
+ * there is no default guest account, so the script never authenticates as a
+ * well-known user by accident. Tokens never ride in the URL, and no
+ * machine-local token file is read.
+ *
+ *   JAMIO_API=http://localhost:4001 JAMIO_EMAIL=you@example.com JAMIO_PASSWORD=… \
+ *     npx tsx scripts/ws-sanity.ts
+ *
+ * Exit codes: 0 snapshot received · 2 authenticated but not in a room · 1 failure.
+ */
+export {};
+
+const base = (process.env.JAMIO_API ?? 'http://localhost:4001').replace(/\/+$/, '');
+const email = process.env.JAMIO_EMAIL;
+const password = process.env.JAMIO_PASSWORD;
+if (!email || !password) {
+  console.log('Set JAMIO_EMAIL and JAMIO_PASSWORD to an existing account (no guest default).');
+  process.exit(1);
+}
+
+const timer = setTimeout(() => { console.log('timeout'); process.exit(1); }, 8000);
+
+(async () => {
+  const login = await fetch(`${base}/api/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!login.ok) { console.log('login failed:', login.status); process.exit(1); }
+  const { token } = (await login.json()) as { token: string };
+
+  const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/api/v1/rooms/ws`);
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token }));
+  ws.onmessage = (e) => {
+    const d = JSON.parse(String(e.data)) as { type?: string; room?: { queue?: unknown[] } };
+    console.log('WS snapshot OK:', d.type, '| queue:', d.room?.queue?.length ?? 0);
+    clearTimeout(timer);
+    ws.close();
+    process.exit(0);
+  };
+  ws.onclose = (e) => {
+    clearTimeout(timer);
+    if (e.code === 4404) { console.log('not in a room — acceptable for a sanity check'); process.exit(2); }
+    console.log('WS closed:', e.code, e.reason);
+    process.exit(1);
+  };
+})().catch((err) => { console.log('sanity failed:', err?.message ?? err); process.exit(1); });

@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { broadcastRoom, broadcastRoomMessage } from './rooms-ws';
+import { hasPersonalAccess } from './acl';
+import { broadcastRoom, broadcastRoomMessage, closeSocketsForUser } from './rooms-ws';
 
 /**
  * Listen Together v1 — shared rooms. Host creates a room, members join by code,
@@ -26,16 +27,22 @@ export async function pruneEmptyRooms(maxAgeHours = 24): Promise<number> {
 }
 
 export async function registerRoomRoutes(app: FastifyInstance) {
-  const me = (req: { headers: Record<string, string | string[] | undefined> }) => userFromRequest(req);
+  const me = async (req: { headers: Record<string, string | string[] | undefined> }) => {
+    const user = await userFromRequest(req);
+    // Rooms/chat are personal data: a key needs explicit personal:read scope.
+    return user && hasPersonalAccess(user) ? user : null;
+  };
 
   app.post('/api/v1/rooms', async (req, reply) => {
     const user = await me(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { title } = (req.body ?? {}) as { title?: string };
-    // 3 random bytes → 16M codes; retry the (rare) collision instead of a 500.
+    // 4 random bytes → 8 hex chars (~4.3B codes); retry the (rare) collision
+    // instead of a 500. Three bytes (16M) was short enough that a patient join
+    // flood could stumble into a live room.
     let room = null;
     for (let attempt = 0; attempt < 5 && !room; attempt += 1) {
-      const code = crypto.randomBytes(3).toString('hex').toUpperCase();
+      const code = crypto.randomBytes(4).toString('hex').toUpperCase();
       try {
         room = await prisma.room.create({ data: { code, title: title?.trim() || 'اتاق شنیدن با هم', hostId: user.id } });
       } catch (err) {
@@ -52,7 +59,8 @@ export async function registerRoomRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/rooms/join', {
-    // 6-hex-digit codes are brute-forceable; a join flood is not a feature.
+    // Room codes are the only secret; keep the join flood bounded so an
+    // attacker cannot sweep the (now 8-hex) space by brute force.
     config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
   }, async (req, reply) => {
     const user = await me(req);
@@ -178,7 +186,8 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     const { trackId } = (req.body ?? {}) as { trackId?: string };
     const track = trackId ? await prisma.track.findUnique({ where: { id: trackId } }) : null;
     if (!track) return reply.code(404).send({ error: 'track not found' });
-    const position = await prisma.roomQueueItem.count({ where: { roomId: member.roomId, played: false } });
+    const last = await prisma.roomQueueItem.aggregate({ where: { roomId: member.roomId, played: false }, _max: { position: true } });
+    const position = (last._max.position ?? -1) + 1;
     const item = await prisma.roomQueueItem.create({
       // The first item is already playing, so its clock starts now.
       data: { roomId: member.roomId, trackId: track.id, addedById: user.id, position, startedAt: position === 0 ? new Date() : null },
@@ -219,6 +228,10 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     await prisma.roomMember.deleteMany({ where: { userId: user.id } });
+    // Close the live socket too: leaving over REST used to leave the socket
+    // bound to the room, so the ex-member kept receiving snapshots and could
+    // still queue tracks / chat until the tab was closed.
+    closeSocketsForUser(user.id);
     if (member) await broadcastRoom(member.roomId);
     return { ok: true };
   });

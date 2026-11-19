@@ -12,7 +12,6 @@ import type {
 import {
   btnGhost,
   btnSolid,
-  chip,
   headerRow,
   mutedText as mutedTextToken,
   sectionTitle as sectionTitleToken,
@@ -41,15 +40,6 @@ export function Button({
       style={{ ...(variant === 'ghost' ? btnGhost : btnSolid), ...style }}
       {...rest}
     />
-  );
-}
-
-/** A pill, e.g. a followed artist. */
-export function Badge({ children, style, ...rest }: HTMLAttributes<HTMLSpanElement>) {
-  return (
-    <span style={{ ...chip, ...style }} {...rest}>
-      {children}
-    </span>
   );
 }
 

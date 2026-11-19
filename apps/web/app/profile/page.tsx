@@ -18,6 +18,9 @@ import {
 } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { api } from '../api';
+import { storageGet } from '../storage';
+import { ExportCard } from './export-card';
+import { LastfmCard } from './lastfm-card';
 
 type Profile = {
   id: string;
@@ -66,7 +69,7 @@ const codeChip: React.CSSProperties = {
 };
 
 export default function ProfilePage() {
-  const { t: tr, num, date } = useLocale();
+  const { locale, t: tr, num, date } = useLocale();
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<{ id: string; displayName: string; email: string; role: string } | null>(null);
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
@@ -83,6 +86,12 @@ export default function ProfilePage() {
   const [impTitle, setImpTitle] = useState('');
   const [impText, setImpText] = useState('');
   const [impMsg, setImpMsg] = useState('');
+  const [secMsg, setSecMsg] = useState('');
+  const [secBusy, setSecBusy] = useState(false);
+  /** One-time token the Telegram bot hands out for /linktoken. */
+  const [tgToken, setTgToken] = useState('');
+  const [tgMsg, setTgMsg] = useState('');
+  const [tgBusy, setTgBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -116,7 +125,7 @@ export default function ProfilePage() {
   }, [token]);
 
   useEffect(() => {
-    const saved = localStorage.getItem('jm_token');
+    const saved = storageGet('jm_token');
     if (!saved) return;
     setToken(saved);
     load();
@@ -130,7 +139,62 @@ export default function ProfilePage() {
   const switchProfile = (id: string) => {
     setActiveProfile(id);
     try { localStorage.setItem('jm_profile', id); } catch {}
+    // The home page caches the active profile: tell it, or its header select and
+    // hearts keep showing the previous member until a full reload.
+    window.dispatchEvent(new Event('jm-profile-changed'));
     load();
+  };
+
+  /** Link the Telegram chat the bot just gave us a one-time token for. */
+  const linkTelegram = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const value = tgToken.trim();
+    if (!value) return;
+    setTgBusy(true);
+    const res = await api.post<{ ok: true }>('/me/telegram/linktoken', { token: value });
+    setTgBusy(false);
+    if (!res.ok) {
+      setTgMsg(res.error ?? (locale === 'fa' ? 'لینک نشد. دوباره تلاش کنید.' : 'Could not link. Please try again.'));
+      return;
+    }
+    setTgMsg(locale === 'fa' ? 'حساب تلگرام متصل شد.' : 'Telegram account linked.');
+    setTgToken('');
+  };
+
+  /**
+   * Change password. The API keeps this session and revokes every other one, so
+   * a leaked token stops working — it answers 401 when the current password is
+   * wrong (a 400 carries its own Persian reason, e.g. too short).
+   */
+  const changePassword = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
+    const currentPassword = String(form.get('currentPassword') ?? '');
+    const newPassword = String(form.get('newPassword') ?? '');
+    if (!currentPassword || !newPassword) return;
+    setSecBusy(true);
+    const res = await api.post<{ ok: true }>('/auth/password', { currentPassword, newPassword });
+    setSecBusy(false);
+    if (!res.ok) {
+      setSecMsg(res.status === 401 ? tr('passwordWrong') : (res.error ?? tr('msgGenericError')));
+      return;
+    }
+    // `currentTarget` is null after the await, so the element was captured above.
+    formEl.reset();
+    setSecMsg(tr('passwordChanged'));
+  };
+
+  /** Revoke every session (this one included), then send the browser home. */
+  const logoutEverywhere = async () => {
+    if (!window.confirm(tr('logoutAllConfirm'))) return;
+    const res = await api.post('/auth/logout-all');
+    if (!res.ok) { setSecMsg(res.error ?? tr('msgGenericError')); return; }
+    try { localStorage.removeItem('jm_token'); } catch {}
+    setToken(null);
+    // The player stops pushing DeviceSync once the token is gone.
+    window.dispatchEvent(new Event('jm-auth-changed'));
+    setSecMsg(tr('logoutAllDone'));
   };
 
   const createProfile = async () => {
@@ -148,6 +212,10 @@ export default function ProfilePage() {
   };
 
   const deleteProfile = async (id: string) => {
+    // Deleting a family profile drops its likes and history — confirm first, the
+    // row is gone with no undo.
+    const name = profiles.find((p) => p.id === id)?.name ?? '';
+    if (!window.confirm(tr('profileDeleteConfirm', { name }))) return;
     const res = await api.del(`/profiles/${id}`);
     if (!res.ok) { setProfMsg(res.error ?? tr('profileDeleteError')); return; }
     setProfMsg('');
@@ -222,6 +290,14 @@ export default function ProfilePage() {
       <main id="main" style={pageWrap}>
         {header(tr('profileTitle'))}
         <p style={mutedText}>{tr('profileLoginRequired')}</p>
+        {/* The account cards still render signed out — their own copy says what
+            a signed-out visitor sees instead of a button that can only 401. */}
+        <ExportCard signedIn={false} />
+        <LastfmCard signedIn={false} />
+        <Card>
+          <SectionTitle>{locale === 'fa' ? 'اتصال به تلگرام' : 'Telegram link'}</SectionTitle>
+          <p style={mutedText}>{tr('profileLoginRequired')}</p>
+        </Card>
       </main>
     );
   }
@@ -231,6 +307,68 @@ export default function ProfilePage() {
   return (
     <main id="main" style={pageWrap}>
       {header(`${tr('profileTitle')}${me ? `: ${me.displayName}` : ''}`)}
+
+      <Card>
+        <SectionTitle>{tr('securityTitle')}</SectionTitle>
+        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('securityDesc')}</p>
+        <form onSubmit={(e) => { void changePassword(e); }} style={{ display: 'grid', gap: 8, maxWidth: 380 }}>
+          <input
+            name="currentPassword"
+            type="password"
+            autoComplete="current-password"
+            placeholder={tr('currentPassword')}
+            aria-label={tr('currentPassword')}
+            required
+            style={field}
+          />
+          <input
+            name="newPassword"
+            type="password"
+            autoComplete="new-password"
+            minLength={8}
+            placeholder={tr('newPassword')}
+            aria-label={tr('newPassword')}
+            required
+            style={field}
+          />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Button type="submit" disabled={secBusy}>{tr('save')}</Button>
+            <Button variant="ghost" onClick={() => void logoutEverywhere()}>{tr('logoutAll')}</Button>
+          </div>
+        </form>
+        {secMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{secMsg}</p>}
+      </Card>
+
+      {/* Telegram chat linking: the bot issues a one-time token (via /linktoken
+          on the platform) that this form redeems against the user's session. */}
+      <Card>
+        <SectionTitle>{locale === 'fa' ? 'اتصال به تلگرام' : 'Telegram link'}</SectionTitle>
+        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>
+          {locale === 'fa'
+            ? 'ربات را استارت کنید، کد یکبارمصرفی را که میدهد وارد کنید تا صفحهٔ شما با تلگرام متصل شود. هر کد فقط یک بار قابل استفاده است.'
+            : 'Send /start to the bot, then paste the one-time token it gives you here. Each token works once.'}
+        </p>
+        <form onSubmit={(e) => { void linkTelegram(e); }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', maxWidth: 460 }}>
+          <input
+            value={tgToken}
+            onChange={(e) => setTgToken(e.target.value)}
+            placeholder={locale === 'fa' ? 'کد یکبارمصرف ربات' : 'One-time bot token'}
+            aria-label={locale === 'fa' ? 'کد یکبارمصرف ربات' : 'One-time bot token'}
+            autoComplete="off"
+            dir="ltr"
+            required
+            style={{ ...field, flex: 1, minWidth: 180 }}
+          />
+          <Button type="submit" disabled={tgBusy || !tgToken.trim()}>
+            {locale === 'fa' ? 'اتصال' : 'Link'}
+          </Button>
+        </form>
+        {tgMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite" dir="auto">{tgMsg}</p>}
+      </Card>
+
+      {/* Account section: the library export and the Last.fm link. */}
+      <ExportCard signedIn />
+      <LastfmCard signedIn />
 
       <Card>
         <SectionTitle>{tr('familyTitle')}</SectionTitle>

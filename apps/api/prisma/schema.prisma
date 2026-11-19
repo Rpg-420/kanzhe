@@ -33,6 +33,11 @@ model User {
   followers    UserFollow[] @relation("UserFollowers")
   playlistMemberships PlaylistMember[]
   roomMessages RoomMessage[]
+  scrobbles    Scrobble[]
+  trackComments TrackComment[]
+  playlistRules PlaylistRule[]
+  telegramLinks TelegramLink[]
+  lastfmLink   LastfmLink?
 }
 
 /**
@@ -60,6 +65,7 @@ model Session {
   createdAt DateTime @default(now())
 
   @@index([userId])
+  @@index([expiresAt])
 }
 
 model Artist {
@@ -88,6 +94,15 @@ model Track {
   sourceUrl      String?
   hasMeasuredStream Boolean  @default(false)
   syncedLyrics   String?
+  /** ReplayGain track gain in dB (loudness normalisation); null = not measured. */
+  gainDb         Float?
+  /** ReplayGain track peak (0–1+); guards the gain against clipping. */
+  peak           Float?
+  /**
+   * Cached waveform: an array of 0–100 integers, one per seek-bar column.
+   * null = not computed yet (a missing waveform is never faked as a flat line).
+   */
+  waveform       Json?
   /** Folded title+artist corpus for search (Persian skeleton + latin respelling). */
   searchText     String?
   isFeatured     Boolean     @default(false)
@@ -99,6 +114,8 @@ model Track {
   variants       TrackVariant[]
   profileLikes   ProfileLike[]
   profilePlays   ProfilePlay[]
+  scrobbles      Scrobble[]
+  comments       TrackComment[]
 
   @@unique([title, artistName])
   @@index([title])
@@ -483,4 +500,100 @@ model ScheduledJob {
   createdAt       DateTime  @default(now())
 
   @@index([enabled, nextRunAt])
+}
+
+/// Outbound Last.fm scrobble queue. A row is created only when a *real* play
+/// lands (never for a skipped or failed stream) and is drained by the
+/// scheduler; `status` stays one of pending | sent | failed.
+model Scrobble {
+  id            String    @id @default(uuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trackId       String
+  track         Track     @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  /** When the play started — Last.fm's `uts` value. */
+  playedAt      DateTime
+  status        String    @default("pending") // pending | sent | failed
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  lastError     String?
+  createdAt     DateTime  @default(now())
+
+  @@index([status, nextAttemptAt])
+  @@index([userId, playedAt])
+}
+
+/// Per-user Last.fm credentials. `sessionKey` is a bearer credential for the
+/// user's own Last.fm account: it is written once, used by the scrobble worker
+/// and never included in an API response.
+model LastfmLink {
+  userId     String    @id
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  username   String
+  sessionKey String
+  enabled    Boolean   @default(true)
+  lastError  String?
+  createdAt  DateTime  @default(now())
+}
+
+/// A comment anchored to a moment of a track ("timed comments"). `atSeconds`
+/// is clamped to the track's duration on write, so the lane can never point
+/// past the end of the audio.
+model TrackComment {
+  id        String   @id @default(uuid())
+  trackId   String
+  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  atSeconds Int
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([trackId, atSeconds])
+  @@index([userId, createdAt])
+}
+
+/// An operator-defined auto-playlist rule (the "rule builder" idea). `rule`
+/// holds the validated query shape; `schedule` decides whether the in-process
+/// scheduler re-runs it. The generated playlist is a normal public Playlist.
+model PlaylistRule {
+  id        String    @id @default(uuid())
+  name      String    @unique
+  /** The admin who owns the generated playlist (a Playlist needs an owner). */
+  ownerId   String
+  owner     User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  rule      Json
+  schedule  String    @default("daily") // daily | weekly | manual
+  enabled   Boolean   @default(true)
+  lastRunAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([enabled, schedule])
+  @@index([ownerId])
+}
+
+/// A Telegram chat bound to a Jamio account, so "queue this for me" works from
+/// chat. The binding is created by sending the bot an API key (`/link jamk_…`)
+/// and can be removed again from chat (`/unlink`); a chat holds exactly one
+/// account and a user may link several chats.
+model TelegramLink {
+  chatId    String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Short-lived, single-use token for the Telegram REST deep-link flow. Only the
+/// hash is stored; the bot exchanges the plaintext once and the row is deleted.
+model TelegramLinkToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }

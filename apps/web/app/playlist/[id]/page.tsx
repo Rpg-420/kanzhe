@@ -3,15 +3,18 @@
 /**
  * Playlist page — public lists are readable by anyone with the link, private
  * ones only by their owner/collaborators (the API enforces the role). The owner
- * manages the invite code and collaborators here; everyone else gets the role
- * they were granted.
+ * manages the invite code and collaborators here; owners and editors can also
+ * remove and reorder items inline. Everyone else gets the role they were granted.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { formatDuration, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { usePlayer } from '../../player';
-import { api } from '../../api';
+import { RadioButton } from '../../radio-button';
+import { ResourceMessage } from '../../resource-state';
+import { useResource } from '../../use-resource';
+import { api, API, authHeaders } from '../../api';
 
 type PlaylistRole = 'owner' | 'editor' | 'viewer';
 
@@ -41,21 +44,21 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
   const { locale, t: tr, num } = useLocale();
   const currentId = player.current?.id;
   const [id, setId] = useState<string | null>(null);
-  const [data, setData] = useState<PlaylistData | null>(null);
-  const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
 
+  // Owner-only editing (the API enforces `canManagePlaylist`; this is just UI).
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState('');
+  const [desc, setDesc] = useState('');
+  const [isPublic, setIsPublic] = useState(false);
+  const [memberEmail, setMemberEmail] = useState('');
+
+  const { data: loaded, status, error, retry: reload } = useResource<{ playlist: PlaylistData }>(
+    id ? `/playlists/${encodeURIComponent(id)}` : null,
+  );
+  const data = loaded?.playlist ?? null;
+
   useEffect(() => { params.then((p) => setId(p.id)); }, [params]);
-
-  const load = useCallback(async () => {
-    if (!id) return;
-    setLoading(true);
-    const res = await api.get<{ playlist: PlaylistData }>(`/playlists/${encodeURIComponent(id)}`);
-    setData(res.ok ? res.data?.playlist ?? null : null);
-    setLoading(false);
-  }, [id]);
-
-  useEffect(() => { void load(); }, [load]);
 
   const tracks = data?.items.map((item) => item.track) ?? [];
 
@@ -73,7 +76,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
     const res = await api.post<{ inviteCode: string }>(`/playlists/${data.id}/invite`, { role: 'editor' });
     if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
     setMsg(tr('collabInviteCode', { code: res.data?.inviteCode ?? '' }));
-    void load();
+    reload();
   };
 
   const revokeInvite = async () => {
@@ -81,7 +84,98 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
     const res = await api.del(`/playlists/${data.id}/invite`);
     if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
     setMsg('');
-    void load();
+    reload();
+  };
+
+  const startEditing = () => {
+    if (!data) return;
+    setTitle(data.title);
+    setDesc(data.description ?? '');
+    setIsPublic(data.isPublic);
+    setEditing(true);
+  };
+
+  const saveMeta = async () => {
+    if (!data) return;
+    const res = await api.patch(`/playlists/${data.id}`, {
+      title: title.trim(),
+      description: desc.trim() ? desc.trim() : null,
+      isPublic,
+    });
+    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    setMsg(tr('playlistMetaSaved'));
+    setEditing(false);
+    reload();
+  };
+
+  const addMember = async () => {
+    if (!data || !memberEmail.trim()) return;
+    const res = await api.post(`/playlists/${data.id}/members`, { email: memberEmail.trim(), role: 'editor' });
+    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    setMemberEmail('');
+    setMsg(tr('playlistMemberAdded'));
+    reload();
+  };
+
+  const setMemberRole = async (userId: string, role: 'editor' | 'viewer') => {
+    if (!data) return;
+    const res = await api.patch(`/playlists/${data.id}/members/${userId}`, { role });
+    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    reload();
+  };
+
+  const removeMember = async (userId: string) => {
+    if (!data) return;
+    const res = await api.del(`/playlists/${data.id}/members/${userId}`);
+    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    reload();
+  };
+
+  const deletePlaylist = async () => {
+    if (!data || !window.confirm(tr('playlistDeleteConfirm'))) return;
+    const res = await api.del(`/playlists/${data.id}`);
+    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    // The list is gone: a reload would render a 404, so go home instead.
+    window.location.href = '/';
+  };
+
+  const removeItem = async (itemId: string) => {
+    if (!data) return;
+    const res = await api.del(`/playlists/${data.id}/items/${itemId}`);
+    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    setMsg('');
+    reload();
+  };
+
+  /** Swap with the neighbour, then persist the full order in one call. */
+  const moveItem = async (index: number, delta: -1 | 1) => {
+    if (!data) return;
+    const target = index + delta;
+    if (target < 0 || target >= data.items.length) return;
+    const itemIds = data.items.map((item) => item.id);
+    [itemIds[index], itemIds[target]] = [itemIds[target], itemIds[index]];
+    const res = await api.post(`/playlists/${data.id}/reorder`, { itemIds });
+    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    setMsg('');
+    reload();
+  };
+
+  /** Download the list as a file — M3U for any player, JSON for porting. */
+  const exportList = async (format: 'm3u' | 'json') => {
+    if (!data) return;
+    try {
+      const res = await fetch(`${API}/api/v1/playlists/${data.id}/export?format=${format}`, { headers: authHeaders() });
+      if (!res.ok) { setMsg(tr('error')); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${data.title.replace(/[\\/:*?"<>|\r\n]+/g, '').trim().slice(0, 60) || 'playlist'}.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setMsg(tr('error'));
+    }
   };
 
   return (
@@ -108,11 +202,15 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
               </p>
               {data.description && <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>{data.description}</p>}
             </div>
-            <button
-              onClick={() => { if (tracks[0]) play(tracks[0]); }}
-              disabled={tracks.length === 0}
-              style={btn}
-            >▶ {tr('playAll')}</button>
+            <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                onClick={() => { if (tracks[0]) play(tracks[0]); }}
+                disabled={tracks.length === 0}
+                style={btn}
+              >▶ {tr('playAll')}</button>
+              <button onClick={() => void exportList('m3u')} disabled={tracks.length === 0} style={btnGhost} aria-label={tr('playlistExportM3U')}>⬇ M3U</button>
+              <button onClick={() => void exportList('json')} disabled={tracks.length === 0} style={btnGhost} aria-label={tr('playlistExportJSON')}>⬇ JSON</button>
+            </span>
           </header>
 
           {data.canManage && (
@@ -120,17 +218,75 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
               <b>{tr('collabTitle')}</b>
               <p style={{ color: 'var(--muted)', fontSize: 12, margin: '4px 0 10px' }}>
                 {tr('collabMembers', { n: num(data.members.length) })}
-                {data.members.length > 0
-                  ? ` · ${data.members.map((m) => `${m.user.displayName} (${m.role})`).join(tr('listSeparator'))}`
-                  : ''}
               </p>
-              {data.inviteCode ? (
-                <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <code style={codeChip} dir="ltr">{data.inviteCode}</code>
-                  <button style={btnGhost} onClick={() => void revokeInvite()}>{tr('collabRevokeInvite')}</button>
-                </span>
+              {/* Collaborators: add by email, change role, remove. The API gates all
+                  three on the owner; this is the missing screen for it. */}
+              <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 10px', display: 'grid', gap: 6 }}>
+                {data.members.map((m) => (
+                  <li key={m.userId} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <span style={{ minWidth: 120 }}>{m.user.displayName}</span>
+                    <select
+                      aria-label={`${tr('collabTitle')}: ${m.user.displayName}`}
+                      value={m.role === 'viewer' ? 'viewer' : 'editor'}
+                      onChange={(e) => void setMemberRole(m.userId, e.target.value === 'viewer' ? 'viewer' : 'editor')}
+                      style={{ ...input, width: 'auto', padding: '4px 8px' }}
+                    >
+                      <option value="editor">{tr('collabRoleEditor')}</option>
+                      <option value="viewer">{tr('collabRoleViewer')}</option>
+                    </select>
+                    <button style={btnGhost} onClick={() => void removeMember(m.userId)} aria-label={`${tr('remove')}: ${m.user.displayName}`}>✕</button>
+                  </li>
+                ))}
+                {data.members.length === 0 && <li style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('collabMembers', { n: num(0) })}</li>}
+              </ul>
+              <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+                <input
+                  type="email"
+                  value={memberEmail}
+                  onChange={(e) => setMemberEmail(e.target.value)}
+                  placeholder={tr('playlistMemberEmail')}
+                  aria-label={tr('playlistMemberEmail')}
+                  style={{ ...input, width: 220 }}
+                />
+                <button style={btnGhost} onClick={() => void addMember()} disabled={!memberEmail.trim()}>{tr('playlistMemberAdd')}</button>
+              </span>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+                {data.inviteCode ? (
+                  <>
+                    <code style={codeChip} dir="ltr">{data.inviteCode}</code>
+                    <button style={btnGhost} onClick={() => void revokeInvite()}>{tr('collabRevokeInvite')}</button>
+                  </>
+                ) : (
+                  <button style={btnGhost} onClick={() => void createInvite()}>{tr('collabCreateInvite')}</button>
+                )}
+              </div>
+              {!editing ? (
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button style={btnGhost} onClick={startEditing}>{tr('playlistEditAction')}</button>
+                  <button style={{ ...btnGhost, color: 'var(--danger, #e5484d)', borderColor: 'var(--danger, #e5484d)' }} onClick={() => void deletePlaylist()}>{tr('playlistDelete')}</button>
+                </div>
               ) : (
-                <button style={btnGhost} onClick={() => void createInvite()}>{tr('collabCreateInvite')}</button>
+                <form
+                  onSubmit={(e) => { e.preventDefault(); void saveMeta(); }}
+                  style={{ display: 'grid', gap: 8, maxWidth: 420 }}
+                >
+                  <label style={{ display: 'grid', gap: 4 }}>
+                    <span style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('playlistTitleField')}</span>
+                    <input value={title} onChange={(e) => setTitle(e.target.value)} required minLength={2} maxLength={80} style={input} />
+                  </label>
+                  <label style={{ display: 'grid', gap: 4 }}>
+                    <span style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('playlistDescField')}</span>
+                    <textarea value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={500} rows={2} style={{ ...input, resize: 'vertical' }} />
+                  </label>
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+                    <input type="checkbox" checked={isPublic} onChange={(e) => setIsPublic(e.target.checked)} />
+                    {tr('playlistPublicField')}
+                  </label>
+                  <span style={{ display: 'inline-flex', gap: 8 }}>
+                    <button type="submit" style={btn}>{tr('save')}</button>
+                    <button type="button" style={btnGhost} onClick={() => setEditing(false)}>{tr('cancel')}</button>
+                  </span>
+                </form>
               )}
             </section>
           )}
@@ -147,9 +303,17 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
                   <span style={{ fontWeight: 600 }}>{item.track.title}</span>
                   <span style={{ color: 'var(--muted)', fontSize: 13 }}>
                     {item.track.artistName}
-                    {item.track.duration ? ` · ${formatDuration(item.track.duration, locale)}` : ''}
+                    {item.track.duration ? <> · <span dir="ltr">{formatDuration(item.track.duration, locale)}</span></> : ''}
                   </span>
                 </button>
+                <RadioButton track={item.track} style={{ ...iconBtn, padding: '4px 10px', fontSize: 12 }} />
+                {data.canEdit && (
+                  <span style={{ display: 'inline-flex', gap: 4 }}>
+                    <button style={{ ...iconBtn, opacity: index === 0 ? 0.4 : 1 }} onClick={() => void moveItem(index, -1)} disabled={index === 0} aria-label={tr('moveUp')}>↑</button>
+                    <button style={{ ...iconBtn, opacity: index === data.items.length - 1 ? 0.4 : 1 }} onClick={() => void moveItem(index, 1)} disabled={index === data.items.length - 1} aria-label={tr('moveDown')}>↓</button>
+                    <button style={iconBtn} onClick={() => void removeItem(item.id)} aria-label={`${tr('remove')}: ${item.track.title}`}>✕</button>
+                  </span>
+                )}
               </li>
             ))}
             {data.items.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('playlistEmpty')}</li>}
@@ -157,7 +321,15 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
         </>
       )}
 
-      {!data && !loading && <p style={{ color: 'var(--muted)' }}>{tr('playlistNotFound')}</p>}
+      {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {status !== 'ok' && status !== 'loading' && (
+        <ResourceMessage
+          status={status}
+          error={error}
+          retry={reload}
+          messages={{ notfound: 'playlistNotFound' }}
+        />
+      )}
     </main>
   );
 }
@@ -169,5 +341,7 @@ const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d'
 const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 14px', cursor: 'pointer', fontFamily: 'inherit' };
 const row: React.CSSProperties = { display: 'flex', gap: 10, alignItems: 'center', padding: '8px 10px', borderRadius: 10 };
 const inlineBtn: React.CSSProperties = { background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, fontFamily: 'inherit' };
+const iconBtn: React.CSSProperties = { background: 'transparent', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--fg)', cursor: 'pointer', padding: '2px 8px', fontFamily: 'inherit' };
 const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
 const codeChip: React.CSSProperties = { background: 'var(--bg)', border: '1px dashed var(--accent)', color: 'var(--accent)', borderRadius: 8, padding: '2px 8px', fontSize: 12 };
+const input: React.CSSProperties = { background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 10px', fontFamily: 'inherit', fontSize: 14 };

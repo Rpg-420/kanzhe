@@ -12,6 +12,7 @@ export default function TrackEditor({ t }: { t: T }) {
   const [cover, setCover] = useState(t.coverUrl ?? '');
   const [featured, setFeatured] = useState(t.isFeatured);
   const [saved, setSaved] = useState('');
+  const [error, setError] = useState('');
 
   const patch = async (body: Record<string, unknown>) => api.post(`/admin/tracks/${t.id}`, body);
 
@@ -23,18 +24,28 @@ export default function TrackEditor({ t }: { t: T }) {
         <input value={cover} onChange={(e) => setCover(e.target.value)} aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} dir="ltr" style={{ ...input, flex: 2 }} />
         <button style={btn} onClick={async () => {
           const res = await patch({ title, coverUrl: cover, isFeatured: featured });
-          setSaved(res.ok ? `${tr('save')} ✓` : tr('error'));
+          setError(res.ok ? '' : (res.error ?? tr('error')));
+          setSaved(res.ok ? `${tr('save')} ✓` : '');
         }}>{tr('save')}</button>
         <button style={btnGhost} onClick={async () => {
           const res = await patch({ isFeatured: !featured });
-          if (res.ok) { setFeatured(!featured); setSaved(featured ? tr('unfeaturedState') : tr('featuredState')); }
+          if (res.ok) {
+            setFeatured(!featured);
+            setError('');
+            setSaved(featured ? tr('unfeaturedState') : tr('featuredState'));
+          } else {
+            setSaved('');
+            setError(res.error ?? tr('error'));
+          }
         }}>{featured ? tr('unfeatureAction') : tr('featureAction')}</button>
         <button style={{ ...btnGhost, color: '#e05565' }} onClick={async () => {
           if (!confirm(tr('quarantineConfirm', { title: t.title }))) return;
           const res = await api.post(`/admin/tracks/${t.id}/delete`);
-          setSaved(res.ok ? tr('quarantined') : tr('error'));
+          setError(res.ok ? '' : (res.error ?? tr('error')));
+          setSaved(res.ok ? tr('quarantined') : '');
         }}>{tr('deleteAction')}</button>
         {saved && <span role="status" style={{ color: 'var(--accent)', alignSelf: 'center' }}>{saved}</span>}
+        {error && <span role="alert" style={{ color: '#e05565', alignSelf: 'center' }} dir="auto">{error}</span>}
       </div>
     </div>
   );

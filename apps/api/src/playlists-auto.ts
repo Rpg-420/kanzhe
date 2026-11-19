@@ -41,10 +41,14 @@ export async function generateAutoPlaylist(kind: AutoKind): Promise<{ kind: Auto
         data: { ownerId: owner.id, title, description: DESCRIPTION, isPublic: true, coverUrl: cover, isAuto: true, autoKind: kind },
       });
 
-  await prisma.playlistItem.deleteMany({ where: { playlistId: playlist.id } });
-  await prisma.playlistItem.createMany({
-    data: trackIds.map((trackId, i) => ({ playlistId: playlist.id, trackId, position: i })),
-    skipDuplicates: true,
+  // Swap items atomically: a crash between delete and insert would otherwise
+  // leave the auto playlist empty until the next scheduled run.
+  await prisma.$transaction(async (tx) => {
+    await tx.playlistItem.deleteMany({ where: { playlistId: playlist.id } });
+    await tx.playlistItem.createMany({
+      data: trackIds.map((trackId, i) => ({ playlistId: playlist.id, trackId, position: i })),
+      skipDuplicates: true,
+    });
   });
   return { kind, title, trackCount: trackIds.length };
 }

@@ -5,6 +5,7 @@ import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 import { backoffFor, MAX_DELIVERY_ATTEMPTS } from './retry';
 import { assertPublicUrl, UnsafeUrlError } from './lib/url-guard';
+import { safeFetch } from './lib/safe-fetch';
 
 /**
  * Outbound webhooks — bots subscribe once instead of polling the ingest ledger.
@@ -19,10 +20,12 @@ import { assertPublicUrl, UnsafeUrlError } from './lib/url-guard';
 export type WebhookEvent = 'ingest.completed' | 'download.fulfilled';
 export const WEBHOOK_EVENTS: WebhookEvent[] = ['ingest.completed', 'download.fulfilled'];
 
-function sign(secret: string, body: string): string {
+function sign(secret: string, timestamp: string, body: string): string {
   // `sha256=<hex>` is the format the docs promise and the format receivers
   // (Stripe-style) already parse; a bare hex digest broke every verifier.
-  return `sha256=${crypto.createHmac('sha256', secret).update(body).digest('hex')}`;
+  // The signed string is `<timestamp>.<body>` so a captured request cannot be
+  // replayed forever — receivers reject a timestamp older than a few minutes.
+  return `sha256=${crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
 }
 
 interface DeliveryResult {
@@ -31,12 +34,19 @@ interface DeliveryResult {
 }
 
 async function deliver(url: string, secret: string | null, body: string): Promise<DeliveryResult> {
+  const timestamp = Math.floor(Date.now() / 1000).toString();
   const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'JamioMusic-Webhook/1' };
-  if (secret) headers['x-jamio-signature'] = sign(secret, body);
+  if (secret) {
+    headers['x-jamio-signature'] = sign(secret, timestamp, body);
+    headers['x-jamio-timestamp'] = timestamp;
+  }
   try {
     const target = await assertPublicUrl(url);
     // Never follow redirects: the next hop has not passed the SSRF guard.
-    const res = await fetch(target, { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+    const res = await safeFetch(target, { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(5000) });
+    // We only need the status: drain/cancel the body so the socket returns to the
+    // shared pinned agent instead of sitting claimed until the body timeout.
+    await res.body?.cancel().catch(() => undefined);
     if (res.status >= 300 && res.status < 400) return { status: res.status, error: `unexpected redirect (HTTP ${res.status})` };
     return { status: res.status };
   } catch (err) {
@@ -60,16 +70,25 @@ interface HookTarget {
 async function attempt(deliveryId: string, hook: HookTarget): Promise<number> {
   const d = await prisma.webhookDelivery.findUnique({ where: { id: deliveryId } });
   if (!d) return -1;
+  // A delivered row must never be sent again: `retry` on a SUCCESS row replayed a
+  // payload the receiver had already processed (and there is no idempotency key).
+  if (d.status === 'SUCCESS') return d.responseStatus ?? 200;
+  // Count the attempt atomically before the network call so a concurrent tick and
+  // an admin click cannot both land on `attempts + 1` and lose one increment.
+  const bumped = await prisma.webhookDelivery.update({
+    where: { id: deliveryId },
+    data: { attempts: { increment: 1 } },
+    select: { attempts: true },
+  });
   const result = await deliver(hook.url, hook.secret, JSON.stringify(d.payload));
   const status = result.status;
-  const attempts = d.attempts + 1;
+  const attempts = bumped.attempts;
   const ok = status >= 200 && status < 300;
   await prisma.webhookDelivery
     .update({
       where: { id: deliveryId },
       data: {
         status: ok ? 'SUCCESS' : 'FAILED',
-        attempts,
         responseStatus: status || null,
         error: ok ? null : (result.error ?? `HTTP ${status}`),
         nextAttemptAt: ok ? null : backoffFor(attempts),
@@ -114,12 +133,26 @@ export async function dispatchWebhooks(event: WebhookEvent, data: Record<string,
 export async function retryDelivery(id: string): Promise<number> {
   const d = await prisma.webhookDelivery.findUnique({ where: { id }, include: { webhook: true } });
   if (!d) return -1;
+  if (d.status === 'SUCCESS') return -2; // already delivered — the route answers 409
+  if (d.status !== 'FAILED') return -3; // PENDING/other rows are not retryable
+  // Same conditional lease as the scheduler's due sweep: push nextAttemptAt
+  // forward only if it still has the value we read. An admin click and a tick
+  // racing on one delivery cannot both pass the lease and send it twice.
+  const lease = await prisma.webhookDelivery.updateMany({
+    where: { id, status: 'FAILED', nextAttemptAt: d.nextAttemptAt },
+    data: { nextAttemptAt: new Date(Date.now() + 60_000) },
+  });
+  if (lease.count === 0) return -3; // another worker claimed it first
   return attempt(id, { id: d.webhook.id, url: d.webhook.url, secret: d.webhook.secret });
 }
 
 /**
  * Retry every FAILED delivery that is due and hasn't exhausted its attempts.
  * Called by the background scheduler and on demand from the admin panel.
+ *
+ * Each row is leased (nextAttemptAt pushed a minute out) with a conditional
+ * updateMany, so the scheduler tick and a panel click cannot deliver the same
+ * payload twice.
  */
 export async function retryDueDeliveries(limit = 25): Promise<number> {
   let due;
@@ -136,10 +169,34 @@ export async function retryDueDeliveries(limit = 25): Promise<number> {
   let retried = 0;
   for (const d of due) {
     if (!d.webhook.enabled) continue;
+    const lease = await prisma.webhookDelivery.updateMany({
+      where: { id: d.id, status: 'FAILED', nextAttemptAt: d.nextAttemptAt },
+      data: { nextAttemptAt: new Date(Date.now() + 60_000) },
+    });
+    if (lease.count === 0) continue;
     await attempt(d.id, { id: d.webhook.id, url: d.webhook.url, secret: d.webhook.secret });
     retried += 1;
   }
   return retried;
+}
+
+/**
+ * A process that dies between "row created" and "delivered" leaves the row
+ * PENDING forever — nothing retried those, so the event was silently lost.
+ * Flip anything stale to FAILED (with the normal backoff) so the retry sweep
+ * picks it up.
+ */
+export async function reapStuckDeliveries(olderThanMinutes = 10): Promise<number> {
+  const cutoff = new Date(Date.now() - olderThanMinutes * 60_000);
+  try {
+    const res = await prisma.webhookDelivery.updateMany({
+      where: { status: 'PENDING', createdAt: { lt: cutoff } },
+      data: { status: 'FAILED', error: 'delivery interrupted before it was sent', nextAttemptAt: new Date() },
+    });
+    return res.count;
+  } catch {
+    return 0;
+  }
 }
 
 async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
@@ -154,7 +211,19 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     return { webhooks: hooks.map(maskWebhook), events: WEBHOOK_EVENTS, failedDeliveries: failed, maxAttempts: MAX_DELIVERY_ATTEMPTS };
   });
 
-  app.post('/api/v1/admin/webhooks', async (req, reply) => {
+  app.post('/api/v1/admin/webhooks', {
+    schema: {
+      body: {
+        type: 'object',
+        required: ['url'],
+        properties: {
+          url: { type: 'string', minLength: 8, maxLength: 2000 },
+          secret: { type: 'string', maxLength: 200 },
+          events: { type: 'array', items: { type: 'string' }, maxItems: 10 },
+        },
+      },
+    },
+  }, async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { url, secret, events } = (req.body ?? {}) as { url?: string; secret?: string; events?: string[] };
     if (!url || !/^https?:\/\//.test(url)) return reply.code(400).send({ error: 'url معتبر (http/https) لازم است' });
@@ -171,16 +240,35 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     return { webhook: maskWebhook(webhook) };
   });
 
-  /** Re-subscribe a hook to specific events (per-event subscriptions). */
+  /** Edit a hook: events, URL and secret. Unknown fields were silently ignored before. */
   app.patch('/api/v1/admin/webhooks/:id', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
-    const { events } = (req.body ?? {}) as { events?: string[] };
+    const { events, url, secret } = (req.body ?? {}) as { events?: string[]; url?: string; secret?: string | null };
     const existing = await prisma.webhook.findUnique({ where: { id } });
     if (!existing) return reply.code(404).send({ error: 'not found' });
-    const evs = (events?.length ? events : WEBHOOK_EVENTS).filter((e): e is WebhookEvent => WEBHOOK_EVENTS.includes(e as WebhookEvent));
-    const webhook = await prisma.webhook.update({ where: { id }, data: { events: evs.length ? evs : WEBHOOK_EVENTS } });
-    await auditFromReq(req, 'webhook.update', { type: 'webhook', id }, undefined, { events: webhook.events });
+    const data: { events?: string[]; url?: string; secret?: string | null } = {};
+    if (events !== undefined) {
+      const evs = (Array.isArray(events) ? events : []).filter((e): e is WebhookEvent => WEBHOOK_EVENTS.includes(e as WebhookEvent));
+      data.events = evs.length ? evs : WEBHOOK_EVENTS;
+    }
+    if (url !== undefined) {
+      if (!/^https?:\/\//.test(url)) return reply.code(400).send({ error: 'url معتبر (http/https) لازم است' });
+      try {
+        await assertPublicUrl(url);
+      } catch {
+        return reply.code(400).send({ error: 'webhook url باید یک آدرس عمومی http(s) باشد (آدرس داخلی/خصوصی مجاز نیست)' });
+      }
+      data.url = url.trim();
+    }
+    // `secret: null` clears it; a string replaces it; undefined leaves it alone.
+    if (secret !== undefined) data.secret = typeof secret === 'string' && secret.trim() ? secret.trim() : null;
+    const webhook = await prisma.webhook.update({ where: { id }, data });
+    await auditFromReq(req, 'webhook.update', { type: 'webhook', id }, undefined, {
+      events: webhook.events,
+      url: webhook.url,
+      secretChanged: data.secret !== undefined,
+    });
     return { webhook: maskWebhook(webhook) };
   });
 
@@ -212,6 +300,8 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const status = await retryDelivery(id);
     if (status === -1) return reply.code(404).send({ error: 'not found' });
+    if (status === -2) return reply.code(409).send({ error: 'این تحویل قبلاً موفق بوده و دوباره ارسال نمی‌شود.' });
+    if (status === -3) return reply.code(409).send({ error: 'این تحویل همین حالا توسط کار دیگری در حال تلاش مجدد است.' });
     await auditFromReq(req, 'webhook.delivery.retry', { type: 'delivery', id }, undefined, { status });
     return { ok: status >= 200 && status < 300, status };
   });

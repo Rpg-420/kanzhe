@@ -1,0 +1,424 @@
+/**
+ * Telegram ↔ account bridge — "queue this for me" from chat (Phase 7).
+ *
+ * The chat side is deliberately dumb: a chat has no session, so it proves who it
+ * is with an API key (`/link jamk_…`). Only the sha256 hash of a key is ever
+ * stored (see api-keys.ts / auth.ts), so this module hashes the pasted key and
+ * looks it up — it never logs or echoes the key back, only a masked prefix.
+ *
+ * Everything that decides something is a pure function (`parseCommand`,
+ * `maskKey`, `keyRejection`, `appendToQueue`) so the rules are unit-tested
+ * without a database; the thin DB functions below take an injectable client.
+ */
+import crypto from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+import { hashApiKey, userFromRequest } from './auth';
+import { hasPersonalAccess } from './acl';
+import { trackSearchArms } from './lib/search-core';
+
+/**
+ * One-time link tokens for the REST mirror. The bot issues a token inside the
+ * chat (proving control of that chat); the web panel pastes it together with
+ * the chat id. The token is an HMAC over chatId+expiry, so no extra DB row is
+ * needed and a pasted id alone can never claim someone else's chat.
+ */
+export const LINK_TOKEN_TTL_MS = 10 * 60 * 1000;
+const usedLinkTokens = new Set<string>();
+
+function linkSecret(): string {
+  return process.env.TELEGRAM_BOT_TOKEN ?? process.env.JAMIO_BACKUP_KEY ?? '';
+}
+
+export function createChatLinkToken(chatId: string, secret = linkSecret(), now = Date.now()): string {
+  if (!secret) throw new Error('TELEGRAM_BOT_TOKEN is required to issue link tokens');
+  const payload = Buffer.from(JSON.stringify({ chatId: String(chatId), exp: now + LINK_TOKEN_TTL_MS })).toString('base64url');
+  const mac = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${mac}`;
+}
+
+/**
+ * Verify the HMAC + expiry and return the chat id bound to the token.
+ * Does not consume it — callers decide when the one-time mark is spent.
+ */
+export function readChatLinkToken(token: string, secret = linkSecret(), now = Date.now()): { chatId: string; mac: string } | null {
+  if (!secret) return null;
+  const [payload, mac, extra] = String(token ?? '').trim().split('.');
+  if (!payload || !mac || extra) return null;
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  const given = Buffer.from(mac);
+  const wanted = Buffer.from(expected);
+  if (given.length !== wanted.length || !crypto.timingSafeEqual(given, wanted)) return null;
+  let data: { chatId?: string; exp?: number };
+  try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
+  if (typeof data.chatId !== 'string' || !data.chatId) return null;
+  if (typeof data.exp !== 'number' || data.exp <= now) return null;
+  return { chatId: data.chatId, mac };
+}
+
+export function verifyChatLinkToken(token: string, chatId: string, secret = linkSecret(), now = Date.now()): boolean {
+  const parsed = readChatLinkToken(token, secret, now);
+  if (!parsed || parsed.chatId !== String(chatId)) return false;
+  // One use per token: a replay would otherwise let a second account re-bind the chat.
+  if (usedLinkTokens.has(parsed.mac)) return false;
+  usedLinkTokens.add(parsed.mac);
+  return true;
+}
+
+/** Redeem a pasted token and return its chat id, or null when invalid/spent. */
+export function redeemChatLinkToken(token: string, secret = linkSecret(), now = Date.now()): string | null {
+  const parsed = readChatLinkToken(token, secret, now);
+  if (!parsed || usedLinkTokens.has(parsed.mac)) return null;
+  usedLinkTokens.add(parsed.mac);
+  return parsed.chatId;
+}
+
+// ── the slice of Prisma these helpers touch (so tests can pass a fake) ──────
+export interface TelegramDb {
+  apiKey: { findUnique(args: any): Promise<any> };
+  telegramLink: {
+    findUnique(args: any): Promise<any>;
+    findFirst(args: any): Promise<any>;
+    upsert(args: any): Promise<any>;
+    deleteMany(args: any): Promise<any>;
+  };
+  deviceSync: {
+    findUnique(args: any): Promise<any>;
+    upsert(args: any): Promise<any>;
+    updateMany?(args: any): Promise<{ count: number }>;
+    createMany?(args: any): Promise<any>;
+  };
+  track: { findMany(args: any): Promise<any> };
+}
+
+export interface TelegramDeps {
+  db?: TelegramDb;
+}
+
+function client(deps?: TelegramDeps): TelegramDb {
+  return (deps?.db ?? (prisma as unknown as TelegramDb)) as TelegramDb;
+}
+
+// ── command parsing (pure) ─────────────────────────────────────────────────
+export const TELEGRAM_COMMANDS = ['start', 'search', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
+export type TelegramCommandName = (typeof TELEGRAM_COMMANDS)[number];
+
+export interface ParsedCommand {
+  command: TelegramCommandName;
+  /** Everything after the command, trimmed. Empty string when there is none. */
+  args: string;
+}
+
+/**
+ * `/search@jamio_bot محسن یگانه` → `{ command: 'search', args: 'محسن یگانه' }`.
+ *
+ * Telegram appends `@botname` in group chats, and `/Queue` arrives capitalised
+ * from some clients, so both are normalised. Anything that is not one of our
+ * commands (plain chat, empty text, `/foo`) is `null` — the bot must stay quiet
+ * in a group where people are just talking.
+ */
+export function parseCommand(text: string | null | undefined): ParsedCommand | null {
+  const raw = String(text ?? '').trim();
+  if (!raw.startsWith('/')) return null;
+  const match = /^\/([a-z]+)(?:@[a-z0-9_]+)?(?:\s+([\s\S]*))?$/i.exec(raw);
+  if (!match) return null;
+  const command = match[1].toLowerCase();
+  if (!(TELEGRAM_COMMANDS as readonly string[]).includes(command)) return null;
+  // Collapse inner whitespace: a multi-line paste must still be one query.
+  const args = (match[2] ?? '').replace(/\s+/g, ' ').trim();
+  return { command: command as TelegramCommandName, args };
+}
+
+// ── key handling (pure) ────────────────────────────────────────────────────
+/**
+ * A displayable slice of a key. `jamk_` + 7 hex characters is enough to tell two
+ * keys apart in a log line and useless to an attacker. Nothing else is shown.
+ */
+export function maskKey(raw: string | null | undefined): string {
+  const text = String(raw ?? '').trim();
+  if (!text.startsWith('jamk_') || text.length < 12) return '****';
+  return `${text.slice(0, 12)}…`;
+}
+
+export interface KeyShape {
+  revokedAt: Date | null;
+  expiresAt: Date | null;
+}
+
+/**
+ * Why a key cannot be used, in plain English — or `null` when it is usable.
+ * Lives apart from the query so the three refusal cases are testable without a
+ * database and the bot never has to guess what went wrong.
+ */
+export function keyRejection(key: KeyShape | null, now = Date.now()): string | null {
+  if (!key) return 'this API key is not recognised — copy a fresh one from the admin panel';
+  if (key.revokedAt) return 'this API key was revoked — make a new one in the admin panel';
+  if (key.expiresAt && key.expiresAt.getTime() <= now) return 'this API key has expired — make a new one in the admin panel';
+  return null;
+}
+
+/** Our keys always carry the `jamk_` prefix; refuse early instead of hashing junk. */
+export function looksLikeApiKey(raw: string): boolean {
+  return /^jamk_[0-9a-f]{16,}$/i.test(raw.trim());
+}
+
+// ── queue arithmetic (pure) ────────────────────────────────────────────────
+export const QUEUE_LIMIT = 100;
+
+/**
+ * Append one track id to a DeviceSync queue.
+ *
+ * Bounded at QUEUE_LIMIT: the oldest entry falls off rather than the new one
+ * being refused, so `/queue` keeps working once a listener has 100 tracks lined
+ * up. A track already in the queue is never added twice — the caller says so and
+ * reports the position it already has.
+ */
+export function appendToQueue(
+  queue: readonly string[] | null | undefined,
+  trackId: string,
+): { queueIds: string[]; position: number; alreadyQueued: boolean } {
+  const current = (queue ?? []).filter((id): id is string => typeof id === 'string' && id.length > 0);
+  const existing = current.indexOf(trackId);
+  if (existing >= 0) return { queueIds: current, position: existing + 1, alreadyQueued: true };
+  const next = [...current, trackId].slice(-QUEUE_LIMIT);
+  return { queueIds: next, position: next.length, alreadyQueued: false };
+}
+
+// ── linking ────────────────────────────────────────────────────────────────
+export interface TrackSummary {
+  id: string;
+  title: string;
+  artistName: string;
+}
+
+export type LinkResult =
+  | { ok: true; username: string }
+  | { ok: false; code: 'malformed' | 'unknown' | 'revoked' | 'expired'; reason: string };
+
+/** Normalise a Telegram chat id into the string key the table stores. */
+export function chatKey(chatId: string | number): string {
+  return String(chatId).trim();
+}
+
+/**
+ * Bind a chat to the account that owns `apiKey`, replacing any previous binding
+ * for that chat. The key is hashed, never stored or returned.
+ */
+export async function linkChat(chatId: string | number, apiKey: string, deps?: TelegramDeps): Promise<LinkResult> {
+  const chat = chatKey(chatId);
+  // Keys are lower-case hex. Normalise before hashing so a pasted uppercase key
+  // (accepted by looksLikeApiKey's /i) still authenticates the same account.
+  const raw = String(apiKey ?? '').trim().toLowerCase();
+  if (!chat) return { ok: false, code: 'malformed', reason: 'this chat has no id — that should not happen; try again' };
+  if (!looksLikeApiKey(raw)) {
+    return { ok: false, code: 'malformed', reason: 'that is not a JAMIO bot key — a key starts with jamk_' };
+  }
+  const key = await client(deps).apiKey.findUnique({
+    where: { keyHash: hashApiKey(raw) },
+    select: { userId: true, revokedAt: true, expiresAt: true, user: { select: { displayName: true } } },
+  });
+  const problem = keyRejection(key);
+  if (problem || !key) {
+    const code = !key ? 'unknown' : key.revokedAt ? 'revoked' : 'expired';
+    return { ok: false, code, reason: problem ?? 'this API key is not recognised' };
+  }
+  await client(deps).telegramLink.upsert({
+    where: { chatId: chat },
+    update: { userId: key.userId },
+    create: { chatId: chat, userId: key.userId },
+  });
+  return { ok: true, username: key.user.displayName };
+}
+
+/** Bind a chat to an already-authenticated user (the REST mirror of `/link`). */
+export async function linkUserChat(userId: string, chatId: string | number, deps?: TelegramDeps): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const chat = chatKey(chatId);
+  if (!chat) return { ok: false, reason: 'a chat id is required' };
+  const existing = await client(deps).telegramLink.findUnique({ where: { chatId: chat }, select: { userId: true } });
+  // A chat belongs to exactly one account: silently stealing it would let any
+  // logged-in user hijack the target of someone else's /queue.
+  if (existing && existing.userId !== userId) {
+    return { ok: false, reason: 'that chat is already linked to another account — send /unlink from the chat first' };
+  }
+  await client(deps).telegramLink.upsert({
+    where: { chatId: chat },
+    update: { userId },
+    create: { chatId: chat, userId },
+  });
+  return { ok: true };
+}
+
+export async function unlinkChat(chatId: string | number, deps?: TelegramDeps): Promise<{ ok: true; removed: boolean }> {
+  const chat = chatKey(chatId);
+  if (!chat) return { ok: true, removed: false };
+  const { count } = await client(deps).telegramLink.deleteMany({ where: { chatId: chat } });
+  return { ok: true, removed: count > 0 };
+}
+
+/** Drop every chat linked to one account (the REST `DELETE`). */
+export async function unlinkUser(userId: string, deps?: TelegramDeps): Promise<{ ok: true; removed: number }> {
+  const { count } = await client(deps).telegramLink.deleteMany({ where: { userId } });
+  return { ok: true, removed: count };
+}
+
+// ── queue from chat ────────────────────────────────────────────────────────
+export type QueueResult =
+  | { ok: true; track: TrackSummary; position: number; alreadyQueued: boolean }
+  | { ok: false; reason: 'no link' | 'no match' | 'empty query'; detail: string };
+
+/** Append a track to one user's DeviceSync queue (read-modify-write, bounded). */
+async function queueFor(userId: string, trackId: string, deps?: TelegramDeps): Promise<{ position: number; alreadyQueued: boolean }> {
+  const db = client(deps);
+  // Optimistic concurrency: only write when the queue snapshot we read is still
+  // current, then retry. Two simultaneous /queue calls can no longer overwrite
+  // each other and silently drop a track.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const row = await db.deviceSync.findUnique({ where: { userId }, select: { queueIds: true } });
+    const current: string[] = row?.queueIds ?? [];
+    const next = appendToQueue(current, trackId);
+    if (next.alreadyQueued) return { position: next.position, alreadyQueued: true };
+
+    if (!db.deviceSync.updateMany || !db.deviceSync.createMany) {
+      // Test doubles without conditional writes: keep the original behaviour.
+      await db.deviceSync.upsert({
+        where: { userId },
+        update: { queueIds: next.queueIds },
+        create: { userId, queueIds: next.queueIds },
+      });
+      return { position: next.position, alreadyQueued: false };
+    }
+
+    if (!row) {
+      await db.deviceSync.createMany({ data: [{ userId, queueIds: next.queueIds }], skipDuplicates: true });
+      const created = await db.deviceSync.findUnique({ where: { userId }, select: { queueIds: true } });
+      if (created?.queueIds?.includes(trackId)) return { position: next.position, alreadyQueued: false };
+      continue;
+    }
+
+    const claim = await db.deviceSync.updateMany({
+      where: { userId, queueIds: { equals: current } },
+      data: { queueIds: next.queueIds },
+    });
+    if (claim.count > 0) return { position: next.position, alreadyQueued: false };
+  }
+  // Contended even after retries: fail loudly rather than lose the write.
+  throw new Error('queue is busy — please retry /queue');
+}
+
+/**
+ * Search the archive exactly the way `GET /api/v1/tracks?q=` does (the shared
+ * `trackSearchArms` folding), take the single best row and put it in the
+ * caller's queue. Bounded: one row scanned, at most 100 ids kept.
+ */
+export async function searchAndQueue(userId: string, query: string, deps?: TelegramDeps): Promise<QueueResult> {
+  const q = String(query ?? '').trim().slice(0, 200);
+  if (!q) return { ok: false, reason: 'empty query', detail: 'send a song or artist name after the command' };
+  const rows = (await client(deps).track.findMany({
+    where: { OR: trackSearchArms(q) },
+    select: { id: true, title: true, artistName: true },
+    orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+    take: 1,
+  })) as TrackSummary[];
+  const track = rows[0];
+  if (!track) return { ok: false, reason: 'no match', detail: `nothing in the archive matches "${q}"` };
+  const placed = await queueFor(userId, track.id, deps);
+  return { ok: true, track, position: placed.position, alreadyQueued: placed.alreadyQueued };
+}
+
+/** `queueFromChat` — resolve chat → account, then queue there. */
+export async function queueFromChat(chatId: string | number, query: string, deps?: TelegramDeps): Promise<QueueResult> {
+  const chat = chatKey(chatId);
+  const link = chat ? await client(deps).telegramLink.findUnique({ where: { chatId: chat }, select: { userId: true } }) : null;
+  if (!link) {
+    return {
+      ok: false,
+      reason: 'no link',
+      detail: 'this chat is not linked to an account yet — send /link <key> first (the key is in the admin panel)',
+    };
+  }
+  return searchAndQueue(link.userId, query, deps);
+}
+
+// ── REST mirror: /api/v1/me/telegram (session-authed) ──────────────────────
+/**
+ * Same three operations over the user's own session instead of a chat, so the
+ * web player can show and edit the link later. Kept tiny: it moves no data that
+ * the chat path cannot already move, and it never returns the chat id of anyone
+ * but the caller.
+ */
+export async function registerTelegramRoutes(app: FastifyInstance) {
+  async function me(req: { headers: Record<string, string | string[] | undefined> }) {
+    const user = await userFromRequest(req);
+    return user && hasPersonalAccess(user) ? user : null;
+  }
+
+  app.get('/api/v1/me/telegram', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const link = await prisma.telegramLink.findFirst({
+      where: { userId: user.id },
+      select: { chatId: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    return { linked: !!link, chatId: link?.chatId ?? null, createdAt: link?.createdAt.getTime() ?? null };
+  });
+
+  /**
+   * Redeem the one-time token the bot sent to a chat. The chat id is embedded
+   * in the signed token, so the web form only needs the token — no guessable
+   * chat id is accepted on its own.
+   */
+  app.post('/api/v1/me/telegram/linktoken', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { token } = (req.body ?? {}) as { token?: unknown };
+    if (typeof token !== 'string' || !token.trim()) {
+      return reply.code(400).send({ error: 'توکن لازم است — آن را از ربات تلگرام بگیرید.' });
+    }
+    const chatId = redeemChatLinkToken(token);
+    if (!chatId) {
+      return reply.code(403).send({ error: 'توکن نامعتبر است یا قبلاً استفاده شده — در چت /linktoken بزن و توکن تازه بگیر.' });
+    }
+    const res = await linkUserChat(user.id, chatId);
+    if (!res.ok) return reply.code(409).send({ error: res.reason });
+    return { ok: true, chatId };
+  });
+
+  app.post('/api/v1/me/telegram/link', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { chatId, token } = (req.body ?? {}) as { chatId?: unknown; token?: unknown };
+    if (typeof chatId !== 'string' || !/^-?\d{1,32}$/.test(chatId.trim())) {
+      return reply.code(400).send({ error: 'chatId باید عددی باشد (همان شناسه‌ای که ربات نشان میدهد).' });
+    }
+    // A chat id is observable/guessable — it is not proof of ownership. Require
+    // the one-time token the bot sent to that very chat via /linktoken.
+    if (typeof token !== 'string' || !verifyChatLinkToken(token, chatId.trim())) {
+      return reply.code(403).send({ error: 'برای وصل کردن چت، ابتدا در همان چت /linktoken را بزن و توکنی که ربات میدهد را اینجا وارد کن.' });
+    }
+    const res = await linkUserChat(user.id, chatId);
+    if (!res.ok) return reply.code(409).send({ error: res.reason });
+    return { ok: true };
+  });
+
+  app.delete('/api/v1/me/telegram', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { removed } = await unlinkUser(user.id);
+    return { ok: true, removed };
+  });
+
+  app.post('/api/v1/me/telegram/queue', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { query } = (req.body ?? {}) as { query?: unknown };
+    if (typeof query !== 'string' || !query.trim()) return reply.code(400).send({ error: 'query لازم است' });
+    if (query.length > 200) return reply.code(400).send({ error: 'query حداکثر ۲۰۰ کاراکتر است' });
+    const res = await searchAndQueue(user.id, query);
+    if (!res.ok) {
+      // Honest 404: the archive holds nothing for that query, nothing was queued.
+      return reply.code(404).send({ error: res.detail });
+    }
+    return { ok: true, track: res.track, position: res.position, alreadyQueued: res.alreadyQueued };
+  });
+}
