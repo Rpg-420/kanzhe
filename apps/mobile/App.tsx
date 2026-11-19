@@ -52,7 +52,10 @@ const MOBILE_STRINGS = {
 
 /** Seconds skipped by the −15 / +15 buttons. */
 const SKIP_SECONDS = 15;
-const PINS_FILE = `${FileSystem.cacheDirectory ?? ''}jm-pins.json`;
+// Documents are backed up and not purged by the OS; the cache can be cleared
+// at any time, which would silently "forget" pins and orphan the audio files.
+const PIN_DIR = FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? '';
+const PINS_FILE = `${PIN_DIR}jm-pins.json`;
 
 type LocalPin = { id: string; title: string; uri: string };
 
@@ -97,8 +100,8 @@ export default function App() {
     [token],
   );
 
-  // Pins live in the app cache with a small JSON manifest. No AsyncStorage
-  // dependency: FileSystem ships with Expo and survives app restarts.
+  // Pins live in the app documents directory with a small JSON manifest. No
+  // AsyncStorage dependency: FileSystem ships with Expo and survives restarts.
   useEffect(() => {
     void (async () => {
       try {
@@ -124,13 +127,15 @@ export default function App() {
       setMsg(tr('remove') + ': ' + track.title);
       return;
     }
-    const uri = `${FileSystem.cacheDirectory ?? ''}jm-pin-${track.id}.mp3`;
+    const uri = `${PIN_DIR}jm-pin-${track.id}.mp3`;
     try {
       const result = await FileSystem.downloadAsync(absoluteUrl(track.streamUrl), uri, { headers: authHeaders() });
-      if (result.status !== 200) throw new Error(String(result.status));
+      if (result.status < 200 || result.status >= 300) throw new Error(String(result.status));
       await savePins([...pins, { id: track.id, title: track.title, uri: result.uri }]);
       setMsg(tr('pinnedOffline'));
     } catch {
+      // Do not leave a half-downloaded file behind on a failed pin.
+      await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
       setMsg(MOBILE_STRINGS.pinFailed);
     }
   }, [authHeaders, pinFor, pins, savePins]);
