@@ -46,6 +46,8 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
   const currentId = player.current?.id;
   const [id, setId] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
+  const [reactionCounts, setReactionCounts] = useState<Record<string, number>>({});
+  const [myReaction, setMyReaction] = useState<string | null>(null);
 
   // Owner-only editing (the API enforces `canManagePlaylist`; this is just UI).
   const [editing, setEditing] = useState(false);
@@ -67,6 +69,28 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
   const data = loaded?.playlist ?? null;
 
   useEffect(() => { params.then((p) => setId(p.id)); }, [params]);
+
+  useEffect(() => {
+    if (!id) return;
+    void api.get<{ counts: Record<string, number>; mine: string | null }>(`/playlists/${encodeURIComponent(id)}/reactions`)
+      .then((res) => {
+        if (!res.ok || !res.data) return;
+        setReactionCounts(res.data.counts ?? {});
+        setMyReaction(res.data.mine ?? null);
+      });
+  }, [id]);
+
+  const react = async (kind: string) => {
+    if (!data) return;
+    if (!authHeaders().Authorization) { setMsg(tr('loginToReact')); return; }
+    const res = await api.post<{ counts: Record<string, number>; mine: string | null }>(
+      `/playlists/${data.id}/reactions`,
+      { kind },
+    );
+    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    setReactionCounts(res.data?.counts ?? {});
+    setMyReaction(res.data?.mine ?? null);
+  };
 
   const tracks = data?.items.map((item) => item.track) ?? [];
 
@@ -273,6 +297,25 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
                 {data.isPublic ? tr('playlistPublic') : tr('playlistPrivate')}
                 {data.role ? ` · ${roleLabel(data.role)}` : ''}
               </p>
+              <div style={{ display: 'flex', gap: 6, margin: '6px 0', flexWrap: 'wrap' }} aria-label={tr('reactToPlaylist')}>
+                {([['heart', tr('reactionHeart')], ['fire', tr('reactionFire')], ['star', tr('reactionStar')], ['clap', tr('reactionClap')]] as const).map(([kind, label]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => void react(kind)}
+                    aria-pressed={myReaction === kind}
+                    title={label}
+                    style={{
+                      background: myReaction === kind ? 'var(--accent)' : 'transparent',
+                      color: myReaction === kind ? '#04211d' : 'var(--fg)',
+                      border: '1px solid var(--border)', borderRadius: 999,
+                      padding: '3px 9px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13,
+                    }}
+                  >
+                    {label} {num(reactionCounts[kind] ?? 0)}
+                  </button>
+                ))}
+              </div>
               {data.description && <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>{data.description}</p>}
             </div>
             <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>

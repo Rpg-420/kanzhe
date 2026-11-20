@@ -47,6 +47,10 @@
   built only from real co-play events, never fabricated trending rows
 - ✅ Zero-hit search log + admin view, so source priorities come from what
   listeners actually looked for
+- ✅ Reactions on public playlists (❤🔥⭐👏, one per listener, changeable);
+  reactions are included in backups
+- ✅ Mobile queues likes/plays/add-to-playlist while offline and replays them
+  with backoff when the device reconnects
 - ✅ Personal Wrapped — a year of real play events (`/api/v1/me/wrapped`, web `/wrapped`)
 - ✅ Family profiles — up to 6 profiles per account (`/api/v1/profiles*`), each with
   its own likes + play history; the player and profile page switch the active
@@ -64,7 +68,11 @@
   (hashed, revocable, `x-api-key`, reduced `bot` role) + ingest webhooks ✅
   with a delivery log, retry/DLQ and a background retry sweep
 - Runtime config flags (e.g. registration on/off) changeable without redeploy ✅
-- Per-module ACL (roles × modules × read/write) ✅ · admin audit log + CSV export + retention ✅
+- ✅ Per-module ACL (roles × modules × read/write) ✅ · admin audit log + CSV export + retention ✅
+- ✅ Optional TOTP 2FA (`/me/totp/*`) + self-service account export and session
+  list/revoke (`/me/account/export`, `/me/sessions`) ✅
+- ✅ Request correlation ids and structured access logs; `/admin/metrics`
+  counters guarded by the analytics permission ✅
 - Scheduled jobs (source runs, backups, auto-playlists) with run-now/toggle ✅ · JSON backups
   (create/list/download, gated by the `backup:read` permission) ✅
 - Auto-curated playlists — Weekly/Monthly Top built from real plays, editable,

@@ -17,6 +17,9 @@ model User {
   role         String   @default("user") // user | editor | moderator | superadmin
   /** Opt-in: show likes/plays on the public profile and in followers' feeds. */
   showActivity Boolean  @default(false)
+  /** TOTP enrolment for the admin console; null until confirmed. */
+  totpSecret   String?
+  totpEnabled  Boolean  @default(false)
   createdAt    DateTime @default(now())
   sessions     Session[]
   playlists    Playlist[]
@@ -32,6 +35,7 @@ model User {
   following    UserFollow[] @relation("UserFollowing")
   followers    UserFollow[] @relation("UserFollowers")
   playlistMemberships PlaylistMember[]
+  playlistReactions PlaylistReaction[]
   roomMessages RoomMessage[]
   scrobbles    Scrobble[]
   trackComments TrackComment[]
@@ -276,6 +280,7 @@ model Playlist {
   updatedAt   DateTime       @default(now()) @updatedAt
   items       PlaylistItem[]
   members     PlaylistMember[]
+  reactions   PlaylistReaction[]
 
   @@index([ownerId])
   @@index([isAuto, autoKind])
@@ -332,6 +337,19 @@ model SearchQuery {
   createdAt   DateTime @default(now())
 
   @@index([resultCount, createdAt])
+}
+
+/** One reaction per listener per playlist; the kind can be changed later. */
+model PlaylistReaction {
+  playlistId String
+  playlist   Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind       String   @default("heart")
+  createdAt  DateTime @default(now())
+
+  @@id([playlistId, userId])
+  @@index([playlistId, kind])
 }
 
 model Like {

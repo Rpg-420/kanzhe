@@ -13,7 +13,8 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, FlatList, I18nManager, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, AppState, FlatList, I18nManager, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  type AppStateStatus,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Audio } from 'expo-av';
@@ -25,6 +26,10 @@ import {
   type Locale, type MessageKey, type MessageParams, type PlayerState, type Track,
 } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl, isConfigured, STORAGE_KEYS } from './src/config';
+import {
+  enqueueOfflineAction, isDeviceOffline, replayOfflineActions,
+  type NewQueuedAction,
+} from './offline-actions';
 
 // The app ships a single Persian locale. `rtl` in app.json is not an Expo key,
 // so the supported switch is I18nManager: set the native layout direction once
@@ -61,6 +66,16 @@ const MOBILE_STRINGS = {
   joinRoom: 'پیوستن',
   roomJoined: 'به اتاق پیوستی',
   roomJoinFailed: 'پیوستن به اتاق نشد — کد را چک کن',
+  // Offline action queue: an action is saved locally and replayed on reconnect.
+  savedOffline: 'بدون اتصال — عملیات ذخیره شد و پس از اتصال ارسال می‌شود',
+  replayDone: 'عملیات ذخیره‌شده ارسال شد',
+  replayPartial: 'برخی عملیات ذخیره‌شده ارسال نشد',
+  actionFailed: 'عملیات انجام نشد — دوباره تلاش کن',
+  likeTrack: 'پسندیدن',
+  unlikeTrack: 'حذف پسند',
+  addToPlaylist: 'افزودن به پلیلیست',
+  pickPlaylist: 'انتخاب پلیلیست برای',
+  noPlaylists: 'پلیلیستی یافت نشد',
 } as const;
 
 /** Seconds skipped by the −15 / +15 buttons. */
@@ -80,6 +95,7 @@ const PROFILE_KEY = 'jm_profile';
 type CacheEnvelope<T> = { cachedAt: number; data: T };
 type CoverEntry = { uri: string; url: string; cachedAt: number };
 type Profile = { id: string; name: string; isDefault?: boolean; avatarUrl?: string | null; kidMode?: boolean };
+type Playlist = { id: string; name: string };
 type RoomSummary = { id: string; title: string; host: string; members: number };
 
 async function writeCache<T>(key: string, data: T): Promise<void> {
@@ -134,6 +150,10 @@ export default function App() {
   const [showRooms, setShowRooms] = useState(false);
   const [roomCode, setRoomCode] = useState('');
   const [covers, setCovers] = useState<Record<string, CoverEntry>>({});
+  // Offline-action UI state: locally liked track ids and the playlist picker.
+  const [likedIds, setLikedIds] = useState<string[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [playlistTarget, setPlaylistTarget] = useState<Track | null>(null);
 
   // One engine per app instance. `repeat: 'all'` keeps the queue looping, which
   // is what the old modulo-based next/prev did by hand.
@@ -171,6 +191,64 @@ export default function App() {
     void SecureStore.setItemAsync(PROFILE_KEY, id).catch(() => undefined);
   }, []);
 
+  /**
+   * Send a state-changing action now, or persist it for later. Offline is
+   * detected by navigator.onLine when available and, more reliably, by a
+   * fetch that throws. Server-side 429/5xx are queued too; other 4xx are
+   * permanent and never queued. `announce` shows a short Farsi status.
+   */
+  const queueOrSend = useCallback(async (
+    spec: NewQueuedAction & { announce?: boolean },
+  ): Promise<'sent' | 'queued' | 'failed'> => {
+    const queueIt = async (): Promise<'queued'> => {
+      const result = await enqueueOfflineAction(spec);
+      if (result !== 'duplicate' && spec.announce) setMsg(MOBILE_STRINGS.savedOffline);
+      return 'queued';
+    };
+    if (isDeviceOffline()) return queueIt();
+    try {
+      const res = await fetch(apiUrl(spec.path), {
+        method: spec.method,
+        headers: spec.headers,
+        ...(spec.body !== undefined ? { body: spec.body } : {}),
+      });
+      if (res.ok) return 'sent';
+      if (res.status === 429 || res.status >= 500) return queueIt();
+      return 'failed';
+    } catch {
+      return queueIt();
+    }
+  }, []);
+
+  /** Replay pending actions in order once the device is back online. */
+  const replayOffline = useCallback(async () => {
+    if (!isConfigured || isDeviceOffline()) return;
+    const summary = await replayOfflineActions();
+    if (summary.sent > 0) setMsg(MOBILE_STRINGS.replayDone);
+    else if (summary.dropped > 0) setMsg(MOBILE_STRINGS.replayPartial);
+  }, []);
+
+  // Connectivity can come back while the app is backgrounded, so replay on
+  // resume as well as on the browser-style 'online' event and on startup.
+  useEffect(() => {
+    if (!isConfigured) return;
+    const onAppState = (state: AppStateStatus) => {
+      if (state === 'active') void replayOffline();
+    };
+    const subscription = AppState.addEventListener('change', onAppState);
+    const onlineHandler = () => { void replayOffline(); };
+    const net = globalThis as typeof globalThis & {
+      addEventListener?: (type: string, listener: () => void) => void;
+      removeEventListener?: (type: string, listener: () => void) => void;
+    };
+    net.addEventListener?.('online', onlineHandler);
+    void replayOffline();
+    return () => {
+      subscription.remove();
+      net.removeEventListener?.('online', onlineHandler);
+    };
+  }, [replayOffline]);
+
   const loadRooms = useCallback(async () => {
     try {
       const res = await fetch(apiUrl('/api/v1/rooms'), { headers: authHeaders() });
@@ -207,14 +285,46 @@ export default function App() {
       : MOBILE_STRINGS.alreadyQueued);
   }, [engine]);
 
+  /** Like/unlike a track; the server upsert is idempotent and the queue dedupes. */
+  const likeTrack = useCallback((track: Track) => {
+    const liked = likedIds.includes(track.id);
+    void queueOrSend({
+      key: `${liked ? 'unlike' : 'like'}:${track.id}`,
+      method: liked ? 'DELETE' : 'POST',
+      path: `/api/v1/tracks/${encodeURIComponent(track.id)}/like`,
+      headers: authHeaders(),
+      announce: true,
+    }).then((result) => {
+      if (result === 'failed') { setMsg(MOBILE_STRINGS.actionFailed); return; }
+      setLikedIds((prev) => liked ? prev.filter((x) => x !== track.id) : [...prev, track.id]);
+    });
+  }, [authHeaders, likedIds, queueOrSend]);
+
+  /** Add a track to a playlist; both ids are encoded and the body carries trackId. */
+  const addToPlaylist = useCallback((track: Track, playlist: Playlist) => {
+    setPlaylistTarget(null);
+    void queueOrSend({
+      key: `playlist:${playlist.id}:${track.id}`,
+      method: 'POST',
+      path: `/api/v1/playlists/${encodeURIComponent(playlist.id)}/items`,
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trackId: track.id }),
+      announce: true,
+    }).then((result) => {
+      if (result === 'failed') setMsg(MOBILE_STRINGS.actionFailed);
+    });
+  }, [authHeaders, queueOrSend]);
+
   // Restore the chosen profile and the cover index before the first online run.
   useEffect(() => {
     void (async () => {
-      const [saved, index] = await Promise.all([
+      const [saved, index, cachedPlaylists] = await Promise.all([
         SecureStore.getItemAsync(PROFILE_KEY).catch(() => null),
         readCache<Record<string, CoverEntry>>('covers'),
+        readCache<Playlist[]>('playlists'),
       ]);
       if (index) setCovers(index);
+      if (cachedPlaylists) setPlaylists(cachedPlaylists);
       setProfileId(saved ?? null);
     })();
   }, []);
@@ -380,12 +490,17 @@ export default function App() {
       ] as const;
       for (const [key, path, field] of feeds) {
         try {
-          if (await readCache<unknown[]>(key)) continue;
+          const cached = await readCache<unknown[]>(key);
+          if (key === 'playlists' && Array.isArray(cached)) setPlaylists(cached as Playlist[]);
+          if (cached) continue;
           const res = await fetch(apiUrl(path), { headers: authHeaders() });
           if (!res.ok) continue;
           const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
           const rows = data[field];
-          if (Array.isArray(rows)) await writeCache(key, rows);
+          if (Array.isArray(rows)) {
+            await writeCache(key, rows);
+            if (key === 'playlists') setPlaylists(rows as Playlist[]);
+          }
         } catch { /* offline: keep whatever is already cached */ }
       }
     })();
@@ -455,16 +570,20 @@ export default function App() {
           // deck (or a failed playAsync) must never bump the play count.
           // Profile id goes in the body (that is what the plays route reads) and
           // in the shared header helper, so the token is carried identically.
-          // A ref keeps a profile switch from reloading the current sound.
-          fetch(apiUrl(`/api/v1/tracks/${track.id}/plays`), {
+          // A ref keeps a profile switch from reloading the current sound. If
+          // the device is offline (or the call fails), queueOrSend persists the
+          // play for replay on reconnect instead of dropping the listen.
+          void queueOrSend({
+            key: `play:${track.id}`,
             method: 'POST',
+            path: `/api/v1/tracks/${encodeURIComponent(track.id)}/plays`,
             headers: {
               ...authHeaders(),
               ...(profileRef.current ? { 'x-profile-id': profileRef.current } : {}),
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({ profileId: profileRef.current }),
-          }).catch(() => {});
+          });
         }
       } catch {
         engine.pause();
@@ -472,7 +591,7 @@ export default function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, [currentId, engine, authHeaders]);
+  }, [currentId, engine, authHeaders, queueOrSend]);
 
   // Mirror the engine's play/pause intent onto the expo-av sound.
   useEffect(() => {
@@ -686,6 +805,24 @@ export default function App() {
         </View>
       )}
       {msg ? <Text style={s.msg}>{msg}</Text> : null}
+      {playlistTarget && (
+        <View style={s.picker}>
+          <Text style={s.artist}>{MOBILE_STRINGS.pickPlaylist}: {playlistTarget.title}</Text>
+          {playlists.length === 0 ? <Text style={s.artist}>{MOBILE_STRINGS.noPlaylists}</Text> : null}
+          <View style={{ maxHeight: 120 }}>
+            <FlatList
+              data={playlists}
+              keyExtractor={(p) => p.id}
+              renderItem={({ item: p }) => (
+                <Pressable onPress={() => addToPlaylist(playlistTarget, p)} style={s.row}>
+                  <Text style={s.title}>{p.name}</Text>
+                </Pressable>
+              )}
+            />
+          </View>
+          <Pressable onPress={() => setPlaylistTarget(null)}><Text style={s.link}>{tr('close')}</Text></Pressable>
+        </View>
+      )}
       {loadingTracks && tracks.length === 0 ? <Text style={s.artist}>{tr('loading')}</Text> : null}
       <FlatList
         data={visibleTracks}
@@ -697,10 +834,23 @@ export default function App() {
           return (
             <View style={s.row}>
               <Image source={{ uri: coverUri }} style={s.cover} />
-              <Pressable style={s.trackMain} onPress={() => { const fullIndex = tracks.findIndex((x) => x.id === item.id); if (fullIndex >= 0) engine.playAt(fullIndex); }}>
-                <Text style={[s.title, currentId === item.id && { color: '#1db9a3' }]}>{item.title}</Text>
-                <Text style={s.artist}>{item.artistName}</Text>
-              </Pressable>
+              <View style={s.trackMain}>
+                <Pressable onPress={() => { const fullIndex = tracks.findIndex((x) => x.id === item.id); if (fullIndex >= 0) engine.playAt(fullIndex); }}>
+                  <Text style={[s.title, currentId === item.id && { color: '#1db9a3' }]}>{item.title}</Text>
+                  <Text style={s.artist}>{item.artistName}</Text>
+                </Pressable>
+                <View style={s.miniActions}>
+                  <Pressable
+                    accessibilityLabel={likedIds.includes(item.id) ? MOBILE_STRINGS.unlikeTrack : MOBILE_STRINGS.likeTrack}
+                    onPress={() => likeTrack(item)}
+                  >
+                    <Text style={s.miniText}>{likedIds.includes(item.id) ? '♥' : '♡'} {likedIds.includes(item.id) ? MOBILE_STRINGS.unlikeTrack : MOBILE_STRINGS.likeTrack}</Text>
+                  </Pressable>
+                  <Pressable accessibilityLabel={MOBILE_STRINGS.addToPlaylist} onPress={() => setPlaylistTarget(item)}>
+                    <Text style={s.miniText}>{MOBILE_STRINGS.addToPlaylist}</Text>
+                  </Pressable>
+                </View>
+              </View>
               <Pressable accessibilityLabel={MOBILE_STRINGS.addToQueue} onPress={() => queueAction(item, 'queue')} style={s.actionBtn}>
                 <Text style={s.actionText}>{MOBILE_STRINGS.addToQueue}</Text>
               </Pressable>
@@ -827,6 +977,9 @@ const s = StyleSheet.create({
   trackMain: { flex: 1 },
   actionBtn: { paddingHorizontal: 6, paddingVertical: 6, minWidth: 46, alignItems: 'center' },
   actionText: { color: '#1db9a3', fontSize: 10, textAlign: 'center' },
+  miniActions: { flexDirection: 'row-reverse', gap: 12, marginTop: 4 },
+  miniText: { color: '#1db9a3', fontSize: 11 },
+  picker: { marginBottom: 8, padding: 8, borderRadius: 10, borderWidth: 1, borderColor: '#23282f' },
   profiles: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   profileChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: '#23282f' },
   profileChipOn: { backgroundColor: '#1db9a3', borderColor: '#1db9a3' },

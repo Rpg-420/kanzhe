@@ -45,6 +45,9 @@ import { startScheduler } from './scheduler';
 import { startRoomBus } from './room-bus';
 import { registerRecommendationRoutes } from './recommendations';
 import { registerSearchInsightRoutes } from './search-insights';
+import { registerReactionRoutes } from './reactions';
+import { registerObservability, registerMetricsRoutes } from './observability';
+import { registerAccountRoutes } from './account';
 
 const VERSION = (() => {
   // One source of truth: the workspace manifest. `VERSION` had drifted to
@@ -84,6 +87,10 @@ export async function buildApp(): Promise<FastifyInstance> {
 // The node test runner drives hundreds of injected requests; pino would drown the
 // assertions in JSON. Silence it there, keep it everywhere else.
 const app = Fastify({ logger: process.env.NODE_TEST_CONTEXT ? false : { transport: undefined }, trustProxy: process.env.TRUST_PROXY === '1' });
+// Hooks must exist before any route is registered; keep the test runner quiet.
+registerObservability(app, {
+  sink: (line) => { if (!process.env.NODE_TEST_CONTEXT) process.stdout.write(`${line}\n`); },
+});
 
 /**
  * One error shape for the whole API. Fastify's default handler echoes
@@ -227,6 +234,9 @@ await registerUserRoutes(app);
 await registerAnalyticsRoutes(app);
 await registerRecommendationRoutes(app);
 await registerSearchInsightRoutes(app);
+await registerReactionRoutes(app);
+await registerMetricsRoutes(app);
+await registerAccountRoutes(app);
 await registerSourceHealthRoutes(app);
 await registerCommentRoutes(app);
 await registerPlaylistRuleRoutes(app);

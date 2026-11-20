@@ -10,13 +10,13 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 7     |
-| Test files         | 52    |
-| API routes         | 167   |
-| Route source files | 30    |
-| Migrations         | 11    |
+| Test files         | 56    |
+| API routes         | 177   |
+| Route source files | 33    |
+| Migrations         | 12    |
 | Env var names      | 33    |
-| i18n keys (fa)     | 629   |
-| i18n keys (en)     | 629   |
+| i18n keys (fa)     | 635   |
+| i18n keys (en)     | 635   |
 | i18n drift         | 0     |
 
 ## Workspaces
@@ -25,7 +25,7 @@ From the root `package.json` `workspaces` globs.
 
 | Path               | Package               | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | ------------------ | --------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 33         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 37         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`     | `@jamiomusic/desktop` | 0.1.0   | no   | yes    | no         | 2          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`      | `@jamiomusic/mobile`  | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`         | `@jamiomusic/web`     | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
@@ -36,11 +36,11 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`, `.next` and
-`dist`. Listed, not executed — `52` file(s) in total.
+`dist`. Listed, not executed — `56` file(s) in total.
 
 | Workspace           | Test files |
 | ------------------- | ---------- |
-| `apps/api`          | 33         |
+| `apps/api`          | 37         |
 | `apps/desktop`      | 2          |
 | `apps/mobile`       | 0          |
 | `apps/web`          | 0          |
@@ -49,8 +49,9 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 | `packages/ui`       | 1          |
 | _repo root / other_ | 0          |
 
-<details><summary><code>apps/api</code> — 33 file(s)</summary>
+<details><summary><code>apps/api</code> — 37 file(s)</summary>
 
+- apps/api/src/account.test.ts
 - apps/api/src/acl.test.ts
 - apps/api/src/auth.test.ts
 - apps/api/src/backup.integration.test.ts
@@ -71,10 +72,12 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - apps/api/src/lib/waveform.test.ts
 - apps/api/src/library-export.test.ts
 - apps/api/src/media-routing-route.test.ts
+- apps/api/src/observability.test.ts
 - apps/api/src/playlist-access.test.ts
 - apps/api/src/playlist-rules-routes.test.ts
 - apps/api/src/playlist-rules.test.ts
 - apps/api/src/radio.test.ts
+- apps/api/src/reactions.test.ts
 - apps/api/src/recommendations.test.ts
 - apps/api/src/room-bus.test.ts
 - apps/api/src/route-contract.test.ts
@@ -82,6 +85,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - apps/api/src/source-health.test.ts
 - apps/api/src/sourcer/fetch-html.test.ts
 - apps/api/src/telegram.test.ts
+- apps/api/src/totp.test.ts
 - apps/api/src/user-admin.test.ts
 - apps/api/src/waveform-route.test.ts
 
@@ -128,11 +132,17 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 167 route(s)
-across 30 file(s).
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 177 route(s)
+across 33 file(s).
 
 | Source file                       | Method | Path                                             |
 | --------------------------------- | ------ | ------------------------------------------------ |
+| `apps/api/src/account.ts`         | GET    | `/api/v1/me/account/export`                      |
+| `apps/api/src/account.ts`         | GET    | `/api/v1/me/sessions`                            |
+| `apps/api/src/account.ts`         | DELETE | `/api/v1/me/sessions/:id`                        |
+| `apps/api/src/account.ts`         | DELETE | `/api/v1/me/totp`                                |
+| `apps/api/src/account.ts`         | POST   | `/api/v1/me/totp/confirm`                        |
+| `apps/api/src/account.ts`         | POST   | `/api/v1/me/totp/setup`                          |
 | `apps/api/src/acl.ts`             | GET    | `/api/v1/admin/acl`                              |
 | `apps/api/src/admin.ts`           | GET    | `/api/v1/admin/downloads`                        |
 | `apps/api/src/admin.ts`           | DELETE | `/api/v1/admin/downloads/:id`                    |
@@ -193,6 +203,7 @@ across 30 file(s).
 | `apps/api/src/lastfm.ts`          | POST   | `/api/v1/me/lastfm/complete`                     |
 | `apps/api/src/lastfm.ts`          | POST   | `/api/v1/me/lastfm/start`                        |
 | `apps/api/src/library-export.ts`  | GET    | `/api/v1/me/export`                              |
+| `apps/api/src/observability.ts`   | GET    | `/api/v1/admin/metrics`                          |
 | `apps/api/src/playlist-rules.ts`  | GET    | `/api/v1/admin/playlist-rules`                   |
 | `apps/api/src/playlist-rules.ts`  | POST   | `/api/v1/admin/playlist-rules`                   |
 | `apps/api/src/playlist-rules.ts`  | DELETE | `/api/v1/admin/playlist-rules/:id`               |
@@ -209,6 +220,9 @@ across 30 file(s).
 | `apps/api/src/profiles.ts`        | DELETE | `/api/v1/profiles/:id/likes/:trackId`            |
 | `apps/api/src/profiles.ts`        | PUT    | `/api/v1/profiles/:id/likes/:trackId`            |
 | `apps/api/src/radio.ts`           | GET    | `/api/v1/tracks/:id/radio`                       |
+| `apps/api/src/reactions.ts`       | DELETE | `/api/v1/playlists/:id/reactions`                |
+| `apps/api/src/reactions.ts`       | GET    | `/api/v1/playlists/:id/reactions`                |
+| `apps/api/src/reactions.ts`       | POST   | `/api/v1/playlists/:id/reactions`                |
 | `apps/api/src/recommendations.ts` | GET    | `/api/v1/me/recommendations`                     |
 | `apps/api/src/recommendations.ts` | GET    | `/api/v1/tracks/:id/similar`                     |
 | `apps/api/src/rooms-ws.ts`        | GET    | `/api/v1/rooms/ws`                               |
@@ -318,6 +332,7 @@ across 30 file(s).
 | `20261117121033_phase7_telegram_link`  | 24    | Phase 7 — Telegram chat ↔ account bindings. Guarded for db-push baselines.                                                                                                                                                                                                                                                    |
 | `20261118120000_telegram_link_token`   | 21    | Telegram REST-link verification tokens. Only a hash is stored; the plaintext is handed to the bot once and the row is deleted after a successful exchange. Guarded like the other post-baseline migrations so deploy is idempotent.                                                                                           |
 | `20261120130000_search_queries`        | 13    | CreateTable                                                                                                                                                                                                                                                                                                                   |
+| `20261120140000_totp_and_reactions`    | 23    | AlterTable                                                                                                                                                                                                                                                                                                                    |
 
 ## Environment variables
 
@@ -396,7 +411,7 @@ the English catalog must match it key-for-key.
 
 | Catalog                | Keys |
 | ---------------------- | ---- |
-| `fa` (source of truth) | 629  |
-| `en`                   | 629  |
+| `fa` (source of truth) | 635  |
+| `en`                   | 635  |
 
-Parity: **clean** — both catalogs hold the same 629 keys.
+Parity: **clean** — both catalogs hold the same 635 keys.
