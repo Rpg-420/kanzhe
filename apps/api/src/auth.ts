@@ -41,6 +41,8 @@ export interface AuthedUser {
   kind: 'session' | 'apiKey';
   /** API-key scopes; a session-authenticated user has none (their role decides). */
   scopes?: string[];
+  /** Whether TOTP enrolment was completed — used by the admin UI gate. */
+  totpEnabled?: boolean;
 }
 
 /**
@@ -77,7 +79,7 @@ export async function userFromRequest(req: { headers: Record<string, string | st
       include: { user: true },
     });
     if (session && session.expiresAt >= new Date()) {
-      return { id: session.user.id, email: session.user.email, displayName: session.user.displayName, role: session.user.role, kind: 'session' };
+      return { id: session.user.id, email: session.user.email, displayName: session.user.displayName, role: session.user.role, kind: 'session', totpEnabled: session.user.totpEnabled };
     }
   }
 

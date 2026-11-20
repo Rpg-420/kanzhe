@@ -1,6 +1,9 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WindowEvent};
@@ -20,6 +23,11 @@ const PREV_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-acti
 
 /// Label of the window declared in tauri.conf.json.
 const MAIN_WINDOW: &str = "main";
+
+/// Audio containers the API import route accepts (mirrors `AUDIO_EXT` in
+/// apps/api/src/admin.ts). Kept in sync by hand — the shell has no access to
+/// the API's TypeScript constants.
+const AUDIO_EXTENSIONS: [&str; 9] = ["mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "weba"];
 
 /// The shell is a plain webview loader: `dist/index.html` asks for a server
 /// address once and then the window shows that server. "Change server address"
@@ -100,8 +108,82 @@ fn dispatch(app: &AppHandle, id: &str) {
     }
 }
 
+/// What the web glue receives from the shell: the chosen folder and the audio
+/// files we found in it. `files` is informational — the API route re-reads the
+/// directory itself, so this list never becomes the source of truth.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportSelection {
+    /// Absolute path of the chosen folder. The API re-resolves it under its
+    /// configured `JAMIO_IMPORT_ROOT`, so the shell does not pre-validate it.
+    path: String,
+    /// Absolute paths of the audio files found directly under `path`.
+    files: Vec<String>,
+}
+
+fn is_audio(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| AUDIO_EXTENSIONS.iter().any(|known| ext.eq_ignore_ascii_case(known)))
+        .unwrap_or(false)
+}
+
+/// Scan one directory (non-recursive on purpose: the API's `resolveImportDir`
+/// + `readdir` imports a single level, so a deep walk here would advertise
+/// files the server will never pick up). A missing/unreadable directory yields
+/// an empty list rather than failing the whole pick.
+fn scan_folder(dir: &Path) -> ImportSelection {
+    let files = match fs::read_dir(dir) {
+        Ok(entries) => entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file() && is_audio(path))
+            .filter_map(|path| path.to_str().map(str::to_owned))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    ImportSelection {
+        path: dir.to_string_lossy().into_owned(),
+        files,
+    }
+}
+
+/// Open the OS folder picker and return the folder plus its audio files.
+/// Called by the web glue (`apps/web/app/desktop-import.tsx`) over IPC.
+///
+/// The blocking variant is safe here: Tauri runs commands on a worker thread,
+/// not the webview's UI thread. Cancelling the dialog is reported as an error
+/// so the caller can distinguish it from "picked an empty folder".
+#[tauri::command]
+fn pick_music_folder(app: AppHandle) -> Result<ImportSelection, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("پوشهٔ موسیقی را انتخاب کن")
+        .blocking_pick_folder()
+        .ok_or_else(|| "انتخاب پوشه لغو شد.".to_string())?;
+    let path = picked.into_path().map_err(|err| err.to_string())?;
+    Ok(scan_folder(&path))
+}
+
+/// Path-argument variant for callers that already hold a folder path (e.g. a
+/// trusted deep link or a future menu item). This is also the documented
+/// fallback when the dialog plugin is unavailable: the shell cannot open a
+/// picker for you, but it can still scan a path you supply. Returns an error
+/// for a non-directory instead of silently importing nothing.
+#[tauri::command]
+fn scan_music_folder(path: String) -> Result<ImportSelection, String> {
+    let dir = PathBuf::from(&path);
+    if !dir.is_dir() {
+        return Err("پوشه معتبر نیست.".to_string());
+    }
+    Ok(scan_folder(&dir))
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let handle = app.handle().clone();
             // Menubar controls, even while the webview shows a page without its
@@ -145,6 +227,10 @@ fn main() {
             Ok(())
         })
         .on_menu_event(|app, event| dispatch(app, &event.id().0))
+        // Local-library import IPC. Custom commands are reachable from the
+        // webview without extra capability entries; `dialog:default` in
+        // capabilities/default.json covers the plugin the picker uses.
+        .invoke_handler(tauri::generate_handler![pick_music_folder, scan_music_folder])
         // The window's ✕ minimises to the tray instead of exiting; the tray's
         // «نمایش پنجره» restores it and «خروج» remains the real quit.
         .on_window_event(|window, event| {

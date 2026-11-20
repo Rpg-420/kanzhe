@@ -1,0 +1,434 @@
+/**
+ * Admin bulk track operations.
+ *
+ * Three routes, all behind the `tracks` ACL module:
+ *   POST /api/v1/admin/tracks/bulk        — patch many rows with a safe scalar set
+ *   POST /api/v1/admin/tracks/bulk/delete — two-step, token-confirmed quarantine
+ *   GET  /api/v1/admin/tracks/export-csv  — bounded, spreadsheet-safe CSV snapshot
+ *
+ * The pure helpers at the top (id parsing, patch filtering, CSV escaping and the
+ * confirm token) import no DB and are unit-tested in bulk.test.ts. The route
+ * handlers are the only place that touches Prisma or the filesystem.
+ *
+ * Registration lives here so the owner of server.ts can add one import + one
+ * `await registerBulkRoutes(app)` without this file editing shared boot code.
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+import { requirePermission } from './acl';
+import { auditFromReq } from './audit';
+import { buildTrackSearchText } from './lib/search-core';
+
+/** Hard ceiling on one selection — a bulk action is never a whole-table wipe. */
+export const MAX_BULK_IDS = 200;
+/** How long a delete-confirm token stays valid. */
+export const CONFIRM_TTL_MS = 5 * 60 * 1000;
+
+/** Ids are UUIDs in the DB; this shape also accepts the ids quarantine restores. */
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
+/**
+ * Tokens are HMAC-signed with a process-local secret. An operator can pin it via
+ * BULK_CONFIRM_SECRET so a token survives an API restart; otherwise a restart
+ * invalidates outstanding tokens, which is the safer default.
+ */
+const CONFIRM_SECRET = process.env.BULK_CONFIRM_SECRET || crypto.randomBytes(32).toString('hex');
+const CSV_HEADER = [
+  'id', 'slug', 'title', 'artistName', 'artistId', 'albumTitle', 'source',
+  'isFeatured', 'duration', 'qualityBitrate', 'createdAt', 'coverUrl',
+] as const;
+
+// ── pure helpers ───────────────────────────────────────────────────────────
+
+export interface ParsedIds {
+  ids: string[];
+  error?: string;
+}
+
+/** Validate + dedupe a client id array. Pure: no DB, no request. */
+export function parseBulkIds(input: unknown): ParsedIds {
+  if (!Array.isArray(input)) return { ids: [], error: 'لیست شناسهها باید آرایه باشد.' };
+  if (input.length > MAX_BULK_IDS) {
+    return { ids: [], error: `حداکثر ${MAX_BULK_IDS} آهنگ در هر عملیات مجاز است.` };
+  }
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const value of input) {
+    if (typeof value !== 'string' || !ID_RE.test(value)) {
+      return { ids: [], error: 'شناسه نامعتبر است.' };
+    }
+    if (!seen.has(value)) {
+      seen.add(value);
+      ids.push(value);
+    }
+  }
+  if (ids.length === 0) return { ids: [], error: 'حداقل یک آهنگ لازم است.' };
+  return { ids };
+}
+
+type PatchValidator = (value: unknown) => unknown | typeof INVALID;
+
+const INVALID = Symbol('invalid');
+const trimmed = (v: unknown): string | typeof INVALID =>
+  typeof v === 'string' && v.trim().length > 0 ? v.trim() : INVALID;
+const nullableText = (v: unknown): string | null | typeof INVALID =>
+  v === null ? null : typeof v === 'string' ? v.trim() : INVALID;
+const bool = (v: unknown): boolean | typeof INVALID => (typeof v === 'boolean' ? v : INVALID);
+const integerIn = (min: number, max: number) => (v: unknown): number | typeof INVALID =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : INVALID;
+const numberIn = (min: number, max: number) => (v: unknown): number | null | typeof INVALID => {
+  if (v === null) return null;
+  return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : INVALID;
+};
+const httpUrlOrNull = (v: unknown): string | null | typeof INVALID => {
+  if (v === null) return null;
+  if (typeof v !== 'string' || !v.trim()) return INVALID;
+  try {
+    const url = new URL(v);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? v : INVALID;
+  } catch {
+    return INVALID;
+  }
+};
+
+/**
+ * The ONLY fields a bulk patch may write. All are scalar Track columns; anything
+ * that can carry a URL, a search corpus, a primary key or arbitrary JSON is
+ * deliberately absent. Unknown keys are rejected, never forwarded to Prisma.
+ */
+const PATCH_VALIDATORS: Record<string, PatchValidator> = {
+  isFeatured: bool,
+  hasMeasuredStream: bool,
+  title: trimmed,
+  artistName: trimmed,
+  albumTitle: nullableText,
+  coverUrl: httpUrlOrNull,
+  // artistId is a scalar FK column; its existence is checked in the route.
+  artistId: (v) => (v === null ? null : typeof v === 'string' && ID_RE.test(v) ? v : INVALID),
+  source: (v) => {
+    const value = trimmed(v);
+    return value === INVALID || value.length > 64 ? INVALID : value;
+  },
+  duration: integerIn(0, 86_400),
+  qualityBitrate: integerIn(32, 3_200),
+  gainDb: numberIn(-30, 30),
+  peak: numberIn(0, 10),
+};
+
+/**
+ * `genre` is intentionally recognised but not written: the Track model in
+ * schema.prisma has no genre scalar. Accepting it as ignored keeps the documented
+ * `{ isFeatured?, genre?, artistId? }` client shape working without pretending
+ * a value was persisted. The route echoes `ignored` back to the caller.
+ */
+const IGNORED_PATCH_FIELDS = new Set(['genre']);
+
+export interface PatchFilterResult {
+  data: Record<string, unknown>;
+  ignored: string[];
+  rejected: string[];
+}
+
+/** Whitelist + type-check a patch. Pure and DB-free. */
+export function filterBulkPatch(input: unknown): PatchFilterResult {
+  const result: PatchFilterResult = { data: {}, ignored: [], rejected: [] };
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    result.rejected.push('patch');
+    return result;
+  }
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    if (IGNORED_PATCH_FIELDS.has(key)) {
+      result.ignored.push(key);
+      continue;
+    }
+    const validate = PATCH_VALIDATORS[key];
+    if (!validate) {
+      result.rejected.push(key);
+      continue;
+    }
+    const checked = validate(value);
+    if (checked === INVALID) result.rejected.push(key);
+    else result.data[key] = checked;
+  }
+  return result;
+}
+
+/**
+ * RFC-4180 quoting plus a spreadsheet formula-injection guard: a string cell
+ * beginning (after whitespace) with =, +, - or @ — or with a control character —
+ * gets a leading apostrophe. Numbers are emitted verbatim so negative gains stay
+ * numbers instead of becoming text.
+ */
+export function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '""';
+  if (typeof value === 'number' && Number.isFinite(value)) return `"${String(value)}"`;
+  if (typeof value === 'boolean') return `"${value ? 'true' : 'false'}"`;
+  const raw = String(value);
+  // Character-code check instead of a control-character regex (no-control-regex).
+  const hasControl = [...raw].some((ch) => {
+    const code = ch.charCodeAt(0);
+    return code < 32 || code === 127;
+  });
+  const dangerous = /^\s*[=+\-@]/.test(raw) || hasControl;
+  const safe = dangerous ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+export interface CsvTrackRow {
+  id: string;
+  slug: string;
+  title: string;
+  artistName: string;
+  artistId: string | null;
+  albumTitle: string | null;
+  source: string;
+  isFeatured: boolean;
+  duration: number;
+  qualityBitrate: number;
+  createdAt: Date | string | null;
+  coverUrl?: string | null;
+}
+
+/** Build a UTF-8 BOM-prefixed CSV (BOM so Excel reads Persian text correctly). */
+export function buildTracksCsv(rows: readonly CsvTrackRow[]): string {
+  const cell = (value: unknown) => escapeCsvCell(value);
+  const line = (row: CsvTrackRow) => [
+    row.id, row.slug, row.title, row.artistName, row.artistId, row.albumTitle,
+    row.source, row.isFeatured, row.duration, row.qualityBitrate,
+    row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
+    row.coverUrl ?? null,
+  ].map(cell).join(',');
+  return '\uFEFF' + [CSV_HEADER.join(','), ...rows.map(line)].join('\r\n');
+}
+
+// ── confirm token (pure, HMAC-signed and stateless) ─────────────────────────
+
+function idsDigest(ids: readonly string[]): string {
+  return crypto.createHash('sha256').update([...ids].sort().join('\n')).digest('hex');
+}
+
+function sign(payload: string): string {
+  return crypto.createHmac('sha256', CONFIRM_SECRET).update(payload).digest('base64url');
+}
+
+/** A token binds the actor, an exact (sorted) id set and an expiry. */
+export function createBulkConfirmToken(
+  actorId: string,
+  ids: readonly string[],
+  now = Date.now(),
+  ttlMs = CONFIRM_TTL_MS,
+): string {
+  const payload = `${actorId}|${now + ttlMs}|${idsDigest(ids)}`;
+  return `${Buffer.from(payload).toString('base64url')}.${sign(payload)}`;
+}
+
+export function verifyBulkConfirmToken(
+  token: unknown,
+  actorId: string,
+  ids: readonly string[],
+  now = Date.now(),
+): boolean {
+  if (typeof token !== 'string') return false;
+  const [encoded, mac, extra] = token.split('.');
+  if (!encoded || !mac || extra !== undefined) return false;
+  let payload: string;
+  try {
+    payload = Buffer.from(encoded, 'base64url').toString('utf8');
+  } catch {
+    return false;
+  }
+  const expected = sign(payload);
+  const got = Buffer.from(mac);
+  const want = Buffer.from(expected);
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return false;
+  const parts = payload.split('|');
+  if (parts.length !== 3) return false;
+  const [who, expiresAt, digest] = parts;
+  if (who !== actorId) return false;
+  if (!Number.isFinite(Number(expiresAt)) || now > Number(expiresAt)) return false;
+  // Constant-time compare the digest too — both sides are fixed-length hex.
+  const digestBuf = Buffer.from(digest);
+  const wantDigest = Buffer.from(idsDigest(ids));
+  return digestBuf.length === wantDigest.length && crypto.timingSafeEqual(digestBuf, wantDigest);
+}
+
+// ── routes ─────────────────────────────────────────────────────────────────
+
+const TRACK_BULK_SELECT = {
+  id: true,
+  slug: true,
+  title: true,
+  artistName: true,
+  artistId: true,
+  albumTitle: true,
+  coverUrl: true,
+  source: true,
+  isFeatured: true,
+  duration: true,
+  qualityBitrate: true,
+  createdAt: true,
+  hasMeasuredStream: true,
+} as const;
+
+export async function registerBulkRoutes(app: FastifyInstance) {
+  /** Patch the same safe scalar fields on every selected track. */
+  app.post('/api/v1/admin/tracks/bulk', async (req, reply) => {
+    const admin = await requirePermission(req, 'tracks', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+
+    const body = (req.body ?? {}) as { ids?: unknown; patch?: unknown };
+    const parsed = parseBulkIds(body.ids);
+    if (parsed.error) return reply.code(400).send({ error: parsed.error });
+
+    const filter = filterBulkPatch(body.patch);
+    if (filter.rejected.length) {
+      return reply.code(400).send({ error: `فیلدهای غیرمجاز: ${filter.rejected.join(', ')}` });
+    }
+    if (Object.keys(filter.data).length === 0) {
+      return reply.code(400).send({ error: 'هیچ تغییر معتبری ارسال نشد.' });
+    }
+    if (Object.prototype.hasOwnProperty.call(filter.data, 'artistId') && filter.data.artistId) {
+      const artist = await prisma.artist.findUnique({
+        where: { id: filter.data.artistId as string },
+        select: { id: true },
+      });
+      if (!artist) return reply.code(400).send({ error: 'هنرمند پیدا نشد.' });
+    }
+
+    const before = await prisma.track.findMany({
+      where: { id: { in: parsed.ids } },
+      select: TRACK_BULK_SELECT,
+    });
+    if (before.length === 0) return reply.code(404).send({ error: 'هیچ آهنگی پیدا نشد.' });
+
+    // Identity fields change the search corpus; recompute it per row so every
+    // track keeps its own folded text. All updates share one transaction.
+    const needsSearch = filter.data.title !== undefined || filter.data.artistName !== undefined;
+    const bulkId = crypto.randomUUID();
+    const after = await prisma.$transaction(before.map((row) => prisma.track.update({
+      where: { id: row.id },
+      data: {
+        ...filter.data,
+        ...(needsSearch
+          ? {
+              searchText: buildTrackSearchText(
+                (filter.data.title as string | undefined) ?? row.title,
+                (filter.data.artistName as string | undefined) ?? row.artistName,
+              ),
+            }
+          : {}),
+      },
+    })));
+
+    // One audit record per mutation, grouped by a shared bulk id.
+    for (let i = 0; i < before.length; i += 1) {
+      await auditFromReq(req, 'track.bulk.update', { type: 'track', id: before[i]!.id }, before[i], after[i], {
+        bulkId, requested: parsed.ids.length, ignored: filter.ignored,
+      });
+    }
+    return {
+      ok: true,
+      updated: before.length,
+      requested: parsed.ids.length,
+      bulkId,
+      ignored: filter.ignored,
+    };
+  });
+
+  /**
+   * Two-step delete: the first call quarantines nothing and returns a short-lived
+   * token; the second call must echo it back with the SAME id set. No client can
+   * skip the first step, and a token for one selection cannot delete another.
+   */
+  app.post('/api/v1/admin/tracks/bulk/delete', async (req, reply) => {
+    const admin = await requirePermission(req, 'tracks', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+
+    const body = (req.body ?? {}) as { ids?: unknown; confirmToken?: unknown };
+    const parsed = parseBulkIds(body.ids);
+    if (parsed.error) return reply.code(400).send({ error: parsed.error });
+
+    const found = await prisma.track.findMany({
+      where: { id: { in: parsed.ids } },
+      select: { id: true },
+    });
+    if (found.length === 0) return reply.code(404).send({ error: 'هیچ آهنگی پیدا نشد.' });
+
+    if (!body.confirmToken) {
+      const confirmToken = createBulkConfirmToken(admin.id, parsed.ids);
+      await auditFromReq(req, 'track.bulk.delete.preview', undefined, undefined, undefined, {
+        count: found.length, ids: parsed.ids,
+      });
+      return {
+        requiresConfirmation: true,
+        confirmToken,
+        count: found.length,
+        ids: found.map((row) => row.id),
+      };
+    }
+
+    if (!verifyBulkConfirmToken(body.confirmToken, admin.id, parsed.ids)) {
+      return reply.code(400).send({ error: 'تأیید نامعتبر یا منقضی است؛ دوباره تلاش کن.' });
+    }
+
+    const bulkId = crypto.randomUUID();
+    fs.mkdirSync(QUARANTINE_DIR, { recursive: true });
+    const snapshots: Array<Record<string, unknown>> = [];
+    for (const { id } of found) {
+      if (!ID_RE.test(id)) return reply.code(400).send({ error: 'شناسه نامعتبر است.' });
+      const full = await prisma.track.findUnique({ where: { id } });
+      if (!full) continue;
+      const file = path.resolve(QUARANTINE_DIR, `${id}.json`);
+      if (!file.startsWith(QUARANTINE_DIR + path.sep)) {
+        return reply.code(400).send({ error: 'شناسه نامعتبر است.' });
+      }
+      fs.writeFileSync(file, JSON.stringify({ ...full, _quarantinedAt: new Date().toISOString() }, null, 2));
+      snapshots.push(full as unknown as Record<string, unknown>);
+    }
+
+    const deleted = await prisma.$transaction(
+      snapshots.map((row) => prisma.track.delete({ where: { id: row.id as string } })),
+    );
+    for (const row of deleted) {
+      await auditFromReq(req, 'track.bulk.delete', { type: 'track', id: row.id }, row, undefined, {
+        bulkId, count: deleted.length,
+      });
+    }
+    return { ok: true, deleted: deleted.length, quarantined: true, bulkId };
+  });
+
+  /** Bounded CSV snapshot of the catalogue (or of an explicit id selection). */
+  app.get('/api/v1/admin/tracks/export-csv', async (req, reply) => {
+    const admin = await requirePermission(req, 'tracks', 'read');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+
+    const query = (req.query ?? {}) as { ids?: string; limit?: string | number };
+    const where: { id?: { in: string[] } } = {};
+    if (typeof query.ids === 'string' && query.ids.trim()) {
+      const list = query.ids.split(',').map((s) => s.trim()).filter(Boolean);
+      if (list.length > MAX_BULK_IDS) {
+        return reply.code(400).send({ error: `حداکثر ${MAX_BULK_IDS} آهنگ در هر خروجی مجاز است.` });
+      }
+      if (list.some((id) => !ID_RE.test(id))) return reply.code(400).send({ error: 'شناسه نامعتبر است.' });
+      where.id = { in: [...new Set(list)] };
+    }
+    const take = Math.min(Math.max(Math.trunc(Number(query.limit) || 1000), 1), 10_000);
+    const rows = await prisma.track.findMany({
+      where,
+      select: TRACK_BULK_SELECT,
+      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+      take,
+    });
+    const csv = buildTracksCsv(rows);
+    await auditFromReq(req, 'track.export', undefined, undefined, undefined, {
+      count: rows.length, truncated: rows.length === take,
+    });
+    return reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('content-disposition', `attachment; filename="jamio-tracks-${new Date().toISOString().slice(0, 10)}.csv"`)
+      .send(csv);
+  });
+}

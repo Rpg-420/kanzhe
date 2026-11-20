@@ -14,6 +14,7 @@ import { canEditPlaylist, canManagePlaylist, isMemberRole, playlistRole } from '
 import { requirePermission, hasPersonalAccess } from './acl';
 import { enqueueScrobble } from './lastfm';
 import { buildM3U, jalaliYearOfTehran, jalaliYearStartUtc } from '@jamiomusic/core';
+import { suggestCorrection } from './search-suggest';
 
 export async function registerRoutes(app: FastifyInstance) {
   // ── source registry (public) ─────────────────────────────────────────────
@@ -254,6 +255,11 @@ export async function registerRoutes(app: FastifyInstance) {
     // decide which source/artist to add next. Never block the response on it.
     if (tracks.length === 0 && skip === 0) {
       void prisma.searchQuery.create({ data: { query: raw.slice(0, 200), resultCount: 0 } }).catch(() => {});
+      // Bounded candidate set: a small install has few titles; a large one gets
+      // the closest of the most recently added 500 instead of a full scan.
+      const candidates = await prisma.track.findMany({ select: { title: true }, take: 500 });
+      const suggestion = suggestCorrection(raw, candidates.map((row) => row.title));
+      return { tracks, ...(suggestion ? { suggestion } : {}) };
     }
     return { tracks };
   });

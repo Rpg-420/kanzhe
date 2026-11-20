@@ -1,3 +1,4 @@
+import { fetchLyrics } from './metadata-enrichment';
 import type { FastifyInstance } from 'fastify';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -291,15 +292,14 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (track.syncedLyrics) return { syncedLyrics: track.syncedLyrics, cached: true };
 
     try {
-      const url = new URL('https://lrclib.net/api/get');
-      url.searchParams.set('track_name', track.title);
-      url.searchParams.set('artist_name', track.artistName);
-      const res = await fetch(url, { headers: { 'User-Agent': 'JamioMusic/0.1 (https://github.com/)' }, signal: AbortSignal.timeout(12000) });
-      if (!res.ok) return { syncedLyrics: null, found: false };
-      const data = (await res.json()) as { syncedLyrics?: string | null; plainLyrics?: string | null };
-      const synced = data.syncedLyrics ?? data.plainLyrics ?? null;
+      const result = await fetchLyrics({
+        artistName: track.artistName,
+        trackName: track.title,
+        duration: track.duration > 0 ? track.duration : undefined,
+      });
+      const synced = result.syncedLyrics ?? result.plainLyrics ?? null;
       if (synced) await prisma.track.update({ where: { id }, data: { syncedLyrics: synced } });
-      return { syncedLyrics: synced, found: Boolean(synced) };
+      return { syncedLyrics: synced, found: result.found };
     } catch (err: any) {
       return reply.code(502).send({ error: `lrclib failed: ${err?.message}` });
     }

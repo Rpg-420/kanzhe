@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { hasPersonalAccess } from './acl';
-import { broadcastRoom, broadcastRoomMessage, closeSocketsForUser, isMemberMuted, setMemberMuted, clearRoomMutes } from './rooms-ws';
+import { broadcastRoom, broadcastRoomMessage, closeSocketsForUser, isMemberMuted, isMemberOnline, setMemberMuted, clearRoomMutes } from './rooms-ws';
 import { publishRoomEvent } from './room-bus';
 
 /**
@@ -143,6 +143,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
           id: m.userId,
           displayName: m.user.displayName,
           muted: isMemberMuted(room.id, m.userId),
+          online: isMemberOnline(room.id, m.userId),
         })),
         // Newest-first query keeps the cap on the latest messages; the UI wants
         // them oldest-first so the conversation reads top to bottom.

@@ -30,11 +30,32 @@ const navStyle: React.CSSProperties = { position: 'sticky', top: 16, background:
 const navGroupTitle: React.CSSProperties = { fontSize: 11, color: 'var(--muted)', margin: '10px 0 6px', textTransform: 'uppercase' as const };
 const navItem: React.CSSProperties = { display: 'block', padding: '7px 10px', borderRadius: 8, color: 'var(--fg)', textDecoration: 'none', fontSize: 14 };
 const contentStyle: React.CSSProperties = { minWidth: 0 };
+const twoFaBannerStyle: React.CSSProperties = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  gap: 12,
+  flexWrap: 'wrap',
+  padding: '10px 12px',
+  marginBottom: 14,
+  border: '1px solid var(--danger, #e5484d)',
+  borderRadius: 10,
+  background: 'rgba(229, 72, 77, 0.08)',
+  fontSize: 13,
+};
+
+/** Privileged roles are asked to enrol in 2FA; the banner never blocks a route. */
+const TWO_FA_ROLES = ['editor', 'moderator', 'superadmin'];
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
-  const { t: tr } = useLocale();
+  const { locale, t: tr } = useLocale();
   const pathname = usePathname();
-  const { canRead, canWrite, session, msg } = useAdmin();
+  const { canRead, canWrite, session, msg, role, totpEnabled } = useAdmin();
+  const needTwoFactor = TWO_FA_ROLES.includes(role) && totpEnabled !== true;
+  const twoFaText = locale === 'fa'
+    ? 'هشدار: رمز دو مرحله‌ای حساب شما فعّال نیست. حساب‌های دارای نقش مدیریتی باید رمز دو مرحله‌ای را فعّال کنند.'
+    : 'Warning: two-factor authentication is not enabled on your account. Privileged roles must enable 2FA.';
+  const twoFaLink = locale === 'fa' ? 'رفتن به تنظیمات امنیتی' : 'Go to security settings';
 
   return (
     <div style={shellStyle}>
@@ -84,6 +105,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </span>
           </header>
           {msg && <p style={msgStyle} role="status" aria-live="polite">{msg}</p>}
+          {needTwoFactor && (
+            <div style={twoFaBannerStyle} role="status" aria-live="polite">
+              <span>{twoFaText}</span>
+              <Link href="/profile/security" style={{ color: 'var(--accent)', fontWeight: 700 }}>
+                {twoFaLink}
+              </Link>
+            </div>
+          )}
           {session.anonymous ? (
             <p style={{ color: 'var(--muted)' }}>{tr('adminNeedsLogin')}</p>
           ) : session.checking ? (

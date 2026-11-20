@@ -86,6 +86,7 @@ export default function PlayerPage() {
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<{ displayName: string; role: string } | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [suggestion, setSuggestion] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [pins, setPins] = useState<OfflinePin[]>([]);
@@ -121,8 +122,9 @@ export default function PlayerPage() {
   const loadTracks = useCallback(async (q = '') => {
     setLoading(true);
     try {
-      const res = await api.get<{ tracks: Track[] }>('/tracks', q ? { q } : undefined);
+      const res = await api.get<{ tracks: Track[]; suggestion?: string }>('/tracks', q ? { q } : undefined);
       setTracks(res.data?.tracks ?? []);
+      setSuggestion(res.data?.suggestion ?? null);
     } finally {
       setLoading(false);
     }
@@ -888,6 +890,13 @@ export default function PlayerPage() {
             </li>
           ))}
           {tracks.length === 0 && <li style={{ color: 'var(--muted)', padding: 12 }}>{tr('noResults')}</li>}
+          {tracks.length === 0 && suggestion && (
+            <li style={{ padding: '0 12px 12px' }}>
+              <button style={btnGhost} onClick={() => { setQuery(suggestion); void loadTracks(suggestion); }}>
+                {tr('didYouMean', { title: suggestion })}
+              </button>
+            </li>
+          )}
         </ul>
       </section>
     </main>

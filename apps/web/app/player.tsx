@@ -32,7 +32,9 @@ import {
   type SyncSnapshot,
   type ThemePref,
 } from '@jamiomusic/core';
+import { silenceAwareCrossfade } from '@jamiomusic/core';
 import { AudioFx, type EqBands } from './audio-graph';
+import { cachedWaveform } from './waveform-cache';
 import { useLocale } from './i18n';
 import { api as client } from './api';
 import { useRoutingConfig } from './media-routing';
@@ -570,7 +572,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const duration = Number.isFinite(out.duration) && out.duration > 0 ? out.duration : cur.duration;
     if (!(duration > 0)) return;
     const remaining = duration - out.currentTime;
-    const xf = prefsRef.current.crossfade;
+    const configuredXf = prefsRef.current.crossfade;
+    // A track that already fades into silence needs less overlap; the cached
+    // waveform is the same data the seek bar draws, so no extra request.
+    const xf = silenceAwareCrossfade(cachedWaveform(cur.id), configuredXf, duration);
 
     if (fadeRef.current) {
       advanceFade();

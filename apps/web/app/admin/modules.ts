@@ -51,6 +51,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       // Track editing, quarantine and track/playlist creation are one screen.
       { id: 'edits', labelKey: 'editTracks', href: '/admin/tracks', module: 'tracks', anyOf: [{ module: 'ingest', access: 'write' }] },
       { id: 'dups', labelKey: 'adminNavDuplicates', href: '/admin/duplicates', module: 'tracks' },
+      { id: 'approvals', labelKey: 'adminNavApprovals', href: '/admin/approvals', module: 'config' },
       // Auto-playlist rules live under the same permission as the track editor:
       // the API gates the whole module with `tracks:write`.
       { id: 'rules', labelKey: 'rulePlaylistsTitle', href: '/admin/rules', module: 'tracks', write: true },

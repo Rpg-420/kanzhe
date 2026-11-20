@@ -1,13 +1,15 @@
 'use client';
 
 /**
- * /admin/config — runtime feature flags, plus the media-routing table.
+ * /admin/config — runtime feature flags, the media-routing table, and the
+ * data-retention windows.
  *
- * Two reads, two cards: the flags come from `/admin/config` (config:read), the
- * routing list from the public `/config` — the same payload the player reads,
- * so the editor can never show a different table from the one playback honours.
+ * Reads `/admin/config` (config:read), the public `/config` for the routing
+ * table, and `/admin/retention` for the projected prune plan. Every mutation is
+ * gated by config:write on the server; `writable` here only decides what to
+ * render.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { isBareHostname } from '@jamiomusic/core';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
@@ -20,12 +22,36 @@ interface ConfigPayload {
   mediaRouting?: { hosts?: string[]; mode?: 'proxy' | 'direct' };
 }
 
+interface RetentionRow {
+  key: 'playEvent' | 'searchQuery';
+  model: string;
+  dateField: string;
+  configKey: string;
+  labelFa: string;
+  days: number;
+  cutoff: string | null;
+  projectedDeletes: number;
+}
+
+interface RetentionPayload {
+  windows?: { playEvent?: number; searchQuery?: number };
+  plan?: RetentionRow[];
+}
+
+interface ApplyResult {
+  dryRun?: boolean;
+  applied?: boolean;
+  plan?: RetentionRow[];
+  deleted?: Record<string, number>;
+}
+
 export default function ConfigPage() {
   const { t: tr } = useLocale();
   const { canRead, canWrite, setMsg } = useAdmin();
   const allowed = canRead('config');
   const res = useResource<{ flags?: Record<string, boolean> }>(allowed ? '/admin/config' : null);
   const routing = useResource<ConfigPayload>(allowed ? '/config' : null);
+  const retention = useResource<RetentionPayload>(allowed ? '/admin/retention' : null);
   const flags = res.data?.flags ?? {};
   const writable = canWrite('config');
 
@@ -44,6 +70,18 @@ export default function ConfigPage() {
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const hosts = edited ?? serverHosts;
   const playbackMode = mode ?? serverMode;
+
+  // Retention editor: raw strings so a half-typed number survives a revalidate.
+  const [windowEdits, setWindowEdits] = useState<Record<string, string>>({});
+  const [retentionBusy, setRetentionBusy] = useState(false);
+  const [retentionFeedback, setRetentionFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const plan = retention.data?.plan ?? [];
+  useEffect(() => {
+    if (!retention.data) return;
+    const next: Record<string, string> = {};
+    for (const r of retention.data.plan ?? []) next[r.key] = String(r.days);
+    setWindowEdits(next);
+  }, [retention.data]);
 
   async function toggleFlag(key: string, value: boolean) {
     setMsg('');
@@ -95,6 +133,49 @@ export default function ConfigPage() {
     setMode(out.data?.mediaRouting?.mode ?? playbackMode);
     setDirty(false);
     setFeedback({ tone: 'ok', text: tr('routingSaved') });
+  }
+
+  async function saveWindow(key: string) {
+    const raw = windowEdits[key] ?? '';
+    // `Number('')` is 0 = "keep forever" on the server; never send that by accident.
+    if (raw.trim() === '' || !/^\d+$/.test(raw.trim())) {
+      setRetentionFeedback({ tone: 'error', text: 'روزها باید عددی صحیح و ≥ ۰ باشد.' });
+      return;
+    }
+    setRetentionBusy(true);
+    const out = await adminRequest<RetentionPayload>('/admin/retention/config', {
+      method: 'POST',
+      body: { key, days: Number(raw) },
+    });
+    setRetentionBusy(false);
+    setRetentionFeedback({
+      tone: out.ok ? 'ok' : 'error',
+      text: out.ok ? 'پنجره نگهداری ذخیره شد.' : (out.error ?? 'خطا در ذخیره تنظیمات.'),
+    });
+    retention.retry();
+  }
+
+  async function applyRetention(confirm: boolean) {
+    if (confirm && !window.confirm('آیا مطمئن هستید؟ ردیف‌های قدیمی حذف خواهند شد.')) return;
+    setRetentionBusy(true);
+    const out = await adminRequest<ApplyResult>('/admin/retention/apply', {
+      method: 'POST',
+      body: { confirm },
+    });
+    setRetentionBusy(false);
+    if (confirm && out.ok) {
+      const deleted = out.data?.deleted ?? {};
+      setRetentionFeedback({
+        tone: 'ok',
+        text: `حذف شد: رویدادهای پخش ${deleted.playEvent ?? 0}، جستجوها ${deleted.searchQuery ?? 0}.`,
+      });
+    } else if (!confirm && out.ok) {
+      const total = (out.data?.plan ?? []).reduce((sum, r) => sum + r.projectedDeletes, 0);
+      setRetentionFeedback({ tone: 'ok', text: `پیشنهاد حذف: ${total} ردیف (تاکنون چیزی حذف نشد).` });
+    } else {
+      setRetentionFeedback({ tone: 'error', text: out.error ?? 'خطا در اعمال نگهداری.' });
+    }
+    retention.retry();
   }
 
   return (
@@ -194,6 +275,58 @@ export default function ConfigPage() {
               </p>
             )}
           </>
+        )}
+      </AdminSection>
+
+      <AdminSection title="نگهداری داده‌ها">
+        <p style={{ ...muted, marginTop: 0 }}>
+          ردیف‌های قدیمیتر از پنجره تعیینشده حذف میشوند. مقدار ۰ یعنی نگهداری همیشگی. اجرای پیشنهادی (dry-run) چیزی حذف نمیکند.
+        </p>
+        <ResourceMessage status={retention.status} error={retention.error} retry={retention.retry} />
+        {retention.data !== null && plan.length === 0 && <p style={muted}>تنظیم نگهداری یافت نشد.</p>}
+        {plan.map((r) => (
+          <div key={r.key} style={{ ...row, flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 160 }}>
+              <strong style={{ fontSize: 13 }}>{r.labelFa}</strong>
+              <span style={{ ...muted, display: 'block', direction: 'ltr' }}>{r.model}.{r.dateField}</span>
+              <span style={muted}>ردیف قابل حذف: {r.projectedDeletes}</span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <label htmlFor={`jm-retention-${r.key}`} style={{ fontSize: 13, color: 'var(--muted)' }}>روزها</label>
+              <input
+                id={`jm-retention-${r.key}`}
+                type="number"
+                min={0}
+                value={windowEdits[r.key] ?? String(r.days)}
+                onChange={(e) => setWindowEdits((prev) => ({ ...prev, [r.key]: e.target.value }))}
+                disabled={!writable}
+                style={{ ...input, width: 90 }}
+              />
+              {writable && (
+                <button style={btnGhost} disabled={retentionBusy} onClick={() => void saveWindow(r.key)}>
+                  ذخیره
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+        {writable && (
+          <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+            <button style={btnGhost} disabled={retentionBusy} onClick={() => void applyRetention(false)}>
+              پیشنهاد حذف (dry-run)
+            </button>
+            <button style={btn} disabled={retentionBusy} onClick={() => void applyRetention(true)}>
+              اعمال حذف
+            </button>
+          </div>
+        )}
+        {retentionFeedback && (
+          <p
+            role={retentionFeedback.tone === 'error' ? 'alert' : 'status'}
+            style={{ ...muted, marginBottom: 0, color: retentionFeedback.tone === 'ok' ? 'var(--accent)' : '#e05565' }}
+          >
+            {retentionFeedback.text}
+          </p>
         )}
       </AdminSection>
     </AdminGate>

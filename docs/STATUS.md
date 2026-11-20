@@ -10,13 +10,13 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 7     |
-| Test files         | 56    |
-| API routes         | 177   |
-| Route source files | 33    |
-| Migrations         | 12    |
-| Env var names      | 33    |
-| i18n keys (fa)     | 635   |
-| i18n keys (en)     | 635   |
+| Test files         | 63    |
+| API routes         | 188   |
+| Route source files | 37    |
+| Migrations         | 13    |
+| Env var names      | 34    |
+| i18n keys (fa)     | 637   |
+| i18n keys (en)     | 637   |
 | i18n drift         | 0     |
 
 ## Workspaces
@@ -25,37 +25,39 @@ From the root `package.json` `workspaces` globs.
 
 | Path               | Package               | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | ------------------ | --------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 37         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 43         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`     | `@jamiomusic/desktop` | 0.1.0   | no   | yes    | no         | 2          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`      | `@jamiomusic/mobile`  | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`         | `@jamiomusic/web`     | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
-| `packages/core`    | `@jamiomusic/core`    | 0.1.0   | yes  | yes    | no         | 15         | `build`, `test`, `typecheck`                                                |
+| `packages/core`    | `@jamiomusic/core`    | 0.1.0   | yes  | yes    | no         | 16         | `build`, `test`, `typecheck`                                                |
 | `packages/sourcer` | `@jamiomusic/sourcer` | 0.1.0   | yes  | yes    | no         | 1          | `build`, `test`, `typecheck`                                                |
 | `packages/ui`      | `@jamiomusic/ui`      | 0.1.0   | yes  | yes    | no         | 1          | `build`, `test`, `typecheck`                                                |
 
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`, `.next` and
-`dist`. Listed, not executed — `56` file(s) in total.
+`dist`. Listed, not executed — `63` file(s) in total.
 
 | Workspace           | Test files |
 | ------------------- | ---------- |
-| `apps/api`          | 37         |
+| `apps/api`          | 43         |
 | `apps/desktop`      | 2          |
 | `apps/mobile`       | 0          |
 | `apps/web`          | 0          |
-| `packages/core`     | 15         |
+| `packages/core`     | 16         |
 | `packages/sourcer`  | 1          |
 | `packages/ui`       | 1          |
 | _repo root / other_ | 0          |
 
-<details><summary><code>apps/api</code> — 37 file(s)</summary>
+<details><summary><code>apps/api</code> — 43 file(s)</summary>
 
 - apps/api/src/account.test.ts
 - apps/api/src/acl.test.ts
+- apps/api/src/approvals.test.ts
 - apps/api/src/auth.test.ts
 - apps/api/src/backup.integration.test.ts
 - apps/api/src/backup.test.ts
+- apps/api/src/bulk.test.ts
 - apps/api/src/comments-routes.test.ts
 - apps/api/src/comments.test.ts
 - apps/api/src/duplicates.test.ts
@@ -72,6 +74,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - apps/api/src/lib/waveform.test.ts
 - apps/api/src/library-export.test.ts
 - apps/api/src/media-routing-route.test.ts
+- apps/api/src/metadata-enrichment.test.ts
 - apps/api/src/observability.test.ts
 - apps/api/src/playlist-access.test.ts
 - apps/api/src/playlist-rules-routes.test.ts
@@ -79,11 +82,14 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - apps/api/src/radio.test.ts
 - apps/api/src/reactions.test.ts
 - apps/api/src/recommendations.test.ts
+- apps/api/src/retention.test.ts
 - apps/api/src/room-bus.test.ts
 - apps/api/src/route-contract.test.ts
 - apps/api/src/search-insights.test.ts
+- apps/api/src/search-suggest.test.ts
 - apps/api/src/source-health.test.ts
 - apps/api/src/sourcer/fetch-html.test.ts
+- apps/api/src/telegram-recap.test.ts
 - apps/api/src/telegram.test.ts
 - apps/api/src/totp.test.ts
 - apps/api/src/user-admin.test.ts
@@ -98,7 +104,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 
 </details>
 
-<details><summary><code>packages/core</code> — 15 file(s)</summary>
+<details><summary><code>packages/core</code> — 16 file(s)</summary>
 
 - packages/core/src/api-client.test.ts
 - packages/core/src/cover-color.test.ts
@@ -114,6 +120,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - packages/core/src/room-messages.test.ts
 - packages/core/src/stream-url.test.ts
 - packages/core/src/variant-picker.test.ts
+- packages/core/src/waveform-crossfade.test.ts
 - packages/core/src/waveform.test.ts
 
 </details>
@@ -132,8 +139,8 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 177 route(s)
-across 33 file(s).
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 188 route(s)
+across 37 file(s).
 
 | Source file                       | Method | Path                                             |
 | --------------------------------- | ------ | ------------------------------------------------ |
@@ -168,6 +175,10 @@ across 33 file(s).
 | `apps/api/src/api-keys.ts`        | GET    | `/api/v1/admin/api-keys`                         |
 | `apps/api/src/api-keys.ts`        | POST   | `/api/v1/admin/api-keys`                         |
 | `apps/api/src/api-keys.ts`        | DELETE | `/api/v1/admin/api-keys/:id`                     |
+| `apps/api/src/approvals.ts`       | GET    | `/api/v1/admin/approvals`                        |
+| `apps/api/src/approvals.ts`       | POST   | `/api/v1/admin/approvals`                        |
+| `apps/api/src/approvals.ts`       | POST   | `/api/v1/admin/approvals/:id/approve`            |
+| `apps/api/src/approvals.ts`       | POST   | `/api/v1/admin/approvals/:id/reject`             |
 | `apps/api/src/audit.ts`           | GET    | `/api/v1/admin/audit`                            |
 | `apps/api/src/audit.ts`           | GET    | `/api/v1/admin/audit/actions`                    |
 | `apps/api/src/audit.ts`           | GET    | `/api/v1/admin/audit/export`                     |
@@ -178,6 +189,9 @@ across 33 file(s).
 | `apps/api/src/backup.ts`          | POST   | `/api/v1/admin/backups`                          |
 | `apps/api/src/backup.ts`          | GET    | `/api/v1/admin/backups/:name`                    |
 | `apps/api/src/backup.ts`          | POST   | `/api/v1/admin/backups/:name/restore`            |
+| `apps/api/src/bulk.ts`            | POST   | `/api/v1/admin/tracks/bulk`                      |
+| `apps/api/src/bulk.ts`            | POST   | `/api/v1/admin/tracks/bulk/delete`               |
+| `apps/api/src/bulk.ts`            | GET    | `/api/v1/admin/tracks/export-csv`                |
 | `apps/api/src/comments.ts`        | GET    | `/api/v1/tracks/:id/comments`                    |
 | `apps/api/src/comments.ts`        | POST   | `/api/v1/tracks/:id/comments`                    |
 | `apps/api/src/comments.ts`        | DELETE | `/api/v1/tracks/:id/comments/:commentId`         |
@@ -223,8 +237,12 @@ across 33 file(s).
 | `apps/api/src/reactions.ts`       | DELETE | `/api/v1/playlists/:id/reactions`                |
 | `apps/api/src/reactions.ts`       | GET    | `/api/v1/playlists/:id/reactions`                |
 | `apps/api/src/reactions.ts`       | POST   | `/api/v1/playlists/:id/reactions`                |
+| `apps/api/src/recap-routes.ts`    | GET    | `/api/v1/admin/telegram/recap`                   |
 | `apps/api/src/recommendations.ts` | GET    | `/api/v1/me/recommendations`                     |
 | `apps/api/src/recommendations.ts` | GET    | `/api/v1/tracks/:id/similar`                     |
+| `apps/api/src/retention.ts`       | GET    | `/api/v1/admin/retention`                        |
+| `apps/api/src/retention.ts`       | POST   | `/api/v1/admin/retention/apply`                  |
+| `apps/api/src/retention.ts`       | POST   | `/api/v1/admin/retention/config`                 |
 | `apps/api/src/rooms-ws.ts`        | GET    | `/api/v1/rooms/ws`                               |
 | `apps/api/src/rooms.ts`           | GET    | `/api/v1/rooms`                                  |
 | `apps/api/src/rooms.ts`           | POST   | `/api/v1/rooms`                                  |
@@ -333,6 +351,7 @@ across 33 file(s).
 | `20261118120000_telegram_link_token`   | 21    | Telegram REST-link verification tokens. Only a hash is stored; the plaintext is handed to the bot once and the row is deleted after a successful exchange. Guarded like the other post-baseline migrations so deploy is idempotent.                                                                                           |
 | `20261120130000_search_queries`        | 13    | CreateTable                                                                                                                                                                                                                                                                                                                   |
 | `20261120140000_totp_and_reactions`    | 23    | AlterTable                                                                                                                                                                                                                                                                                                                    |
+| `20261121010000_approvals`             | 21    | CreateTable                                                                                                                                                                                                                                                                                                                   |
 
 ## Environment variables
 
@@ -343,6 +362,7 @@ in `apps/api/prisma`.
 | Variable                     | .env.example | Status                | Read by                                                                                    |
 | ---------------------------- | ------------ | --------------------- | ------------------------------------------------------------------------------------------ |
 | `ADMIN_BOOTSTRAP_EMAIL`      | commented    | documented (optional) | `apps/api/src/routes.ts`                                                                   |
+| `BULK_CONFIRM_SECRET`        | —            | code-only             | `apps/api/src/bulk.ts`                                                                     |
 | `CORS_ORIGINS`               | active       | documented            | `apps/api/src/server.ts`                                                                   |
 | `DATABASE_URL`               | active       | documented            | `apps/api/prisma/schema.prisma`, `apps/api/scripts/migrate.ts`, `apps/api/src/room-bus.ts` |
 | `DIRECT_URL`                 | —            | code-only             | `apps/api/src/room-bus.ts`                                                                 |
@@ -376,10 +396,11 @@ in `apps/api/prisma`.
 | `TRUST_PROXY`                | active       | documented            | `apps/api/src/server.ts`                                                                   |
 | `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                         |
 
-- documented: 20 · code-only: 11 · optional (commented in the example): 16 · example-only/unused: 2
+- documented: 20 · code-only: 12 · optional (commented in the example): 16 · example-only/unused: 2
 
 Code-only variables (referenced but missing from `.env.example`):
 
+- `BULK_CONFIRM_SECRET`
 - `DIRECT_URL`
 - `JAMIO_API`
 - `JAMIO_EMAIL`
@@ -411,7 +432,7 @@ the English catalog must match it key-for-key.
 
 | Catalog                | Keys |
 | ---------------------- | ---- |
-| `fa` (source of truth) | 635  |
-| `en`                   | 635  |
+| `fa` (source of truth) | 637  |
+| `en`                   | 637  |
 
-Parity: **clean** — both catalogs hold the same 635 keys.
+Parity: **clean** — both catalogs hold the same 637 keys.

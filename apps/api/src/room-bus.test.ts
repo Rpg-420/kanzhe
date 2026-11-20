@@ -13,6 +13,9 @@ test('room bus parses every event kind with the fields it needs', () => {
   assert.deepEqual(parseRoomEvent(JSON.stringify({ kind: 'kick', userId: 'u1', code: 4403, reason: 'bye' })), {
     kind: 'kick', userId: 'u1', code: 4403, reason: 'bye',
   });
+  assert.deepEqual(parseRoomEvent(JSON.stringify({ kind: 'presence', roomId: 'r1', userId: 'u1', online: true })), {
+    kind: 'presence', roomId: 'r1', userId: 'u1', online: true,
+  });
 });
 
 test('room bus ignores malformed, incomplete and foreign notifications', () => {

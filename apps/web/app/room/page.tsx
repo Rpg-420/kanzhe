@@ -23,7 +23,7 @@ interface RoomState {
   inRoom: boolean;
   room?: {
     code: string; title: string; host: string; hostId: string;
-    members: Array<{ id: string; displayName: string; muted: boolean }>;
+    members: Array<{ id: string; displayName: string; muted: boolean; online?: boolean }>;
     messages?: RoomMessage[];
     queue: Array<{ id: string; addedBy: string; startedAt?: string | null; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
   };
@@ -383,6 +383,10 @@ export default function RoomPage() {
                   <div key={m.id} style={{ ...row, padding: '4px 0' }}>
                     <span>
                       {m.displayName}{' '}
+                      <span
+                        title={m.online ? (locale === 'fa' ? 'آنلاین' : 'online') : (locale === 'fa' ? 'آفلاین' : 'offline')}
+                        style={{ color: m.online ? '#1db9a3' : 'var(--muted)', fontSize: 11 }}
+                      >●</span>{' '}
                       {m.muted && (
                         <span style={{ color: 'var(--muted)', fontSize: 11 }}>
                           ({locale === 'fa' ? 'میوت' : 'muted'})

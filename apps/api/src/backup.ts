@@ -82,7 +82,7 @@ export const BACKUP_EXCLUDED_MODELS = [
   'Session', 'ApiKey', 'Room', 'RoomMember', 'RoomQueueItem', 'RoomMessage', 'Scrobble', 'LastfmLink', 'TelegramLink',
   // One-time link tokens are single-use and expire in minutes; a backup copy
   // would be a replayable credential. SearchQuery is disposable telemetry.
-  'TelegramLinkToken', 'SearchQuery',
+  'TelegramLinkToken', 'SearchQuery', 'Approval',
 ] as const;
 
 /** The subset of Prisma's delegate surface a restore needs, so one map can cover every table. */

@@ -1,0 +1,92 @@
+'use client';
+
+/**
+ * Desktop-only glue for local-library import.
+ *
+ * The Tauri shell exposes `pick_music_folder`, which opens the native folder
+ * picker and returns `{ path, files }`. This workspace has no @tauri-apps/api
+ * dependency, so we call the webview's IPC bridge directly. In a plain browser
+ * the bridge is absent and the component renders nothing.
+ *
+ * The import route (apps/api/src/admin.ts) reads exactly one body field,
+ * `{ dir }`: it resolves that directory under the server's JAMIO_IMPORT_ROOT
+ * and discovers the audio files itself. It does NOT accept a list of file
+ * paths. So we post the chosen folder path; the command's `files` array is
+ * only used for the on-screen confirmation count. A folder outside the
+ * server's import root is rejected with 400 — the server's message is shown
+ * verbatim below.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { API, authHeaders } from './api';
+
+type ImportSelection = { path: string; files: string[] };
+type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+
+function tauriInvoke(): Invoke | null {
+  if (typeof window === 'undefined') return null;
+  const internals = (window as unknown as { __TAURI_INTERNALS__?: { invoke?: Invoke } }).__TAURI_INTERNALS__;
+  return internals?.invoke ?? null;
+}
+
+export default function DesktopImport() {
+  const [available, setAvailable] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  // Reading `window` during render would break Next's server pre-render.
+  useEffect(() => {
+    setAvailable(tauriInvoke() !== null);
+  }, []);
+
+  const onImport = useCallback(async () => {
+    const invoke = tauriInvoke();
+    if (!invoke) {
+      setMessage('وارد کردن پوشه فقط در اپلیکیشن دسکتاپ جامیو موجود است.');
+      return;
+    }
+    setBusy(true);
+    setMessage('');
+    try {
+      const picked = await invoke<ImportSelection>('pick_music_folder');
+      if (!picked || !picked.path) {
+        setMessage('انتخاب پوشه لغو شد.');
+        return;
+      }
+
+      const response = await fetch(`${API}/api/v1/admin/import-dir`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        // Exact body shape of POST /api/v1/admin/import-dir: `{ dir?: string }`.
+        body: JSON.stringify({ dir: picked.path }),
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        saved?: number;
+        seen?: number;
+      };
+
+      if (!response.ok) {
+        setMessage(result.error ?? `وارد کردن ناموفق بود (${response.status}).`);
+        return;
+      }
+      setMessage(
+        `آماده: ${picked.files.length} فایل صوتی در پوشه · ${result.saved ?? 0} از ${result.seen ?? 0} ترک ذخیره شد.`,
+      );
+    } catch (err) {
+      setMessage((err as Error)?.message ?? String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  if (!available) return null;
+
+  return (
+    <div className="desktop-import">
+      <button type="button" onClick={onImport} disabled={busy}>
+        {busy ? 'در حال وارد کردن…' : 'وارد کردن پوشهٔ محلی'}
+      </button>
+      {message ? <p role="status">{message}</p> : null}
+    </div>
+  );
+}

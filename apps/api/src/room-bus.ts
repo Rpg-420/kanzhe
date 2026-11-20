@@ -19,12 +19,14 @@ export type RoomBusEvent =
   | { kind: 'room'; roomId: string }
   | { kind: 'message'; roomId: string; message: unknown }
   | { kind: 'mute'; roomId: string; userId: string; muted: boolean }
+  | { kind: 'presence'; roomId: string; userId: string; online: boolean }
   | { kind: 'kick'; userId: string; code?: number; reason?: string };
 
 export interface RoomBusHandlers {
   onRoom(roomId: string): void;
   onMessage(roomId: string, message: unknown): void;
   onMute(roomId: string, userId: string, muted: boolean): void;
+  onPresence(roomId: string, userId: string, online: boolean): void;
   onKick(userId: string, code?: number, reason?: string): void;
 }
 
@@ -32,6 +34,7 @@ const handlers: RoomBusHandlers = {
   onRoom: () => {},
   onMessage: () => {},
   onMute: () => {},
+  onPresence: () => {},
   onKick: () => {},
 };
 
@@ -52,6 +55,9 @@ export function parseRoomEvent(payload: string | undefined | null): RoomBusEvent
     }
     if (event.kind === 'mute' && typeof event.roomId === 'string' && typeof event.userId === 'string' && typeof event.muted === 'boolean') {
       return { kind: 'mute', roomId: event.roomId, userId: event.userId, muted: event.muted };
+    }
+    if (event.kind === 'presence' && typeof event.roomId === 'string' && typeof event.userId === 'string' && typeof event.online === 'boolean') {
+      return { kind: 'presence', roomId: event.roomId, userId: event.userId, online: event.online };
     }
     if (event.kind === 'kick' && typeof event.userId === 'string' && event.userId) {
       return { kind: 'kick', userId: event.userId, code: typeof event.code === 'number' ? event.code : undefined, reason: typeof event.reason === 'string' ? event.reason : undefined };
@@ -107,6 +113,7 @@ export async function startRoomBus(): Promise<() => void> {
         if (event.kind === 'room') handlers.onRoom(event.roomId);
         else if (event.kind === 'message') handlers.onMessage(event.roomId, event.message);
         else if (event.kind === 'mute') handlers.onMute(event.roomId, event.userId, event.muted);
+        else if (event.kind === 'presence') handlers.onPresence(event.roomId, event.userId, event.online);
         else handlers.onKick(event.userId, event.code, event.reason);
       } catch (err) {
         console.warn('[room-bus] handler failed:', (err as Error)?.message ?? err);

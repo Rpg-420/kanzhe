@@ -29,6 +29,8 @@ export interface AdminSession {
 
 export interface AdminContextValue {
   role: string;
+  /** From `/auth/me`; undefined means the server did not report the field. */
+  totpEnabled: boolean | undefined;
   perms: Record<string, string[]>;
   canRead: (module: string) => boolean;
   canWrite: (module: string) => boolean;
@@ -73,11 +75,17 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   const signedIn = typeof token === 'string' && token.length > 0;
-  const me = useResource<{ user?: { role?: string; displayName?: string } }>(signedIn ? '/auth/me' : null);
+  const me = useResource<{
+    totpEnabled?: boolean;
+    user?: { role?: string; displayName?: string; totpEnabled?: boolean };
+  }>(signedIn ? '/auth/me' : null);
   const acl = useResource<{ mine?: Record<string, string[]> }>(signedIn ? '/admin/acl' : null);
 
   const perms = useMemo(() => acl.data?.mine ?? EMPTY_PERMS, [acl.data]);
   const role = me.data?.user?.role ?? '';
+  // Accept the flag on either the payload or the nested user object. An absent
+  // field stays undefined so the shell can treat "not true" as "not enrolled".
+  const totpEnabled = me.data?.totpEnabled ?? me.data?.user?.totpEnabled;
 
   const canRead = useCallback((module: string) => (perms[module] ?? []).includes('read'), [perms]);
   const canWrite = useCallback((module: string) => (perms[module] ?? []).includes('write'), [perms]);
@@ -108,6 +116,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<AdminContextValue>(() => ({
     role,
+    totpEnabled,
     perms,
     canRead,
     canWrite,
@@ -117,7 +126,7 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     setBusy,
     msg,
     setMsg,
-  }), [role, perms, canRead, canWrite, readableModules, session, busy, msg]);
+  }), [role, totpEnabled, perms, canRead, canWrite, readableModules, session, busy, msg]);
 
   return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;
 }

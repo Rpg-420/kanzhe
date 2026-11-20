@@ -11,13 +11,13 @@
  * desktop players use, so the three surfaces cannot drift. This file owns only
  * the expo-av `Sound` and the rendering.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, AppState, FlatList, I18nManager, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View,
   type AppStateStatus,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { Audio } from 'expo-av';
+import { Audio, InterruptionModeAndroid } from 'expo-av';
 import * as SecureStore from 'expo-secure-store';
 // @ts-ignore installed with `npx expo install expo-file-system`
 import * as FileSystem from 'expo-file-system';
@@ -120,6 +120,63 @@ function freshCover(entry: CoverEntry | undefined, url: string): string | null {
   if (!entry || entry.url !== url || Date.now() - entry.cachedAt > CACHE_TTL_MS) return null;
   return entry.uri;
 }
+
+// ── lock-screen / headset integration (pure pieces) ───────────────────────
+/**
+ * The expo-av audio mode that keeps a stream alive when the screen locks or the
+ * app is backgrounded, and keeps headset/media-button routing with us instead
+ * of ducking behind another app. Set once at startup (see the effect below).
+ */
+export const BACKGROUND_AUDIO_MODE: Parameters<typeof Audio.setAudioModeAsync>[0] = {
+  playsInSilentModeIOS: true,
+  staysActiveInBackground: true,
+  interruptionModeAndroid: InterruptionModeAndroid.DoNotMix,
+  shouldDuckAndroid: false,
+};
+
+export interface MediaSessionTrack {
+  title: string;
+  artist: string;
+  artwork: { src: string; sizes: string; type: string }[];
+}
+
+/** Pure: the lock-screen/notification metadata for a track and its cover URI. */
+export function mediaMetadataFor(track: Track, coverUri: string | null): MediaSessionTrack {
+  return {
+    title: track.title,
+    artist: track.artistName,
+    artwork: coverUri ? [{ src: coverUri, sizes: '512x512', type: 'image/jpeg' }] : [],
+  };
+}
+
+export type MediaPlaybackState = 'none' | 'playing' | 'paused';
+
+/** Pure: engine playing flag + presence of a track → a MediaSession state. */
+export function mediaPlaybackState(playing: boolean, hasTrack: boolean): MediaPlaybackState {
+  if (!hasTrack) return 'none';
+  return playing ? 'playing' : 'paused';
+}
+
+/** The slice of the web MediaSession API used here (Expo/RN web; absent on native). */
+interface MediaSessionLike {
+  metadata: unknown | null;
+  playbackState: string;
+  setActionHandler(action: string, handler: (() => void) | null): void;
+}
+
+/** Feature-detected accessor — a missing media session is never an error. */
+function mediaSession(): MediaSessionLike | null {
+  const nav = (typeof navigator !== 'undefined' ? navigator : undefined) as unknown as
+    | { mediaSession?: MediaSessionLike }
+    | undefined;
+  return nav?.mediaSession ?? null;
+}
+
+// Stable references for FlatList: recreated keyExtractor functions would make
+// React re-read keys on every one of the engine's 1 Hz state updates.
+const trackKey = (item: Track): string => item.id;
+const playlistKey = (item: Playlist): string => item.id;
+const queueKey = (item: { id: string }): string => item.id;
 
 type LocalPin = { id: string; title: string; uri: string };
 
@@ -391,7 +448,10 @@ export default function App() {
   }, [authHeaders, pinFor, pins, savePins]);
 
   useEffect(() => {
-    Audio.setAudioModeAsync({ playsInSilentModeIOS: true, interruptionModeAndroid: 1, staysActiveInBackground: true }).catch(() => {});
+    // staysActiveInBackground + playsInSilentModeIOS keep the stream alive while
+    // locked / backgrounded; DoNotMix keeps headset + lock-screen buttons routed
+    // to this player instead of letting another app duck us.
+    Audio.setAudioModeAsync(BACKGROUND_AUDIO_MODE).catch(() => {});
     return () => { soundRef.current?.unloadAsync().catch(() => {}); };
   }, []);
 
@@ -506,13 +566,69 @@ export default function App() {
     })();
   }, [authHeaders]);
 
+  // One pass per catalogue change replaces an O(n) find / includes on every
+  // row on every render (and the screen re-renders at 1 Hz while playing).
+  const trackById = useMemo(
+    () => new Map<string, Track>(tracks.map((track) => [track.id, track])),
+    [tracks],
+  );
+  const trackIndexById = useMemo(
+    () => new Map<string, number>(tracks.map((track, index) => [track.id, index])),
+    [tracks],
+  );
+  const likedIdSet = useMemo(() => new Set(likedIds), [likedIds]);
+  const pinnedIdSet = useMemo(() => new Set(pins.map((pin) => pin.id)), [pins]);
+
   const currentId = player.index >= 0 ? player.queue[player.index]?.id ?? null : null;
-  const current = useMemo(() => tracks.find((x) => x.id === currentId) ?? null, [tracks, currentId]);
+  const current = trackById.get(currentId ?? '') ?? null;
   const visibleTracks = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return tracks;
     return tracks.filter((x) => `${x.title} ${x.artistName}`.toLowerCase().includes(q));
   }, [tracks, query]);
+
+  // Cover URIs are derived once per (catalogue, cover-index) change, not inside
+  // each row's render on every position tick.
+  const coverUris = useMemo(() => {
+    const uris: Record<string, string> = {};
+    for (const track of visibleTracks) {
+      uris[track.id] = freshCover(covers[track.id], track.coverUrl) ?? absoluteUrl(track.coverUrl);
+    }
+    return uris;
+  }, [visibleTracks, covers]);
+
+  const currentCoverUri = useMemo(
+    () => (current ? freshCover(covers[current.id], current.coverUrl) ?? absoluteUrl(current.coverUrl) : null),
+    [current, covers],
+  );
+
+  // Stable row callbacks so React.memo on TrackRow actually skips rows on the
+  // 1 Hz position ticks — every button here still reaches the same PlayerEngine
+  // / offline-queue methods as before.
+  const playTrack = useCallback((track: Track) => {
+    const index = trackIndexById.get(track.id);
+    if (index !== undefined) engine.playAt(index);
+  }, [engine, trackIndexById]);
+  const queueTrack = useCallback((track: Track) => queueAction(track, 'queue'), [queueAction]);
+  const playNextTrack = useCallback((track: Track) => queueAction(track, 'next'), [queueAction]);
+  const openPlaylistPicker = useCallback((track: Track) => setPlaylistTarget(track), []);
+  const togglePinFor = useCallback((track: Track) => { void togglePin(track); }, [togglePin]);
+
+  const renderTrackRow = useCallback(({ item }: { item: Track }) => (
+    <TrackRow
+      track={item}
+      coverUri={coverUris[item.id]}
+      isCurrent={currentId === item.id}
+      liked={likedIdSet.has(item.id)}
+      pinned={pinnedIdSet.has(item.id)}
+      onPlay={playTrack}
+      onLike={likeTrack}
+      onAddToPlaylist={openPlaylistPicker}
+      onQueue={queueTrack}
+      onPlayNext={playNextTrack}
+      onTogglePin={togglePinFor}
+    />
+  ), [coverUris, currentId, likedIdSet, pinnedIdSet, playTrack, likeTrack, openPlaylistPicker, queueTrack, playNextTrack, togglePinFor]);
 
   // Load the source whenever the engine's current track changes. Playback intent
   // comes from the engine (see the playing effect below), so a paused listener
@@ -604,6 +720,43 @@ export default function App() {
       else if (!player.playing && st.isPlaying) await sound.pauseAsync();
     })().catch(() => undefined);
   }, [player.playing]);
+
+  // Lock-screen / headset media buttons arrive as MediaSession actions. Each
+  // handler calls the very same PlayerEngine method as its on-screen button, so
+  // remote and touch transport can never drift. Registered once; on native
+  // (no navigator.mediaSession) `mediaSession()` is null and this is a no-op.
+  useEffect(() => {
+    const session = mediaSession();
+    if (!session) return;
+    const bindings: ReadonlyArray<readonly [string, () => void]> = [
+      ['play', () => engine.play()],
+      ['pause', () => engine.pause()],
+      ['previoustrack', () => engine.prev()],
+      ['nexttrack', () => engine.next()],
+    ];
+    for (const [action, handler] of bindings) session.setActionHandler(action, handler);
+    return () => {
+      for (const [action] of bindings) session.setActionHandler(action, null);
+    };
+  }, [engine]);
+
+  // Publish what is playing (and its cover) so the notification / lock screen
+  // shows the same title, artist and play state the in-app mini player shows.
+  useEffect(() => {
+    const session = mediaSession();
+    if (!session) return;
+    if (!current) {
+      session.metadata = null;
+      session.playbackState = mediaPlaybackState(false, false);
+      return;
+    }
+    const meta = mediaMetadataFor(current, currentCoverUri);
+    const metadata = typeof MediaMetadata !== 'undefined'
+      ? new MediaMetadata(meta)
+      : (meta as unknown as MediaMetadata);
+    session.metadata = metadata;
+    session.playbackState = mediaPlaybackState(player.playing, true);
+  }, [current, currentCoverUri, player.playing]);
 
   // DeviceSync push: only meaningful state changes (never the 1 Hz position
   // ticks) are debounced to the server, with the active profile on the call.
@@ -793,11 +946,11 @@ export default function App() {
         <View style={{ maxHeight: 160 }}>
           <FlatList
             data={player.queue}
-            keyExtractor={(item) => item.id}
+            keyExtractor={queueKey}
             renderItem={({ item, index }) => (
               <Pressable onPress={() => engine.playAt(index)} style={s.row}>
                 <Text style={[s.title, index === player.index && { color: '#1db9a3' }]}>
-                  {tracks.find((x) => x.id === item.id)?.title ?? item.id}
+                  {trackById.get(item.id)?.title ?? item.id}
                 </Text>
               </Pressable>
             )}
@@ -812,7 +965,7 @@ export default function App() {
           <View style={{ maxHeight: 120 }}>
             <FlatList
               data={playlists}
-              keyExtractor={(p) => p.id}
+              keyExtractor={playlistKey}
               renderItem={({ item: p }) => (
                 <Pressable onPress={() => addToPlaylist(playlistTarget, p)} style={s.row}>
                   <Text style={s.title}>{p.name}</Text>
@@ -826,43 +979,10 @@ export default function App() {
       {loadingTracks && tracks.length === 0 ? <Text style={s.artist}>{tr('loading')}</Text> : null}
       <FlatList
         data={visibleTracks}
-        keyExtractor={(item) => item.id}
+        keyExtractor={trackKey}
         contentContainerStyle={{ paddingBottom: 210 }}
         ListEmptyComponent={loadingTracks ? null : <Text style={s.artist}>{tr('noResults')}</Text>}
-        renderItem={({ item }) => {
-          const coverUri = freshCover(covers[item.id], item.coverUrl) ?? absoluteUrl(item.coverUrl);
-          return (
-            <View style={s.row}>
-              <Image source={{ uri: coverUri }} style={s.cover} />
-              <View style={s.trackMain}>
-                <Pressable onPress={() => { const fullIndex = tracks.findIndex((x) => x.id === item.id); if (fullIndex >= 0) engine.playAt(fullIndex); }}>
-                  <Text style={[s.title, currentId === item.id && { color: '#1db9a3' }]}>{item.title}</Text>
-                  <Text style={s.artist}>{item.artistName}</Text>
-                </Pressable>
-                <View style={s.miniActions}>
-                  <Pressable
-                    accessibilityLabel={likedIds.includes(item.id) ? MOBILE_STRINGS.unlikeTrack : MOBILE_STRINGS.likeTrack}
-                    onPress={() => likeTrack(item)}
-                  >
-                    <Text style={s.miniText}>{likedIds.includes(item.id) ? '♥' : '♡'} {likedIds.includes(item.id) ? MOBILE_STRINGS.unlikeTrack : MOBILE_STRINGS.likeTrack}</Text>
-                  </Pressable>
-                  <Pressable accessibilityLabel={MOBILE_STRINGS.addToPlaylist} onPress={() => setPlaylistTarget(item)}>
-                    <Text style={s.miniText}>{MOBILE_STRINGS.addToPlaylist}</Text>
-                  </Pressable>
-                </View>
-              </View>
-              <Pressable accessibilityLabel={MOBILE_STRINGS.addToQueue} onPress={() => queueAction(item, 'queue')} style={s.actionBtn}>
-                <Text style={s.actionText}>{MOBILE_STRINGS.addToQueue}</Text>
-              </Pressable>
-              <Pressable accessibilityLabel={MOBILE_STRINGS.playNext} onPress={() => queueAction(item, 'next')} style={s.actionBtn}>
-                <Text style={s.actionText}>{MOBILE_STRINGS.playNext}</Text>
-              </Pressable>
-              <Pressable accessibilityLabel={tr('offlineAction')} onPress={() => void togglePin(item)} style={s.actionBtn}>
-                <Text style={s.link}>{pinFor(item.id) ? '✓' : '📌'}</Text>
-              </Pressable>
-            </View>
-          );
-        }}
+        renderItem={renderTrackRow}
       />
       {current && (
         <View style={s.now}>
@@ -909,6 +1029,60 @@ export default function App() {
     </View>
   );
 }
+
+/**
+ * A catalogue row. Memoised so the 1 Hz position/state updates that re-render
+ * App skip every row whose track, cover, like/pin state and callbacks did not
+ * change. All buttons still delegate to the same handlers as before.
+ */
+interface TrackRowProps {
+  track: Track;
+  coverUri: string;
+  isCurrent: boolean;
+  liked: boolean;
+  pinned: boolean;
+  onPlay: (track: Track) => void;
+  onLike: (track: Track) => void;
+  onAddToPlaylist: (track: Track) => void;
+  onQueue: (track: Track) => void;
+  onPlayNext: (track: Track) => void;
+  onTogglePin: (track: Track) => void;
+}
+
+const TrackRow = memo(function TrackRow({
+  track, coverUri, isCurrent, liked, pinned,
+  onPlay, onLike, onAddToPlaylist, onQueue, onPlayNext, onTogglePin,
+}: TrackRowProps) {
+  const likeLabel = liked ? MOBILE_STRINGS.unlikeTrack : MOBILE_STRINGS.likeTrack;
+  return (
+    <View style={s.row}>
+      <Image source={{ uri: coverUri }} style={s.cover} />
+      <View style={s.trackMain}>
+        <Pressable onPress={() => onPlay(track)}>
+          <Text style={[s.title, isCurrent && { color: '#1db9a3' }]}>{track.title}</Text>
+          <Text style={s.artist}>{track.artistName}</Text>
+        </Pressable>
+        <View style={s.miniActions}>
+          <Pressable accessibilityLabel={likeLabel} onPress={() => onLike(track)}>
+            <Text style={s.miniText}>{liked ? '♥' : '♡'} {likeLabel}</Text>
+          </Pressable>
+          <Pressable accessibilityLabel={MOBILE_STRINGS.addToPlaylist} onPress={() => onAddToPlaylist(track)}>
+            <Text style={s.miniText}>{MOBILE_STRINGS.addToPlaylist}</Text>
+          </Pressable>
+        </View>
+      </View>
+      <Pressable accessibilityLabel={MOBILE_STRINGS.addToQueue} onPress={() => onQueue(track)} style={s.actionBtn}>
+        <Text style={s.actionText}>{MOBILE_STRINGS.addToQueue}</Text>
+      </Pressable>
+      <Pressable accessibilityLabel={MOBILE_STRINGS.playNext} onPress={() => onPlayNext(track)} style={s.actionBtn}>
+        <Text style={s.actionText}>{MOBILE_STRINGS.playNext}</Text>
+      </Pressable>
+      <Pressable accessibilityLabel={tr('offlineAction')} onPress={() => onTogglePin(track)} style={s.actionBtn}>
+        <Text style={s.link}>{pinned ? '✓' : '📌'}</Text>
+      </Pressable>
+    </View>
+  );
+});
 
 function AuthScreen({ busy, msg, onSubmit, compact = false }: {
   busy: boolean;

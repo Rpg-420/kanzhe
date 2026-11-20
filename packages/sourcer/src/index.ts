@@ -210,3 +210,10 @@ export const parseRadioJavanPost = (html: string, postUrl: string): RadioJavanPo
 
 /** The OpenGraph image of a page, if any. */
 export const ogImage = (html: string): string | undefined => metaContent(html, 'image');
+
+/* ── per-source circuit breaker ────────────────────────────────────────────
+ * Additive re-export only: `SOURCES`, `SourceDef` and every parser above keep
+ * their existing shape, so current consumers are unaffected.
+ */
+export { CircuitBreaker, CircuitBreakerRegistry, CircuitOpenError } from './circuit-breaker';
+export type { CircuitState, CircuitBreakerOptions, CircuitSnapshot } from './circuit-breaker';

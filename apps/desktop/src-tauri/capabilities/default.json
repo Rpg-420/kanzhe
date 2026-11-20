@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "The window is a plain webview loader (no IPC): the bundled address screen uses DOM APIs only and the remote app talks to its own API over HTTP, so nothing beyond the core defaults is granted. Add a permission here only when the shell itself starts calling a Tauri command or a plugin.",
+  "description": "The window is a webview loader. core:default keeps the existing tray/media behaviour; dialog:default backs the tauri-plugin-dialog folder picker the shell opens for local-library import. The app's own commands (pick_music_folder, scan_music_folder) are invoked from the web glue and need no extra grant.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:default"]
 }

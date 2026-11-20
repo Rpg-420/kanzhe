@@ -32,8 +32,27 @@ const socketUsers = new Map<import('ws').WebSocket, string>();
  */
 const mutedRooms = new Map<string, Set<string>>();
 
+/** roomId → user ids with at least one live socket here (merged across replicas). */
+const presence = new Map<string, Set<string>>();
+
+function setPresence(roomId: string, userId: string, online: boolean, publish = true): boolean {
+  const set = presence.get(roomId) ?? new Set<string>();
+  const before = set.has(userId);
+  if (online) set.add(userId);
+  else set.delete(userId);
+  if (set.size === 0) presence.delete(roomId);
+  else presence.set(roomId, set);
+  if (publish && before !== online) void publishRoomEvent({ kind: 'presence', roomId, userId, online });
+  return before !== online;
+}
+
 export function isMemberMuted(roomId: string, userId: string): boolean {
   return mutedRooms.get(roomId)?.has(userId) ?? false;
+}
+
+/** Whether this listener has a live socket in this room on any replica. */
+export function isMemberOnline(roomId: string, userId: string): boolean {
+  return presence.get(roomId)?.has(userId) ?? false;
 }
 
 /** Host moderation: mute or unmute a member in the given room. */
@@ -100,6 +119,7 @@ export async function broadcastRoom(roomId: string, publish = true) {
         id: m.userId,
         displayName: m.user.displayName,
         muted: isMemberMuted(roomId, m.userId),
+        online: isMemberOnline(roomId, m.userId),
       })),
       queue: room.queue.map((q) => ({
         id: q.id,
@@ -146,6 +166,9 @@ export async function registerRoomWs(app: FastifyInstance) {
       void broadcastRoom(roomId, false);
     },
     onKick: (userId, code, reason) => closeSocketsForUser(userId, code ?? 4403, reason ?? 'removed by host', false),
+    onPresence: (roomId, userId, online) => {
+      if (setPresence(roomId, userId, online, false)) void broadcastRoom(roomId, false);
+    },
   });
   await app.register(websocket);
   app.get('/api/v1/rooms/ws', { websocket: true }, (socket: import('ws').WebSocket) => {
@@ -171,6 +194,7 @@ export async function registerRoomWs(app: FastifyInstance) {
       if (!member) { socket.close(4404, 'not in a room'); return; }
       roomId = member.roomId;
       socketUsers.set(socket, user.id);
+      setPresence(roomId, user.id, true);
       const channel = channels.get(roomId) ?? { sockets: new Set() };
       channel.sockets.add(socket);
       channels.set(roomId, channel);
@@ -201,7 +225,9 @@ export async function registerRoomWs(app: FastifyInstance) {
         }
         if (current.roomId !== roomId) {
           detach(socket, roomId);
+          setPresence(roomId, user.id, false);
           roomId = current.roomId;
+          setPresence(roomId, user.id, true);
           const switched = channels.get(roomId) ?? { sockets: new Set() };
           switched.sockets.add(socket);
           channels.set(roomId, switched);
@@ -274,6 +300,11 @@ export async function registerRoomWs(app: FastifyInstance) {
       socketUsers.delete(socket);
       // Empty channels used to stay in the map forever (one per room ever opened).
       detach(socket, roomId);
+      if (roomId) {
+        const stillHere = [...(channels.get(roomId)?.sockets ?? [])]
+          .some((ws) => socketUsers.get(ws) === user?.id);
+        if (!stillHere && user) setPresence(roomId, user.id, false);
+      }
     });
   });
 }

@@ -329,6 +329,25 @@ model PlayEvent {
   @@index([userId, playedAt])
 }
 
+/**
+ * Two-person approval for destructive admin operations. A write proposes a
+ * decision; a *different* admin with the same module permission approves it.
+ */
+model Approval {
+  id          String   @id @default(uuid())
+  kind        String
+  resourceId  String
+  payload     String
+  requestedBy String
+  approvedBy  String?
+  status      String   @default("PENDING")
+  createdAt   DateTime @default(now())
+  decidedAt   DateTime?
+
+  @@index([status, createdAt])
+  @@index([kind, resourceId])
+}
+
 /** Zero-hit searches, used to decide which source to add next. */
 model SearchQuery {
   id          String   @id @default(uuid())

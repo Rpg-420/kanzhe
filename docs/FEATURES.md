@@ -11,6 +11,8 @@
 - ✅ playback speed 0.75×–2× (`preservesPitch`, safe on every source)
 - ✅ smart shuffle: recently heard tracks move to the tail of the next shuffled
   pass instead of turning up immediately again
+- ✅ waveform-aware crossfade: a track that fades into silence uses a shorter
+  overlap; measured loudness is normalised through the Web Audio trim
 - ✅ crossfade (0/2/4/6/8/12s, two decks) + a **3-band** equaliser (±12 dB on
   low/mid/high, with flat/bass/vocal/bright presets) — both run the element through
   Web Audio (`MediaElementSource`), so they engage only behind the same-origin media
@@ -49,6 +51,13 @@
   listeners actually looked for
 - ✅ Reactions on public playlists (❤🔥⭐👏, one per listener, changeable);
   reactions are included in backups
+- ✅ Personal search correction ("did you mean") from normalised edit distance
+- ✅ Sourcer circuit breaker + fixture contract tests (no live network in CI)
+- ✅ Monthly recap builder and admin JSON route for the Telegram bot
+- ✅ Listen-together room presence dots, merged across replicas via NOTIFY
+- ✅ Two-person approvals for destructive admin work and configurable data
+  retention with dry-run; bulk track edit/delete/CSV and saved filters
+- ✅ Desktop native folder picker → existing local-library import pipeline
 - ✅ Mobile queues likes/plays/add-to-playlist while offline and replays them
   with backoff when the device reconnects
 - ✅ Personal Wrapped — a year of real play events (`/api/v1/me/wrapped`, web `/wrapped`)
@@ -69,8 +78,9 @@
   with a delivery log, retry/DLQ and a background retry sweep
 - Runtime config flags (e.g. registration on/off) changeable without redeploy ✅
 - ✅ Per-module ACL (roles × modules × read/write) ✅ · admin audit log + CSV export + retention ✅
-- ✅ Optional TOTP 2FA (`/me/totp/*`) + self-service account export and session
-  list/revoke (`/me/account/export`, `/me/sessions`) ✅
+- ✅ Optional TOTP 2FA (`/me/totp/*`) with a `/profile/security` setup page and
+  an admin warning for privileged accounts without enrolment; self-service
+  account export and session list/revoke (`/me/account/export`, `/me/sessions`) ✅
 - ✅ Request correlation ids and structured access logs; `/admin/metrics`
   counters guarded by the analytics permission ✅
 - Scheduled jobs (source runs, backups, auto-playlists) with run-now/toggle ✅ · JSON backups

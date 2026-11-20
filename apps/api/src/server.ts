@@ -48,6 +48,10 @@ import { registerSearchInsightRoutes } from './search-insights';
 import { registerReactionRoutes } from './reactions';
 import { registerObservability, registerMetricsRoutes } from './observability';
 import { registerAccountRoutes } from './account';
+import { registerApprovalRoutes } from './approvals';
+import { registerRetentionRoutes } from './retention';
+import { registerBulkRoutes } from './bulk';
+import { registerRecapRoutes } from './recap-routes';
 
 const VERSION = (() => {
   // One source of truth: the workspace manifest. `VERSION` had drifted to
@@ -237,6 +241,10 @@ await registerSearchInsightRoutes(app);
 await registerReactionRoutes(app);
 await registerMetricsRoutes(app);
 await registerAccountRoutes(app);
+await registerApprovalRoutes(app);
+await registerRetentionRoutes(app);
+await registerBulkRoutes(app);
+await registerRecapRoutes(app);
 await registerSourceHealthRoutes(app);
 await registerCommentRoutes(app);
 await registerPlaylistRuleRoutes(app);
