@@ -27,6 +27,10 @@ import { requirePermission } from './acl';
 const BACKUP_DIR = path.resolve(process.cwd(), 'backups');
 const NAME_RE = /^[A-Za-z0-9._-]+\.json$/;
 const ALGORITHM = 'aes-256-gcm';
+const ENVELOPE_FORMAT = 'jamio-backup-encrypted-v1';
+
+/** Bump when the on-disk snapshot layout changes incompatibly. */
+export const BACKUP_VERSION = 3;
 
 /**
  * Model → snapshot key, in restore-safe dependency order (parents first). The
@@ -78,13 +82,13 @@ export const BACKUP_EXCLUDED_MODELS = [
 ] as const;
 
 /** The subset of Prisma's delegate surface a restore needs, so one map can cover every table. */
-interface TableDelegate {
+export interface TableDelegate {
   createMany(args: { data: never[]; skipDuplicates?: boolean }): Promise<{ count: number }>;
   deleteMany(args?: Record<string, never>): Promise<{ count: number }>;
   count(): Promise<number>;
 }
 
-const DELEGATES: Record<string, TableDelegate> = {
+export const DELEGATES: Record<string, TableDelegate> = {
   users: prisma.user as unknown as TableDelegate,
   artists: prisma.artist as unknown as TableDelegate,
   tracks: prisma.track as unknown as TableDelegate,
@@ -129,7 +133,7 @@ function encrypt(body: string, key: Buffer): string {
   const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
   const data = Buffer.concat([cipher.update(body, 'utf8'), cipher.final()]);
   return JSON.stringify({
-    format: 'jamio-backup-encrypted-v1',
+    format: ENVELOPE_FORMAT,
     iv: iv.toString('base64'),
     tag: cipher.getAuthTag().toString('base64'),
     data: data.toString('base64'),
@@ -138,7 +142,7 @@ function encrypt(body: string, key: Buffer): string {
 
 export function decryptBackup(body: string, key: Buffer): string {
   const envelope = JSON.parse(body) as { format?: string; iv?: string; tag?: string; data?: string };
-  if (envelope.format !== 'jamio-backup-encrypted-v1' || !envelope.iv || !envelope.tag || !envelope.data) {
+  if (envelope.format !== ENVELOPE_FORMAT || !envelope.iv || !envelope.tag || !envelope.data) {
     throw new Error('not an encrypted backup');
   }
   const decipher = crypto.createDecipheriv(ALGORITHM, key, Buffer.from(envelope.iv, 'base64'));
@@ -189,7 +193,7 @@ export async function createBackup(): Promise<{ file: string; bytes: number; cou
   const name = `jamio-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
   const file = path.join(BACKUP_DIR, name);
   const plaintext = JSON.stringify({
-    version: 3,
+    version: BACKUP_VERSION,
     createdAt: new Date().toISOString(),
     encrypted: Boolean(key),
     restorable: Boolean(key),
@@ -213,36 +217,67 @@ function listBackups(): Array<{ name: string; bytes: number; createdAt: string }
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-/** Read + decrypt a snapshot, validating only the shape a restore relies on. */
-export async function readBackupFile(name: string): Promise<{
+export interface BackupContents {
   version: number;
   createdAt: string;
   encrypted: boolean;
   restorable: boolean;
   data: Record<string, Array<Record<string, unknown>>>;
-}> {
-  if (!NAME_RE.test(name)) throw new Error('bad backup name');
-  const file = path.join(BACKUP_DIR, name);
-  if (!fs.existsSync(file)) throw new Error('backup not found');
-  let body = await fs.promises.readFile(file, 'utf8');
-  const key = backupKey();
-  if (body.trimStart().startsWith('{')) {
-    const probe = JSON.parse(body) as { format?: string };
-    if (probe.format === 'jamio-backup-encrypted-v1') {
-      if (!key) throw new Error('this backup is encrypted and JAMIO_BACKUP_KEY is not set');
-      body = decryptBackup(body, key);
+}
+
+function parseJson(text: string): { format?: string; version?: number; createdAt?: string; encrypted?: boolean; restorable?: boolean; data?: Record<string, unknown> } {
+  try {
+    return JSON.parse(text) as ReturnType<typeof parseJson>;
+  } catch {
+    throw new Error('not a Jamio backup (invalid JSON)');
+  }
+}
+
+/**
+ * Validate + decode a snapshot body. Pure: no disk and no database, so the
+ * restore contract is unit-testable without Postgres. The HTTP route and the
+ * file reader both go through this one function — a body accepted here is a
+ * body `restoreBackup` can actually write.
+ */
+export function parseBackupBody(body: string): BackupContents {
+  let text = body;
+  const probe = parseJson(text);
+  if (probe && typeof probe === 'object' && probe.format === ENVELOPE_FORMAT) {
+    const key = backupKey();
+    if (!key) throw new Error('this backup is encrypted and JAMIO_BACKUP_KEY is not set');
+    text = decryptBackup(text, key);
+  }
+  const parsed = parseJson(text);
+  if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
+    throw new Error('not a Jamio backup');
+  }
+  if (
+    typeof parsed.version !== 'number' || !Number.isInteger(parsed.version) ||
+    parsed.version < 1 || parsed.version > BACKUP_VERSION
+  ) {
+    throw new Error('unknown backup version');
+  }
+  for (const [key, value] of Object.entries(parsed.data)) {
+    if (!(key in DELEGATES)) throw new Error(`unknown table in backup: ${key}`);
+    if (!Array.isArray(value) || value.some((row) => row === null || typeof row !== 'object' || Array.isArray(row))) {
+      throw new Error(`bad rows for table: ${key}`);
     }
   }
-  const parsed = JSON.parse(body) as { version?: number; createdAt?: string; encrypted?: boolean; restorable?: boolean; data?: Record<string, unknown> };
-  if (!parsed.data || typeof parsed.data !== 'object') throw new Error('not a Jamio backup');
-  if (typeof parsed.version !== 'number' || parsed.version < 1) throw new Error('unknown backup version');
   return {
     version: parsed.version,
-    createdAt: parsed.createdAt ?? '',
+    createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : '',
     encrypted: Boolean(parsed.encrypted),
     restorable: Boolean(parsed.restorable),
     data: parsed.data as Record<string, Array<Record<string, unknown>>>,
   };
+}
+
+/** Read + decrypt a snapshot from the backup directory, validating its shape. */
+export async function readBackupFile(name: string): Promise<BackupContents> {
+  if (!NAME_RE.test(name)) throw new Error('bad backup name');
+  const file = path.join(BACKUP_DIR, name);
+  if (!fs.existsSync(file)) throw new Error('backup not found');
+  return parseBackupBody(await fs.promises.readFile(file, 'utf8'));
 }
 
 export interface RestoreReport {
@@ -294,9 +329,13 @@ export async function restoreBackup(
 
   await prisma.$transaction(async () => {
     if (mode === 'replace') {
+      // Never clear a table the backup did not explicitly include — otherwise a
+      // partial snapshot would erase unrelated live rows. `key in data` also
+      // counts an empty array, i.e. "this table should be empty after restore".
+      const included = new Set(BACKUP_TABLES.filter(([, key]) => key in backup.data).map(([, key]) => key));
       for (const [, key] of [...BACKUP_TABLES].reverse()) {
         const delegate = DELEGATES[key];
-        if (delegate) await delegate.deleteMany();
+        if (delegate && included.has(key)) await delegate.deleteMany();
       }
     }
     for (const [, key] of BACKUP_TABLES) {
@@ -316,7 +355,7 @@ export async function restoreBackup(
 }
 
 /** A snapshot taken without JAMIO_BACKUP_KEY has no password hashes; never restore a blank one. */
-function sanitizeRestoredUsers(rows: Array<Record<string, unknown>>, needingReset: string[]): Array<Record<string, unknown>> {
+export function sanitizeRestoredUsers(rows: Array<Record<string, unknown>>, needingReset: string[]): Array<Record<string, unknown>> {
   return rows.map((row) => {
     // hashPassword() produces exactly `32-hex-salt:128-hex-scrypt-hash`.
     // A backup whose hash does not match this shape is treated as stripped.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeLrcIndex, hasSyncedTags, parseLrc } from './lrc';
+import { activeLrcIndex, activeLrcWord, hasSyncedTags, hasWordTags, parseLrc, parseWordTags } from './lrc';
 
 test('parseLrc ignores empty, missing and untagged (plain) lyrics', () => {
   assert.deepEqual(parseLrc(''), []);
@@ -57,4 +57,36 @@ test('activeLrcIndex lights a line up within the lead window', () => {
   const lines = parseLrc('[00:10.00] cue');
   assert.equal(activeLrcIndex(lines, 9.9), 0, 'within 0.25s lead');
   assert.equal(activeLrcIndex(lines, 9.5), -1, 'outside the lead window');
+});
+
+test('word-level LRC keeps timed words and strips their tags from the line text', () => {
+  const raw = '[00:12.00]<00:12.00>hello<00:12.50> world';
+  assert.equal(hasWordTags(raw), true);
+  assert.equal(hasWordTags('[00:12] plain'), false);
+  const lines = parseLrc(raw);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].at, 12);
+  assert.equal(lines[0].text, 'hello world');
+  assert.deepEqual(lines[0].words, [
+    { text: 'hello', at: 12, until: 12.5 },
+    { text: 'world', at: 12.5, until: 13.1 },
+  ]);
+});
+
+test('parseWordTags bounds the last word and ignores empty segments', () => {
+  const words = parseWordTags('<00:01.00>one<00:01.50><00:02.00>two');
+  assert.deepEqual(words.map((w) => w.text), ['one', 'two']);
+  assert.equal(words[0].until, 2, 'a skipped tag still bounds the word');
+  assert.ok(words[1].until > words[1].at);
+});
+
+test('activeLrcWord tracks the audible word and returns -1 without cues', () => {
+  const line = parseLrc('[00:12.00]<00:12.00>hello<00:12.50> world')[0];
+  assert.equal(activeLrcWord(line, 11.9), -1);
+  assert.equal(activeLrcWord(line, 12), 0);
+  assert.equal(activeLrcWord(line, 12.4), 0);
+  assert.equal(activeLrcWord(line, 12.5), 1);
+  assert.equal(activeLrcWord(line, 99), -1);
+  assert.equal(activeLrcWord(undefined, 12), -1);
+  assert.equal(activeLrcWord({ at: 1, text: 'plain' }, 1), -1);
 });

@@ -22,8 +22,8 @@ interface RoomMessage {
 interface RoomState {
   inRoom: boolean;
   room?: {
-    code: string; title: string; host: string;
-    members: string[];
+    code: string; title: string; host: string; hostId: string;
+    members: Array<{ id: string; displayName: string; muted: boolean }>;
     messages?: RoomMessage[];
     queue: Array<{ id: string; addedBy: string; startedAt?: string | null; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
   };
@@ -34,7 +34,7 @@ interface RoomState {
 const mergeMessages = mergeRoomMessages;
 
 export default function RoomPage() {
-  const { t: tr, num } = useLocale();
+  const { t: tr, num, locale } = useLocale();
   const trRef = useRef(tr);
   trRef.current = tr;
   const player = usePlayer();
@@ -229,6 +229,7 @@ export default function RoomPage() {
   };
 
   const front = state?.inRoom ? state.room?.queue?.[0] : undefined;
+  const isHost = !!state?.inRoom && !!state.room && state.room.hostId === meId;
   const roomTracks: PlayerTrack[] = (state?.inRoom ? state.room?.queue ?? [] : []).map((q) => ({
     id: q.track.id,
     title: q.track.title,
@@ -369,8 +370,45 @@ export default function RoomPage() {
               </div>
             </div>
             <p style={{ color: 'var(--muted)', fontSize: 13, margin: '8px 0 0' }}>
-              {tr('hostMembers', { host: state.room.host, n: num(state.room.members.length), names: state.room.members.join(tr('listSeparator')) })}
+              {tr('hostMembers', { host: state.room.host, n: num(state.room.members.length), names: state.room.members.map((m) => m.displayName).join(tr('listSeparator')) })}
             </p>
+            {/* Moderation is host-only: the server rechecks Room.hostId on every
+                call, so a hidden button is never the actual authorization. */}
+            {isHost && state.room.members.length > 1 && (
+              <div style={{ marginTop: 10, display: 'grid', gap: 4 }}>
+                <b style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  {locale === 'fa' ? 'مدیریت اعضا' : 'Member moderation'}
+                </b>
+                {state.room.members.filter((m) => m.id !== meId).map((m) => (
+                  <div key={m.id} style={{ ...row, padding: '4px 0' }}>
+                    <span>
+                      {m.displayName}{' '}
+                      {m.muted && (
+                        <span style={{ color: 'var(--muted)', fontSize: 11 }}>
+                          ({locale === 'fa' ? 'میوت' : 'muted'})
+                        </span>
+                      )}
+                    </span>
+                    <span style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        style={btnGhost}
+                        onClick={() => api(`/api/v1/rooms/members/${encodeURIComponent(m.id)}/mute`, { muted: !m.muted })}
+                        aria-label={`${m.muted ? (locale === 'fa' ? 'آزاد کردن' : 'Unmute') : (locale === 'fa' ? 'میوت' : 'Mute')}: ${m.displayName}`}
+                      >
+                        {m.muted ? (locale === 'fa' ? 'آزاد کردن' : 'Unmute') : (locale === 'fa' ? 'میوت' : 'Mute')}
+                      </button>
+                      <button
+                        style={btnGhost}
+                        onClick={() => api(`/api/v1/rooms/members/${encodeURIComponent(m.id)}/kick`)}
+                        aria-label={`${locale === 'fa' ? 'اخراج' : 'Kick'}: ${m.displayName}`}
+                      >
+                        {locale === 'fa' ? 'اخراج' : 'Kick'}
+                      </button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
 
           <section style={card}>

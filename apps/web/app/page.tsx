@@ -7,13 +7,14 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { activeLrcIndex, formatDuration, parseLrc, streamProxyUrl, type LrcLine, type Track } from '@jamiomusic/core';
+import { activeLrcIndex, activeLrcWord, formatDuration, parseLrc, streamProxyUrl, type LrcLine, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from './i18n';
 import { usePlayer, usePlayerPosition } from './player';
 import { WaveformSeekBar } from './waveform-seek';
 import { SoundPanel } from './sound-panel';
 import { SearchBox } from './search-box';
 import { RadioButton } from './radio-button';
+import { TrackQueueMenu } from './track-queue-menu';
 import { VoiceSearchButton } from './voice-search';
 import { accentVars, useCoverAccent } from './cover-color';
 import { API, api, downloadUrl } from './api';
@@ -838,12 +839,7 @@ export default function PlayerPage() {
               <button title={tr('pinOfflineTitle')} aria-label={tr('pinOfflineTitle')} aria-pressed={isPinned(track)} style={isPinned(track) ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}
                 onClick={() => (isPinned(track) ? unpin(pinUrl(track)) : pinOffline(track))}>📌</button>
               <RadioButton track={track} style={btnGhost} />
-              {/* Queue controls: the engine keeps one row per track, so a second
-                  click is a no-op and the notice says so implicitly. */}
-              <button title={tr('queueNextAction')} aria-label={tr('queueNextAction')} style={btnGhost}
-                onClick={() => player.queueNext(track)}>⏭＋</button>
-              <button title={tr('queueAddAction')} aria-label={tr('queueAddAction')} style={btnGhost}
-                onClick={() => player.enqueue(track)}>＋</button>
+              <TrackQueueMenu track={track} />
               <button
                 title={likedIds.has(track.id) ? tr('unlikeTitle') : tr('likeTitle')}
                 aria-label={likedIds.has(track.id) ? tr('unlikeTitle') : tr('likeTitle')}
@@ -945,7 +941,18 @@ function LyricsSheet({ cues, raw, onClose }: { cues: LrcLine[]; raw: string | nu
                   transition: 'all .25s ease',
                 }}
               >
-                {line.text || '♪'}
+                {i === activeLine && line.words?.length
+                  ? line.words.map((word, wi) => (
+                      <span
+                        key={wi}
+                        style={{
+                          marginInlineEnd: '0.25em',
+                          color: wi === activeLrcWord(line, position) ? '#1db9a3' : 'inherit',
+                          borderBottom: wi === activeLrcWord(line, position) ? '2px solid currentColor' : 'none',
+                        }}
+                      >{word.text}</span>
+                    ))
+                  : (line.text || '♪')}
               </div>
             ))
           : <p style={{ color: 'var(--muted)' }}>{raw ? raw.trim() : tr('lyricsMissing')}</p>}

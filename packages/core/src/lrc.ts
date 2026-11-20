@@ -10,13 +10,53 @@
  * caller renders them as-is via `hasSyncedTags`.
  */
 
+export interface LrcWord {
+  /** Word start in seconds. */
+  at: number;
+  /** Word end in seconds (next word tag, or a short tail estimate). */
+  until: number;
+  text: string;
+}
+
 export interface LrcLine {
   /** Cue time in seconds. */
   at: number;
   text: string;
+  /** Word-level timings when the LRC uses Apple/QQ-style `<mm:ss.cc>` tags. */
+  words?: LrcWord[];
 }
 
 const TIME_TAG = /\[(\d+):(\d+(?:\.\d+)?)\]/g;
+// Word tags are stripped from the plain text today; keep them for karaoke mode.
+const WORD_TAG = /<(\d{1,2}):(\d{1,2}(?:\.\d+)?)>/g;
+const ANY_BRACKET = /\[[^\]]*\]/g;
+
+function tagSeconds(match: RegExpMatchArray): number {
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/** True when an LRC carries word-level `<mm:ss.cc>` cues. */
+export function hasWordTags(raw: string | null | undefined): boolean {
+  return !!raw && /<\d{1,2}:\d{1,2}(?:\.\d+)?>/.test(raw);
+}
+
+/**
+ * Turn `<00:12.00>hello<00:12.50> world` into timed words. The last word gets
+ * a short estimated tail since there is no following tag to bound it.
+ */
+export function parseWordTags(payload: string): LrcWord[] {
+  const tags = [...payload.matchAll(WORD_TAG)];
+  const entries = tags.map((tag, i) => {
+    const start = (tag.index ?? 0) + tag[0].length;
+    const end = i + 1 < tags.length ? tags[i + 1].index ?? payload.length : payload.length;
+    return { text: payload.slice(start, end).replace(ANY_BRACKET, '').trim(), at: tagSeconds(tag) };
+  }).filter((entry) => entry.text.length > 0);
+  return entries.map((entry, i) => {
+    const estimate = Math.max(0.3, Math.min(1.5, entry.text.length * 0.12));
+    const until = i + 1 < entries.length ? entries[i + 1].at : entry.at + estimate;
+    return { text: entry.text, at: entry.at, until: Math.max(until, entry.at + 0.05) };
+  });
+}
 
 /** True when `raw` carries at least one `[mm:ss…]` timestamp. */
 export function hasSyncedTags(raw: string | null | undefined): boolean {
@@ -30,11 +70,17 @@ export function parseLrc(raw: string | null | undefined): LrcLine[] {
   for (const line of (raw as string).split(/\r?\n/)) {
     const times = [...line.matchAll(TIME_TAG)];
     if (times.length === 0) continue; // metadata-only or blank line
-    const text = line
-      .replace(/\[[^\]]*\]/g, '')
-      .replace(/<\d{1,2}:\d{1,2}(?::\d{1,2})?(?:\.\d+)?>/g, '')
+    const payload = line.replace(TIME_TAG, '');
+    const words = parseWordTags(payload);
+    const text = payload
+      .replace(WORD_TAG, '')
+      .replace(ANY_BRACKET, '')
       .trim();
-    for (const match of times) out.push({ at: Number(match[1]) * 60 + Number(match[2]), text });
+    for (const match of times) {
+      out.push(words.length
+        ? { at: tagSeconds(match), text, words }
+        : { at: tagSeconds(match), text });
+    }
   }
   return out.sort((a, b) => a.at - b.at);
 }
@@ -51,4 +97,17 @@ export function activeLrcIndex(lines: LrcLine[], position: number, lead = 0.25):
     else break;
   }
   return idx;
+}
+
+/**
+ * Index of the word highlighted right now inside one timed line, or -1 when
+ * the line has no word cues or the position is outside them.
+ */
+export function activeLrcWord(line: LrcLine | undefined, position: number): number {
+  if (!line?.words?.length) return -1;
+  for (let i = 0; i < line.words.length; i += 1) {
+    const word = line.words[i];
+    if (position >= word.at && position < word.until) return i;
+  }
+  return -1;
 }

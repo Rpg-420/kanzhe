@@ -103,10 +103,20 @@ After changing the Persian search normaliser
 cd apps/api && npx tsx scripts/backfill-search-text.ts
 ```
 
+## Developer API examples
+
+[`examples/`](examples/README.md) has small, runnable clients for the public
+HTTP API — **curl**, **Node (`fetch`)** and **Python (`urllib`)** — each showing
+track search, track detail and playlist creation with an `x-api-key` header.
+Playlist writes need a key with the `personal:read` scope; the full reference
+is the Swagger UI below.
+
 ## Docs
 
 - **API reference** — live Swagger UI at `http://localhost:4001/docs`
   (OpenAPI JSON at `/docs/json`)
+- [examples/README.md](examples/README.md) — runnable `x-api-key` examples
+  (curl, Node, Python): search, track detail, create playlist
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — full technical architecture
 - [docs/FEATURES.md](docs/FEATURES.md) — feature set & priorities
 - [docs/IDEAS-BACKLOG.md](docs/IDEAS-BACKLOG.md) — long-term ideas backlog

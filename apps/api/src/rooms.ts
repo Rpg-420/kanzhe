@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { hasPersonalAccess } from './acl';
-import { broadcastRoom, broadcastRoomMessage, closeSocketsForUser } from './rooms-ws';
+import { broadcastRoom, broadcastRoomMessage, closeSocketsForUser, isMemberMuted, setMemberMuted, clearRoomMutes } from './rooms-ws';
 
 /**
  * Listen Together v1 — shared rooms. Host creates a room, members join by code,
@@ -23,6 +23,7 @@ export async function pruneEmptyRooms(maxAgeHours = 24): Promise<number> {
   });
   if (stale.length === 0) return 0;
   const result = await prisma.room.deleteMany({ where: { id: { in: stale.map((room) => room.id) } } });
+  for (const room of stale) clearRoomMutes(room.id);
   return result.count;
 }
 
@@ -32,6 +33,37 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     // Rooms/chat are personal data: a key needs explicit personal:read scope.
     return user && hasPersonalAccess(user) ? user : null;
   };
+
+  /**
+   * Public directory of active rooms. Codes are deliberately NOT returned:
+   * joining is still by invitation only, this just makes "what is on" visible.
+   */
+  app.get('/api/v1/rooms', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const rooms = await prisma.room.findMany({
+      select: {
+        id: true,
+        title: true,
+        hostId: true,
+        host: { select: { displayName: true } },
+        createdAt: true,
+        _count: { select: { members: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+    return {
+      rooms: rooms.map((room) => ({
+        id: room.id,
+        title: room.title,
+        hostId: room.hostId,
+        host: room.host.displayName,
+        members: room._count.members,
+        createdAt: room.createdAt.getTime(),
+      })),
+    };
+  });
 
   app.post('/api/v1/rooms', async (req, reply) => {
     const user = await me(req);
@@ -105,7 +137,12 @@ export async function registerRoomRoutes(app: FastifyInstance) {
         code: room.code,
         title: room.title,
         host: room.host.displayName,
-        members: room.members.map((m) => m.user.displayName),
+        hostId: room.hostId,
+        members: room.members.map((m) => ({
+          id: m.userId,
+          displayName: m.user.displayName,
+          muted: isMemberMuted(room.id, m.userId),
+        })),
         // Newest-first query keeps the cap on the latest messages; the UI wants
         // them oldest-first so the conversation reads top to bottom.
         messages: [...room.messages].reverse().map((message) => ({
@@ -160,6 +197,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     if (!member) return reply.code(400).send({ error: 'در اتاقی نیستی.' });
+    if (isMemberMuted(member.roomId, user.id)) return reply.code(403).send({ error: 'این عضو میوت شده است.' });
     const { body } = (req.body ?? {}) as { body?: unknown };
     const text = typeof body === 'string' ? body.trim() : '';
     if (!text) return reply.code(400).send({ error: 'پیام خالی است.' });
@@ -183,6 +221,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     if (!member) return reply.code(400).send({ error: 'در اتاقی نیستی.' });
+    if (isMemberMuted(member.roomId, user.id)) return reply.code(403).send({ error: 'این عضو میوت شده است.' });
     const { trackId } = (req.body ?? {}) as { trackId?: string };
     const track = trackId ? await prisma.track.findUnique({ where: { id: trackId } }) : null;
     if (!track) return reply.code(404).send({ error: 'track not found' });
@@ -223,11 +262,58 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /**
+   * Host-only moderation. `Room.hostId` is the single source of truth: hiding
+   * the buttons in the UI is cosmetic, the server always re-checks it. Mute is
+   * enforced on both transports (REST here, WebSocket in rooms-ws.ts).
+   */
+  async function hostRoom(userId: string) {
+    const member = await prisma.roomMember.findUnique({ where: { userId } });
+    if (!member) return null;
+    const room = await prisma.room.findUnique({ where: { id: member.roomId } });
+    return room && room.hostId === userId ? room : null;
+  }
+
+  app.post('/api/v1/rooms/members/:userId/mute', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { userId } = req.params as { userId: string };
+    if (userId === user.id) return reply.code(400).send({ error: 'نمی‌توانی خودت را میوت کنی.' });
+    const room = await hostRoom(user.id);
+    if (!room) return reply.code(403).send({ error: 'فقط میزبان می‌تواند اعضا را میوت کند.' });
+    const target = await prisma.roomMember.findUnique({ where: { userId } });
+    if (!target || target.roomId !== room.id) return reply.code(404).send({ error: 'عضو پیدا نشد.' });
+    const { muted } = (req.body ?? {}) as { muted?: unknown };
+    const next = muted !== false;
+    setMemberMuted(room.id, userId, next);
+    await broadcastRoom(room.id);
+    return { ok: true, muted: next };
+  });
+
+  app.post('/api/v1/rooms/members/:userId/kick', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { userId } = req.params as { userId: string };
+    if (userId === user.id) return reply.code(400).send({ error: 'نمی‌توانی خودت را اخراج کنی.' });
+    const room = await hostRoom(user.id);
+    if (!room) return reply.code(403).send({ error: 'فقط میزبان می‌تواند عضوی را اخراج کند.' });
+    const target = await prisma.roomMember.findUnique({ where: { userId } });
+    if (!target || target.roomId !== room.id) return reply.code(404).send({ error: 'عضو پیدا نشد.' });
+    await prisma.roomMember.delete({ where: { userId } });
+    setMemberMuted(room.id, userId, false);
+    // Kick must be immediate: close the socket so the removed member stops
+    // receiving snapshots and cannot act until they explicitly rejoin.
+    closeSocketsForUser(userId, 4403, 'removed by host');
+    await broadcastRoom(room.id);
+    return { ok: true };
+  });
+
   app.post('/api/v1/rooms/leave', async (req, reply) => {
     const user = await me(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     await prisma.roomMember.deleteMany({ where: { userId: user.id } });
+    if (member) setMemberMuted(member.roomId, user.id, false);
     // Close the live socket too: leaving over REST used to leave the socket
     // bound to the room, so the ex-member kept receiving snapshots and could
     // still queue tracks / chat until the tab was closed.

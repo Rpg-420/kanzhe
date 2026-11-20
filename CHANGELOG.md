@@ -6,6 +6,18 @@ semantic versioning and this file tracks work against `main` (unreleased).
 
 ## [Unreleased]
 
+### Desktop close-to-tray + developer API examples (2026-11-20)
+
+**Added**
+- Desktop shell: the window's ✕ now hides to the system tray
+  (`WindowEvent::CloseRequested` → `prevent_close()` + `hide()`), the new
+  «نمایش پنجره» item calls `show()`/`set_focus()` on the main window, and
+  «خروج» remains the real `app.exit(0)`.
+- `examples/` — runnable public-API clients (curl, Node `fetch`, Python
+  `urllib`) using the `x-api-key` header: track search, track detail and
+  playlist creation (playlist writes need a key scoped `personal:read`).
+  Linked from `README.md`.
+
 ### Phase 7 — adaptive bitrate, OLED, queue from chat (2026-11-17)
 
 **Added**

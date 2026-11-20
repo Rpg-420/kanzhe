@@ -12,6 +12,7 @@ import { formatDuration, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { usePlayer } from '../../player';
 import { RadioButton } from '../../radio-button';
+import { TrackQueueMenu } from '../../track-queue-menu';
 import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { api, API, authHeaders } from '../../api';
@@ -409,6 +410,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
                     {item.track.duration ? <> · <span dir="ltr">{formatDuration(item.track.duration, locale)}</span></> : ''}
                   </span>
                 </button>
+                <TrackQueueMenu track={item.track} />
                 <RadioButton track={item.track} style={{ ...iconBtn, padding: '4px 10px', fontSize: 12 }} />
                 {data.canEdit && (
                   <span style={{ display: 'inline-flex', gap: 4 }}>

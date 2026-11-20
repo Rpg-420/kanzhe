@@ -3,10 +3,11 @@
 
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, WindowEvent};
 
 /// Menu id of the "change server address" item, matched in `dispatch`.
 const CHANGE_SERVER: &str = "change-server";
+const SHOW_WINDOW: &str = "show-window";
 const PLAY_PAUSE: &str = "play-pause";
 const NEXT_TRACK: &str = "next-track";
 const PREV_TRACK: &str = "prev-track";
@@ -50,6 +51,9 @@ const CHANGE_SERVER_JS: &str = r#"
 /// behaves the same regardless of where the listener clicks it.
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu> {
     let change_server = MenuItem::with_id(app, CHANGE_SERVER, "تغییر آدرس سرور…", true, None::<&str>)?;
+    // Minimize-to-tray needs a way back: this is the tray item that restores the
+    // window (and also available in the menubar, where it is equally harmless).
+    let show_window = MenuItem::with_id(app, SHOW_WINDOW, "نمایش پنجره", true, None::<&str>)?;
     let play_pause = MenuItem::with_id(app, PLAY_PAUSE, "پخش / توقف", true, None::<&str>)?;
     let next = MenuItem::with_id(app, NEXT_TRACK, "آهنگ بعدی", true, None::<&str>)?;
     let prev = MenuItem::with_id(app, PREV_TRACK, "آهنگ قبلی", true, None::<&str>)?;
@@ -57,7 +61,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu> {
     let player_menu = Submenu::with_items(app, "پخش", true, &[&play_pause, &next, &prev])?;
     // macOS only allows submenus in the global menubar; the app submenu keeps
     // the address/quit actions reachable on every platform.
-    let app_menu = Submenu::with_items(app, "Jamio Music", true, &[&change_server, &quit])?;
+    let app_menu = Submenu::with_items(app, "Jamio Music", true, &[&show_window, &change_server, &quit])?;
     Menu::with_items(app, &[&app_menu, &player_menu])
 }
 
@@ -68,6 +72,12 @@ fn dispatch(app: &AppHandle, id: &str) {
         CHANGE_SERVER => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
                 let _ = window.eval(CHANGE_SERVER_JS);
+            }
+        }
+        SHOW_WINDOW => {
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                let _ = window.show();
+                let _ = window.set_focus();
             }
         }
         PLAY_PAUSE => {
@@ -135,6 +145,14 @@ fn main() {
             Ok(())
         })
         .on_menu_event(|app, event| dispatch(app, &event.id().0))
+        // The window's ✕ minimises to the tray instead of exiting; the tray's
+        // «نمایش پنجره» restores it and «خروج» remains the real quit.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running the Jamio Music desktop shell");
 }

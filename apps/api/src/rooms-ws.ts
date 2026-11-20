@@ -24,6 +24,36 @@ interface Channel {
 const channels = new Map<string, Channel>(); // roomId → sockets
 /** socket → authenticated user id, so a REST `leave` can close the live socket. */
 const socketUsers = new Map<import('ws').WebSocket, string>();
+/**
+ * roomId → muted user ids. Moderation state lives beside the in-memory socket
+ * hub (same process, same lifecycle): a mute survives chat/queue events but is
+ * intentionally not a durable account-level ban.
+ */
+const mutedRooms = new Map<string, Set<string>>();
+
+export function isMemberMuted(roomId: string, userId: string): boolean {
+  return mutedRooms.get(roomId)?.has(userId) ?? false;
+}
+
+/** Host moderation: mute or unmute a member in the given room. */
+export function setMemberMuted(roomId: string, userId: string, muted: boolean) {
+  if (muted) {
+    const set = mutedRooms.get(roomId) ?? new Set<string>();
+    set.add(userId);
+    mutedRooms.set(roomId, set);
+    return;
+  }
+  const set = mutedRooms.get(roomId);
+  if (set) {
+    set.delete(userId);
+    if (set.size === 0) mutedRooms.delete(roomId);
+  }
+}
+
+/** Drop all mute state for a room (e.g. once it has been pruned). */
+export function clearRoomMutes(roomId: string) {
+  mutedRooms.delete(roomId);
+}
 
 function detach(socket: import('ws').WebSocket, roomId: string | null) {
   if (!roomId) return;
@@ -62,7 +92,12 @@ export async function broadcastRoom(roomId: string) {
       code: room.code,
       title: room.title,
       host: room.host.displayName,
-      members: room.members.map((m) => m.user.displayName),
+      hostId: room.hostId,
+      members: room.members.map((m) => ({
+        id: m.userId,
+        displayName: m.user.displayName,
+        muted: isMemberMuted(roomId, m.userId),
+      })),
       queue: room.queue.map((q) => ({
         id: q.id,
         startedAt: q.startedAt?.toISOString() ?? null,
@@ -158,6 +193,8 @@ export async function registerRoomWs(app: FastifyInstance) {
           await broadcastRoom(roomId);
         }
         if (msg.type === 'add' && typeof msg.trackId === 'string') {
+          // A muted member can listen but cannot add tracks or chat.
+          if (isMemberMuted(roomId, user.id)) return;
           const now = Date.now();
           if (now - addWindowStart > 10_000) {
             addWindowStart = now;
@@ -193,6 +230,7 @@ export async function registerRoomWs(app: FastifyInstance) {
           if (next) await prisma.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
           await broadcastRoom(roomId);
         } else if (msg.type === 'chat' && typeof msg.body === 'string') {
+          if (isMemberMuted(roomId, user.id)) return;
           const text = msg.body.trim();
           if (!text || text.length > 500) return;
           const now = Date.now();

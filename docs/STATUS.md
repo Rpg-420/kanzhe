@@ -10,13 +10,13 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 7     |
-| Test files         | 46    |
-| API routes         | 159   |
+| Test files         | 49    |
+| API routes         | 163   |
 | Route source files | 28    |
 | Migrations         | 10    |
 | Env var names      | 32    |
-| i18n keys (fa)     | 616   |
-| i18n keys (en)     | 616   |
+| i18n keys (fa)     | 626   |
+| i18n keys (en)     | 626   |
 | i18n drift         | 0     |
 
 ## Workspaces
@@ -25,8 +25,8 @@ From the root `package.json` `workspaces` globs.
 
 | Path               | Package               | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | ------------------ | --------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 29         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
-| `apps/desktop`     | `@jamiomusic/desktop` | 0.1.0   | no   | no     | no         | 0          | `tauri`, `tauri:build`, `tauri:dev`                                         |
+| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 30         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/desktop`     | `@jamiomusic/desktop` | 0.1.0   | no   | yes    | no         | 2          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`      | `@jamiomusic/mobile`  | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`         | `@jamiomusic/web`     | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
 | `packages/core`    | `@jamiomusic/core`    | 0.1.0   | yes  | yes    | no         | 15         | `build`, `test`, `typecheck`                                                |
@@ -36,12 +36,12 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`, `.next` and
-`dist`. Listed, not executed — `46` file(s) in total.
+`dist`. Listed, not executed — `49` file(s) in total.
 
 | Workspace           | Test files |
 | ------------------- | ---------- |
-| `apps/api`          | 29         |
-| `apps/desktop`      | 0          |
+| `apps/api`          | 30         |
+| `apps/desktop`      | 2          |
 | `apps/mobile`       | 0          |
 | `apps/web`          | 0          |
 | `packages/core`     | 15         |
@@ -49,7 +49,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 | `packages/ui`       | 1          |
 | _repo root / other_ | 0          |
 
-<details><summary><code>apps/api</code> — 29 file(s)</summary>
+<details><summary><code>apps/api</code> — 30 file(s)</summary>
 
 - apps/api/src/acl.test.ts
 - apps/api/src/auth.test.ts
@@ -75,11 +75,19 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - apps/api/src/playlist-rules-routes.test.ts
 - apps/api/src/playlist-rules.test.ts
 - apps/api/src/radio.test.ts
+- apps/api/src/route-contract.test.ts
 - apps/api/src/source-health.test.ts
 - apps/api/src/sourcer/fetch-html.test.ts
 - apps/api/src/telegram.test.ts
 - apps/api/src/user-admin.test.ts
 - apps/api/src/waveform-route.test.ts
+
+</details>
+
+<details><summary><code>apps/desktop</code> — 2 file(s)</summary>
+
+- apps/desktop/scripts/config.test.ts
+- apps/desktop/scripts/menu-contract.test.ts
 
 </details>
 
@@ -117,7 +125,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 159 route(s)
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 163 route(s)
 across 28 file(s).
 
 | Source file                      | Method | Path                                             |
@@ -199,9 +207,12 @@ across 28 file(s).
 | `apps/api/src/profiles.ts`       | PUT    | `/api/v1/profiles/:id/likes/:trackId`            |
 | `apps/api/src/radio.ts`          | GET    | `/api/v1/tracks/:id/radio`                       |
 | `apps/api/src/rooms-ws.ts`       | GET    | `/api/v1/rooms/ws`                               |
+| `apps/api/src/rooms.ts`          | GET    | `/api/v1/rooms`                                  |
 | `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms`                                  |
 | `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/join`                             |
 | `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/leave`                            |
+| `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/members/:userId/kick`             |
+| `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/members/:userId/mute`             |
 | `apps/api/src/rooms.ts`          | GET    | `/api/v1/rooms/messages`                         |
 | `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/messages`                         |
 | `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/next`                             |
@@ -259,6 +270,7 @@ across 28 file(s).
 | `apps/api/src/telegram.ts`       | DELETE | `/api/v1/me/telegram`                            |
 | `apps/api/src/telegram.ts`       | GET    | `/api/v1/me/telegram`                            |
 | `apps/api/src/telegram.ts`       | POST   | `/api/v1/me/telegram/link`                       |
+| `apps/api/src/telegram.ts`       | POST   | `/api/v1/me/telegram/linktoken`                  |
 | `apps/api/src/telegram.ts`       | POST   | `/api/v1/me/telegram/queue`                      |
 | `apps/api/src/users.ts`          | GET    | `/api/v1/feed`                                   |
 | `apps/api/src/users.ts`          | PUT    | `/api/v1/me/activity`                            |
@@ -374,7 +386,7 @@ the English catalog must match it key-for-key.
 
 | Catalog                | Keys |
 | ---------------------- | ---- |
-| `fa` (source of truth) | 616  |
-| `en`                   | 616  |
+| `fa` (source of truth) | 626  |
+| `en`                   | 626  |
 
-Parity: **clean** — both catalogs hold the same 616 keys.
+Parity: **clean** — both catalogs hold the same 626 keys.
