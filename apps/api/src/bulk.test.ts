@@ -82,10 +82,10 @@ test('filterBulkPatch rejects keys that can carry URLs, keys or JSON', () => {
   ].sort());
 });
 
-test('filterBulkPatch treats genre as ignored, not persisted', () => {
-  const result = filterBulkPatch({ genre: 'rock', isFeatured: true });
-  assert.deepEqual(result.ignored, ['genre']);
-  assert.deepEqual(result.data, { isFeatured: true });
+test('filterBulkPatch persists a sanitised genre like any other scalar', () => {
+  const result = filterBulkPatch({ genre: '  rock  ', isFeatured: true });
+  assert.deepEqual(result.ignored, []);
+  assert.deepEqual(result.data, { genre: 'rock', isFeatured: true });
   assert.deepEqual(result.rejected, []);
 });
 

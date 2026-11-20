@@ -21,7 +21,7 @@ import TrackEditor from '../TrackEditor';
 import DesktopImport from '../../desktop-import';
 import type { EditTrackRow, QuarantineRow } from '../types';
 
-/** `/tracks` returns source/artistId/albumTitle too; `genre` is forward-looking. */
+/** `/tracks` returns source/artistId/albumTitle/genre too. */
 interface BulkTrackRow extends EditTrackRow {
   source?: string;
   genre?: string;

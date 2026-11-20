@@ -105,6 +105,7 @@ const PATCH_VALIDATORS: Record<string, PatchValidator> = {
   title: trimmed,
   artistName: trimmed,
   albumTitle: nullableText,
+  genre: nullableText,
   coverUrl: httpUrlOrNull,
   // artistId is a scalar FK column; its existence is checked in the route.
   artistId: (v) => (v === null ? null : typeof v === 'string' && ID_RE.test(v) ? v : INVALID),
@@ -117,14 +118,6 @@ const PATCH_VALIDATORS: Record<string, PatchValidator> = {
   gainDb: numberIn(-30, 30),
   peak: numberIn(0, 10),
 };
-
-/**
- * `genre` is intentionally recognised but not written: the Track model in
- * schema.prisma has no genre scalar. Accepting it as ignored keeps the documented
- * `{ isFeatured?, genre?, artistId? }` client shape working without pretending
- * a value was persisted. The route echoes `ignored` back to the caller.
- */
-const IGNORED_PATCH_FIELDS = new Set(['genre']);
 
 export interface PatchFilterResult {
   data: Record<string, unknown>;
@@ -140,10 +133,6 @@ export function filterBulkPatch(input: unknown): PatchFilterResult {
     return result;
   }
   for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
-    if (IGNORED_PATCH_FIELDS.has(key)) {
-      result.ignored.push(key);
-      continue;
-    }
     const validate = PATCH_VALIDATORS[key];
     if (!validate) {
       result.rejected.push(key);

@@ -77,6 +77,7 @@ export const TRACK_PUBLIC_SELECT = {
   artistName: true,
   artistId: true,
   albumTitle: true,
+  genre: true,
   coverUrl: true,
   streamUrl: true,
   duration: true,

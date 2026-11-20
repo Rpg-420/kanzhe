@@ -10,10 +10,10 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 7     |
-| Test files         | 63    |
+| Test files         | 64    |
 | API routes         | 188   |
 | Route source files | 37    |
-| Migrations         | 13    |
+| Migrations         | 14    |
 | Env var names      | 34    |
 | i18n keys (fa)     | 637   |
 | i18n keys (en)     | 637   |
@@ -25,7 +25,7 @@ From the root `package.json` `workspaces` globs.
 
 | Path               | Package               | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | ------------------ | --------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 43         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 44         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`     | `@jamiomusic/desktop` | 0.1.0   | no   | yes    | no         | 2          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`      | `@jamiomusic/mobile`  | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`         | `@jamiomusic/web`     | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
@@ -36,11 +36,11 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`, `.next` and
-`dist`. Listed, not executed — `63` file(s) in total.
+`dist`. Listed, not executed — `64` file(s) in total.
 
 | Workspace           | Test files |
 | ------------------- | ---------- |
-| `apps/api`          | 43         |
+| `apps/api`          | 44         |
 | `apps/desktop`      | 2          |
 | `apps/mobile`       | 0          |
 | `apps/web`          | 0          |
@@ -49,7 +49,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 | `packages/ui`       | 1          |
 | _repo root / other_ | 0          |
 
-<details><summary><code>apps/api</code> — 43 file(s)</summary>
+<details><summary><code>apps/api</code> — 44 file(s)</summary>
 
 - apps/api/src/account.test.ts
 - apps/api/src/acl.test.ts
@@ -81,6 +81,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - apps/api/src/playlist-rules.test.ts
 - apps/api/src/radio.test.ts
 - apps/api/src/reactions.test.ts
+- apps/api/src/recap-push.test.ts
 - apps/api/src/recommendations.test.ts
 - apps/api/src/retention.test.ts
 - apps/api/src/room-bus.test.ts
@@ -352,6 +353,7 @@ across 37 file(s).
 | `20261120130000_search_queries`        | 13    | CreateTable                                                                                                                                                                                                                                                                                                                   |
 | `20261120140000_totp_and_reactions`    | 23    | AlterTable                                                                                                                                                                                                                                                                                                                    |
 | `20261121010000_approvals`             | 21    | CreateTable                                                                                                                                                                                                                                                                                                                   |
+| `20261121020000_track_genre`           | 3     | AlterTable                                                                                                                                                                                                                                                                                                                    |
 
 ## Environment variables
 
@@ -359,42 +361,42 @@ Union of the `KEY=` lines in `apps/api/.env.example` and every `process.env.X` /
 reference under `apps/api/src` **or** `apps/api/scripts` (tests excluded), plus `env("X")` reads
 in `apps/api/prisma`.
 
-| Variable                     | .env.example | Status                | Read by                                                                                    |
-| ---------------------------- | ------------ | --------------------- | ------------------------------------------------------------------------------------------ |
-| `ADMIN_BOOTSTRAP_EMAIL`      | commented    | documented (optional) | `apps/api/src/routes.ts`                                                                   |
-| `BULK_CONFIRM_SECRET`        | —            | code-only             | `apps/api/src/bulk.ts`                                                                     |
-| `CORS_ORIGINS`               | active       | documented            | `apps/api/src/server.ts`                                                                   |
-| `DATABASE_URL`               | active       | documented            | `apps/api/prisma/schema.prisma`, `apps/api/scripts/migrate.ts`, `apps/api/src/room-bus.ts` |
-| `DIRECT_URL`                 | —            | code-only             | `apps/api/src/room-bus.ts`                                                                 |
-| `FFMPEG_PATH`                | commented    | documented (optional) | `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts`                        |
-| `JAMIO_API`                  | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                             |
-| `JAMIO_BACKUP_KEY`           | commented    | documented (optional) | `apps/api/src/backup.ts`, `apps/api/src/telegram.ts`                                       |
-| `JAMIO_EMAIL`                | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                             |
-| `JAMIO_ENABLE_DOCS`          | commented    | documented (optional) | `apps/api/src/server.ts`                                                                   |
-| `JAMIO_GUEST_ALLOW_REGISTER` | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                              |
-| `JAMIO_GUEST_EMAIL`          | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                              |
-| `JAMIO_GUEST_PASSWORD`       | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                              |
-| `JAMIO_IMPORT_DIR`           | commented    | documented (optional) | `apps/api/src/lib/media-input.ts`                                                          |
-| `JAMIO_MAX_STREAMS`          | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                   |
-| `JAMIO_MAX_STREAMS_PER_IP`   | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                   |
-| `JAMIO_MAX_STREAM_BYTES`     | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                   |
-| `JAMIO_NO_LISTEN`            | commented    | documented (optional) | `apps/api/src/server.ts`                                                                   |
-| `JAMIO_PASSWORD`             | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                             |
-| `JAMIO_SCHEDULER`            | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                |
-| `JAMIO_SCHEDULER_MS`         | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                |
-| `LASTFM_API_KEY`             | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                   |
-| `LASTFM_SHARED_SECRET`       | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                   |
-| `MIGRATE_FAIL_ON_DRIFT`      | commented    | documented (optional) | `apps/api/scripts/migrate.ts`                                                              |
-| `NODE_ENV`                   | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/server.ts`                                    |
-| `NODE_TEST_CONTEXT`          | —            | code-only             | `apps/api/src/server.ts`                                                                   |
-| `PORT`                       | active       | documented            | `apps/api/src/server.ts`                                                                   |
-| `SMOKE_ALLOW_AUDIT_PURGE`    | commented    | example only (unused) | —                                                                                          |
-| `SMOKE_ALLOW_LIVE`           | commented    | example only (unused) | —                                                                                          |
-| `SMOKE_API`                  | —            | code-only             | `apps/api/scripts/smoke-live.ts`                                                           |
-| `SOURCE_DB_URL`              | commented    | documented (optional) | `apps/api/scripts/seed.ts`                                                                 |
-| `TELEGRAM_BOT_TOKEN`         | commented    | documented (optional) | `apps/api/scripts/telegram-bot.ts`, `apps/api/src/telegram.ts`                             |
-| `TRUST_PROXY`                | active       | documented            | `apps/api/src/server.ts`                                                                   |
-| `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                         |
+| Variable                     | .env.example | Status                | Read by                                                                                      |
+| ---------------------------- | ------------ | --------------------- | -------------------------------------------------------------------------------------------- |
+| `ADMIN_BOOTSTRAP_EMAIL`      | commented    | documented (optional) | `apps/api/src/routes.ts`                                                                     |
+| `BULK_CONFIRM_SECRET`        | —            | code-only             | `apps/api/src/bulk.ts`                                                                       |
+| `CORS_ORIGINS`               | active       | documented            | `apps/api/src/server.ts`                                                                     |
+| `DATABASE_URL`               | active       | documented            | `apps/api/prisma/schema.prisma`, `apps/api/scripts/migrate.ts`, `apps/api/src/room-bus.ts`   |
+| `DIRECT_URL`                 | —            | code-only             | `apps/api/src/room-bus.ts`                                                                   |
+| `FFMPEG_PATH`                | commented    | documented (optional) | `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts`                          |
+| `JAMIO_API`                  | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                               |
+| `JAMIO_BACKUP_KEY`           | commented    | documented (optional) | `apps/api/src/backup.ts`, `apps/api/src/telegram.ts`                                         |
+| `JAMIO_EMAIL`                | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                               |
+| `JAMIO_ENABLE_DOCS`          | commented    | documented (optional) | `apps/api/src/server.ts`                                                                     |
+| `JAMIO_GUEST_ALLOW_REGISTER` | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                |
+| `JAMIO_GUEST_EMAIL`          | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                |
+| `JAMIO_GUEST_PASSWORD`       | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                |
+| `JAMIO_IMPORT_DIR`           | commented    | documented (optional) | `apps/api/src/lib/media-input.ts`                                                            |
+| `JAMIO_MAX_STREAMS`          | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                     |
+| `JAMIO_MAX_STREAMS_PER_IP`   | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                     |
+| `JAMIO_MAX_STREAM_BYTES`     | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                     |
+| `JAMIO_NO_LISTEN`            | commented    | documented (optional) | `apps/api/src/server.ts`                                                                     |
+| `JAMIO_PASSWORD`             | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                               |
+| `JAMIO_SCHEDULER`            | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                  |
+| `JAMIO_SCHEDULER_MS`         | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                  |
+| `LASTFM_API_KEY`             | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                     |
+| `LASTFM_SHARED_SECRET`       | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                     |
+| `MIGRATE_FAIL_ON_DRIFT`      | commented    | documented (optional) | `apps/api/scripts/migrate.ts`                                                                |
+| `NODE_ENV`                   | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/server.ts`                                      |
+| `NODE_TEST_CONTEXT`          | —            | code-only             | `apps/api/src/server.ts`                                                                     |
+| `PORT`                       | active       | documented            | `apps/api/src/server.ts`                                                                     |
+| `SMOKE_ALLOW_AUDIT_PURGE`    | commented    | example only (unused) | —                                                                                            |
+| `SMOKE_ALLOW_LIVE`           | commented    | example only (unused) | —                                                                                            |
+| `SMOKE_API`                  | —            | code-only             | `apps/api/scripts/smoke-live.ts`                                                             |
+| `SOURCE_DB_URL`              | commented    | documented (optional) | `apps/api/scripts/seed.ts`                                                                   |
+| `TELEGRAM_BOT_TOKEN`         | commented    | documented (optional) | `apps/api/scripts/telegram-bot.ts`, `apps/api/src/recap-push.ts`, `apps/api/src/telegram.ts` |
+| `TRUST_PROXY`                | active       | documented            | `apps/api/src/server.ts`                                                                     |
+| `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                           |
 
 - documented: 20 · code-only: 12 · optional (commented in the example): 16 · example-only/unused: 2
 

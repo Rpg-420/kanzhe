@@ -53,7 +53,8 @@
   reactions are included in backups
 - ✅ Personal search correction ("did you mean") from normalised edit distance
 - ✅ Sourcer circuit breaker + fixture contract tests (no live network in CI)
-- ✅ Monthly recap builder and admin JSON route for the Telegram bot
+- ✅ Monthly recap builder and automatic Telegram push (`monthlyRecapEnabled`,
+  once per UTC month, idempotent via Config)
 - ✅ Listen-together room presence dots, merged across replicas via NOTIFY
 - ✅ Two-person approvals for destructive admin work and configurable data
   retention with dry-run; bulk track edit/delete/CSV and saved filters
@@ -79,7 +80,8 @@
 - Runtime config flags (e.g. registration on/off) changeable without redeploy ✅
 - ✅ Per-module ACL (roles × modules × read/write) ✅ · admin audit log + CSV export + retention ✅
 - ✅ Optional TOTP 2FA (`/me/totp/*`) with a `/profile/security` setup page and
-  an admin warning for privileged accounts without enrolment; self-service
+  an admin warning for privileged accounts without enrolment, and an opt-in
+  `require2FAForAdmin` flag that hard-gates the admin API for them; self-service
   account export and session list/revoke (`/me/account/export`, `/me/sessions`) ✅
 - ✅ Request correlation ids and structured access logs; `/admin/metrics`
   counters guarded by the analytics permission ✅

@@ -21,6 +21,10 @@ import {
 export const CONFIG_DEFAULTS: Record<string, boolean> = {
   registrationEnabled: true,
   releaseRadarEnabled: true,
+  // Opt-in: self-hosted installs keep working; turn this on once admins have
+  // enrolled in TOTP at /profile/security.
+  require2FAForAdmin: false,
+  monthlyRecapEnabled: true,
 };
 
 export async function getConfigFlag(key: string, fallback = false): Promise<boolean> {

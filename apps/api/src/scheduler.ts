@@ -9,6 +9,7 @@ import { pruneExpiredSessions } from './auth';
 import { pruneEmptyRooms } from './rooms';
 import { runDuePlaylistRules } from './playlist-rules';
 import { why } from './lib';
+import { pushMonthlyRecaps } from './recap-push';
 
 /**
  * In-process maintenance scheduler. There is no external cron in this stack, so
@@ -63,6 +64,7 @@ export function startScheduler(): () => void {
   const onSessionFail = makeReporter('[scheduler] session prune failed:');
   const onRoomFail = makeReporter('[scheduler] room prune failed:');
   const onRuleFail = makeReporter('[scheduler] playlist-rule sweep failed:');
+  const onRecapFail = makeReporter('[scheduler] monthly recap failed:');
   const onLockFail = makeReporter('[scheduler] lock failed:');
   let running = false;
 
@@ -117,6 +119,13 @@ export function startScheduler(): () => void {
       if (rules > 0) console.log(`[scheduler] ran ${rules} playlist rule(s)`);
     } catch (err) {
       onRuleFail.fail(err);
+    }
+    try {
+      const recap = await pushMonthlyRecaps();
+      onRecapFail.ok();
+      if (recap.sent > 0) console.log(`[scheduler] sent ${recap.sent} monthly recap(s) for ${recap.month}`);
+    } catch (err) {
+      onRecapFail.fail(err);
     }
     if (Date.now() - lastPurgeAt >= PURGE_EVERY_MS) {
       try {

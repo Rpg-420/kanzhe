@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
 import { userFromRequest, type AuthedUser } from './auth';
 
 /**
@@ -88,6 +89,8 @@ export function can(role: string, module: AdminModule, action: Action, scopes?: 
   return !!actions && actions.includes(action);
 }
 
+export const TOTP_REQUIRED_ROLES = ['superadmin', 'editor', 'moderator'] as const;
+
 export async function requirePermission(
   req: { headers: Record<string, string | string[] | undefined> },
   module: AdminModule,
@@ -95,6 +98,13 @@ export async function requirePermission(
 ) {
   const user = await userFromRequest(req);
   if (!user || !can(user.role, module, action, user.scopes)) return null;
+  // Opt-in hard gate. Read the flag directly from Config to avoid an import
+  // cycle (config.ts already imports this module for its own routes). API keys
+  // are bots by construction and cannot enrol in TOTP, so they are exempt.
+  if (user.kind === 'session' && (TOTP_REQUIRED_ROLES as readonly string[]).includes(user.role) && !user.totpEnabled) {
+    const flag = await prisma.config.findUnique({ where: { key: 'require2FAForAdmin' }, select: { value: true } });
+    if (flag?.value === 'true') return null;
+  }
   return user;
 }
 
