@@ -98,6 +98,7 @@ export default function PlayerPage() {
   const [queueOpen, setQueueOpen] = useState(false);
   const [soundOpen, setSoundOpen] = useState(false);
   const [rails, setRails] = useState<Rails | null>(null);
+  const [recommended, setRecommended] = useState<Track[]>([]);
   const [curated, setCurated] = useState<CuratedPlaylist[]>([]);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [sleepLeft, setSleepLeft] = useState(0);
@@ -182,6 +183,9 @@ export default function PlayerPage() {
     });
     void api.get<{ artists: Array<{ id: string }> }>('/follows').then((res) => {
       setFollowedArtists(new Set((res.data?.artists ?? []).map((a) => a.id)));
+    });
+    void api.get<{ tracks: Track[] }>('/me/recommendations?limit=12').then((res) => {
+      setRecommended(res.ok ? (res.data?.tracks ?? []) : []);
     });
   }, [token, loadPlaylists]);
 
@@ -664,6 +668,22 @@ export default function PlayerPage() {
             </div>
           ))}
           {queue.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('queueEmpty')}</span>}
+        </section>
+      )}
+
+      {recommended.length > 0 && (
+        <section style={card}>
+          <h2 style={h2}>{tr('recommendedForYou')}</h2>
+          <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
+            {recommended.map((track) => (
+              <button key={track.id} onClick={() => play(track)} style={{ minWidth: 120, background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', textAlign: 'start', fontFamily: 'inherit' }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={track.coverUrl ?? '/icon.svg'} alt="" width={120} height={120} style={{ borderRadius: 10, objectFit: 'cover', background: 'var(--border)' }} />
+                <div style={{ fontSize: 13, marginTop: 4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 120 }}>{track.title}</div>
+                <div style={{ fontSize: 11, color: 'var(--muted)' }}>{track.artistName}</div>
+              </button>
+            ))}
+          </div>
         </section>
       )}
 

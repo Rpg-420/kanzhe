@@ -10,13 +10,13 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 7     |
-| Test files         | 49    |
-| API routes         | 163   |
-| Route source files | 28    |
-| Migrations         | 10    |
-| Env var names      | 32    |
-| i18n keys (fa)     | 626   |
-| i18n keys (en)     | 626   |
+| Test files         | 52    |
+| API routes         | 167   |
+| Route source files | 30    |
+| Migrations         | 11    |
+| Env var names      | 33    |
+| i18n keys (fa)     | 629   |
+| i18n keys (en)     | 629   |
 | i18n drift         | 0     |
 
 ## Workspaces
@@ -25,7 +25,7 @@ From the root `package.json` `workspaces` globs.
 
 | Path               | Package               | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | ------------------ | --------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 30         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 33         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`     | `@jamiomusic/desktop` | 0.1.0   | no   | yes    | no         | 2          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`      | `@jamiomusic/mobile`  | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`         | `@jamiomusic/web`     | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
@@ -36,11 +36,11 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`, `.next` and
-`dist`. Listed, not executed — `49` file(s) in total.
+`dist`. Listed, not executed — `52` file(s) in total.
 
 | Workspace           | Test files |
 | ------------------- | ---------- |
-| `apps/api`          | 30         |
+| `apps/api`          | 33         |
 | `apps/desktop`      | 2          |
 | `apps/mobile`       | 0          |
 | `apps/web`          | 0          |
@@ -49,7 +49,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 | `packages/ui`       | 1          |
 | _repo root / other_ | 0          |
 
-<details><summary><code>apps/api</code> — 30 file(s)</summary>
+<details><summary><code>apps/api</code> — 33 file(s)</summary>
 
 - apps/api/src/acl.test.ts
 - apps/api/src/auth.test.ts
@@ -75,7 +75,10 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - apps/api/src/playlist-rules-routes.test.ts
 - apps/api/src/playlist-rules.test.ts
 - apps/api/src/radio.test.ts
+- apps/api/src/recommendations.test.ts
+- apps/api/src/room-bus.test.ts
 - apps/api/src/route-contract.test.ts
+- apps/api/src/search-insights.test.ts
 - apps/api/src/source-health.test.ts
 - apps/api/src/sourcer/fetch-html.test.ts
 - apps/api/src/telegram.test.ts
@@ -125,174 +128,178 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 163 route(s)
-across 28 file(s).
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 167 route(s)
+across 30 file(s).
 
-| Source file                      | Method | Path                                             |
-| -------------------------------- | ------ | ------------------------------------------------ |
-| `apps/api/src/acl.ts`            | GET    | `/api/v1/admin/acl`                              |
-| `apps/api/src/admin.ts`          | GET    | `/api/v1/admin/downloads`                        |
-| `apps/api/src/admin.ts`          | DELETE | `/api/v1/admin/downloads/:id`                    |
-| `apps/api/src/admin.ts`          | POST   | `/api/v1/admin/downloads/:id/attach`             |
-| `apps/api/src/admin.ts`          | POST   | `/api/v1/admin/downloads/discover`               |
-| `apps/api/src/admin.ts`          | POST   | `/api/v1/admin/import-dir`                       |
-| `apps/api/src/admin.ts`          | GET    | `/api/v1/admin/quarantine`                       |
-| `apps/api/src/admin.ts`          | POST   | `/api/v1/admin/quarantine/:id/restore`           |
-| `apps/api/src/admin.ts`          | GET    | `/api/v1/admin/source-config`                    |
-| `apps/api/src/admin.ts`          | POST   | `/api/v1/admin/source-config/:key`               |
-| `apps/api/src/admin.ts`          | GET    | `/api/v1/admin/sources`                          |
-| `apps/api/src/admin.ts`          | POST   | `/api/v1/admin/sources/:key/run`                 |
-| `apps/api/src/admin.ts`          | POST   | `/api/v1/admin/tracks/:id`                       |
-| `apps/api/src/admin.ts`          | POST   | `/api/v1/admin/tracks/:id/delete`                |
-| `apps/api/src/admin.ts`          | PATCH  | `/api/v1/admin/tracks/:id/gain`                  |
-| `apps/api/src/admin.ts`          | POST   | `/api/v1/admin/tracks/:id/measure-loudness`      |
-| `apps/api/src/admin.ts`          | GET    | `/api/v1/admin/users`                            |
-| `apps/api/src/admin.ts`          | PATCH  | `/api/v1/admin/users/:id`                        |
-| `apps/api/src/admin.ts`          | POST   | `/api/v1/admin/users/:id/force-logout`           |
-| `apps/api/src/admin.ts`          | GET    | `/api/v1/media/:slug`                            |
-| `apps/api/src/admin.ts`          | GET    | `/api/v1/tracks/:id/lyrics`                      |
-| `apps/api/src/analytics.ts`      | GET    | `/api/v1/admin/analytics`                        |
-| `apps/api/src/api-keys.ts`       | GET    | `/api/v1/admin/api-keys`                         |
-| `apps/api/src/api-keys.ts`       | POST   | `/api/v1/admin/api-keys`                         |
-| `apps/api/src/api-keys.ts`       | DELETE | `/api/v1/admin/api-keys/:id`                     |
-| `apps/api/src/audit.ts`          | GET    | `/api/v1/admin/audit`                            |
-| `apps/api/src/audit.ts`          | GET    | `/api/v1/admin/audit/actions`                    |
-| `apps/api/src/audit.ts`          | GET    | `/api/v1/admin/audit/export`                     |
-| `apps/api/src/audit.ts`          | POST   | `/api/v1/admin/audit/purge`                      |
-| `apps/api/src/audit.ts`          | GET    | `/api/v1/admin/audit/retention`                  |
-| `apps/api/src/audit.ts`          | POST   | `/api/v1/admin/audit/retention`                  |
-| `apps/api/src/backup.ts`         | GET    | `/api/v1/admin/backups`                          |
-| `apps/api/src/backup.ts`         | POST   | `/api/v1/admin/backups`                          |
-| `apps/api/src/backup.ts`         | GET    | `/api/v1/admin/backups/:name`                    |
-| `apps/api/src/backup.ts`         | POST   | `/api/v1/admin/backups/:name/restore`            |
-| `apps/api/src/comments.ts`       | GET    | `/api/v1/tracks/:id/comments`                    |
-| `apps/api/src/comments.ts`       | POST   | `/api/v1/tracks/:id/comments`                    |
-| `apps/api/src/comments.ts`       | DELETE | `/api/v1/tracks/:id/comments/:commentId`         |
-| `apps/api/src/config.ts`         | GET    | `/api/v1/admin/config`                           |
-| `apps/api/src/config.ts`         | POST   | `/api/v1/admin/config/:key`                      |
-| `apps/api/src/config.ts`         | PATCH  | `/api/v1/admin/config/media-routing`             |
-| `apps/api/src/config.ts`         | GET    | `/api/v1/config`                                 |
-| `apps/api/src/discover.ts`       | GET    | `/api/v1/discover/podcasts`                      |
-| `apps/api/src/discover.ts`       | GET    | `/api/v1/discover/tracks`                        |
-| `apps/api/src/downloads.ts`      | POST   | `/api/v1/admin/downloads/:id/retry`              |
-| `apps/api/src/downloads.ts`      | POST   | `/api/v1/admin/downloads/fulfil`                 |
-| `apps/api/src/duplicates.ts`     | GET    | `/api/v1/admin/duplicates`                       |
-| `apps/api/src/duplicates.ts`     | POST   | `/api/v1/admin/duplicates/merge`                 |
-| `apps/api/src/jobs.ts`           | GET    | `/api/v1/admin/jobs`                             |
-| `apps/api/src/jobs.ts`           | POST   | `/api/v1/admin/jobs`                             |
-| `apps/api/src/jobs.ts`           | DELETE | `/api/v1/admin/jobs/:id`                         |
-| `apps/api/src/jobs.ts`           | POST   | `/api/v1/admin/jobs/:id/run`                     |
-| `apps/api/src/jobs.ts`           | POST   | `/api/v1/admin/jobs/:id/toggle`                  |
-| `apps/api/src/jobs.ts`           | POST   | `/api/v1/admin/playlists/generate`               |
-| `apps/api/src/lastfm.ts`         | DELETE | `/api/v1/me/lastfm`                              |
-| `apps/api/src/lastfm.ts`         | GET    | `/api/v1/me/lastfm`                              |
-| `apps/api/src/lastfm.ts`         | PATCH  | `/api/v1/me/lastfm`                              |
-| `apps/api/src/lastfm.ts`         | POST   | `/api/v1/me/lastfm/complete`                     |
-| `apps/api/src/lastfm.ts`         | POST   | `/api/v1/me/lastfm/start`                        |
-| `apps/api/src/library-export.ts` | GET    | `/api/v1/me/export`                              |
-| `apps/api/src/playlist-rules.ts` | GET    | `/api/v1/admin/playlist-rules`                   |
-| `apps/api/src/playlist-rules.ts` | POST   | `/api/v1/admin/playlist-rules`                   |
-| `apps/api/src/playlist-rules.ts` | DELETE | `/api/v1/admin/playlist-rules/:id`               |
-| `apps/api/src/playlist-rules.ts` | PATCH  | `/api/v1/admin/playlist-rules/:id`               |
-| `apps/api/src/playlist-rules.ts` | POST   | `/api/v1/admin/playlist-rules/:id/run`           |
-| `apps/api/src/profiles.ts`       | GET    | `/api/v1/profiles`                               |
-| `apps/api/src/profiles.ts`       | POST   | `/api/v1/profiles`                               |
-| `apps/api/src/profiles.ts`       | DELETE | `/api/v1/profiles/:id`                           |
-| `apps/api/src/profiles.ts`       | PATCH  | `/api/v1/profiles/:id`                           |
-| `apps/api/src/profiles.ts`       | POST   | `/api/v1/profiles/:id/default`                   |
-| `apps/api/src/profiles.ts`       | GET    | `/api/v1/profiles/:id/history`                   |
-| `apps/api/src/profiles.ts`       | POST   | `/api/v1/profiles/:id/history`                   |
-| `apps/api/src/profiles.ts`       | GET    | `/api/v1/profiles/:id/likes`                     |
-| `apps/api/src/profiles.ts`       | DELETE | `/api/v1/profiles/:id/likes/:trackId`            |
-| `apps/api/src/profiles.ts`       | PUT    | `/api/v1/profiles/:id/likes/:trackId`            |
-| `apps/api/src/radio.ts`          | GET    | `/api/v1/tracks/:id/radio`                       |
-| `apps/api/src/rooms-ws.ts`       | GET    | `/api/v1/rooms/ws`                               |
-| `apps/api/src/rooms.ts`          | GET    | `/api/v1/rooms`                                  |
-| `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms`                                  |
-| `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/join`                             |
-| `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/leave`                            |
-| `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/members/:userId/kick`             |
-| `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/members/:userId/mute`             |
-| `apps/api/src/rooms.ts`          | GET    | `/api/v1/rooms/messages`                         |
-| `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/messages`                         |
-| `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/next`                             |
-| `apps/api/src/rooms.ts`          | POST   | `/api/v1/rooms/queue`                            |
-| `apps/api/src/rooms.ts`          | GET    | `/api/v1/rooms/state`                            |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/artists`                                |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/artists/by-id/:id`                      |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/artists/by-slug/:slug`                  |
-| `apps/api/src/routes.ts`         | DELETE | `/api/v1/auth/account`                           |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/auth/login`                             |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/auth/logout`                            |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/auth/logout-all`                        |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/auth/me`                                |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/auth/password`                          |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/auth/register`                          |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/likes`                                  |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/me/wrapped`                             |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/playlists`                              |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/playlists`                              |
-| `apps/api/src/routes.ts`         | DELETE | `/api/v1/playlists/:id`                          |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/playlists/:id`                          |
-| `apps/api/src/routes.ts`         | PATCH  | `/api/v1/playlists/:id`                          |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/playlists/:id/export`                   |
-| `apps/api/src/routes.ts`         | DELETE | `/api/v1/playlists/:id/invite`                   |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/playlists/:id/invite`                   |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/playlists/:id/items`                    |
-| `apps/api/src/routes.ts`         | DELETE | `/api/v1/playlists/:id/items/:itemId`            |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/playlists/:id/members`                  |
-| `apps/api/src/routes.ts`         | DELETE | `/api/v1/playlists/:id/members/:userId`          |
-| `apps/api/src/routes.ts`         | PATCH  | `/api/v1/playlists/:id/members/:userId`          |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/playlists/:id/reorder`                  |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/playlists/discover`                     |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/playlists/import`                       |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/playlists/join`                         |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/rails`                                  |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/recent`                                 |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/sources`                                |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/tracks`                                 |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/tracks/:id`                             |
-| `apps/api/src/routes.ts`         | DELETE | `/api/v1/tracks/:id/like`                        |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/tracks/:id/like`                        |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/tracks/:id/plays`                       |
-| `apps/api/src/routes.ts`         | GET    | `/api/v1/tracks/:id/waveform`                    |
-| `apps/api/src/routes.ts`         | POST   | `/api/v1/tracks/import-url`                      |
-| `apps/api/src/server.ts`         | GET    | `/api/v1/health`                                 |
-| `apps/api/src/server.ts`         | GET    | `/api/v1/readyz`                                 |
-| `apps/api/src/social.ts`         | DELETE | `/api/v1/artists/:id/follow`                     |
-| `apps/api/src/social.ts`         | POST   | `/api/v1/artists/:id/follow`                     |
-| `apps/api/src/social.ts`         | GET    | `/api/v1/follows`                                |
-| `apps/api/src/social.ts`         | GET    | `/api/v1/notifications`                          |
-| `apps/api/src/social.ts`         | GET    | `/api/v1/sync`                                   |
-| `apps/api/src/social.ts`         | PUT    | `/api/v1/sync`                                   |
-| `apps/api/src/source-health.ts`  | GET    | `/api/v1/admin/source-health`                    |
-| `apps/api/src/stream.ts`         | GET    | `/api/v1/stream/:trackId`                        |
-| `apps/api/src/telegram.ts`       | DELETE | `/api/v1/me/telegram`                            |
-| `apps/api/src/telegram.ts`       | GET    | `/api/v1/me/telegram`                            |
-| `apps/api/src/telegram.ts`       | POST   | `/api/v1/me/telegram/link`                       |
-| `apps/api/src/telegram.ts`       | POST   | `/api/v1/me/telegram/linktoken`                  |
-| `apps/api/src/telegram.ts`       | POST   | `/api/v1/me/telegram/queue`                      |
-| `apps/api/src/users.ts`          | GET    | `/api/v1/feed`                                   |
-| `apps/api/src/users.ts`          | PUT    | `/api/v1/me/activity`                            |
-| `apps/api/src/users.ts`          | GET    | `/api/v1/users/:id`                              |
-| `apps/api/src/users.ts`          | DELETE | `/api/v1/users/:id/follow`                       |
-| `apps/api/src/users.ts`          | POST   | `/api/v1/users/:id/follow`                       |
-| `apps/api/src/users.ts`          | GET    | `/api/v1/users/:id/followers`                    |
-| `apps/api/src/users.ts`          | GET    | `/api/v1/users/:id/following`                    |
-| `apps/api/src/variants.ts`       | POST   | `/api/v1/admin/tracks/:id/variants`              |
-| `apps/api/src/variants.ts`       | DELETE | `/api/v1/admin/tracks/:id/variants/:vid`         |
-| `apps/api/src/variants.ts`       | POST   | `/api/v1/admin/tracks/:id/variants/:vid/promote` |
-| `apps/api/src/variants.ts`       | GET    | `/api/v1/tracks/:id/variants`                    |
-| `apps/api/src/webhooks.ts`       | GET    | `/api/v1/admin/webhooks`                         |
-| `apps/api/src/webhooks.ts`       | POST   | `/api/v1/admin/webhooks`                         |
-| `apps/api/src/webhooks.ts`       | DELETE | `/api/v1/admin/webhooks/:id`                     |
-| `apps/api/src/webhooks.ts`       | PATCH  | `/api/v1/admin/webhooks/:id`                     |
-| `apps/api/src/webhooks.ts`       | GET    | `/api/v1/admin/webhooks/:id/deliveries`          |
-| `apps/api/src/webhooks.ts`       | POST   | `/api/v1/admin/webhooks/:id/rotate-secret`       |
-| `apps/api/src/webhooks.ts`       | POST   | `/api/v1/admin/webhooks/:id/test`                |
-| `apps/api/src/webhooks.ts`       | POST   | `/api/v1/admin/webhooks/deliveries/:id/retry`    |
-| `apps/api/src/webhooks.ts`       | GET    | `/api/v1/admin/webhooks/deliveries/dead`         |
-| `apps/api/src/webhooks.ts`       | POST   | `/api/v1/admin/webhooks/deliveries/retry-due`    |
+| Source file                       | Method | Path                                             |
+| --------------------------------- | ------ | ------------------------------------------------ |
+| `apps/api/src/acl.ts`             | GET    | `/api/v1/admin/acl`                              |
+| `apps/api/src/admin.ts`           | GET    | `/api/v1/admin/downloads`                        |
+| `apps/api/src/admin.ts`           | DELETE | `/api/v1/admin/downloads/:id`                    |
+| `apps/api/src/admin.ts`           | POST   | `/api/v1/admin/downloads/:id/attach`             |
+| `apps/api/src/admin.ts`           | POST   | `/api/v1/admin/downloads/discover`               |
+| `apps/api/src/admin.ts`           | POST   | `/api/v1/admin/import-dir`                       |
+| `apps/api/src/admin.ts`           | GET    | `/api/v1/admin/quarantine`                       |
+| `apps/api/src/admin.ts`           | POST   | `/api/v1/admin/quarantine/:id/restore`           |
+| `apps/api/src/admin.ts`           | GET    | `/api/v1/admin/source-config`                    |
+| `apps/api/src/admin.ts`           | POST   | `/api/v1/admin/source-config/:key`               |
+| `apps/api/src/admin.ts`           | GET    | `/api/v1/admin/sources`                          |
+| `apps/api/src/admin.ts`           | POST   | `/api/v1/admin/sources/:key/run`                 |
+| `apps/api/src/admin.ts`           | POST   | `/api/v1/admin/tracks/:id`                       |
+| `apps/api/src/admin.ts`           | POST   | `/api/v1/admin/tracks/:id/delete`                |
+| `apps/api/src/admin.ts`           | PATCH  | `/api/v1/admin/tracks/:id/gain`                  |
+| `apps/api/src/admin.ts`           | POST   | `/api/v1/admin/tracks/:id/measure-loudness`      |
+| `apps/api/src/admin.ts`           | GET    | `/api/v1/admin/users`                            |
+| `apps/api/src/admin.ts`           | PATCH  | `/api/v1/admin/users/:id`                        |
+| `apps/api/src/admin.ts`           | POST   | `/api/v1/admin/users/:id/force-logout`           |
+| `apps/api/src/admin.ts`           | GET    | `/api/v1/media/:slug`                            |
+| `apps/api/src/admin.ts`           | GET    | `/api/v1/tracks/:id/lyrics`                      |
+| `apps/api/src/analytics.ts`       | GET    | `/api/v1/admin/analytics`                        |
+| `apps/api/src/api-keys.ts`        | GET    | `/api/v1/admin/api-keys`                         |
+| `apps/api/src/api-keys.ts`        | POST   | `/api/v1/admin/api-keys`                         |
+| `apps/api/src/api-keys.ts`        | DELETE | `/api/v1/admin/api-keys/:id`                     |
+| `apps/api/src/audit.ts`           | GET    | `/api/v1/admin/audit`                            |
+| `apps/api/src/audit.ts`           | GET    | `/api/v1/admin/audit/actions`                    |
+| `apps/api/src/audit.ts`           | GET    | `/api/v1/admin/audit/export`                     |
+| `apps/api/src/audit.ts`           | POST   | `/api/v1/admin/audit/purge`                      |
+| `apps/api/src/audit.ts`           | GET    | `/api/v1/admin/audit/retention`                  |
+| `apps/api/src/audit.ts`           | POST   | `/api/v1/admin/audit/retention`                  |
+| `apps/api/src/backup.ts`          | GET    | `/api/v1/admin/backups`                          |
+| `apps/api/src/backup.ts`          | POST   | `/api/v1/admin/backups`                          |
+| `apps/api/src/backup.ts`          | GET    | `/api/v1/admin/backups/:name`                    |
+| `apps/api/src/backup.ts`          | POST   | `/api/v1/admin/backups/:name/restore`            |
+| `apps/api/src/comments.ts`        | GET    | `/api/v1/tracks/:id/comments`                    |
+| `apps/api/src/comments.ts`        | POST   | `/api/v1/tracks/:id/comments`                    |
+| `apps/api/src/comments.ts`        | DELETE | `/api/v1/tracks/:id/comments/:commentId`         |
+| `apps/api/src/config.ts`          | GET    | `/api/v1/admin/config`                           |
+| `apps/api/src/config.ts`          | POST   | `/api/v1/admin/config/:key`                      |
+| `apps/api/src/config.ts`          | PATCH  | `/api/v1/admin/config/media-routing`             |
+| `apps/api/src/config.ts`          | GET    | `/api/v1/config`                                 |
+| `apps/api/src/discover.ts`        | GET    | `/api/v1/discover/podcasts`                      |
+| `apps/api/src/discover.ts`        | GET    | `/api/v1/discover/tracks`                        |
+| `apps/api/src/downloads.ts`       | POST   | `/api/v1/admin/downloads/:id/retry`              |
+| `apps/api/src/downloads.ts`       | POST   | `/api/v1/admin/downloads/fulfil`                 |
+| `apps/api/src/duplicates.ts`      | GET    | `/api/v1/admin/duplicates`                       |
+| `apps/api/src/duplicates.ts`      | POST   | `/api/v1/admin/duplicates/merge`                 |
+| `apps/api/src/jobs.ts`            | GET    | `/api/v1/admin/jobs`                             |
+| `apps/api/src/jobs.ts`            | POST   | `/api/v1/admin/jobs`                             |
+| `apps/api/src/jobs.ts`            | DELETE | `/api/v1/admin/jobs/:id`                         |
+| `apps/api/src/jobs.ts`            | POST   | `/api/v1/admin/jobs/:id/run`                     |
+| `apps/api/src/jobs.ts`            | POST   | `/api/v1/admin/jobs/:id/toggle`                  |
+| `apps/api/src/jobs.ts`            | POST   | `/api/v1/admin/playlists/generate`               |
+| `apps/api/src/lastfm.ts`          | DELETE | `/api/v1/me/lastfm`                              |
+| `apps/api/src/lastfm.ts`          | GET    | `/api/v1/me/lastfm`                              |
+| `apps/api/src/lastfm.ts`          | PATCH  | `/api/v1/me/lastfm`                              |
+| `apps/api/src/lastfm.ts`          | POST   | `/api/v1/me/lastfm/complete`                     |
+| `apps/api/src/lastfm.ts`          | POST   | `/api/v1/me/lastfm/start`                        |
+| `apps/api/src/library-export.ts`  | GET    | `/api/v1/me/export`                              |
+| `apps/api/src/playlist-rules.ts`  | GET    | `/api/v1/admin/playlist-rules`                   |
+| `apps/api/src/playlist-rules.ts`  | POST   | `/api/v1/admin/playlist-rules`                   |
+| `apps/api/src/playlist-rules.ts`  | DELETE | `/api/v1/admin/playlist-rules/:id`               |
+| `apps/api/src/playlist-rules.ts`  | PATCH  | `/api/v1/admin/playlist-rules/:id`               |
+| `apps/api/src/playlist-rules.ts`  | POST   | `/api/v1/admin/playlist-rules/:id/run`           |
+| `apps/api/src/profiles.ts`        | GET    | `/api/v1/profiles`                               |
+| `apps/api/src/profiles.ts`        | POST   | `/api/v1/profiles`                               |
+| `apps/api/src/profiles.ts`        | DELETE | `/api/v1/profiles/:id`                           |
+| `apps/api/src/profiles.ts`        | PATCH  | `/api/v1/profiles/:id`                           |
+| `apps/api/src/profiles.ts`        | POST   | `/api/v1/profiles/:id/default`                   |
+| `apps/api/src/profiles.ts`        | GET    | `/api/v1/profiles/:id/history`                   |
+| `apps/api/src/profiles.ts`        | POST   | `/api/v1/profiles/:id/history`                   |
+| `apps/api/src/profiles.ts`        | GET    | `/api/v1/profiles/:id/likes`                     |
+| `apps/api/src/profiles.ts`        | DELETE | `/api/v1/profiles/:id/likes/:trackId`            |
+| `apps/api/src/profiles.ts`        | PUT    | `/api/v1/profiles/:id/likes/:trackId`            |
+| `apps/api/src/radio.ts`           | GET    | `/api/v1/tracks/:id/radio`                       |
+| `apps/api/src/recommendations.ts` | GET    | `/api/v1/me/recommendations`                     |
+| `apps/api/src/recommendations.ts` | GET    | `/api/v1/tracks/:id/similar`                     |
+| `apps/api/src/rooms-ws.ts`        | GET    | `/api/v1/rooms/ws`                               |
+| `apps/api/src/rooms.ts`           | GET    | `/api/v1/rooms`                                  |
+| `apps/api/src/rooms.ts`           | POST   | `/api/v1/rooms`                                  |
+| `apps/api/src/rooms.ts`           | POST   | `/api/v1/rooms/join`                             |
+| `apps/api/src/rooms.ts`           | POST   | `/api/v1/rooms/leave`                            |
+| `apps/api/src/rooms.ts`           | POST   | `/api/v1/rooms/members/:userId/kick`             |
+| `apps/api/src/rooms.ts`           | POST   | `/api/v1/rooms/members/:userId/mute`             |
+| `apps/api/src/rooms.ts`           | GET    | `/api/v1/rooms/messages`                         |
+| `apps/api/src/rooms.ts`           | POST   | `/api/v1/rooms/messages`                         |
+| `apps/api/src/rooms.ts`           | POST   | `/api/v1/rooms/next`                             |
+| `apps/api/src/rooms.ts`           | POST   | `/api/v1/rooms/queue`                            |
+| `apps/api/src/rooms.ts`           | GET    | `/api/v1/rooms/state`                            |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/artists`                                |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/artists/by-id/:id`                      |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/artists/by-slug/:slug`                  |
+| `apps/api/src/routes.ts`          | DELETE | `/api/v1/auth/account`                           |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/auth/login`                             |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/auth/logout`                            |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/auth/logout-all`                        |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/auth/me`                                |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/auth/password`                          |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/auth/register`                          |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/likes`                                  |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/me/wrapped`                             |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/playlists`                              |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/playlists`                              |
+| `apps/api/src/routes.ts`          | DELETE | `/api/v1/playlists/:id`                          |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/playlists/:id`                          |
+| `apps/api/src/routes.ts`          | PATCH  | `/api/v1/playlists/:id`                          |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/playlists/:id/export`                   |
+| `apps/api/src/routes.ts`          | DELETE | `/api/v1/playlists/:id/invite`                   |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/playlists/:id/invite`                   |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/playlists/:id/items`                    |
+| `apps/api/src/routes.ts`          | DELETE | `/api/v1/playlists/:id/items/:itemId`            |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/playlists/:id/members`                  |
+| `apps/api/src/routes.ts`          | DELETE | `/api/v1/playlists/:id/members/:userId`          |
+| `apps/api/src/routes.ts`          | PATCH  | `/api/v1/playlists/:id/members/:userId`          |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/playlists/:id/reorder`                  |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/playlists/discover`                     |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/playlists/import`                       |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/playlists/join`                         |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/rails`                                  |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/recent`                                 |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/sources`                                |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/tracks`                                 |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/tracks/:id`                             |
+| `apps/api/src/routes.ts`          | DELETE | `/api/v1/tracks/:id/like`                        |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/tracks/:id/like`                        |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/tracks/:id/plays`                       |
+| `apps/api/src/routes.ts`          | GET    | `/api/v1/tracks/:id/waveform`                    |
+| `apps/api/src/routes.ts`          | POST   | `/api/v1/tracks/import-url`                      |
+| `apps/api/src/search-insights.ts` | DELETE | `/api/v1/admin/search-queries`                   |
+| `apps/api/src/search-insights.ts` | GET    | `/api/v1/admin/search-queries`                   |
+| `apps/api/src/server.ts`          | GET    | `/api/v1/health`                                 |
+| `apps/api/src/server.ts`          | GET    | `/api/v1/readyz`                                 |
+| `apps/api/src/social.ts`          | DELETE | `/api/v1/artists/:id/follow`                     |
+| `apps/api/src/social.ts`          | POST   | `/api/v1/artists/:id/follow`                     |
+| `apps/api/src/social.ts`          | GET    | `/api/v1/follows`                                |
+| `apps/api/src/social.ts`          | GET    | `/api/v1/notifications`                          |
+| `apps/api/src/social.ts`          | GET    | `/api/v1/sync`                                   |
+| `apps/api/src/social.ts`          | PUT    | `/api/v1/sync`                                   |
+| `apps/api/src/source-health.ts`   | GET    | `/api/v1/admin/source-health`                    |
+| `apps/api/src/stream.ts`          | GET    | `/api/v1/stream/:trackId`                        |
+| `apps/api/src/telegram.ts`        | DELETE | `/api/v1/me/telegram`                            |
+| `apps/api/src/telegram.ts`        | GET    | `/api/v1/me/telegram`                            |
+| `apps/api/src/telegram.ts`        | POST   | `/api/v1/me/telegram/link`                       |
+| `apps/api/src/telegram.ts`        | POST   | `/api/v1/me/telegram/linktoken`                  |
+| `apps/api/src/telegram.ts`        | POST   | `/api/v1/me/telegram/queue`                      |
+| `apps/api/src/users.ts`           | GET    | `/api/v1/feed`                                   |
+| `apps/api/src/users.ts`           | PUT    | `/api/v1/me/activity`                            |
+| `apps/api/src/users.ts`           | GET    | `/api/v1/users/:id`                              |
+| `apps/api/src/users.ts`           | DELETE | `/api/v1/users/:id/follow`                       |
+| `apps/api/src/users.ts`           | POST   | `/api/v1/users/:id/follow`                       |
+| `apps/api/src/users.ts`           | GET    | `/api/v1/users/:id/followers`                    |
+| `apps/api/src/users.ts`           | GET    | `/api/v1/users/:id/following`                    |
+| `apps/api/src/variants.ts`        | POST   | `/api/v1/admin/tracks/:id/variants`              |
+| `apps/api/src/variants.ts`        | DELETE | `/api/v1/admin/tracks/:id/variants/:vid`         |
+| `apps/api/src/variants.ts`        | POST   | `/api/v1/admin/tracks/:id/variants/:vid/promote` |
+| `apps/api/src/variants.ts`        | GET    | `/api/v1/tracks/:id/variants`                    |
+| `apps/api/src/webhooks.ts`        | GET    | `/api/v1/admin/webhooks`                         |
+| `apps/api/src/webhooks.ts`        | POST   | `/api/v1/admin/webhooks`                         |
+| `apps/api/src/webhooks.ts`        | DELETE | `/api/v1/admin/webhooks/:id`                     |
+| `apps/api/src/webhooks.ts`        | PATCH  | `/api/v1/admin/webhooks/:id`                     |
+| `apps/api/src/webhooks.ts`        | GET    | `/api/v1/admin/webhooks/:id/deliveries`          |
+| `apps/api/src/webhooks.ts`        | POST   | `/api/v1/admin/webhooks/:id/rotate-secret`       |
+| `apps/api/src/webhooks.ts`        | POST   | `/api/v1/admin/webhooks/:id/test`                |
+| `apps/api/src/webhooks.ts`        | POST   | `/api/v1/admin/webhooks/deliveries/:id/retry`    |
+| `apps/api/src/webhooks.ts`        | GET    | `/api/v1/admin/webhooks/deliveries/dead`         |
+| `apps/api/src/webhooks.ts`        | POST   | `/api/v1/admin/webhooks/deliveries/retry-due`    |
 
 ## Migrations
 
@@ -310,6 +317,7 @@ across 28 file(s).
 | `20261117111412_phase6_rule_owner`     | 59    | Phase 6b — owner for auto-playlist rules. A fresh deploy has no rules, so the NOT NULL column is free. A db-pushed baseline can have rules created before ownership existed: add the column nullable, backfill it with a real user, then enforce NOT NULL. Every step is guarded so the migration is a no-op when re-applied. |
 | `20261117121033_phase7_telegram_link`  | 24    | Phase 7 — Telegram chat ↔ account bindings. Guarded for db-push baselines.                                                                                                                                                                                                                                                    |
 | `20261118120000_telegram_link_token`   | 21    | Telegram REST-link verification tokens. Only a hash is stored; the plaintext is handed to the bot once and the row is deleted after a successful exchange. Guarded like the other post-baseline migrations so deploy is idempotent.                                                                                           |
+| `20261120130000_search_queries`        | 13    | CreateTable                                                                                                                                                                                                                                                                                                                   |
 
 ## Environment variables
 
@@ -317,45 +325,47 @@ Union of the `KEY=` lines in `apps/api/.env.example` and every `process.env.X` /
 reference under `apps/api/src` **or** `apps/api/scripts` (tests excluded), plus `env("X")` reads
 in `apps/api/prisma`.
 
-| Variable                     | .env.example | Status                | Read by                                                             |
-| ---------------------------- | ------------ | --------------------- | ------------------------------------------------------------------- |
-| `ADMIN_BOOTSTRAP_EMAIL`      | commented    | documented (optional) | `apps/api/src/routes.ts`                                            |
-| `CORS_ORIGINS`               | active       | documented            | `apps/api/src/server.ts`                                            |
-| `DATABASE_URL`               | active       | documented            | `apps/api/prisma/schema.prisma`, `apps/api/scripts/migrate.ts`      |
-| `FFMPEG_PATH`                | commented    | documented (optional) | `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts` |
-| `JAMIO_API`                  | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`      |
-| `JAMIO_BACKUP_KEY`           | commented    | documented (optional) | `apps/api/src/backup.ts`, `apps/api/src/telegram.ts`                |
-| `JAMIO_EMAIL`                | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`      |
-| `JAMIO_ENABLE_DOCS`          | commented    | documented (optional) | `apps/api/src/server.ts`                                            |
-| `JAMIO_GUEST_ALLOW_REGISTER` | —            | code-only             | `apps/api/scripts/ws-test.ts`                                       |
-| `JAMIO_GUEST_EMAIL`          | —            | code-only             | `apps/api/scripts/ws-test.ts`                                       |
-| `JAMIO_GUEST_PASSWORD`       | —            | code-only             | `apps/api/scripts/ws-test.ts`                                       |
-| `JAMIO_IMPORT_DIR`           | commented    | documented (optional) | `apps/api/src/lib/media-input.ts`                                   |
-| `JAMIO_MAX_STREAMS`          | commented    | documented (optional) | `apps/api/src/stream.ts`                                            |
-| `JAMIO_MAX_STREAMS_PER_IP`   | commented    | documented (optional) | `apps/api/src/stream.ts`                                            |
-| `JAMIO_MAX_STREAM_BYTES`     | commented    | documented (optional) | `apps/api/src/stream.ts`                                            |
-| `JAMIO_NO_LISTEN`            | commented    | documented (optional) | `apps/api/src/server.ts`                                            |
-| `JAMIO_PASSWORD`             | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`      |
-| `JAMIO_SCHEDULER`            | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                         |
-| `JAMIO_SCHEDULER_MS`         | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                         |
-| `LASTFM_API_KEY`             | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                            |
-| `LASTFM_SHARED_SECRET`       | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                            |
-| `MIGRATE_FAIL_ON_DRIFT`      | commented    | documented (optional) | `apps/api/scripts/migrate.ts`                                       |
-| `NODE_ENV`                   | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/server.ts`             |
-| `NODE_TEST_CONTEXT`          | —            | code-only             | `apps/api/src/server.ts`                                            |
-| `PORT`                       | active       | documented            | `apps/api/src/server.ts`                                            |
-| `SMOKE_ALLOW_AUDIT_PURGE`    | commented    | example only (unused) | —                                                                   |
-| `SMOKE_ALLOW_LIVE`           | commented    | example only (unused) | —                                                                   |
-| `SMOKE_API`                  | —            | code-only             | `apps/api/scripts/smoke-live.ts`                                    |
-| `SOURCE_DB_URL`              | commented    | documented (optional) | `apps/api/scripts/seed.ts`                                          |
-| `TELEGRAM_BOT_TOKEN`         | commented    | documented (optional) | `apps/api/scripts/telegram-bot.ts`, `apps/api/src/telegram.ts`      |
-| `TRUST_PROXY`                | active       | documented            | `apps/api/src/server.ts`                                            |
-| `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                  |
+| Variable                     | .env.example | Status                | Read by                                                                                    |
+| ---------------------------- | ------------ | --------------------- | ------------------------------------------------------------------------------------------ |
+| `ADMIN_BOOTSTRAP_EMAIL`      | commented    | documented (optional) | `apps/api/src/routes.ts`                                                                   |
+| `CORS_ORIGINS`               | active       | documented            | `apps/api/src/server.ts`                                                                   |
+| `DATABASE_URL`               | active       | documented            | `apps/api/prisma/schema.prisma`, `apps/api/scripts/migrate.ts`, `apps/api/src/room-bus.ts` |
+| `DIRECT_URL`                 | —            | code-only             | `apps/api/src/room-bus.ts`                                                                 |
+| `FFMPEG_PATH`                | commented    | documented (optional) | `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts`                        |
+| `JAMIO_API`                  | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                             |
+| `JAMIO_BACKUP_KEY`           | commented    | documented (optional) | `apps/api/src/backup.ts`, `apps/api/src/telegram.ts`                                       |
+| `JAMIO_EMAIL`                | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                             |
+| `JAMIO_ENABLE_DOCS`          | commented    | documented (optional) | `apps/api/src/server.ts`                                                                   |
+| `JAMIO_GUEST_ALLOW_REGISTER` | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                              |
+| `JAMIO_GUEST_EMAIL`          | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                              |
+| `JAMIO_GUEST_PASSWORD`       | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                              |
+| `JAMIO_IMPORT_DIR`           | commented    | documented (optional) | `apps/api/src/lib/media-input.ts`                                                          |
+| `JAMIO_MAX_STREAMS`          | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                   |
+| `JAMIO_MAX_STREAMS_PER_IP`   | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                   |
+| `JAMIO_MAX_STREAM_BYTES`     | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                   |
+| `JAMIO_NO_LISTEN`            | commented    | documented (optional) | `apps/api/src/server.ts`                                                                   |
+| `JAMIO_PASSWORD`             | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                             |
+| `JAMIO_SCHEDULER`            | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                |
+| `JAMIO_SCHEDULER_MS`         | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                |
+| `LASTFM_API_KEY`             | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                   |
+| `LASTFM_SHARED_SECRET`       | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                   |
+| `MIGRATE_FAIL_ON_DRIFT`      | commented    | documented (optional) | `apps/api/scripts/migrate.ts`                                                              |
+| `NODE_ENV`                   | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/server.ts`                                    |
+| `NODE_TEST_CONTEXT`          | —            | code-only             | `apps/api/src/server.ts`                                                                   |
+| `PORT`                       | active       | documented            | `apps/api/src/server.ts`                                                                   |
+| `SMOKE_ALLOW_AUDIT_PURGE`    | commented    | example only (unused) | —                                                                                          |
+| `SMOKE_ALLOW_LIVE`           | commented    | example only (unused) | —                                                                                          |
+| `SMOKE_API`                  | —            | code-only             | `apps/api/scripts/smoke-live.ts`                                                           |
+| `SOURCE_DB_URL`              | commented    | documented (optional) | `apps/api/scripts/seed.ts`                                                                 |
+| `TELEGRAM_BOT_TOKEN`         | commented    | documented (optional) | `apps/api/scripts/telegram-bot.ts`, `apps/api/src/telegram.ts`                             |
+| `TRUST_PROXY`                | active       | documented            | `apps/api/src/server.ts`                                                                   |
+| `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                         |
 
-- documented: 20 · code-only: 10 · optional (commented in the example): 16 · example-only/unused: 2
+- documented: 20 · code-only: 11 · optional (commented in the example): 16 · example-only/unused: 2
 
 Code-only variables (referenced but missing from `.env.example`):
 
+- `DIRECT_URL`
 - `JAMIO_API`
 - `JAMIO_EMAIL`
 - `JAMIO_GUEST_ALLOW_REGISTER`
@@ -386,7 +396,7 @@ the English catalog must match it key-for-key.
 
 | Catalog                | Keys |
 | ---------------------- | ---- |
-| `fa` (source of truth) | 626  |
-| `en`                   | 626  |
+| `fa` (source of truth) | 629  |
+| `en`                   | 629  |
 
-Parity: **clean** — both catalogs hold the same 626 keys.
+Parity: **clean** — both catalogs hold the same 629 keys.

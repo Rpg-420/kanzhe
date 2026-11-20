@@ -16,6 +16,7 @@ import websocket from '@fastify/websocket';
 import { prisma } from './db';
 import { userFromRequest, type AuthedUser } from './auth';
 import { hasPersonalAccess } from './acl';
+import { publishRoomEvent, setRoomBusHandlers } from './room-bus';
 
 interface Channel {
   sockets: Set<import('ws').WebSocket>;
@@ -67,14 +68,16 @@ function detach(socket: import('ws').WebSocket, roomId: string | null) {
  * membership is re-checked on every socket action too, but closing immediately
  * also stops the snapshot stream (which carries track stream URLs).
  */
-export function closeSocketsForUser(userId: string, code = 4403, reason = 'left the room') {
+export function closeSocketsForUser(userId: string, code = 4403, reason = 'left the room', publish = true) {
   for (const [socket, uid] of socketUsers) {
     if (uid !== userId) continue;
     try { socket.close(code, reason); } catch { /* already closing */ }
   }
+  if (publish) void publishRoomEvent({ kind: 'kick', userId, code, reason });
 }
 
-export async function broadcastRoom(roomId: string) {
+export async function broadcastRoom(roomId: string, publish = true) {
+  if (publish) void publishRoomEvent({ kind: 'room', roomId });
   const channel = channels.get(roomId);
   if (!channel || channel.sockets.size === 0) return;
   const room = await prisma.room.findUnique({
@@ -122,7 +125,8 @@ export interface RoomMessagePayload {
 }
 
 /** Push one chat message to the room channel without resending the whole queue. */
-export async function broadcastRoomMessage(roomId: string, message: RoomMessagePayload) {
+export async function broadcastRoomMessage(roomId: string, message: RoomMessagePayload, publish = true) {
+  if (publish) void publishRoomEvent({ kind: 'message', roomId, message });
   const channel = channels.get(roomId);
   if (!channel || channel.sockets.size === 0) return;
   const payload = JSON.stringify({ type: 'message', message });
@@ -132,6 +136,17 @@ export async function broadcastRoomMessage(roomId: string, message: RoomMessageP
 }
 
 export async function registerRoomWs(app: FastifyInstance) {
+  // A NOTIFY from another replica is already persisted; only fan it out to our
+  // own sockets. `publish: false` below breaks the loop.
+  setRoomBusHandlers({
+    onRoom: (roomId) => { void broadcastRoom(roomId, false); },
+    onMessage: (roomId, message) => { void broadcastRoomMessage(roomId, message as RoomMessagePayload, false); },
+    onMute: (roomId, userId, muted) => {
+      setMemberMuted(roomId, userId, muted);
+      void broadcastRoom(roomId, false);
+    },
+    onKick: (userId, code, reason) => closeSocketsForUser(userId, code ?? 4403, reason ?? 'removed by host', false),
+  });
   await app.register(websocket);
   app.get('/api/v1/rooms/ws', { websocket: true }, (socket: import('ws').WebSocket) => {
     let user: AuthedUser | null = null;

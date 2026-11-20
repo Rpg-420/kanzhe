@@ -39,13 +39,22 @@ export type PlayerListener = (state: PlayerState) => void;
 
 const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
 
-function shuffleOrder(n: number): number[] {
+function shuffleOrder(n: number, tracks: readonly { id: string }[] = [], avoid: readonly string[] = []): number[] {
   const order = range(n);
   for (let i = n - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
   }
-  return order;
+  if (avoid.length === 0) return order;
+  // "Smart" shuffle: a recently heard track is pushed to the tail of this
+  // pass, so re-enabling shuffle does not immediately replay it. When most of
+  // the queue is recent, the tail may be large — the partition is stable and
+  // still visits every track exactly once.
+  const recent = new Set(avoid);
+  return [
+    ...order.filter((i) => !recent.has(tracks[i]?.id ?? '')),
+    ...order.filter((i) => recent.has(tracks[i]?.id ?? '')),
+  ];
 }
 
 export class PlayerEngine {
@@ -57,6 +66,7 @@ export class PlayerEngine {
   private position = 0;
   private shuffle = false;
   private repeat: RepeatMode = 'off';
+  private recentIds: string[] = [];
   private listeners = new Set<PlayerListener>();
 
   constructor(initial?: Partial<Pick<PlayerState, 'queue' | 'shuffle' | 'repeat'>>) {
@@ -97,6 +107,12 @@ export class PlayerEngine {
     for (const l of this.listeners) l(state);
   }
 
+  private markPlayed(index: number): void {
+    const id = this.queue[index]?.id;
+    if (!id) return;
+    this.recentIds = [id, ...this.recentIds.filter((prev) => prev !== id)].slice(0, 8);
+  }
+
   // ── mutations ──────────────────────────────────────────────────────────
   setQueue(tracks: EngineTrack[], startIndex = 0): void {
     this.queue = [...tracks];
@@ -118,6 +134,7 @@ export class PlayerEngine {
     if (p === -1) return;
     this.pos = p;
     this.position = 0;
+    this.markPlayed(queueIndex);
     this.emit();
   }
 
@@ -128,6 +145,7 @@ export class PlayerEngine {
     this.pos = p;
     this.position = 0;
     this.playing = true;
+    this.markPlayed(queueIndex);
     this.emit();
   }
 
@@ -250,7 +268,7 @@ export class PlayerEngine {
     if (this.shuffle === on) return;
     const current = this.currentIndex();
     this.shuffle = on;
-    this.order = on ? shuffleOrder(this.queue.length) : range(this.queue.length);
+    this.order = on ? shuffleOrder(this.queue.length, this.queue, this.recentIds) : range(this.queue.length);
     if (current >= 0) {
       // Keep the track the listener is hearing at the head of the new order.
       // The old code reset `pos` to 0, so turning shuffle off jumped to
@@ -286,12 +304,14 @@ export class PlayerEngine {
     if (this.pos + 1 < this.order.length) {
       this.pos += 1;
       this.position = 0;
+      this.markPlayed(this.order[this.pos]);
       this.emit();
       return;
     }
     if (this.repeat === 'all') {
       this.pos = 0;
       this.position = 0;
+      this.markPlayed(this.order[0]);
       this.emit();
       return;
     }
@@ -306,6 +326,7 @@ export class PlayerEngine {
     if (this.pos > 0) this.pos -= 1;
     else if (this.repeat === 'all') this.pos = this.order.length - 1;
     this.position = 0;
+    this.markPlayed(this.order[this.pos]);
     this.emit();
   }
 

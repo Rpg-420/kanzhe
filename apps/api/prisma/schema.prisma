@@ -324,6 +324,16 @@ model PlayEvent {
   @@index([userId, playedAt])
 }
 
+/** Zero-hit searches, used to decide which source to add next. */
+model SearchQuery {
+  id          String   @id @default(uuid())
+  query       String
+  resultCount Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  @@index([resultCount, createdAt])
+}
+
 model Like {
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)

@@ -250,6 +250,11 @@ export async function registerRoutes(app: FastifyInstance) {
       take: Math.min(take, 200),
       skip,
     });
+    // A zero-hit query is a product signal: group them in the admin panel and
+    // decide which source/artist to add next. Never block the response on it.
+    if (tracks.length === 0 && skip === 0) {
+      void prisma.searchQuery.create({ data: { query: raw.slice(0, 200), resultCount: 0 } }).catch(() => {});
+    }
     return { tracks };
   });
 

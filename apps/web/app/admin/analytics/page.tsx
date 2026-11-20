@@ -17,6 +17,7 @@ export default function AnalyticsPage() {
   const { canRead } = useAdmin();
   const allowed = canRead('analytics');
   const res = useResource<Analytics>(allowed ? '/admin/analytics' : null);
+  const zero = useResource<{ queries: Array<{ query: string; count: number }> }>(allowed ? '/admin/search-queries' : null);
   const analytics = res.data;
   const chartMax = analytics ? Math.max(...analytics.byDay.map((d) => d.plays), 1) : 1;
 
@@ -102,6 +103,22 @@ export default function AnalyticsPage() {
             ))}
             {analytics.sources.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('analyticsNoData')}</li>}
           </ul>
+        </AdminSection>
+      )}
+      {zero.data && (
+        <AdminSection title={tr('zeroHitSearches')}>
+          {zero.data.queries.length === 0
+            ? <span style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('noZeroHits')}</span>
+            : (
+              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 4, fontSize: 13 }}>
+                {zero.data.queries.map((q) => (
+                  <li key={q.query} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>{q.query}</span>
+                    <span style={{ color: 'var(--muted)' }}>{num(q.count)}×</span>
+                  </li>
+                ))}
+              </ul>
+            )}
         </AdminSection>
       )}
     </AdminGate>

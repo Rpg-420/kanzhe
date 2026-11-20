@@ -4,6 +4,7 @@ import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { hasPersonalAccess } from './acl';
 import { broadcastRoom, broadcastRoomMessage, closeSocketsForUser, isMemberMuted, setMemberMuted, clearRoomMutes } from './rooms-ws';
+import { publishRoomEvent } from './room-bus';
 
 /**
  * Listen Together v1 — shared rooms. Host creates a room, members join by code,
@@ -286,6 +287,8 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     const { muted } = (req.body ?? {}) as { muted?: unknown };
     const next = muted !== false;
     setMemberMuted(room.id, userId, next);
+    // Other replicas hold their own mute map; tell them about this decision.
+    void publishRoomEvent({ kind: 'mute', roomId: room.id, userId, muted: next });
     await broadcastRoom(room.id);
     return { ok: true, muted: next };
   });

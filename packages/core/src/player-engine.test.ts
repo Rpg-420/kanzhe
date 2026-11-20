@@ -87,6 +87,19 @@ test('shuffle keeps the selected track and next() never repeats within one pass'
   assert.equal(seen.size, 3); // all three visited once
 });
 
+test('shuffle pushes recently heard tracks to the tail of the next pass', () => {
+  const six = Array.from({ length: 6 }, (_, i) => ({ id: `t${i}`, title: `T${i}`, streamUrl: '', duration: 1 }));
+  const e = new PlayerEngine({ queue: six });
+  e.playAt(0);
+  e.playAt(1);
+  e.playAt(2); // current t2, recent t2/t1/t0
+  e.setShuffle(true);
+  const upcoming: string[] = [];
+  for (let i = 0; i < 3; i += 1) { e.next(); upcoming.push(e.current()!.id); }
+  assert.deepEqual(new Set(upcoming).size, 3);
+  for (const id of upcoming) assert.ok(!['t0', 't1'].includes(id), `${id} should wait until the tail`);
+});
+
 test('turning shuffle off keeps the current track instead of jumping to queue[0]', () => {
   const e = new PlayerEngine();
   e.setQueue(THREE);

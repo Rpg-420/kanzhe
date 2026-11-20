@@ -9,6 +9,8 @@
   (lockscreen) controls, next-track preload
 - ✅ sleep timer, 15s skip (buttons, headset `seekbackward/forward`, arrow/`J`/`K`/`L` keys)
 - ✅ playback speed 0.75×–2× (`preservesPitch`, safe on every source)
+- ✅ smart shuffle: recently heard tracks move to the tail of the next shuffled
+  pass instead of turning up immediately again
 - ✅ crossfade (0/2/4/6/8/12s, two decks) + a **3-band** equaliser (±12 dB on
   low/mid/high, with flat/bass/vocal/bright presets) — both run the element through
   Web Audio (`MediaElementSource`), so they engage only behind the same-origin media
@@ -39,7 +41,12 @@
 
 - ✅ One account → all devices: playlists, likes, recently-played
 - ✅ Resume position / cross-device handoff (`DeviceSync`, `GET/PUT /api/v1/sync`)
-- ✅ Listen Together (synced rooms — REST + WebSocket hub)
+- ✅ Listen Together (synced rooms — REST + WebSocket hub; room mutations and
+  mute/kick fan out across replicas through Postgres LISTEN/NOTIFY)
+- ✅ Personal recommendations (`/me/recommendations`, `/tracks/:id/similar`)
+  built only from real co-play events, never fabricated trending rows
+- ✅ Zero-hit search log + admin view, so source priorities come from what
+  listeners actually looked for
 - ✅ Personal Wrapped — a year of real play events (`/api/v1/me/wrapped`, web `/wrapped`)
 - ✅ Family profiles — up to 6 profiles per account (`/api/v1/profiles*`), each with
   its own likes + play history; the player and profile page switch the active

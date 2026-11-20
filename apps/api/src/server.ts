@@ -42,6 +42,9 @@ import { registerCommentRoutes } from './comments';
 import { registerPlaylistRuleRoutes } from './playlist-rules';
 import { registerTelegramRoutes } from './telegram';
 import { startScheduler } from './scheduler';
+import { startRoomBus } from './room-bus';
+import { registerRecommendationRoutes } from './recommendations';
+import { registerSearchInsightRoutes } from './search-insights';
 
 const VERSION = (() => {
   // One source of truth: the workspace manifest. `VERSION` had drifted to
@@ -222,6 +225,8 @@ await registerExportRoutes(app);
 await registerLastfmRoutes(app);
 await registerUserRoutes(app);
 await registerAnalyticsRoutes(app);
+await registerRecommendationRoutes(app);
+await registerSearchInsightRoutes(app);
 await registerSourceHealthRoutes(app);
 await registerCommentRoutes(app);
 await registerPlaylistRuleRoutes(app);
@@ -267,6 +272,7 @@ export async function start(): Promise<FastifyInstance> {
   app.listen({ port: PORT, host: '0.0.0.0' })
     .then(() => {
       console.log(`[jamio-music api] listening on :${PORT} (v${VERSION})`);
+      void startRoomBus();
       startScheduler();
     })
     .catch((err: unknown) => {
