@@ -97,6 +97,8 @@ model Track {
   qualityBitrate Int         @default(320)
   source         String      @default("LOCAL")
   sourceId       String?     @unique
+  /** International Standard Recording Code, when upstream metadata provides it. */
+  isrc           String?
   sourceUrl      String?
   hasMeasuredStream Boolean  @default(false)
   syncedLyrics   String?
@@ -114,6 +116,7 @@ model Track {
   isFeatured     Boolean     @default(false)
   createdAt      DateTime    @default(now())
   playEvents     PlayEvent[]
+  podcastEpisodes PodcastEpisode[]
   likes          Like[]
   playlistItems  PlaylistItem[]
   roomQueue      RoomQueueItem[]
@@ -168,6 +171,8 @@ model RoomMember {
   userId String @unique
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   joinedAt DateTime @default(now())
+  /** Last time a live socket from this member was seen; presence uses a TTL. */
+  lastSeenAt DateTime?
 
   @@index([roomId])
 }
@@ -215,6 +220,39 @@ model IngestJob {
   createdAt  DateTime @default(now())
 
   @@index([source, createdAt])
+}
+
+/** Podcast shows from discovery; episodes become playable only with a real track. */
+model PodcastShow {
+  id          String           @id @default(uuid())
+  title       String
+  description String?
+  coverUrl    String?
+  source      String           @default("ITUNES")
+  externalId  String?          @unique
+  createdAt   DateTime         @default(now())
+  episodes    PodcastEpisode[]
+
+  @@index([source, createdAt])
+}
+
+model PodcastEpisode {
+  id          String      @id @default(uuid())
+  showId      String
+  show        PodcastShow @relation(fields: [showId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  publishedAt DateTime?
+  duration    Int?
+  coverUrl    String?
+  streamUrl   String?
+  trackId     String?
+  track       Track?      @relation(fields: [trackId], references: [id], onDelete: SetNull)
+  externalId  String?
+  createdAt   DateTime    @default(now())
+
+  @@unique([showId, externalId])
+  @@index([showId, publishedAt])
 }
 
 /**

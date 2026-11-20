@@ -52,10 +52,14 @@
 - ✅ Reactions on public playlists (❤🔥⭐👏, one per listener, changeable);
   reactions are included in backups
 - ✅ Personal search correction ("did you mean") from normalised edit distance
+  and exact ISRC matching when porting a playlist from an export
+- ✅ Podcast shows/episodes with real-track attachment (no fabricated streams)
+  and an admin editor
 - ✅ Sourcer circuit breaker + fixture contract tests (no live network in CI)
 - ✅ Monthly recap builder and automatic Telegram push (`monthlyRecapEnabled`,
   once per UTC month, idempotent via Config)
-- ✅ Listen-together room presence dots, merged across replicas via NOTIFY
+- ✅ Listen-together room presence dots, merged across replicas via NOTIFY and
+  backed by a TTL on `RoomMember.lastSeenAt` (survives a full restart)
 - ✅ Two-person approvals for destructive admin work and configurable data
   retention with dry-run; bulk track edit/delete/CSV and saved filters
 - ✅ Desktop native folder picker → existing local-library import pipeline
@@ -82,7 +86,9 @@
 - ✅ Optional TOTP 2FA (`/me/totp/*`) with a `/profile/security` setup page and
   an admin warning for privileged accounts without enrolment, and an opt-in
   `require2FAForAdmin` flag that hard-gates the admin API for them; self-service
-  account export and session list/revoke (`/me/account/export`, `/me/sessions`) ✅
+  account export and session list/revoke (`/me/account/export`, `/me/sessions`)
+  and confirmed self-delete (`DELETE /me/account`); optional GitHub OAuth when
+  `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` are set ✅
 - ✅ Request correlation ids and structured access logs; `/admin/metrics`
   counters guarded by the analytics permission ✅
 - Scheduled jobs (source runs, backups, auto-playlists) with run-now/toggle ✅ · JSON backups

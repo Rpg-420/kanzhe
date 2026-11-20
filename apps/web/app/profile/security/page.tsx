@@ -12,11 +12,11 @@
  *   DELETE /me/sessions/:id -> { ok, removed }
  *   GET    /me/account/export -> JSON attachment (raw fetch, needs the token)
  *
- * A QR code would need a full Reed–Solomon encoder; that is not dependency-free
- * in any trivial sense, so we follow the documented fallback: show the
- * provisioning URI and the one-time plaintext secret with copy buttons and
- * explicit manual steps. Strings are local to this page — the shared message
- * catalog is owned elsewhere.
+ * The otpauth URI is rendered as a real, locally generated QR code (see
+ * `app/qr/QrSvg.tsx`) plus the copyable provisioning URI, the one-time plaintext
+ * secret and explicit manual steps. QR encoding runs entirely in the browser
+ * so the secret never leaves the device. Strings are local to this page — the
+ * shared message catalog is owned elsewhere.
  */
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
@@ -31,6 +31,7 @@ import {
 } from '@jamiomusic/ui';
 import { API, api, authHeaders } from '../../api';
 import { LocaleToggle, useLocale } from '../../i18n';
+import QrSvg from '../../qr/QrSvg';
 import { storageGet } from '../../storage';
 
 interface TotpSetup {
@@ -71,6 +72,7 @@ const fa = {
   startBusy: 'در حال ساخت رمز…',
   restartConfirm: 'رمز دو مرحله‌ای فعّال است. شروع دوباره، رمز قبلی را باطل میکند. ادامه؟',
   setupTitle: 'مرحله ۱ — افزودن حساب به برنامه احراز هویت',
+  qrLabel: 'کد QR را با برنامه احراز هویت اسکن کنید:',
   uriLabel: 'لینک راه اندازی (otpauth):',
   secretLabel: 'رمز مخفی (فقط همین بار نمایش داده میشود):',
   copy: 'کپی',
@@ -127,6 +129,7 @@ const en: typeof fa = {
   startBusy: 'Generating secret…',
   restartConfirm: 'Two-factor authentication is already enabled. Restarting invalidates the old secret. Continue?',
   setupTitle: 'Step 1 — add the account to your authenticator',
+  qrLabel: 'Scan this QR code with your authenticator app:',
   uriLabel: 'Provisioning URI (otpauth):',
   secretLabel: 'Secret key (shown once only):',
   copy: 'Copy',
@@ -369,6 +372,10 @@ export default function SecurityPage() {
             {setup && (
               <div style={{ display: 'grid', gap: 6, margin: '10px 0 14px' }}>
                 <b style={{ fontSize: 14 }}>{s.setupTitle}</b>
+                <span style={{ fontSize: 12 }}>{s.qrLabel}</span>
+                <div style={{ display: 'flex', justifyContent: 'center', background: '#fff', borderRadius: 8, padding: 8 }}>
+                  <QrSvg value={setup.otpauthUri} size={192} title={s.qrLabel} />
+                </div>
                 <span style={{ fontSize: 12 }}>{s.uriLabel}</span>
                 <code dir="ltr" style={codeBox}>{setup.otpauthUri}</code>
                 <button type="button" onClick={() => void copy(setup.otpauthUri, 'uri')} style={{ ...field, width: 'auto', cursor: 'pointer' }}>

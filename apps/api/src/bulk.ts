@@ -106,6 +106,10 @@ const PATCH_VALIDATORS: Record<string, PatchValidator> = {
   artistName: trimmed,
   albumTitle: nullableText,
   genre: nullableText,
+  isrc: (v) => {
+    const value = trimmed(v);
+    return value === INVALID || !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(value) ? INVALID : value.toUpperCase();
+  },
   coverUrl: httpUrlOrNull,
   // artistId is a scalar FK column; its existence is checked in the route.
   artistId: (v) => (v === null ? null : typeof v === 'string' && ID_RE.test(v) ? v : INVALID),

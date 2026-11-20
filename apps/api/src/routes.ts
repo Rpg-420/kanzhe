@@ -880,7 +880,14 @@ export async function registerRoutes(app: FastifyInstance) {
       OR: [{ artistName: { contains: a, mode: 'insensitive' } }, { searchText: { contains: normalizeFa(a) } }],
     });
     const looseWhere = (q: string): Prisma.TrackWhereInput => ({ OR: trackSearchArms(q) });
+    const ISRC_RE = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i;
     const matchLine = async (cleaned: string) => {
+      // An ISRC is an exact identifier, not a fuzzy title: try it before any
+      // heuristic so a pasted export from Spotify/YouTube Music resolves right.
+      if (ISRC_RE.test(cleaned)) {
+        const exact = await prisma.track.findFirst({ where: { isrc: cleaned.toUpperCase() }, orderBy: order });
+        if (exact) return exact;
+      }
       const parts = cleaned.split(/\s+[–—]\s+|\s+-\s+|\t|\s*\|\s*/).map((s) => s.trim()).filter(Boolean);
       if (parts.length >= 2) {
         for (const [t, a] of [[parts[0], parts.slice(1).join(' ')], [parts.slice(1).join(' '), parts[0]]]) {

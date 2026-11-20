@@ -34,12 +34,30 @@ const mutedRooms = new Map<string, Set<string>>();
 
 /** roomId → user ids with at least one live socket here (merged across replicas). */
 const presence = new Map<string, Set<string>>();
+/** Durable fallback: last socket sighting from RoomMember, so presence survives
+ *  a full process restart until the short TTL expires. */
+const lastSeen = new Map<string, number>();
+const PRESENCE_TTL_MS = 90_000;
+
+function presenceKey(roomId: string, userId: string): string {
+  return `${roomId}:${userId}`;
+}
+
+function touchLastSeen(roomId: string, userId: string, at = Date.now()) {
+  lastSeen.set(presenceKey(roomId, userId), at);
+  void prisma.roomMember.updateMany({
+    where: { roomId, userId },
+    data: { lastSeenAt: new Date(at) },
+  }).catch(() => { /* presence is best-effort, never a transport failure */ });
+}
 
 function setPresence(roomId: string, userId: string, online: boolean, publish = true): boolean {
   const set = presence.get(roomId) ?? new Set<string>();
   const before = set.has(userId);
-  if (online) set.add(userId);
-  else set.delete(userId);
+  if (online) {
+    set.add(userId);
+    touchLastSeen(roomId, userId);
+  } else set.delete(userId);
   if (set.size === 0) presence.delete(roomId);
   else presence.set(roomId, set);
   if (publish && before !== online) void publishRoomEvent({ kind: 'presence', roomId, userId, online });
@@ -50,9 +68,26 @@ export function isMemberMuted(roomId: string, userId: string): boolean {
   return mutedRooms.get(roomId)?.has(userId) ?? false;
 }
 
-/** Whether this listener has a live socket in this room on any replica. */
-export function isMemberOnline(roomId: string, userId: string): boolean {
-  return presence.get(roomId)?.has(userId) ?? false;
+/** Pure TTL check, shared by the live-socket map and the durable lastSeen map. */
+export function presenceFresh(seenAt: number | undefined | null, now = Date.now(), ttl = PRESENCE_TTL_MS): boolean {
+  return typeof seenAt === 'number' && now - seenAt <= ttl && now >= seenAt;
+}
+
+export function isMemberOnline(roomId: string, userId: string, now = Date.now()): boolean {
+  if (presence.get(roomId)?.has(userId)) return true;
+  return presenceFresh(lastSeen.get(presenceKey(roomId, userId)), now);
+}
+
+/** Hydrate the durable sighting when a socket joins, so a fresh process can
+ *  still show "recently online" before its first live NOTIFY. */
+export async function hydratePresence(roomId: string, userId: string): Promise<void> {
+  const member = await prisma.roomMember.findUnique({
+    where: { userId },
+    select: { roomId: true, lastSeenAt: true },
+  });
+  if (member?.roomId === roomId && member.lastSeenAt) {
+    lastSeen.set(presenceKey(roomId, userId), member.lastSeenAt.getTime());
+  }
 }
 
 /** Host moderation: mute or unmute a member in the given room. */
@@ -193,6 +228,7 @@ export async function registerRoomWs(app: FastifyInstance) {
       const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
       if (!member) { socket.close(4404, 'not in a room'); return; }
       roomId = member.roomId;
+      await hydratePresence(roomId, user.id);
       socketUsers.set(socket, user.id);
       setPresence(roomId, user.id, true);
       const channel = channels.get(roomId) ?? { sockets: new Set() };

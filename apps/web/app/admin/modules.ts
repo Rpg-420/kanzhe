@@ -56,6 +56,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       // the API gates the whole module with `tracks:write`.
       { id: 'rules', labelKey: 'rulePlaylistsTitle', href: '/admin/rules', module: 'tracks', write: true },
       { id: 'backups', labelKey: 'adminNavBackups', href: '/admin/backups', module: 'backup' },
+      { id: 'podcasts', labelKey: 'adminNavPodcasts', href: '/admin/podcasts', module: 'ingest' },
       { id: 'jobs', labelKey: 'adminNavJobs', href: '/admin/jobs', module: 'jobs' },
       { id: 'audit', labelKey: 'adminNavAudit', href: '/admin/audit', module: 'audit' },
     ],

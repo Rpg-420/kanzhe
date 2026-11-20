@@ -52,6 +52,9 @@ import { registerApprovalRoutes } from './approvals';
 import { registerRetentionRoutes } from './retention';
 import { registerBulkRoutes } from './bulk';
 import { registerRecapRoutes } from './recap-routes';
+import { registerPodcastRoutes } from './podcasts';
+import { registerAccountDeleteRoutes } from './account-delete';
+import { registerOAuthRoutes } from './oauth';
 
 const VERSION = (() => {
   // One source of truth: the workspace manifest. `VERSION` had drifted to
@@ -245,6 +248,9 @@ await registerApprovalRoutes(app);
 await registerRetentionRoutes(app);
 await registerBulkRoutes(app);
 await registerRecapRoutes(app);
+await registerPodcastRoutes(app);
+await registerAccountDeleteRoutes(app);
+await registerOAuthRoutes(app);
 await registerSourceHealthRoutes(app);
 await registerCommentRoutes(app);
 await registerPlaylistRuleRoutes(app);

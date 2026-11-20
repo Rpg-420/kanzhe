@@ -83,6 +83,7 @@ export const TRACK_PUBLIC_SELECT = {
   duration: true,
   qualityBitrate: true,
   source: true,
+  isrc: true,
   hasMeasuredStream: true,
   isFeatured: true,
   /** Loudness normalisation inputs (lib/loudness.ts turns them into a factor). */
