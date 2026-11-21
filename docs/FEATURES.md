@@ -23,7 +23,8 @@
   decode cache is a soft cap on buffer count, not on bytes)
 - ✅ queue panel (jump, reorder via ↑/↓ **and drag**, remove, play-next, add-to-queue)
 - Lyrics: ✅ synced (LRCLIB, LRC/timed) + word-level karaoke highlight and
-  microphone take recording at `/karaoke` with a timing score and saved takes
+  microphone take recording at `/karaoke` with a timing-only score and saved
+  takes (local files, no quota/GC; score is timing, not pitch)
 - ✅ full-screen Now Playing (big cover, transport, live lyric line) + mini-player; 🌙 swipe-back
 - ✅ Offline on web and mobile: pin tracks into the PWA cache / app filesystem
   (the service worker and the native player serve ranged/local playback). Full

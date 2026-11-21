@@ -42,6 +42,10 @@ apps/api/apps/
 apps/api/.tmp-proxy/
 apps/api/scripts/tmp-proxy-seed.ts
 
+# karaoke takes are user data, not source (cwd may be the repo root or apps/api)
+/.karaoke/
+/apps/api/.karaoke/
+
 # rust / tauri build artifacts
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
