@@ -182,6 +182,7 @@ export default function PodcastsPage() {
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <button type="button" onClick={() => void loadEpisodes(show)} style={ghostBtn}>قسمتها</button>
+                  <Link href={`/podcasts/offline?id=${encodeURIComponent(show.id)}`} style={ghostBtn}>آفلاین</Link>
                   <button
                     type="button"
                     onClick={() => void toggleSubscribe(show)}

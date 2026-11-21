@@ -17,9 +17,10 @@
   low/mid/high, with flat/bass/vocal/bright presets) — both run the element through
   Web Audio (`MediaElementSource`), so they engage only behind the same-origin media
   proxy or CORS-enabled sources (otherwise: silence, and the panel says so);
-  🌙 sample-accurate gapless still needs Web Audio scheduling
+  ✅ opt-in sample-accurate Web Audio gapless (Sound panel toggle, crossfade off)
 - ✅ queue panel (jump, reorder via ↑/↓ **and drag**, remove, play-next, add-to-queue)
-- Lyrics: ✅ synced (LRCLIB, LRC/timed) + word-level karaoke highlight; 🔮 karaoke record
+- Lyrics: ✅ synced (LRCLIB, LRC/timed) + word-level karaoke highlight and
+  microphone take recording at `/karaoke` (browser-local, no upload)
 - ✅ full-screen Now Playing (big cover, transport, live lyric line) + mini-player; 🌙 swipe-back
 - ✅ Offline on web and mobile: pin tracks into the PWA cache / app filesystem
   (the service worker and the native player serve ranged/local playback). Full
@@ -104,6 +105,7 @@
 ## Extras planned
 
 - Podcasts: ✅ iTunes discovery, Show/Episode catalogue, subscriptions, real-track
-  playback and 1x–2x speed; 🌙 full offline episode downloads
+  playback and 1x–2x speed, and offline manifests feeding the existing PWA pin
+  pipeline; 🌙 automatic background download of new episodes
 - Widgets (home-screen mini player) 🌙 · CarPlay/Android Auto 🔮
-- Reels/short-video music clips 🌙 · Karaoke record 🔮
+- Reels/short-video music clips 🌙 (see docs/PLATFORM-ROADMAP.md)

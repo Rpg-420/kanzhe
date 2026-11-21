@@ -39,7 +39,7 @@ const withBand = (bands: EqBands, key: keyof EqBands, value: number): EqBands =>
 
 export function SoundPanel() {
   const { t, num } = useLocale();
-  const { crossfade, setCrossfade, eqOn, setEqOn, eqBands, setEqBands, normaliseOn, setNormalise, theme, setTheme } = usePlayer();
+  const { crossfade, setCrossfade, gapless, setGapless, eqOn, setEqOn, eqBands, setEqBands, normaliseOn, setNormalise, theme, setTheme } = usePlayer();
   /** The sliders are disabled until the graph exists, so say so once it is on. */
   const [eqWorks, setEqWorks] = useState(true);
   /** Persian digits for a signed decibel value, e.g. «+۴ dB». */
@@ -70,6 +70,15 @@ export function SoundPanel() {
       </div>
 
       <p style={hint}>{t('gaplessHint')}</p>
+      <label style={{ ...label, display: 'flex', gap: 8, alignItems: 'center' }}>
+        <input
+          type="checkbox"
+          checked={gapless}
+          onChange={(e) => setGapless(e.target.checked)}
+          aria-label={t('gaplessExact')}
+        />
+        {t('gaplessExact')}
+      </label>
 
       <div style={group}>
         {/* Loudness normalisation shares the Web Audio chain with the EQ; the

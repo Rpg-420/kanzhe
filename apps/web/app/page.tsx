@@ -471,6 +471,7 @@ export default function PlayerPage() {
           <Link href="/room" style={btnGhost}>{tr('room')}</Link>
           <Link href="/feed" style={btnGhost}>{tr('feedTitle')}</Link>
           <Link href="/podcasts" style={btnGhost}>{tr('navPodcasts')}</Link>
+          <Link href="/karaoke" style={btnGhost}>{tr('navKaraoke')}</Link>
           <Link href="/profile" style={btnGhost}>{tr('profile')}</Link>
           <Link href="/wrapped" style={btnGhost}>{tr('wrapped')}</Link>
           {me && profiles.length > 0 && (

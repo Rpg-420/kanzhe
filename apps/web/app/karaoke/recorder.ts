@@ -1,0 +1,214 @@
+/**
+ * Dependency-free microphone recorder for the karaoke page.
+ *
+ * getUserMedia → MediaRecorder → in-memory Blob → object URL. Nothing is
+ * uploaded and nothing touches the server. The caller owns the returned URL
+ * and must stop using it after `cancel()`/`dispose()` revokes it.
+ */
+
+export type MicErrorCode =
+  | 'unsupported'
+  | 'insecure'
+  | 'denied'
+  | 'not-found'
+  | 'in-use'
+  | 'failed';
+
+export class MicError extends Error {
+  readonly code: MicErrorCode;
+
+  constructor(code: MicErrorCode, message: string) {
+    super(message);
+    this.name = 'MicError';
+    this.code = code;
+  }
+}
+
+export interface Recording {
+  blob: Blob;
+  /** Local object URL for <audio src> / an anchor's `download` href. */
+  url: string;
+  mimeType: string;
+  extension: string;
+  durationMs: number;
+  fileName: string;
+}
+
+const MIME_CANDIDATES = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/ogg;codecs=opus',
+  'audio/mp4',
+] as const;
+
+function pickMimeType(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  for (const candidate of MIME_CANDIDATES) {
+    try {
+      if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+    } catch {
+      // Older engines throw for unknown strings; try the next one.
+    }
+  }
+  return '';
+}
+
+function extensionFor(mime: string): string {
+  if (mime.includes('mp4')) return 'm4a';
+  if (mime.includes('ogg')) return 'ogg';
+  return 'webm';
+}
+
+function codeOf(err: unknown): MicErrorCode {
+  if (err instanceof MicError) return err.code;
+  const name = (err as { name?: string } | null)?.name ?? '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') return 'denied';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') return 'not-found';
+  if (name === 'NotReadableError' || name === 'TrackStartError') return 'in-use';
+  return 'failed';
+}
+
+/** Persian, user-facing explanation for a failed microphone start. Inline on
+ * purpose: this feature is shipped without touching the shared message catalog. */
+export function describeMicError(err: unknown): string {
+  switch (codeOf(err)) {
+    case 'unsupported': return 'مرورگر شما ضبط صدا را پشتیبانی نمی کند.';
+    case 'insecure': return 'ضبط صدا به اتصال امن (HTTPS) نیاز دارد.';
+    case 'denied': return 'دسترسی به میکروفن رد شد. اجازه میکروفن را در تنظیمات مرورگر فعال کنید.';
+    case 'not-found': return 'هیچ میکروفنی پیدا نشد. لطفاً میکروفنی متصل کنید.';
+    case 'in-use': return 'میکروفن در حال استفاده توسط برنامه دیگری است.';
+    default: return 'ضبط صدا با خطا مواجه شد. دوباره تلاش کنید.';
+  }
+}
+
+/** One take at a time. Reuse a single instance for the page's lifetime. */
+export class MicRecorder {
+  private stream: MediaStream | null = null;
+  private recorder: MediaRecorder | null = null;
+  private chunks: Blob[] = [];
+  private startedAt = 0;
+  private url: string | null = null;
+  private stopping: Promise<Recording | null> | null = null;
+
+  get isRecording(): boolean {
+    return this.recorder?.state === 'recording';
+  }
+
+  /** Ask for the mic and begin capturing. Replaces (and revokes) any old take. */
+  async start(): Promise<void> {
+    if (this.isRecording) return;
+    this.cancel();
+
+    if (typeof MediaRecorder === 'undefined' || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      throw new MicError('unsupported', 'MediaRecorder/getUserMedia unavailable');
+    }
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      throw new MicError('insecure', 'Insecure context');
+    }
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      throw new MicError(codeOf(err), 'getUserMedia failed');
+    }
+
+    const mimeType = pickMimeType();
+    let recorder: MediaRecorder;
+    try {
+      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      throw new MicError('unsupported', 'MediaRecorder construction failed');
+    }
+
+    this.stream = stream;
+    this.recorder = recorder;
+    this.chunks = [];
+    recorder.ondataavailable = (event: BlobEvent) => {
+      if (event.data && event.data.size > 0) this.chunks.push(event.data);
+    };
+
+    try {
+      recorder.start();
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      this.stream = null;
+      this.recorder = null;
+      throw new MicError('failed', 'MediaRecorder.start failed');
+    }
+    this.startedAt = Date.now();
+  }
+
+  /** Stop capturing and resolve with the finished take (or null if empty). */
+  stop(): Promise<Recording | null> {
+    if (this.stopping) return this.stopping;
+    const recorder = this.recorder;
+    if (!recorder) return Promise.resolve(null);
+
+    const durationMs = Math.max(0, Date.now() - this.startedAt);
+    const mimeType = recorder.mimeType || pickMimeType();
+
+    const finalize = (): Recording | null => {
+      this.stream?.getTracks().forEach((track) => track.stop());
+      this.stream = null;
+      this.recorder = null;
+      this.stopping = null;
+      const chunks = this.chunks;
+      this.chunks = [];
+      if (chunks.length === 0) return null;
+
+      const blob = new Blob(chunks, { type: mimeType });
+      this.revoke();
+      const url = URL.createObjectURL(blob);
+      this.url = url;
+      const extension = extensionFor(mimeType);
+      return {
+        blob,
+        url,
+        mimeType,
+        extension,
+        durationMs,
+        fileName: `karaoke-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`,
+      };
+    };
+
+    if (recorder.state === 'inactive') return Promise.resolve(finalize());
+
+    this.stopping = new Promise<Recording | null>((resolve) => {
+      recorder.onstop = () => resolve(finalize());
+      recorder.stop();
+    });
+    return this.stopping;
+  }
+
+  /** Drop the current take without producing a file; also frees the mic. */
+  cancel(): void {
+    const recorder = this.recorder;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      if (recorder.state !== 'inactive') {
+        try { recorder.stop(); } catch { /* already stopped */ }
+      }
+    }
+    this.stream?.getTracks().forEach((track) => track.stop());
+    this.stream = null;
+    this.recorder = null;
+    this.chunks = [];
+    this.stopping = null;
+    this.revoke();
+  }
+
+  /** Call on unmount: releases the mic and revokes the object URL. */
+  dispose(): void {
+    this.cancel();
+  }
+
+  private revoke(): void {
+    if (this.url) {
+      try { URL.revokeObjectURL(this.url); } catch { /* already gone */ }
+      this.url = null;
+    }
+  }
+}

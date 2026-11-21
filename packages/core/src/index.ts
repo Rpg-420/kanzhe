@@ -15,6 +15,7 @@ export * from './playlist-export';
 export * from './cover-color';
 export * from './loudness';
 export * from './waveform-crossfade';
+export * from './gapless';
 
 import { faNum, type Locale } from './i18n';
 

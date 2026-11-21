@@ -10,13 +10,13 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 7     |
-| Test files         | 71    |
-| API routes         | 206   |
-| Route source files | 44    |
+| Test files         | 73    |
+| API routes         | 207   |
+| Route source files | 45    |
 | Migrations         | 16    |
 | Env var names      | 34    |
-| i18n keys (fa)     | 640   |
-| i18n keys (en)     | 640   |
+| i18n keys (fa)     | 642   |
+| i18n keys (en)     | 642   |
 | i18n drift         | 0     |
 
 ## Workspaces
@@ -25,31 +25,31 @@ From the root `package.json` `workspaces` globs.
 
 | Path               | Package               | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | ------------------ | --------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 51         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`         | `@jamiomusic/api`     | 0.1.0   | yes  | yes    | yes        | 52         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`     | `@jamiomusic/desktop` | 0.1.0   | no   | yes    | no         | 2          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`      | `@jamiomusic/mobile`  | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`         | `@jamiomusic/web`     | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
-| `packages/core`    | `@jamiomusic/core`    | 0.1.0   | yes  | yes    | no         | 16         | `build`, `test`, `typecheck`                                                |
+| `packages/core`    | `@jamiomusic/core`    | 0.1.0   | yes  | yes    | no         | 17         | `build`, `test`, `typecheck`                                                |
 | `packages/sourcer` | `@jamiomusic/sourcer` | 0.1.0   | yes  | yes    | no         | 1          | `build`, `test`, `typecheck`                                                |
 | `packages/ui`      | `@jamiomusic/ui`      | 0.1.0   | yes  | yes    | no         | 1          | `build`, `test`, `typecheck`                                                |
 
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`, `.next` and
-`dist`. Listed, not executed — `71` file(s) in total.
+`dist`. Listed, not executed — `73` file(s) in total.
 
 | Workspace           | Test files |
 | ------------------- | ---------- |
-| `apps/api`          | 51         |
+| `apps/api`          | 52         |
 | `apps/desktop`      | 2          |
 | `apps/mobile`       | 0          |
 | `apps/web`          | 0          |
-| `packages/core`     | 16         |
+| `packages/core`     | 17         |
 | `packages/sourcer`  | 1          |
 | `packages/ui`       | 1          |
 | _repo root / other_ | 0          |
 
-<details><summary><code>apps/api</code> — 51 file(s)</summary>
+<details><summary><code>apps/api</code> — 52 file(s)</summary>
 
 - apps/api/src/account-delete.test.ts
 - apps/api/src/account.test.ts
@@ -82,6 +82,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - apps/api/src/playlist-access.test.ts
 - apps/api/src/playlist-rules-routes.test.ts
 - apps/api/src/playlist-rules.test.ts
+- apps/api/src/podcast-offline.test.ts
 - apps/api/src/podcast-playback.test.ts
 - apps/api/src/podcasts.test.ts
 - apps/api/src/radio.test.ts
@@ -112,10 +113,11 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 
 </details>
 
-<details><summary><code>packages/core</code> — 16 file(s)</summary>
+<details><summary><code>packages/core</code> — 17 file(s)</summary>
 
 - packages/core/src/api-client.test.ts
 - packages/core/src/cover-color.test.ts
+- packages/core/src/gapless.test.ts
 - packages/core/src/i18n.test.ts
 - packages/core/src/index.test.ts
 - packages/core/src/jalali.test.ts
@@ -147,8 +149,8 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 206 route(s)
-across 44 file(s).
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 207 route(s)
+across 45 file(s).
 
 | Source file                         | Method | Path                                             |
 | ----------------------------------- | ------ | ------------------------------------------------ |
@@ -237,6 +239,7 @@ across 44 file(s).
 | `apps/api/src/playlist-rules.ts`    | DELETE | `/api/v1/admin/playlist-rules/:id`               |
 | `apps/api/src/playlist-rules.ts`    | PATCH  | `/api/v1/admin/playlist-rules/:id`               |
 | `apps/api/src/playlist-rules.ts`    | POST   | `/api/v1/admin/playlist-rules/:id/run`           |
+| `apps/api/src/podcast-offline.ts`   | GET    | `/api/v1/podcasts/:id/offline-manifest`          |
 | `apps/api/src/podcast-playback.ts`  | GET    | `/api/v1/podcasts/:id/episodes/:episodeId/play`  |
 | `apps/api/src/podcast-playback.ts`  | DELETE | `/api/v1/podcasts/:id/subscribe`                 |
 | `apps/api/src/podcast-playback.ts`  | POST   | `/api/v1/podcasts/:id/subscribe`                 |
@@ -461,7 +464,7 @@ the English catalog must match it key-for-key.
 
 | Catalog                | Keys |
 | ---------------------- | ---- |
-| `fa` (source of truth) | 640  |
-| `en`                   | 640  |
+| `fa` (source of truth) | 642  |
+| `en`                   | 642  |
 
-Parity: **clean** — both catalogs hold the same 640 keys.
+Parity: **clean** — both catalogs hold the same 642 keys.

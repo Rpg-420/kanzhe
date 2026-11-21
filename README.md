@@ -29,6 +29,8 @@ A professional, self-hostable, multi-source music player — **web, mobile & des
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the audited phase status,
 > [docs/API-VERSIONING.md](docs/API-VERSIONING.md) for the v1 compatibility
 > contract and deprecation policy,
+> [docs/PLATFORM-ROADMAP.md](docs/PLATFORM-ROADMAP.md) for the separate
+> widget/CarPlay/Reels products,
 > [CHANGELOG.md](CHANGELOG.md) for the dated verification record, and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the technical plan.
 >
