@@ -11,6 +11,7 @@
  *   GET    /me/sessions     -> { sessions: [{ id, createdAt, expiresAt }] }
  *   DELETE /me/sessions/:id -> { ok, removed }
  *   GET    /me/account/export -> JSON attachment (raw fetch, needs the token)
+ *   DELETE /me/account       -> { ok, removed }  (body { confirm: 'DELETE MY ACCOUNT' })
  *
  * The otpauth URI is rendered as a real, locally generated QR code (see
  * `app/qr/QrSvg.tsx`) plus the copyable provisioning URI, the one-time plaintext
@@ -32,7 +33,10 @@ import {
 import { API, api, authHeaders } from '../../api';
 import { LocaleToggle, useLocale } from '../../i18n';
 import QrSvg from '../../qr/QrSvg';
-import { storageGet } from '../../storage';
+import { storageGet, storageRemove } from '../../storage';
+
+/** The server accepts erasure only with this exact phrase (no trim/case folding). */
+const DELETE_PHRASE = 'DELETE MY ACCOUNT';
 
 interface TotpSetup {
   otpauthUri: string;
@@ -111,6 +115,16 @@ const fa = {
   revokeConfirm: 'این جلسه باطل شود؟',
   revoked: 'جلسه باطل شد.',
   revokeFailed: 'باطل کردن جلسه نشد.',
+  dangerTitle: 'حذف حساب',
+  dangerDesc: 'حساب خود و تمام دادههای مرتبط (کتابخانه، لیستهای پخش، جلسات ورود و …) را برای همیشه حذف کنید. این عمل قابل بازگشت نیست.',
+  dangerAction: 'حذف حساب من',
+  dangerBusy: 'در حال حذف حساب…',
+  dangerLabel: 'برای تأیید، عبارت «DELETE MY ACCOUNT» را دقیقاً تایپ کنید:',
+  dangerPlaceholder: 'DELETE MY ACCOUNT',
+  dangerMismatch: 'عبارت دقیقاً مطابقت ندارد. «DELETE MY ACCOUNT» را وارد کنید.',
+  dangerFinalConfirm: 'آیا مطمئن هستید؟ حساب شما و تمام دادههایش برای همیشه حذف میشود. این عمل قابل بازگشت نیست.',
+  dangerFailed: 'حذف حساب نشد. دوباره تلاش کنید.',
+  dangerSuccess: 'حساب حذف شد. به صفحه اصلی هدایت میشوید…',
   genericError: 'خطا. دوباره تلاش کنید.',
 };
 
@@ -168,6 +182,16 @@ const en: typeof fa = {
   revokeConfirm: 'Revoke this session?',
   revoked: 'Session revoked.',
   revokeFailed: 'Could not revoke the session.',
+  dangerTitle: 'Delete account',
+  dangerDesc: 'Permanently delete your account and everything tied to it — library, playlists, sign-in sessions and more. This cannot be undone.',
+  dangerAction: 'Delete my account',
+  dangerBusy: 'Deleting account…',
+  dangerLabel: 'To confirm, type the phrase “DELETE MY ACCOUNT” exactly:',
+  dangerPlaceholder: 'DELETE MY ACCOUNT',
+  dangerMismatch: 'The phrase does not match. Type “DELETE MY ACCOUNT” exactly.',
+  dangerFinalConfirm: 'Are you sure? Your account and all of its data will be permanently deleted. This cannot be undone.',
+  dangerFailed: 'Could not delete the account. Please retry.',
+  dangerSuccess: 'Account deleted. Redirecting you home…',
   genericError: 'Something went wrong. Please retry.',
 };
 
@@ -222,6 +246,7 @@ export default function SecurityPage() {
   const [message, setMessage] = useState('');
   const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState('');
+  const [deletePhrase, setDeletePhrase] = useState('');
 
   useEffect(() => { setToken(storageGet('jm_token')); }, []);
 
@@ -329,6 +354,31 @@ export default function SecurityPage() {
     if (!res.ok) { say(res.error ?? s.revokeFailed, true); return; }
     setSessions((current) => current.filter((item) => item.id !== id));
     say(s.revoked);
+  };
+
+  /**
+   * Irreversible: typed phrase + a final dialog guard the real erasure call.
+   * `api.del` attaches the bearer token (auth headers) and sends the JSON body.
+   * On success we drop every local auth trace and navigate home; the deleted
+   * session is already gone server-side, so nothing can silently re-auth.
+   */
+  const deleteAccount = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (deletePhrase !== DELETE_PHRASE) { say(s.dangerMismatch, true); return; }
+    if (!window.confirm(s.dangerFinalConfirm)) return;
+    setBusy('delete-account');
+    say('');
+    const res = await api.del<{ ok?: boolean }>('/me/account', { confirm: DELETE_PHRASE });
+    if (!res.ok) {
+      setBusy('');
+      say(res.error ?? s.dangerFailed, true);
+      return;
+    }
+    say(s.dangerSuccess);
+    storageRemove('jm_token');
+    storageRemove('jm_profile');
+    window.dispatchEvent(new Event('jm-auth-changed'));
+    window.location.assign('/');
   };
 
   const copy = async (value: string, label: string) => {
@@ -471,6 +521,35 @@ export default function SecurityPage() {
                 ))}
               </ul>
             )}
+          </Card>
+
+          {/* Danger zone — deliberately isolated from every other setting. */}
+          <Card style={{ borderColor: 'var(--danger, #e5484d)' }}>
+            <SectionTitle style={{ color: 'var(--danger, #e5484d)' }}>{s.dangerTitle}</SectionTitle>
+            <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{s.dangerDesc}</p>
+            <form onSubmit={(event) => { void deleteAccount(event); }} style={{ display: 'grid', gap: 8 }}>
+              <label style={{ fontSize: 12, display: 'grid', gap: 4 }}>
+                {s.dangerLabel}
+                <input
+                  value={deletePhrase}
+                  onChange={(event) => setDeletePhrase(event.target.value)}
+                  placeholder={s.dangerPlaceholder}
+                  aria-label={s.dangerLabel}
+                  dir="ltr"
+                  autoComplete="off"
+                  spellCheck={false}
+                  style={field}
+                />
+              </label>
+              <Button
+                type="submit"
+                disabled={busy !== '' || deletePhrase !== DELETE_PHRASE}
+                aria-busy={busy === 'delete-account'}
+                style={{ background: 'var(--danger, #e5484d)', color: '#fff', width: 'fit-content' }}
+              >
+                {busy === 'delete-account' ? s.dangerBusy : s.dangerAction}
+              </Button>
+            </form>
           </Card>
 
           {message && (

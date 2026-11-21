@@ -73,10 +73,10 @@ plugin has to be added there explicitly — which is the point.
 
 ## Icons
 
-The committed icons are **solid-colour placeholders** so the scaffold builds.
-`icon.ico` and `icon.icns` are generated from the PNGs (PNG payloads inside the
-ICO/ICNS containers) so the Windows/macOS bundlers have the formats they require.
-Replace them with the real brand mark:
+The committed icons are a simple **music-note mark** (generated locally), not
+the final brand artwork. `icon.ico` and `icon.icns` are generated from the PNGs
+(PNG payloads inside the ICO/ICNS containers) so the Windows/macOS bundlers have
+the formats they require. Replace them with the real brand mark:
 
 ```bash
 npx tauri icon path/to/logo.png   # writes the full png/ico/icns set

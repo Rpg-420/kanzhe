@@ -946,6 +946,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [currentId, tier, netTick]);
 
+  // The native shell has a "cycle quality" menu item; it dispatches this event
+  // into the webview. The player owns the actual variant list and state.
+  useEffect(() => {
+    const onCycle = () => {
+      const id = engine.current()?.id;
+      if (!id) return;
+      const list = variantCache.get(id) ?? [];
+      if (list.length < 2) { setNotice('کیفیت دیگری برای این آهنگ موجود نیست'); return; }
+      const current = tier?.trackId === id ? tier.variantId : null;
+      const index = list.findIndex((variant) => variant.id === current);
+      const next = list[(index + 1) % list.length];
+      setTier({ trackId: id, variantId: next.id });
+      setNotice(`کیفیت: ${next.bitrate} kbps`);
+    };
+    window.addEventListener('jm-cycle-quality', onCycle);
+    return () => window.removeEventListener('jm-cycle-quality', onCycle);
+  }, [engine, tier]);
+
   // ── appearance ──────────────────────────────────────────────────────────
   /**
    * Tokens only: `<html data-theme="oled">` swaps a handful of CSS variables

@@ -58,6 +58,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { id: 'backups', labelKey: 'adminNavBackups', href: '/admin/backups', module: 'backup' },
       { id: 'podcasts', labelKey: 'adminNavPodcasts', href: '/admin/podcasts', module: 'ingest' },
       { id: 'jobs', labelKey: 'adminNavJobs', href: '/admin/jobs', module: 'jobs' },
+      { id: 'metrics', labelKey: 'adminNavMetrics', href: '/admin/metrics', module: 'analytics' },
       { id: 'audit', labelKey: 'adminNavAudit', href: '/admin/audit', module: 'audit' },
     ],
   },

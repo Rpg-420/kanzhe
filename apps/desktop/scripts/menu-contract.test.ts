@@ -31,7 +31,7 @@ test('native menu/tray/media keys all drive a selector that exists in the web pl
 });
 
 test('menu ids are dispatched by both the menubar and the tray', () => {
-  for (const id of ['change-server', 'show-window', 'play-pause', 'next-track', 'prev-track', 'quit']) {
+  for (const id of ['change-server', 'show-window', 'play-pause', 'next-track', 'prev-track', 'cycle-quality', 'quit']) {
     const constant = id.replace(/-/g, '_').toUpperCase();
     assert.ok(main.includes(`const ${constant}: &str = "${id}"`), `missing id ${id}`);
     assert.ok(main.includes(`        ${constant} =>`), `missing dispatch arm for ${id}`);

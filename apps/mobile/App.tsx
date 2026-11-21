@@ -27,8 +27,9 @@ import {
 } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl, isConfigured, STORAGE_KEYS } from './src/config';
 import {
-  enqueueOfflineAction, isDeviceOffline, replayOfflineActions,
-  type NewQueuedAction,
+  actionIsWaiting, actionKind, actionSummary, clearConflicts, dismissConflict,
+  enqueueOfflineAction, isDeviceOffline, readConflicts, readQueue, replayOfflineActions,
+  type NewQueuedAction, type QueuedAction, type ReplayConflict,
 } from './offline-actions';
 
 // The app ships a single Persian locale. `rtl` in app.json is not an Expo key,
@@ -69,14 +70,52 @@ const MOBILE_STRINGS = {
   // Offline action queue: an action is saved locally and replayed on reconnect.
   savedOffline: 'بدون اتصال — عملیات ذخیره شد و پس از اتصال ارسال می‌شود',
   replayDone: 'عملیات ذخیره‌شده ارسال شد',
-  replayPartial: 'برخی عملیات ذخیره‌شده ارسال نشد',
+  replayPartial: 'برخی عملیات ارسال نشد — فهرست تعارضات را ببین',
   actionFailed: 'عملیات انجام نشد — دوباره تلاش کن',
   likeTrack: 'پسندیدن',
   unlikeTrack: 'حذف پسند',
   addToPlaylist: 'افزودن به پلیلیست',
   pickPlaylist: 'انتخاب پلیلیست برای',
   noPlaylists: 'پلیلیستی یافت نشد',
+  // Explicit offline mode + visible queue / conflicts (mobile-only screens).
+  onlineMode: 'آنلاین',
+  offlineModeOn: 'حالت آفلاین',
+  offlineTurnOn: 'روشن کردن حالت آفلاین',
+  offlineTurnOff: 'خاموش کردن حالت آفلاین',
+  offlineBadge: 'صف عملیات آفلاین',
+  pendingTitle: 'عملیات در انتظار',
+  pendingEmpty: 'عملیاتی در انتظار نیست',
+  conflictsTitle: 'عملیات انجام نشده',
+  conflictsEmpty: 'تعارضی وجود ندارد',
+  conflictError: 'خطا',
+  dismissConflict: 'حذف',
+  dismissAllConflicts: 'حذف همه',
+  kindLike: 'پسندیدن',
+  kindUnlike: 'حذف پسند',
+  kindPlaylist: 'پلیلیست',
+  kindPlay: 'پخش',
+  kindOther: 'عملیات',
+  statusReady: 'آماده ارسال',
+  statusWaiting: 'در انتظار تلاش مجدد',
 } as const;
+
+/** Farsi label for a pending action's kind. */
+function pendingKindLabel(action: QueuedAction): string {
+  switch (actionKind(action)) {
+    case 'like': return MOBILE_STRINGS.kindLike;
+    case 'unlike': return MOBILE_STRINGS.kindUnlike;
+    case 'playlist': return MOBILE_STRINGS.kindPlaylist;
+    case 'play': return MOBILE_STRINGS.kindPlay;
+    default: return MOBILE_STRINGS.kindOther;
+  }
+}
+
+/** Farsi label for a pending action's replay state. */
+function pendingStatusLabel(action: QueuedAction): string {
+  return actionIsWaiting(action)
+    ? MOBILE_STRINGS.statusWaiting
+    : MOBILE_STRINGS.statusReady;
+}
 
 /** Seconds skipped by the −15 / +15 buttons. */
 const SKIP_SECONDS = 15;
@@ -91,6 +130,8 @@ const PINS_FILE = `${PIN_DIR}jm-pins.json`;
 const CACHE_DIR = `${PIN_DIR}jm-cache/`;
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PROFILE_KEY = 'jm_profile';
+/** Persisted "stay offline" switch: '1' forces every mutation into the queue. */
+const OFFLINE_MODE_KEY = 'jm_offline_mode';
 
 type CacheEnvelope<T> = { cachedAt: number; data: T };
 type CoverEntry = { uri: string; url: string; cachedAt: number };
@@ -177,6 +218,8 @@ function mediaSession(): MediaSessionLike | null {
 const trackKey = (item: Track): string => item.id;
 const playlistKey = (item: Playlist): string => item.id;
 const queueKey = (item: { id: string }): string => item.id;
+const queuedActionKey = (item: QueuedAction): string => item.id;
+const conflictKey = (item: ReplayConflict): string => item.id;
 
 type LocalPin = { id: string; title: string; uri: string };
 
@@ -211,6 +254,14 @@ export default function App() {
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [playlistTarget, setPlaylistTarget] = useState<Track | null>(null);
+  // Explicit offline mode, the live persistable action queue and its conflicts.
+  const [offlineMode, setOfflineMode] = useState(false);
+  const offlineModeRef = useRef(false);
+  // Replay must not fire before the persisted switch has been read back.
+  const restoringOfflineRef = useRef(true);
+  const [pending, setPending] = useState<QueuedAction[]>([]);
+  const [conflicts, setConflicts] = useState<ReplayConflict[]>([]);
+  const [showOffline, setShowOffline] = useState(false);
 
   // One engine per app instance. `repeat: 'all'` keeps the queue looping, which
   // is what the old modulo-based next/prev did by hand.
@@ -248,11 +299,33 @@ export default function App() {
     void SecureStore.setItemAsync(PROFILE_KEY, id).catch(() => undefined);
   }, []);
 
+  /** Re-read the persisted queue so the badge and panel stay truthful. */
+  const refreshQueue = useCallback(async () => {
+    setPending(await readQueue());
+  }, []);
+
+  /** Re-read persisted drops so a conflict is never silently forgotten. */
+  const refreshConflicts = useCallback(async () => {
+    setConflicts(await readConflicts());
+  }, []);
+
+  /** Dismiss one conflict (explicit user action, persisted). */
+  const dismissOneConflict = useCallback(async (id: string) => {
+    await dismissConflict(id);
+    await refreshConflicts();
+  }, [refreshConflicts]);
+
+  const dismissAll = useCallback(async () => {
+    await clearConflicts();
+    await refreshConflicts();
+  }, [refreshConflicts]);
+
   /**
-   * Send a state-changing action now, or persist it for later. Offline is
-   * detected by navigator.onLine when available and, more reliably, by a
-   * fetch that throws. Server-side 429/5xx are queued too; other 4xx are
-   * permanent and never queued. `announce` shows a short Farsi status.
+   * Send a state-changing action now, or persist it for later. Explicit offline
+   * mode forces the queue even when navigator.onLine says we are connected;
+   * so does a real outage (navigator.onLine or a throwing fetch). Server-side
+   * 429/5xx are queued too; other 4xx are permanent and never queued.
+   * `announce` shows a short Farsi status.
    */
   const queueOrSend = useCallback(async (
     spec: NewQueuedAction & { announce?: boolean },
@@ -260,9 +333,12 @@ export default function App() {
     const queueIt = async (): Promise<'queued'> => {
       const result = await enqueueOfflineAction(spec);
       if (result !== 'duplicate' && spec.announce) setMsg(MOBILE_STRINGS.savedOffline);
+      await refreshQueue();
       return 'queued';
     };
-    if (isDeviceOffline()) return queueIt();
+    // offlineModeRef is the synchronous source of truth for the toggle: a
+    // freshly flipped switch must queue the very next tap, before a re-render.
+    if (offlineModeRef.current || isDeviceOffline()) return queueIt();
     try {
       const res = await fetch(apiUrl(spec.path), {
         method: spec.method,
@@ -275,15 +351,28 @@ export default function App() {
     } catch {
       return queueIt();
     }
-  }, []);
+  }, [refreshQueue]);
 
   /** Replay pending actions in order once the device is back online. */
   const replayOffline = useCallback(async () => {
-    if (!isConfigured || isDeviceOffline()) return;
+    // Manual offline mode means "do not talk to the server yet", even if the
+    // network looks fine. Replay resumes only after the switch is turned off.
+    if (!isConfigured || restoringOfflineRef.current || offlineModeRef.current || isDeviceOffline()) return;
     const summary = await replayOfflineActions();
     if (summary.sent > 0) setMsg(MOBILE_STRINGS.replayDone);
     else if (summary.dropped > 0) setMsg(MOBILE_STRINGS.replayPartial);
-  }, []);
+    await Promise.all([refreshQueue(), refreshConflicts()]);
+  }, [refreshQueue, refreshConflicts]);
+
+  /** Toggle explicit offline mode, persisting the choice in the keychain. */
+  const toggleOfflineMode = useCallback(() => {
+    const next = !offlineModeRef.current;
+    offlineModeRef.current = next;
+    setOfflineMode(next);
+    void SecureStore.setItemAsync(OFFLINE_MODE_KEY, next ? '1' : '0').catch(() => undefined);
+    // Turning it off reconnects immediately: replay everything that piled up.
+    if (!next) void replayOffline();
+  }, [replayOffline]);
 
   // Connectivity can come back while the app is backgrounded, so replay on
   // resume as well as on the browser-style 'online' event and on startup.
@@ -372,19 +461,30 @@ export default function App() {
     });
   }, [authHeaders, queueOrSend]);
 
-  // Restore the chosen profile and the cover index before the first online run.
+  // Restore the chosen profile, the cover index and the offline-mode switch
+  // before the first online run, then hydrate the queue/conflict panels.
   useEffect(() => {
     void (async () => {
-      const [saved, index, cachedPlaylists] = await Promise.all([
+      const [saved, index, cachedPlaylists, savedOffline] = await Promise.all([
         SecureStore.getItemAsync(PROFILE_KEY).catch(() => null),
         readCache<Record<string, CoverEntry>>('covers'),
         readCache<Playlist[]>('playlists'),
+        SecureStore.getItemAsync(OFFLINE_MODE_KEY).catch(() => null),
       ]);
       if (index) setCovers(index);
       if (cachedPlaylists) setPlaylists(cachedPlaylists);
       setProfileId(saved ?? null);
+      if (savedOffline === '1') {
+        offlineModeRef.current = true;
+        setOfflineMode(true);
+      }
+      restoringOfflineRef.current = false;
+      await Promise.all([refreshQueue(), refreshConflicts()]);
+      // The startup replay effect bailed while restoring; kick it now. It is a
+      // no-op when offline mode is on or the device is actually offline.
+      void replayOffline();
     })();
-  }, []);
+  }, [refreshQueue, refreshConflicts, replayOffline]);
 
   // GET /api/v1/profiles is authenticated + personal-scope; guests get nothing.
   useEffect(() => {
@@ -871,6 +971,31 @@ export default function App() {
       <StatusBar style="light" />
       <View style={s.header}>
         <Text style={s.logo}>{tr('appName')}</Text>
+        <View style={s.offlineControls}>
+          {/* The badge is the entry point to the whole offline-first state. */}
+          <Pressable
+            accessibilityLabel={MOBILE_STRINGS.offlineBadge}
+            onPress={() => {
+              setShowOffline((v) => !v);
+              void refreshQueue();
+              void refreshConflicts();
+            }}
+            style={[s.offlineBadge, offlineMode && s.offlineBadgeOn]}
+          >
+            <Text style={[s.offlineBadgeText, offlineMode && s.offlineBadgeTextOn]}>
+              {offlineMode ? MOBILE_STRINGS.offlineModeOn : MOBILE_STRINGS.onlineMode}
+              {' · '}{faNum(pending.length)}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel={offlineMode ? MOBILE_STRINGS.offlineTurnOff : MOBILE_STRINGS.offlineTurnOn}
+            onPress={() => void toggleOfflineMode()}
+          >
+            <Text style={s.linkSmall}>
+              {offlineMode ? MOBILE_STRINGS.offlineTurnOff : MOBILE_STRINGS.offlineTurnOn}
+            </Text>
+          </Pressable>
+        </View>
         {token ? (
           <Pressable onPress={() => void logout()}>
             <Text style={s.logout}>{me?.displayName ?? tr('guest')} · {tr('logout')}</Text>
@@ -879,6 +1004,61 @@ export default function App() {
           <Pressable onPress={() => setShowAuth(true)}><Text style={s.logout}>{tr('login')} / {tr('register')}</Text></Pressable>
         )}
       </View>
+      {showOffline && (
+        <View style={s.offlinePanel}>
+          <Text style={s.panelTitle}>
+            {MOBILE_STRINGS.pendingTitle} ({faNum(pending.length)})
+          </Text>
+          {pending.length === 0 ? (
+            <Text style={s.artist}>{MOBILE_STRINGS.pendingEmpty}</Text>
+          ) : (
+            <View style={{ maxHeight: 140 }}>
+              <FlatList
+                data={pending}
+                keyExtractor={queuedActionKey}
+                renderItem={({ item }) => (
+                  <View style={s.offlineRow}>
+                    <Text style={s.offlineRowText}>
+                      {pendingKindLabel(item)} · {actionSummary(item)} · {pendingStatusLabel(item)}
+                    </Text>
+                  </View>
+                )}
+              />
+            </View>
+          )}
+          <Text style={[s.panelTitle, { marginTop: 10 }]}>
+            {MOBILE_STRINGS.conflictsTitle} ({faNum(conflicts.length)})
+          </Text>
+          {conflicts.length === 0 ? (
+            <Text style={s.artist}>{MOBILE_STRINGS.conflictsEmpty}</Text>
+          ) : (
+            <View style={{ maxHeight: 140 }}>
+              <FlatList
+                data={conflicts}
+                keyExtractor={conflictKey}
+                renderItem={({ item }) => (
+                  <View style={s.offlineRow}>
+                    <Text style={s.offlineConflictText}>
+                      {actionSummary(item)} · {MOBILE_STRINGS.conflictError}: {item.error}
+                    </Text>
+                    <Pressable
+                      accessibilityLabel={MOBILE_STRINGS.dismissConflict}
+                      onPress={() => void dismissOneConflict(item.id)}
+                    >
+                      <Text style={s.link}>{MOBILE_STRINGS.dismissConflict}</Text>
+                    </Pressable>
+                  </View>
+                )}
+              />
+            </View>
+          )}
+          {conflicts.length > 0 ? (
+            <Pressable onPress={() => void dismissAll()}>
+              <Text style={s.link}>{MOBILE_STRINGS.dismissAllConflicts}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      )}
       {token && profiles.length > 0 && (
         <View style={{ marginBottom: 8 }}>
           <Text style={s.artist}>{MOBILE_STRINGS.activeProfile}</Text>
@@ -1144,6 +1324,17 @@ const s = StyleSheet.create({
   center: { flex: 1, backgroundColor: '#0b0d10', paddingTop: 80, paddingHorizontal: 24, justifyContent: 'flex-start' },
   compact: { flex: 0, paddingTop: 0, paddingHorizontal: 0 },
   header: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  offlineControls: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8 },
+  offlineBadge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, borderWidth: 1, borderColor: '#1db9a3' },
+  offlineBadgeOn: { backgroundColor: '#1db9a3' },
+  offlineBadgeText: { color: '#1db9a3', fontSize: 12, fontWeight: '700' },
+  offlineBadgeTextOn: { color: '#04211d' },
+  linkSmall: { color: '#1db9a3', fontSize: 11, textAlign: 'center' },
+  offlinePanel: { marginBottom: 12, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: '#23282f', backgroundColor: '#14171c' },
+  panelTitle: { color: '#f2f4f8', fontWeight: '700', fontSize: 13, textAlign: 'right' },
+  offlineRow: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: '#23282f' },
+  offlineRowText: { color: '#9aa3ad', fontSize: 11, flexShrink: 1, textAlign: 'right' },
+  offlineConflictText: { color: '#e05565', fontSize: 11, flexShrink: 1, textAlign: 'right' },
   logo: { color: '#f2f4f8', fontSize: 26, fontWeight: '700', textAlign: 'right' },
   logout: { color: '#9aa3ad', fontSize: 13 },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#23282f' },

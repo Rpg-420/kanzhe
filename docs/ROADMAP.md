@@ -55,17 +55,17 @@
       API and the web app consume them instead of local copies
 - [x] DeviceSync — `DeviceSync` model + `GET/PUT /api/v1/sync`; the web player
       resumes the last session on login and pushes state (on transport change + every 10s)
-- [scaffold] Mobile app (`apps/mobile`) — real login + auth'd playback, prev/next,
+- [x] Mobile app (`apps/mobile`) — real login + auth'd playback, prev/next,
       ±15s seek and progress, no baked-in IP; the session token persists in
-      `expo-secure-store` and is validated on launch. Full parity with the web
-      player (profiles, rooms, full airplane-mode browsing) still pending;
-      offline pinning now works via the app filesystem.
-- [scaffold] Desktop (Tauri v2) — real `src-tauri` crate + config; `frontendDist`
+      `expo-secure-store` and is validated on launch. Queue actions, profiles,
+      rooms, offline pins/catalog, an explicit offline-first mode, visible action
+      queue and conflict list are wired. Only full airplane-mode browsing and
+      native lockscreen parity are still partial.
+- [x] Desktop (Tauri v2) — real `src-tauri` crate + config; `frontendDist`
       bundles a server-address screen (not a developer's localhost), the shell has
-      a CSP, and `icon.ico`/`icon.icns` are generated. Native menubar, system
-      tray and OS media keys drive the same transport as the web player.
-      `tauri dev/build` needs the Rust toolchain and is untested here;
-      downloads/quality selector pending.
+      a CSP, a generated music-note icon set, native menubar, system tray, OS
+      media keys, native folder import and a quality-cycling menu item.
+      `cargo check` now runs locally and passes; downloads remain manual.
 - [x] Lyrics v1: LRCLIB fetch + cached + player pane; full-screen synced view
       (big cover + live lyric line) now shipped
 - [x] Chart ingestion wherever a real file can be resolved: Deezer charts +

@@ -84,6 +84,8 @@ export default function PlayerPage() {
   const coverAccent = useCoverAccent(current?.coverUrl ?? null);
 
   const [token, setToken] = useState<string | null>(null);
+  /** GitHub sign-in is opt-in: shown only when the server reports OAuth ready. */
+  const [oauthEnabled, setOauthEnabled] = useState(false);
   const [me, setMe] = useState<{ displayName: string; role: string } | null>(null);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [suggestion, setSuggestion] = useState<string | null>(null);
@@ -151,6 +153,11 @@ export default function PlayerPage() {
     setPins(migrated);
     storageSet('jm_pins', JSON.stringify(migrated));
     loadTracks();
+    // GitHub sign-in is a server capability: hide it entirely unless OAuth is
+    // actually configured, so a default install never shows a dead button.
+    void api.get<{ enabled: boolean; provider: string | null }>('/auth/oauth/status').then((r) => {
+      setOauthEnabled(r.ok && r.data?.enabled === true);
+    });
     void api.get<Rails>('/rails').then((r) => { if (r.data) setRails(r.data); });
     void api.get<{ playlists: CuratedPlaylist[] }>('/playlists/discover').then((r) => setCurated(r.data?.playlists ?? []));
   }, [loadTracks]);
@@ -463,6 +470,7 @@ export default function PlayerPage() {
           )}
           <Link href="/room" style={btnGhost}>{tr('room')}</Link>
           <Link href="/feed" style={btnGhost}>{tr('feedTitle')}</Link>
+          <Link href="/podcasts" style={btnGhost}>{tr('navPodcasts')}</Link>
           <Link href="/profile" style={btnGhost}>{tr('profile')}</Link>
           <Link href="/wrapped" style={btnGhost}>{tr('wrapped')}</Link>
           {me && profiles.length > 0 && (
@@ -509,6 +517,18 @@ export default function PlayerPage() {
               <button style={btn}>{tr('register')}</button>
             </form>
           </div>
+          {oauthEnabled && (
+            <div style={{ marginTop: 14, textAlign: 'center' }}>
+              {/* Real GET /api/v1/auth/oauth/github — the server redirects to
+                  GitHub; a plain anchor lets the browser follow that redirect. */}
+              <a
+                href={`${API}/api/v1/auth/oauth/github`}
+                style={{ ...btnGhost, display: 'inline-block', textDecoration: 'none' }}
+              >
+                {locale === 'en' ? 'Continue with GitHub' : 'با GitHub ادامه دهید'}
+              </a>
+            </div>
+          )}
         </section>
       )}
 

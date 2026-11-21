@@ -45,6 +45,49 @@ interface BulkDeleteResult {
   deleted?: number;
 }
 
+interface EnrichData {
+  found: boolean;
+  release?: { title: string; artist: string; year: number | null };
+  preview?: { releaseYear: number | null; coverUrl: string | null };
+  applied?: boolean;
+}
+
+function EnrichPanel() {
+  const { t: tr } = useLocale();
+  const [trackId, setTrackId] = useState('');
+  const [preview, setPreview] = useState<EnrichData | null>(null);
+  const [msg, setMsg] = useState('');
+
+  async function run(apply: boolean) {
+    if (!trackId.trim()) return;
+    const res = await adminRequest<EnrichData>(`/admin/tracks/${encodeURIComponent(trackId.trim())}/enrich`, {
+      method: 'POST', body: { apply },
+    });
+    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    setPreview(res.data);
+    setMsg(apply ? 'اعمال شد' : res.data?.found ? 'پیشنما آماده است' : 'چیزی یافت نشد');
+  }
+
+  return (
+    <div style={{ marginTop: 12 }}>
+      <b style={{ fontSize: 12, color: 'var(--muted)' }}>غنیسازی متادیتا (MusicBrainz)</b>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+        <input aria-label="شناسه آهنگ" placeholder="شناسه آهنگ" value={trackId}
+          onChange={(e) => setTrackId(e.target.value)} style={input} dir="ltr" />
+        <button style={btnGhost} onClick={() => void run(false)}>پیشنما</button>
+        <button style={btnGhost} disabled={!preview?.found || preview?.applied === true}
+          onClick={() => void run(true)}>اعمال روی فیلدهای خالی</button>
+      </div>
+      {preview?.found && (
+        <p style={{ fontSize: 12, color: 'var(--muted)' }}>
+          {preview.release?.title} — {preview.release?.artist} · {preview.preview?.releaseYear ?? '؟'}
+        </p>
+      )}
+      {msg && <p style={{ fontSize: 12, color: 'var(--accent)' }}>{msg}</p>}
+    </div>
+  );
+}
+
 export default function TracksPage() {
   const { t: tr, num } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
@@ -233,6 +276,7 @@ export default function TracksPage() {
                   fields={[{ name: 'dir', ph: tr('fieldDir') }]} />
               </div>
               <DesktopImport />
+              {canEdit && <EnrichPanel />}
             </>
           )}
           {canEdit && (

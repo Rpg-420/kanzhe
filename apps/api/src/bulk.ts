@@ -106,6 +106,12 @@ const PATCH_VALIDATORS: Record<string, PatchValidator> = {
   artistName: trimmed,
   albumTitle: nullableText,
   genre: nullableText,
+  releaseYear: (v) => {
+    const n = typeof v === 'number' ? v : Number(v);
+    if (v === null) return null;
+    if (!Number.isInteger(n) || n < 1900 || n > 2200) return INVALID;
+    return n;
+  },
   isrc: (v) => {
     const value = trimmed(v);
     return value === INVALID || !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(value) ? INVALID : value.toUpperCase();

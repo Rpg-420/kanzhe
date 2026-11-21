@@ -47,6 +47,48 @@ export interface ReplaySummary {
   dropped: number;
   remaining: number;
   retried: number;
+  /** Actions dropped on this run, with the reason — never silently lost. */
+  conflicts: ReplayConflict[];
+}
+
+/**
+ * A queued action that could not be replayed (a permanent non-retriable 4xx,
+ * or a transient failure that exhausted its retry budget). It is persisted to
+ * its own file so a drop survives restarts until the listener dismisses it.
+ */
+export interface ReplayConflict {
+  /** Stable id of the dropped action (same as the queue entry's id). */
+  id: string;
+  key: string;
+  method: QueuedMethod;
+  path: string;
+  /** HTTP status that caused the drop. */
+  status: number;
+  /** Human-readable reason, e.g. `HTTP 403`. */
+  error: string;
+  createdAt: number;
+  droppedAt: number;
+}
+
+/** Coarse, UI-facing label for an action, derived from its dedupe key. */
+export type ActionKind = 'like' | 'unlike' | 'playlist' | 'play' | 'other';
+
+export function actionKind(action: Pick<QueuedAction, 'key'>): ActionKind {
+  if (action.key.startsWith('like:')) return 'like';
+  if (action.key.startsWith('unlike:')) return 'unlike';
+  if (action.key.startsWith('playlist:')) return 'playlist';
+  if (action.key.startsWith('play:')) return 'play';
+  return 'other';
+}
+
+/** True while an action is in backoff and will not be attempted on this run. */
+export function actionIsWaiting(action: QueuedAction, now: number = Date.now()): boolean {
+  return action.nextAttemptAt > now;
+}
+
+/** One-line summary used by both the pending queue and the conflicts list. */
+export function actionSummary(action: Pick<QueuedAction, 'method' | 'path'>): string {
+  return `${action.method} ${action.path}`;
 }
 
 function isAction(value: unknown): value is QueuedAction {
@@ -81,6 +123,59 @@ async function writeQueue(queue: QueuedAction[]): Promise<void> {
   } catch {
     /* read-only filesystem or full disk — online actions still work */
   }
+}
+
+// Dropped actions get their own, bounded list so a permanent failure is never
+// a silent loss: it stays on disk until the listener explicitly dismisses it.
+const CONFLICTS_FILE = `${DOC_DIR}jm-offline-conflicts.json`;
+const MAX_CONFLICTS = 50;
+
+function isConflict(value: unknown): value is ReplayConflict {
+  if (!value || typeof value !== 'object') return false;
+  const c = value as Partial<ReplayConflict>;
+  return typeof c.id === 'string'
+    && typeof c.key === 'string'
+    && (c.method === 'POST' || c.method === 'DELETE')
+    && typeof c.path === 'string'
+    && typeof c.status === 'number'
+    && typeof c.error === 'string';
+}
+
+export async function readConflicts(): Promise<ReplayConflict[]> {
+  try {
+    const raw = await FileSystem.readAsStringAsync(CONFLICTS_FILE);
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isConflict).slice(0, MAX_CONFLICTS);
+  } catch {
+    return [];
+  }
+}
+
+async function writeConflicts(list: ReplayConflict[]): Promise<void> {
+  try {
+    await FileSystem.writeAsStringAsync(CONFLICTS_FILE, JSON.stringify(list.slice(0, MAX_CONFLICTS)));
+  } catch {
+    /* read-only filesystem or full disk — keep the in-memory copy for this run */
+  }
+}
+
+/** Record drops by id (idempotent), newest wins, bounded to the last 50. */
+export async function recordConflicts(newOnes: ReplayConflict[]): Promise<void> {
+  if (newOnes.length === 0) return;
+  const existing = await readConflicts();
+  const byId = new Map(existing.map((c) => [c.id, c]));
+  for (const c of newOnes) byId.set(c.id, c);
+  await writeConflicts([...byId.values()]);
+}
+
+export async function dismissConflict(id: string): Promise<void> {
+  const existing = await readConflicts();
+  await writeConflicts(existing.filter((c) => c.id !== id));
+}
+
+export async function clearConflicts(): Promise<void> {
+  await writeConflicts([]);
 }
 
 function newId(): string {
@@ -129,12 +224,24 @@ export async function pendingOfflineCount(): Promise<number> {
  */
 export async function replayOfflineActions(): Promise<ReplaySummary> {
   const queue = await readQueue();
-  const summary: ReplaySummary = { sent: 0, dropped: 0, remaining: 0, retried: 0 };
+  const summary: ReplaySummary = { sent: 0, dropped: 0, remaining: 0, retried: 0, conflicts: [] };
   if (queue.length === 0) return summary;
 
   const now = Date.now();
   const remaining: QueuedAction[] = [];
+  const conflicts: ReplayConflict[] = [];
   let changed = false;
+
+  const conflictFor = (action: QueuedAction, status: number): ReplayConflict => ({
+    id: action.id,
+    key: action.key,
+    method: action.method,
+    path: action.path,
+    status,
+    error: `HTTP ${status}`,
+    createdAt: action.createdAt,
+    droppedAt: now,
+  });
 
   for (const action of queue) {
     // A previously failed action is not due yet — leave it untouched.
@@ -169,6 +276,8 @@ export async function replayOfflineActions(): Promise<ReplaySummary> {
     if (status === 429 || status >= 500) {
       const attempts = action.attempts + 1;
       if (attempts >= MAX_ATTEMPTS) {
+        // Retries are exhausted: keep a visible record instead of losing it.
+        conflicts.push(conflictFor(action, status));
         summary.dropped += 1;
         changed = true;
         continue;
@@ -181,11 +290,15 @@ export async function replayOfflineActions(): Promise<ReplaySummary> {
     }
 
     // Any other 4xx (400/401/403/404 …) will not become valid by retrying.
+    // It is a conflict, surfaced to the UI with the status instead of vanishing.
+    conflicts.push(conflictFor(action, status));
     summary.dropped += 1;
     changed = true;
   }
 
   summary.remaining = remaining.length;
+  summary.conflicts = conflicts;
   if (changed) await writeQueue(remaining);
+  await recordConflicts(conflicts);
   return summary;
 }

@@ -26,6 +26,9 @@ import {
   splitArtistTitle,
   type SourceDef,
 } from '@jamiomusic/sourcer';
+import { CircuitBreakerRegistry, type CircuitSnapshot } from '@jamiomusic/sourcer';
+import type { FastifyInstance } from 'fastify';
+import { requirePermission } from '../acl';
 
 export { SOURCES, rjStream };
 export type { SourceDef };
@@ -125,21 +128,101 @@ export async function recordVariant(trackId: string, url: string, bitrate: numbe
   });
 }
 
+/* ── circuit breaker (one per source key) ──────────────────────────────────
+ * A source that keeps failing its ledger is stopped for a cooldown instead of
+ * being hammered on every click/tick. The pure state machine lives in
+ * `@jamiomusic/sourcer`; this module owns the single shared registry and the
+ * wiring to real runs. Time defaults to Date.now; tests inject a registry built
+ * with a fake clock so the OPEN → HALF-OPEN transition is deterministic.
+ */
+export const sourceBreakers = new CircuitBreakerRegistry({
+  failureThreshold: 3,
+  cooldownMs: 60_000,
+});
+
+/** What the real ingest hands back to the breaker. */
+export interface SourceRunOutcome {
+  seen: number;
+  saved: number;
+  ledgerId: string;
+  status: string;
+}
+
+/** Honest result of a breaker-guarded run: either the real run or a refusal. */
+export type SourceRunResult =
+  | { seen: number; saved: number; ledgerId: string; status: string; blocked: false }
+  | {
+      seen: 0;
+      saved: 0;
+      ledgerId: '';
+      status: 'CIRCUIT_OPEN';
+      blocked: true;
+      reason: 'circuit-open';
+      retryAfterMs: number;
+      message: string;
+    };
+
+/**
+ * Guard `run` with the registry's breaker for `key`. A ledger `FAILED` (or a
+ * thrown error) counts as a failure; `COMPLETED`/`PARTIAL` count as success and
+ * close the circuit. While OPEN we return a typed zero-progress result — no
+ * ledger row, no tracks, nothing fabricated — rather than calling the source.
+ * Injecting `registry` + `run` keeps this unit-testable with a fake clock.
+ */
+export async function runSourceWithBreaker(
+  registry: CircuitBreakerRegistry,
+  run: (key: string, limit: number) => Promise<SourceRunOutcome>,
+  key: string,
+  limit = 20,
+): Promise<SourceRunResult> {
+  const breaker = registry.for(key);
+  // tryAcquire also materialises the time-based OPEN → HALF-OPEN transition and
+  // reserves the single probe slot, so concurrent callers cannot sneak through.
+  if (!breaker.tryAcquire()) {
+    const retryAfterMs = breaker.retryAfterMs();
+    return {
+      seen: 0,
+      saved: 0,
+      ledgerId: '',
+      status: 'CIRCUIT_OPEN',
+      blocked: true,
+      reason: 'circuit-open',
+      retryAfterMs,
+      message: `منبع «${key}» موقتاً متوقف است (مدار باز) — ${Math.ceil(retryAfterMs / 1000)} ثانیه صبر کن`,
+    };
+  }
+  try {
+    const outcome = await run(key, limit);
+    if (outcome.status === 'FAILED') breaker.recordFailure();
+    else breaker.recordSuccess();
+    return {
+      seen: outcome.seen,
+      saved: outcome.saved,
+      ledgerId: outcome.ledgerId,
+      status: outcome.status,
+      blocked: false,
+    };
+  } catch (err) {
+    breaker.recordFailure();
+    throw err;
+  }
+}
+
 /* ── source runners ── */
 /** One in-flight run per source: a double-clicked admin button must not run twice. */
 const runningSources = new Set<string>();
 
-export async function runSource(key: string, limit = 20): Promise<{ seen: number; saved: number; ledgerId: string }> {
+export async function runSource(key: string, limit = 20): Promise<SourceRunResult> {
   if (runningSources.has(key)) throw new Error(`منبع «${key}» همین حالا در حال اجراست`);
   runningSources.add(key);
   try {
-    return await runSourceInner(key, limit);
+    return await runSourceWithBreaker(sourceBreakers, runSourceInner, key, limit);
   } finally {
     runningSources.delete(key);
   }
 }
 
-async function runSourceInner(key: string, limit = 20): Promise<{ seen: number; saved: number; ledgerId: string }> {
+async function runSourceInner(key: string, limit = 20): Promise<SourceRunOutcome> {
   const site = SOURCES.find((s) => s.key === key);
   if (!site) throw new Error(`unknown source: ${key}`);
 
@@ -245,7 +328,7 @@ async function runSourceInner(key: string, limit = 20): Promise<{ seen: number; 
   }
   void dispatchWebhooks('ingest.completed', { source: key, seen, saved, status, message, ledgerId: ledger.id });
 
-  return { seen, saved, ledgerId: ledger.id };
+  return { seen, saved, ledgerId: ledger.id, status };
 }
 
 export function sourceHealth() {
@@ -254,5 +337,38 @@ export function sourceHealth() {
     _max: { createdAt: true },
     _sum: { itemsCount: true },
     _count: true,
+  });
+}
+
+/* ── breaker admin surface ───────────────────────────────────────────────── */
+
+/** Snapshot of every breaker that has seen a run (key → state/failures). */
+export function sourceBreakerBoard(): Record<string, CircuitSnapshot> {
+  return sourceBreakers.snapshot();
+}
+
+/** Reset one breaker now, or every breaker when no key is given. */
+export function resetSourceBreaker(key?: string): boolean {
+  if (key === undefined) {
+    sourceBreakers.reset();
+    return true;
+  }
+  if (!sourceBreakers.get(key)) return false;
+  sourceBreakers.reset(key);
+  return true;
+}
+
+/** Register the breaker state/reset routes (called from server.ts). */
+export async function registerSourceBreakerRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/v1/admin/sources/breakers', async (req, reply) => {
+    if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    return { breakers: sourceBreakerBoard() };
+  });
+
+  app.post('/api/v1/admin/sources/breakers/:key/reset', async (req, reply) => {
+    if (!(await requirePermission(req, 'sources', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { key } = req.params as { key: string };
+    if (!resetSourceBreaker(key)) return reply.code(404).send({ error: 'unknown source breaker' });
+    return { ok: true, key };
   });
 }

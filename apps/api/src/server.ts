@@ -55,6 +55,10 @@ import { registerRecapRoutes } from './recap-routes';
 import { registerPodcastRoutes } from './podcasts';
 import { registerAccountDeleteRoutes } from './account-delete';
 import { registerOAuthRoutes } from './oauth';
+import { registerEnrichmentRoutes } from './enrichment-routes';
+import { registerPodcastPlaybackRoutes } from './podcast-playback';
+import { registerMetricsDetailRoutes } from './metrics-detail';
+import { registerSourceBreakerRoutes } from './sourcer';
 
 const VERSION = (() => {
   // One source of truth: the workspace manifest. `VERSION` had drifted to
@@ -251,6 +255,10 @@ await registerRecapRoutes(app);
 await registerPodcastRoutes(app);
 await registerAccountDeleteRoutes(app);
 await registerOAuthRoutes(app);
+await registerEnrichmentRoutes(app);
+await registerPodcastPlaybackRoutes(app);
+await registerMetricsDetailRoutes(app);
+await registerSourceBreakerRoutes(app);
 await registerSourceHealthRoutes(app);
 await registerCommentRoutes(app);
 await registerPlaylistRuleRoutes(app);

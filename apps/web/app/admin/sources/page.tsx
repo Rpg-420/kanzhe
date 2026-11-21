@@ -14,6 +14,13 @@ import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, muted, row, srOnl
 import { localeTag } from '@jamiomusic/core';
 import type { JobRow, SourceHealthRow, SourceRow } from '../types';
 
+/** Circuit-breaker state reported by GET /admin/sources/breakers. */
+type BreakerState = 'closed' | 'open' | 'half-open';
+interface BreakerSnapshot {
+  state: BreakerState;
+  failures: number;
+}
+
 export default function SourcesPage() {
   const { t: tr, num, dateTime, locale } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
@@ -24,9 +31,17 @@ export default function SourcesPage() {
    * a slow ingest summary must not hold the source list hostage.
    */
   const health = useResource<{ sources?: SourceHealthRow[] }>(allowed ? '/admin/source-health' : null);
+  /**
+   * Breaker state is its own read: an open circuit refuses runs, so the panel
+   * must show that reason beside the Run button instead of a silent no-op.
+   */
+  const breakers = useResource<{ breakers?: Record<string, BreakerSnapshot> }>(
+    allowed ? '/admin/sources/breakers' : null,
+  );
   const sources = res.data?.sources ?? [];
   const jobs = res.data?.recentJobs ?? [];
   const healthRows = health.data?.sources ?? [];
+  const breakerRows = breakers.data?.breakers ?? {};
   const now = Date.now();
 
   async function runSource(key: string) {
@@ -46,6 +61,18 @@ export default function SourcesPage() {
     setMsg(out.ok
       ? tr('msgSourceToggled', { key, state: enabled ? tr('enabled') : tr('disabled') })
       : (out.error ?? tr('error')));
+    res.retry();
+  }
+
+  async function resetBreaker(key: string) {
+    setBusy(`breaker-${key}`);
+    setMsg('');
+    const out = await adminRequest(`/admin/sources/breakers/${key}/reset`, { method: 'POST' });
+    setBusy('');
+    setMsg(out.ok
+      ? `مدار منبع «${key}» بازنشانی شد`
+      : (out.error ?? tr('error')));
+    breakers.retry();
     res.retry();
   }
 
@@ -70,12 +97,37 @@ export default function SourcesPage() {
                         when: s.lastRunAt ? dateTime(s.lastRunAt) : tr('dash'),
                       })}
                     </div>
+                    <div style={{ ...muted, fontSize: 12 }}>
+                      {'مدار: '}
+                      <span style={{
+                        color: breakerRows[s.key]?.state === 'closed' || !breakerRows[s.key] ? 'var(--accent)' : '#e8a33d',
+                        fontWeight: breakerRows[s.key]?.state === 'closed' ? undefined : 700,
+                      }}>
+                        {breakerRows[s.key]?.state === 'open'
+                          ? 'باز (اجرای بعدی متوقف می‌شود)'
+                          : breakerRows[s.key]?.state === 'half-open'
+                            ? 'نیمه باز (آزمایش مجاز)'
+                            : 'بسته'}
+                        {(breakerRows[s.key]?.failures ?? 0) > 0
+                          ? ` · ${num(breakerRows[s.key]?.failures ?? 0)} خطا`
+                          : ''}
+                      </span>
+                    </div>
                   </div>
                   {canWrite('sources') && (
                     <>
                       <button style={btnGhost} onClick={() => void toggleSource(s.key, !s.enabled)}>
                         {s.enabled ? tr('disableSource') : tr('enableSource')}
                       </button>
+                      {breakerRows[s.key] && (
+                        <button
+                          style={btnGhost}
+                          disabled={busy === `breaker-${s.key}`}
+                          onClick={() => void resetBreaker(s.key)}
+                        >
+                          {busy === `breaker-${s.key}` ? 'در حال بازنشانی…' : 'بازنشانی مدار'}
+                        </button>
+                      )}
                       <button style={btn} disabled={busy === s.key || !s.enabled} onClick={() => void runSource(s.key)}>
                         {busy === s.key ? tr('runningAction') : tr('runAction')}
                       </button>

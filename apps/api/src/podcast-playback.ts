@@ -1,0 +1,210 @@
+/**
+ * Podcast subscriptions + honest playback (docs: a real, honest catalogue).
+ *
+ * This module adds the listener-facing half of the podcast surface:
+ *   • GET    /api/v1/podcasts/subscriptions                 (my shows)
+ *   • POST   /api/v1/podcasts/:id/subscribe
+ *   • DELETE /api/v1/podcasts/:id/subscribe
+ *   • GET    /api/v1/podcasts/:id/episodes/:episodeId/play
+ *
+ * Every route is session-authenticated. Nothing here fabricates a stream: the
+ * play route only answers when the episode is attached to a Track row that
+ * really exists, and the playable payload is a faithful projection of that row.
+ * The listener's playbackRate is validated by a pure function and echoed back;
+ * the web player (not the API) applies it to the audio element.
+ */
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+import { userFromRequest, type AuthedUser } from './auth';
+
+type Failure = { ok: false; error: string };
+
+/** Inclusive bounds for a client-supplied playback rate. */
+export const MIN_PLAYBACK_RATE = 0.75;
+export const MAX_PLAYBACK_RATE = 2;
+/** Absent/blank input means "leave the player at 1×". */
+export const DEFAULT_PLAYBACK_RATE = 1;
+
+/**
+ * Pure validator for a client-provided playbackRate. Accepts a finite number
+ * (or a plain numeric string, as it arrives in a query string) within
+ * [0.75, 2]; absent, null or blank resolves to the default 1. Arrays, booleans,
+ * NaN/Infinity and out-of-range values are rejected. No I/O, no mutation.
+ */
+export function validatePlaybackRate(value: unknown): { ok: true; value: number } | Failure {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+    return { ok: true, value: DEFAULT_PLAYBACK_RATE };
+  }
+  let rate: number;
+  if (typeof value === 'number') {
+    rate = value;
+  } else if (typeof value === 'string') {
+    rate = Number(value);
+  } else {
+    return { ok: false, error: 'playbackRate نامعتبر است.' };
+  }
+  if (!Number.isFinite(rate) || rate < MIN_PLAYBACK_RATE || rate > MAX_PLAYBACK_RATE) {
+    return { ok: false, error: 'playbackRate باید بین ۰٫۷۵ و ۲ باشد.' };
+  }
+  return { ok: true, value: rate };
+}
+
+/** Shape the web player consumes structurally (PlayerTrack extends this). */
+export interface PlayableTrack {
+  id: string;
+  slug: string;
+  title: string;
+  artistName: string;
+  artistId: string | null;
+  coverUrl: string | null;
+  albumTitle: string | null;
+  /** Always the real Track row's URL — never synthesised by this module. */
+  streamUrl: string;
+  duration: number;
+  qualityBitrate: number;
+  source: string;
+  hasMeasuredStream: boolean;
+  gainDb: number | null;
+  peak: number | null;
+}
+
+type TrackRow = {
+  id: string;
+  slug: string;
+  title: string;
+  artistName: string;
+  artistId: string | null;
+  coverUrl: string | null;
+  albumTitle: string | null;
+  streamUrl: string;
+  duration: number;
+  qualityBitrate: number;
+  source: string;
+  hasMeasuredStream: boolean;
+  gainDb: number | null;
+  peak: number | null;
+};
+
+/**
+ * Project a real Track row into a playable payload. Pure: it copies only what
+ * the row already contains, so an attached-but-empty stream can never turn
+ * into an invented one here.
+ */
+export function toPlayableTrack(track: TrackRow): PlayableTrack {
+  return {
+    id: track.id,
+    slug: track.slug,
+    title: track.title,
+    artistName: track.artistName,
+    artistId: track.artistId,
+    coverUrl: track.coverUrl,
+    albumTitle: track.albumTitle,
+    streamUrl: track.streamUrl,
+    duration: track.duration,
+    qualityBitrate: track.qualityBitrate,
+    source: track.source,
+    hasMeasuredStream: track.hasMeasuredStream,
+    gainDb: track.gainDb,
+    peak: track.peak,
+  };
+}
+
+/* ── HTTP layer ─────────────────────────────────────────────────────────── */
+
+/** Only interactive sessions reach a listener's personal subscriptions. */
+async function sessionUser(req: { headers: Record<string, string | string[] | undefined> }): Promise<AuthedUser | null> {
+  const user = await userFromRequest(req);
+  return user?.kind === 'session' ? user : null;
+}
+
+function publicShow(row: {
+  id: string;
+  title: string;
+  description: string | null;
+  coverUrl: string | null;
+  source: string;
+  externalId: string | null;
+  createdAt: Date;
+  episodeCount: number;
+}) {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    coverUrl: row.coverUrl,
+    source: row.source,
+    externalId: row.externalId,
+    createdAt: row.createdAt,
+    episodeCount: row.episodeCount,
+  };
+}
+
+export async function registerPodcastPlaybackRoutes(app: FastifyInstance) {
+  app.get('/api/v1/podcasts/subscriptions', async (req, reply) => {
+    const user = await sessionUser(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const rows = await prisma.podcastSubscription.findMany({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      include: { show: { include: { _count: { select: { episodes: true } } } } },
+    });
+    return {
+      shows: rows.map((row) => ({
+        ...publicShow({
+          ...row.show,
+          episodeCount: row.show._count.episodes,
+        }),
+        subscribedAt: row.createdAt,
+      })),
+    };
+  });
+
+  app.post('/api/v1/podcasts/:id/subscribe', async (req, reply) => {
+    const user = await sessionUser(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { id } = req.params as { id: string };
+    const show = await prisma.podcastShow.findUnique({ where: { id }, select: { id: true } });
+    if (!show) return reply.code(404).send({ error: 'پادکست یافت نشد.' });
+    await prisma.podcastSubscription.upsert({
+      where: { userId_showId: { userId: user.id, showId: id } },
+      update: {},
+      create: { userId: user.id, showId: id },
+    });
+    return { subscribed: true, showId: id };
+  });
+
+  app.delete('/api/v1/podcasts/:id/subscribe', async (req, reply) => {
+    const user = await sessionUser(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { id } = req.params as { id: string };
+    await prisma.podcastSubscription.deleteMany({ where: { userId: user.id, showId: id } });
+    return { subscribed: false, showId: id };
+  });
+
+  app.get('/api/v1/podcasts/:id/episodes/:episodeId/play', async (req, reply) => {
+    const user = await sessionUser(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { id, episodeId } = req.params as { id: string; episodeId: string };
+    const requestedRate = (req.query as { playbackRate?: unknown } | undefined)?.playbackRate;
+    const rate = validatePlaybackRate(requestedRate);
+    if (!rate.ok) return reply.code(400).send({ error: rate.error });
+
+    const episode = await prisma.podcastEpisode.findFirst({
+      where: { id: episodeId, showId: id },
+      include: { track: true },
+    });
+    if (!episode) return reply.code(404).send({ error: 'قسمت یافت نشد.' });
+    // A raw episode.streamUrl is operator-supplied metadata, not a promise that
+    // audio is playable. The attached Track row is the only honest source.
+    if (!episode.track) {
+      return reply.code(409).send({ error: 'این قسمت هنوز آهنگ قابل پخش ندارد.' });
+    }
+
+    return {
+      episode: { id: episode.id, showId: episode.showId, title: episode.title },
+      track: toPlayableTrack(episode.track),
+      playbackRate: rate.value,
+    };
+  });
+}

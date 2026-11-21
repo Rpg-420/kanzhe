@@ -18,9 +18,9 @@
   Web Audio (`MediaElementSource`), so they engage only behind the same-origin media
   proxy or CORS-enabled sources (otherwise: silence, and the panel says so);
   🌙 sample-accurate gapless still needs Web Audio scheduling
-- ✅ queue panel (jump, reorder via ↑/↓ **and drag**, remove); 🌙 play-next / add-to-queue
-- Lyrics: ✅ synced (LRCLIB, LRC/timed) in the player pane; 🔮 karaoke highlight
-- ✅ full-screen Now Playing (big cover, transport, live lyric line); 🌙 mini-player, swipe-back
+- ✅ queue panel (jump, reorder via ↑/↓ **and drag**, remove, play-next, add-to-queue)
+- Lyrics: ✅ synced (LRCLIB, LRC/timed) + word-level karaoke highlight; 🔮 karaoke record
+- ✅ full-screen Now Playing (big cover, transport, live lyric line) + mini-player; 🌙 swipe-back
 - ✅ Offline on web and mobile: pin tracks into the PWA cache / app filesystem
   (the service worker and the native player serve ranged/local playback). Full
   airplane-mode browsing beyond pinned tracks is still 🌙.
@@ -36,8 +36,8 @@
 - Charts & editorial rails (Just Released, Weekly Top, playlists)
 - Artist pages (bio, top tracks, albums), search with Persian skeleton matching
   (ki→ک، ئ→ی، omissions of ZWNJ — proven algorithms carried over)
-- Playlist porting: import from Spotify/YouTube Music/Deezer links via
-  ISRC/fuzzy matching (SongMirror pattern) 🌙
+- Playlist porting: import from Spotify/YouTube Music/Deezer links; ✅ exact
+  ISRC matching plus Persian fuzzy fallback (SongMirror pattern)
 
 ## Multi-device
 
@@ -55,7 +55,9 @@
   and exact ISRC matching when porting a playlist from an export
 - ✅ Podcast shows/episodes with real-track attachment (no fabricated streams)
   and an admin editor
-- ✅ Sourcer circuit breaker + fixture contract tests (no live network in CI)
+- ✅ Sourcer circuit breaker wired into real source runs with an admin state/reset
+  panel + fixture contract tests (no live network in CI)
+- ✅ MusicBrainz enrichment preview/apply for empty release year and cover fields
 - ✅ Monthly recap builder and automatic Telegram push (`monthlyRecapEnabled`,
   once per UTC month, idempotent via Config)
 - ✅ Listen-together room presence dots, merged across replicas via NOTIFY and
@@ -64,7 +66,8 @@
   retention with dry-run; bulk track edit/delete/CSV and saved filters
 - ✅ Desktop native folder picker → existing local-library import pipeline
 - ✅ Mobile queues likes/plays/add-to-playlist while offline and replays them
-  with backoff when the device reconnects
+  with backoff when the device reconnects; explicit offline-first mode, visible
+  pending queue and dismissed-only conflicts
 - ✅ Personal Wrapped — a year of real play events (`/api/v1/me/wrapped`, web `/wrapped`)
 - ✅ Family profiles — up to 6 profiles per account (`/api/v1/profiles*`), each with
   its own likes + play history; the player and profile page switch the active
@@ -89,8 +92,8 @@
   account export and session list/revoke (`/me/account/export`, `/me/sessions`)
   and confirmed self-delete (`DELETE /me/account`); optional GitHub OAuth when
   `GITHUB_CLIENT_ID`/`GITHUB_CLIENT_SECRET` are set ✅
-- ✅ Request correlation ids and structured access logs; `/admin/metrics`
-  counters guarded by the analytics permission ✅
+- ✅ Request correlation ids, structured access logs and an admin metrics
+  dashboard with 14-day charts and real DB counts (`/admin/metrics`)
 - Scheduled jobs (source runs, backups, auto-playlists) with run-now/toggle ✅ · JSON backups
   (create/list/download, gated by the `backup:read` permission) ✅
 - Auto-curated playlists — Weekly/Monthly Top built from real plays, editable,
@@ -100,7 +103,7 @@
 
 ## Extras planned
 
-- Podcasts: ✅ discovery via iTunes (lands in the download queue);
-  🌙 show/episode playback, 1x–2x speed, subscriptions
+- Podcasts: ✅ iTunes discovery, Show/Episode catalogue, subscriptions, real-track
+  playback and 1x–2x speed; 🌙 full offline episode downloads
 - Widgets (home-screen mini player) 🌙 · CarPlay/Android Auto 🔮
 - Reels/short-video music clips 🌙 · Karaoke record 🔮

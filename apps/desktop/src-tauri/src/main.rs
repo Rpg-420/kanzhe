@@ -14,12 +14,15 @@ const SHOW_WINDOW: &str = "show-window";
 const PLAY_PAUSE: &str = "play-pause";
 const NEXT_TRACK: &str = "next-track";
 const PREV_TRACK: &str = "prev-track";
+const CYCLE_QUALITY: &str = "cycle-quality";
 const QUIT: &str = "quit";
 
 /** Native playback controls click the same data-attributes the web transport uses. */
 const PLAY_PAUSE_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="play-pause"]');if(b){b.click();return;}var a=document.querySelector('audio');if(a){a.paused?a.play():a.pause();}})();"#;
 const NEXT_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="next"]');if(b)b.click();})();"#;
 const PREV_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="prev"]');if(b)b.click();})();"#;
+/// The web player listens for this event and cycles its real quality tiers.
+const QUALITY_JS: &str = r#"window.dispatchEvent(new CustomEvent('jm-cycle-quality'));"#;
 
 /// Label of the window declared in tauri.conf.json.
 const MAIN_WINDOW: &str = "main";
@@ -65,8 +68,9 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let play_pause = MenuItem::with_id(app, PLAY_PAUSE, "پخش / توقف", true, None::<&str>)?;
     let next = MenuItem::with_id(app, NEXT_TRACK, "آهنگ بعدی", true, None::<&str>)?;
     let prev = MenuItem::with_id(app, PREV_TRACK, "آهنگ قبلی", true, None::<&str>)?;
+    let quality = MenuItem::with_id(app, CYCLE_QUALITY, "تغییر کیفیت پخش", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "خروج", true, None::<&str>)?;
-    let player_menu = Submenu::with_items(app, "پخش", true, &[&play_pause, &next, &prev])?;
+    let player_menu = Submenu::with_items(app, "پخش", true, &[&play_pause, &next, &prev, &quality])?;
     // macOS only allows submenus in the global menubar; the app submenu keeps
     // the address/quit actions reachable on every platform.
     let app_menu = Submenu::with_items(app, "Jamio Music", true, &[&show_window, &change_server, &quit])?;
@@ -101,6 +105,11 @@ fn dispatch(app: &AppHandle, id: &str) {
         PREV_TRACK => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
                 let _ = window.eval(PREV_JS);
+            }
+        }
+        CYCLE_QUALITY => {
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                let _ = window.eval(QUALITY_JS);
             }
         }
         QUIT => app.exit(0),
