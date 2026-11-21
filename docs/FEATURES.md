@@ -28,6 +28,11 @@
 - ✅ Offline on web and mobile: pin tracks into the PWA cache / app filesystem
   (the service worker and the native player serve ranged/local playback). Full
   airplane-mode browsing beyond pinned tracks is still 🌙.
+- ✅ Mobile offline conflicts can be retried, resolved in favour of the server,
+  or kept queued as deferred (excluded from automatic replay until released
+  manually). Lock-screen controls use expo-av as the native source of truth with
+  a defensive native event bridge and a web MediaSession fallback; that bridge
+  is not device-tested and its event names depend on the installed expo-av build.
 
 ## Library & discovery (✅ v1)
 
