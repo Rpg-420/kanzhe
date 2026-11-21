@@ -32,7 +32,7 @@ import {
   type SyncSnapshot,
   type ThemePref,
 } from '@jamiomusic/core';
-import { gaplessPlan, silenceAwareCrossfade } from '@jamiomusic/core';
+import { gaplessPlan, gaplessEviction, silenceAwareCrossfade, type GaplessRetention } from '@jamiomusic/core';
 import { AudioFx, type EqBands } from './audio-graph';
 import { cachedWaveform } from './waveform-cache';
 import { useLocale } from './i18n';
@@ -85,7 +85,7 @@ function writePrefs(prefs: AudioPrefs): void {
 const GAPLESS_KEY = 'jm_gapless';
 /** Minimum scheduling lead the helper requires before committing a handover. */
 const GAPLESS_LOOKAHEAD = 0.08;
-/** How many decoded buffers to keep alive (the audible one + its successor). */
+/** How many decoded buffers the bounded preload window may hold (see core/gapless). */
 const GAPLESS_CACHE_LIMIT = 2;
 
 function readGapless(): boolean {
@@ -121,6 +121,8 @@ interface GaplessVoice {
   buffer: AudioBuffer;
   source: AudioBufferSourceNode;
   gain: GainNode;
+  /** Context that owns `source`/`gain`; its clock is where `startAt` lives. */
+  ctx: AudioContext;
   /** AudioContext time passed to `start()` — exact, on the audio clock. */
   startAt: number;
   /** Offset passed to `start()` — how far into the buffer playback begins. */
@@ -676,6 +678,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   /**
+   * Where a decoded source must be connected, and the context that owns it.
+   *
+   * When the graph is engaged the buffer goes through its bands and loudness
+   * trim, and the source has to be built in *that* context (Web Audio cannot
+   * connect nodes across contexts). Otherwise it goes straight to the output,
+   * exactly as before. The chosen context is remembered so every clock read
+   * for a voice stays on the same timeline as its `start()` call.
+   */
+  const gaplessRoute = useCallback((): { ctx: AudioContext | null; target: AudioNode | null } => {
+    const fx = fxRef.current;
+    const input = fx?.inputNode ?? null;
+    const ctx = input && fx?.context ? fx.context : (gaplessCtxRef.current ?? gaplessContext());
+    if (ctx) gaplessCtxRef.current = ctx;
+    return { ctx, target: input ?? ctx?.destination ?? null };
+  }, []);
+
+  /**
    * Fetch + decode with the *same* resolved URL the deck would use and the
    * same auth header helper the rest of the app uses for raw fetches. Anything
    * that fails (network, CORS, unsupported codec) returns null and the caller
@@ -691,13 +710,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch(url, { headers: authHeaders() });
       if (!res.ok) return null;
       const bytes = await res.arrayBuffer();
-      const ctx = gaplessCtxRef.current ?? gaplessContext();
+      const { ctx } = gaplessRoute();
       if (!ctx) return null;
-      gaplessCtxRef.current = ctx;
       const buffer = await ctx.decodeAudioData(bytes);
-      if (cache.size >= GAPLESS_CACHE_LIMIT) {
-        const oldest = cache.keys().next();
-        if (!oldest.done) cache.delete(oldest.value);
+      // Bound the preload window: a decoded track is a whole song in memory,
+      // so keep only the buffers the scheduler still needs and evict the
+      // oldest of the rest (pure decision lives in core/gapless).
+      const retained: GaplessRetention = {
+        active: gaplessActiveRef.current?.key ?? null,
+        armed: gaplessArmedRef.current?.key ?? null,
+        resume: gaplessResumeRef.current?.key ?? null,
+        candidate: key,
+      };
+      for (const stale of gaplessEviction([...cache.keys()], retained, GAPLESS_CACHE_LIMIT)) {
+        cache.delete(stale);
       }
       cache.set(key, buffer);
       return buffer;
@@ -706,34 +732,34 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } finally {
       gaplessPendingRef.current.delete(key);
     }
-  }, []);
+  }, [gaplessRoute]);
 
   /** Create a buffer source and *start* it at an exact point on the audio clock. */
   const gaplessStart = useCallback((
     key: string, track: PlayerTrack, buffer: AudioBuffer, when: number, offset: number,
   ): GaplessVoice | null => {
-    const ctx = gaplessCtxRef.current;
-    if (!ctx) return null;
+    const { ctx, target } = gaplessRoute();
+    if (!ctx || !target) return null;
     try {
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       const gain = ctx.createGain();
       gain.gain.value = 1;
       source.connect(gain);
-      gain.connect(ctx.destination);
+      // Graph engaged: through the bands + loudness trim; otherwise straight
+      // to the output, which is the old transparent path.
+      gain.connect(target);
       source.playbackRate.value = rateRef.current;
       source.start(when, offset); // the sample-accurate handover
-      return { key, track, buffer, source, gain, startAt: when, offset };
+      return { key, track, buffer, source, gain, ctx, startAt: when, offset };
     } catch {
       return null;
     }
-  }, []);
+  }, [gaplessRoute]);
 
-  /** Position of a buffer voice in seconds, from the audio clock. */
+  /** Position of a buffer voice in seconds, from its own audio clock. */
   const gaplessPosition = useCallback((voice: GaplessVoice): number => {
-    const ctx = gaplessCtxRef.current;
-    if (!ctx) return voice.offset;
-    return Math.min(voice.buffer.duration, Math.max(0, ctx.currentTime - voice.startAt + voice.offset));
+    return Math.min(voice.buffer.duration, Math.max(0, voice.ctx.currentTime - voice.startAt + voice.offset));
   }, []);
 
   /** The opt-in path may only run while on, no crossfade, and not retiring. */
@@ -747,13 +773,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    * sounding over it (an <audio> element cannot be stopped from the audio clock).
    */
   const gaplessParkAt = useCallback((when: number, voice: GaplessVoice) => {
-    const ctx = gaplessCtxRef.current;
-    if (!ctx) return;
     window.setTimeout(() => {
       if (gaplessArmedRef.current !== voice && gaplessActiveRef.current !== voice) return;
       parkDeck(deckARef.current);
       parkDeck(deckBRef.current);
-    }, Math.max(0, (when - ctx.currentTime) * 1000));
+    }, Math.max(0, (when - voice.ctx.currentTime) * 1000));
   }, [parkDeck]);
 
   /**
@@ -761,8 +785,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    * must stay in charge (no next track, a decode failure, no Web Audio).
    */
   const gaplessSchedule = useCallback((cur: PlayerTrack, remaining: number): boolean => {
-    const ctx = gaplessCtxRef.current;
-    if (!ctx || !gaplessLive() || remaining > PRELOAD_SECONDS) return false;
+    if (!gaplessLive() || remaining > PRELOAD_SECONDS) return false;
+    const { ctx } = gaplessRoute();
+    if (!ctx) return false;
     const next = engine.peekNext(true) as PlayerTrack | null;
     const upcoming = next && next.id !== cur.id ? next : null;
     if (!upcoming) return false; // repeat-one / end of queue: the deck path handles it
@@ -787,19 +812,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     gaplessArmedRef.current = voice;
     gaplessParkAt(when, voice);
     return true;
-  }, [engine, gaplessDecode, gaplessLive, gaplessParkAt, gaplessStart, sourceForRef]);
+  }, [engine, gaplessDecode, gaplessLive, gaplessParkAt, gaplessRoute, gaplessStart, sourceForRef]);
 
   /**
    * The gapless clock, called from `tick()`. True means the Web Audio path owns
    * the handover and the deck crossfade logic must stand down for this tick.
    */
   const gaplessTick = useCallback((cur: PlayerTrack, remaining: number): boolean => {
-    const ctx = gaplessCtxRef.current;
+    // No voice to finish and the opt-in path inactive: stay on the decks and
+    // do not even construct an AudioContext for listeners who never use it.
+    if (!gaplessLive() && !gaplessArmedRef.current && !gaplessActiveRef.current) return false;
+    const { ctx } = gaplessRoute();
     if (!ctx) return false;
 
     const armed = gaplessArmedRef.current;
     if (armed) {
-      if (ctx.currentTime < armed.startAt) return true; // waiting for the exact instant
+      if (armed.ctx.currentTime < armed.startAt) return true; // waiting for the exact instant
       gaplessArmedRef.current = null;
       gaplessStop(gaplessActiveRef.current);
       gaplessActiveRef.current = armed;
@@ -813,7 +841,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       engine.setPosition(0);
       recordGaplessListen(armed.track.id);
       gaplessMediaSession(armed.track);
-      if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+      if (armed.ctx.state === 'suspended') void armed.ctx.resume().catch(() => undefined);
       return true;
     }
 
@@ -849,7 +877,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     if (!gaplessLive()) return false;
     return gaplessSchedule(cur, remaining);
-  }, [engine, gaplessLive, gaplessMediaSession, gaplessPosition, gaplessSchedule, gaplessStop, parkDeck, recordGaplessListen]);
+  }, [engine, gaplessLive, gaplessMediaSession, gaplessPosition, gaplessRoute, gaplessSchedule, gaplessStop, parkDeck, recordGaplessListen]);
 
   /**
    * The preload + crossfade controller, driven by the active deck's clock.
@@ -1005,9 +1033,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // it saves the position and resuming rebuilds it at that exact offset.
     const voice = gaplessActiveRef.current;
     if (voice && voice.track.id === currentId) {
-      const ctx = gaplessCtxRef.current;
       if (state.playing) {
-        if (ctx?.state === 'suspended') void ctx.resume().catch(() => undefined);
+        if (voice.ctx.state === 'suspended') void voice.ctx.resume().catch(() => undefined);
         tick();
       } else {
         gaplessResumeRef.current = {
@@ -1021,7 +1048,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const resume = gaplessResumeRef.current;
     if (state.playing && resume && resume.track.id === currentId) {
       gaplessResumeRef.current = null;
-      const ctx = gaplessCtxRef.current;
+      const { ctx } = gaplessRoute();
       if (ctx?.state === 'suspended') void ctx.resume().catch(() => undefined);
       const rebuilt = gaplessStart(
         resume.key, resume.track, resume.buffer,
@@ -1053,7 +1080,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       cancelFade(); // a ramp across a pause would leave one deck audible and one not
       a.pause();
     }
-  }, [state.playing, currentId, activeEl, cancelFade, engine, gaplessPosition, gaplessStart, gaplessStop, recordGaplessListen, tick]);
+  }, [state.playing, currentId, activeEl, cancelFade, engine, gaplessPosition, gaplessRoute, gaplessStart, gaplessStop, recordGaplessListen, tick]);
 
   /**
    * The deck clock — the only thing that decides when to preload and how far the
@@ -1075,7 +1102,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const voice = gaplessActiveRef.current ?? gaplessArmedRef.current;
     if (voice) {
       try {
-        voice.source.playbackRate.setValueAtTime(rate, gaplessCtxRef.current?.currentTime ?? 0);
+        voice.source.playbackRate.setValueAtTime(rate, voice.ctx.currentTime);
       } catch { /* the source already ended */ }
     }
   }, [rate, currentId]);
@@ -1099,7 +1126,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (a !== activeEl()) return; // a faded-out deck was already parked
         // A scheduled Web Audio source owns this handover; promoting a deck
         // here would play the next track twice.
-        if (gaplessArmedRef.current && gaplessCtxRef.current) return;
+        if (gaplessArmedRef.current) return;
         let claimed = false;
         for (const listener of endedListenersRef.current) {
           if (listener() === true) claimed = true;
@@ -1375,7 +1402,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       gaplessStop(voice);
       gaplessActiveRef.current = null;
       gaplessResumeRef.current = null;
-      const ctx = gaplessCtxRef.current;
+      const { ctx } = gaplessRoute();
       if (ctx?.state === 'suspended') void ctx.resume().catch(() => undefined);
       const rebuilt = gaplessStart(voice.key, voice.track, voice.buffer, ctx?.currentTime ?? 0, target);
       if (rebuilt) {
@@ -1392,7 +1419,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     a.currentTime = target;
     engine.setPosition(target);
     tickRef.current();
-  }, [activeEl, cancelFade, current?.duration, current?.id, engine, gaplessStart, gaplessStop, recordGaplessListen]);
+  }, [activeEl, cancelFade, current?.duration, current?.id, engine, gaplessRoute, gaplessStart, gaplessStop, recordGaplessListen]);
 
   const skipBy = useCallback((seconds: number) => {
     const a = activeEl();

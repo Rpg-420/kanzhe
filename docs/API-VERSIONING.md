@@ -32,3 +32,7 @@ Runnable `curl`, Node and Python examples live in [`examples/`](../examples/READ
 They call only endpoints that exist in this tree; copy them rather than guessing
 a route. Generated OpenAPI JSON is available from a running API at
 `/openapi.json` (Swagger UI at `/docs`, disabled by default in production).
+
+For typed clients, run `npm run generate:api-types` with a running API. It writes
+`packages/api-types/src/index.ts` from `/openapi.json`; the checked-in fallback
+keeps typechecks working offline.

@@ -38,6 +38,12 @@ export interface QueuedAction {
   attempts: number;
   /** Earliest time (epoch ms) this action may be replayed again. */
   nextAttemptAt: number;
+  /**
+   * "Local wins" conflict resolution: the action is deliberately held back from
+   * automatic replay until the listener releases it for a manual replay. Old
+   * persisted entries omit this field, so it must stay optional.
+   */
+  deferred?: boolean;
 }
 
 export type NewQueuedAction = Pick<QueuedAction, 'key' | 'method' | 'path' | 'headers' | 'body'>;
@@ -68,6 +74,13 @@ export interface ReplayConflict {
   error: string;
   createdAt: number;
   droppedAt: number;
+  /**
+   * The dropped request's captured auth headers / body, persisted so a
+   * "retry now" or "local wins" resolution can re-enqueue it faithfully.
+   * Optional for conflicts written before resolution controls existed.
+   */
+  headers?: Record<string, string>;
+  body?: string;
 }
 
 /** Coarse, UI-facing label for an action, derived from its dedupe key. */
@@ -89,6 +102,85 @@ export function actionIsWaiting(action: QueuedAction, now: number = Date.now()):
 /** One-line summary used by both the pending queue and the conflicts list. */
 export function actionSummary(action: Pick<QueuedAction, 'method' | 'path'>): string {
   return `${action.method} ${action.path}`;
+}
+
+/**
+ * True when an action was kept by "local wins" and is waiting for the listener
+ * to release it for a manual replay. Pure so the UI and the replay loop agree.
+ */
+export function actionIsDeferred(action: Pick<QueuedAction, 'deferred'>): boolean {
+  return action.deferred === true;
+}
+
+/** The three ways a listener can resolve a persisted replay conflict. */
+export type ConflictResolutionChoice = 'retry-now' | 'server-wins' | 'local-wins';
+/** Backwards-friendly alias used by callers that think in terms of "resolution". */
+export type ConflictResolution = ConflictResolutionChoice;
+
+/** Pure: rebuild a queue entry from a persisted conflict, ready to replay. */
+export function conflictToQueuedAction(
+  conflict: ReplayConflict,
+  options: { deferred?: boolean; now?: number } = {},
+): QueuedAction {
+  const now = options.now ?? Date.now();
+  return {
+    id: conflict.id,
+    key: conflict.key,
+    method: conflict.method,
+    path: conflict.path,
+    headers: conflict.headers ?? {},
+    ...(conflict.body !== undefined ? { body: conflict.body } : {}),
+    createdAt: Number.isFinite(conflict.createdAt) ? conflict.createdAt : now,
+    attempts: 0,
+    nextAttemptAt: 0,
+    ...(options.deferred ? { deferred: true } : {}),
+  };
+}
+
+export interface ConflictResolutionResult {
+  /** The queue after resolution (a restored entry may be appended). */
+  queue: QueuedAction[];
+  /** The conflict list after resolution (the resolved conflict is removed). */
+  conflicts: ReplayConflict[];
+  /** The entry restored from the conflict, or null for "server wins". */
+  restored: QueuedAction | null;
+}
+
+/**
+ * Pure decision for one conflict. No IO: callers persist the returned arrays.
+ *
+ * - `retry-now`  → re-enqueue with a fresh retry budget, replay on next run.
+ * - `server-wins`→ drop the local action entirely (just clear the conflict).
+ * - `local-wins` → keep the action queued but marked `deferred`, so automatic
+ *                   replay leaves it alone until it is released for a manual
+ *                   replay. The UI shows a visible "deferred" status.
+ *
+ * Restoring by `key` (not only `id`) prevents a duplicate when a newer pending
+ * action with the same dedupe key was queued while the conflict was showing.
+ */
+export function decideConflictResolution(
+  conflict: ReplayConflict,
+  choice: ConflictResolutionChoice,
+  queue: QueuedAction[],
+  conflicts: ReplayConflict[],
+  now: number = Date.now(),
+): ConflictResolutionResult {
+  const nextConflicts = conflicts.filter((c) => c.id !== conflict.id);
+  const withoutDuplicates = queue.filter((a) => a.id !== conflict.id && a.key !== conflict.key);
+
+  if (choice === 'server-wins') {
+    return { queue, conflicts: nextConflicts, restored: null };
+  }
+
+  const restored = conflictToQueuedAction(conflict, {
+    deferred: choice === 'local-wins',
+    now,
+  });
+  return {
+    queue: [...withoutDuplicates, restored],
+    conflicts: nextConflicts,
+    restored,
+  };
 }
 
 function isAction(value: unknown): value is QueuedAction {
@@ -178,6 +270,40 @@ export async function clearConflicts(): Promise<void> {
   await writeConflicts([]);
 }
 
+/**
+ * Persist one conflict resolution. Reads both stores, applies the pure decision,
+ * writes both back atomically from the caller's point of view, and returns the
+ * decision so the UI can announce what happened. A stale id is a safe no-op.
+ */
+export async function applyConflictResolution(
+  id: string,
+  choice: ConflictResolutionChoice,
+): Promise<ConflictResolutionResult | null> {
+  const [conflicts, queue] = await Promise.all([readConflicts(), readQueue()]);
+  const conflict = conflicts.find((c) => c.id === id);
+  if (!conflict) return null;
+  const decision = decideConflictResolution(conflict, choice, queue, conflicts);
+  await Promise.all([writeQueue(decision.queue), writeConflicts(decision.conflicts)]);
+  return decision;
+}
+
+/**
+ * Release every deferred ("local wins") action for a manual replay by clearing
+ * the hold and resetting its retry budget. Returns how many were released.
+ */
+export async function releaseDeferredActions(): Promise<number> {
+  const queue = await readQueue();
+  const released = queue.filter((a) => actionIsDeferred(a));
+  if (released.length === 0) return 0;
+  const next = queue.map((a) => (
+    actionIsDeferred(a)
+      ? { ...a, deferred: false, attempts: 0, nextAttemptAt: 0 }
+      : a
+  ));
+  await writeQueue(next);
+  return released.length;
+}
+
 function newId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -241,9 +367,18 @@ export async function replayOfflineActions(): Promise<ReplaySummary> {
     error: `HTTP ${status}`,
     createdAt: action.createdAt,
     droppedAt: now,
+    // Keep the original request so the listener can retry or keep it locally.
+    headers: action.headers,
+    ...(action.body !== undefined ? { body: action.body } : {}),
   });
 
   for (const action of queue) {
+    // "Local wins" holds an action aside for a manual replay. Automatic replay
+    // must not touch it — it stays queued and visible until it is released.
+    if (actionIsDeferred(action)) {
+      remaining.push(action);
+      continue;
+    }
     // A previously failed action is not due yet — leave it untouched.
     if (action.nextAttemptAt > now) {
       remaining.push(action);

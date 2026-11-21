@@ -25,6 +25,7 @@ export const CONFIG_DEFAULTS: Record<string, boolean> = {
   // enrolled in TOTP at /profile/security.
   require2FAForAdmin: false,
   monthlyRecapEnabled: true,
+  requireApprovalForDestructive: false,
 };
 
 export async function getConfigFlag(key: string, fallback = false): Promise<boolean> {

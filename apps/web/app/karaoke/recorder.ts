@@ -212,3 +212,95 @@ export class MicRecorder {
     }
   }
 }
+
+/* ── take upload + timing score (pure where possible) ──────────────────── */
+
+/**
+ * Stable, dependency-free fingerprint of the synced-lyrics snapshot a take was
+ * sung against (FNV-1a over UTF-16 code units → 8 hex chars). The server stores
+ * it with the take; changing the lyrics means a different snapshot hash.
+ */
+export function hashLyrics(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+/** Read a recorded Blob as bare base64 (no `data:` prefix) for the JSON upload. */
+export function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result !== 'string') {
+        reject(new Error('reader returned no data'));
+        return;
+      }
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('could not read recording'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Minimal shape needed from a parsed LRC cue: `at` is in seconds (LrcLine.at). */
+export interface TimedCue {
+  at: number;
+}
+
+/** One observed active-line change, measured on the recording clock. */
+export interface LineChange {
+  lineIndex: number;
+  atMs: number;
+}
+
+export interface TimingReport {
+  /** 0–100: each cue contributes 1 when hit exactly, 0 when missed or off by the tolerance. */
+  score: number;
+  hits: number;
+  missed: number;
+  expected: number;
+  meanAbsErrorMs: number;
+}
+
+/**
+ * Simple, pure timing score: compare each active-line change to the cue's real
+ * time. A line is credited once (the first in-tolerance change); a late or
+ * absent line earns proportionally less. `changes` and `cues` are never mutated.
+ */
+export function timingScore(
+  cues: readonly TimedCue[],
+  changes: readonly LineChange[],
+  toleranceMs = 700,
+): TimingReport {
+  const tolerance = Number.isFinite(toleranceMs) && toleranceMs > 0 ? toleranceMs : 700;
+  const errors: number[] = [];
+  const credited = new Set<number>();
+  for (const change of changes) {
+    if (!Number.isInteger(change.lineIndex) || credited.has(change.lineIndex)) continue;
+    const cue = cues[change.lineIndex];
+    if (!cue || !Number.isFinite(cue.at) || !Number.isFinite(change.atMs) || change.atMs < 0) continue;
+    const error = Math.abs(change.atMs - cue.at * 1000);
+    if (error <= tolerance) {
+      credited.add(change.lineIndex);
+      errors.push(error);
+    }
+  }
+  const earned = errors.reduce((sum, error) => sum + (1 - error / tolerance), 0);
+  const expected = cues.length;
+  const score = expected === 0
+    ? 0
+    : Math.max(0, Math.min(100, Math.round((earned / expected) * 100)));
+  const sum = errors.reduce((acc, error) => acc + error, 0);
+  return {
+    score,
+    hits: errors.length,
+    missed: Math.max(0, expected - errors.length),
+    expected,
+    meanAbsErrorMs: errors.length > 0 ? Math.round(sum / errors.length) : 0,
+  };
+}

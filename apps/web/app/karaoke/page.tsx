@@ -7,8 +7,10 @@
  * parsed by @jamiomusic/core (parseLrc/activeLrcIndex/activeLrcWord).
  *
  * No lyrics are invented: a missing `syncedLyrics` is reported as missing, and
- * plain text without time tags is shown as unsynchronised. Recordings stay in
- * the browser as object URLs — there is no upload or server-side storage.
+ * plain text without time tags is shown as unsynchronised. A take can now be
+ * saved to the server (session only), where it is stored under `.karaoke/`
+ * with an owner check on every read/download/delete. The local object URL is
+ * still used for instant playback before saving.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -20,9 +22,18 @@ import {
   type LrcLine,
   type Track,
 } from '@jamiomusic/core';
-import { api } from '../api';
+import { api, API, authHeaders } from '../api';
 import { usePlayer, usePlayerPosition } from '../player';
-import { MicRecorder, describeMicError, type Recording } from './recorder';
+import {
+  MicRecorder,
+  blobToBase64,
+  describeMicError,
+  hashLyrics,
+  timingScore,
+  type LineChange,
+  type Recording,
+  type TimingReport,
+} from './recorder';
 
 // Inline Farsi strings — this feature does not touch the shared message catalog.
 const fa = {
@@ -58,8 +69,38 @@ const fa = {
   emptyRecording: 'هیچ صدایی ضبط نشد. میکروفن را بررسی کن.',
   playbackFailed: 'پخش ضبط امکان پذیر نبود.',
   duration: 'مدت ضبط',
-  recordedNote: 'ضبط فقط در حافظه مرورگر توست و پس از بسته شدن صفحه از بین می رود.',
+  recordedNote: 'ضبط ها روی سرور ذخیره می شوند و فقط حساب تو می تواند آنها را ببیند.',
+  save: 'ذخیره ضبط',
+  saving: 'در حال ذخیره…',
+  saved: 'ضبط ذخیره شد.',
+  saveFailed: 'ذخیره ضبط ناموفق بود. وارد حساب شو و دوباره تلاش کن.',
+  loginToSave: 'برای ذخیره ضبط ابتدا وارد حساب شو.',
+  score: 'امتیاز زمانبندی',
+  scoreDetail: 'خطوط: %hits از %expected · میانگین خطا: %error میلی ثانیه',
+  noScore: 'برای محاسبه امتیاز زمانبندی، متن همزمان لازم است.',
+  myTakes: 'ضبط های من',
+  showTakes: 'نمایش ضبط های من',
+  hideTakes: 'پنهان کردن ضبط ها',
+  takesLoading: 'در حال بارگذاری ضبط ها…',
+  takesError: 'دریافت ضبط ها ناموفق بود.',
+  takesEmpty: 'هنوز ضبط ذخیره شده ای نداری.',
+  remove: 'حذف',
+  removeFailed: 'حذف ضبط ناموفق بود.',
+  downloadFailed: 'دانلود ضبط ناموفق بود.',
 } as const;
+
+/** One saved take as returned by GET /karaoke/takes (never carries ownerId). */
+interface SavedTake {
+  id: string;
+  trackId: string;
+  mimeType: string;
+  durationMs: number;
+  lyricHash: string;
+  timingScore: number | null;
+  bytes: number;
+  createdAt: string;
+  downloadUrl: string;
+}
 
 type CatalogState = 'loading' | 'ok' | 'error';
 type LyricStatus = 'idle' | 'loading' | 'ok' | 'missing' | 'error';
@@ -76,12 +117,50 @@ export default function KaraokePage() {
   const [recording, setRecording] = useState<Recording | null>(null);
   const [recError, setRecError] = useState('');
   const [playingTake, setPlayingTake] = useState(false);
+  const [score, setScore] = useState<TimingReport | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState('');
+  const [takes, setTakes] = useState<SavedTake[]>([]);
+  const [takesOpen, setTakesOpen] = useState(false);
+  const [takesStatus, setTakesStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
+  const [takesError, setTakesError] = useState('');
 
   const recorderRef = useRef<MicRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const changesRef = useRef<LineChange[]>([]);
+  const recStartRef = useRef(0);
+  const songStartMsRef = useRef(0);
+  const positionRef = useRef(0);
+  const activeLineRef = useRef(-1);
+  const recStatusRef = useRef<RecStatus>('idle');
+  recStatusRef.current = recStatus;
   const player = usePlayer();
   const playerRef = useRef(player);
   playerRef.current = player;
+
+  /** Page-level callbacks stay stable so LyricStage's position effects don't churn. */
+  const trackPosition = useCallback((value: number) => { positionRef.current = value; }, []);
+  const recordActiveLine = useCallback((index: number) => {
+    if (index < 0) return;
+    activeLineRef.current = index;
+    if (recStatusRef.current !== 'recording' || !recStartRef.current) return;
+    const last = changesRef.current[changesRef.current.length - 1];
+    if (last && last.lineIndex === index) return;
+    const atMs = Math.max(0, Date.now() - recStartRef.current + songStartMsRef.current);
+    changesRef.current.push({ lineIndex: index, atMs });
+  }, []);
+
+  const loadTakes = useCallback(async () => {
+    setTakesStatus('loading');
+    const res = await api.get<{ takes: SavedTake[] }>('/karaoke/takes');
+    if (res.ok && res.data) {
+      setTakes(res.data.takes ?? []);
+      setTakesStatus('ok');
+    } else {
+      setTakesStatus('error');
+      setTakesError(res.status === 401 ? fa.loginToSave : fa.takesError);
+    }
+  }, []);
 
   const getRecorder = useCallback((): MicRecorder => {
     if (!recorderRef.current) recorderRef.current = new MicRecorder();
@@ -176,6 +255,9 @@ export default function KaraokePage() {
     setRecording(null);
     setPlayingTake(false);
     setRecStatus('idle');
+    setScore(null);
+    setSaveMessage('');
+    changesRef.current = [];
   };
 
   const startTake = async () => {
@@ -185,9 +267,20 @@ export default function KaraokePage() {
     audioRef.current?.pause();
     setRecording(null);
     setPlayingTake(false);
+    setSaveMessage('');
+    setScore(null);
     setRecStatus('requesting');
     try {
       await take.start();
+      changesRef.current = [];
+      // Anchor changes to the song's playhead so a mid-song start or a seek
+      // still scores against the real cue times, not wall-clock guesswork.
+      songStartMsRef.current = Math.round(positionRef.current * 1000);
+      recStartRef.current = Date.now();
+      // The line already lit at the moment capture began is a real change too.
+      if (activeLineRef.current >= 0) {
+        changesRef.current.push({ lineIndex: activeLineRef.current, atMs: songStartMsRef.current });
+      }
       setRecStatus('recording');
     } catch (err) {
       setRecStatus('idle');
@@ -199,8 +292,12 @@ export default function KaraokePage() {
     setRecStatus('stopping');
     const result = await getRecorder().stop();
     setRecStatus('ready');
-    if (result) setRecording(result);
-    else setRecError(fa.emptyRecording);
+    if (result) {
+      setRecording(result);
+      setScore(cues.length > 0 ? timingScore(cues, changesRef.current) : null);
+    } else {
+      setRecError(fa.emptyRecording);
+    }
   };
 
   const toggleTake = () => {
@@ -223,6 +320,72 @@ export default function KaraokePage() {
     setPlayingTake(false);
     setRecStatus('idle');
     setRecError('');
+    setSaveMessage('');
+    setScore(null);
+    changesRef.current = [];
+  };
+
+  const saveTake = async () => {
+    if (!recording || !selectedId) return;
+    setSaving(true);
+    setSaveMessage('');
+    setRecError('');
+    try {
+      const res = await api.post<{ take: SavedTake }>('/karaoke/takes', {
+        trackId: selectedId,
+        blob: await blobToBase64(recording.blob),
+        mimeType: recording.mimeType || 'audio/webm',
+        durationMs: recording.durationMs,
+        lyricHash: hashLyrics(rawLyrics ?? ''),
+        timingScore: score?.score ?? null,
+      });
+      if (res.ok) {
+        setSaveMessage(fa.saved);
+        void loadTakes();
+      } else {
+        setSaveMessage(res.status === 401 ? fa.loginToSave : fa.saveFailed);
+      }
+    } catch {
+      setSaveMessage(fa.saveFailed);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleTakes = () => {
+    if (takesOpen) {
+      setTakesOpen(false);
+      return;
+    }
+    setTakesOpen(true);
+    if (takesStatus === 'idle' || takesStatus === 'error') void loadTakes();
+  };
+
+  const downloadTake = async (take: SavedTake) => {
+    setRecError('');
+    try {
+      // The blob endpoint is owner-only: send the bearer token explicitly.
+      const res = await fetch(`${API}${take.downloadUrl}`, { headers: authHeaders() });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      const ext = take.mimeType.includes('mp4') ? 'm4a' : take.mimeType.includes('ogg') ? 'ogg' : 'webm';
+      anchor.href = url;
+      anchor.download = `${take.id}.${ext}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch {
+      setRecError(fa.downloadFailed);
+    }
+  };
+
+  const deleteTake = async (take: SavedTake) => {
+    const res = await api.del(`/karaoke/takes/${encodeURIComponent(take.id)}`);
+    if (res.ok) setTakes((current) => current.filter((item) => item.id !== take.id));
+    else setRecError(fa.removeFailed);
   };
 
   const backingPlaying = player.state.playing && player.current?.id === selectedId;
@@ -303,7 +466,12 @@ export default function KaraokePage() {
           </>
         )}
         {lyricStatus === 'ok' && cues.length > 0 && (
-          <LyricStage cues={cues} duration={selectedTrack?.duration ?? 0} />
+          <LyricStage
+            cues={cues}
+            duration={selectedTrack?.duration ?? 0}
+            onActiveChange={recordActiveLine}
+            onPosition={trackPosition}
+          />
         )}
       </section>
 
@@ -335,15 +503,26 @@ export default function KaraokePage() {
             <button style={{ ...btnGhost, opacity: 0.5 }} disabled>{fa.download}</button>
           )}
           <button
+            style={{ ...btn, opacity: recording && !saving ? 1 : 0.5 }}
+            onClick={() => void saveTake()}
+            disabled={!recording || saving}
+          >
+            {saving ? fa.saving : fa.save}
+          </button>
+          <button
             style={{ ...btnGhost, opacity: recording || recStatus === 'ready' ? 1 : 0.5 }}
             onClick={discard}
             disabled={!recording && recStatus !== 'ready'}
           >
             {fa.discard}
           </button>
+          <button style={btnGhost} onClick={toggleTakes}>
+            {takesOpen ? fa.hideTakes : fa.showTakes}
+          </button>
         </div>
         {recStatus === 'recording' && <p style={{ color: 'var(--accent)' }}>● {fa.recording}</p>}
         {recError && <p style={errorStyle} role="alert">{recError}</p>}
+        {saveMessage && <p style={{ color: 'var(--accent)' }} role="status">{saveMessage}</p>}
         {recording ? (
           <p style={muted}>
             {fa.duration}: {formatDuration(recording.durationMs / 1000)} · {recording.mimeType} · {recording.fileName}
@@ -351,8 +530,47 @@ export default function KaraokePage() {
         ) : (
           <p style={muted}>{fa.noRecording}</p>
         )}
+        {score ? (
+          <p style={muted}>
+            {fa.score}: {score.score}/100 · {fa.scoreDetail
+              .replace('%hits', String(score.hits))
+              .replace('%expected', String(score.expected))
+              .replace('%error', String(score.meanAbsErrorMs))}
+          </p>
+        ) : (
+          !recording && <p style={muted}>{fa.noScore}</p>
+        )}
         <p style={{ color: 'var(--muted)', fontSize: 12 }}>{fa.recordedNote}</p>
       </section>
+
+      {takesOpen && (
+        <section style={card}>
+          <h2 style={h2}>{fa.myTakes}</h2>
+          {takesStatus === 'loading' && <p style={muted}>{fa.takesLoading}</p>}
+          {takesStatus === 'error' && <p style={errorStyle} role="alert">{takesError}</p>}
+          {takesStatus === 'ok' && takes.length === 0 && <p style={muted}>{fa.takesEmpty}</p>}
+          {takes.map((take) => {
+            const title = tracks.find((track) => track.id === take.trackId);
+            return (
+              <div key={take.id} style={{ ...rowBetween, borderTop: '1px solid var(--border)', padding: '10px 0' }}>
+                <div style={{ minWidth: 0 }}>
+                  <div dir="auto" style={{ fontWeight: 700 }}>
+                    {title ? `${title.title} — ${title.artistName}` : take.trackId}
+                  </div>
+                  <div style={{ color: 'var(--muted)', fontSize: 12 }}>
+                    {new Date(take.createdAt).toLocaleString()} · {formatDuration(take.durationMs / 1000)}
+                    {take.timingScore !== null ? ` · ${fa.score}: ${take.timingScore}/100` : ''}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                  <button style={btnGhost} onClick={() => void downloadTake(take)}>{fa.download}</button>
+                  <button style={btnDanger} onClick={() => void deleteTake(take)}>{fa.remove}</button>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
     </main>
   );
 }
@@ -360,13 +578,34 @@ export default function KaraokePage() {
 /** Timed lines; the active one (and its word cue, when present) follows the
  * backing track's real playhead. Kept in its own component so the 4×/second
  * position tick does not re-render the catalog and recorder controls. */
-function LyricStage({ cues, duration }: { cues: LrcLine[]; duration: number }) {
+function LyricStage({
+  cues,
+  duration,
+  onActiveChange,
+  onPosition,
+}: {
+  cues: LrcLine[];
+  duration: number;
+  onActiveChange?: (index: number) => void;
+  onPosition?: (seconds: number) => void;
+}) {
   const position = usePlayerPosition();
   const player = usePlayer();
   const active = activeLrcIndex(cues, position);
   const boxRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLDivElement>(null);
   const max = Math.max(duration || 0, 1);
+
+  // Ref-only callbacks: no page re-render from the 4×/second position tick.
+  useEffect(() => {
+    onPosition?.(position);
+  }, [onPosition, position]);
+
+  // Report each active-line transition so the page can score the take against
+  // the backing track's clock (the callback itself ignores idle states).
+  useEffect(() => {
+    if (active >= 0) onActiveChange?.(active);
+  }, [active, onActiveChange]);
 
   useEffect(() => {
     if (!boxRef.current || !activeRef.current || typeof boxRef.current.scrollTo !== 'function') return;

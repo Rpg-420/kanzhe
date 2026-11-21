@@ -18,9 +18,10 @@
   Web Audio (`MediaElementSource`), so they engage only behind the same-origin media
   proxy or CORS-enabled sources (otherwise: silence, and the panel says so);
   ✅ opt-in sample-accurate Web Audio gapless (Sound panel toggle, crossfade off)
+  sharing the same filter/trim graph as the equaliser
 - ✅ queue panel (jump, reorder via ↑/↓ **and drag**, remove, play-next, add-to-queue)
 - Lyrics: ✅ synced (LRCLIB, LRC/timed) + word-level karaoke highlight and
-  microphone take recording at `/karaoke` (browser-local, no upload)
+  microphone take recording at `/karaoke` with a timing score and saved takes
 - ✅ full-screen Now Playing (big cover, transport, live lyric line) + mini-player; 🌙 swipe-back
 - ✅ Offline on web and mobile: pin tracks into the PWA cache / app filesystem
   (the service worker and the native player serve ranged/local playback). Full
@@ -63,8 +64,10 @@
   once per UTC month, idempotent via Config)
 - ✅ Listen-together room presence dots, merged across replicas via NOTIFY and
   backed by a TTL on `RoomMember.lastSeenAt` (survives a full restart)
-- ✅ Two-person approvals for destructive admin work and configurable data
-  retention with dry-run; bulk track edit/delete/CSV and saved filters
+- ✅ Two-person approvals for destructive admin work (wired into bulk delete
+  and duplicate merge behind `requireApprovalForDestructive`), configurable data
+  retention with dry-run and a scheduled sweep; bulk track edit/delete/CSV and
+  saved filters including genre/year
 - ✅ Desktop native folder picker → existing local-library import pipeline
 - ✅ Mobile queues likes/plays/add-to-playlist while offline and replays them
   with backoff when the device reconnects; explicit offline-first mode, visible

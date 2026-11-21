@@ -101,6 +101,8 @@ export default function TracksPage() {
   const [lastQuery, setLastQuery] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmToken, setConfirmToken] = useState('');
+  const [bulkGenre, setBulkGenre] = useState('');
+  const [bulkYear, setBulkYear] = useState('');
   const [filters, setFilters] = useState<SavedFilters>(DEFAULT_FILTERS);
 
   // Read the saved preferences once. A corrupt or blocked localStorage never
@@ -339,6 +341,15 @@ export default function TracksPage() {
                 onClick={() => void bulkPatch({ isFeatured: true }, 'برجسته شدند')}>برجسته کردن</button>
               <button style={btnGhost} disabled={selectedCount === 0 || busy === 'bulk'}
                 onClick={() => void bulkPatch({ isFeatured: false }, 'از برجسته خارج شدند')}>حذف برجستگی</button>
+              <input aria-label="ژانر گروهی" placeholder="ژانر" value={bulkGenre}
+                onChange={(e) => setBulkGenre(e.target.value)} style={input} />
+              <input aria-label="سال انتشار گروهی" placeholder="سال" value={bulkYear}
+                onChange={(e) => setBulkYear(e.target.value)} style={input} dir="ltr" />
+              <button style={btnGhost} disabled={selectedCount === 0 || busy === 'bulk' || (!bulkGenre.trim() && !bulkYear.trim())}
+                onClick={() => void bulkPatch({
+                  ...(bulkGenre.trim() ? { genre: bulkGenre.trim() } : {}),
+                  ...(bulkYear.trim() ? { releaseYear: Number(bulkYear) } : {}),
+                }, 'ژانر/سال اعمال شد')}>اعمال ژانر/سال</button>
               <button style={{ ...btnGhost, color: '#e05565' }} disabled={selectedCount === 0 || busy === 'bulk'}
                 onClick={() => void bulkDelete(confirmToken || undefined)}>
                 {confirmToken ? 'تأیید نهایی حذف' : 'حذف گروهی'}

@@ -21,6 +21,12 @@ import { prisma } from './db';
 import { requirePermission } from './acl';
 import { auditFromReq } from './audit';
 import { buildTrackSearchText } from './lib/search-core';
+import {
+  approvalRequiredNow,
+  buildApprovalRequest,
+  checkExecutionApproval,
+  proposeDestructiveApproval,
+} from './approval-gate';
 
 /** Hard ceiling on one selection — a bulk action is never a whole-table wipe. */
 export const MAX_BULK_IDS = 200;
@@ -67,6 +73,18 @@ export function parseBulkIds(input: unknown): ParsedIds {
   }
   if (ids.length === 0) return { ids: [], error: 'حداقل یک آهنگ لازم است.' };
   return { ids };
+}
+
+/** Approval kind for the destructive bulk-delete route. */
+export const BULK_DELETE_APPROVAL_KIND = 'tracks.bulk-delete';
+
+/**
+ * Canonical, DB-free description of a bulk delete — the exact plan an approval
+ * is bound to. Ids are sorted so the same selection always produces the same
+ * approval resourceId/hash, whichever order the client listed them in.
+ */
+export function bulkDeletePlan(ids: readonly string[]) {
+  return { ids: [...new Set(ids)].sort() };
 }
 
 type PatchValidator = (value: unknown) => unknown | typeof INVALID;
@@ -346,7 +364,7 @@ export async function registerBulkRoutes(app: FastifyInstance) {
     const admin = await requirePermission(req, 'tracks', 'write');
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
 
-    const body = (req.body ?? {}) as { ids?: unknown; confirmToken?: unknown };
+    const body = (req.body ?? {}) as { ids?: unknown; confirmToken?: unknown; approvalId?: unknown };
     const parsed = parseBulkIds(body.ids);
     if (parsed.error) return reply.code(400).send({ error: parsed.error });
 
@@ -356,21 +374,59 @@ export async function registerBulkRoutes(app: FastifyInstance) {
     });
     if (found.length === 0) return reply.code(404).send({ error: 'هیچ آهنگی پیدا نشد.' });
 
-    if (!body.confirmToken) {
-      const confirmToken = createBulkConfirmToken(admin.id, parsed.ids);
-      await auditFromReq(req, 'track.bulk.delete.preview', undefined, undefined, undefined, {
-        count: found.length, ids: parsed.ids,
+    const plan = bulkDeletePlan(parsed.ids);
+    const expected = buildApprovalRequest(BULK_DELETE_APPROVAL_KIND, plan);
+    const gateOn = await approvalRequiredNow();
+    let consumedApprovalId: string | undefined;
+
+    if (gateOn) {
+      // No approvalId yet: propose the exact plan and hand the caller an id to
+      // circulate for a second admin's approval. Nothing is deleted here.
+      if (!body.approvalId) {
+        const approval = await proposeDestructiveApproval(BULK_DELETE_APPROVAL_KIND, plan, admin.id);
+        await auditFromReq(req, 'track.bulk.delete.proposal', undefined, undefined, undefined, {
+          approvalId: approval.id, kind: BULK_DELETE_APPROVAL_KIND, resourceId: approval.resourceId,
+          count: found.length, ids: plan.ids,
+        });
+        return reply.code(202).send({
+          requiresApproval: true,
+          approvalId: approval.id,
+          status: approval.status,
+          kind: BULK_DELETE_APPROVAL_KIND,
+          count: found.length,
+          ids: found.map((row) => row.id),
+        });
+      }
+      // The caller echoed an approvalId: it must be APPROVED by someone else
+      // and still describe this exact selection before we touch any row.
+      const gate = await checkExecutionApproval(body.approvalId, admin.id, {
+        kind: BULK_DELETE_APPROVAL_KIND,
+        hash: expected.hash,
       });
-      return {
-        requiresConfirmation: true,
-        confirmToken,
-        count: found.length,
-        ids: found.map((row) => row.id),
-      };
+      if (!gate.ok) return reply.code(gate.status).send({ error: gate.error });
+      consumedApprovalId = gate.approvalId;
     }
 
-    if (!verifyBulkConfirmToken(body.confirmToken, admin.id, parsed.ids)) {
-      return reply.code(400).send({ error: 'تأیید نامعتبر یا منقضی است؛ دوباره تلاش کن.' });
+    // The legacy two-step token remains the gate while the flag is off. With
+    // the flag on an approved approvalId replaces it — a second person's
+    // decision is strictly stronger than an HMAC the same caller can mint.
+    if (!gateOn) {
+      if (!body.confirmToken) {
+        const confirmToken = createBulkConfirmToken(admin.id, parsed.ids);
+        await auditFromReq(req, 'track.bulk.delete.preview', undefined, undefined, undefined, {
+          count: found.length, ids: parsed.ids,
+        });
+        return {
+          requiresConfirmation: true,
+          confirmToken,
+          count: found.length,
+          ids: found.map((row) => row.id),
+        };
+      }
+
+      if (!verifyBulkConfirmToken(body.confirmToken, admin.id, parsed.ids)) {
+        return reply.code(400).send({ error: 'تأیید نامعتبر یا منقضی است؛ دوباره تلاش کن.' });
+      }
     }
 
     const bulkId = crypto.randomUUID();
@@ -393,7 +449,7 @@ export async function registerBulkRoutes(app: FastifyInstance) {
     );
     for (const row of deleted) {
       await auditFromReq(req, 'track.bulk.delete', { type: 'track', id: row.id }, row, undefined, {
-        bulkId, count: deleted.length,
+        bulkId, count: deleted.length, approvalId: consumedApprovalId,
       });
     }
     return { ok: true, deleted: deleted.length, quarantined: true, bulkId };

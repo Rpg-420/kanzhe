@@ -5,6 +5,12 @@ import { prisma } from './db';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 import { normalizeFa, skeleton } from './lib/search-core';
+import {
+  approvalRequiredNow,
+  buildApprovalRequest,
+  checkExecutionApproval,
+  proposeDestructiveApproval,
+} from './approval-gate';
 
 /** Same quarantine directory the single-track delete route uses. */
 const QUARANTINE_DIR = path.resolve(process.cwd(), '.quarantine');
@@ -48,6 +54,24 @@ export type DuplicateCluster = {
     bitrate: number; hasStream: boolean; plays: number; likes: number; inPlaylists: number; createdAt: Date;
   }>;
 };
+
+/** Approval kind for the destructive duplicate-merge route. */
+export const DUPLICATE_MERGE_APPROVAL_KIND = 'duplicates.merge';
+
+/**
+ * Canonical, DB-free description of a merge — the exact plan an approval is
+ * bound to. Mirrors mergeTracks' own normalisation (drop duplicates, blanks and
+ * the keep id) and sorts, so the same merge always hashes to the same
+ * resourceId regardless of the order mergeIds arrived in.
+ */
+export function duplicateMergePlan(keepId: string, mergeIds: readonly string[]) {
+  return {
+    keepId,
+    mergeIds: [...new Set(mergeIds)]
+      .filter((id) => typeof id === 'string' && id !== '' && id !== keepId)
+      .sort(),
+  };
+}
 
 /**
  * How far two durations may differ and still describe the same recording:
@@ -269,13 +293,49 @@ export function registerDuplicateRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/admin/duplicates/merge', async (req, reply) => {
-    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
-    const { keepId, mergeIds, dryRun } = (req.body ?? {}) as { keepId?: string; mergeIds?: string[]; dryRun?: boolean };
+    const admin = await requirePermission(req, 'tracks', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { keepId, mergeIds, dryRun, approvalId } = (req.body ?? {}) as {
+      keepId?: string; mergeIds?: string[]; dryRun?: boolean; approvalId?: unknown;
+    };
     if (!keepId || !Array.isArray(mergeIds) || mergeIds.length === 0) return reply.code(400).send({ error: 'keepId و mergeIds لازم است.' });
-    const result = await mergeTracks(keepId, mergeIds, { dryRun: dryRun === true });
+    const plan = duplicateMergePlan(keepId, mergeIds);
+    if (plan.mergeIds.length === 0) return reply.code(400).send({ error: 'ادغام نیاز به حداقل یک آهنگ متفاوت دارد.' });
+
+    const isDryRun = dryRun === true;
+    let consumedApprovalId: string | undefined;
+
+    // A dry run writes nothing, so previewing a merge never needs approval.
+    // A real merge follows the same propose → approve → echo-approvalId flow.
+    if (!isDryRun && (await approvalRequiredNow())) {
+      const expected = buildApprovalRequest(DUPLICATE_MERGE_APPROVAL_KIND, plan);
+      if (!approvalId) {
+        const approval = await proposeDestructiveApproval(DUPLICATE_MERGE_APPROVAL_KIND, plan, admin.id);
+        await auditFromReq(req, 'track.merge.proposal', undefined, undefined, undefined, {
+          approvalId: approval.id, kind: DUPLICATE_MERGE_APPROVAL_KIND, resourceId: approval.resourceId, plan,
+        });
+        return reply.code(202).send({
+          requiresApproval: true,
+          approvalId: approval.id,
+          status: approval.status,
+          kind: DUPLICATE_MERGE_APPROVAL_KIND,
+          plan,
+        });
+      }
+      const gate = await checkExecutionApproval(approvalId, admin.id, {
+        kind: DUPLICATE_MERGE_APPROVAL_KIND,
+        hash: expected.hash,
+      });
+      if (!gate.ok) return reply.code(gate.status).send({ error: gate.error });
+      consumedApprovalId = gate.approvalId;
+    }
+
+    const result = await mergeTracks(plan.keepId, plan.mergeIds, { dryRun: isDryRun });
     if (!result) return reply.code(404).send({ error: 'تِرکی برای ادغام پیدا نشد.' });
     // A dry run must not claim the merge happened in the audit trail.
-    if (!result.dryRun) await auditFromReq(req, 'track.merge', { type: 'track', id: keepId }, undefined, result);
+    if (!result.dryRun) await auditFromReq(req, 'track.merge', { type: 'track', id: plan.keepId }, undefined, result, {
+      approvalId: consumedApprovalId,
+    });
     return { ok: true, ...result };
   });
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GAPLESS_MAX_LOOKAHEAD, gaplessPlan } from './gapless';
+import { GAPLESS_MAX_LOOKAHEAD, gaplessEviction, gaplessPlan, type GaplessRetention } from './gapless';
 
 test('a clean handover starts at the end from the top of the next track', () => {
   assert.deepEqual(gaplessPlan(10, 180, 0.1), { scheduleAt: 10, offset: 0 });
@@ -46,4 +46,38 @@ test('lookahead is bounded: negative/NaN ignored, huge values capped', () => {
   // Capped again by the next track's own length.
   assert.deepEqual(gaplessPlan(5, 2, 100), { scheduleAt: 5, offset: 0 });
   assert.equal(GAPLESS_MAX_LOOKAHEAD, 30);
+});
+
+const noRetention: GaplessRetention = { active: null, armed: null, resume: null, candidate: null };
+const retaining = (part: Partial<GaplessRetention> = {}): GaplessRetention => ({ ...noRetention, ...part });
+
+test('eviction keeps the window while the cache is inside its limit', () => {
+  assert.deepEqual(gaplessEviction(['a'], retaining({ active: 'a' }), 2), []);
+  assert.deepEqual(gaplessEviction(['a', 'b'], retaining({ active: 'a', candidate: 'b' }), 2), []);
+});
+
+test('eviction drops the oldest buffers outside the preload window', () => {
+  const cached = ['old1', 'old2', 'active', 'candidate'];
+  const keep = retaining({ active: 'active', candidate: 'candidate' });
+  // Limit 2 leaves no spare slot: both stale buffers go.
+  assert.deepEqual(gaplessEviction(cached, keep, 2), ['old1', 'old2']);
+  // One spare slot keeps the newest stale buffer only.
+  assert.deepEqual(gaplessEviction(cached, keep, 3), ['old1']);
+});
+
+test('eviction never drops a pinned buffer, even past the soft limit', () => {
+  const cached = ['armed', 'resume', 'active', 'candidate'];
+  const keep = retaining({ active: 'active', armed: 'armed', resume: 'resume', candidate: 'candidate' });
+  assert.deepEqual(gaplessEviction(cached, keep, 2), []);
+  assert.deepEqual(gaplessEviction(cached, keep, 0), []);
+});
+
+test('eviction de-duplicates keys and tolerates empty caches and bad limits', () => {
+  assert.deepEqual(gaplessEviction([], retaining({ candidate: 'x' }), 2), []);
+  // Repeated 'a' counts once: of three distinct stale keys, limit 1 keeps one.
+  assert.deepEqual(gaplessEviction(['a', 'a', 'b', 'c'], noRetention, 1), ['a', 'b']);
+  assert.deepEqual(gaplessEviction(['a', 'b'], noRetention, 0), ['a', 'b']);
+  assert.deepEqual(gaplessEviction(['a', 'b'], noRetention, -1), ['a', 'b']);
+  assert.deepEqual(gaplessEviction(['a', 'b'], noRetention, Number.NaN), ['a', 'b']);
+  assert.deepEqual(gaplessEviction(['a', 'b'], retaining({ active: 'b' }), 0), ['a']);
 });

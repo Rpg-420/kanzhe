@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clusterDuplicateTracks, durationsCompatible, durationWindow, type TrackRow } from './duplicates';
+import { clusterDuplicateTracks, durationsCompatible, durationWindow, duplicateMergePlan, DUPLICATE_MERGE_APPROVAL_KIND, type TrackRow } from './duplicates';
+import { buildApprovalRequest } from './approval-gate';
 
 /** A complete TrackRow with sensible defaults; tests override what matters. */
 const row = (id: string, title: string, artistName: string, over: Partial<TrackRow> = {}): TrackRow => ({
@@ -134,5 +135,21 @@ test('durationWindow floors at six seconds for short tracks', () => {
   assert.equal(durationsCompatible(60, 67), false);
   assert.equal(durationsCompatible(0, 400), true); // unknown on one side
   assert.equal(durationsCompatible(200, Number.NaN), true);
+});
+
+// ── approval plan (wired into the merge route) ─────────────────────────────
+
+test('duplicateMergePlan is canonical and order-independent', () => {
+  // Mirrors mergeTracks: the keep id, duplicates and blanks never count as
+  // rows to merge, so they must not change the plan (or its approval id).
+  assert.deepEqual(duplicateMergePlan('keep', ['b', 'keep', 'a', 'b', '']), { keepId: 'keep', mergeIds: ['a', 'b'] });
+  const first = buildApprovalRequest(DUPLICATE_MERGE_APPROVAL_KIND, duplicateMergePlan('keep', ['b', 'a']));
+  const second = buildApprovalRequest(DUPLICATE_MERGE_APPROVAL_KIND, duplicateMergePlan('keep', ['a', 'b']));
+  assert.equal(first.resourceId, second.resourceId);
+  assert.equal(first.hash, second.hash);
+  assert.equal(first.kind, 'duplicates.merge');
+  // A different keep row is a different plan.
+  const other = buildApprovalRequest(DUPLICATE_MERGE_APPROVAL_KIND, duplicateMergePlan('other', ['a', 'b']));
+  assert.notEqual(first.resourceId, other.resourceId);
 });
 

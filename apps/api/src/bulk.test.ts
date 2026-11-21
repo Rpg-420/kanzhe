@@ -13,8 +13,11 @@ import {
   buildTracksCsv,
   createBulkConfirmToken,
   verifyBulkConfirmToken,
+  bulkDeletePlan,
+  BULK_DELETE_APPROVAL_KIND,
   type CsvTrackRow,
 } from './bulk';
+import { buildApprovalRequest } from './approval-gate';
 
 // ── id parsing ─────────────────────────────────────────────────────────────
 
@@ -201,4 +204,18 @@ test('confirm token rejects tampering and malformed input', () => {
   assert.equal(verifyBulkConfirmToken(null, 'admin-1', ['a'], NOW), false);
   assert.equal(verifyBulkConfirmToken('', 'admin-1', ['a'], NOW), false);
   assert.equal(verifyBulkConfirmToken('a.b.c', 'admin-1', ['a'], NOW), false);
+});
+
+// ── approval plan (wired into the delete route) ───────────────────────────
+
+test('bulkDeletePlan is canonical and order-independent', () => {
+  assert.deepEqual(bulkDeletePlan(['b', 'a', 'b']), { ids: ['a', 'b'] });
+  const first = buildApprovalRequest(BULK_DELETE_APPROVAL_KIND, bulkDeletePlan(['b', 'a']));
+  const second = buildApprovalRequest(BULK_DELETE_APPROVAL_KIND, bulkDeletePlan(['a', 'b']));
+  assert.equal(first.resourceId, second.resourceId);
+  assert.equal(first.hash, second.hash);
+  assert.equal(first.kind, 'tracks.bulk-delete');
+  // A different selection is a different plan, hence a different approval.
+  const other = buildApprovalRequest(BULK_DELETE_APPROVAL_KIND, bulkDeletePlan(['a', 'c']));
+  assert.notEqual(first.resourceId, other.resourceId);
 });

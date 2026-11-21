@@ -10,6 +10,7 @@ import { pruneEmptyRooms } from './rooms';
 import { runDuePlaylistRules } from './playlist-rules';
 import { why } from './lib';
 import { pushMonthlyRecaps } from './recap-push';
+import { runRetentionSweep, runSearchDigest } from './maintenance';
 
 /**
  * In-process maintenance scheduler. There is no external cron in this stack, so
@@ -65,6 +66,8 @@ export function startScheduler(): () => void {
   const onRoomFail = makeReporter('[scheduler] room prune failed:');
   const onRuleFail = makeReporter('[scheduler] playlist-rule sweep failed:');
   const onRecapFail = makeReporter('[scheduler] monthly recap failed:');
+  const onRetentionFail = makeReporter('[scheduler] retention sweep failed:');
+  const onDigestFail = makeReporter('[scheduler] search digest failed:');
   const onLockFail = makeReporter('[scheduler] lock failed:');
   let running = false;
 
@@ -126,6 +129,24 @@ export function startScheduler(): () => void {
       if (recap.sent > 0) console.log(`[scheduler] sent ${recap.sent} monthly recap(s) for ${recap.month}`);
     } catch (err) {
       onRecapFail.fail(err);
+    }
+    // Retention is idempotent: the thresholds come from Config and a repeat
+    // deletes zero rows. The digest self-gates to once per seven days.
+    try {
+      const removed = await runRetentionSweep();
+      onRetentionFail.ok();
+      if ((removed.playEvent ?? 0) + (removed.searchQuery ?? 0) > 0) {
+        console.log(`[scheduler] retention removed ${removed.playEvent ?? 0} plays / ${removed.searchQuery ?? 0} searches`);
+      }
+    } catch (err) {
+      onRetentionFail.fail(err);
+    }
+    try {
+      const digest = await runSearchDigest();
+      onDigestFail.ok();
+      if (digest.sent > 0) console.log(`[scheduler] sent ${digest.sent} weekly search digest(s)`);
+    } catch (err) {
+      onDigestFail.fail(err);
     }
     if (Date.now() - lastPurgeAt >= PURGE_EVERY_MS) {
       try {

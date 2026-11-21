@@ -13,7 +13,7 @@
  */
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, AppState, FlatList, I18nManager, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, AppState, FlatList, I18nManager, Image, KeyboardAvoidingView, NativeEventEmitter, NativeModules, Platform, Pressable, StyleSheet, Text, TextInput, View,
   type AppStateStatus,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -27,9 +27,10 @@ import {
 } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl, isConfigured, STORAGE_KEYS } from './src/config';
 import {
-  actionIsWaiting, actionKind, actionSummary, clearConflicts, dismissConflict,
-  enqueueOfflineAction, isDeviceOffline, readConflicts, readQueue, replayOfflineActions,
-  type NewQueuedAction, type QueuedAction, type ReplayConflict,
+  actionIsDeferred, actionIsWaiting, actionKind, actionSummary, applyConflictResolution, clearConflicts,
+  dismissConflict, enqueueOfflineAction, isDeviceOffline, readConflicts, readQueue, releaseDeferredActions,
+  replayOfflineActions,
+  type ConflictResolutionChoice, type NewQueuedAction, type QueuedAction, type ReplayConflict,
 } from './offline-actions';
 
 // The app ships a single Persian locale. `rtl` in app.json is not an Expo key,
@@ -97,6 +98,16 @@ const MOBILE_STRINGS = {
   kindOther: 'عملیات',
   statusReady: 'آماده ارسال',
   statusWaiting: 'در انتظار تلاش مجدد',
+  // Per-conflict resolution: the listener decides whose version wins.
+  retryNow: 'تلاش مجدد',
+  serverWins: 'نسخه سرور',
+  localWins: 'نسخه محلی',
+  statusDeferred: 'به تعویق افتاده',
+  replayDeferred: 'ارسال عملیات معوق',
+  conflictRetryDone: 'عملیات دوباره در صف قرار گرفت',
+  conflictServerDone: 'نسخه سرور پذیرفته شد',
+  conflictLocalDone: 'عملیات محلی به تعویق افتاد',
+  deferredReleased: 'عملیات معوق ارسال شد',
 } as const;
 
 /** Farsi label for a pending action's kind. */
@@ -112,6 +123,7 @@ function pendingKindLabel(action: QueuedAction): string {
 
 /** Farsi label for a pending action's replay state. */
 function pendingStatusLabel(action: QueuedAction): string {
+  if (actionIsDeferred(action)) return MOBILE_STRINGS.statusDeferred;
   return actionIsWaiting(action)
     ? MOBILE_STRINGS.statusWaiting
     : MOBILE_STRINGS.statusReady;
@@ -212,6 +224,46 @@ function mediaSession(): MediaSessionLike | null {
     | undefined;
   return nav?.mediaSession ?? null;
 }
+
+/**
+ * The native side of lock-screen / headset transport. expo-av owns the audio
+ * session (see BACKGROUND_AUDIO_MODE and Audio.Sound), and its native module is
+ * exposed as a NativeEventEmitter. On builds where either piece is missing
+ * (Expo web, older RN, unit tests) this returns null and the web MediaSession
+ * fallback below simply takes over — a missing native API is never an error.
+ */
+interface RemoteControlEmitter {
+  addListener(event: string, callback: (...args: unknown[]) => void): { remove(): void };
+}
+
+function avRemoteEmitter(): RemoteControlEmitter | null {
+  try {
+    const modules = NativeModules as unknown as Record<string, unknown | undefined>;
+    const nativeModule = modules.EXAV ?? modules.AV ?? modules.ExponentAV;
+    if (!nativeModule) return null;
+    const Emitter = NativeEventEmitter as unknown as
+      | (new (module: unknown) => RemoteControlEmitter)
+      | undefined;
+    if (typeof Emitter !== 'function') return null;
+    return new Emitter(nativeModule);
+  } catch {
+    return null;
+  }
+}
+
+/** Remote-command event names forwarded by the native AV module, normalised. */
+const NATIVE_REMOTE_EVENTS: ReadonlyArray<readonly [string, (engine: PlayerEngine) => void]> = [
+  ['remotePlay', (engine) => engine.play()],
+  ['play', (engine) => engine.play()],
+  ['remotePause', (engine) => engine.pause()],
+  ['pause', (engine) => engine.pause()],
+  ['remoteNextTrack', (engine) => engine.next()],
+  ['nextTrack', (engine) => engine.next()],
+  ['remotePreviousTrack', (engine) => engine.prev()],
+  ['previousTrack', (engine) => engine.prev()],
+  ['remoteStop', (engine) => engine.pause()],
+  ['stop', (engine) => engine.pause()],
+];
 
 // Stable references for FlatList: recreated keyExtractor functions would make
 // React re-read keys on every one of the engine's 1 Hz state updates.
@@ -363,6 +415,48 @@ export default function App() {
     else if (summary.dropped > 0) setMsg(MOBILE_STRINGS.replayPartial);
     await Promise.all([refreshQueue(), refreshConflicts()]);
   }, [refreshQueue, refreshConflicts]);
+
+  /**
+   * Resolve one conflict. The pure decision lives in offline-actions.ts; this
+   * wrapper only persists it and refreshes both panels so the badge is honest.
+   */
+  const resolveConflictChoice = useCallback(async (
+    id: string,
+    choice: ConflictResolutionChoice,
+  ) => {
+    const decision = await applyConflictResolution(id, choice);
+    if (!decision) return; // stale row — the conflict was already resolved.
+    await Promise.all([refreshQueue(), refreshConflicts()]);
+    setMsg(choice === 'retry-now'
+      ? MOBILE_STRINGS.conflictRetryDone
+      : choice === 'server-wins'
+        ? MOBILE_STRINGS.conflictServerDone
+        : MOBILE_STRINGS.conflictLocalDone);
+    // "Retry now" re-enqueues AND takes an immediate replay pass.
+    if (choice === 'retry-now') void replayOffline();
+  }, [refreshQueue, refreshConflicts, replayOffline]);
+
+  const retryConflict = useCallback(
+    (id: string) => { void resolveConflictChoice(id, 'retry-now'); },
+    [resolveConflictChoice],
+  );
+  const conflictServerWins = useCallback(
+    (id: string) => { void resolveConflictChoice(id, 'server-wins'); },
+    [resolveConflictChoice],
+  );
+  const conflictLocalWins = useCallback(
+    (id: string) => { void resolveConflictChoice(id, 'local-wins'); },
+    [resolveConflictChoice],
+  );
+
+  /** Manual replay for actions kept by "local wins" (auto replay skips them). */
+  const replayDeferred = useCallback(async () => {
+    const released = await releaseDeferredActions();
+    if (released === 0) return;
+    await refreshQueue();
+    setMsg(MOBILE_STRINGS.deferredReleased);
+    void replayOffline();
+  }, [refreshQueue, replayOffline]);
 
   /** Toggle explicit offline mode, persisting the choice in the keychain. */
   const toggleOfflineMode = useCallback(() => {
@@ -821,10 +915,23 @@ export default function App() {
     })().catch(() => undefined);
   }, [player.playing]);
 
-  // Lock-screen / headset media buttons arrive as MediaSession actions. Each
-  // handler calls the very same PlayerEngine method as its on-screen button, so
-  // remote and touch transport can never drift. Registered once; on native
-  // (no navigator.mediaSession) `mediaSession()` is null and this is a no-op.
+  // Native lock-screen / headset transport. expo-av's native module owns the
+  // audio session and forwards media-button events; every handler delegates to
+  // the SAME PlayerEngine method as its on-screen button, so remote controls can
+  // never drift from the UI. Registered once; missing APIs are a no-op.
+  useEffect(() => {
+    const emitter = avRemoteEmitter();
+    if (!emitter) return;
+    const subscriptions = NATIVE_REMOTE_EVENTS.map(([event, action]) => (
+      emitter.addListener(event, () => action(engine))
+    ));
+    return () => { for (const sub of subscriptions) sub.remove(); };
+  }, [engine]);
+
+  // Web fallback only: navigator.mediaSession does not exist on native builds.
+  // Lock-screen / headset media buttons arrive as MediaSession actions there.
+  // Each handler calls the very same PlayerEngine method as its on-screen
+  // button, so remote and touch transport can never drift.
   useEffect(() => {
     const session = mediaSession();
     if (!session) return;
@@ -965,6 +1072,9 @@ export default function App() {
   }
 
   const progress = durationMs > 0 ? Math.min(1, positionMs / durationMs) : 0;
+  // Actions kept by "local wins" are held out of automatic replay — surface a
+  // manual "replay deferred" control only while at least one is waiting.
+  const deferredCount = pending.filter(actionIsDeferred).length;
 
   return (
     <View style={s.root}>
@@ -1026,27 +1136,57 @@ export default function App() {
               />
             </View>
           )}
+          {deferredCount > 0 ? (
+            <Pressable
+              accessibilityLabel={MOBILE_STRINGS.replayDeferred}
+              onPress={() => void replayDeferred()}
+            >
+              <Text style={s.linkSmall}>
+                {MOBILE_STRINGS.replayDeferred} ({faNum(deferredCount)})
+              </Text>
+            </Pressable>
+          ) : null}
           <Text style={[s.panelTitle, { marginTop: 10 }]}>
             {MOBILE_STRINGS.conflictsTitle} ({faNum(conflicts.length)})
           </Text>
           {conflicts.length === 0 ? (
             <Text style={s.artist}>{MOBILE_STRINGS.conflictsEmpty}</Text>
           ) : (
-            <View style={{ maxHeight: 140 }}>
+            <View style={{ maxHeight: 180 }}>
               <FlatList
                 data={conflicts}
                 keyExtractor={conflictKey}
                 renderItem={({ item }) => (
-                  <View style={s.offlineRow}>
+                  <View style={s.conflictRow}>
                     <Text style={s.offlineConflictText}>
                       {actionSummary(item)} · {MOBILE_STRINGS.conflictError}: {item.error}
                     </Text>
-                    <Pressable
-                      accessibilityLabel={MOBILE_STRINGS.dismissConflict}
-                      onPress={() => void dismissOneConflict(item.id)}
-                    >
-                      <Text style={s.link}>{MOBILE_STRINGS.dismissConflict}</Text>
-                    </Pressable>
+                    <View style={s.conflictBtns}>
+                      <Pressable
+                        accessibilityLabel={MOBILE_STRINGS.retryNow}
+                        onPress={() => retryConflict(item.id)}
+                      >
+                        <Text style={s.linkTiny}>{MOBILE_STRINGS.retryNow}</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityLabel={MOBILE_STRINGS.serverWins}
+                        onPress={() => conflictServerWins(item.id)}
+                      >
+                        <Text style={s.linkTiny}>{MOBILE_STRINGS.serverWins}</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityLabel={MOBILE_STRINGS.localWins}
+                        onPress={() => conflictLocalWins(item.id)}
+                      >
+                        <Text style={s.linkTiny}>{MOBILE_STRINGS.localWins}</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityLabel={MOBILE_STRINGS.dismissConflict}
+                        onPress={() => void dismissOneConflict(item.id)}
+                      >
+                        <Text style={s.linkTiny}>{MOBILE_STRINGS.dismissConflict}</Text>
+                      </Pressable>
+                    </View>
                   </View>
                 )}
               />
@@ -1335,6 +1475,9 @@ const s = StyleSheet.create({
   offlineRow: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingVertical: 5, borderBottomWidth: 1, borderBottomColor: '#23282f' },
   offlineRowText: { color: '#9aa3ad', fontSize: 11, flexShrink: 1, textAlign: 'right' },
   offlineConflictText: { color: '#e05565', fontSize: 11, flexShrink: 1, textAlign: 'right' },
+  conflictRow: { paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: '#23282f' },
+  conflictBtns: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginTop: 6 },
+  linkTiny: { color: '#1db9a3', fontSize: 11, textAlign: 'center' },
   logo: { color: '#f2f4f8', fontSize: 26, fontWeight: '700', textAlign: 'right' },
   logout: { color: '#9aa3ad', fontSize: 13 },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#23282f' },

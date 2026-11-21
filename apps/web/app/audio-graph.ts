@@ -66,6 +66,24 @@ export class AudioFx {
   }
 
   /**
+   * The context backing the graph, once built. Buffer sources for the gapless
+   * path must be created here — a node cannot be connected across contexts —
+   * so both features share one audio clock while the graph is engaged.
+   */
+  get context(): AudioContext | null {
+    return this.ctx;
+  }
+
+  /**
+   * Head of the effect chain, or null while the graph is disengaged. A decoded
+   * source connected here passes through the bands and the loudness trim; with
+   * no input node the caller connects straight to `ctx.destination`.
+   */
+  get inputNode(): AudioNode | null {
+    return this.engaged && this.chain ? this.chain.low : null;
+  }
+
+  /**
    * Route the decks through the equaliser. Returns false when Web Audio is
    * unavailable, so the caller can keep the plain playback path.
    */
