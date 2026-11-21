@@ -9,7 +9,7 @@ import { requirePermission } from './acl';
 import { auditFromReq } from './audit';
 import { normalizeFa } from './lib/search-core';
 
-/** Page size for the ranked list. One extra row is fetched to detect truncation. */
+/** Page size for the ranked list. Aggregation is oversampled before normalization. */
 export const QUERY_LIMIT = 50;
 export const DB_UNAVAILABLE_ERROR = 'سرویس موقتاً در دسترس نیست؛ دوباره تلاش کن.';
 
@@ -55,7 +55,7 @@ export function rankQueries(
 
 /**
  * DB side of the insights view: grouping happens in Postgres, so the API reads
- * at most `limit + 1` rows instead of dragging 5000 raw hits into Node.
+ * a bounded oversample of grouped rows instead of dragging raw hits into Node.
  */
 export interface SearchInsightsDb {
   aggregateZeroHitQueries(limit: number): Promise<AggregatedQueryRow[]>;
@@ -117,12 +117,15 @@ export async function registerSearchInsightRoutes(
       : !!(await requirePermission(req, 'analytics', 'read'));
     if (!allowed) return reply.code(403).send({ error: 'unauthorized' });
     try {
-      const rows = await db.aggregateZeroHitQueries(QUERY_LIMIT + 1);
+      const rows = await db.aggregateZeroHitQueries((QUERY_LIMIT + 1) * QUERY_LIMIT);
+      const queries = rankQueries(
+        rows.map((row) => ({ query: row.query, createdAt: row.lastAt, count: row.count })),
+        QUERY_LIMIT,
+      );
       return {
-        queries: rankQueries(
-          rows.map((row) => ({ query: row.query, createdAt: row.lastAt, count: row.count })),
-          QUERY_LIMIT,
-        ),
+        queries,
+        // Folding variants can reduce the final list, so raw oversampling — not
+        // the normalized page length — is the evidence that more results exist.
         truncated: rows.length > QUERY_LIMIT,
       };
     } catch {

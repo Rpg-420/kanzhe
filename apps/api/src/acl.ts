@@ -36,7 +36,7 @@ export const ADMIN_MODULES: AdminModule[] = ['sources', 'tracks', 'ingest', 'dow
  * key issued for "read" used to reach every one of them, so a bot key could
  * download the whole backup, the user table and the audit trail. A key now has
  * to name them explicitly (`users:read`, `backup:read`, …). Personal data has
- * its own `personal:read` scope — see `hasPersonalAccess`.
+ * its own `personal:read` / `personal:write` scopes — see `hasPersonalAccess`.
  */
 export const SENSITIVE_MODULES: AdminModule[] = ['users', 'keys', 'backup', 'audit', 'config', 'webhooks'];
 
@@ -47,6 +47,7 @@ export const SENSITIVE_MODULES: AdminModule[] = ['users', 'keys', 'backup', 'aud
  * never receives owner-only secrets such as a playlist's invite code.
  */
 export const PERSONAL_READ_SCOPE = 'personal:read';
+export const PERSONAL_WRITE_SCOPE = 'personal:write';
 
 /** One scope per API key: a module, a module:action pair, `read`/`write`, or `*`. */
 export const VALID_API_SCOPE = /^[a-z]+(?::(?:read|write))?$|^\*$/;
@@ -55,9 +56,14 @@ export function isValidApiScope(value: unknown): value is string {
   return typeof value === 'string' && VALID_API_SCOPE.test(value);
 }
 
-/** True for an interactive session, or a key explicitly scoped for personal data. */
+/** True for an interactive session, or a key explicitly scoped to read personal data. */
 export function hasPersonalAccess(user: Pick<AuthedUser, 'kind' | 'scopes'>): boolean {
-  return user.kind === 'session' || (user.scopes ?? []).includes(PERSONAL_READ_SCOPE);
+  return user.kind === 'session' || (user.scopes ?? []).some((scope) => scope === PERSONAL_READ_SCOPE || scope === PERSONAL_WRITE_SCOPE);
+}
+
+/** Personal mutations deliberately require a separate grant; read keys are GET-only. */
+export function hasPersonalWrite(user: Pick<AuthedUser, 'kind' | 'scopes'>): boolean {
+  return user.kind === 'session' || (user.scopes ?? []).includes(PERSONAL_WRITE_SCOPE);
 }
 
 /**

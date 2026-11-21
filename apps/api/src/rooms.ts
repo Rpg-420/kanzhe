@@ -2,8 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { hasPersonalAccess } from './acl';
-import { broadcastRoom, broadcastRoomMessage, closeSocketsForUser, isMemberMuted, isMemberOnline, setMemberMuted, clearRoomMutes } from './rooms-ws';
+import { hasPersonalAccess, hasPersonalWrite } from './acl';
+import { advanceRoomQueue, appendRoomQueueItem, broadcastRoom, broadcastRoomMessage, closeSocketsForUser, isMemberMuted, isMemberOnline, setMemberMuted, clearRoomMutes } from './rooms-ws';
 import { publishRoomEvent } from './room-bus';
 
 /**
@@ -28,11 +28,23 @@ export async function pruneEmptyRooms(maxAgeHours = 24): Promise<number> {
   return result.count;
 }
 
+function roomBody(value: unknown): Record<string, unknown> | null {
+  if (value === undefined) return {};
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
 export async function registerRoomRoutes(app: FastifyInstance) {
   const me = async (req: { headers: Record<string, string | string[] | undefined> }) => {
     const user = await userFromRequest(req);
     // Rooms/chat are personal data: a key needs explicit personal:read scope.
     return user && hasPersonalAccess(user) ? user : null;
+  };
+
+  const writer = async (req: { headers: Record<string, string | string[] | undefined> }) => {
+    const user = await userFromRequest(req);
+    return user && hasPersonalWrite(user) ? user : null;
   };
 
   /**
@@ -67,9 +79,13 @@ export async function registerRoomRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/rooms', async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    const { title } = (req.body ?? {}) as { title?: string };
+    const body = roomBody(req.body);
+    if (!body) return reply.code(400).send({ error: 'بدن درخواست باید شیء JSON باشد.' });
+    if (body.title !== undefined && typeof body.title !== 'string') return reply.code(400).send({ error: 'title باید متن باشد.' });
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (title.length > 200) return reply.code(400).send({ error: 'title حداکثر ۲۰۰ نویسه است.' });
     // 4 random bytes → 8 hex chars (~4.3B codes); retry the (rare) collision
     // instead of a 500. Three bytes (16M) was short enough that a patient join
     // flood could stumble into a live room.
@@ -77,7 +93,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     for (let attempt = 0; attempt < 5 && !room; attempt += 1) {
       const code = crypto.randomBytes(4).toString('hex').toUpperCase();
       try {
-        room = await prisma.room.create({ data: { code, title: title?.trim() || 'اتاق شنیدن با هم', hostId: user.id } });
+        room = await prisma.room.create({ data: { code, title: title || 'اتاق شنیدن با هم', hostId: user.id } });
       } catch (err) {
         if ((err as { code?: string }).code !== 'P2002') throw err;
       }
@@ -96,10 +112,12 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     // attacker cannot sweep the (now 8-hex) space by brute force.
     config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
   }, async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    const { code } = (req.body ?? {}) as { code?: string };
-    const room = await prisma.room.findUnique({ where: { code: code?.toUpperCase() ?? '' } });
+    const body = roomBody(req.body);
+    const code = body && typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
+    if (!/^[0-9A-F]{8}$/.test(code)) return reply.code(400).send({ error: 'کد اتاق باید ۸ نویسه هگز باشد.' });
+    const room = await prisma.room.findUnique({ where: { code } });
     if (!room) return reply.code(404).send({ error: 'اتاق پیدا نشد — کد را چک کن.' });
     const previous = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     await prisma.roomMember.upsert({
@@ -161,6 +179,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
             coverUrl: q.track.coverUrl, streamUrl: q.track.streamUrl, duration: q.track.duration,
           },
           addedBy: q.addedBy.displayName,
+          addedById: q.addedById,
         })),
       },
     };
@@ -195,13 +214,14 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     // Chat is cheap to spam; keep it at a conversational pace per connection.
     config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
   }, async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     if (!member) return reply.code(400).send({ error: 'در اتاقی نیستی.' });
     if (isMemberMuted(member.roomId, user.id)) return reply.code(403).send({ error: 'این عضو میوت شده است.' });
-    const { body } = (req.body ?? {}) as { body?: unknown };
-    const text = typeof body === 'string' ? body.trim() : '';
+    const roomBodyInput = roomBody(req.body);
+    const text = roomBodyInput && typeof roomBodyInput.body === 'string' ? roomBodyInput.body.trim() : '';
+    if (!roomBodyInput) return reply.code(400).send({ error: 'بدن درخواست باید شیء JSON باشد.' });
     if (!text) return reply.code(400).send({ error: 'پیام خالی است.' });
     if (text.length > 500) return reply.code(400).send({ error: 'پیام حداکثر ۵۰۰ نویسه است.' });
     const message = await prisma.roomMessage.create({
@@ -219,47 +239,32 @@ export async function registerRoomRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/rooms/queue', async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     if (!member) return reply.code(400).send({ error: 'در اتاقی نیستی.' });
     if (isMemberMuted(member.roomId, user.id)) return reply.code(403).send({ error: 'این عضو میوت شده است.' });
-    const { trackId } = (req.body ?? {}) as { trackId?: string };
-    const track = trackId ? await prisma.track.findUnique({ where: { id: trackId } }) : null;
+    const body = roomBody(req.body);
+    if (!body) return reply.code(400).send({ error: 'بدن درخواست باید شیء JSON باشد.' });
+    const trackId = typeof body.trackId === 'string' ? body.trackId.trim() : '';
+    if (!trackId || trackId.length > 200) return reply.code(400).send({ error: 'trackId باید متن معتبر باشد.' });
+    const track = await prisma.track.findUnique({ where: { id: trackId } });
     if (!track) return reply.code(404).send({ error: 'track not found' });
-    const last = await prisma.roomQueueItem.aggregate({ where: { roomId: member.roomId, played: false }, _max: { position: true } });
-    const position = (last._max.position ?? -1) + 1;
-    const item = await prisma.roomQueueItem.create({
-      // The first item is already playing, so its clock starts now.
-      data: { roomId: member.roomId, trackId: track.id, addedById: user.id, position, startedAt: position === 0 ? new Date() : null },
-    });
+    const item = await appendRoomQueueItem(member.roomId, track.id, user.id);
     await broadcastRoom(member.roomId);
     return { item };
   });
 
   /** Host marks the front item played ⇒ everyone advances together (poll sync). */
   app.post('/api/v1/rooms/next', async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     if (!member) return reply.code(400).send({ error: 'در اتاقی نیستی.' });
-    const room = await prisma.room.findUnique({ where: { id: member.roomId } });
-    if (!room) return reply.code(400).send({ error: 'room missing' });
-    const front = await prisma.roomQueueItem.findFirst({
-      where: { roomId: room.id, played: false },
-      orderBy: { position: 'asc' },
-    });
-    if (!front) return { ok: true, queueEmpty: true };
-    const isHost = room.hostId === user.id;
-    const isAdder = front.addedById === user.id;
-    if (!isHost && !isAdder) return reply.code(403).send({ error: 'فقط میزبان یا اضافهکننده میتواند رد شود.' });
-    await prisma.roomQueueItem.update({ where: { id: front.id }, data: { played: true } });
-    // The next item becomes the front: stamp its start so joiners can seek.
-    const next = await prisma.roomQueueItem.findFirst({
-      where: { roomId: room.id, played: false },
-      orderBy: { position: 'asc' },
-    });
-    if (next) await prisma.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
+    const result = await advanceRoomQueue(member.roomId, user.id);
+    if (result === 'queueEmpty') return { ok: true, queueEmpty: true };
+    if (result === 'roomMissing') return reply.code(400).send({ error: 'room missing' });
+    if (result === 'forbidden') return reply.code(403).send({ error: 'فقط میزبان یا اضافهکننده میتواند رد شود.' });
     await broadcastRoom(member.roomId);
     return { ok: true };
   });
@@ -277,7 +282,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
   }
 
   app.post('/api/v1/rooms/members/:userId/mute', async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { userId } = req.params as { userId: string };
     if (userId === user.id) return reply.code(400).send({ error: 'نمی‌توانی خودت را میوت کنی.' });
@@ -285,8 +290,10 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     if (!room) return reply.code(403).send({ error: 'فقط میزبان می‌تواند اعضا را میوت کند.' });
     const target = await prisma.roomMember.findUnique({ where: { userId } });
     if (!target || target.roomId !== room.id) return reply.code(404).send({ error: 'عضو پیدا نشد.' });
-    const { muted } = (req.body ?? {}) as { muted?: unknown };
-    const next = muted !== false;
+    const body = roomBody(req.body);
+    if (!body) return reply.code(400).send({ error: 'بدن درخواست باید شیء JSON باشد.' });
+    if (body.muted !== undefined && typeof body.muted !== 'boolean') return reply.code(400).send({ error: 'muted باید boolean باشد.' });
+    const next = body.muted ?? true;
     setMemberMuted(room.id, userId, next);
     // Other replicas hold their own mute map; tell them about this decision.
     void publishRoomEvent({ kind: 'mute', roomId: room.id, userId, muted: next });
@@ -295,7 +302,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/rooms/members/:userId/kick', async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { userId } = req.params as { userId: string };
     if (userId === user.id) return reply.code(400).send({ error: 'نمی‌توانی خودت را اخراج کنی.' });
@@ -313,7 +320,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/rooms/leave', async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     await prisma.roomMember.deleteMany({ where: { userId: user.id } });

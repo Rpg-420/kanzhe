@@ -42,7 +42,7 @@ function normaliseAlgorithm(value: TotpAlgorithm | undefined): TotpAlgorithm {
 
 function normaliseDigits(value: number | undefined): number {
   const digits = value ?? TOTP_DIGITS;
-  if (!Number.isInteger(digits) || digits < 1 || digits > 10) throw new Error('TOTP digits must be an integer between 1 and 10');
+  if (!Number.isInteger(digits) || digits < 1 || digits > 9) throw new Error('TOTP digits must be an integer between 1 and 9');
   return digits;
 }
 

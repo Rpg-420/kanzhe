@@ -68,10 +68,20 @@ function codeOf(err: unknown): MicErrorCode {
   return 'failed';
 }
 
-/** Persian, user-facing explanation for a failed microphone start. Inline on
- * purpose: this feature is shipped without touching the shared message catalog. */
-export function describeMicError(err: unknown): string {
-  switch (codeOf(err)) {
+/** Localized explanation for microphone failures without adding catalog keys. */
+export function describeMicError(err: unknown, locale: 'fa' | 'en' = 'fa'): string {
+  const code = codeOf(err);
+  if (locale === 'en') {
+    switch (code) {
+      case 'unsupported': return 'This browser does not support audio recording.';
+      case 'insecure': return 'Audio recording requires a secure (HTTPS) connection.';
+      case 'denied': return 'Microphone access was denied. Allow it in your browser settings.';
+      case 'not-found': return 'No microphone was found. Connect one and try again.';
+      case 'in-use': return 'Another application is using the microphone.';
+      default: return 'Audio recording failed. Please try again.';
+    }
+  }
+  switch (code) {
     case 'unsupported': return 'مرورگر شما ضبط صدا را پشتیبانی نمی کند.';
     case 'insecure': return 'ضبط صدا به اتصال امن (HTTPS) نیاز دارد.';
     case 'denied': return 'دسترسی به میکروفن رد شد. اجازه میکروفن را در تنظیمات مرورگر فعال کنید.';

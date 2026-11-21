@@ -102,7 +102,7 @@ export default function JobsPage() {
                   {writable && (
                     <>
                       <button style={btnGhost} disabled={busy === j.id} onClick={() => void runJob(j.id)}>{busy === j.id ? '…' : tr('runAction')}</button>{' '}
-                      <button style={btnGhost} onClick={() => void toggleJob(j.id, !j.enabled)}>{j.enabled ? tr('disabled') : tr('enabled')}</button>{' '}
+                      <button style={btnGhost} onClick={() => void toggleJob(j.id, !j.enabled)}>{j.enabled ? tr('disableSource') : tr('enableSource')}</button>{' '}
                       <button style={btnGhost} onClick={() => void deleteJob(j)}>{tr('deleteAction')}</button>
                     </>
                   )}

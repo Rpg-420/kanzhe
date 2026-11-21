@@ -12,8 +12,8 @@ import { useResource } from '../use-resource';
 import { jalaliYearOfTehran } from '@jamiomusic/core';
 import { storageGet } from '../storage';
 
-/** `publicTrack` from the API carries the artist id and the track slug — use
- * those for links, never the (non-unique, translatable) artist name. */
+/** `publicTrack` carries the artist id and the track slug. Artist links use
+ * only the artist id; the slug identifies the track, not its artist. */
 interface TopTrack {
   id: string;
   title: string;
@@ -43,26 +43,19 @@ export default function WrappedPage() {
   const [year, setYear] = useState<number | null>(null);
 
   // Year is part of the path, so switching the year chip is a new request.
-  const { data: fetched, status, error, retry } = useResource<Wrapped>(
+  const { data, status, error, retry } = useResource<Wrapped>(
     token && year !== null ? `/me/wrapped?year=${year}` : null,
   );
-  /** Never show the previous year's report while the new one is in flight. */
-  const [data, setData] = useState<Wrapped | null>(null);
 
   useEffect(() => {
     setYear(jalaliYearOfTehran(new Date()));
   }, []);
 
   useEffect(() => {
-    setData(fetched ?? null);
-  }, [fetched]);
-
-  useEffect(() => {
     setToken(storageGet('jm_token'));
   }, []);
 
   const chooseYear = (y: number) => {
-    setData(null);
     setYear(y);
   };
 
@@ -94,11 +87,11 @@ export default function WrappedPage() {
         messages={{ unauthorized: 'wrappedNeedsLogin', error: 'wrappedLoadFailed' }}
       />
 
-      {data && data.totals.plays === 0 && (
+      {status === 'ok' && data && data.totals.plays === 0 && (
         <p style={card}>{tr('wrappedEmpty')}</p>
       )}
 
-      {data && data.totals.plays > 0 && (
+      {status === 'ok' && data && data.totals.plays > 0 && (
         <>
           <section style={card}>
             <h2 style={h2}>{tr('yearOverview', { year: num(data.year) })}</h2>
@@ -116,10 +109,9 @@ export default function WrappedPage() {
             <h2 style={h2}>{tr('topTracks')}</h2>
             <ol style={{ paddingInlineStart: 20, display: 'grid', gap: 8 }}>
               {data.topTracks.map((track, i) => {
-                // The API's publicTrack carries the artist id (and the track
-                // slug); both are stable route params. The display name is not.
-                const artistKey = track.artistId ?? track.slug;
-                const artistHref = artistKey ? `/artist/${encodeURIComponent(artistKey)}` : null;
+                // Only an artist id identifies an artist route. The track slug
+                // belongs to this track and must never become an artist link.
+                const artistHref = track.artistId ? `/artist/${encodeURIComponent(track.artistId)}` : null;
                 const label = <>{track.title} — <span style={{ color: 'var(--muted)' }}>{track.artistName}</span></>;
                 return (
                   <li key={track.id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

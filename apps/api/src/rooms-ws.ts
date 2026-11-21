@@ -15,7 +15,7 @@ import type { FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
 import { prisma } from './db';
 import { userFromRequest, type AuthedUser } from './auth';
-import { hasPersonalAccess } from './acl';
+import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { publishRoomEvent, setRoomBusHandlers } from './room-bus';
 
 interface Channel {
@@ -38,13 +38,36 @@ const presence = new Map<string, Set<string>>();
  *  a full process restart until the short TTL expires. */
 const lastSeen = new Map<string, number>();
 const PRESENCE_TTL_MS = 90_000;
+const LAST_SEEN_MAX_ENTRIES = 10_000;
 
 function presenceKey(roomId: string, userId: string): string {
   return `${roomId}:${userId}`;
 }
 
+/** TTL-prune on writes, refresh recency, and bound memory with LRU eviction. */
+export function rememberLastSeen(
+  cache: Map<string, number>,
+  roomId: string,
+  userId: string,
+  seenAt: number,
+  now = Date.now(),
+  maxEntries = LAST_SEEN_MAX_ENTRIES,
+): void {
+  for (const [key, at] of cache) {
+    if (!presenceFresh(at, now)) cache.delete(key);
+  }
+  const key = presenceKey(roomId, userId);
+  cache.delete(key);
+  cache.set(key, seenAt);
+  while (cache.size > maxEntries) {
+    const oldest = cache.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
 function touchLastSeen(roomId: string, userId: string, at = Date.now()) {
-  lastSeen.set(presenceKey(roomId, userId), at);
+  rememberLastSeen(lastSeen, roomId, userId, at);
   void prisma.roomMember.updateMany({
     where: { roomId, userId },
     data: { lastSeenAt: new Date(at) },
@@ -57,7 +80,10 @@ function setPresence(roomId: string, userId: string, online: boolean, publish = 
   if (online) {
     set.add(userId);
     touchLastSeen(roomId, userId);
-  } else set.delete(userId);
+  } else {
+    set.delete(userId);
+    lastSeen.delete(presenceKey(roomId, userId));
+  }
   if (set.size === 0) presence.delete(roomId);
   else presence.set(roomId, set);
   if (publish && before !== online) void publishRoomEvent({ kind: 'presence', roomId, userId, online });
@@ -75,7 +101,10 @@ export function presenceFresh(seenAt: number | undefined | null, now = Date.now(
 
 export function isMemberOnline(roomId: string, userId: string, now = Date.now()): boolean {
   if (presence.get(roomId)?.has(userId)) return true;
-  return presenceFresh(lastSeen.get(presenceKey(roomId, userId)), now);
+  const key = presenceKey(roomId, userId);
+  const fresh = presenceFresh(lastSeen.get(key), now);
+  if (!fresh) lastSeen.delete(key);
+  return fresh;
 }
 
 /** Hydrate the durable sighting when a socket joins, so a fresh process can
@@ -86,7 +115,7 @@ export async function hydratePresence(roomId: string, userId: string): Promise<v
     select: { roomId: true, lastSeenAt: true },
   });
   if (member?.roomId === roomId && member.lastSeenAt) {
-    lastSeen.set(presenceKey(roomId, userId), member.lastSeenAt.getTime());
+    rememberLastSeen(lastSeen, roomId, userId, member.lastSeenAt.getTime());
   }
 }
 
@@ -160,6 +189,7 @@ export async function broadcastRoom(roomId: string, publish = true) {
         id: q.id,
         startedAt: q.startedAt?.toISOString() ?? null,
         addedBy: q.addedBy.displayName,
+        addedById: q.addedById,
         track: {
           id: q.track.id, title: q.track.title, artistName: q.track.artistName,
           coverUrl: q.track.coverUrl, streamUrl: q.track.streamUrl, duration: q.track.duration,
@@ -190,6 +220,46 @@ export async function broadcastRoomMessage(roomId: string, message: RoomMessageP
   }
 }
 
+export type RoomAdvanceResult = 'advanced' | 'queueEmpty' | 'roomMissing' | 'forbidden';
+
+function roomLockKey(roomId: string): number {
+  return [...`room:${roomId}`].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) | 0, 0);
+}
+
+/** Serialize room-wide queue mutations without needing a new uniqueness constraint. */
+export async function appendRoomQueueItem(roomId: string, trackId: string, userId: string) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${roomLockKey(roomId)})`;
+    const last = await tx.roomQueueItem.aggregate({ where: { roomId, played: false }, _max: { position: true } });
+    const position = (last._max.position ?? -1) + 1;
+    return tx.roomQueueItem.create({
+      data: { roomId, trackId, addedById: userId, position, startedAt: position === 0 ? new Date() : null },
+    });
+  });
+}
+
+/** Advance exactly one queue item while rechecking the host/adder guard under lock. */
+export async function advanceRoomQueue(roomId: string, userId: string): Promise<RoomAdvanceResult> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${roomLockKey(roomId)})`;
+    const front = await tx.roomQueueItem.findFirst({
+      where: { roomId, played: false },
+      orderBy: { position: 'asc' },
+    });
+    if (!front) return 'queueEmpty' as const;
+    const room = await tx.room.findUnique({ where: { id: roomId }, select: { hostId: true } });
+    if (!room) return 'roomMissing' as const;
+    if (room.hostId !== userId && front.addedById !== userId) return 'forbidden' as const;
+    await tx.roomQueueItem.update({ where: { id: front.id }, data: { played: true } });
+    const next = await tx.roomQueueItem.findFirst({
+      where: { roomId, played: false },
+      orderBy: { position: 'asc' },
+    });
+    if (next) await tx.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
+    return 'advanced' as const;
+  });
+}
+
 export async function registerRoomWs(app: FastifyInstance) {
   // A NOTIFY from another replica is already persisted; only fan it out to our
   // own sockets. `publish: false` below breaks the loop.
@@ -215,6 +285,9 @@ export async function registerRoomWs(app: FastifyInstance) {
     let chatCount = 0;
     let addWindowStart = Date.now();
     let addCount = 0;
+    let nextWindowStart = Date.now();
+    let nextCount = 0;
+    let joining = false;
 
     const authTimer = setTimeout(() => {
       if (!user) socket.close(4401, 'auth required');
@@ -222,19 +295,32 @@ export async function registerRoomWs(app: FastifyInstance) {
     authTimer.unref?.();
 
     const join = async (rawToken: string) => {
-      const fakeReq = { headers: { authorization: `Bearer ${rawToken}` } } as never;
-      user = await userFromRequest(fakeReq);
-      if (!user || !hasPersonalAccess(user)) { socket.close(4401, 'invalid session'); return; }
-      const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
-      if (!member) { socket.close(4404, 'not in a room'); return; }
-      roomId = member.roomId;
-      await hydratePresence(roomId, user.id);
-      socketUsers.set(socket, user.id);
-      setPresence(roomId, user.id, true);
-      const channel = channels.get(roomId) ?? { sockets: new Set() };
-      channel.sockets.add(socket);
-      channels.set(roomId, channel);
-      await broadcastRoom(roomId); // initial snapshot
+      if (joining || user) return;
+      joining = true;
+      try {
+        const fakeReq = { headers: { authorization: `Bearer ${rawToken}` } } as never;
+        const candidate = await userFromRequest(fakeReq);
+        if (!candidate || !hasPersonalAccess(candidate)) { socket.close(4401, 'invalid session'); return; }
+        const member = await prisma.roomMember.findUnique({ where: { userId: candidate.id } });
+        if (!member) { socket.close(4404, 'not in a room'); return; }
+        roomId = member.roomId;
+        await hydratePresence(roomId, candidate.id);
+        user = candidate;
+        socketUsers.set(socket, user.id);
+        setPresence(roomId, user.id, true);
+        const channel = channels.get(roomId) ?? { sockets: new Set() };
+        channel.sockets.add(socket);
+        channels.set(roomId, channel);
+        clearTimeout(authTimer);
+        await broadcastRoom(roomId); // initial snapshot
+      } catch (err) {
+        // Auth and hydration failures must not leave an open unauthenticated
+        // socket whose timer was already cancelled by the message handler.
+        console.warn('[rooms-ws] join failed:', (err as Error)?.message ?? err);
+        socket.close(user ? 1011 : 4401, user ? 'join failed' : 'authentication failed');
+      } finally {
+        joining = false;
+      }
     };
 
     socket.on('message', async (raw: Buffer) => {
@@ -242,7 +328,6 @@ export async function registerRoomWs(app: FastifyInstance) {
         const msg = JSON.parse(raw.toString()) as { type?: string; token?: unknown; trackId?: unknown; body?: unknown };
         if (!user) {
           if (msg.type === 'auth' && typeof msg.token === 'string') {
-            clearTimeout(authTimer);
             await join(msg.token);
           } else {
             socket.close(4401, 'auth required');
@@ -269,6 +354,11 @@ export async function registerRoomWs(app: FastifyInstance) {
           channels.set(roomId, switched);
           await broadcastRoom(roomId);
         }
+        // A read-only personal key may subscribe to snapshots, never mutate one.
+        if ((msg.type === 'add' || msg.type === 'next' || msg.type === 'skip' || msg.type === 'chat') && !hasPersonalWrite(user)) {
+          socket.close(4403, 'personal:write required');
+          return;
+        }
         if (msg.type === 'add' && typeof msg.trackId === 'string') {
           // A muted member can listen but cannot add tracks or chat.
           if (isMemberMuted(roomId, user.id)) return;
@@ -281,30 +371,18 @@ export async function registerRoomWs(app: FastifyInstance) {
           if (addCount > 20) return;
           const track = await prisma.track.findUnique({ where: { id: msg.trackId } });
           if (!track) return;
-          const last = await prisma.roomQueueItem.aggregate({ where: { roomId, played: false }, _max: { position: true } });
-          const position = (last._max.position ?? -1) + 1;
-          // The first item is already playing, so its clock starts now (the REST
-          // route did this; the socket path left it null, so late joiners could
-          // not seek until the first `next`).
-          await prisma.roomQueueItem.create({
-            data: { roomId, trackId: track.id, addedById: user.id, position, startedAt: position === 0 ? new Date() : null },
-          });
+          // Rest and WebSocket share the same transaction/advisory lock.
+          await appendRoomQueueItem(roomId, track.id, user.id);
           await broadcastRoom(roomId);
         } else if (msg.type === 'next' || msg.type === 'skip') {
-          const front = await prisma.roomQueueItem.findFirst({
-            where: { roomId, played: false },
-            orderBy: { position: 'asc' },
-          });
-          if (!front) return;
-          const room = await prisma.room.findUnique({ where: { id: roomId } });
-          if (!room) return;
-          if (room.hostId !== user.id && front.addedById !== user.id) return; // guard
-          await prisma.roomQueueItem.update({ where: { id: front.id }, data: { played: true } });
-          const next = await prisma.roomQueueItem.findFirst({
-            where: { roomId, played: false },
-            orderBy: { position: 'asc' },
-          });
-          if (next) await prisma.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
+          const now = Date.now();
+          if (now - nextWindowStart > 10_000) {
+            nextWindowStart = now;
+            nextCount = 0;
+          }
+          nextCount += 1;
+          if (nextCount > 10) return;
+          if (await advanceRoomQueue(roomId, user.id) !== 'advanced') return;
           await broadcastRoom(roomId);
         } else if (msg.type === 'chat' && typeof msg.body === 'string') {
           if (isMemberMuted(roomId, user.id)) return;

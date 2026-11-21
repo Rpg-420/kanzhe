@@ -1,4 +1,5 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { AuditLog, Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { requirePermission } from './acl';
@@ -7,6 +8,46 @@ import { csvCell } from './lib';
 
 /** Settings key for the audit retention window (days; 0 = keep forever). */
 export const AUDIT_RETENTION_KEY = 'auditRetentionDays';
+
+/** Shared by audit and data-retention writes: blank, null and fractions are invalid. */
+export function validateRetentionDays(raw: unknown): { ok: true; days: number } | { ok: false; error: string } {
+  if (typeof raw !== 'number' && typeof raw !== 'string') return { ok: false, error: 'days الزامی است.' };
+  if (typeof raw === 'string' && raw.trim() === '') return { ok: false, error: 'days الزامی است.' };
+  const days = Number(raw);
+  if (!Number.isFinite(days) || days < 0 || !Number.isInteger(days)) {
+    return { ok: false, error: 'days باید عددی صحیح و ≥ ۰ باشد.' };
+  }
+  return { ok: true, days };
+}
+
+/** Normalize page arguments before they reach Prisma's integer take/skip fields. */
+export function paginationLimit(raw: unknown, fallback: number, maximum: number): number {
+  const value = Number(raw) || fallback;
+  if (!Number.isFinite(value)) return fallback;
+  return Math.floor(Math.min(Math.max(value, 1), maximum));
+}
+
+export function paginationOffset(raw: unknown): number {
+  const value = Number(raw) || 0;
+  return Number.isFinite(value) ? Math.floor(Math.max(value, 0)) : 0;
+}
+
+export interface AuditListDb {
+  findMany(args: Prisma.AuditLogFindManyArgs): Promise<AuditLog[]>;
+  count(args: Prisma.AuditLogCountArgs): Promise<number>;
+}
+
+const prismaAuditListDb: AuditListDb = {
+  findMany: (args) => prisma.auditLog.findMany(args),
+  count: (args) => prisma.auditLog.count(args),
+};
+
+export interface AuditRouteOptions {
+  /** Test seam only; production always goes through requirePermission. */
+  authorizeRead?: (req: FastifyRequest) => boolean | Promise<boolean>;
+  /** Test seam only; production defaults to Prisma. */
+  db?: AuditListDb;
+}
 
 /**
  * Admin audit log (docs/ADMIN.md §1): every admin mutation records who/what,
@@ -80,17 +121,29 @@ export async function purgeOldAudit(days: number): Promise<number> {
   return res.count;
 }
 
-export async function registerAuditRoutes(app: FastifyInstance) {
+export async function registerAuditRoutes(app: FastifyInstance, options: AuditRouteOptions = {}) {
+  const db = options.db ?? prismaAuditListDb;
+  const allowedRead = async (req: FastifyRequest) =>
+    options.authorizeRead ? options.authorizeRead(req) : !!(await requirePermission(req, 'audit', 'read'));
+
   app.get('/api/v1/admin/audit', async (req, reply) => {
-    if (!(await requirePermission(req, 'audit', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
-    const { limit, action } = (req.query ?? {}) as { limit?: string; action?: string };
-    const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
-    const entries = await prisma.auditLog.findMany({
-      where: action ? { action } : undefined,
-      orderBy: { createdAt: 'desc' },
-      take,
-    });
-    return { entries };
+    if (!(await allowedRead(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { limit, offset, action } = (req.query ?? {}) as { limit?: string; offset?: string; action?: string };
+    const take = paginationLimit(limit, 50, 200);
+    const skip = paginationOffset(offset);
+    const where: Prisma.AuditLogWhereInput | undefined = action ? { action } : undefined;
+    const [entries, total] = await Promise.all([
+      db.findMany({
+        where,
+        // ID is a deterministic tie-breaker for equal timestamps; the ID map is
+        // a final safety net against duplicates being appended by the panel.
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take,
+        skip,
+      }),
+      db.count({ where }),
+    ]);
+    return { entries: [...new Map(entries.map((entry) => [entry.id, entry])).values()], total, limit: take, offset: skip };
   });
 
   /** Distinct action names seen so far — powers the filter dropdown. */
@@ -104,7 +157,7 @@ export async function registerAuditRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/audit/export', async (req, reply) => {
     if (!(await requirePermission(req, 'audit', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const { limit, action } = (req.query ?? {}) as { limit?: string; action?: string };
-    const take = Math.min(Math.max(Number(limit) || 1000, 1), 10_000);
+    const take = paginationLimit(limit, 1000, 10_000);
     const entries = await prisma.auditLog.findMany({
       where: action ? { action } : undefined,
       orderBy: { createdAt: 'desc' },
@@ -131,11 +184,11 @@ export async function registerAuditRoutes(app: FastifyInstance) {
   app.post('/api/v1/admin/audit/retention', async (req, reply) => {
     if (!(await requirePermission(req, 'audit', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { days } = (req.body ?? {}) as { days?: unknown };
-    const n = Number(days);
-    if (!Number.isFinite(n) || n < 0) return reply.code(400).send({ error: 'days باید عددی ≥ ۰ باشد.' });
-    await setConfigValue(AUDIT_RETENTION_KEY, String(Math.floor(n)));
-    await auditFromReq(req, 'audit.retention', undefined, undefined, { days: Math.floor(n) });
-    return { days: Math.floor(n) };
+    const parsed = validateRetentionDays(days);
+    if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
+    await setConfigValue(AUDIT_RETENTION_KEY, String(parsed.days));
+    await auditFromReq(req, 'audit.retention', undefined, undefined, { days: parsed.days });
+    return { days: parsed.days };
   });
 
   /** Purge now, honouring the stored window (0 = keep forever → purge nothing). */

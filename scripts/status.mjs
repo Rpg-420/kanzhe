@@ -32,7 +32,7 @@ const SKIP_DIRS = new Set([
   'playwright-report',
 ]);
 
-const TEST_RE = /\.test\.(?:ts|tsx|mjs)$/;
+const TEST_RE = /\.(?:test|spec)\.(?:ts|tsx|mjs)$/;
 const ROUTE_RE = /\bapp\.(get|post|put|patch|delete)\(\s*(['"])([^'"]*)\2/g;
 
 /* ── io helpers ─────────────────────────────────────────────────────────── */
@@ -317,6 +317,15 @@ function catalogKeys(source, startMarker, endMarker, label) {
     if (match) keys.push(match[1] ?? match[2] ?? match[3]);
   }
   if (keys.length === 0) die(`packages/core/src/messages.ts: ${label} catalog parsed to zero keys`);
+  const seen = new Set();
+  const duplicates = new Set();
+  for (const key of keys) {
+    if (seen.has(key)) duplicates.add(key);
+    seen.add(key);
+  }
+  if (duplicates.size) {
+    die(`packages/core/src/messages.ts: duplicate ${label} catalog key(s): ${[...duplicates].join(', ')}`);
+  }
   return keys;
 }
 
@@ -407,8 +416,8 @@ function render({ workspaces, tests, routes, migrations, env, i18n }) {
   out.push('## Test inventory');
   out.push('');
   out.push(
-    `Files matching \`*.test.ts\`, \`*.test.tsx\` or \`*.test.mjs\` outside \`node_modules\`, \`.next\` and`,
-    `\`dist\`. Listed, not executed — \`${tests.length}\` file(s) in total.`,
+    `Files matching \`*.test.ts\`, \`*.test.tsx\`, \`*.test.mjs\` or \`*.spec.ts\` outside dependency, build and`,
+    `test-output directories. Listed, not executed — \`${tests.length}\` file(s) in total, including Playwright E2E specs.`,
   );
   out.push('');
   out.push(table(

@@ -93,13 +93,30 @@ const defaultSink: (line: string) => void = (line) => {
 };
 
 /** Build the onSend hook with an injected sink (stdout by default). */
+const SENSITIVE_QUERY_KEY = /^(?:token|access_token|api_key|apikey|key|secret|password|code|authorization|session)$/i;
+
+export function redactUrlSecrets(rawUrl: string): string {
+  const queryAt = rawUrl.indexOf('?');
+  if (queryAt < 0) return rawUrl;
+  const path = rawUrl.slice(0, queryAt);
+  const params = new URLSearchParams(rawUrl.slice(queryAt + 1));
+  let changed = false;
+  for (const key of [...params.keys()]) {
+    if (!SENSITIVE_QUERY_KEY.test(key)) continue;
+    params.set(key, '[redacted]');
+    changed = true;
+  }
+  const query = params.toString();
+  return changed ? `${path}?${query}` : rawUrl;
+}
+
 export function createAccessLogOnSend(options: ObservabilityOptions = {}) {
   const sink = options.sink ?? defaultSink;
   return async function accessLogOnSend(req: FastifyRequest, reply: FastifyReply, payload: unknown): Promise<unknown> {
     const startNs = startedAt.get(req);
     const entry: AccessLogEntry = {
       method: req.method,
-      url: req.url,
+      url: redactUrlSecrets(req.url),
       status: reply.statusCode,
       duration: startNs === undefined ? 0 : durationMs(startNs, process.hrtime.bigint()),
       requestId: ids.get(req) ?? '',

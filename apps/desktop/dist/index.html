@@ -57,11 +57,13 @@
         var input = document.getElementById('server');
         var error = document.getElementById('error');
         var saved = '';
+        var searchParams = new URLSearchParams(window.location.search);
+        var changing = searchParams.get('change') === '1';
         try { saved = localStorage.getItem(KEY) || ''; } catch (_) {}
         input.value = saved || 'http://localhost:3100';
-        // Once a server has been chosen, show the real player on every launch.
-        // The address screen is only the first-run setup (or after "change server").
-        if (saved) { window.location.replace(saved); }
+        // Auto-connect only for a normal launch. The native "change server"
+        // action navigates here with ?change=1 so a broken saved URL is editable.
+        if (saved && !changing) { window.location.replace(saved); }
 
         function normalize(raw) {
           var value = String(raw || '').trim();

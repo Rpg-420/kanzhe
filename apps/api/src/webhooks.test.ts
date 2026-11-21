@@ -5,6 +5,8 @@ import type { FastifyInstance } from 'fastify';
 import type { Prisma, Webhook, WebhookDelivery } from '@prisma/client';
 import {
   WEBHOOK_DLQ_WHERE,
+  WEBHOOK_EVENTS,
+  normalizeWebhookEvents,
   registerWebhookRoutes,
   type WebhookReadDb,
 } from './webhooks';
@@ -44,6 +46,13 @@ function fakeDb(overrides: Partial<WebhookReadDb> = {}): WebhookReadDb {
     ...overrides,
   };
 }
+
+test('an explicitly empty event subscription stays empty instead of meaning all events', () => {
+  assert.deepEqual(normalizeWebhookEvents(undefined), WEBHOOK_EVENTS);
+  assert.deepEqual(normalizeWebhookEvents([]), []);
+  assert.deepEqual(normalizeWebhookEvents(['ingest.completed', 'unknown']), ['ingest.completed']);
+  assert.deepEqual(normalizeWebhookEvents(['unknown']), []);
+});
 
 test('the DLQ predicate means FAILED with exhausted attempts', () => {
   assert.deepEqual(WEBHOOK_DLQ_WHERE, {
@@ -91,11 +100,11 @@ test('GET /api/v1/admin/webhooks/deliveries/dead filters exhausted attempts and 
 
   const res = await app.inject({
     method: 'GET',
-    url: '/api/v1/admin/webhooks/deliveries/dead?limit=500',
+    url: '/api/v1/admin/webhooks/deliveries/dead?limit=12.9',
   });
   assert.equal(res.statusCode, 200);
   assert.deepEqual(seenArgs?.where, WEBHOOK_DLQ_WHERE);
-  assert.equal(seenArgs?.take, 200, 'the requested page size is capped');
+  assert.equal(seenArgs?.take, 12, 'fractional page sizes are floored before Prisma');
   const body = res.json() as { deliveries: unknown[]; maxAttempts: number };
   assert.equal(body.deliveries.length, 1);
   assert.equal(body.maxAttempts, MAX_DELIVERY_ATTEMPTS);

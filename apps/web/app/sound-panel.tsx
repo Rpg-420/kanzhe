@@ -126,7 +126,7 @@ export function SoundPanel() {
             <button
               key={preset.key}
               type="button"
-              disabled={!eqOn}
+              disabled={!eqOn || !eqWorks}
               onClick={() => setEqBands(preset.bands)}
               style={sameBands(eqBands, preset.bands) && eqOn
                 ? { ...chip, color: 'var(--accent)', borderColor: 'var(--accent)' }
@@ -149,7 +149,7 @@ export function SoundPanel() {
               max={EQ_RANGE.max}
               step={EQ_RANGE.step}
               value={eqBands[band.key]}
-              disabled={!eqOn}
+              disabled={!eqOn || !eqWorks}
               onChange={(e) => setEqBands(withBand(eqBands, band.key, Number(e.target.value)))}
               aria-valuetext={db(eqBands[band.key])}
               style={{ ...fader, direction: 'ltr' }}

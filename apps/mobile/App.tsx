@@ -27,17 +27,26 @@ import {
 } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl, isConfigured, STORAGE_KEYS } from './src/config';
 import {
-  actionIsDeferred, actionIsWaiting, actionKind, actionSummary, applyConflictResolution, clearConflicts,
-  dismissConflict, enqueueOfflineAction, isDeviceOffline, readConflicts, readQueue, releaseDeferredActions,
+  actionIsDeferred, actionIsWaiting, actionKind, actionSummary, applyConflictResolution, clearConflicts, clearOfflineActions,
+  dismissConflict, enqueueOfflineAction, isDeviceOffline, playActionKey, readConflicts, readQueue, releaseDeferredActions,
   replayOfflineActions,
   type ConflictResolutionChoice, type NewQueuedAction, type QueuedAction, type ReplayConflict,
 } from './offline-actions';
 
-// The app ships a single Persian locale. `rtl` in app.json is not an Expo key,
-// so the supported switch is I18nManager: set the native layout direction once
-// at startup, before any screen renders (the OS applies it on next reload).
+// Web applies document direction immediately. Native forceRTL requires an
+// actual reload; use an already-present native reload API rather than adding a
+// dependency or pretending the synchronous setter is sufficient.
 I18nManager.allowRTL(true);
-if (!I18nManager.isRTL) I18nManager.forceRTL(true);
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  document.documentElement.dir = 'rtl';
+  document.documentElement.lang = 'fa';
+} else if (!I18nManager.isRTL) {
+  I18nManager.forceRTL(true);
+  const updates = NativeModules.ExpoUpdates as { reload?: () => void } | undefined;
+  const dev = NativeModules.DevSettings as { reload?: () => void } | undefined;
+  if (typeof updates?.reload === 'function') updates.reload();
+  else if (typeof dev?.reload === 'function') dev.reload();
+}
 
 const LOCALE: Locale = DEFAULT_LOCALE;
 
@@ -73,6 +82,7 @@ const MOBILE_STRINGS = {
   replayDone: 'عملیات ذخیره‌شده ارسال شد',
   replayPartial: 'برخی عملیات ارسال نشد — فهرست تعارضات را ببین',
   actionFailed: 'عملیات انجام نشد — دوباره تلاش کن',
+  reauthRequired: 'نشست پایان یافته است — برای ادامه دوباره وارد شو',
   likeTrack: 'پسندیدن',
   unlikeTrack: 'حذف پسند',
   addToPlaylist: 'افزودن به پلیلیست',
@@ -276,6 +286,7 @@ const conflictKey = (item: ReplayConflict): string => item.id;
 type LocalPin = { id: string; title: string; uri: string };
 
 interface Me {
+  id: string;
   displayName: string;
   email?: string;
 }
@@ -283,6 +294,9 @@ interface Me {
 export default function App() {
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<Me | null>(null);
+  // Survives a 401 so signing back into the same account can resume its queue;
+  // an explicit logout or a different account clears personal offline state.
+  const accountRef = useRef<string | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [loadingTracks, setLoadingTracks] = useState(false);
@@ -295,6 +309,7 @@ export default function App() {
   const [showQueue, setShowQueue] = useState(false);
   const [pins, setPins] = useState<LocalPin[]>([]);
   const pinsRef = useRef<LocalPin[]>([]);
+  const pinGenerationRef = useRef(0);
   useEffect(() => { pinsRef.current = pins; }, [pins]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -372,6 +387,20 @@ export default function App() {
     await refreshConflicts();
   }, [refreshConflicts]);
 
+  /** Permanent 401: forget the dead credential but keep user-owned actions for
+   * a later sign-in to the same account; never replay them as someone else. */
+  const requestReauth = useCallback(() => {
+    setToken(null);
+    setMe(null);
+    setLikedIds([]);
+    setPlaylists([]);
+    setProfiles([]);
+    setProfileId(null);
+    setShowAuth(true);
+    setMsg(MOBILE_STRINGS.reauthRequired);
+    void SecureStore.deleteItemAsync(STORAGE_KEYS.token).catch(() => undefined);
+  }, []);
+
   /**
    * Send a state-changing action now, or persist it for later. Explicit offline
    * mode forces the queue even when navigator.onLine says we are connected;
@@ -381,9 +410,21 @@ export default function App() {
    */
   const queueOrSend = useCallback(async (
     spec: NewQueuedAction & { announce?: boolean },
-  ): Promise<'sent' | 'queued' | 'failed'> => {
-    const queueIt = async (): Promise<'queued'> => {
-      const result = await enqueueOfflineAction(spec);
+  ): Promise<'sent' | 'queued' | 'failed' | 'reauth'> => {
+    const ownerId = me?.id ?? null;
+    const queueIt = async (): Promise<'queued' | 'failed'> => {
+      // A request that started under account A must not finish its offline
+      // enqueue after the listener has switched to account B.
+      if (accountRef.current !== ownerId) {
+        setMsg(MOBILE_STRINGS.actionFailed);
+        return 'failed';
+      }
+      const result = await enqueueOfflineAction({ ...spec, userId: ownerId });
+      if (result === 'error') {
+        setMsg(MOBILE_STRINGS.actionFailed);
+        await refreshQueue();
+        return 'failed';
+      }
       if (result !== 'duplicate' && spec.announce) setMsg(MOBILE_STRINGS.savedOffline);
       await refreshQueue();
       return 'queued';
@@ -398,23 +439,32 @@ export default function App() {
         ...(spec.body !== undefined ? { body: spec.body } : {}),
       });
       if (res.ok) return 'sent';
+      if (res.status === 401) {
+        requestReauth();
+        return 'reauth';
+      }
       if (res.status === 429 || res.status >= 500) return queueIt();
       return 'failed';
     } catch {
       return queueIt();
     }
-  }, [refreshQueue]);
+  }, [me?.id, refreshQueue, requestReauth]);
 
   /** Replay pending actions in order once the device is back online. */
   const replayOffline = useCallback(async () => {
     // Manual offline mode means "do not talk to the server yet", even if the
     // network looks fine. Replay resumes only after the switch is turned off.
     if (!isConfigured || restoringOfflineRef.current || offlineModeRef.current || isDeviceOffline()) return;
-    const summary = await replayOfflineActions();
-    if (summary.sent > 0) setMsg(MOBILE_STRINGS.replayDone);
-    else if (summary.dropped > 0) setMsg(MOBILE_STRINGS.replayPartial);
-    await Promise.all([refreshQueue(), refreshConflicts()]);
-  }, [refreshQueue, refreshConflicts]);
+    try {
+      const summary = await replayOfflineActions({ currentUserId: me?.id ?? null });
+      await Promise.all([refreshQueue(), refreshConflicts()]);
+      if (summary.authRequired) requestReauth();
+      else if (summary.sent > 0) setMsg(MOBILE_STRINGS.replayDone);
+      else if (summary.dropped > 0) setMsg(MOBILE_STRINGS.replayPartial);
+    } catch {
+      setMsg(MOBILE_STRINGS.actionFailed);
+    }
+  }, [me?.id, refreshQueue, refreshConflicts, requestReauth]);
 
   /**
    * Resolve one conflict. The pure decision lives in offline-actions.ts; this
@@ -525,8 +575,12 @@ export default function App() {
       : MOBILE_STRINGS.alreadyQueued);
   }, [engine]);
 
-  /** Like/unlike a track; the server upsert is idempotent and the queue dedupes. */
   const likeTrack = useCallback((track: Track) => {
+    if (!token || !me?.id) {
+      setShowAuth(true);
+      setMsg(tr('likeNeedsLogin'));
+      return;
+    }
     const liked = likedIds.includes(track.id);
     void queueOrSend({
       key: `${liked ? 'unlike' : 'like'}:${track.id}`,
@@ -536,12 +590,22 @@ export default function App() {
       announce: true,
     }).then((result) => {
       if (result === 'failed') { setMsg(MOBILE_STRINGS.actionFailed); return; }
-      setLikedIds((prev) => liked ? prev.filter((x) => x !== track.id) : [...prev, track.id]);
+      if (result === 'reauth') return;
+      setLikedIds((prev) => (
+        liked
+          ? prev.filter((id) => id !== track.id)
+          : prev.includes(track.id) ? prev : [...prev, track.id]
+      ));
     });
-  }, [authHeaders, likedIds, queueOrSend]);
+  }, [authHeaders, likedIds, me?.id, queueOrSend, token]);
 
   /** Add a track to a playlist; both ids are encoded and the body carries trackId. */
   const addToPlaylist = useCallback((track: Track, playlist: Playlist) => {
+    if (!token || !me?.id) {
+      setShowAuth(true);
+      setMsg(tr('likeNeedsLogin'));
+      return;
+    }
     setPlaylistTarget(null);
     void queueOrSend({
       key: `playlist:${playlist.id}:${track.id}`,
@@ -553,20 +617,18 @@ export default function App() {
     }).then((result) => {
       if (result === 'failed') setMsg(MOBILE_STRINGS.actionFailed);
     });
-  }, [authHeaders, queueOrSend]);
+  }, [authHeaders, me?.id, queueOrSend, token]);
 
   // Restore the chosen profile, the cover index and the offline-mode switch
   // before the first online run, then hydrate the queue/conflict panels.
   useEffect(() => {
     void (async () => {
-      const [saved, index, cachedPlaylists, savedOffline] = await Promise.all([
+      const [saved, index, savedOffline] = await Promise.all([
         SecureStore.getItemAsync(PROFILE_KEY).catch(() => null),
         readCache<Record<string, CoverEntry>>('covers'),
-        readCache<Playlist[]>('playlists'),
         SecureStore.getItemAsync(OFFLINE_MODE_KEY).catch(() => null),
       ]);
       if (index) setCovers(index);
-      if (cachedPlaylists) setPlaylists(cachedPlaylists);
       setProfileId(saved ?? null);
       if (savedOffline === '1') {
         offlineModeRef.current = true;
@@ -587,7 +649,9 @@ export default function App() {
     void (async () => {
       try {
         const res = await fetch(apiUrl('/api/v1/profiles'), { headers: authHeaders() });
-        if (!res.ok || cancelled) return;
+        if (cancelled) return;
+        if (res.status === 401) { requestReauth(); return; }
+        if (!res.ok) return;
         const data = (await res.json().catch(() => ({}))) as { profiles?: Profile[] };
         if (cancelled) return;
         const list = Array.isArray(data.profiles) ? data.profiles : [];
@@ -599,16 +663,17 @@ export default function App() {
       } catch { /* profile picker is optional; playback stays anonymous-capable */ }
     })();
     return () => { cancelled = true; };
-  }, [token, authHeaders]);
+  }, [token, authHeaders, requestReauth]);
 
   // Pins live in the app documents directory with a small JSON manifest. No
   // AsyncStorage dependency: FileSystem ships with Expo and survives restarts.
   useEffect(() => {
+    const generation = pinGenerationRef.current;
     void (async () => {
       try {
         const raw = await FileSystem.readAsStringAsync(PINS_FILE);
         const parsed = JSON.parse(raw) as LocalPin[];
-        if (Array.isArray(parsed)) setPins(parsed);
+        if (Array.isArray(parsed) && pinGenerationRef.current === generation) setPins(parsed);
       } catch { /* no manifest yet */ }
     })();
   }, []);
@@ -616,6 +681,19 @@ export default function App() {
   const savePins = useCallback(async (next: LocalPin[]) => {
     setPins(next);
     try { await FileSystem.writeAsStringAsync(PINS_FILE, JSON.stringify(next)); } catch { /* cache full */ }
+  }, []);
+
+  /** Pins may have been downloaded with a user's bearer token. Remove the
+   * manifest, in-memory selection, and audio files on account isolation. */
+  const clearPins = useCallback(async () => {
+    pinGenerationRef.current += 1;
+    const old = pinsRef.current;
+    pinsRef.current = [];
+    setPins([]);
+    await FileSystem.writeAsStringAsync(PINS_FILE, '[]').catch(() => undefined);
+    await Promise.all(old.map((pin) => (
+      FileSystem.deleteAsync(pin.uri, { idempotent: true }).catch(() => undefined)
+    )));
   }, []);
 
   const pinFor = useCallback((id: string) => pins.find((p) => p.id === id), [pins]);
@@ -659,14 +737,16 @@ export default function App() {
         if (!saved || !isConfigured) return;
         const res = await fetch(apiUrl('/api/v1/auth/me'), { headers: { authorization: `Bearer ${saved}` } });
         if (cancelled) return;
-        if (!res.ok) {
-          await SecureStore.deleteItemAsync(STORAGE_KEYS.token).catch(() => undefined);
+        if (res.status === 401) {
+          requestReauth();
           return;
         }
+        if (!res.ok) return;
         const data = (await res.json().catch(() => ({}))) as { user?: Me };
         if (cancelled) return;
         setToken(saved);
         setMe(data.user ?? null);
+        accountRef.current = data.user?.id ?? null;
       } catch {
         /* keychain unavailable — stay logged out */
       } finally {
@@ -674,7 +754,47 @@ export default function App() {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [requestReauth]);
+
+  /** Hydrate account likes only after a validated login, then overlay that same
+   * user's pending intents for a truthful offline/restart heart state. */
+  useEffect(() => {
+    let cancelled = false;
+    const userId = me?.id ?? null;
+    if (!token || !userId || !isConfigured) {
+      setLikedIds([]);
+      return () => { cancelled = true; };
+    }
+    void (async () => {
+      let serverIds: string[] = [];
+      try {
+        const res = await fetch(apiUrl('/api/v1/likes'), { headers: authHeaders() });
+        if (res.status === 401) {
+          if (!cancelled) requestReauth();
+          return;
+        }
+        if (res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { tracks?: Track[] };
+          if (Array.isArray(data.tracks)) serverIds = data.tracks.map((track) => track.id);
+        }
+      } catch { /* offline: pending intents still provide local heart state */ }
+      const queue = await readQueue();
+      if (cancelled) return;
+      const next = new Set(serverIds);
+      for (const action of queue) {
+        if (action.userId !== userId) continue;
+        const like = action.key.startsWith('like:');
+        const unlike = action.key.startsWith('unlike:');
+        if (!like && !unlike) continue;
+        const trackId = action.key.slice(like ? 'like:'.length : 'unlike:'.length);
+        if (!trackId) continue;
+        if (like) next.add(trackId);
+        else next.delete(trackId);
+      }
+      setLikedIds([...next]);
+    })();
+    return () => { cancelled = true; };
+  }, [token, me?.id, authHeaders, requestReauth]);
 
   /** Cache cover art next to the catalog JSON so rows keep their art offline. */
   const cacheCovers = useCallback(async (list: Track[]) => {
@@ -737,6 +857,7 @@ export default function App() {
   // fetched once per TTL; a failed/401 response leaves any older cache intact.
   useEffect(() => {
     if (!isConfigured) return;
+    if (!token) setPlaylists([]);
     void (async () => {
       const feeds = [
         ['artists', '/api/v1/artists', 'artists'],
@@ -744,21 +865,27 @@ export default function App() {
       ] as const;
       for (const [key, path, field] of feeds) {
         try {
-          const cached = await readCache<unknown[]>(key);
+          if (key === 'playlists' && (!token || !me?.id)) continue;
+          const cacheKey = key === 'playlists' ? `playlists-${me?.id}` : key;
+          const cached = await readCache<unknown[]>(cacheKey);
           if (key === 'playlists' && Array.isArray(cached)) setPlaylists(cached as Playlist[]);
           if (cached) continue;
           const res = await fetch(apiUrl(path), { headers: authHeaders() });
+          if (key === 'playlists' && res.status === 401) {
+            requestReauth();
+            return;
+          }
           if (!res.ok) continue;
           const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
           const rows = data[field];
           if (Array.isArray(rows)) {
-            await writeCache(key, rows);
+            await writeCache(cacheKey, rows);
             if (key === 'playlists') setPlaylists(rows as Playlist[]);
           }
         } catch { /* offline: keep whatever is already cached */ }
       }
     })();
-  }, [authHeaders]);
+  }, [authHeaders, me?.id, requestReauth, token]);
 
   // One pass per catalogue change replaces an O(n) find / includes on every
   // row on every render (and the screen re-renders at 1 Hz while playing).
@@ -884,7 +1011,7 @@ export default function App() {
           // the device is offline (or the call fails), queueOrSend persists the
           // play for replay on reconnect instead of dropping the listen.
           void queueOrSend({
-            key: `play:${track.id}`,
+            key: playActionKey(track.id),
             method: 'POST',
             path: `/api/v1/tracks/${encodeURIComponent(track.id)}/plays`,
             headers: {
@@ -999,9 +1126,20 @@ export default function App() {
   }
 
   async function persistSession(nextToken: string, user: Me | null) {
+    const nextUserId = user?.id ?? null;
+    if (accountRef.current !== nextUserId) {
+      await Promise.allSettled([clearOfflineActions(), clearPins()]);
+      setPending([]);
+      setConflicts([]);
+      setLikedIds([]);
+      setPlaylists([]);
+    }
+    accountRef.current = nextUserId;
+    // Replay reads the keychain, so persist the credential before exposing the
+    // authenticated state and starting account-scoped work.
+    await SecureStore.setItemAsync(STORAGE_KEYS.token, nextToken);
     setToken(nextToken);
     setMe(user);
-    await SecureStore.setItemAsync(STORAGE_KEYS.token, nextToken).catch(() => undefined);
   }
 
   /**
@@ -1026,9 +1164,17 @@ export default function App() {
     setDurationMs(0);
     setToken(null);
     setMe(null);
+    accountRef.current = null;
+    setLikedIds([]);
+    setPlaylists([]);
+    setPlaylistTarget(null);
     setProfiles([]);
     setProfileId(null);
+    setRooms([]);
+    setPending([]);
+    setConflicts([]);
     setMsg('');
+    await Promise.allSettled([clearOfflineActions(), clearPins()]);
     await SecureStore.deleteItemAsync(STORAGE_KEYS.token).catch(() => undefined);
     await SecureStore.deleteItemAsync(PROFILE_KEY).catch(() => undefined);
   }

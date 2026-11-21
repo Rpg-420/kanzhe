@@ -18,7 +18,7 @@ import {
 } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { api } from '../api';
-import { storageGet } from '../storage';
+import { storageGet, storageRemove, storageSet } from '../storage';
 import { ExportCard } from './export-card';
 import { LastfmCard } from './lastfm-card';
 
@@ -107,11 +107,10 @@ export default function ProfilePage() {
     const profR = await api.get<{ profiles: Profile[] }>('/profiles');
     const profs = profR.ok ? (profR.data?.profiles ?? []) : [];
     if (profR.ok) setProfiles(profs);
-    let saved: string | null = null;
-    try { saved = localStorage.getItem('jm_profile'); } catch {}
+    const saved = storageGet('jm_profile');
     const pick = profs.find((p) => p.id === saved)?.id ?? profs.find((p) => p.isDefault)?.id ?? profs[0]?.id ?? null;
     setActiveProfile(pick);
-    if (pick) { try { localStorage.setItem('jm_profile', pick); } catch {} }
+    if (pick) storageSet('jm_profile', pick);
 
     // Likes/history come from the active profile when there is one.
     const likeR = await api.get<{ tracks: Track[] }>(pick ? `/profiles/${pick}/likes` : '/likes');
@@ -132,13 +131,13 @@ export default function ProfilePage() {
   }, [load]);
 
   const unfollow = async (id: string) => {
-    await api.del(`/artists/${id}/follow`);
-    load();
+    const res = await api.del(`/artists/${id}/follow`);
+    if (res.ok) load();
   };
 
   const switchProfile = (id: string) => {
     setActiveProfile(id);
-    try { localStorage.setItem('jm_profile', id); } catch {}
+    storageSet('jm_profile', id);
     // The home page caches the active profile: tell it, or its header select and
     // hearts keep showing the previous member until a full reload.
     window.dispatchEvent(new Event('jm-profile-changed'));
@@ -190,7 +189,7 @@ export default function ProfilePage() {
     if (!window.confirm(tr('logoutAllConfirm'))) return;
     const res = await api.post('/auth/logout-all');
     if (!res.ok) { setSecMsg(res.error ?? tr('msgGenericError')); return; }
-    try { localStorage.removeItem('jm_token'); } catch {}
+    storageRemove('jm_token');
     setToken(null);
     // The player stops pushing DeviceSync once the token is gone.
     window.dispatchEvent(new Event('jm-auth-changed'));
@@ -207,8 +206,8 @@ export default function ProfilePage() {
   };
 
   const makeDefault = async (id: string) => {
-    await api.post(`/profiles/${id}/default`);
-    load();
+    const res = await api.post(`/profiles/${id}/default`);
+    if (res.ok) load();
   };
 
   const deleteProfile = async (id: string) => {

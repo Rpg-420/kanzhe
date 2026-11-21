@@ -14,13 +14,15 @@ import { AdminGate, AdminLoading, AdminSection, btnGhost, srOnly, table, td, th 
 import type { DupCluster } from '../types';
 
 export default function DuplicatesPage() {
-  const { t: tr, num } = useLocale();
+  const { t: tr, num, locale } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
   const allowed = canRead('tracks');
   const res = useResource<{ clusters?: DupCluster[] }>(allowed ? '/admin/duplicates' : null);
   const dups = res.data?.clusters ?? [];
   const writable = canWrite('tracks');
   const [undoIds, setUndoIds] = useState<string[]>([]);
+  /** One retained proposal per exact keep/merge plan; never treat 202 as success. */
+  const [approvalIds, setApprovalIds] = useState<Record<string, string>>({});
 
   async function undoMerge() {
     for (const id of undoIds) {
@@ -36,6 +38,8 @@ export default function DuplicatesPage() {
     const mergeIds = cluster.tracks.filter((track) => track.id !== keepId).map((track) => track.id);
     if (mergeIds.length === 0) return;
     const keep = cluster.tracks.find((track) => track.id === keepId);
+    const approvalKey = `${cluster.key}:${keepId}`;
+    const approvalId = approvalIds[approvalKey];
     setBusy(keepId);
     // Dry run first: merging is destructive, so show what will move (and to
     // which title) before touching a row.
@@ -57,15 +61,45 @@ export default function DuplicatesPage() {
     }));
     if (!confirmed) return;
     setBusy(keepId);
-    const out = await adminRequest<{ merged?: number; quarantinedIds?: string[]; keep?: { title?: string } }>('/admin/duplicates/merge', {
+    const out = await adminRequest<{
+      merged?: number;
+      quarantinedIds?: string[];
+      keep?: { title?: string };
+      requiresApproval?: boolean;
+      approvalId?: string;
+      status?: string;
+    }>('/admin/duplicates/merge', {
       method: 'POST',
-      body: { keepId, mergeIds },
+      body: approvalId ? { keepId, mergeIds, approvalId } : { keepId, mergeIds },
     });
     setBusy('');
-    if (out.ok && out.data?.quarantinedIds?.length) setUndoIds(out.data.quarantinedIds);
-    setMsg(out.ok
-      ? tr('msgMerged', { n: num(out.data?.merged ?? 0), title: out.data?.keep?.title ?? keep?.title ?? '' })
-      : (out.error ?? tr('error')));
+    if (!out.ok) {
+      setMsg(out.error ?? tr('error'));
+      return;
+    }
+    // HTTP 202 is only a proposal. Keep its id so a later click can execute the
+    // exact same plan after another admin approves it; merged=0 would be a lie.
+    if (out.data?.requiresApproval) {
+      const proposedId = out.data.approvalId ?? '';
+      if (!proposedId) {
+        setMsg(out.error ?? tr('error'));
+        return;
+      }
+      setApprovalIds((prev) => ({ ...prev, [approvalKey]: proposedId }));
+      setMsg(locale === 'fa'
+        ? `ادغام هنوز انجام نشد. درخواست ${proposedId} در وضعیت ${out.data.status ?? 'PENDING'} است؛ پس از تأیید مدیر دوم، همین عملیات را دوباره اجرا کنید تا همین approvalId ارسال شود.`
+        : `Nothing was merged. Approval ${proposedId} is ${out.data.status ?? 'PENDING'}; after a second admin approves it, repeat this action to resubmit the same approvalId.`);
+      return;
+    }
+    if (out.data?.quarantinedIds?.length) setUndoIds(out.data.quarantinedIds);
+    setApprovalIds((prev) => {
+      const next = { ...prev };
+      delete next[approvalKey];
+      return next;
+    });
+    setMsg(typeof out.data?.merged === 'number'
+      ? tr('msgMerged', { n: num(out.data.merged), title: out.data.keep?.title ?? keep?.title ?? '' })
+      : tr('msgFormOk', { label: out.data?.keep?.title ?? keep?.title ?? tr('keepMerge') }));
     res.retry();
   }
 

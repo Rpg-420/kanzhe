@@ -24,12 +24,6 @@ const API = (process.env.E2E_API_URL ?? 'http://127.0.0.1:4999').replace(/\/$/, 
 const WEB = (process.env.E2E_WEB_URL ?? 'http://127.0.0.1:3100').replace(/\/$/, '');
 
 const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
-const account = {
-  displayName: `Live E2E ${stamp}`,
-  email: `live-e2e-${stamp}@example.com`,
-  password: 'live-e2e-password-123',
-};
-const playlistTitle = `Live playlist ${stamp}`;
 
 /** Populated by `beforeAll`; a plain string so the test can skip, not fail. */
 let unreachable: string | null = null;
@@ -52,6 +46,16 @@ test.beforeAll(async ({ request }) => {
 test('register → create playlist → share → 404 → sign out, against the live API', async ({ page, request }) => {
   test.skip(unreachable !== null, unreachable ?? '');
   test.setTimeout(90_000);
+
+  // Playwright reuses module state on retry. Include the attempt so a retry can
+  // register instead of colliding with the account created by the failed try.
+  const attempt = `${stamp}-attempt-${test.info().retry + 1}`;
+  const account = {
+    displayName: `Live E2E ${attempt}`,
+    email: `live-e2e-${attempt}@example.com`,
+    password: 'live-e2e-password-123',
+  };
+  const playlistTitle = `Live playlist ${attempt}`;
 
   const registerForm = page.locator('form').filter({ has: page.locator('input[name="displayName"]') });
 

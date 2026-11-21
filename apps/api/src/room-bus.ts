@@ -75,68 +75,129 @@ function dsn(): string {
 let listenClient: Client | null = null;
 let publishClient: Client | null = null;
 let started = false;
-let unavailable = false;
+let generation = 0;
+let retryTimer: NodeJS.Timeout | null = null;
+let retryWake: (() => void) | null = null;
+let stopCurrent: (() => void) | null = null;
 
-/** No-op when there is no database (unit tests, local dev without Postgres). */
-export async function publishRoomEvent(event: RoomBusEvent): Promise<void> {
-  const connection = dsn();
-  if (!connection || unavailable) return;
+const RETRY_MIN_MS = 1_000;
+const RETRY_MAX_MS = 30_000;
+const STABLE_LISTEN_MS = 30_000;
+
+export function roomBusRetryDelay(attempt: number): number {
+  if (!Number.isFinite(attempt) || attempt <= 0) return RETRY_MIN_MS;
+  return Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.min(Math.floor(attempt), 20));
+}
+
+function dispatch(event: RoomBusEvent): void {
   try {
-    if (!publishClient) {
-      publishClient = new Client({ connectionString: connection });
-      await publishClient.connect();
-      publishClient.on('error', () => { publishClient = null; });
-    }
-    await publishClient.query('SELECT pg_notify($1, $2)', [CHANNEL, JSON.stringify(event)]);
+    if (event.kind === 'room') handlers.onRoom(event.roomId);
+    else if (event.kind === 'message') handlers.onMessage(event.roomId, event.message);
+    else if (event.kind === 'mute') handlers.onMute(event.roomId, event.userId, event.muted);
+    else if (event.kind === 'presence') handlers.onPresence(event.roomId, event.userId, event.online);
+    else handlers.onKick(event.userId, event.code, event.reason);
   } catch (err) {
-    // Losing the bus must never break the REST mutation that triggered it;
-    // the local sockets were already updated before publish was called.
-    console.warn('[room-bus] publish failed; this replica is local-only:', (err as Error)?.message ?? err);
-    publishClient = null;
+    console.warn('[room-bus] handler failed:', (err as Error)?.message ?? err);
   }
 }
 
-/** Start LISTEN once. Returns a stop() for graceful shutdown. */
+/** No-op only when no database is configured. Failures never disable future publishes. */
+export async function publishRoomEvent(event: RoomBusEvent): Promise<void> {
+  const connection = dsn();
+  if (!connection) return;
+  try {
+    if (!publishClient) {
+      const client = new Client({ connectionString: connection });
+      publishClient = client;
+      client.on('error', () => {
+        if (publishClient === client) publishClient = null;
+        void client.end().catch(() => {});
+      });
+      await client.connect();
+    }
+    await publishClient.query('SELECT pg_notify($1, $2)', [CHANNEL, JSON.stringify(event)]);
+  } catch (err) {
+    // Losing the bus must never break the REST mutation. Keep no poisoned client
+    // or permanent unavailable flag: the next publish opens a fresh connection.
+    console.warn('[room-bus] publish failed; this replica is local-only for now:', (err as Error)?.message ?? err);
+    const failed = publishClient;
+    publishClient = null;
+    if (failed) void failed.end().catch(() => {});
+  }
+}
+
+async function superviseListen(connection: string, runId: number, isActive: () => boolean): Promise<void> {
+  let failures = 0;
+  while (isActive()) {
+    const client = new Client({ connectionString: connection });
+    let connectedAt = 0;
+    let loseConnection!: () => void;
+    const lost = new Promise<void>((resolve) => { loseConnection = resolve; });
+    client.once('error', (err) => {
+      console.warn('[room-bus] LISTEN connection lost:', err?.message ?? err);
+      loseConnection();
+    });
+    client.once('end', loseConnection);
+    try {
+      await client.connect();
+      await client.query(`LISTEN ${CHANNEL}`);
+      listenClient = client;
+      connectedAt = Date.now();
+      client.on('notification', (message) => {
+        if (message.channel !== CHANNEL) return;
+        const event = parseRoomEvent(message.payload);
+        if (event) dispatch(event);
+      });
+      await lost;
+    } catch (err) {
+      if (isActive()) console.warn('[room-bus] LISTEN unavailable; retrying:', (err as Error)?.message ?? err);
+      loseConnection();
+    } finally {
+      if (listenClient === client) listenClient = null;
+      void client.end().catch(() => {});
+    }
+    if (!isActive()) break;
+    // Do not hammer Postgres when a connection drops immediately. A connection
+    // that stayed healthy earns a fresh backoff sequence on its next failure.
+    if (connectedAt && Date.now() - connectedAt >= STABLE_LISTEN_MS) failures = 0;
+    const delay = roomBusRetryDelay(failures);
+    failures += 1;
+    await new Promise<void>((resolve) => {
+      retryWake = resolve;
+      retryTimer = setTimeout(resolve, delay);
+      retryTimer.unref?.();
+    });
+    if (generation === runId) {
+      retryWake = null;
+      retryTimer = null;
+    }
+  }
+}
+
+/** Start a supervised LISTEN loop. Returns a stop() for graceful shutdown. */
 export async function startRoomBus(): Promise<() => void> {
   const connection = dsn();
-  if (started || !connection) return () => {};
+  if (!connection) return () => {};
+  if (started) return stopCurrent ?? (() => {});
   started = true;
-  try {
-    const client = new Client({ connectionString: connection });
-    await client.connect();
-    await client.query(`LISTEN ${CHANNEL}`);
-    client.on('notification', (message) => {
-      if (message.channel !== CHANNEL) return;
-      const event = parseRoomEvent(message.payload);
-      if (!event) return;
-      try {
-        if (event.kind === 'room') handlers.onRoom(event.roomId);
-        else if (event.kind === 'message') handlers.onMessage(event.roomId, event.message);
-        else if (event.kind === 'mute') handlers.onMute(event.roomId, event.userId, event.muted);
-        else if (event.kind === 'presence') handlers.onPresence(event.roomId, event.userId, event.online);
-        else handlers.onKick(event.userId, event.code, event.reason);
-      } catch (err) {
-        console.warn('[room-bus] handler failed:', (err as Error)?.message ?? err);
-      }
-    });
-    client.on('error', (err) => {
-      // A dropped LISTEN socket must not disable REST-side publishes on this
-      // replica; the next startRoomBus call can re-establish the subscription.
-      listenClient = null;
-      started = false;
-      console.warn('[room-bus] LISTEN connection lost:', err?.message ?? err);
-    });
-    listenClient = client;
-  } catch (err) {
-    unavailable = true;
-    console.warn('[room-bus] LISTEN unavailable; rooms are local-only:', (err as Error)?.message ?? err);
-  }
-  return () => {
-    listenClient?.end().catch(() => {});
-    publishClient?.end().catch(() => {});
+  const runId = ++generation;
+  const isActive = () => started && generation === runId;
+  const stop = () => {
+    if (generation !== runId) return;
+    started = false;
+    generation += 1;
+    stopCurrent = null;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+    const wake = retryWake;
+    retryWake = null;
+    wake?.();
+    if (listenClient) void listenClient.end().catch(() => {});
+    if (publishClient) void publishClient.end().catch(() => {});
     listenClient = null;
     publishClient = null;
-    started = false;
-    unavailable = false;
   };
+  stopCurrent = stop;
+  void superviseListen(connection, runId, isActive);
+  return stop;
 }

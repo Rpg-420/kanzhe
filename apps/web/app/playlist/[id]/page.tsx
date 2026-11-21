@@ -254,8 +254,10 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
       const a = document.createElement('a');
       a.href = url;
       a.download = `${data.title.replace(/[\\/:*?"<>|\r\n]+/g, '').trim().slice(0, 60) || 'playlist'}.${format}`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
       setMsg(tr('error'));
     }
@@ -284,7 +286,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
         </p>
       )}
 
-      {data && !undoDeleted && (
+      {status === 'ok' && data && !undoDeleted && (
         <>
           <header style={hero}>
             <div style={{ minWidth: 0 }}>

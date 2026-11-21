@@ -3,8 +3,9 @@
  * this module only reads real rows, talks to the Bot API and records the month
  * as delivered so a restart or a second replica cannot send it twice.
  */
+import crypto from 'node:crypto';
 import { prisma } from './db';
-import { getConfigFlag, setConfigValue } from './config';
+import { getConfigFlag } from './config';
 import { buildMonthlyRecap, formatRecapMessage, type RecapEvent } from './telegram-recap';
 
 export const RECAP_FLAG = 'monthlyRecapEnabled';
@@ -32,8 +33,6 @@ export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPu
 
   const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
   const key = recapSentKey(month);
-  const previous = await prisma.config.findUnique({ where: { key }, select: { value: true } });
-  if (previous) return { sent: 0, skipped: true, month };
 
   const links = await prisma.telegramLink.findMany({ select: { chatId: true }, take: 500 });
   if (links.length === 0) return { sent: 0, skipped: true, month };
@@ -61,6 +60,16 @@ export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPu
   const text = truncateMessage(formatRecapMessage(recap));
   if (!text) return { sent: 0, skipped: true, month };
 
+  // A unique Config insert is the atomic cross-replica delivery claim. Do this
+  // only after a real message exists so empty months do not leave a sent marker.
+  const claim = `sending:${crypto.randomUUID()}`;
+  try {
+    await prisma.config.create({ data: { key, value: claim } });
+  } catch (err) {
+    if ((err as { code?: string }).code === 'P2002') return { sent: 0, skipped: true, month };
+    throw err;
+  }
+
   let sent = 0;
   for (const link of links) {
     try {
@@ -77,6 +86,11 @@ export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPu
       // at least one delivery succeeded.
     }
   }
-  if (sent > 0) await setConfigValue(key, new Date().toISOString());
+  if (sent > 0) {
+    await prisma.config.updateMany({ where: { key, value: claim }, data: { value: new Date().toISOString() } });
+  } else {
+    // No delivery happened: release only our own claim so a later tick retries.
+    await prisma.config.deleteMany({ where: { key, value: claim } });
+  }
   return { sent, skipped: sent === 0, month };
 }

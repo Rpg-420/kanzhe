@@ -53,7 +53,7 @@ interface MetricsDashboard {
 }
 
 export default function MetricsPage() {
-  const { num, date, dateTime } = useLocale();
+  const { t: tr, num, date, dateTime } = useLocale();
   const { canRead } = useAdmin();
   const allowed = canRead('analytics');
   const res = useResource<MetricsDashboard>(allowed ? '/admin/metrics/dashboard' : null);
@@ -63,11 +63,11 @@ export default function MetricsPage() {
   const noPlays = series.every((point) => point.plays === 0);
 
   const cards = data ? ([
-    ['کاربران', data.counts.users],
-    ['آهنگ‌ها', data.counts.tracks],
-    ['پخش امروز', data.counts.playsToday],
-    ['صف مرده وب هوک', data.counts.webhookDlq],
-    ['خطاهای منبع (۲۴ ساعت)', data.counts.sourceFailures24h],
+    [tr('analyticsUsers'), data.counts.users],
+    [tr('analyticsTracks'), data.counts.tracks],
+    [tr('analyticsToday'), data.counts.playsToday],
+    [tr('webhooksTitle'), data.counts.webhookDlq],
+    [tr('colFailures24h'), data.counts.sourceFailures24h],
   ] as const) : [];
 
   return (
@@ -76,26 +76,26 @@ export default function MetricsPage() {
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {data !== null && data && (
         <AdminSection
-          title="داشبورد شاخص‌ها"
+          title={tr('adminNavMetrics')}
           actions={(
             <button
               type="button"
               onClick={res.retry}
               style={btnGhost}
-              title="تازه کردن شاخص‌ها"
-              aria-label="تازه کردن شاخص‌ها"
+              title={tr('retryAction')}
+              aria-label={tr('retryAction')}
             >
-              ↻ تازه کردن
+              ↻ {tr('retryAction')}
             </button>
           )}
         >
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', marginBottom: 12 }}>
             <span style={muted}>
-              آخرین بهروزرسانی: {dateTime(data.generatedAt)}
-              {res.status === 'loading' ? ' · در حال بهروزرسانی…' : ''}
+              {tr('colLastUsed')}: {dateTime(data.generatedAt)}
+              {res.status === 'loading' ? ` · ${tr('loading')}` : ''}
             </span>
             <span style={muted}>
-              بازه نمودار: {num(data.window.days)} روز ({date(`${data.window.from}T00:00:00`)} تا {date(`${data.window.to}T00:00:00`)})
+              {tr('analyticsByDay')}: {num(data.window.days)} ({date(`${data.window.from}T00:00:00`)} — {date(`${data.window.to}T00:00:00`)})
             </span>
           </div>
 
@@ -108,8 +108,8 @@ export default function MetricsPage() {
             ))}
           </div>
 
-          <h3 style={h3}>پخش به تفکیک روز</h3>
-          <div style={chart} dir="ltr" role="img" aria-label="نمودار پخش ۱۴ روز اخیر">
+          <h3 style={h3}>{tr('analyticsByDay')}</h3>
+          <div style={chart} dir="ltr" role="img" aria-label={tr('analyticsByDay')}>
             {series.map((point) => (
               <div
                 key={point.day}
@@ -121,19 +121,19 @@ export default function MetricsPage() {
               </div>
             ))}
           </div>
-          {noPlays && <p style={muted}>هیچ پخشی در بازه نمایش ثبت نشده است.</p>}
+          {noPlays && <p style={muted}>{tr('analyticsNoData')}</p>}
 
-          <h3 style={h3}>شمارنده‌های داخلی</h3>
+          <h3 style={h3}>{tr('adminNavMetrics')}</h3>
           {data.counters.length === 0 ? (
-            <p style={muted}>هیچ شمارنده‌ای تاکنون ثبت نشده است.</p>
+            <p style={muted}>{tr('analyticsNoData')}</p>
           ) : (
             <table style={table}>
-              <caption style={srOnly}>جدول شمارنده‌های داخلی و جزئیات برچسب</caption>
+              <caption style={srOnly}>{tr('adminNavMetrics')}</caption>
               <thead>
                 <tr>
-                  <th style={th}>نام شمارنده</th>
-                  <th style={th}>مجموع</th>
-                  <th style={th}>جزئیات برچسب</th>
+                  <th style={th}>{tr('colName')}</th>
+                  <th style={th}>{tr('colItems')}</th>
+                  <th style={th}>{tr('colMessage')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -153,9 +153,9 @@ export default function MetricsPage() {
                                 key={key}
                                 style={{ ...statCard, padding: '4px 8px', fontSize: 11 }}
                                 dir="ltr"
-                                title={key === '' ? 'بدون برچسب' : key}
+                                title={key === '' ? tr('dash') : key}
                               >
-                                {key === '' ? '(بدون برچسب)' : key}: <b>{num(count)}</b>
+                                {key === '' ? `(${tr('dash')})` : key}: <b>{num(count)}</b>
                               </span>
                             ))}
                           </div>

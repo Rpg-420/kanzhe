@@ -25,11 +25,23 @@ test('beforeDevCommand resolves to the repository root', () => {
   assert.ok(fs.existsSync(path.join(resolved, 'package.json')), `cwd is not the repo root: ${resolved}`);
 });
 
-test('the Tauri CSP blocks framing and restricts origins', () => {
+test('the Tauri CSP has exact, narrow directives and no executable escape hatches', () => {
   const csp = conf.app.security?.csp ?? '';
-  for (const directive of ["default-src 'self'", "frame-ancestors 'none'", "base-uri 'self'", "connect-src 'self'"]) {
-    assert.ok(csp.includes(directive), `CSP is missing ${directive}`);
+  const directives = new Map<string, string[]>();
+  for (const entry of csp.split(';').map((part) => part.trim()).filter(Boolean)) {
+    const [name, ...values] = entry.split(/\s+/);
+    assert.ok(!directives.has(name), `duplicate CSP directive: ${name}`);
+    directives.set(name, values);
   }
+  assert.deepEqual(directives.get('default-src'), ["'self'"]);
+  assert.deepEqual(directives.get('frame-ancestors'), ["'none'"]);
+  assert.deepEqual(directives.get('base-uri'), ["'self'"]);
+  assert.deepEqual(directives.get('form-action'), ["'self'"]);
+  assert.deepEqual(directives.get('connect-src'), ["'self'", 'ipc:', 'http://ipc.localhost']);
+  assert.ok(!csp.includes("'unsafe-eval'"), 'CSP permits eval');
+  assert.ok(!directives.get('script-src')?.includes('*'), 'scripts may load from any origin');
+  assert.ok(!directives.get('connect-src')?.includes('*'), 'connections may use any origin');
+  assert.ok(!directives.get('img-src')?.includes('https:'), 'images may load from any HTTPS origin');
 });
 
 test('capabilities are declared explicitly', () => {

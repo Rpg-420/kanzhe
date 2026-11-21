@@ -1,12 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateComment, COMMENT_MAX_AT_SECONDS, COMMENT_MAX_LENGTH } from './comments';
+import { validateComment, commentPage, COMMENT_MAX_AT_SECONDS, COMMENT_MAX_LENGTH } from './comments';
 
 /**
  * Pure validation for timed comments (no database). The interesting decisions
  * are the trim, the length ceiling, the integer/negative check and the clamp —
  * a comment must never point past the end of the track it annotates.
  */
+test('comment pages expose a cursor only when another bounded page exists', () => {
+  const rows = [{ id: 'c1' }, { id: 'c2' }, { id: 'c3' }];
+  assert.deepEqual(commentPage(rows, 2), { rows: [{ id: 'c1' }, { id: 'c2' }], nextCursor: 'c2' });
+  assert.deepEqual(commentPage(rows.slice(0, 2), 2), { rows: [{ id: 'c1' }, { id: 'c2' }], nextCursor: null });
+  assert.deepEqual(commentPage([], 100), { rows: [], nextCursor: null });
+});
+
 test('the body is trimmed before it is stored', () => {
   const result = validateComment({ atSeconds: 12, body: '  سلام دنیا  ' }, 200);
   assert.equal(result.ok, true);

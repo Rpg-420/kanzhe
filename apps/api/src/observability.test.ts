@@ -7,6 +7,7 @@ import {
   isValidRequestId,
   durationMs,
   formatAccessLog,
+  redactUrlSecrets,
   requestId,
   registerObservability,
   isValidCounterName,
@@ -37,6 +38,14 @@ test('durationMs converts hrtime nanoseconds to rounded milliseconds', () => {
   assert.equal(durationMs(0n, 1_500_000n), 1.5);
   assert.equal(durationMs(0n, 1_234_567n), 1.235);
   assert.equal(durationMs(10n, 10n), 0);
+});
+
+test('redactUrlSecrets redacts credential parameters without dropping filters', () => {
+  assert.equal(
+    redactUrlSecrets('/api/v1/admin/users?q=ali&access_token=secret-value&page=2'),
+    '/api/v1/admin/users?q=ali&access_token=%5Bredacted%5D&page=2',
+  );
+  assert.equal(redactUrlSecrets('/api/v1/tracks?q=peace'), '/api/v1/tracks?q=peace');
 });
 
 test('formatAccessLog emits only the five whitelisted fields', () => {

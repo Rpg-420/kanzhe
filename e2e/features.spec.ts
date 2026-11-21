@@ -36,7 +36,7 @@ test('a zero-hit search offers the server spelling correction', async ({ page })
   const dialog = page.getByRole('dialog', { name: /پالت فرمان|Command palette/ });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('combobox').fill('همایون شجر یان');
-  await expect(dialog.getByRole('button', { name: /همایون شجریان/ })).toBeVisible();
+  await expect(dialog.getByRole('option', { name: /همایون شجریان/ })).toBeVisible();
 });
 
 test('a public playlist shows reaction buttons and counts', async ({ page }) => {
@@ -55,4 +55,82 @@ test('a public playlist shows reaction buttons and counts', async ({ page }) => 
   const heart = page.getByRole('button', { name: /❤/ });
   await expect(heart).toBeVisible();
   await expect(heart).toContainText('۳');
+});
+
+test('an authenticated profile renders the account and active family profile', async ({ page }) => {
+  let profileAuthorization: string | undefined;
+  await page.addInitScript(() => localStorage.setItem('jm_token', 'e2e-profile-token'));
+  await page.route(/\/api\/v1\//, async (route) => {
+    const url = new URL(route.request().url());
+    const payloads: Record<string, unknown> = {
+      '/api/v1/auth/me': {
+        user: { id: 'user-e2e', displayName: 'کاربر آزمایشی', email: 'listener@example.com', role: 'user' },
+      },
+      '/api/v1/playlists': { playlists: [] },
+      '/api/v1/profiles': {
+        profiles: [{ id: 'profile-e2e', name: 'پروفایل آزمایشی', isDefault: true, kidMode: false }],
+      },
+      '/api/v1/profiles/profile-e2e/likes': { tracks: [] },
+      '/api/v1/profiles/profile-e2e/history': { tracks: [] },
+      '/api/v1/follows': { artists: [] },
+      '/api/v1/notifications': { notifications: [] },
+      '/api/v1/me/lastfm': {
+        configured: false,
+        linked: false,
+        counts: { pending: 0, sent: 0, failed: 0 },
+      },
+    };
+    if (url.pathname === '/api/v1/auth/me') {
+      profileAuthorization = route.request().headers().authorization;
+    }
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: payloads[url.pathname] ?? {},
+    });
+  });
+
+  await page.goto('/profile');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/پروفایل: کاربر آزمایشی|Profile: کاربر آزمایشی/);
+  const active = page.getByRole('button', { name: /پروفایل آزمایشی — این پروفایل را فعال کن/ });
+  await expect(active).toBeVisible();
+  await expect(active).toHaveAttribute('aria-pressed', 'true');
+  expect(profileAuthorization).toBe('Bearer e2e-profile-token');
+});
+
+test('an authenticated admin sees the users returned by the admin API', async ({ page }) => {
+  let usersAuthorization: string | undefined;
+  await page.addInitScript(() => localStorage.setItem('jm_token', 'e2e-admin-token'));
+  await page.route(/\/api\/v1\//, async (route) => {
+    const url = new URL(route.request().url());
+    const payloads: Record<string, unknown> = {
+      '/api/v1/auth/me': {
+        user: { id: 'admin-e2e', displayName: 'مدیر آزمایشی', role: 'superadmin', totpEnabled: true },
+      },
+      '/api/v1/admin/acl': { mine: { users: ['read', 'write'] } },
+      '/api/v1/admin/users': {
+        users: [{
+          id: 'user-e2e',
+          displayName: 'کاربر آزمایشی',
+          email: 'listener@example.com',
+          role: 'user',
+          followers: 2,
+          following: 3,
+        }],
+        total: 1,
+      },
+    };
+    if (url.pathname === '/api/v1/admin/users') {
+      usersAuthorization = route.request().headers().authorization;
+    }
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: payloads[url.pathname] ?? {},
+    });
+  });
+
+  await page.goto('/admin/users');
+  await expect(page.getByRole('cell', { name: 'listener@example.com' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'کاربر آزمایشی' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: /تغییر نقش: کاربر آزمایشی/ })).toHaveValue('user');
+  expect(usersAuthorization).toBe('Bearer e2e-admin-token');
 });

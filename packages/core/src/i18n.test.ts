@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   dir,
   formatDate,
@@ -52,6 +53,28 @@ test('every locale defines every key (no missing translations)', () => {
         `missing ${locale}.${key}`,
       );
     }
+  }
+});
+
+test('catalog sources contain no duplicate keys', () => {
+  const source = readFileSync(new URL('./messages.ts', import.meta.url), 'utf8');
+  const catalogKeys = (startMarker: string, endMarker: string): string[] => {
+    const start = source.indexOf(startMarker);
+    assert.notEqual(start, -1, `missing catalog start: ${startMarker}`);
+    const end = source.indexOf(endMarker, start + startMarker.length);
+    assert.notEqual(end, -1, `missing catalog end: ${endMarker}`);
+    return [...source.slice(start + startMarker.length, end).matchAll(
+      /^ {2}(?:'([^']+)'|"([^"]+)"|([A-Za-z_$][\w$]*))\s*:/gm,
+    )].map((match) => match[1] ?? match[2] ?? match[3]);
+  };
+
+  for (const [locale, start, end] of [
+    ['fa', 'const fa = {', 'export type MessageKey'],
+    ['en', 'const en: Record<MessageKey, string> = {', 'export const messages'],
+  ] as const) {
+    const keys = catalogKeys(start, end);
+    const duplicates = [...new Set(keys.filter((key, index) => keys.indexOf(key) !== index))];
+    assert.deepEqual(duplicates, [], `${locale} catalog contains duplicate keys`);
   }
 });
 

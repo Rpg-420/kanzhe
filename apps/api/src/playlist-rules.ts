@@ -169,14 +169,16 @@ export function buildRuleQuery(rule: PlaylistRuleSpec, now: Date = new Date()): 
  * Track ids for a rule, in playlist order. Bounded twice: `take: limit` on the
  * final read, and `PLAY_COUNT_CAP` on the aggregate that feeds it.
  */
-async function resolveTrackIds(rule: PlaylistRuleSpec, q: RuleQuery): Promise<string[]> {
+type RuleDb = Pick<Prisma.TransactionClient, 'track' | 'playEvent'>;
+
+async function resolveTrackIds(rule: PlaylistRuleSpec, q: RuleQuery, db: RuleDb = prisma): Promise<string[]> {
   const needsCount = q.byPlayCount || q.minPlays > 0;
   if (!needsCount) {
-    const tracks = await prisma.track.findMany({ where: q.where, orderBy: q.orderBy, take: q.take, select: { id: true } });
+    const tracks = await db.track.findMany({ where: q.where, orderBy: q.orderBy, take: q.take, select: { id: true } });
     return tracks.map((t) => t.id);
   }
 
-  const grouped = await prisma.playEvent.groupBy({
+  const grouped = await db.playEvent.groupBy({
     by: ['trackId'],
     where: {
       ...(q.playsSince ? { playedAt: { gte: q.playsSince } } : {}),
@@ -195,11 +197,11 @@ async function resolveTrackIds(rule: PlaylistRuleSpec, q: RuleQuery): Promise<st
     // The aggregate has the order; the Track read only confirms the rows still
     // exist (a row may be deleted between the two statements).
     const top = ids.slice(0, q.take);
-    const rows = await prisma.track.findMany({ where: { ...q.where, id: { in: top } }, select: { id: true } });
+    const rows = await db.track.findMany({ where: { ...q.where, id: { in: top } }, select: { id: true } });
     const present = new Set(rows.map((r) => r.id));
     return top.filter((id) => present.has(id));
   }
-  const rows = await prisma.track.findMany({
+  const rows = await db.track.findMany({
     where: { ...q.where, id: { in: ids } },
     orderBy: q.orderBy,
     take: q.take,
@@ -226,50 +228,51 @@ export function ruleAutoKind(ruleId: string): string {
  * Returns null when the rule does not exist; throws when the stored rule JSON no
  * longer validates (an operator-edited row must not be silently ignored).
  */
-export async function runRule(ruleId: string): Promise<{ playlistId: string; tracks: number } | null> {
-  const row = await prisma.playlistRule.findUnique({
-    where: { id: ruleId },
-    select: { id: true, name: true, ownerId: true, rule: true },
-  });
-  if (!row) return null;
-
-  const parsed = parseRule(row.rule);
-  if (!parsed.ok) throw new Error(`Stored rule is invalid: ${parsed.error}`);
-
-  const q = buildRuleQuery(parsed.rule);
-  const trackIds = await resolveTrackIds(parsed.rule, q);
-
-  const coverUrl = trackIds.length > 0
-    ? (await prisma.track.findFirst({ where: { id: trackIds[0] }, select: { coverUrl: true } }))?.coverUrl ?? null
-    : null;
-  const title = row.name.slice(0, RULE_NAME_MAX);
-  const data = {
-    title,
-    description: trackIds.length > 0 ? DESCRIPTION : DESCRIPTION_EMPTY,
-    coverUrl,
-    isPublic: true,
-  };
-
-  const autoKind = ruleAutoKind(row.id);
-  // The schema only indexes (isAuto, autoKind), so two concurrent runs of the
-  // same rule could each create a playlist. Serialise read-or-create with a
-  // deterministic transaction-scoped advisory lock (the equivalent of a unique
-  // constraint here): a scheduler tick and an admin "run now" then share one
-  // playlist instead of publishing duplicates.
-  const lockId = [...autoKind].reduce((hash, ch) => (hash * 31 + ch.charCodeAt(0)) | 0, 0);
-  const playlist = await prisma.$transaction(async (tx) => {
-    // `$executeRaw` returns an affected-row count, so the function's `void`
-    // column is never deserialised (Prisma cannot map void through $queryRaw).
+export async function runRule(
+  ruleId: string,
+  claim?: { expectedLastRunAt: Date | null },
+): Promise<{ playlistId: string; tracks: number } | null> {
+  const lockId = [...`playlist-rule:${ruleId}`].reduce((hash, ch) => (hash * 31 + ch.charCodeAt(0)) | 0, 0);
+  return prisma.$transaction(async (tx) => {
+    // Scheduler and "run now" use the same lock. A scheduler claimant rechecks
+    // its stale snapshot after waiting, instead of writing lastRunAt up front.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockId})`;
-    const existing = await tx.playlist.findFirst({ where: { isAuto: true, autoKind }, select: { id: true } });
-    return existing
-      ? tx.playlist.update({ where: { id: existing.id }, data })
-      : tx.playlist.create({ data: { ownerId: row.ownerId, isAuto: true, autoKind, ...data } });
-  });
+    const row = await tx.playlistRule.findUnique({
+      where: { id: ruleId },
+      select: { id: true, name: true, ownerId: true, rule: true, enabled: true, lastRunAt: true },
+    });
+    if (!row) return null;
+    if (claim && (
+      !row.enabled
+      || (row.lastRunAt === null) !== (claim.expectedLastRunAt === null)
+      || (row.lastRunAt !== null && claim.expectedLastRunAt !== null && row.lastRunAt.getTime() !== claim.expectedLastRunAt.getTime())
+    )) return null;
 
-  // Keep the playlist id stable; swap the contents atomically so a crash
-  // between delete and insert cannot publish an empty list.
-  await prisma.$transaction(async (tx) => {
+    const parsed = parseRule(row.rule);
+    if (!parsed.ok) throw new Error(`Stored rule is invalid: ${parsed.error}`);
+
+    const q = buildRuleQuery(parsed.rule);
+    const trackIds = await resolveTrackIds(parsed.rule, q, tx);
+
+    const coverUrl = trackIds.length > 0
+      ? (await tx.track.findFirst({ where: { id: trackIds[0] }, select: { coverUrl: true } }))?.coverUrl ?? null
+      : null;
+    const title = row.name.slice(0, RULE_NAME_MAX);
+    const data = {
+      title,
+      description: trackIds.length > 0 ? DESCRIPTION : DESCRIPTION_EMPTY,
+      coverUrl,
+      isPublic: true,
+    };
+
+    const autoKind = ruleAutoKind(row.id);
+    const existing = await tx.playlist.findFirst({ where: { isAuto: true, autoKind }, select: { id: true } });
+    const playlist = existing
+      ? await tx.playlist.update({ where: { id: existing.id }, data })
+      : await tx.playlist.create({ data: { ownerId: row.ownerId, isAuto: true, autoKind, ...data } });
+
+    // Keep the playlist id stable; a failed step rolls back both the item swap
+    // and lastRunAt, so the next sweep retries instead of treating it as done.
     await tx.playlistItem.deleteMany({ where: { playlistId: playlist.id } });
     if (trackIds.length > 0) {
       await tx.playlistItem.createMany({
@@ -277,9 +280,9 @@ export async function runRule(ruleId: string): Promise<{ playlistId: string; tra
         skipDuplicates: true,
       });
     }
+    await tx.playlistRule.update({ where: { id: row.id }, data: { lastRunAt: new Date() } });
+    return { playlistId: playlist.id, tracks: trackIds.length };
   });
-  await prisma.playlistRule.update({ where: { id: row.id }, data: { lastRunAt: new Date() } });
-  return { playlistId: playlist.id, tracks: trackIds.length };
 }
 
 /** `daily` after 20 h, `weekly` after 6 days, `manual` never. At most 5 per tick. */
@@ -303,17 +306,10 @@ export async function runDuePlaylistRules(now: Date = new Date()): Promise<numbe
   });
   let ran = 0;
   for (const rule of due) {
-    // Claim the rule before doing any work: the conditional update is keyed on
-    // the `lastRunAt` we just read, so a second replica (or a concurrent admin
-    // run) that sees the same due row loses the race and skips it instead of
-    // creating the same auto-playlist twice.
-    const claim = await prisma.playlistRule.updateMany({
-      where: { id: rule.id, enabled: true, lastRunAt: rule.lastRunAt },
-      data: { lastRunAt: new Date() },
-    });
-    if (claim.count === 0) continue;
+    // The lock inside runRule is the claim. Its expected-lastRunAt recheck
+    // prevents a queued duplicate sweep from running after a competing success.
     try {
-      const result = await runRule(rule.id);
+      const result = await runRule(rule.id, { expectedLastRunAt: rule.lastRunAt });
       if (result) ran += 1;
     } catch (err) {
       // One broken rule must not stop the others; the scheduler reports the count.

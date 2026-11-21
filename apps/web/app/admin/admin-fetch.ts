@@ -51,8 +51,15 @@ export async function adminDownload(path: string, filename: string): Promise<boo
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
+    a.style.display = 'none';
+    // Firefox/Safari can ignore clicks on detached anchors. Keep the object URL
+    // alive past the click so the browser has time to start reading the blob.
+    document.body.appendChild(a);
     a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+      a.remove();
+    }, 1000);
     return true;
   } catch {
     return false;

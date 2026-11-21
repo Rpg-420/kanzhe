@@ -19,19 +19,22 @@ export default function AuditPage() {
   const { canRead, canWrite, setMsg } = useAdmin();
   const allowed = canRead('audit');
   const PAGE = 50;
+  const AUDIT_EXPORT_LIMIT = 1000;
   const audit = useResource<{ entries?: AuditRow[]; total?: number }>(allowed ? `/admin/audit?limit=${PAGE}` : null);
   const retention = useResource<{ days?: number }>(allowed ? '/admin/audit/retention' : null);
   const [entries, setEntries] = useState<AuditRow[]>([]);
   const [total, setTotal] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState('');
-  const [auditDays, setAuditDays] = useState(0);
+  const [exhausted, setExhausted] = useState(false);
+  const [auditDays, setAuditDays] = useState<number | null>(0);
 
   useEffect(() => {
     if (!audit.data) return;
     setEntries(audit.data.entries ?? []);
     setTotal(typeof audit.data.total === 'number' ? audit.data.total : null);
     setMoreError('');
+    setExhausted(false);
   }, [audit.data]);
 
   async function loadMore() {
@@ -43,15 +46,18 @@ export default function AuditPage() {
       setMoreError(res.error ?? tr('error'));
       return;
     }
-    setEntries((prev) => [...prev, ...(res.data?.entries ?? [])]);
+    const incoming = res.data.entries ?? [];
+    const seen = new Set(entries.map((entry) => entry.id));
+    const additions = incoming.filter((entry) => !seen.has(entry.id));
+    if (incoming.length < PAGE || additions.length === 0) setExhausted(true);
+    if (additions.length) setEntries((prev) => [...prev, ...additions]);
     if (typeof res.data.total === 'number') setTotal(res.data.total);
   }
 
-  const shownLabel = locale === 'fa'
-    ? `نمایش ${num(entries.length)} از ${num(total ?? entries.length)}`
-    : `Showing ${num(entries.length)} of ${num(total ?? entries.length)}`;
-  const moreLabel = locale === 'fa' ? 'بارگذاری بیشتر' : 'Load more';
-  const hasMore = total !== null ? entries.length < total : entries.length >= PAGE;
+  // Without a server total there is no honest "more" signal; old servers stay
+  // capped instead of re-appending page 1 forever.
+  const shownLabel = `${tr('colItems')}: ${num(entries.length)}${total !== null ? ` / ${num(total)}` : ''}`;
+  const hasMore = !exhausted && total !== null && entries.length < total;
 
   // The saved policy is the server's; the input only holds the edit in progress.
   useEffect(() => {
@@ -64,7 +70,7 @@ export default function AuditPage() {
   }
 
   async function exportAudit() {
-    const ok = await adminDownload('/admin/audit/export?limit=1000', `jamio-audit-${new Date().toISOString().slice(0, 10)}.csv`);
+    const ok = await adminDownload(`/admin/audit/export?limit=${AUDIT_EXPORT_LIMIT}`, `jamio-audit-${new Date().toISOString().slice(0, 10)}.csv`);
     if (!ok) setMsg(tr('msgExportFailed'));
   }
 
@@ -72,8 +78,9 @@ export default function AuditPage() {
     // `Number('')` is 0, and the server reads 0 as "keep forever" — clearing the
     // field silently switched the audit purge policy off. A blank/invalid entry
     // is now a no-op with a message instead of a destructive default.
-    if (!Number.isInteger(auditDays) || auditDays < 1) {
-      setMsg(tr('retentionInvalid'));
+    // Zero is the server's explicit keep-forever policy; blanks are invalid.
+    if (auditDays === null || !Number.isInteger(auditDays) || auditDays < 0) {
+      setMsg(locale === 'fa' ? 'روزها باید عددی صحیح و صفر یا بیشتر باشد؛ صفر یعنی همیشه.' : 'Days must be a whole number of zero or more; zero means forever.');
       return;
     }
     setMsg('');
@@ -102,7 +109,12 @@ export default function AuditPage() {
       {audit.data !== null && (
         <AdminSection
           title={tr('auditTitle', { n: num(total ?? entries.length) })}
-          actions={<button style={btnGhost} onClick={() => void exportAudit()}>{tr('exportCsv')}</button>}
+          actions={(
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span style={muted}>{`${tr('resultLimit')}: ${num(AUDIT_EXPORT_LIMIT)}`}</span>
+              <button style={btnGhost} onClick={() => void exportAudit()}>{tr('exportCsv')}</button>
+            </span>
+          )}
         >
           <p style={{ ...muted, marginTop: 0 }}>{tr('auditDesc')}</p>
           <p style={{ ...muted, marginTop: 0 }}>{shownLabel}</p>
@@ -128,7 +140,7 @@ export default function AuditPage() {
           {hasMore && (
             <div style={{ marginTop: 10 }}>
               <button style={btnGhost} disabled={loadingMore} onClick={() => void loadMore()}>
-                {loadingMore ? '…' : moreLabel}
+                {loadingMore ? '…' : tr('next')}
               </button>
             </div>
           )}
@@ -138,9 +150,9 @@ export default function AuditPage() {
               <input
                 id="audit-retention"
                 type="number"
-                min={1}
-                value={auditDays}
-                onChange={(e) => setAuditDays(Number(e.target.value))}
+                min={0}
+                value={auditDays ?? ''}
+                onChange={(e) => setAuditDays(e.target.value === '' ? null : Number(e.target.value))}
                 style={{ ...input, width: 90 }}
               />
               <button style={btnGhost} onClick={() => void saveRetention()}>{tr('save')}</button>

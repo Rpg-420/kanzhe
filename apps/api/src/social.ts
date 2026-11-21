@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { hasPersonalAccess } from './acl';
+import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { asBool } from './lib';
 
 /** Follow-radar: فالو هنرمند → اعلانهای ریلیز از جدول واقعی Track، بدون عدد ساختگی. */
@@ -12,8 +12,13 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     return user && hasPersonalAccess(user) ? user : null;
   }
 
+  async function writer(req: { headers: Record<string, string | string[] | undefined> }) {
+    const user = await userFromRequest(req);
+    return user && hasPersonalWrite(user) ? user : null;
+  }
+
   app.post('/api/v1/artists/:id/follow', async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     const artist = await prisma.artist.findUnique({ where: { id } });
@@ -27,7 +32,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/v1/artists/:id/follow', async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     await prisma.artistFollow.deleteMany({ where: { userId: user.id, artistId: id } });
@@ -91,7 +96,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
 
   /** Push this device's playback state so another device can pick it up. */
   app.put('/api/v1/sync', async (req, reply) => {
-    const user = await me(req);
+    const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const body = (req.body ?? {}) as Record<string, unknown>;
     const data = {

@@ -8,10 +8,19 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
+import { hasPersonalAccess, hasPersonalWrite } from './acl';
 
 const ACTIVITY_WINDOW_DAYS = 90;
 const PUBLIC_PLAYLIST_LIMIT = 12;
 const FEED_LIMIT = 50;
+const FOLLOW_DEFAULT_LIMIT = 50;
+const FOLLOW_MAX_LIMIT = 100;
+
+function followPageLimit(raw: unknown): number {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return FOLLOW_DEFAULT_LIMIT;
+  const parsed = Number(raw);
+  return parsed > 0 ? Math.min(parsed, FOLLOW_MAX_LIMIT) : FOLLOW_DEFAULT_LIMIT;
+}
 
 type Viewer = Awaited<ReturnType<typeof userFromRequest>>;
 
@@ -54,6 +63,15 @@ async function activityFor(userId: string) {
 
 export async function registerUserRoutes(app: FastifyInstance) {
   const viewerOf = (req: { headers: Record<string, string | string[] | undefined> }): Promise<Viewer> => userFromRequest(req);
+
+  const writerOf = async (req: { headers: Record<string, string | string[] | undefined> }): Promise<Viewer> => {
+    const viewer = await viewerOf(req);
+    return viewer && hasPersonalWrite(viewer) ? viewer : null;
+  };
+  const readerOf = async (req: { headers: Record<string, string | string[] | undefined> }): Promise<Viewer> => {
+    const viewer = await viewerOf(req);
+    return viewer && hasPersonalAccess(viewer) ? viewer : null;
+  };
 
   app.get('/api/v1/users/:id', async (req, reply) => {
     const viewer = await viewerOf(req);
@@ -101,30 +119,68 @@ export async function registerUserRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
     if (!user) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    const query = (req.query ?? {}) as Record<string, unknown>;
+    const limit = followPageLimit(query.limit);
+    if (query.cursor !== undefined && (typeof query.cursor !== 'string' || !query.cursor)) {
+      return reply.code(400).send({ error: 'Invalid cursor.' });
+    }
+    const cursor = typeof query.cursor === 'string' ? query.cursor : null;
+    if (cursor) {
+      const anchor = await prisma.userFollow.findUnique({
+        where: { followerId_followingId: { followerId: cursor, followingId: id } },
+        select: { followerId: true },
+      });
+      if (!anchor) return reply.code(400).send({ error: 'Invalid cursor.' });
+    }
     const rows = await prisma.userFollow.findMany({
       where: { followingId: id },
-      orderBy: { since: 'desc' },
-      take: 100,
+      orderBy: [{ since: 'desc' }, { followerId: 'asc' }],
+      ...(cursor ? { cursor: { followerId_followingId: { followerId: cursor, followingId: id } }, skip: 1 } : {}),
+      take: limit + 1,
       include: { follower: { select: { id: true, displayName: true } } },
     });
-    return { users: rows.map((row) => ({ ...row.follower, since: row.since })) };
+    const page = rows.slice(0, limit);
+    const hasMore = rows.length > limit;
+    return {
+      users: page.map((row) => ({ ...row.follower, since: row.since })),
+      nextCursor: hasMore && page.length > 0 ? page[page.length - 1]!.followerId : null,
+    };
   });
 
   app.get('/api/v1/users/:id/following', async (req, reply) => {
     const { id } = req.params as { id: string };
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
     if (!user) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    const query = (req.query ?? {}) as Record<string, unknown>;
+    const limit = followPageLimit(query.limit);
+    if (query.cursor !== undefined && (typeof query.cursor !== 'string' || !query.cursor)) {
+      return reply.code(400).send({ error: 'Invalid cursor.' });
+    }
+    const cursor = typeof query.cursor === 'string' ? query.cursor : null;
+    if (cursor) {
+      const anchor = await prisma.userFollow.findUnique({
+        where: { followerId_followingId: { followerId: id, followingId: cursor } },
+        select: { followingId: true },
+      });
+      if (!anchor) return reply.code(400).send({ error: 'Invalid cursor.' });
+    }
     const rows = await prisma.userFollow.findMany({
       where: { followerId: id },
-      orderBy: { since: 'desc' },
-      take: 100,
+      orderBy: [{ since: 'desc' }, { followingId: 'asc' }],
+      ...(cursor ? { cursor: { followerId_followingId: { followerId: id, followingId: cursor } }, skip: 1 } : {}),
+      take: limit + 1,
       include: { following: { select: { id: true, displayName: true } } },
     });
-    return { users: rows.map((row) => ({ ...row.following, since: row.since })) };
+    const page = rows.slice(0, limit);
+    const hasMore = rows.length > limit;
+    return {
+      users: page.map((row) => ({ ...row.following, since: row.since })),
+      nextCursor: hasMore && page.length > 0 ? page[page.length - 1]!.followingId : null,
+    };
   });
 
   app.post('/api/v1/users/:id/follow', async (req, reply) => {
-    const viewer = await viewerOf(req);
+    const viewer = await writerOf(req);
     if (!viewer) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     if (id === viewer.id) return reply.code(400).send({ error: 'نمی‌توانی خودت را دنبال کنی.' });
@@ -139,7 +195,7 @@ export async function registerUserRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/v1/users/:id/follow', async (req, reply) => {
-    const viewer = await viewerOf(req);
+    const viewer = await writerOf(req);
     if (!viewer) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     await prisma.userFollow.deleteMany({ where: { followerId: viewer.id, followingId: id } });
@@ -148,7 +204,7 @@ export async function registerUserRoutes(app: FastifyInstance) {
 
   /** Opt in/out of publishing likes and plays on the public profile + feed. */
   app.put('/api/v1/me/activity', async (req, reply) => {
-    const viewer = await viewerOf(req);
+    const viewer = await writerOf(req);
     if (!viewer) return reply.code(401).send({ error: 'unauthenticated' });
     const body = (req.body ?? {}) as { showActivity?: unknown };
     if (typeof body.showActivity !== 'boolean') return reply.code(400).send({ error: 'showActivity باید true یا false باشد.' });
@@ -161,7 +217,7 @@ export async function registerUserRoutes(app: FastifyInstance) {
    * people who opted in. A private account contributes playlists only.
    */
   app.get('/api/v1/feed', async (req, reply) => {
-    const viewer = await viewerOf(req);
+    const viewer = await readerOf(req);
     if (!viewer) return reply.code(401).send({ error: 'unauthenticated' });
 
     const follows = await prisma.userFollow.findMany({

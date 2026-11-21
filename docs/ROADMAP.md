@@ -6,11 +6,12 @@
 > Legend: `[x]` shipped · `[scaffold]` skeleton committed, not wired end-to-end ·
 > `[ ]` not started.
 
-> **Canonical test count:** the latest recorded full green run is **687 tests**
-> (core 147, sourcer 47, ui 3, api 480, api-types 10). The per-sprint "Verified" notes below
-> captured the count at the moment each phase shipped — they are historical
-> snapshots, not a running tally. [CHANGELOG.md](../CHANGELOG.md) is the
-> authoritative, dated verification record.
+> **Canonical unit/integration test count:** **712 tests** in the latest verified
+> full green run (core 148, sourcer 47, ui 3, api 503, desktop 11). Playwright
+> E2E specs are a separate suite (**11 passing**) and are not included in this
+> total. The per-sprint "Verified" notes below captured the count at the moment
+> each phase shipped; CI remains authoritative for green status.
+> [CHANGELOG.md](../CHANGELOG.md) is the authoritative, dated verification record.
 
 ## Phase 0 — Bootstrap ✅ DONE
 
@@ -374,7 +375,7 @@ downgrade and the bot's Persian replies (script long-polls Telegram).
 - Brand: **Jamio Music / جامیو موزیک**
 - License: **AGPL-3.0**
 - Default locale: **fa-IR, RTL-first** (English secondary)
-- Design system: see docs/UI-UX.md (Vazirmatn/Estedad, FarsiUI kit, unslop gate, lahne-man tone rules)
+- Design system: see docs/UI-UX.md (Vazirmatn/Estedad, FarsiUI kit, manual unslop review, lahne-man tone rules)
 - Full admin + automation surface is v1, not an afterthought (see docs/ADMIN.md)
 
 ## Operational notes (added 2026-10-16)

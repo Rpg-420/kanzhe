@@ -4,13 +4,13 @@
  * /admin/webhooks — endpoints and their dead-letter queue.
  * Reads only `/admin/webhooks` and `/admin/webhooks/deliveries/dead`.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, muted, srOnly, table, td, th } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, msgStyle, muted, srOnly, table, td, th } from '../admin-ui';
 import type { DeliveryRow, WebhookRow } from '../types';
 
 export default function WebhooksPage() {
@@ -25,6 +25,12 @@ export default function WebhooksPage() {
 
   const [editHookId, setEditHookId] = useState('');
   const [webhookEvents, setWebhookEvents] = useState<Record<string, string>>({});
+  const [rotatedSecret, setRotatedSecret] = useState('');
+  useEffect(() => {
+    if (!rotatedSecret) return;
+    const timer = window.setTimeout(() => setRotatedSecret(''), 60_000);
+    return () => window.clearTimeout(timer);
+  }, [rotatedSecret]);
 
   function reload() {
     hooks.retry();
@@ -65,17 +71,21 @@ export default function WebhooksPage() {
   }
 
   /**
-   * Rotate the signing secret. The API returns it exactly once (like an API key),
-   * so it is shown in the status line and never cached in the panel state.
+   * Rotate the signing secret. Keep the one-time value out of the shared route
+   * message, and discard it when the operator is done or after one minute.
    */
   async function rotateWebhookSecret(id: string) {
     if (!window.confirm(tr('confirmRotateSecret'))) return;
+    setRotatedSecret('');
     setBusy(id);
     const out = await adminRequest<{ secret?: string }>(`/admin/webhooks/${id}/rotate-secret`, { method: 'POST' });
     setBusy('');
-    setMsg(out.ok
-      ? tr('webhookSecretRotated', { secret: String(out.data?.secret ?? '') })
-      : (out.error ?? tr('error')));
+    if (out.ok) {
+      setRotatedSecret(out.data?.secret ?? '');
+      setMsg('');
+    } else {
+      setMsg(out.error ?? tr('error'));
+    }
     reload();
   }
 
@@ -111,8 +121,13 @@ export default function WebhooksPage() {
   }
 
   async function retryDueDeliveries() {
+    // This can enqueue more than the visible 20-row DLQ sample; make the bulk
+    // action explicit and report the server's actual retry count afterwards.
+    if (!window.confirm(`${tr('retryAllDue')}: ${num(deadDeliveries.length)}`)) return;
     const out = await adminRequest<{ retried?: number }>('/admin/webhooks/deliveries/retry-due', { method: 'POST' });
-    setMsg(out.ok ? tr('msgRetriedDue', { n: num(out.data?.retried ?? 0) }) : (out.error ?? tr('error')));
+    setMsg(out.ok && typeof out.data?.retried === 'number'
+      ? tr('msgRetriedDue', { n: num(out.data.retried) })
+      : (out.error ?? tr('error')));
     reload();
   }
 
@@ -124,16 +139,24 @@ export default function WebhooksPage() {
       {hooks.data !== null && (
         <AdminSection title={tr('webhooksTitle')}>
           <p style={{ ...muted, marginTop: 0 }}>{tr('webhooksDesc')}</p>
-          <form onSubmit={(e) => {
-            e.preventDefault();
-            const fd = new FormData(e.currentTarget);
-            void createWebhook(String(fd.get('url') ?? ''), String(fd.get('secret') ?? ''), String(fd.get('events') ?? ''));
-          }} style={{ display: writable ? 'flex' : 'none', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            <input name="url" aria-label={tr('colUrl')} placeholder="https://example.com/hook" dir="ltr" style={input} required />
-            <input name="secret" aria-label={tr('secretPlaceholder')} placeholder={tr('secretPlaceholder')} dir="ltr" style={{ ...input, maxWidth: 200 }} />
-            <input name="events" aria-label={tr('eventsPlaceholder')} placeholder={tr('eventsPlaceholder')} defaultValue="ingest.completed,download.fulfilled" dir="ltr" style={{ ...input, maxWidth: 320 }} />
-            <button style={btn}>{tr('add')}</button>
-          </form>
+          {rotatedSecret && (
+            <div role="status" style={{ ...msgStyle, display: 'flex', gap: 10, alignItems: 'center', marginBottom: 10 }}>
+              <span style={{ direction: 'ltr', wordBreak: 'break-all', flex: 1 }}>{tr('webhookSecretRotated', { secret: rotatedSecret })}</span>
+              <button type="button" style={btnGhost} onClick={() => setRotatedSecret('')}>{tr('close')}</button>
+            </div>
+          )}
+          {writable && (
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              const fd = new FormData(e.currentTarget);
+              void createWebhook(String(fd.get('url') ?? ''), String(fd.get('secret') ?? ''), String(fd.get('events') ?? ''));
+            }} style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+              <input name="url" aria-label={tr('colUrl')} placeholder="https://example.com/hook" dir="ltr" style={input} required />
+              <input name="secret" aria-label={tr('secretPlaceholder')} placeholder={tr('secretPlaceholder')} dir="ltr" style={{ ...input, maxWidth: 200 }} />
+              <input name="events" aria-label={tr('eventsPlaceholder')} placeholder={tr('eventsPlaceholder')} defaultValue="ingest.completed,download.fulfilled" dir="ltr" style={{ ...input, maxWidth: 320 }} />
+              <button style={btn}>{tr('add')}</button>
+            </form>
+          )}
           <table style={table} aria-labelledby="webhooks-caption">
             <caption id="webhooks-caption" style={srOnly}>{tr('webhooksTitle')}</caption>
             <thead><tr>
@@ -145,7 +168,7 @@ export default function WebhooksPage() {
               <tr key={w.id}>
                 <td style={{ ...td, direction: 'ltr' }}>{w.url}</td>
                 <td style={{ ...td, color: w.lastStatus && w.lastStatus >= 200 && w.lastStatus < 300 ? 'var(--accent)' : '#e05565' }}>
-                  {w.lastStatus === null ? tr('notSent') : String(w.lastStatus)}
+                  {w.lastStatus === null ? tr('notSent') : num(w.lastStatus)}
                 </td>
                 <td style={td}>
                   {writable && <button style={btnGhost} disabled={busy === w.id} onClick={() => void testWebhook(w.id)}>{busy === w.id ? '…' : tr('testAction')}</button>}{' '}
@@ -172,7 +195,7 @@ export default function WebhooksPage() {
           <div style={{ marginTop: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <b>{tr('dlqTitle', { n: num(deadDeliveries.length) })}</b>
-              {writable && <button style={btnGhost} onClick={() => void retryDueDeliveries()}>{tr('retryAllDue')}</button>}
+              {writable && <button style={btnGhost} disabled={deadDeliveries.length === 0} onClick={() => void retryDueDeliveries()}>{tr('retryAllDue')}</button>}
             </div>
             <table style={table} aria-labelledby="dlq-caption">
               <caption id="dlq-caption" style={srOnly}>{tr('dlqTitle', { n: num(deadDeliveries.length) })}</caption>

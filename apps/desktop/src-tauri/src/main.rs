@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
 
 /// Menu id of the "change server address" item, matched in `dispatch`.
 const CHANGE_SERVER: &str = "change-server";
@@ -32,31 +32,13 @@ const MAIN_WINDOW: &str = "main";
 /// the API's TypeScript constants.
 const AUDIO_EXTENSIONS: [&str; 9] = ["mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "weba"];
 
-/// The shell is a plain webview loader: `dist/index.html` asks for a server
-/// address once and then the window shows that server. "Change server address"
-/// therefore has to work from the bundled address screen *and* from a remote
-/// page (where the bundled screen is not loaded), so the handler runs one small
-/// script in whatever page is current: prompt, persist, navigate. Keeping it in
-/// JS avoids a dialog plugin, which this crate does not depend on.
-const CHANGE_SERVER_JS: &str = r#"
-(function () {
-  var KEY = 'jm_desktop_server';
-  var current = '';
-  try { current = localStorage.getItem(KEY) || ''; } catch (e) {}
-  if (typeof window.prompt !== 'function') return;
-  var answer = window.prompt('آدرس سرور جامیو را وارد کن', current || 'http://localhost:3100');
-  if (!answer) return;
-  var value = String(answer).trim();
-  if (!value) return;
-  if (!/^https?:\/\//i.test(value)) value = 'https://' + value;
-  var url;
-  try { url = new URL(value); } catch (e) { return; }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
-  var next = url.toString().replace(/\/$/, '');
-  try { localStorage.setItem(KEY, next); } catch (e) {}
-  window.location.replace(next);
-})();
-"#;
+/// Return to the bundled editor instead of prompting inside an arbitrary remote
+/// page. `change=1` suppresses its saved-address redirect, so even a broken old
+/// URL cannot lock the listener out of choosing a replacement.
+#[cfg(target_os = "windows")]
+const ADDRESS_SCREEN_URL: &str = "http://tauri.localhost/index.html?change=1";
+#[cfg(not(target_os = "windows"))]
+const ADDRESS_SCREEN_URL: &str = "tauri://localhost/index.html?change=1";
 
 /// One menu shared by the native menubar and the system tray, so a control
 /// behaves the same regardless of where the listener clicks it.
@@ -83,7 +65,14 @@ fn dispatch(app: &AppHandle, id: &str) {
     match id {
         CHANGE_SERVER => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-                let _ = window.eval(CHANGE_SERVER_JS);
+                match tauri::Url::parse(ADDRESS_SCREEN_URL) {
+                    Ok(url) => {
+                        if let Err(err) = window.navigate(url) {
+                            eprintln!("could not open the server-address screen: {err}");
+                        }
+                    }
+                    Err(err) => eprintln!("invalid bundled address-screen URL: {err}"),
+                }
             }
         }
         SHOW_WINDOW => {
@@ -123,10 +112,10 @@ fn dispatch(app: &AppHandle, id: &str) {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ImportSelection {
-    /// Absolute path of the chosen folder. The API re-resolves it under its
-    /// configured `JAMIO_IMPORT_ROOT`, so the shell does not pre-validate it.
+    /// Absolute, canonical path of the chosen folder. Both shell and API still
+    /// enforce `JAMIO_IMPORT_ROOT`; this value is not itself a trust boundary.
     path: String,
-    /// Absolute paths of the audio files found directly under `path`.
+    /// Absolute paths of non-symlink audio files found directly under `path`.
     files: Vec<String>,
 }
 
@@ -145,8 +134,10 @@ fn scan_folder(dir: &Path) -> ImportSelection {
     let files = match fs::read_dir(dir) {
         Ok(entries) => entries
             .filter_map(Result::ok)
+            // Do not follow symlinks out of the canonical import root.
+            .filter(|entry| entry.file_type().map(|kind| kind.is_file()).unwrap_or(false))
             .map(|entry| entry.path())
-            .filter(|path| path.is_file() && is_audio(path))
+            .filter(|path| is_audio(path))
             .filter_map(|path| path.to_str().map(str::to_owned))
             .collect(),
         Err(_) => Vec::new(),
@@ -157,36 +148,82 @@ fn scan_folder(dir: &Path) -> ImportSelection {
     }
 }
 
+/// Filesystem IPC is granted only to bundled/local content. A hosted player is
+/// an arbitrary operator-selected origin and must never become a local file
+/// browser merely because `__TAURI_INTERNALS__` exists in its window.
+fn authorize_import_origin(window: &WebviewWindow) -> Result<(), String> {
+    let url = window.url().map_err(|err| err.to_string())?;
+    let bundled = url.scheme() == "tauri"
+        || (matches!(url.scheme(), "http" | "https")
+            && url.host_str() == Some("tauri.localhost"));
+    let dev = cfg!(debug_assertions)
+        && url.scheme() == "http"
+        && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
+        && url.port() == Some(3100);
+    if bundled || dev {
+        Ok(())
+    } else {
+        Err("وارد کردن پوشه فقط از صفحه محلی اپلیکیشن دسکتاپ مجاز است.".to_string())
+    }
+}
+
+/// The shell and API deliberately use the same root environment variable. No
+/// implicit home directory or cwd fallback is safe for a path-argument command.
+fn import_root() -> Result<PathBuf, String> {
+    let configured = std::env::var_os("JAMIO_IMPORT_ROOT")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "JAMIO_IMPORT_ROOT برای وارد کردن پوشه تنظیم نشده است.".to_string())?;
+    let root = fs::canonicalize(PathBuf::from(configured)).map_err(|err| err.to_string())?;
+    if !root.is_dir() {
+        return Err("JAMIO_IMPORT_ROOT یک پوشه معتبر نیست.".to_string());
+    }
+    Ok(root)
+}
+
+/// Resolve relative input under the root as well, then reject traversal and
+/// symlink escapes using canonical path components (not string prefixes).
+fn resolve_import_dir(path: &Path) -> Result<PathBuf, String> {
+    if path.as_os_str().is_empty() {
+        return Err("پوشه معتبر نیست.".to_string());
+    }
+    let root = import_root()?;
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    };
+    let dir = fs::canonicalize(candidate).map_err(|_| "پوشه معتبر نیست.".to_string())?;
+    if !dir.is_dir() || (dir != root && !dir.starts_with(&root)) {
+        return Err("پوشه خارج از JAMIO_IMPORT_ROOT مجاز نیست.".to_string());
+    }
+    Ok(dir)
+}
+
 /// Open the OS folder picker and return the folder plus its audio files.
-/// Called by the web glue (`apps/web/app/desktop-import.tsx`) over IPC.
-///
-/// The blocking variant is safe here: Tauri runs commands on a worker thread,
-/// not the webview's UI thread. Cancelling the dialog is reported as an error
-/// so the caller can distinguish it from "picked an empty folder".
+/// Called by local web glue over IPC. Cancelling is distinct from an empty pick.
 #[tauri::command]
-fn pick_music_folder(app: AppHandle) -> Result<ImportSelection, String> {
+fn pick_music_folder(app: AppHandle, window: WebviewWindow) -> Result<ImportSelection, String> {
     use tauri_plugin_dialog::DialogExt;
+    authorize_import_origin(&window)?;
+    let root = import_root()?;
     let picked = app
         .dialog()
         .file()
         .set_title("پوشهٔ موسیقی را انتخاب کن")
+        .set_directory(&root)
         .blocking_pick_folder()
         .ok_or_else(|| "انتخاب پوشه لغو شد.".to_string())?;
     let path = picked.into_path().map_err(|err| err.to_string())?;
-    Ok(scan_folder(&path))
+    let dir = resolve_import_dir(&path)?;
+    Ok(scan_folder(&dir))
 }
 
-/// Path-argument variant for callers that already hold a folder path (e.g. a
-/// trusted deep link or a future menu item). This is also the documented
-/// fallback when the dialog plugin is unavailable: the shell cannot open a
-/// picker for you, but it can still scan a path you supply. Returns an error
-/// for a non-directory instead of silently importing nothing.
+/// Path-argument variant for trusted local callers. This is intentionally not
+/// an arbitrary filesystem enumerator: caller origin and root are both checked.
 #[tauri::command]
-fn scan_music_folder(path: String) -> Result<ImportSelection, String> {
-    let dir = PathBuf::from(&path);
-    if !dir.is_dir() {
-        return Err("پوشه معتبر نیست.".to_string());
-    }
+fn scan_music_folder(window: WebviewWindow, path: String) -> Result<ImportSelection, String> {
+    authorize_import_origin(&window)?;
+    let dir = resolve_import_dir(PathBuf::from(path.trim()).as_path())?;
     Ok(scan_folder(&dir))
 }
 
@@ -236,9 +273,9 @@ fn main() {
             Ok(())
         })
         .on_menu_event(|app, event| dispatch(app, &event.id().0))
-        // Local-library import IPC. Custom commands are reachable from the
-        // webview without extra capability entries; `dialog:default` in
-        // capabilities/default.json covers the plugin the picker uses.
+        // Core/dialog ACL is local-only. Custom app commands do not have a
+        // generated permission manifest here, so both command bodies enforce
+        // caller origin plus the canonical import root before touching the disk.
         .invoke_handler(tauri::generate_handler![pick_music_folder, scan_music_folder])
         // The window's ✕ minimises to the tray instead of exiting; the tray's
         // «نمایش پنجره» restores it and «خروج» remains the real quit.

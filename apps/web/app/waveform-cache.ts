@@ -1,25 +1,20 @@
 'use client';
 
 /**
- * Seek-strip waveforms: one fetch per track per session.
- *
- * The API computes the peaks once and stores them on the track, so the client
- * caches the answer by track id in a module-level map — switching back to a
- * track that already drew must not cost another request. A track with no
- * measurable source answers 404 (503 when the server has no ffmpeg); both are
- * remembered as "no waveform" and the seek bar stays the plain slider.
- *
- * `useWaveform` reads that cache synchronously during render, which is what
- * makes a new track start from a flat placeholder instead of the previous
- * track's shape.
+ * Seek-strip waveforms: cache good answers and real 404s for the session.
+ * Transient failures use a short negative-cache TTL instead of making a
+ * temporary outage look like a track that can never have a waveform.
  */
 import { useEffect, useState } from 'react';
 import { sanitizeWaveform } from '@jamiomusic/core';
 import { api } from './api';
 
-/** `id → bins`, or `null` once the API has told us there are none. */
+/** `id → bins`, or `null` while the API says there are none/unavailable. */
 const cache = new Map<string, number[] | null>();
 const inflight = new Map<string, Promise<number[] | null>>();
+/** Expiry timestamps for non-404 failures; absent for success and real misses. */
+const retryAt = new Map<string, number>();
+const TRANSIENT_RETRY_MS = 10_000;
 
 export type WaveformStatus = 'idle' | 'loading' | 'ready' | 'missing';
 
@@ -29,14 +24,29 @@ export interface WaveformState {
   status: WaveformStatus;
 }
 
-/** The cached value for a track: `undefined` = never asked. */
+function expireTransient(trackId: string): void {
+  const deadline = retryAt.get(trackId);
+  if (deadline === undefined || deadline > Date.now()) return;
+  cache.delete(trackId);
+  retryAt.delete(trackId);
+}
+
+function miss(trackId: string, permanent: boolean): null {
+  cache.set(trackId, null);
+  if (permanent) retryAt.delete(trackId);
+  else retryAt.set(trackId, Date.now() + TRANSIENT_RETRY_MS);
+  return null;
+}
+
+/** The cached value for a track: `undefined` = never asked or retry is due. */
 export function cachedWaveform(trackId: string): number[] | null | undefined {
+  expireTransient(trackId);
   return cache.get(trackId);
 }
 
-/** Fetch (or reuse) one track's waveform. Never rejects, never refetches. */
+/** Fetch (or reuse) one track's waveform. Never rejects. */
 export function loadWaveform(trackId: string): Promise<number[] | null> {
-  const known = cache.get(trackId);
+  const known = cachedWaveform(trackId);
   if (known !== undefined) return Promise.resolve(known);
   const running = inflight.get(trackId);
   if (running) return running;
@@ -44,15 +54,13 @@ export function loadWaveform(trackId: string): Promise<number[] | null> {
   const request = api
     .get<{ bins?: unknown }>(`/tracks/${encodeURIComponent(trackId)}/waveform`)
     .then((res) => {
-      // 404/503/offline: a missing waveform is not an error to shout about.
-      const bins = res.ok ? sanitizeWaveform(res.data?.bins) : null;
+      if (!res.ok) return miss(trackId, res.status === 404);
+      const bins = sanitizeWaveform(res.data?.bins);
       cache.set(trackId, bins);
+      retryAt.delete(trackId);
       return bins;
     })
-    .catch(() => {
-      cache.set(trackId, null);
-      return null;
-    })
+    .catch(() => miss(trackId, false))
     .finally(() => {
       inflight.delete(trackId);
     });
@@ -62,20 +70,32 @@ export function loadWaveform(trackId: string): Promise<number[] | null> {
 
 /** The current track's waveform, with a status for the placeholder states. */
 export function useWaveform(trackId: string | null): WaveformState {
-  /** Only a completion signal — the values themselves live in the module cache. */
-  const [, bump] = useState(0);
-  const known = trackId ? cache.get(trackId) : undefined;
+  /** A revision also wakes the effect when a negative-cache deadline expires. */
+  const [revision, bump] = useState(0);
+  const known = trackId ? cachedWaveform(trackId) : undefined;
 
   useEffect(() => {
-    if (!trackId || cache.has(trackId)) return;
+    if (!trackId) return;
     let alive = true;
+    const deadline = retryAt.get(trackId);
+    if (cachedWaveform(trackId) !== undefined) {
+      if (deadline === undefined) return () => { alive = false; };
+      const timer = window.setTimeout(() => {
+        if (alive) bump((n) => n + 1);
+      }, Math.max(0, deadline - Date.now()));
+      return () => {
+        alive = false;
+        window.clearTimeout(timer);
+      };
+    }
+
     void loadWaveform(trackId).then(() => {
       if (alive) bump((n) => n + 1);
     });
     return () => {
       alive = false;
     };
-  }, [trackId]);
+  }, [trackId, revision]);
 
   if (!trackId) return { bins: null, status: 'idle' };
   if (known === undefined) return { bins: null, status: 'loading' };

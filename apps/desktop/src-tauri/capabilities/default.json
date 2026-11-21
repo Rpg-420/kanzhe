@@ -1,6 +1,7 @@
 {
   "identifier": "default",
-  "description": "The window is a webview loader. core:default keeps the existing tray/media behaviour; dialog:default backs the tauri-plugin-dialog folder picker the shell opens for local-library import. The app's own commands (pick_music_folder, scan_music_folder) are invoked from the web glue and need no extra grant.",
+  "description": "Bundled/local main-window content only. core:default keeps tray/media behaviour and dialog:default supports local-library picking. Hosted origins inherit no core/dialog capability. Custom app commands use mandatory live-origin and canonical JAMIO_IMPORT_ROOT checks inside each command before any directory read.",
   "windows": ["main"],
+  "local": true,
   "permissions": ["core:default", "dialog:default"]
 }

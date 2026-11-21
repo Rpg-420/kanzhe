@@ -63,11 +63,11 @@ export default function FeedPage() {
         <LocaleToggle />
       </div>
       <h1 style={{ fontSize: 26, margin: '18px 0 16px' }}>{tr('feedTitle')}</h1>
-      {!data || data.items.length === 0 ? (
-        status === 'loading'
-          ? <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
-          : <p style={{ color: 'var(--muted)' }}>{tr('feedEmpty')}</p>
-      ) : (
+      {status === 'loading' ? (
+        <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
+      ) : status === 'ok' && (!data || data.items.length === 0) ? (
+        <p style={{ color: 'var(--muted)' }}>{tr('feedEmpty')}</p>
+      ) : status === 'ok' && data ? (
         <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 10 }}>
           {data.items.map((item, i) => (
             <li key={`${item.type}-${item.user.id}-${item.at}-${i}`} style={card}>
@@ -94,8 +94,8 @@ export default function FeedPage() {
             </li>
           ))}
         </ul>
-      )}
-      {data && <p style={footnote}>{data.following} {tr('following')}</p>}
+      ) : null}
+      {status === 'ok' && data && <p style={footnote}>{data.following} {tr('following')}</p>}
       {status !== 'ok' && status !== 'loading' && status !== 'idle' && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}

@@ -34,16 +34,19 @@ export async function generateAutoPlaylist(kind: AutoKind): Promise<{ kind: Auto
   const trackIds = grouped.map((g) => g.trackId);
   const title = TITLES[kind];
   const cover = (await prisma.track.findUnique({ where: { id: trackIds[0] }, select: { coverUrl: true } }))?.coverUrl ?? null;
-  const existing = await prisma.playlist.findFirst({ where: { isAuto: true, autoKind: kind } });
-  const playlist = existing
-    ? await prisma.playlist.update({ where: { id: existing.id }, data: { title, coverUrl: cover, isPublic: true, description: DESCRIPTION } })
-    : await prisma.playlist.create({
-        data: { ownerId: owner.id, title, description: DESCRIPTION, isPublic: true, coverUrl: cover, isAuto: true, autoKind: kind },
-      });
-
-  // Swap items atomically: a crash between delete and insert would otherwise
-  // leave the auto playlist empty until the next scheduled run.
+  // Read-or-create and the item swap share one transaction-scoped lock per kind;
+  // concurrent scheduled/admin regenerations cannot create duplicate auto lists.
+  const lockId = [...`auto:${kind}`].reduce((hash, ch) => (hash * 31 + ch.charCodeAt(0)) | 0, 0);
   await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockId})`;
+    const existing = await tx.playlist.findFirst({ where: { isAuto: true, autoKind: kind }, select: { id: true } });
+    const playlist = existing
+      ? await tx.playlist.update({ where: { id: existing.id }, data: { title, coverUrl: cover, isPublic: true, description: DESCRIPTION } })
+      : await tx.playlist.create({
+          data: { ownerId: owner.id, title, description: DESCRIPTION, isPublic: true, coverUrl: cover, isAuto: true, autoKind: kind },
+        });
+    // Swap items atomically: a crash between delete and insert cannot leave an
+    // auto playlist empty until the next scheduled run.
     await tx.playlistItem.deleteMany({ where: { playlistId: playlist.id } });
     await tx.playlistItem.createMany({
       data: trackIds.map((trackId, i) => ({ playlistId: playlist.id, trackId, position: i })),

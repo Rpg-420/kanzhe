@@ -25,7 +25,7 @@ interface RoomState {
     code: string; title: string; host: string; hostId: string;
     members: Array<{ id: string; displayName: string; muted: boolean; online?: boolean }>;
     messages?: RoomMessage[];
-    queue: Array<{ id: string; addedBy: string; startedAt?: string | null; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
+    queue: Array<{ id: string; addedBy: string; addedById?: string; startedAt?: string | null; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
   };
 }
 
@@ -230,6 +230,9 @@ export default function RoomPage() {
 
   const front = state?.inRoom ? state.room?.queue?.[0] : undefined;
   const isHost = !!state?.inRoom && !!state.room && state.room.hostId === meId;
+  // The API must provide addedById for the adder branch; a display name is not
+  // a safe identity check. Until then this deliberately permits only the host.
+  const canAdvance = !!front && (isHost || (!!meId && front.addedById === meId));
   const roomTracks: PlayerTrack[] = (state?.inRoom ? state.room?.queue ?? [] : []).map((q) => ({
     id: q.track.id,
     title: q.track.title,
@@ -284,7 +287,7 @@ export default function RoomPage() {
   // A natural end asks the server to advance; returning true keeps the provider
   // from guessing a "next" of its own (only the host/adder may advance).
   const nextRef = useRef<() => void>(() => {});
-  nextRef.current = () => { void api('/api/v1/rooms/next'); };
+  nextRef.current = () => { if (canAdvance) void api('/api/v1/rooms/next'); };
   useEffect(() => playerRef.current.onEnded(() => { nextRef.current(); return true; }), []);
 
   // Leaving the room page ends room playback (the dock is hidden here, so
@@ -357,7 +360,7 @@ export default function RoomPage() {
                 <span style={{ ...codeBox, fontFamily: 'monospace' }}>{state.room.code}</span>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
-                <button style={btn} onClick={() => api('/api/v1/rooms/next')}>{tr('next')}</button>
+                {canAdvance && <button style={btn} onClick={() => api('/api/v1/rooms/next')}>{tr('next')}</button>}
                 <button style={btnGhost} onClick={async () => {
                   await api('/api/v1/rooms/leave');
                   player.stop();

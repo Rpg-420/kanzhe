@@ -10,8 +10,8 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 8     |
-| Test files         | 77    |
-| API routes         | 212   |
+| Test files         | 82    |
+| API routes         | 213   |
 | Route source files | 46    |
 | Migrations         | 16    |
 | Env var names      | 34    |
@@ -25,7 +25,7 @@ From the root `package.json` `workspaces` globs.
 
 | Path                 | Package                 | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | -------------------- | ----------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 56         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 57         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`       | `@jamiomusic/desktop`   | 0.1.0   | no   | yes    | no         | 2          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`        | `@jamiomusic/mobile`    | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`           | `@jamiomusic/web`       | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
@@ -36,12 +36,12 @@ From the root `package.json` `workspaces` globs.
 
 ## Test inventory
 
-Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`, `.next` and
-`dist`. Listed, not executed — `77` file(s) in total.
+Files matching `*.test.ts`, `*.test.tsx`, `*.test.mjs` or `*.spec.ts` outside dependency, build and
+test-output directories. Listed, not executed — `82` file(s) in total, including Playwright E2E specs.
 
 | Workspace            | Test files |
 | -------------------- | ---------- |
-| `apps/api`           | 56         |
+| `apps/api`           | 57         |
 | `apps/desktop`       | 2          |
 | `apps/mobile`        | 0          |
 | `apps/web`           | 0          |
@@ -49,9 +49,9 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 | `packages/core`      | 17         |
 | `packages/sourcer`   | 1          |
 | `packages/ui`        | 1          |
-| _repo root / other_  | 0          |
+| _repo root / other_  | 4          |
 
-<details><summary><code>apps/api</code> — 56 file(s)</summary>
+<details><summary><code>apps/api</code> — 57 file(s)</summary>
 
 - apps/api/src/account-delete.test.ts
 - apps/api/src/account.test.ts
@@ -98,6 +98,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - apps/api/src/room-bus.test.ts
 - apps/api/src/room-presence.test.ts
 - apps/api/src/route-contract.test.ts
+- apps/api/src/scheduler.test.ts
 - apps/api/src/search-insights.test.ts
 - apps/api/src/search-suggest.test.ts
 - apps/api/src/source-health.test.ts
@@ -153,9 +154,16 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 
 </details>
 
+Tests outside any workspace:
+
+- e2e/features.spec.ts
+- e2e/hero.spec.ts
+- e2e/live.spec.ts
+- e2e/smoke.spec.ts
+
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 212 route(s)
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 213 route(s)
 across 46 file(s).
 
 | Source file                         | Method | Path                                             |
@@ -304,6 +312,7 @@ across 46 file(s).
 | `apps/api/src/routes.ts`            | POST   | `/api/v1/auth/password`                          |
 | `apps/api/src/routes.ts`            | POST   | `/api/v1/auth/register`                          |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/likes`                                  |
+| `apps/api/src/routes.ts`            | GET    | `/api/v1/me/permissions`                         |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/me/wrapped`                             |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/playlists`                              |
 | `apps/api/src/routes.ts`            | POST   | `/api/v1/playlists`                              |

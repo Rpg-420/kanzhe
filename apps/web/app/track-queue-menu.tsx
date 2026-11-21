@@ -17,14 +17,27 @@ export function TrackQueueMenu({ track, style }: { track: PlayerTrack; style?: R
   const player = usePlayer();
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
   const rootRef = useRef<HTMLSpanElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    if (open) itemRefs.current[active]?.focus();
+  }, [open, active]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
@@ -33,23 +46,65 @@ export function TrackQueueMenu({ track, style }: { track: PlayerTrack; style?: R
     };
   }, [open]);
 
+  const openMenu = (index: number) => {
+    setActive(index);
+    setOpen(true);
+  };
+
+  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLSpanElement>) => {
+    if (e.key === 'Tab') {
+      setOpen(false);
+      return;
+    }
+    let target: number | null = null;
+    if (e.key === 'ArrowDown') target = (active + 1) % 2;
+    else if (e.key === 'ArrowUp') target = (active + 1) % 2;
+    else if (e.key === 'Home') target = 0;
+    else if (e.key === 'End') target = 1;
+    if (target === null) return;
+    e.preventDefault();
+    setActive(target);
+  };
+
   return (
     <span ref={rootRef} style={{ position: 'relative', display: 'inline-flex', ...style }}>
       <button
+        ref={triggerRef}
         type="button"
         style={trigger}
         aria-label={t('queueAddAction')}
         aria-haspopup="menu"
         aria-expanded={open}
         title={t('queueAddAction')}
-        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+          e.preventDefault();
+          openMenu(e.key === 'ArrowUp' ? 1 : 0);
+        }}
+        onClick={() => (open ? setOpen(false) : openMenu(0))}
       >⋮</button>
       {open && (
-        <span role="menu" style={menu}>
-          <button type="button" role="menuitem" style={item} onClick={() => { player.queueNext(track); setOpen(false); }}>
+        <span role="menu" aria-label={t('queueAddAction')} onKeyDown={onMenuKeyDown} style={menu}>
+          <button
+            ref={(el) => { itemRefs.current[0] = el; }}
+            type="button"
+            role="menuitem"
+            tabIndex={active === 0 ? 0 : -1}
+            onFocus={() => setActive(0)}
+            style={item}
+            onClick={() => { player.queueNext(track); setOpen(false); triggerRef.current?.focus(); }}
+          >
             ⏭＋ {t('queueNextAction')}
           </button>
-          <button type="button" role="menuitem" style={item} onClick={() => { player.enqueue(track); setOpen(false); }}>
+          <button
+            ref={(el) => { itemRefs.current[1] = el; }}
+            type="button"
+            role="menuitem"
+            tabIndex={active === 1 ? 0 : -1}
+            onFocus={() => setActive(1)}
+            style={item}
+            onClick={() => { player.enqueue(track); setOpen(false); triggerRef.current?.focus(); }}
+          >
             ＋ {t('queueAddAction')}
           </button>
         </span>

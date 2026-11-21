@@ -24,5 +24,4 @@ export function absoluteUrl(url: string): string {
 
 export const STORAGE_KEYS = {
   token: 'jm_token',
-  user: 'jm_user',
 } as const;

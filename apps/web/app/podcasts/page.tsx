@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { api } from '../api';
 import { usePlayer, type PlayerTrack } from '../player';
 import { storageGet } from '../storage';
+import { LocaleToggle, useLocale } from '../i18n';
 
 interface Show {
   id: string;
@@ -46,8 +47,44 @@ interface PlayData {
 /** The four speeds the UI offers; all inside the API's 0.75–2 validator range. */
 const SPEEDS = [1, 1.25, 1.5, 2] as const;
 
+/** Feature-specific copy not yet represented in the shared message catalog. */
+const text = {
+  fa: {
+    intro: 'تنها قسمتهایی قابل پخشاند که آهنگ واقعی به آنها متصل شده باشد.',
+    unfollowed: 'اشتراک لغو شد.',
+    followed: 'پادکست دنبال شد.',
+    unplayable: 'این قسمت آهنگ قابل پخش ندارد.',
+    confirmedSpeed: 'سرعت تأییدشده:',
+    episodeUnit: 'قسمت',
+    showing: 'در حال نمایش',
+    episodes: 'قسمتها',
+    episodesOf: (title: string) => `قسمتهای ${title}`,
+    noEpisodes: 'قسمتی یافت نشد.',
+    noDate: 'بدون تاریخ',
+    linkedTrack: 'پخش با آهنگ متصلشده',
+    noLinkedTrack: 'آهنگ قابل پخش متصل نشده است',
+  },
+  en: {
+    intro: 'Only episodes with a real attached track can be played.',
+    unfollowed: 'Subscription removed.',
+    followed: 'Podcast followed.',
+    unplayable: 'This episode has no playable track.',
+    confirmedSpeed: 'Confirmed speed:',
+    episodeUnit: 'episodes',
+    showing: 'currently shown',
+    episodes: 'Episodes',
+    episodesOf: (title: string) => `Episodes of ${title}`,
+    noEpisodes: 'No episodes found.',
+    noDate: 'No date',
+    linkedTrack: 'Play the attached track',
+    noLinkedTrack: 'No playable track is attached',
+  },
+} as const;
+
 export default function PodcastsPage() {
   const { playTrack, setRate } = usePlayer();
+  const { locale, t: tr, num, date } = useLocale();
+  const s = text[locale];
   const [token, setToken] = useState<string | null>(null);
   const [shows, setShows] = useState<Show[]>([]);
   const [subscribed, setSubscribed] = useState<Set<string>>(new Set());
@@ -69,11 +106,11 @@ export default function PodcastsPage() {
     void api.get<{ shows: Show[] }>('/podcasts').then((res) => {
       if (cancelled) return;
       if (res.ok && res.data) setShows(res.data.shows ?? []);
-      else setMsg(res.error ?? 'خطا در بارگذاری پادکستها.');
+      else setMsg(res.error ?? tr('errLoad'));
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [tr]);
 
   useEffect(() => {
     if (!token) return;
@@ -91,28 +128,28 @@ export default function PodcastsPage() {
     setMsg('');
     const res = await api.get<{ show: Show; episodes: Episode[] }>(`/podcasts/${encodeURIComponent(show.id)}`);
     if (!res.ok || !res.data) {
-      setMsg(res.error ?? 'خطا در بارگذاری قسمتها.');
+      setMsg(res.error ?? tr('errLoad'));
       return;
     }
     setEpisodes(res.data.episodes ?? []);
   };
 
   const toggleSubscribe = async (show: Show) => {
-    if (!token) { setMsg('برای دنبال کردن پادکست ابتدا وارد شوید.'); return; }
+    if (!token) { setMsg(tr('followNeedsLogin')); return; }
     const wasSubscribed = subscribed.has(show.id);
     setBusy(show.id);
     const res = wasSubscribed
       ? await api.del<{ subscribed: boolean }>(`/podcasts/${encodeURIComponent(show.id)}/subscribe`)
       : await api.post<{ subscribed: boolean }>(`/podcasts/${encodeURIComponent(show.id)}/subscribe`);
     setBusy(null);
-    if (!res.ok) { setMsg(res.error ?? 'خطا در بهروزرسانی اشتراک.'); return; }
+    if (!res.ok) { setMsg(res.error ?? tr('msgGenericError')); return; }
     setSubscribed((prev) => {
       const next = new Set(prev);
       if (wasSubscribed) next.delete(show.id);
       else next.add(show.id);
       return next;
     });
-    setMsg(wasSubscribed ? 'اشتراک لغو شد.' : 'پادکست دنبال شد.');
+    setMsg(wasSubscribed ? s.unfollowed : s.followed);
   };
 
   const play = async (episode: Episode) => {
@@ -125,7 +162,7 @@ export default function PodcastsPage() {
     );
     setBusy(null);
     if (!res.ok || !res.data) {
-      setMsg(res.error ?? 'این قسمت آهنگ قابل پخش ندارد.');
+      setMsg(res.error ?? s.unplayable);
       return;
     }
     setEcho(res.data.playbackRate);
@@ -135,15 +172,14 @@ export default function PodcastsPage() {
   return (
     <main id="main" style={wrap}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-        <Link href="/" style={{ color: 'var(--accent)' }}>بازگشت به پخشکننده</Link>
+        <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
+        <LocaleToggle />
       </div>
-      <h1 style={{ fontSize: 26, margin: '18px 0 6px' }}>پادکستها</h1>
-      <p style={{ ...muted, margin: '0 0 16px' }}>
-        تنها قسمتهایی قابل پخشاند که آهنگ واقعی به آنها متصل شده باشد.
-      </p>
+      <h1 style={{ fontSize: 26, margin: '18px 0 6px' }}>{tr('navPodcasts')}</h1>
+      <p style={{ ...muted, margin: '0 0 16px' }}>{s.intro}</p>
 
-      <div style={speedBar} role="group" aria-label="سرعت پخش">
-        <span style={{ ...muted, fontSize: 13 }}>سرعت پخش:</span>
+      <div style={speedBar} role="group" aria-label={tr('speed')}>
+        <span style={{ ...muted, fontSize: 13 }}>{tr('speed')}:</span>
         {SPEEDS.map((rate) => (
           <button
             key={rate}
@@ -153,16 +189,16 @@ export default function PodcastsPage() {
             style={{ ...speedBtn, ...(speed === rate ? speedBtnOn : null) }}
             data-jm-action="podcast-speed"
           >
-            {rate}×
+            {num(rate)}×
           </button>
         ))}
-        {echo !== null && <span style={{ ...muted, fontSize: 12 }}>سرعت تأییدشده: {echo}×</span>}
+        {echo !== null && <span style={{ ...muted, fontSize: 12 }}>{s.confirmedSpeed} {num(echo)}×</span>}
       </div>
 
       {msg && <p style={note} role="status">{msg}</p>}
-      {!token && <p style={{ ...muted, fontSize: 13 }}>برای دنبال کردن پادکستها وارد حساب خود شوید.</p>}
-      {loading && <p style={muted}>در حال بارگذاری…</p>}
-      {!loading && shows.length === 0 && <p style={muted}>هیچ پادکستی یافت نشد.</p>}
+      {!token && <p style={{ ...muted, fontSize: 13 }}>{tr('followNeedsLogin')}</p>}
+      {loading && <p style={muted}>{tr('loading')}</p>}
+      {!loading && shows.length === 0 && <p style={muted}>{tr('noResults')}</p>}
 
       <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 24px', display: 'grid', gap: 10 }}>
         {shows.map((show) => {
@@ -176,13 +212,13 @@ export default function PodcastsPage() {
                   <div style={{ fontWeight: 600 }}>{show.title}</div>
                   {show.description && <div style={{ ...muted, fontSize: 13, marginTop: 2 }}>{show.description}</div>}
                   <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>
-                    {show.episodeCount} قسمت · {show.source}
-                    {selected?.id === show.id ? ' · در حال نمایش' : ''}
+                    {num(show.episodeCount)} {s.episodeUnit} · {show.source}
+                    {selected?.id === show.id ? ` · ${s.showing}` : ''}
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <button type="button" onClick={() => void loadEpisodes(show)} style={ghostBtn}>قسمتها</button>
-                  <Link href={`/podcasts/offline?id=${encodeURIComponent(show.id)}`} style={ghostBtn}>آفلاین</Link>
+                  <button type="button" onClick={() => void loadEpisodes(show)} style={ghostBtn}>{s.episodes}</button>
+                  <Link href={`/podcasts/offline?id=${encodeURIComponent(show.id)}`} style={ghostBtn}>{tr('offlineAction')}</Link>
                   <button
                     type="button"
                     onClick={() => void toggleSubscribe(show)}
@@ -190,7 +226,7 @@ export default function PodcastsPage() {
                     aria-pressed={isSubscribed}
                     style={{ ...ghostBtn, color: isSubscribed ? 'var(--accent)' : 'var(--fg)' }}
                   >
-                    {busy === show.id ? '…' : isSubscribed ? 'لغو دنبال کردن' : 'دنبال کردن'}
+                    {busy === show.id ? '…' : isSubscribed ? tr('unfollow') : tr('follow')}
                   </button>
                 </div>
               </div>
@@ -200,9 +236,9 @@ export default function PodcastsPage() {
       </ul>
 
       {selected && (
-        <section aria-label={`قسمتهای ${selected.title}`}>
-          <h2 style={{ fontSize: 18, margin: '0 0 10px' }}>قسمتهای {selected.title}</h2>
-          {episodes.length === 0 && <p style={muted}>قسمتی یافت نشد.</p>}
+        <section aria-label={s.episodesOf(selected.title)}>
+          <h2 style={{ fontSize: 18, margin: '0 0 10px' }}>{s.episodesOf(selected.title)}</h2>
+          {episodes.length === 0 && <p style={muted}>{s.noEpisodes}</p>}
           <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
             {episodes.map((episode) => (
               <li key={episode.id} style={{ ...card, display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -210,19 +246,19 @@ export default function PodcastsPage() {
                   <div style={{ fontWeight: 600 }}>{episode.title}</div>
                   {episode.description && <div style={{ ...muted, fontSize: 13, marginTop: 2 }}>{episode.description}</div>}
                   <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>
-                    {episode.publishedAt ? new Date(episode.publishedAt).toLocaleDateString('fa-IR') : 'بدون تاریخ'}
-                    {episode.duration ? ` · ${Math.round(episode.duration / 60)} دقیقه` : ''}
+                    {episode.publishedAt ? date(episode.publishedAt) : s.noDate}
+                    {episode.duration ? ` · ${tr('minutesShort', { n: num(Math.round(episode.duration / 60)) })}` : ''}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => void play(episode)}
                   disabled={!episode.trackId || busy === episode.id}
-                  title={episode.trackId ? 'پخش با آهنگ متصلشده' : 'آهنگ قابل پخش متصل نشده است'}
+                  title={episode.trackId ? s.linkedTrack : s.noLinkedTrack}
                   style={playBtn}
                   data-jm-action="podcast-play"
                 >
-                  {busy === episode.id ? '…' : 'پخش'}
+                  {busy === episode.id ? '…' : tr('play')}
                 </button>
               </li>
             ))}

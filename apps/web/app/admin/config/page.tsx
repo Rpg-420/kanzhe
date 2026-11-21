@@ -46,7 +46,7 @@ interface ApplyResult {
 }
 
 export default function ConfigPage() {
-  const { t: tr } = useLocale();
+  const { t: tr, num, locale } = useLocale();
   const { canRead, canWrite, setMsg } = useAdmin();
   const allowed = canRead('config');
   const res = useResource<{ flags?: Record<string, boolean> }>(allowed ? '/admin/config' : null);
@@ -139,7 +139,7 @@ export default function ConfigPage() {
     const raw = windowEdits[key] ?? '';
     // `Number('')` is 0 = "keep forever" on the server; never send that by accident.
     if (raw.trim() === '' || !/^\d+$/.test(raw.trim())) {
-      setRetentionFeedback({ tone: 'error', text: 'روزها باید عددی صحیح و ≥ ۰ باشد.' });
+      setRetentionFeedback({ tone: 'error', text: locale === 'fa' ? 'روزها باید عددی صحیح و صفر یا بیشتر باشد.' : 'Days must be a whole number of zero or more.' });
       return;
     }
     setRetentionBusy(true);
@@ -150,13 +150,15 @@ export default function ConfigPage() {
     setRetentionBusy(false);
     setRetentionFeedback({
       tone: out.ok ? 'ok' : 'error',
-      text: out.ok ? 'پنجره نگهداری ذخیره شد.' : (out.error ?? 'خطا در ذخیره تنظیمات.'),
+      text: out.ok
+        ? tr('msgRetentionSaved', { days: Number(raw) === 0 ? tr('retentionAlways') : tr('retentionDays', { n: num(Number(raw)) }) })
+        : (out.error ?? tr('error')),
     });
     retention.retry();
   }
 
   async function applyRetention(confirm: boolean) {
-    if (confirm && !window.confirm('آیا مطمئن هستید؟ ردیف‌های قدیمی حذف خواهند شد.')) return;
+    if (confirm && !window.confirm(tr('confirmPurgeAudit'))) return;
     setRetentionBusy(true);
     const out = await adminRequest<ApplyResult>('/admin/retention/apply', {
       method: 'POST',
@@ -165,15 +167,16 @@ export default function ConfigPage() {
     setRetentionBusy(false);
     if (confirm && out.ok) {
       const deleted = out.data?.deleted ?? {};
-      setRetentionFeedback({
-        tone: 'ok',
-        text: `حذف شد: رویدادهای پخش ${deleted.playEvent ?? 0}، جستجوها ${deleted.searchQuery ?? 0}.`,
-      });
+      const total = Object.values(deleted).reduce((sum, count) => sum + count, 0);
+      setRetentionFeedback({ tone: 'ok', text: tr('msgPurged', { n: num(total) }) });
     } else if (!confirm && out.ok) {
       const total = (out.data?.plan ?? []).reduce((sum, r) => sum + r.projectedDeletes, 0);
-      setRetentionFeedback({ tone: 'ok', text: `پیشنهاد حذف: ${total} ردیف (تاکنون چیزی حذف نشد).` });
+      setRetentionFeedback({
+        tone: 'ok',
+        text: locale === 'fa' ? `پیشنهاد حذف: ${num(total)} ردیف؛ هنوز چیزی حذف نشده است.` : `Deletion plan: ${num(total)} rows; nothing has been deleted yet.`,
+      });
     } else {
-      setRetentionFeedback({ tone: 'error', text: out.error ?? 'خطا در اعمال نگهداری.' });
+      setRetentionFeedback({ tone: 'error', text: out.error ?? tr('error') });
     }
     retention.retry();
   }
@@ -246,18 +249,19 @@ export default function ConfigPage() {
                 </ul>
               )}
 
-            <form onSubmit={addHost} style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-              <input
-                value={draft}
-                onChange={(e) => { setDraft(e.target.value); setFeedback(null); }}
-                placeholder={tr('addHostPlaceholder')}
-                aria-label={tr('addHostPlaceholder')}
-                dir="ltr"
-                disabled={!writable}
-                style={{ ...input, flex: 1, minWidth: 220 }}
-              />
-              <button style={btnGhost} disabled={!writable}>{tr('addHostAction')}</button>
-            </form>
+            {writable && (
+              <form onSubmit={addHost} style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                <input
+                  value={draft}
+                  onChange={(e) => { setDraft(e.target.value); setFeedback(null); }}
+                  placeholder={tr('addHostPlaceholder')}
+                  aria-label={tr('addHostPlaceholder')}
+                  dir="ltr"
+                  style={{ ...input, flex: 1, minWidth: 220 }}
+                />
+                <button style={btnGhost}>{tr('addHostAction')}</button>
+              </form>
+            )}
 
             {writable && (
               <div style={{ marginTop: 10 }}>
@@ -278,21 +282,23 @@ export default function ConfigPage() {
         )}
       </AdminSection>
 
-      <AdminSection title="نگهداری داده‌ها">
+      <AdminSection title={tr('retentionLabel')}>
         <p style={{ ...muted, marginTop: 0 }}>
-          ردیف‌های قدیمیتر از پنجره تعیینشده حذف میشوند. مقدار ۰ یعنی نگهداری همیشگی. اجرای پیشنهادی (dry-run) چیزی حذف نمیکند.
+          {locale === 'fa'
+            ? 'ردیف‌های قدیمی‌تر از پنجره حذف می‌شوند؛ صفر یعنی نگهداری همیشگی و dry-run چیزی حذف نمی‌کند.'
+            : 'Rows older than the window are deleted; zero keeps data forever and dry-run deletes nothing.'}
         </p>
         <ResourceMessage status={retention.status} error={retention.error} retry={retention.retry} />
-        {retention.data !== null && plan.length === 0 && <p style={muted}>تنظیم نگهداری یافت نشد.</p>}
+        {retention.data !== null && plan.length === 0 && <p style={muted}>{tr('noResults')}</p>}
         {plan.map((r) => (
           <div key={r.key} style={{ ...row, flexWrap: 'wrap' }}>
             <div style={{ minWidth: 160 }}>
-              <strong style={{ fontSize: 13 }}>{r.labelFa}</strong>
+              <strong style={{ fontSize: 13 }}>{r.key === 'playEvent' ? tr('analyticsPlays') : tr('search')}</strong>
               <span style={{ ...muted, display: 'block', direction: 'ltr' }}>{r.model}.{r.dateField}</span>
-              <span style={muted}>ردیف قابل حذف: {r.projectedDeletes}</span>
+              <span style={muted}>{`${tr('colItems')}: ${num(r.projectedDeletes)}`}</span>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <label htmlFor={`jm-retention-${r.key}`} style={{ fontSize: 13, color: 'var(--muted)' }}>روزها</label>
+              <label htmlFor={`jm-retention-${r.key}`} style={{ fontSize: 13, color: 'var(--muted)' }}>{tr('ruleDays')}</label>
               <input
                 id={`jm-retention-${r.key}`}
                 type="number"
@@ -304,7 +310,7 @@ export default function ConfigPage() {
               />
               {writable && (
                 <button style={btnGhost} disabled={retentionBusy} onClick={() => void saveWindow(r.key)}>
-                  ذخیره
+                  {tr('save')}
                 </button>
               )}
             </div>
@@ -313,10 +319,10 @@ export default function ConfigPage() {
         {writable && (
           <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
             <button style={btnGhost} disabled={retentionBusy} onClick={() => void applyRetention(false)}>
-              پیشنهاد حذف (dry-run)
+              {`${tr('runAction')} (dry-run)`}
             </button>
             <button style={btn} disabled={retentionBusy} onClick={() => void applyRetention(true)}>
-              اعمال حذف
+              {tr('deleteAction')}
             </button>
           </div>
         )}

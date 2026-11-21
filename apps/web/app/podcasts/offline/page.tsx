@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { resolveStreamUrl } from '@jamiomusic/core';
 import { API, api } from '../../api';
 import { storageGet, storageJson, storageSet } from '../../storage';
+import { LocaleToggle, useLocale } from '../../i18n';
 
 interface OfflinePin {
   id: string;
@@ -33,7 +34,33 @@ function readPins(): OfflinePin[] {
   return Array.isArray(stored) ? (stored as OfflinePin[]) : [];
 }
 
+/** Feature-specific copy not yet represented in the shared message catalog. */
+const text = {
+  fa: {
+    back: 'بازگشت به پادکستها',
+    title: 'ذخیره آفلاین قسمتها',
+    intro: 'تنها قسمتهایی که به آهنگ واقعی متصلاند و از طریق پروکسی قابل پخشاند ذخیره میشوند.',
+    idRequired: 'شناسه پادکست را مشخص کنید (مثلاً ?id=شناسه).',
+    pinAll: (n: string) => `ذخیره همه (${n})`,
+    sentAll: (n: string) => `${n} قسمت برای ذخیره آفلاین ارسال شد.`,
+    attachedTrack: 'آهنگ متصل:',
+    saved: 'ذخیره شد',
+  },
+  en: {
+    back: 'Back to podcasts',
+    title: 'Save episodes offline',
+    intro: 'Only episodes with a real attached track and a proxyable playback URL can be saved.',
+    idRequired: 'Specify a podcast id (for example ?id=ID).',
+    pinAll: (n: string) => `Save all (${n})`,
+    sentAll: (n: string) => `${n} episodes were sent for offline saving.`,
+    attachedTrack: 'Attached track:',
+    saved: 'Saved',
+  },
+} as const;
+
 export default function PodcastOfflinePage() {
+  const { locale, t: tr, num } = useLocale();
+  const s = text[locale];
   const [showId, setShowId] = useState('');
   const [token, setToken] = useState<string | null>(null);
   const [pins, setPins] = useState<OfflinePin[]>([]);
@@ -51,7 +78,7 @@ export default function PodcastOfflinePage() {
   useEffect(() => {
     const id = showId.trim();
     if (!id) {
-      setMsg('شناسه پادکست را مشخص کنید (مثلاً ?id=شناسه).');
+      setMsg(s.idRequired);
       setLoading(false);
       return;
     }
@@ -60,11 +87,11 @@ export default function PodcastOfflinePage() {
     void api.get<Manifest>(`/podcasts/${encodeURIComponent(id)}/offline-manifest`).then((res) => {
       if (cancelled) return;
       if (res.ok && res.data) setPins(res.data.pins ?? []);
-      else setMsg(res.error ?? 'خطا در بارگذاری فهرست آفلاین.');
+      else setMsg(res.error ?? tr('errLoad'));
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [showId]);
+  }, [showId, s, tr]);
 
   /**
    * The existing web pin mechanism: post the proxy URL to the shared worker,
@@ -92,27 +119,26 @@ export default function PodcastOfflinePage() {
 
   const pinAll = () => {
     for (const entry of pins) pin(entry);
-    setMsg(`${pins.length} قسمت برای ذخیره آفلاین ارسال شد.`);
+    setMsg(s.sentAll(num(pins.length)));
   };
 
   return (
     <main id="main" style={wrap}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-        <Link href="/podcasts" style={{ color: 'var(--accent)' }}>بازگشت به پادکستها</Link>
+        <Link href="/podcasts" style={{ color: 'var(--accent)' }}>{s.back}</Link>
+        <LocaleToggle />
       </div>
-      <h1 style={{ fontSize: 24, margin: '18px 0 6px' }}>ذخیره آفلاین قسمتها</h1>
-      <p style={{ ...muted, margin: '0 0 16px' }}>
-        تنها قسمتهایی که به آهنگ واقعی متصلاند و از طریق پروکسی قابل پخشاند ذخیره میشوند.
-      </p>
+      <h1 style={{ fontSize: 24, margin: '18px 0 6px' }}>{s.title}</h1>
+      <p style={{ ...muted, margin: '0 0 16px' }}>{s.intro}</p>
 
-      {!token && <p style={{ ...muted, fontSize: 13 }}>برای دیدن فهرست آفلاین ابتدا وارد حساب خود شوید.</p>}
+      {!token && <p style={{ ...muted, fontSize: 13 }}>{tr('errUnauthorized')}</p>}
       {msg && <p style={note} role="status">{msg}</p>}
-      {loading && <p style={muted}>در حال بارگذاری…</p>}
+      {loading && <p style={muted}>{tr('loading')}</p>}
 
       {!loading && pins.length > 0 && (
         <>
           <button type="button" onClick={pinAll} style={primaryBtn} data-jm-action="podcast-offline-pin-all">
-            ذخیره همه ({pins.length})
+            {s.pinAll(num(pins.length))}
           </button>
           <ul style={{ listStyle: 'none', padding: 0, margin: '14px 0 0', display: 'grid', gap: 8 }}>
             {pins.map((entry) => {
@@ -122,7 +148,7 @@ export default function PodcastOfflinePage() {
                 <li key={entry.id} style={{ ...card, display: 'flex', gap: 12, alignItems: 'center' }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600 }}>{entry.title}</div>
-                    <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>آهنگ متصل: {entry.id}</div>
+                    <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>{s.attachedTrack} {entry.id}</div>
                   </div>
                   <button
                     type="button"
@@ -131,7 +157,7 @@ export default function PodcastOfflinePage() {
                     style={isPinned ? doneBtn : ghostBtn}
                     data-jm-action="podcast-offline-pin"
                   >
-                    {isPinned ? 'ذخیره شد' : 'ذخیره آفلاین'}
+                    {isPinned ? s.saved : tr('pinOfflineTitle')}
                   </button>
                 </li>
               );
@@ -139,7 +165,7 @@ export default function PodcastOfflinePage() {
           </ul>
         </>
       )}
-      {!loading && !msg && pins.length === 0 && <p style={muted}>قسمت قابل ذخیرهای یافت نشد.</p>}
+      {!loading && !msg && pins.length === 0 && <p style={muted}>{tr('noResults')}</p>}
     </main>
   );
 }

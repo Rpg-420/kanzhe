@@ -121,6 +121,7 @@ export function WaveformSeekBar({ trackId, max, label, height = 30, style }: {
     return (
       <input
         type="range"
+        dir="ltr"
         min={0}
         max={top}
         value={Math.min(position, top)}
@@ -135,6 +136,7 @@ export function WaveformSeekBar({ trackId, max, label, height = 30, style }: {
     <div className="jm-seek" style={{ ...style, position: 'relative', height }}>
       <canvas
         ref={canvasRef}
+        dir="ltr"
         aria-hidden="true"
         style={{
           position: 'absolute',
@@ -150,6 +152,7 @@ export function WaveformSeekBar({ trackId, max, label, height = 30, style }: {
       />
       <input
         type="range"
+        dir="ltr"
         min={0}
         max={top}
         value={Math.min(position, top)}

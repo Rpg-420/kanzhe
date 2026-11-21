@@ -1,8 +1,10 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { requirePermission, type AdminModule } from './acl';
-import { auditFromReq } from './audit';
+import { auditFromReq, validateRetentionDays } from './audit';
 import { getConfigNumber, setConfigValue } from './config';
+
+export { validateRetentionDays };
 
 /**
  * Data retention controls (docs/ADMIN.md — retention policy).
@@ -21,8 +23,10 @@ import { getConfigNumber, setConfigValue } from './config';
 export const RETENTION_MODULE: AdminModule = 'config';
 const DAY_MS = 86_400_000;
 
-export const PLAY_EVENT_RETENTION_KEY = '***';
-export const SEARCH_QUERY_RETENTION_KEY = '***';
+export const PLAY_EVENT_RETENTION_KEY = 'playEventRetentionDays';
+export const SEARCH_QUERY_RETENTION_KEY = 'searchQueryRetentionDays';
+/** Legacy shared key used before the two windows were separated. */
+export const LEGACY_RETENTION_KEY = '***';
 export const DEFAULT_PLAY_EVENT_DAYS = 365;
 export const DEFAULT_SEARCH_QUERY_DAYS = 180;
 
@@ -91,10 +95,21 @@ export function buildRetentionPlan(
   });
 }
 
-/** Read every window from Config, falling back to the documented defaults. */
-export async function currentRetentionWindows(): Promise<Record<RetentionTargetKey, number>> {
+/** Read every window from Config, falling back to the legacy shared key. */
+type ConfigNumberReader = (key: string, fallback: number) => Promise<number>;
+
+async function retentionWindow(target: RetentionTarget, readNumber: ConfigNumberReader): Promise<number> {
+  const current = await readNumber(target.configKey, Number.NaN);
+  return Number.isFinite(current)
+    ? current
+    : readNumber(LEGACY_RETENTION_KEY, target.defaultDays);
+}
+
+export async function currentRetentionWindows(
+  readNumber: ConfigNumberReader = getConfigNumber,
+): Promise<Record<RetentionTargetKey, number>> {
   const out = {} as Record<RetentionTargetKey, number>;
-  for (const t of RETENTION_TARGETS) out[t.key] = await getConfigNumber(t.configKey, t.defaultDays);
+  for (const t of RETENTION_TARGETS) out[t.key] = await retentionWindow(t, readNumber);
   return out;
 }
 
@@ -118,19 +133,6 @@ async function buildCurrentPlan(now: Date = new Date()) {
   const windows = await currentRetentionWindows();
   const oldCounts = await countOldRows(windows, now);
   return { windows, plan: buildRetentionPlan(windows, oldCounts, now) };
-}
-
-/** Validate a single window edit (pure). */
-export function validateRetentionDays(raw: unknown): { ok: true; days: number } | { ok: false; error: string } {
-  // `Number('')` and `Number(null)` are both 0 = "keep forever"; neither is a
-  // real edit. Reject them instead of silently switching the window off.
-  if (typeof raw !== 'number' && typeof raw !== 'string') return { ok: false, error: 'days الزامی است.' };
-  if (typeof raw === 'string' && raw.trim() === '') return { ok: false, error: 'days الزامی است.' };
-  const days = Number(raw);
-  if (!Number.isFinite(days) || days < 0 || !Number.isInteger(days)) {
-    return { ok: false, error: 'days باید عددی صحیح و ≥ ۰ باشد.' };
-  }
-  return { ok: true, days };
 }
 
 export async function registerRetentionRoutes(app: FastifyInstance) {
@@ -176,7 +178,7 @@ export async function registerRetentionRoutes(app: FastifyInstance) {
     if (!target) return reply.code(400).send({ error: 'unknown retention target' });
     const parsed = validateRetentionDays(raw);
     if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
-    const before = await getConfigNumber(target.configKey, target.defaultDays);
+    const before = await retentionWindow(target, getConfigNumber);
     await setConfigValue(target.configKey, String(parsed.days));
     await auditFromReq(req, 'retention.config', { type: 'config', id: target.configKey }, { days: before }, { days: parsed.days });
     const { windows, plan } = await buildCurrentPlan();

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { can, scopesAllow, hasAnyAdmin, hasPersonalAccess, isValidApiScope, PERSONAL_READ_SCOPE } from './acl';
+import { can, scopesAllow, hasAnyAdmin, hasPersonalAccess, hasPersonalWrite, isValidApiScope, PERSONAL_READ_SCOPE, PERSONAL_WRITE_SCOPE } from './acl';
 
 test('scopesAllow understands module, module:action and coarse grants', () => {
   assert.equal(scopesAllow(['tracks'], 'tracks', 'read'), true);
@@ -71,23 +71,40 @@ test('hasAnyAdmin for a bot follows its scopes, not a role', () => {
   assert.equal(hasAnyAdmin('bot', ['nonexistent:read']), false);
 });
 
-test('personal data needs a session or an explicit personal:read scope', () => {
+test('personal data needs a session or an explicit personal read/write scope', () => {
   // Sessions keep their current behaviour.
   assert.equal(hasPersonalAccess({ kind: 'session' }), true);
+  assert.equal(hasPersonalWrite({ kind: 'session' }), true);
   // A key authenticates as its owner but never inherits owner-level access.
   assert.equal(hasPersonalAccess({ kind: 'apiKey' }), false);
+  assert.equal(hasPersonalWrite({ kind: 'apiKey' }), false);
   assert.equal(hasPersonalAccess({ kind: 'apiKey', scopes: ['read'] }), false);
+  assert.equal(hasPersonalWrite({ kind: 'apiKey', scopes: ['write'] }), false);
   assert.equal(hasPersonalAccess({ kind: 'apiKey', scopes: ['tracks:read'] }), false);
+  assert.equal(hasPersonalWrite({ kind: 'apiKey', scopes: ['tracks:write'] }), false);
   // Coarse admin grants must not silently open personal data either: the scope
   // has to be named explicitly.
-  assert.equal(hasPersonalAccess({ kind: 'apiKey', scopes: ['*'] }), false);
-  assert.equal(hasPersonalAccess({ kind: 'apiKey', scopes: ['admin'] }), false);
+  for (const scope of ['*', 'admin']) {
+    assert.equal(hasPersonalAccess({ kind: 'apiKey', scopes: [scope] }), false);
+    assert.equal(hasPersonalWrite({ kind: 'apiKey', scopes: [scope] }), false);
+  }
   assert.equal(hasPersonalAccess({ kind: 'apiKey', scopes: [PERSONAL_READ_SCOPE] }), true);
+  assert.equal(hasPersonalAccess({ kind: 'apiKey', scopes: [PERSONAL_WRITE_SCOPE] }), true);
   assert.equal(hasPersonalAccess({ kind: 'apiKey', scopes: ['tracks:read', PERSONAL_READ_SCOPE] }), true);
 });
 
-test('api-key scope validation accepts personal:read and rejects malformed values', () => {
-  for (const good of ['tracks', 'tracks:read', 'tracks:write', PERSONAL_READ_SCOPE, 'read', 'write', '*']) {
+test('personal:read can read but cannot authorize any personal mutation', () => {
+  const readOnly = { kind: 'apiKey' as const, scopes: [PERSONAL_READ_SCOPE] };
+  assert.equal(hasPersonalAccess(readOnly), true);
+  assert.equal(hasPersonalWrite(readOnly), false);
+  const writeKey = { kind: 'apiKey' as const, scopes: [PERSONAL_WRITE_SCOPE] };
+  assert.equal(hasPersonalWrite(writeKey), true);
+  // Write implies read, just like module write scopes; read never implies write.
+  assert.equal(hasPersonalAccess(writeKey), true);
+});
+
+test('api-key scope validation accepts personal read/write and rejects malformed values', () => {
+  for (const good of ['tracks', 'tracks:read', 'tracks:write', PERSONAL_READ_SCOPE, PERSONAL_WRITE_SCOPE, 'read', 'write', '*']) {
     assert.equal(isValidApiScope(good), true, String(good));
   }
   for (const bad of ['', 'TRACKS', 'tracks:admin', 'x:y:z', 'a b', 'personal-read', 42, null, undefined]) {

@@ -90,6 +90,7 @@ export default function PlayerPage() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [suggestion, setSuggestion] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [tracksFailed, setTracksFailed] = useState(false);
   const [query, setQuery] = useState('');
   const [pins, setPins] = useState<OfflinePin[]>([]);
   const [showPins, setShowPins] = useState(false);
@@ -123,10 +124,21 @@ export default function PlayerPage() {
 
   const loadTracks = useCallback(async (q = '') => {
     setLoading(true);
+    setTracksFailed(false);
     try {
       const res = await api.get<{ tracks: Track[]; suggestion?: string }>('/tracks', q ? { q } : undefined);
+      if (!res.ok) {
+        setTracks([]);
+        setSuggestion(null);
+        setTracksFailed(true);
+        return;
+      }
       setTracks(res.data?.tracks ?? []);
       setSuggestion(res.data?.suggestion ?? null);
+    } catch {
+      setTracks([]);
+      setSuggestion(null);
+      setTracksFailed(true);
     } finally {
       setLoading(false);
     }
@@ -158,8 +170,10 @@ export default function PlayerPage() {
     void api.get<{ enabled: boolean; provider: string | null }>('/auth/oauth/status').then((r) => {
       setOauthEnabled(r.ok && r.data?.enabled === true);
     });
-    void api.get<Rails>('/rails').then((r) => { if (r.data) setRails(r.data); });
-    void api.get<{ playlists: CuratedPlaylist[] }>('/playlists/discover').then((r) => setCurated(r.data?.playlists ?? []));
+    void api.get<Rails>('/rails').then((r) => { if (r.ok && r.data) setRails(r.data); });
+    void api.get<{ playlists: CuratedPlaylist[] }>('/playlists/discover').then((r) => {
+      if (r.ok) setCurated(r.data?.playlists ?? []);
+    });
   }, [loadTracks]);
 
   useEffect(() => {
@@ -787,7 +801,7 @@ export default function PlayerPage() {
         </section>
       )}
 
-      {tracks.length === 0 && !loading && (
+      {tracks.length === 0 && !loading && !tracksFailed && (
         <section style={card} aria-labelledby="jm-empty-library">
           <h2 id="jm-empty-library" style={h2}>{tr('emptyLibraryTitle')}</h2>
           <p style={{ color: 'var(--muted)', fontSize: 13, marginTop: 0 }}>
@@ -910,7 +924,8 @@ export default function PlayerPage() {
               )}
             </li>
           ))}
-          {tracks.length === 0 && <li style={{ color: 'var(--muted)', padding: 12 }}>{tr('noResults')}</li>}
+          {tracks.length === 0 && !loading && !tracksFailed && <li style={{ color: 'var(--muted)', padding: 12 }}>{tr('noResults')}</li>}
+          {tracksFailed && !loading && <li role="alert" style={{ color: 'var(--muted)', padding: 12 }}>{tr('errLoad')}</li>}
           {tracks.length === 0 && suggestion && (
             <li style={{ padding: '0 12px 12px' }}>
               <button style={btnGhost} onClick={() => { setQuery(suggestion); void loadTracks(suggestion); }}>

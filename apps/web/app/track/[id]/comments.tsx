@@ -18,6 +18,7 @@ import { usePlayer, usePlayerPosition, type PlayerTrack } from '../../player';
 import { relativeTime } from '../../relative-time';
 import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
+import { storageGet } from '../../storage';
 
 /** Mirrors the API's ceiling; the counter is enforced on the textarea too. */
 const COMMENT_MAX_LENGTH = 300;
@@ -37,9 +38,7 @@ interface TrackComment {
 function useSessionToken(): string | null {
   const [token, setToken] = useState<string | null>(null);
   useEffect(() => {
-    const read = () => {
-      try { setToken(localStorage.getItem('jm_token')); } catch { setToken(null); }
-    };
+    const read = () => { setToken(storageGet('jm_token')); };
     read();
     window.addEventListener('jm-auth-changed', read);
     return () => window.removeEventListener('jm-auth-changed', read);
@@ -149,12 +148,14 @@ export function TrackComments({ track }: { track: PlayerTrack }) {
     `/tracks/${encodeURIComponent(track.id)}/comments?limit=${COMMENT_LIST_LIMIT}`,
   );
 
-  // Who may delete: the author, or a moderator holding `tracks:write`. The ACL
-  // read is the panel's own contract; the API re-checks it on every DELETE.
+  // The viewer's own permissions come from the non-admin endpoint; normal
+  // listeners must never trigger an admin ACL read just by opening comments.
   const me = useResource<{ user?: { id: string } }>(signedIn ? '/auth/me' : null);
-  const acl = useResource<{ mine?: Record<string, string[]> }>(signedIn ? '/admin/acl' : null);
+  const permissions = useResource<{
+    permissions?: Record<string, { read?: boolean; write?: boolean }>;
+  }>(signedIn ? '/me/permissions' : null);
   const viewerId = me.data?.user?.id ?? null;
-  const moderator = (acl.data?.mine?.tracks ?? []).includes('write');
+  const moderator = permissions.data?.permissions?.tracks?.write === true;
 
   const [added, setAdded] = useState<TrackComment[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);

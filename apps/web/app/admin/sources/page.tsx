@@ -70,7 +70,7 @@ export default function SourcesPage() {
     const out = await adminRequest(`/admin/sources/breakers/${key}/reset`, { method: 'POST' });
     setBusy('');
     setMsg(out.ok
-      ? `مدار منبع «${key}» بازنشانی شد`
+      ? tr('msgFormOk', { label: `${key}: circuit` })
       : (out.error ?? tr('error')));
     breakers.retry();
     res.retry();
@@ -80,6 +80,7 @@ export default function SourcesPage() {
     <AdminGate allow={allowed}>
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
+      <ResourceMessage status={breakers.status} error={breakers.error} retry={breakers.retry} />
       {res.data !== null && (
         <>
           <AdminSection title={tr('sourcesTitle')}>
@@ -98,18 +99,20 @@ export default function SourcesPage() {
                       })}
                     </div>
                     <div style={{ ...muted, fontSize: 12 }}>
-                      {'مدار: '}
+                      {'Circuit: '}
                       <span style={{
-                        color: breakerRows[s.key]?.state === 'closed' || !breakerRows[s.key] ? 'var(--accent)' : '#e8a33d',
+                        color: breakerRows[s.key]?.state === 'closed' ? 'var(--accent)' : breakerRows[s.key] ? '#e8a33d' : 'var(--muted)',
                         fontWeight: breakerRows[s.key]?.state === 'closed' ? undefined : 700,
                       }}>
                         {breakerRows[s.key]?.state === 'open'
-                          ? 'باز (اجرای بعدی متوقف می‌شود)'
+                          ? `${tr('disabled')} (open)`
                           : breakerRows[s.key]?.state === 'half-open'
-                            ? 'نیمه باز (آزمایش مجاز)'
-                            : 'بسته'}
+                            ? 'half-open'
+                            : breakerRows[s.key]
+                              ? breakerRows[s.key].state
+                              : tr('dash')}
                         {(breakerRows[s.key]?.failures ?? 0) > 0
-                          ? ` · ${num(breakerRows[s.key]?.failures ?? 0)} خطا`
+                          ? ` · ${num(breakerRows[s.key]?.failures ?? 0)} ${tr('colError')}`
                           : ''}
                       </span>
                     </div>
@@ -125,7 +128,7 @@ export default function SourcesPage() {
                           disabled={busy === `breaker-${s.key}`}
                           onClick={() => void resetBreaker(s.key)}
                         >
-                          {busy === `breaker-${s.key}` ? 'در حال بازنشانی…' : 'بازنشانی مدار'}
+                          {busy === `breaker-${s.key}` ? tr('loading') : 'Reset circuit'}
                         </button>
                       )}
                       <button style={btn} disabled={busy === s.key || !s.enabled} onClick={() => void runSource(s.key)}>

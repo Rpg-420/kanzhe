@@ -133,6 +133,7 @@ export function LocaleToggle({ style }: { style?: React.CSSProperties }) {
     <button
       type="button"
       onClick={toggle}
+      aria-pressed={locale === 'en'}
       title={t('language')}
       aria-label={t('language')}
       style={style ?? toggleFallback}

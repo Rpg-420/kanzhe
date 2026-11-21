@@ -97,11 +97,14 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
     player.playTrack(track as never, list.length ? list : [track as never]);
   };
 
-  const playPlaylistTrack = (item: PublicPlaylistItem | undefined) => {
-    // A public playlist may legitimately be empty; p.items[0] is undefined then.
-    if (!item?.track?.id) return;
-    const t = item.track;
-    player.playTrack({ ...t, streamUrl: '', duration: 0 } as never, [{ ...t, streamUrl: '', duration: 0 } as never]);
+  const playPlaylist = (playlist: PublicPlaylist) => {
+    // Start at the first item, but keep the whole public playlist as the queue.
+    const queue = playlist.items
+      .map((item) => item.track)
+      .filter((track) => Boolean(track?.id))
+      .map((track) => ({ ...track, streamUrl: '', duration: 0 }) as never);
+    if (!queue[0]) return;
+    player.playTrack(queue[0], queue);
   };
 
   const header = (
@@ -118,7 +121,7 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
       {status !== 'ok' && status !== 'loading' && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}
-      {data && (
+      {status === 'ok' && data && (
         <>
           <header style={hero}>
             <div>
@@ -148,7 +151,7 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
               <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 6 }}>
                 {data.playlists.map((p) => (
                   <li key={p.id} style={{ ...row, background: 'var(--card)' }}>
-                    <button onClick={() => void playPlaylistTrack(p.items[0])} disabled={p.items.length === 0} style={{ ...inlineBtn, flex: 1, justifyContent: 'flex-start', opacity: p.items.length ? 1 : 0.5 }}>
+                    <button onClick={() => void playPlaylist(p)} disabled={p.items.length === 0} style={{ ...inlineBtn, flex: 1, justifyContent: 'flex-start', opacity: p.items.length ? 1 : 0.5 }}>
                       <span style={{ fontWeight: 600 }}>{p.title}</span>
                       <span style={{ color: 'var(--muted)', fontSize: 13 }}>{num(p._count?.items ?? p.items.length)} {tr('analyticsTracks')}</span>
                     </button>

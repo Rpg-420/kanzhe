@@ -18,6 +18,7 @@ import {
   streamProxyUrl,
   sanitizeAudioPrefs,
   clampEqBand,
+  EQ_FLAT,
   DEFAULT_AUDIO_PREFS,
   DEFAULT_THEME,
   THEMES,
@@ -454,6 +455,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const pendingSeekRef = useRef<number | null>(null);
   /** Suppresses the resume play-event: restoring a session is not a listen. */
   const lastRecordedRef = useRef<string | null>(null);
+  /** Playing + promotion can race; an in-flight play event is already claimed. */
+  const listenPendingRef = useRef<Set<string>>(new Set());
   /** DeviceSync must not overwrite the server before the pull has finished. */
   const syncReadyRef = useRef(false);
   const endedListenersRef = useRef(new Set<() => boolean | void>());
@@ -466,6 +469,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const standbyEl = useCallback(
     () => (activeDeckRef.current === 'b' ? deckARef.current : deckBRef.current),
     []);
+
+  /** Deliberate track changes clear the previous stream's sticky failure. */
+  const next = useCallback(() => {
+    setError(null);
+    engine.next();
+  }, [engine]);
+  const prev = useCallback(() => {
+    setError(null);
+    engine.prev();
+  }, [engine]);
 
   // Only transport changes re-render the tree; the playhead has its own store
   // (see `usePlayerPosition`) so a 4×/second timeupdate costs nothing here.
@@ -517,7 +530,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const track = currentRef.current;
     const factor = next.normalise ? loudnessFactor(track?.gainDb, track?.peak) : 1;
     if (next.eqOn || factor !== 1) {
-      if (!fx.enable(next.bands)) {
+      // Normalisation may keep the graph engaged with the EQ off, but it must
+      // never keep the previous tone curve alive with it.
+      if (!fx.enable(next.eqOn ? next.bands : EQ_FLAT)) {
         // Plain playback is the fallback; only the EQ has something to say.
         if (next.eqOn) setError(tRef.current('eqUnavailable'));
         return;
@@ -590,6 +605,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     f.inn.volume = 0;
   }, []);
 
+  /** Record one audible listen, whether it started on a deck or a buffer source. */
+  const recordListen = useCallback((id: string) => {
+    const pending = listenPendingRef.current;
+    if (!id || lastRecordedRef.current === id || pending.has(id)) return;
+    pending.add(id);
+    let profileId: string | undefined;
+    try { profileId = localStorage.getItem('jm_profile') || undefined; } catch { /* storage blocked */ }
+    const record = async (attempt: number): Promise<void> => {
+      const res = await client.post(`/tracks/${id}/plays`, { profileId });
+      if (res.ok) { lastRecordedRef.current = id; return; }
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 1200));
+        return record(1);
+      }
+      // Give up after one retry; never spam the API for a broken stream.
+      lastRecordedRef.current = id;
+    };
+    void record(0).finally(() => pending.delete(id));
+  }, []);
+
   /** Make `el` the audible deck and hand the listener over to `track`. */
   const promote = useCallback((el: HTMLAudioElement, track: PlayerTrack, _source: string) => {
     const other = el === deckARef.current ? deckBRef.current : deckARef.current;
@@ -599,8 +634,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     el.volume = 1;
     el.playbackRate = rateRef.current;
 
-    // The play event is recorded from the deck's `playing` event, not here: a
-    // stream that fails to start must not count as a listen.
+    // A fresh deck still waits for its `playing` event before a listen counts.
+    // A crossfade/standby promotion is already decoding, however, and that event
+    // fired while it was not active — claim it here. The shared pending guard
+    // keeps a subsequent `playing` event from posting it twice.
+    if (!el.paused) recordListen(track.id);
 
     if ('mediaSession' in navigator) {
       const cover = track.coverUrl
@@ -616,7 +654,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     fxRef.current?.unlock();
     if (engine.getState().playing && el.paused) void el.play().catch(() => { /* the transport effect retries */ });
-  }, [parkDeck, engine]);
+  }, [parkDeck, engine, recordListen]);
 
   /**
    * Move the ramp on, to completion if the outgoing deck has run out of track.
@@ -637,24 +675,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [engine, promote]);
 
   // ── opt-in gapless handover (Web Audio) ──────────────────────────────────
-  /** Record a listen for a source the gapless path started. */
-  const recordGaplessListen = useCallback((id: string) => {
-    if (!id || lastRecordedRef.current === id) return;
-    let profileId: string | undefined;
-    try { profileId = localStorage.getItem('jm_profile') || undefined; } catch { /* storage blocked */ }
-    const record = async (attempt: number): Promise<boolean> => {
-      const res = await client.post(`/tracks/${id}/plays`, { profileId });
-      if (res.ok) { lastRecordedRef.current = id; return true; }
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 1200));
-        if (await record(1)) return true;
-      }
-      lastRecordedRef.current = id;
-      return false;
-    };
-    void record(0);
-  }, []);
-
   /** Keep the lockscreen in step when a buffer source becomes audible. */
   const gaplessMediaSession = useCallback((track: PlayerTrack) => {
     if (!('mediaSession' in navigator)) return;
@@ -839,7 +859,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
       if (!claimed) engine.next(true);
       engine.setPosition(0);
-      recordGaplessListen(armed.track.id);
+      recordListen(armed.track.id);
       gaplessMediaSession(armed.track);
       if (armed.ctx.state === 'suspended') void armed.ctx.resume().catch(() => undefined);
       return true;
@@ -877,7 +897,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     if (!gaplessLive()) return false;
     return gaplessSchedule(cur, remaining);
-  }, [engine, gaplessLive, gaplessMediaSession, gaplessPosition, gaplessRoute, gaplessSchedule, gaplessStop, parkDeck, recordGaplessListen]);
+  }, [engine, gaplessLive, gaplessMediaSession, gaplessPosition, gaplessRoute, gaplessSchedule, gaplessStop, parkDeck, recordListen]);
 
   /**
    * The preload + crossfade controller, driven by the active deck's clock.
@@ -1057,7 +1077,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (rebuilt) {
         gaplessActiveRef.current = rebuilt;
         engine.setPosition(resume.at);
-        recordGaplessListen(rebuilt.track.id);
+        recordListen(rebuilt.track.id);
       }
       tick();
       return;
@@ -1080,7 +1100,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       cancelFade(); // a ramp across a pause would leave one deck audible and one not
       a.pause();
     }
-  }, [state.playing, currentId, activeEl, cancelFade, engine, gaplessPosition, gaplessRoute, gaplessStart, gaplessStop, recordGaplessListen, tick]);
+  }, [state.playing, currentId, activeEl, cancelFade, engine, gaplessPosition, gaplessRoute, gaplessStart, gaplessStop, recordListen, tick]);
 
   /**
    * The deck clock — the only thing that decides when to preload and how far the
@@ -1182,27 +1202,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       };
 
       // A listen is counted only once the browser is actually decoding audio —
-      // a 404/HTML/blocked stream never fires this.
+      // a 404/HTML/blocked stream never fires this. `recordListen` also handles
+      // an already-playing crossfade deck at promotion, with the same claim guard.
       const onPlaying = () => {
         if (a !== activeEl()) return;
         const id = a.dataset.jmTrack?.split('|')[0];
-        if (!id || lastRecordedRef.current === id) return;
-        let profileId: string | undefined;
-        try { profileId = localStorage.getItem('jm_profile') || undefined; } catch { /* storage blocked */ }
-        // Mark the listen only after the server accepted it; one retry covers a
-        // transient offline blip without double-counting on a slow response.
-        const record = async (attempt: number): Promise<boolean> => {
-          const res = await client.post(`/tracks/${id}/plays`, { profileId });
-          if (res.ok) { lastRecordedRef.current = id; return true; }
-          if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 1200));
-            if (await record(1)) return true;
-          }
-          // Give up after one retry; never spam the API for a broken stream.
-          lastRecordedRef.current = id;
-          return false;
-        };
-        void record(0);
+        if (id) recordListen(id);
       };
 
       a.addEventListener('timeupdate', onTime);
@@ -1220,13 +1225,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if ('mediaSession' in navigator) {
       navigator.mediaSession.setActionHandler('play', () => engine.play());
       navigator.mediaSession.setActionHandler('pause', () => engine.pause());
-      navigator.mediaSession.setActionHandler('previoustrack', () => engine.prev());
-      navigator.mediaSession.setActionHandler('nexttrack', () => engine.next());
+      navigator.mediaSession.setActionHandler('previoustrack', prev);
+      navigator.mediaSession.setActionHandler('nexttrack', next);
       navigator.mediaSession.setActionHandler('seekbackward', () => skipByRef.current(-15));
       navigator.mediaSession.setActionHandler('seekforward', () => skipByRef.current(15));
     }
     return () => { for (const off of handlers) off(); };
-  }, [activeEl, engine, parkDeck, promote, standbyEl]);
+  }, [activeEl, engine, next, parkDeck, prev, promote, recordListen, standbyEl]);
 
   // ── prefs (loaded once, then persisted on every change) ─────────────────
   useEffect(() => {
@@ -1333,13 +1338,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const onCycle = () => {
       const id = engine.current()?.id;
       if (!id) return;
-      const list = variantCache.get(id) ?? [];
-      if (list.length < 2) { setNotice('کیفیت دیگری برای این آهنگ موجود نیست'); return; }
+      const list = (variantCache.get(id) ?? []).filter((variant) => variant.id !== 'default');
+      if (list.length < 2) { setNotice(tRef.current('noResults')); return; }
       const current = tier?.trackId === id ? tier.variantId : null;
       const index = list.findIndex((variant) => variant.id === current);
       const next = list[(index + 1) % list.length];
       setTier({ trackId: id, variantId: next.id });
-      setNotice(`کیفیت: ${next.bitrate} kbps`);
+      setNotice(`${tRef.current('quality')}: ${next.bitrate} kbps`);
     };
     window.addEventListener('jm-cycle-quality', onCycle);
     return () => window.removeEventListener('jm-cycle-quality', onCycle);
@@ -1407,7 +1412,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const rebuilt = gaplessStart(voice.key, voice.track, voice.buffer, ctx?.currentTime ?? 0, target);
       if (rebuilt) {
         gaplessActiveRef.current = rebuilt;
-        recordGaplessListen(rebuilt.track.id);
+        recordListen(rebuilt.track.id);
       }
       engine.setPosition(target);
       tickRef.current();
@@ -1419,7 +1424,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     a.currentTime = target;
     engine.setPosition(target);
     tickRef.current();
-  }, [activeEl, cancelFade, current?.duration, current?.id, engine, gaplessRoute, gaplessStart, gaplessStop, recordGaplessListen]);
+  }, [activeEl, cancelFade, current?.duration, current?.id, engine, gaplessRoute, gaplessStart, gaplessStop, recordListen]);
 
   const skipBy = useCallback((seconds: number) => {
     const a = activeEl();
@@ -1520,8 +1525,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       pause: () => engine.pause(),
       resume: () => engine.play(),
       stop,
-      next: () => engine.next(),
-      prev: () => engine.prev(),
+      next,
+      prev,
       seek,
       skipBy,
       setShuffle: (on) => engine.setShuffle(on),
@@ -1582,7 +1587,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       },
       getPosition: () => engine.getState().position,
     };
-  }, [state, queue, current, currentId, adaptive, tier, notice, error, prefs, gapless, playQueue, playTrack, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, engine]);
+  }, [state, queue, current, currentId, adaptive, tier, notice, error, prefs, gapless, playQueue, playTrack, next, prev, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, engine]);
 
   /** Other surfaces (native shell, settings) can flip the flag via an event. */
   useEffect(() => {
@@ -1620,6 +1625,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         pendingSeekRef.current = Number.isFinite(snapshot.position) ? snapshot.position : 0;
         lastRecordedRef.current = snapshot.trackId;
         engine.restore(snapshot, byId as Map<string, EngineTrack>);
+        setError(null);
         setNotice(tRef.current('resumedFromDevice'));
       } catch { /* offline: keep the local session */ } finally {
         if (!cancelled) syncReadyRef.current = true;

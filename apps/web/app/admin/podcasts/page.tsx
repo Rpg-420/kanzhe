@@ -10,6 +10,7 @@
  */
 import { useState, type FormEvent } from 'react';
 import { useResource } from '../../use-resource';
+import { useLocale } from '../../i18n';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
@@ -86,6 +87,7 @@ function shortId(id: string | null): string {
 }
 
 export default function PodcastsPage() {
+  const { t: tr, num, date, locale } = useLocale();
   const { canRead, canWrite, setMsg, busy, setBusy } = useAdmin();
   const allowed = canRead('ingest');
   const writable = canWrite('ingest');
@@ -93,6 +95,7 @@ export default function PodcastsPage() {
   const shows = res.data?.shows ?? [];
   const episodes = res.data?.episodes ?? [];
   const [showId, setShowId] = useState('');
+  const episodeLabel = locale === 'fa' ? 'قسمت' : 'Episode';
   const showTitle = (id: string) => shows.find((s) => s.id === id)?.title ?? shortId(id);
 
   async function addShow(e: FormEvent<HTMLFormElement>) {
@@ -102,7 +105,7 @@ export default function PodcastsPage() {
     setMsg('');
     const out = await adminRequest<{ show?: Show }>('/admin/podcasts', { method: 'POST', body });
     setBusy('');
-    setMsg(out.ok ? 'پادکست اضافه شد.' : (out.error ?? 'خطا در افزودن پادکست.'));
+    setMsg(out.ok ? tr('msgFormOk', { label: tr('adminNavPodcasts') }) : (out.error ?? tr('error')));
     if (out.ok) {
       e.currentTarget.reset();
       res.retry();
@@ -112,9 +115,9 @@ export default function PodcastsPage() {
   async function addEpisode(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
-    const chosenShow = fdValue(fd, 'showId') || showId || shows[0]?.id;
+    const chosenShow = fdValue(fd, 'showId');
     if (!chosenShow) {
-      setMsg('ابتدا یک پادکست بسازید.');
+      setMsg(locale === 'fa' ? 'ابتدا یک پادکست را صریحاً انتخاب کنید.' : 'Choose a podcast show explicitly first.');
       return;
     }
     const body: Record<string, unknown> = textBody(fd, ['title', 'description', 'coverUrl', 'streamUrl', 'trackId', 'externalId']);
@@ -130,7 +133,7 @@ export default function PodcastsPage() {
       body,
     });
     setBusy('');
-    setMsg(out.ok ? 'قسمت اضافه شد.' : (out.error ?? 'خطا در افزودن قسمت.'));
+    setMsg(out.ok ? tr('msgFormOk', { label: episodeLabel }) : (out.error ?? tr('error')));
     if (out.ok) {
       e.currentTarget.reset();
       res.retry();
@@ -141,7 +144,7 @@ export default function PodcastsPage() {
     e.preventDefault();
     const trackId = fdValue(new FormData(e.currentTarget), 'trackId');
     if (!trackId) {
-      setMsg('شناسه آهنگ الزامی است.');
+      setMsg(locale === 'fa' ? 'شناسه آهنگ الزامی است.' : 'A track id is required.');
       return;
     }
     setBusy(episodeId);
@@ -151,7 +154,7 @@ export default function PodcastsPage() {
       body: { trackId },
     });
     setBusy('');
-    setMsg(out.ok ? 'آهنگ به قسمت متصل شد.' : (out.error ?? 'خطا در اتصال آهنگ.'));
+    setMsg(out.ok ? tr('msgStreamAttached') : (out.error ?? tr('error')));
     if (out.ok) {
       e.currentTarget.reset();
       res.retry();
@@ -163,17 +166,17 @@ export default function PodcastsPage() {
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
 
-      <AdminSection title="پادکستها" actions={<span style={muted}>{shows.length} پادکست</span>}>
-        {res.data !== null && shows.length === 0 && <p style={muted}>هیچ پادکستی ثبت نشده است.</p>}
+      <AdminSection title={tr('adminNavPodcasts')} actions={<span style={muted}>{num(shows.length)}</span>}>
+        {res.data !== null && shows.length === 0 && <p style={muted}>{tr('noResults')}</p>}
         {shows.length > 0 && (
           <table style={table}>
             <thead>
               <tr>
-                <th scope="col" style={th}>عنوان</th>
-                <th scope="col" style={th}>منبع</th>
-                <th scope="col" style={th}>شناسه خارجی</th>
-                <th scope="col" style={th}>تعداد قسمتها</th>
-                <th scope="col" style={th}>ایجاد</th>
+                <th scope="col" style={th}>{tr('colTitle')}</th>
+                <th scope="col" style={th}>{tr('colSource')}</th>
+                <th scope="col" style={th}>externalId</th>
+                <th scope="col" style={th}>{tr('colItems')}</th>
+                <th scope="col" style={th}>{tr('colTime')}</th>
               </tr>
             </thead>
             <tbody>
@@ -182,8 +185,8 @@ export default function PodcastsPage() {
                   <td style={td}>{s.title}</td>
                   <td style={{ ...td, direction: 'ltr' }}>{s.source}</td>
                   <td style={{ ...td, direction: 'ltr' }}>{shortId(s.externalId)}</td>
-                  <td style={td}>{s.episodeCount}</td>
-                  <td style={td}>{new Date(s.createdAt).toLocaleDateString('fa-IR')}</td>
+                  <td style={td}>{num(s.episodeCount)}</td>
+                  <td style={td}>{date(s.createdAt)}</td>
                 </tr>
               ))}
             </tbody>
@@ -192,66 +195,67 @@ export default function PodcastsPage() {
       </AdminSection>
 
       {writable && (
-        <AdminSection title="افزودن پادکست">
+        <AdminSection title={`${tr('add')} ${tr('adminNavPodcasts')}`}>
           <form onSubmit={(e) => void addShow(e)} style={formGrid}>
             <div style={twoCols}>
-              <input name="title" aria-label="عنوان پادکست" placeholder="عنوان پادکست" required style={input} />
-              <input name="source" aria-label="منبع (پیشفرض ITUNES)" placeholder="منبع (پیشفرض ITUNES)" style={input} />
+              <input name="title" aria-label={tr('fieldTitle')} placeholder={tr('fieldTitle')} required style={input} />
+              <input name="source" aria-label={tr('colSource')} placeholder={`${tr('colSource')} (ITUNES)`} style={input} />
             </div>
-            <input name="description" aria-label="توضیح" placeholder="توضیح" style={input} />
+            <input name="description" aria-label={tr('playlistDescField')} placeholder={tr('playlistDescField')} style={input} />
             <div style={twoCols}>
-              <input name="coverUrl" aria-label="آدرس تصویر" placeholder="آدرس تصویر" style={input} />
-              <input name="externalId" aria-label="شناسه خارجی" placeholder="شناسه خارجی" style={input} />
+              <input name="coverUrl" aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} style={input} />
+              <input name="externalId" aria-label="externalId" placeholder="externalId" style={input} />
             </div>
-            <button type="submit" style={btn} disabled={busy === 'show'}>افزودن پادکست</button>
+            <button type="submit" style={btn} disabled={busy === 'show'}>{tr('add')}</button>
           </form>
         </AdminSection>
       )}
 
       {writable && (
-        <AdminSection title="افزودن قسمت">
+        <AdminSection title={`${tr('add')} ${episodeLabel}`}>
           <form onSubmit={(e) => void addEpisode(e)} style={formGrid}>
             <select
               name="showId"
-              aria-label="پادکست"
+              aria-label={tr('adminNavPodcasts')}
               value={showId}
               onChange={(e) => setShowId(e.target.value)}
               style={input}
+              required
             >
-              <option value="">— انتخاب پادکست —</option>
+              <option value="">{`${tr('dash')} ${tr('adminNavPodcasts')}`}</option>
               {shows.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
             </select>
-            <input name="title" aria-label="عنوان قسمت" placeholder="عنوان قسمت" required style={input} />
-            <input name="description" aria-label="توضیح قسمت" placeholder="توضیح قسمت" style={input} />
+            <input name="title" aria-label={tr('fieldTitle')} placeholder={tr('fieldTitle')} required style={input} />
+            <input name="description" aria-label={tr('playlistDescField')} placeholder={tr('playlistDescField')} style={input} />
             <div style={twoCols}>
-              <input name="publishedAt" aria-label="تاریخ انتشار" placeholder="تاریخ انتشار" type="datetime-local" style={input} />
-              <input name="duration" aria-label="مدت (ثانیه)" placeholder="مدت (ثانیه)" type="number" min={0} style={input} />
+              <input name="publishedAt" aria-label={tr('colTime')} placeholder={tr('colTime')} type="datetime-local" style={input} />
+              <input name="duration" aria-label="duration" placeholder="duration" type="number" min={0} style={input} />
             </div>
             <div style={twoCols}>
-              <input name="coverUrl" aria-label="آدرس تصویر قسمت" placeholder="آدرس تصویر قسمت" style={input} />
-              <input name="streamUrl" aria-label="آدرس پخش" placeholder="آدرس پخش" style={input} />
+              <input name="coverUrl" aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} style={input} />
+              <input name="streamUrl" aria-label={tr('fieldStreamUrl')} placeholder={tr('fieldStreamUrl')} style={input} />
             </div>
             <div style={twoCols}>
-              <input name="trackId" aria-label="شناسه آهنگ (اختیاری)" placeholder="شناسه آهنگ (اختیاری)" style={input} />
-              <input name="externalId" aria-label="شناسه خارجی قسمت" placeholder="شناسه خارجی قسمت" style={input} />
+              <input name="trackId" aria-label="trackId" placeholder="trackId" style={input} />
+              <input name="externalId" aria-label="externalId" placeholder="externalId" style={input} />
             </div>
-            <button type="submit" style={btn} disabled={busy === 'episode'}>افزودن قسمت</button>
+            <button type="submit" style={btn} disabled={busy === 'episode'}>{tr('add')}</button>
           </form>
         </AdminSection>
       )}
 
-      <AdminSection title="قسمتها" actions={<span style={muted}>{episodes.length} قسمت</span>}>
-        {res.data !== null && episodes.length === 0 && <p style={muted}>هیچ قسمتی ثبت نشده است.</p>}
+      <AdminSection title={episodeLabel} actions={<span style={muted}>{num(episodes.length)}</span>}>
+        {res.data !== null && episodes.length === 0 && <p style={muted}>{tr('noResults')}</p>}
         {episodes.length > 0 && (
           <table style={table}>
             <thead>
               <tr>
-                <th scope="col" style={th}>پادکست</th>
-                <th scope="col" style={th}>قسمت</th>
-                <th scope="col" style={th}>انتشار</th>
-                <th scope="col" style={th}>مدت</th>
-                <th scope="col" style={th}>آهنگ متصل</th>
-                <th scope="col" style={th}>اتصال آهنگ</th>
+                <th scope="col" style={th}>{tr('adminNavPodcasts')}</th>
+                <th scope="col" style={th}>{episodeLabel}</th>
+                <th scope="col" style={th}>{tr('colTime')}</th>
+                <th scope="col" style={th}>duration</th>
+                <th scope="col" style={th}>{tr('tracks')}</th>
+                <th scope="col" style={th}>{tr('colActions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -259,14 +263,14 @@ export default function PodcastsPage() {
                 <tr key={ep.id}>
                   <td style={td}>{showTitle(ep.showId)}</td>
                   <td style={td}>{ep.title}</td>
-                  <td style={td}>{ep.publishedAt ? new Date(ep.publishedAt).toLocaleDateString('fa-IR') : '—'}</td>
+                  <td style={td}>{ep.publishedAt ? date(ep.publishedAt) : tr('dash')}</td>
                   <td style={{ ...td, direction: 'ltr' }}>{fmtDuration(ep.duration)}</td>
                   <td style={{ ...td, direction: 'ltr' }}>{shortId(ep.trackId)}</td>
                   <td style={td}>
                     {writable ? (
                       <form onSubmit={(e) => void attach(ep.id, e)} style={{ ...formGrid, gap: 4 }}>
-                        <input name="trackId" aria-label={`شناسه آهنگ برای ${ep.title}`} placeholder="شناسه آهنگ" style={{ ...input, fontSize: 12 }} />
-                        <button type="submit" style={btnGhost} disabled={busy === ep.id}>اتصال</button>
+                        <input name="trackId" aria-label={`trackId: ${ep.title}`} placeholder="trackId" style={{ ...input, fontSize: 12 }} />
+                        <button type="submit" style={btnGhost} disabled={busy === ep.id}>{tr('save')}</button>
                       </form>
                     ) : (
                       <span style={muted}>—</span>

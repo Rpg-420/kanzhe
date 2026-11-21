@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Prisma, Webhook, WebhookDelivery } from '@prisma/client';
 import { prisma } from './db';
-import { auditFromReq } from './audit';
+import { auditFromReq, paginationLimit } from './audit';
 import { requirePermission } from './acl';
 import { backoffFor, MAX_DELIVERY_ATTEMPTS } from './retry';
 import { assertPublicUrl, UnsafeUrlError } from './lib/url-guard';
@@ -22,6 +22,12 @@ export type WebhookEvent = 'ingest.completed' | 'ingest.partial' | 'ingest.faile
 export const WEBHOOK_EVENTS: WebhookEvent[] = ['ingest.completed', 'ingest.partial', 'ingest.failed', 'download.fulfilled'];
 
 export const DB_UNAVAILABLE_ERROR = 'سرویس موقتاً در دسترس نیست؛ دوباره تلاش کن.';
+
+/** Only an omitted subscription defaults to all; an explicit empty list stays empty. */
+export function normalizeWebhookEvents(events: unknown): WebhookEvent[] {
+  const requested = events === undefined ? WEBHOOK_EVENTS : Array.isArray(events) ? events : [];
+  return requested.filter((event): event is WebhookEvent => WEBHOOK_EVENTS.includes(event as WebhookEvent));
+}
 
 /**
  * The dead-letter queue is *exhausted* deliveries, not every FAILED row: a
@@ -278,9 +284,9 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
     } catch {
       return reply.code(400).send({ error: 'webhook url باید یک آدرس عمومی http(s) باشد (آدرس داخلی/خصوصی مجاز نیست)' });
     }
-    const evs = (events?.length ? events : WEBHOOK_EVENTS).filter((e): e is WebhookEvent => WEBHOOK_EVENTS.includes(e as WebhookEvent));
+    const evs = normalizeWebhookEvents(events);
     const webhook = await prisma.webhook.create({
-      data: { url: url.trim(), secret: secret?.trim() || null, events: evs.length ? evs : WEBHOOK_EVENTS },
+      data: { url: url.trim(), secret: secret?.trim() || null, events: evs },
     });
     await auditFromReq(req, 'webhook.create', { type: 'webhook', id: webhook.id }, undefined, { url: webhook.url, events: webhook.events });
     return { webhook: maskWebhook(webhook) };
@@ -294,10 +300,7 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
     const existing = await prisma.webhook.findUnique({ where: { id } });
     if (!existing) return reply.code(404).send({ error: 'not found' });
     const data: { events?: string[]; url?: string; secret?: string | null } = {};
-    if (events !== undefined) {
-      const evs = (Array.isArray(events) ? events : []).filter((e): e is WebhookEvent => WEBHOOK_EVENTS.includes(e as WebhookEvent));
-      data.events = evs.length ? evs : WEBHOOK_EVENTS;
-    }
+    if (events !== undefined) data.events = normalizeWebhookEvents(events);
     if (url !== undefined) {
       if (!/^https?:\/\//.test(url)) return reply.code(400).send({ error: 'url معتبر (http/https) لازم است' });
       try {
@@ -322,7 +325,7 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
   app.get('/api/v1/admin/webhooks/deliveries/dead', async (req, reply) => {
     if (!(await allowedRead(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { limit } = (req.query ?? {}) as { limit?: string };
-    const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    const take = paginationLimit(limit, 50, 200);
     try {
       const deliveries = await readDb.deliveryFindMany({
         where: WEBHOOK_DLQ_WHERE,
@@ -361,7 +364,7 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
     if (!(await requirePermission(req, 'webhooks', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const { status, limit } = (req.query ?? {}) as { status?: string; limit?: string };
-    const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
+    const take = paginationLimit(limit, 50, 200);
     const deliveries = await prisma.webhookDelivery.findMany({
       where: { webhookId: id, ...(status ? { status } : {}) },
       orderBy: { createdAt: 'desc' },

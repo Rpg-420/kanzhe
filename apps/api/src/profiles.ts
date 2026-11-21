@@ -14,7 +14,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { hasPersonalAccess } from './acl';
+import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { asBool, publicTracks } from './lib';
 import { enqueueScrobble } from './lastfm';
 
@@ -22,6 +22,11 @@ import { enqueueScrobble } from './lastfm';
 async function profileUser(req: { headers: Record<string, string | string[] | undefined> }) {
   const user = await userFromRequest(req);
   return user && hasPersonalAccess(user) ? user : null;
+}
+
+async function profileWriter(req: { headers: Record<string, string | string[] | undefined> }) {
+  const user = await userFromRequest(req);
+  return user && hasPersonalWrite(user) ? user : null;
 }
 
 /** A shared account can hold at most this many family profiles. */
@@ -36,6 +41,10 @@ function findProfiles(userId: string) {
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
     include: { _count: { select: { likes: true, plays: true } } },
   });
+}
+
+function profileLockKey(userId: string): number {
+  return [...`profiles:${userId}`].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) | 0, 0);
 }
 
 /** An avatar must be a real http(s) URL — `javascript:` in an <img src> is an XSS. */
@@ -81,7 +90,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/profiles', async (req, reply) => {
-    const user = await profileUser(req);
+    const user = await profileWriter(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const body = (req.body ?? {}) as Record<string, unknown>;
     const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -90,26 +99,37 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     }
 
     await listProfiles(user.id); // the default exists before we count
-    const count = await prisma.profile.count({ where: { userId: user.id } });
-    if (count >= MAX_PROFILES) {
-      return reply.code(409).send({ error: `حداکثر ${MAX_PROFILES} پروفایل در هر حساب ممکن است.` });
+    try {
+      const result = await prisma.$transaction(async (tx) => {
+        // The cap and duplicate check must be decided under the same lock as
+        // creation; otherwise concurrent POSTs can exceed the cap or both pass.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${profileLockKey(user.id)})`;
+        const count = await tx.profile.count({ where: { userId: user.id } });
+        if (count >= MAX_PROFILES) return 'full' as const;
+        const taken = await tx.profile.findFirst({ where: { userId: user.id, name }, select: { id: true } });
+        if (taken) return 'taken' as const;
+        return tx.profile.create({
+          data: {
+            userId: user.id,
+            name,
+            avatarUrl: sanitizeAvatar(body.avatarUrl),
+            kidMode: asBool(body.kidMode),
+          },
+        });
+      });
+      if (result === 'full') return reply.code(409).send({ error: `حداکثر ${MAX_PROFILES} پروفایل در هر حساب ممکن است.` });
+      if (result === 'taken') return reply.code(409).send({ error: 'پروفایلی با این نام وجود دارد.' });
+      return { profile: result };
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2002') {
+        return reply.code(409).send({ error: 'پروفایلی با این نام وجود دارد.' });
+      }
+      throw err;
     }
-    const taken = await prisma.profile.findFirst({ where: { userId: user.id, name } });
-    if (taken) return reply.code(409).send({ error: 'پروفایلی با این نام وجود دارد.' });
-
-    const profile = await prisma.profile.create({
-      data: {
-        userId: user.id,
-        name,
-        avatarUrl: sanitizeAvatar(body.avatarUrl),
-        kidMode: asBool(body.kidMode),
-      },
-    });
-    return { profile };
   });
 
   app.patch('/api/v1/profiles/:id', async (req, reply) => {
-    const user = await profileUser(req);
+    const user = await profileWriter(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     const profile = await own(user.id, id);
@@ -131,12 +151,19 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     if ('avatarUrl' in body) data.avatarUrl = sanitizeAvatar(body.avatarUrl);
     if ('kidMode' in body) data.kidMode = asBool(body.kidMode);
 
-    const updated = await prisma.profile.update({ where: { id }, data });
-    return { profile: updated };
+    try {
+      const updated = await prisma.profile.update({ where: { id }, data });
+      return { profile: updated };
+    } catch (err) {
+      if ((err as { code?: string }).code === 'P2002') {
+        return reply.code(409).send({ error: 'پروفایلی با این نام وجود دارد.' });
+      }
+      throw err;
+    }
   });
 
   app.delete('/api/v1/profiles/:id', async (req, reply) => {
-    const user = await profileUser(req);
+    const user = await profileWriter(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     const profile = await own(user.id, id);
@@ -150,7 +177,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
 
   /** Promote one profile to default (exactly one default per account). */
   app.post('/api/v1/profiles/:id/default', async (req, reply) => {
-    const user = await profileUser(req);
+    const user = await profileWriter(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     const profile = await own(user.id, id);
@@ -177,7 +204,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
   });
 
   app.put('/api/v1/profiles/:id/likes/:trackId', async (req, reply) => {
-    const user = await profileUser(req);
+    const user = await profileWriter(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id, trackId } = req.params as { id: string; trackId: string };
     if (!(await own(user.id, id))) return reply.code(404).send({ error: 'not found' });
@@ -192,7 +219,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/v1/profiles/:id/likes/:trackId', async (req, reply) => {
-    const user = await profileUser(req);
+    const user = await profileWriter(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id, trackId } = req.params as { id: string; trackId: string };
     if (!(await own(user.id, id))) return reply.code(404).send({ error: 'not found' });
@@ -221,7 +248,7 @@ export async function registerProfileRoutes(app: FastifyInstance) {
    * platform-wide rails/Wrapped keep counting the same play exactly once.
    */
   app.post('/api/v1/profiles/:id/history', async (req, reply) => {
-    const user = await profileUser(req);
+    const user = await profileWriter(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     if (!(await own(user.id, id))) return reply.code(404).send({ error: 'not found' });

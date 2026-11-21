@@ -16,6 +16,19 @@ async function requireAdmin(req: { headers: Record<string, string | string[] | u
   return requirePermission(req, 'keys', 'write');
 }
 
+/** Session-only provisioning; bot scope containment is checked as defense in depth. */
+export function apiKeyCreateError(
+  caller: { kind: string; role: string; scopes?: readonly string[] },
+  requestedScopes: readonly string[],
+): string | null {
+  if (caller.kind === 'session') return null;
+  const callerScopes = new Set(caller.scopes ?? []);
+  if (caller.role === 'bot' && !requestedScopes.every((scope) => callerScopes.has(scope))) {
+    return 'Requested API scopes must be a subset of the caller scopes.';
+  }
+  return 'An interactive session is required to create an API key.';
+}
+
 export async function registerApiKeyRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/api-keys', async (req, reply) => {
     if (!(await requirePermission(req, 'keys', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
@@ -30,8 +43,10 @@ export async function registerApiKeyRoutes(app: FastifyInstance) {
     const admin = await requireAdmin(req);
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const { name, scopes, expiresAt } = (req.body ?? {}) as { name?: string; scopes?: string[]; expiresAt?: string };
-    if (!name?.trim()) return reply.code(400).send({ error: 'name لازم است' });
     const rawScopes = Array.isArray(scopes) ? scopes : [];
+    const createError = apiKeyCreateError(admin, rawScopes);
+    if (createError) return reply.code(403).send({ error: createError });
+    if (!name?.trim()) return reply.code(400).send({ error: 'name لازم است' });
     // Duplicates are harmless — store each scope once. Only genuinely malformed
     // values are rejected; counting `rawScopes.length - cleanScopes.length`
     // mistook a repeated valid scope for an invalid one (and listed nothing).

@@ -1,89 +1,115 @@
 /**
  * Offline action queue for Jamio Music mobile.
  *
- * Actions that mutate server state — liking/unliking a track, adding a track to
- * a playlist, recording a play — are persisted as JSON in the same documents
- * directory as pins and the catalog cache when the device cannot reach the API.
- * They are replayed, in insertion order, once connectivity returns (or the app
- * resumes), using the auth headers captured at enqueue time: a replayed action
- * therefore does not depend on the listener's current login state.
- *
- * No new dependency: expo-file-system and the existing config/apiUrl are enough.
+ * Persisted actions contain only a user id, the SecureStore key name, and a
+ * small allowlist of non-secret headers. A replay reads the *current* token
+ * from SecureStore and attaches it only when that session belongs to the same
+ * user. Bearer tokens, cookies, and API keys are never written to either JSON
+ * file. Legacy rows that captured credentials are dropped and their files are
+ * rewritten; legacy rows without credentials become anonymous-owned rows.
  */
 // @ts-ignore installed with `npx expo install expo-file-system`
 import * as FileSystem from 'expo-file-system';
-import { apiUrl } from './src/config';
+import * as SecureStore from 'expo-secure-store';
+import { apiUrl, STORAGE_KEYS } from './src/config';
 
 const DOC_DIR = FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? '';
 const QUEUE_FILE = `${DOC_DIR}jm-offline-actions.json`;
-
-/** Transient (429/5xx) failures are retried this many times, then dropped. */
+const CONFLICTS_FILE = `${DOC_DIR}jm-offline-conflicts.json`;
+const MAX_CONFLICTS = 50;
 const MAX_ATTEMPTS = 5;
 const RETRY_BASE_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60 * 1000;
 
 export type QueuedMethod = 'POST' | 'DELETE';
+type SessionReference = typeof STORAGE_KEYS.token;
+
+/** Only these harmless request headers may cross the persistence boundary. */
+const PERSISTABLE_HEADERS = new Set(['content-type', 'x-profile-id']);
+const SECRET_HEADERS = new Set([
+  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key',
+]);
+
+/** Copy an allowlist rather than attempting to enumerate every secret name. */
+export function headersForStorage(headers: unknown): Record<string, string> {
+  const safe: Record<string, string> = {};
+  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return safe;
+  for (const [name, value] of Object.entries(headers as Record<string, unknown>)) {
+    const normalized = name.toLowerCase();
+    if (PERSISTABLE_HEADERS.has(normalized) && typeof value === 'string') {
+      safe[normalized] = value;
+    }
+  }
+  return safe;
+}
+
+function hasSecretHeaders(headers: unknown): boolean {
+  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return false;
+  return Object.keys(headers).some((name) => SECRET_HEADERS.has(name.toLowerCase()));
+}
+
+/** Old error strings are outside our control, so redact credentials defensively. */
+function redactCredentialText(value: string): string {
+  return value
+    .replace(/(bearer\s+)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/((?:access_?token|api[_-]?key)["'\s:=]+)[^\s,;"'}]+/gi, '$1[redacted]');
+}
 
 /** One persisted action. `id` and `createdAt` are stable across save/load. */
 export interface QueuedAction {
   id: string;
-  /** Dedupe key (e.g. `like:<trackId>`, `playlist:<id>:<trackId>`). */
+  /** Dedupe key. Play keys also include a per-play nonce. */
   key: string;
   method: QueuedMethod;
   path: string;
-  /** Auth headers captured when the action was queued. */
+  /** Non-secret, allowlisted headers only. */
   headers: Record<string, string>;
   body?: string;
+  /** Null means anonymous and deliberately receives no current auth token. */
+  userId: string | null;
+  /** A key name, never a token value. `jm_token` lives in SecureStore. */
+  sessionRef: SessionReference | null;
   createdAt: number;
   attempts: number;
-  /** Earliest time (epoch ms) this action may be replayed again. */
   nextAttemptAt: number;
-  /**
-   * "Local wins" conflict resolution: the action is deliberately held back from
-   * automatic replay until the listener releases it for a manual replay. Old
-   * persisted entries omit this field, so it must stay optional.
-   */
   deferred?: boolean;
 }
 
-export type NewQueuedAction = Pick<QueuedAction, 'key' | 'method' | 'path' | 'headers' | 'body'>;
+export type NewQueuedAction = Pick<QueuedAction, 'key' | 'method' | 'path' | 'headers' | 'body'> & {
+  userId?: string | null;
+};
 
 export interface ReplaySummary {
   sent: number;
   dropped: number;
   remaining: number;
   retried: number;
-  /** Actions dropped on this run, with the reason — never silently lost. */
+  /** A permanent 401 requires interactive reauthentication. */
+  authRequired: boolean;
   conflicts: ReplayConflict[];
 }
 
-/**
- * A queued action that could not be replayed (a permanent non-retriable 4xx,
- * or a transient failure that exhausted its retry budget). It is persisted to
- * its own file so a drop survives restarts until the listener dismisses it.
- */
+export interface ReplayOptions {
+  /** The id returned by `/auth/me` for the currently selected account. */
+  currentUserId?: string | null;
+}
+
 export interface ReplayConflict {
-  /** Stable id of the dropped action (same as the queue entry's id). */
   id: string;
   key: string;
   method: QueuedMethod;
   path: string;
-  /** HTTP status that caused the drop. */
   status: number;
-  /** Human-readable reason, e.g. `HTTP 403`. */
   error: string;
   createdAt: number;
   droppedAt: number;
-  /**
-   * The dropped request's captured auth headers / body, persisted so a
-   * "retry now" or "local wins" resolution can re-enqueue it faithfully.
-   * Optional for conflicts written before resolution controls existed.
-   */
-  headers?: Record<string, string>;
+  /** The same secret-free request context as its originating action. */
+  headers: Record<string, string>;
   body?: string;
+  userId: string | null;
+  sessionRef: SessionReference | null;
 }
 
-/** Coarse, UI-facing label for an action, derived from its dedupe key. */
 export type ActionKind = 'like' | 'unlike' | 'playlist' | 'play' | 'other';
 
 export function actionKind(action: Pick<QueuedAction, 'key'>): ActionKind {
@@ -94,42 +120,41 @@ export function actionKind(action: Pick<QueuedAction, 'key'>): ActionKind {
   return 'other';
 }
 
-/** True while an action is in backoff and will not be attempted on this run. */
 export function actionIsWaiting(action: QueuedAction, now: number = Date.now()): boolean {
   return action.nextAttemptAt > now;
 }
 
-/** One-line summary used by both the pending queue and the conflicts list. */
 export function actionSummary(action: Pick<QueuedAction, 'method' | 'path'>): string {
   return `${action.method} ${action.path}`;
 }
 
-/**
- * True when an action was kept by "local wins" and is waiting for the listener
- * to release it for a manual replay. Pure so the UI and the replay loop agree.
- */
 export function actionIsDeferred(action: Pick<QueuedAction, 'deferred'>): boolean {
   return action.deferred === true;
 }
 
-/** The three ways a listener can resolve a persisted replay conflict. */
+/** Unique per playback, unlike the intentionally idempotent like keys. */
+export function playActionKey(trackId: string, nonce: string = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`): string {
+  return `play:${trackId}:${nonce}`;
+}
+
 export type ConflictResolutionChoice = 'retry-now' | 'server-wins' | 'local-wins';
-/** Backwards-friendly alias used by callers that think in terms of "resolution". */
 export type ConflictResolution = ConflictResolutionChoice;
 
-/** Pure: rebuild a queue entry from a persisted conflict, ready to replay. */
 export function conflictToQueuedAction(
   conflict: ReplayConflict,
   options: { deferred?: boolean; now?: number } = {},
 ): QueuedAction {
   const now = options.now ?? Date.now();
+  const userId = typeof conflict.userId === 'string' && conflict.userId ? conflict.userId : null;
   return {
     id: conflict.id,
     key: conflict.key,
     method: conflict.method,
     path: conflict.path,
-    headers: conflict.headers ?? {},
+    headers: headersForStorage(conflict.headers),
     ...(conflict.body !== undefined ? { body: conflict.body } : {}),
+    userId,
+    sessionRef: userId ? STORAGE_KEYS.token : null,
     createdAt: Number.isFinite(conflict.createdAt) ? conflict.createdAt : now,
     attempts: 0,
     nextAttemptAt: 0,
@@ -138,26 +163,20 @@ export function conflictToQueuedAction(
 }
 
 export interface ConflictResolutionResult {
-  /** The queue after resolution (a restored entry may be appended). */
   queue: QueuedAction[];
-  /** The conflict list after resolution (the resolved conflict is removed). */
   conflicts: ReplayConflict[];
-  /** The entry restored from the conflict, or null for "server wins". */
   restored: QueuedAction | null;
 }
 
-/**
- * Pure decision for one conflict. No IO: callers persist the returned arrays.
- *
- * - `retry-now`  → re-enqueue with a fresh retry budget, replay on next run.
- * - `server-wins`→ drop the local action entirely (just clear the conflict).
- * - `local-wins` → keep the action queued but marked `deferred`, so automatic
- *                   replay leaves it alone until it is released for a manual
- *                   replay. The UI shows a visible "deferred" status.
- *
- * Restoring by `key` (not only `id`) prevents a duplicate when a newer pending
- * action with the same dedupe key was queued while the conflict was showing.
- */
+/** Like and unlike are two states of one idempotent per-user track target. */
+function dedupeFamily(key: string): string {
+  return key.startsWith('unlike:') ? `like:${key.slice('unlike:'.length)}` : key;
+}
+
+function sameTarget(a: Pick<QueuedAction, 'key' | 'userId'>, b: Pick<QueuedAction, 'key' | 'userId'>): boolean {
+  return a.userId === b.userId && dedupeFamily(a.key) === dedupeFamily(b.key);
+}
+
 export function decideConflictResolution(
   conflict: ReplayConflict,
   choice: ConflictResolutionChoice,
@@ -166,63 +185,93 @@ export function decideConflictResolution(
   now: number = Date.now(),
 ): ConflictResolutionResult {
   const nextConflicts = conflicts.filter((c) => c.id !== conflict.id);
-  const withoutDuplicates = queue.filter((a) => a.id !== conflict.id && a.key !== conflict.key);
-
   if (choice === 'server-wins') {
     return { queue, conflicts: nextConflicts, restored: null };
   }
-
-  const restored = conflictToQueuedAction(conflict, {
-    deferred: choice === 'local-wins',
-    now,
-  });
+  const restored = conflictToQueuedAction(conflict, { deferred: choice === 'local-wins', now });
   return {
-    queue: [...withoutDuplicates, restored],
+    queue: [...queue.filter((a) => a.id !== conflict.id && !sameTarget(a, restored)), restored],
     conflicts: nextConflicts,
     restored,
   };
 }
 
-function isAction(value: unknown): value is QueuedAction {
+function hasActionShape(value: unknown): value is Partial<QueuedAction> & { headers?: unknown } {
   if (!value || typeof value !== 'object') return false;
   const a = value as Partial<QueuedAction>;
   return typeof a.id === 'string'
     && typeof a.key === 'string'
     && (a.method === 'POST' || a.method === 'DELETE')
     && typeof a.path === 'string'
-    && typeof a.headers === 'object' && a.headers !== null
     && typeof a.createdAt === 'number';
+}
+
+type Migration<T> = { value: T | null; changed: boolean };
+
+function migrateAction(value: unknown): Migration<QueuedAction> {
+  if (!hasActionShape(value)) return { value: null, changed: true };
+  // Reattaching an unknown old bearer token to a potentially different account
+  // is unsafe. Drop that row; rows without captured secrets can remain anonymous.
+  if (hasSecretHeaders(value.headers)) return { value: null, changed: true };
+  const userId = typeof value.userId === 'string' && value.userId ? value.userId : null;
+  const action: QueuedAction = {
+    id: value.id!,
+    key: value.key!,
+    method: value.method!,
+    path: value.path!,
+    headers: headersForStorage(value.headers),
+    ...(typeof value.body === 'string' ? { body: value.body } : {}),
+    userId,
+    sessionRef: userId ? STORAGE_KEYS.token : null,
+    createdAt: value.createdAt!,
+    attempts: typeof value.attempts === 'number' ? value.attempts : 0,
+    nextAttemptAt: typeof value.nextAttemptAt === 'number' ? value.nextAttemptAt : 0,
+    ...(value.deferred === true ? { deferred: true } : {}),
+  };
+  return { value: action, changed: JSON.stringify(value) !== JSON.stringify(action) };
+}
+
+function persistableAction(action: QueuedAction): QueuedAction {
+  return {
+    ...action,
+    headers: headersForStorage(action.headers),
+    userId: typeof action.userId === 'string' && action.userId ? action.userId : null,
+    sessionRef: action.userId ? STORAGE_KEYS.token : null,
+  };
+}
+
+async function writeQueue(queue: QueuedAction[]): Promise<void> {
+  // Deliberately do not swallow disk errors: the UI must not announce a queued
+  // action or apply optimistic state when persistence actually failed.
+  await FileSystem.writeAsStringAsync(
+    QUEUE_FILE,
+    JSON.stringify(queue.map(persistableAction)),
+  );
 }
 
 export async function readQueue(): Promise<QueuedAction[]> {
   try {
     const raw = await FileSystem.readAsStringAsync(QUEUE_FILE);
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isAction).map((a) => ({
-      ...a,
-      attempts: typeof a.attempts === 'number' ? a.attempts : 0,
-      nextAttemptAt: typeof a.nextAttemptAt === 'number' ? a.nextAttemptAt : 0,
-    }));
+    if (!Array.isArray(parsed)) {
+      await writeQueue([]).catch(() => undefined);
+      return [];
+    }
+    let changed = false;
+    const queue: QueuedAction[] = [];
+    for (const row of parsed) {
+      const migrated = migrateAction(row);
+      changed ||= migrated.changed;
+      if (migrated.value) queue.push(migrated.value);
+    }
+    if (changed) await writeQueue(queue).catch(() => undefined);
+    return queue;
   } catch {
     return [];
   }
 }
 
-async function writeQueue(queue: QueuedAction[]): Promise<void> {
-  try {
-    await FileSystem.writeAsStringAsync(QUEUE_FILE, JSON.stringify(queue));
-  } catch {
-    /* read-only filesystem or full disk — online actions still work */
-  }
-}
-
-// Dropped actions get their own, bounded list so a permanent failure is never
-// a silent loss: it stays on disk until the listener explicitly dismisses it.
-const CONFLICTS_FILE = `${DOC_DIR}jm-offline-conflicts.json`;
-const MAX_CONFLICTS = 50;
-
-function isConflict(value: unknown): value is ReplayConflict {
+function hasConflictShape(value: unknown): value is Partial<ReplayConflict> & { headers?: unknown } {
   if (!value || typeof value !== 'object') return false;
   const c = value as Partial<ReplayConflict>;
   return typeof c.id === 'string'
@@ -233,31 +282,72 @@ function isConflict(value: unknown): value is ReplayConflict {
     && typeof c.error === 'string';
 }
 
+function migrateConflict(value: unknown): Migration<ReplayConflict> {
+  if (!hasConflictShape(value)) return { value: null, changed: true };
+  if (hasSecretHeaders(value.headers)) return { value: null, changed: true };
+  const userId = typeof value.userId === 'string' && value.userId ? value.userId : null;
+  const conflict: ReplayConflict = {
+    id: value.id!,
+    key: value.key!,
+    method: value.method!,
+    path: value.path!,
+    status: value.status!,
+    error: redactCredentialText(value.error!),
+    createdAt: typeof value.createdAt === 'number' ? value.createdAt : value.droppedAt ?? 0,
+    droppedAt: typeof value.droppedAt === 'number' ? value.droppedAt : 0,
+    headers: headersForStorage(value.headers),
+    ...(typeof value.body === 'string' ? { body: value.body } : {}),
+    userId,
+    sessionRef: userId ? STORAGE_KEYS.token : null,
+  };
+  return { value: conflict, changed: JSON.stringify(value) !== JSON.stringify(conflict) };
+}
+
+function persistableConflict(conflict: ReplayConflict): ReplayConflict {
+  return {
+    ...conflict,
+    error: redactCredentialText(conflict.error),
+    headers: headersForStorage(conflict.headers),
+    userId: typeof conflict.userId === 'string' && conflict.userId ? conflict.userId : null,
+    sessionRef: conflict.userId ? STORAGE_KEYS.token : null,
+  };
+}
+
+async function writeConflicts(list: ReplayConflict[]): Promise<void> {
+  await FileSystem.writeAsStringAsync(
+    CONFLICTS_FILE,
+    JSON.stringify(list.slice(0, MAX_CONFLICTS).map(persistableConflict)),
+  );
+}
+
 export async function readConflicts(): Promise<ReplayConflict[]> {
   try {
     const raw = await FileSystem.readAsStringAsync(CONFLICTS_FILE);
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isConflict).slice(0, MAX_CONFLICTS);
+    if (!Array.isArray(parsed)) {
+      await writeConflicts([]).catch(() => undefined);
+      return [];
+    }
+    let changed = false;
+    const conflicts: ReplayConflict[] = [];
+    for (const row of parsed.slice(0, MAX_CONFLICTS)) {
+      const migrated = migrateConflict(row);
+      changed ||= migrated.changed;
+      if (migrated.value) conflicts.push(migrated.value);
+    }
+    changed ||= parsed.length > MAX_CONFLICTS;
+    if (changed) await writeConflicts(conflicts).catch(() => undefined);
+    return conflicts;
   } catch {
     return [];
   }
 }
 
-async function writeConflicts(list: ReplayConflict[]): Promise<void> {
-  try {
-    await FileSystem.writeAsStringAsync(CONFLICTS_FILE, JSON.stringify(list.slice(0, MAX_CONFLICTS)));
-  } catch {
-    /* read-only filesystem or full disk — keep the in-memory copy for this run */
-  }
-}
-
-/** Record drops by id (idempotent), newest wins, bounded to the last 50. */
 export async function recordConflicts(newOnes: ReplayConflict[]): Promise<void> {
   if (newOnes.length === 0) return;
   const existing = await readConflicts();
   const byId = new Map(existing.map((c) => [c.id, c]));
-  for (const c of newOnes) byId.set(c.id, c);
+  for (const conflict of newOnes) byId.set(conflict.id, conflict);
   await writeConflicts([...byId.values()]);
 }
 
@@ -270,11 +360,11 @@ export async function clearConflicts(): Promise<void> {
   await writeConflicts([]);
 }
 
-/**
- * Persist one conflict resolution. Reads both stores, applies the pure decision,
- * writes both back atomically from the caller's point of view, and returns the
- * decision so the UI can announce what happened. A stale id is a safe no-op.
- */
+/** Explicit logout/account switching can remove both personal stores together. */
+export async function clearOfflineActions(): Promise<void> {
+  await Promise.all([writeQueue([]), writeConflicts([])]);
+}
+
 export async function applyConflictResolution(
   id: string,
   choice: ConflictResolutionChoice,
@@ -287,20 +377,15 @@ export async function applyConflictResolution(
   return decision;
 }
 
-/**
- * Release every deferred ("local wins") action for a manual replay by clearing
- * the hold and resetting its retry budget. Returns how many were released.
- */
 export async function releaseDeferredActions(): Promise<number> {
   const queue = await readQueue();
-  const released = queue.filter((a) => actionIsDeferred(a));
+  const released = queue.filter(actionIsDeferred);
   if (released.length === 0) return 0;
-  const next = queue.map((a) => (
-    actionIsDeferred(a)
-      ? { ...a, deferred: false, attempts: 0, nextAttemptAt: 0 }
-      : a
-  ));
-  await writeQueue(next);
+  await writeQueue(queue.map((action) => (
+    actionIsDeferred(action)
+      ? { ...action, deferred: false, attempts: 0, nextAttemptAt: 0 }
+      : action
+  )));
   return released.length;
 }
 
@@ -308,7 +393,6 @@ function newId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** `navigator.onLine` is a hint, not a promise; RN polyfills it where available. */
 export function isDeviceOffline(): boolean {
   return typeof navigator !== 'undefined'
     && 'onLine' in navigator
@@ -316,23 +400,35 @@ export function isDeviceOffline(): boolean {
 }
 
 /**
- * Append an action unless an equivalent one is already pending. Returns
- * 'added' | 'duplicate' | 'error'.
+ * Persist one action or report failure. Same-state likes dedupe; an opposite
+ * like/unlike replaces the older intent. Unique play keys never coalesce.
  */
 export async function enqueueOfflineAction(
   input: NewQueuedAction,
 ): Promise<'added' | 'duplicate' | 'error'> {
   try {
     const queue = await readQueue();
-    if (queue.some((a) => a.key === input.key)) return 'duplicate';
+    const userId = typeof input.userId === 'string' && input.userId ? input.userId : null;
     const action: QueuedAction = {
-      ...input,
+      key: input.key,
+      method: input.method,
+      path: input.path,
+      headers: headersForStorage(input.headers),
+      ...(input.body !== undefined ? { body: input.body } : {}),
+      userId,
+      sessionRef: userId ? STORAGE_KEYS.token : null,
       id: newId(),
       createdAt: Date.now(),
       attempts: 0,
       nextAttemptAt: 0,
     };
-    await writeQueue([...queue, action]);
+    if (queue.some((existing) => existing.key === action.key && existing.userId === userId)) {
+      return 'duplicate';
+    }
+    const next = action.key.startsWith('like:') || action.key.startsWith('unlike:')
+      ? queue.filter((existing) => !sameTarget(existing, action))
+      : queue;
+    await writeQueue([...next, action]);
     return 'added';
   } catch {
     return 'error';
@@ -344,15 +440,23 @@ export async function pendingOfflineCount(): Promise<number> {
 }
 
 /**
- * Replay every due action in insertion order. Successes are removed (deduped),
- * permanent 4xx failures are dropped, 429/5xx are retried with capped backoff,
- * and a still-down network keeps the action without consuming a retry slot.
+ * Replay due actions in order. The current SecureStore token is looked up on
+ * every run, never copied to the queue or conflict files. User-owned actions
+ * stay pending when no matching account is active instead of crossing users.
  */
-export async function replayOfflineActions(): Promise<ReplaySummary> {
+export async function replayOfflineActions(options: ReplayOptions = {}): Promise<ReplaySummary> {
   const queue = await readQueue();
-  const summary: ReplaySummary = { sent: 0, dropped: 0, remaining: 0, retried: 0, conflicts: [] };
+  const summary: ReplaySummary = {
+    sent: 0, dropped: 0, remaining: 0, retried: 0, authRequired: false, conflicts: [],
+  };
   if (queue.length === 0) return summary;
 
+  const currentUserId = typeof options.currentUserId === 'string' && options.currentUserId
+    ? options.currentUserId
+    : null;
+  const storedToken = await SecureStore.getItemAsync(STORAGE_KEYS.token)
+    .then((value) => value?.trim() || null)
+    .catch(() => null);
   const now = Date.now();
   const remaining: QueuedAction[] = [];
   const conflicts: ReplayConflict[] = [];
@@ -367,51 +471,60 @@ export async function replayOfflineActions(): Promise<ReplaySummary> {
     error: `HTTP ${status}`,
     createdAt: action.createdAt,
     droppedAt: now,
-    // Keep the original request so the listener can retry or keep it locally.
-    headers: action.headers,
+    headers: headersForStorage(action.headers),
     ...(action.body !== undefined ? { body: action.body } : {}),
+    userId: action.userId,
+    sessionRef: action.userId ? STORAGE_KEYS.token : null,
   });
 
   for (const action of queue) {
-    // "Local wins" holds an action aside for a manual replay. Automatic replay
-    // must not touch it — it stays queued and visible until it is released.
     if (actionIsDeferred(action)) {
       remaining.push(action);
       continue;
     }
-    // A previously failed action is not due yet — leave it untouched.
     if (action.nextAttemptAt > now) {
       remaining.push(action);
       continue;
+    }
+
+    const headers = headersForStorage(action.headers);
+    if (action.userId) {
+      if (currentUserId !== action.userId || action.sessionRef !== STORAGE_KEYS.token) {
+        remaining.push(action);
+        continue;
+      }
+      if (!storedToken) {
+        summary.authRequired = true;
+        remaining.push(action);
+        continue;
+      }
+      headers.authorization = `Bearer ${storedToken}`;
     }
 
     let status: number;
     try {
       const res = await fetch(apiUrl(action.path), {
         method: action.method,
-        headers: action.headers,
+        headers,
         ...(action.body !== undefined ? { body: action.body } : {}),
       });
       status = res.status;
     } catch {
-      // Network still down: keep it for the next resume. Do not burn an
-      // attempt — the cap is for server-side 429/5xx failures.
       remaining.push({ ...action, nextAttemptAt: now + RETRY_BASE_MS });
       changed = true;
       continue;
     }
 
     if (status >= 200 && status < 300) {
-      // A successful replay is deduped: it never re-enters the queue.
       summary.sent += 1;
       changed = true;
       continue;
     }
+    if (status === 401) summary.authRequired = true;
 
     if (status === 429 || status >= 500) {
       const attempts = action.attempts + 1;
       if (attempts >= MAX_ATTEMPTS) {
-        // Retries are exhausted: keep a visible record instead of losing it.
         conflicts.push(conflictFor(action, status));
         summary.dropped += 1;
         changed = true;
@@ -424,8 +537,6 @@ export async function replayOfflineActions(): Promise<ReplaySummary> {
       continue;
     }
 
-    // Any other 4xx (400/401/403/404 …) will not become valid by retrying.
-    // It is a conflict, surfaced to the UI with the status instead of vanishing.
     conflicts.push(conflictFor(action, status));
     summary.dropped += 1;
     changed = true;

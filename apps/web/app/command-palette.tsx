@@ -31,7 +31,8 @@ const PAGES: PageEntry[] = [
 
 type Entry =
   | { kind: 'page'; page: PageEntry }
-  | { kind: 'track'; track: Track };
+  | { kind: 'track'; track: Track }
+  | { kind: 'suggestion'; value: string };
 
 export function CommandPalette() {
   const { t: tr } = useLocale();
@@ -44,6 +45,7 @@ export function CommandPalette() {
   const [query, setQuery] = useState('');
   const [tracks, setTracks] = useState<Track[]>([]);
   const [suggestion, setSuggestion] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [active, setActive] = useState(0);
 
   // Ctrl/Cmd+K toggles from anywhere; the home header dispatches the event so
@@ -70,6 +72,8 @@ export function CommandPalette() {
     if (!open) return;
     setQuery('');
     setTracks([]);
+    setSuggestion(null);
+    setFailed(false);
     setActive(0);
     inputRef.current?.focus();
   }, [open]);
@@ -83,14 +87,31 @@ export function CommandPalette() {
     const q = query.trim();
     if (q.length < 2) {
       setTracks([]);
+      setSuggestion(null);
+      setFailed(false);
       return;
     }
     let cancelled = false;
+    setFailed(false);
+    setSuggestion(null);
     const timer = window.setTimeout(() => {
       void api.get<{ tracks: Track[]; suggestion?: string }>('/tracks', { q, limit: 6 }).then((res) => {
         if (cancelled) return;
+        if (!res.ok) {
+          setTracks([]);
+          setSuggestion(null);
+          setFailed(true);
+          setActive(0);
+          return;
+        }
         setTracks(res.data?.tracks ?? []);
         setSuggestion(res.data?.suggestion ?? null);
+        setActive(0);
+      }).catch(() => {
+        if (cancelled) return;
+        setTracks([]);
+        setSuggestion(null);
+        setFailed(true);
         setActive(0);
       });
     }, 200);
@@ -108,9 +129,21 @@ export function CommandPalette() {
   const entries: Entry[] = [
     ...pages.map((page) => ({ kind: 'page' as const, page })),
     ...tracks.map((track) => ({ kind: 'track' as const, track })),
+    ...(tracks.length === 0 && suggestion ? [{ kind: 'suggestion' as const, value: suggestion }] : []),
   ];
 
+  // Filtering pages is synchronous; network results can shrink the list too.
+  // Keep aria-activedescendant pointed at an option that still exists.
+  useEffect(() => {
+    setActive((current) => Math.max(0, Math.min(current, entries.length - 1)));
+  }, [entries.length]);
+
   const run = useCallback((entry: Entry) => {
+    if (entry.kind === 'suggestion') {
+      setQuery(entry.value);
+      setActive(0);
+      return;
+    }
     if (entry.kind === 'page') {
       router.push(entry.page.href);
     } else {
@@ -122,10 +155,16 @@ export function CommandPalette() {
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setActive((i) => Math.min(i + 1, entries.length - 1));
+      setActive((i) => entries.length === 0 ? 0 : Math.min(i + 1, entries.length - 1));
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setActive((i) => Math.max(i - 1, 0));
+    } else if (event.key === 'Home' && entries.length > 0) {
+      event.preventDefault();
+      setActive(0);
+    } else if (event.key === 'End' && entries.length > 0) {
+      event.preventDefault();
+      setActive(entries.length - 1);
     } else if (event.key === 'Enter' && entries[active]) {
       event.preventDefault();
       run(entries[active]);
@@ -140,7 +179,7 @@ export function CommandPalette() {
         <input
           ref={inputRef}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => { setQuery(event.target.value); setActive(0); }}
           onKeyDown={onKeyDown}
           placeholder={tr('commandPlaceholder')}
           aria-label={tr('commandPlaceholder')}
@@ -152,59 +191,79 @@ export function CommandPalette() {
           autoComplete="off"
           style={inputStyle}
         />
-        <div id={listId} role="listbox" style={list}>
-          {pages.length > 0 && <div style={groupTitle}>{tr('commandPages')}</div>}
-          {pages.map((page, index) => (
-            <button
-              key={page.href}
-              id={`${listId}-${index}`}
-              type="button"
-              role="option"
-              aria-selected={index === active}
-              onMouseEnter={() => setActive(index)}
-              onClick={() => run({ kind: 'page', page })}
-              style={{ ...item, background: index === active ? 'var(--bg)' : 'transparent' }}
-            >
-              <span style={icon}>{page.icon}</span>
-              <span style={{ flex: 1, textAlign: 'start' }}>{tr(page.key)}</span>
-              <span style={hint}>{page.href}</span>
-            </button>
-          ))}
+        <div style={list}>
+          <div id={listId} role="listbox" aria-label={tr('commandPalette')}>
+            {pages.length > 0 && (
+              <div role="group" aria-label={tr('commandPages')}>
+                <div style={groupTitle}>{tr('commandPages')}</div>
+                {pages.map((page, index) => (
+                  <button
+                    key={page.href}
+                    id={`${listId}-${index}`}
+                    type="button"
+                    role="option"
+                    aria-selected={index === active}
+                    onMouseEnter={() => setActive(index)}
+                    onClick={() => run({ kind: 'page', page })}
+                    style={{ ...item, background: index === active ? 'var(--bg)' : 'transparent' }}
+                  >
+                    <span style={icon}>{page.icon}</span>
+                    <span style={{ flex: 1, textAlign: 'start' }}>{tr(page.key)}</span>
+                    <span style={hint}>{page.href}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
-          {tracks.length > 0 && (
-            <div style={groupTitle}>{tr('commandTracks')}</div>
+            {tracks.length > 0 && (
+              <div role="group" aria-label={tr('commandTracks')}>
+                <div style={groupTitle}>{tr('commandTracks')}</div>
+                {tracks.map((track, index) => {
+                  const row = pages.length + index;
+                  return (
+                    <button
+                      key={track.id}
+                      id={`${listId}-${row}`}
+                      type="button"
+                      role="option"
+                      aria-selected={row === active}
+                      onMouseEnter={() => setActive(row)}
+                      onClick={() => run({ kind: 'track', track })}
+                      style={{ ...item, background: row === active ? 'var(--bg)' : 'transparent' }}
+                    >
+                      <span style={icon}>▶</span>
+                      <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
+                        <span style={trackTitle}>{track.title}</span>
+                        <span style={trackArtist}>{track.artistName}</span>
+                      </span>
+                      <span style={hint}><span dir="ltr">{formatDuration(track.duration)}</span></span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {tracks.length === 0 && suggestion && (() => {
+              const row = pages.length;
+              return (
+                <button
+                  id={`${listId}-${row}`}
+                  type="button"
+                  role="option"
+                  aria-selected={row === active}
+                  onMouseEnter={() => setActive(row)}
+                  style={{ ...item, background: row === active ? 'var(--bg)' : 'transparent' }}
+                  onClick={() => run({ kind: 'suggestion', value: suggestion })}
+                >
+                  <span style={icon}>✎</span>
+                  <span style={{ flex: 1, textAlign: 'start' }}>{tr('didYouMean', { title: suggestion })}</span>
+                </button>
+              );
+            })()}
+          </div>
+          {entries.length === 0 && (
+            <div role="status" style={empty}>{failed ? tr('errLoad') : tr('commandNoResults')}</div>
           )}
-          {tracks.map((track, index) => {
-            const row = pages.length + index;
-            return (
-              <button
-                key={track.id}
-                id={`${listId}-${row}`}
-                type="button"
-                role="option"
-                aria-selected={row === active}
-                onMouseEnter={() => setActive(row)}
-                onClick={() => run({ kind: 'track', track })}
-                style={{ ...item, background: row === active ? 'var(--bg)' : 'transparent' }}
-              >
-                <span style={icon}>▶</span>
-                <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
-                  <span style={trackTitle}>{track.title}</span>
-                  <span style={trackArtist}>{track.artistName}</span>
-                </span>
-                <span style={hint}><span dir="ltr">{formatDuration(track.duration)}</span></span>
-              </button>
-            );
-          })}
-
-          {tracks.length === 0 && suggestion && (
-            <button type="button" style={item} onClick={() => setQuery(suggestion)}>
-              <span style={icon}>✎</span>
-              <span style={{ flex: 1, textAlign: 'start' }}>{tr('didYouMean', { title: suggestion })}</span>
-            </button>
-          )}
-
-          {entries.length === 0 && <div style={empty}>{tr('commandNoResults')}</div>}
         </div>
         <div style={footer}>
           <span>↑↓</span>

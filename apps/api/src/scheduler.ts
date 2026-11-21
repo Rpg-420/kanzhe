@@ -26,7 +26,16 @@ import { runRetentionSweep, runSearchDigest } from './maintenance';
  *
  * Disable with `JAMIO_SCHEDULER=0`. Set `JAMIO_SCHEDULER_MS` to change the tick.
  */
-const TICK_MS = Math.max(10_000, Number(process.env.JAMIO_SCHEDULER_MS ?? 60_000));
+export const DEFAULT_SCHEDULER_TICK_MS = 60_000;
+
+export function schedulerTickMs(raw: unknown = process.env.JAMIO_SCHEDULER_MS): number {
+  const configured = Number(raw ?? DEFAULT_SCHEDULER_TICK_MS);
+  return Number.isFinite(configured)
+    ? Math.max(10_000, Math.floor(configured))
+    : DEFAULT_SCHEDULER_TICK_MS;
+}
+
+const TICK_MS = schedulerTickMs();
 /** Audit pruning is heavy-ish, so it runs at most once an hour regardless of tick. */
 const PURGE_EVERY_MS = 60 * 60 * 1000;
 let lastPurgeAt = 0;

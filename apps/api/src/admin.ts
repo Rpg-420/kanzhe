@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { fetchLyrics } from './metadata-enrichment';
 import type { FastifyInstance } from 'fastify';
 import fs from 'node:fs';
@@ -9,9 +10,9 @@ import { buildTrackSearchText } from './lib/search-core';
 import { streamLocalFile } from './lib/media-file';
 import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
 import { backoffFor } from './downloads';
-import { auditFromReq } from './audit';
+import { auditFromReq, paginationLimit, paginationOffset } from './audit';
 import { requirePermission } from './acl';
-import { isAssignableRole, roleChangeError } from './user-admin';
+import { isAssignableRole, roleChangeError, type AssignableRole } from './user-admin';
 import { revokeApiKeys } from './auth';
 import { IMPORT_ROOT, resolveMeasurableInput } from './lib/media-input';
 import { measureLoudness, toMeasurement, FfmpegUnavailableError } from './lib/loudness-scan';
@@ -53,6 +54,73 @@ function quarantineFile(id: string): string | null {
   if (!QUARANTINE_ID.test(id)) return null;
   const file = path.resolve(QUARANTINE_DIR, `${id}.json`);
   return file.startsWith(QUARANTINE_DIR + path.sep) ? file : null;
+}
+
+/** Restore every scalar Track field, never quarantine metadata or nested relations. */
+export function restoreQuarantinedTrackData(
+  t: Record<string, any>,
+  artistId: string | null,
+): Prisma.TrackUncheckedCreateInput {
+  return {
+    id: t.id,
+    slug: t.slug,
+    title: t.title,
+    artistName: t.artistName,
+    artistId,
+    albumTitle: t.albumTitle ?? null,
+    genre: t.genre ?? null,
+    releaseYear: t.releaseYear ?? null,
+    coverUrl: t.coverUrl ?? null,
+    streamUrl: t.streamUrl,
+    duration: t.duration ?? 0,
+    qualityBitrate: t.qualityBitrate ?? 320,
+    source: t.source ?? 'LOCAL',
+    sourceId: t.sourceId ?? null,
+    isrc: t.isrc ?? null,
+    sourceUrl: t.sourceUrl ?? null,
+    hasMeasuredStream: Boolean(t.hasMeasuredStream),
+    syncedLyrics: t.syncedLyrics ?? null,
+    gainDb: t.gainDb ?? null,
+    peak: t.peak ?? null,
+    waveform: t.waveform ?? null,
+    searchText: t.searchText ?? buildTrackSearchText(t.title, t.artistName),
+    isFeatured: Boolean(t.isFeatured),
+    createdAt: t.createdAt ? new Date(t.createdAt) : undefined,
+  };
+}
+
+export type RoleTransaction = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>) => Promise<T>;
+const prismaRoleTransaction: RoleTransaction = (work) =>
+  prisma.$transaction(work, { isolationLevel: 'Serializable', maxWait: 10_000, timeout: 10_000 });
+
+/** Re-read, guard and conditionally update a role in the same serializable transaction. */
+export async function changeUserRole(
+  actorId: string,
+  userId: string,
+  role: AssignableRole,
+  transact: RoleTransaction = prismaRoleTransaction,
+) {
+  return transact(async (tx) => {
+    const target = await tx.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, displayName: true, role: true },
+    });
+    if (!target) return { status: 'not-found' } as const;
+    const superadminCount = target.role === 'superadmin' && role !== 'superadmin'
+      ? await tx.user.count({ where: { role: 'superadmin' } })
+      : 0;
+    const refusal = roleChangeError({ actorId, target, role, superadminCount });
+    if (refusal) return { status: 'refusal', error: refusal } as const;
+    if (target.role === role) return { status: 'unchanged', user: target } as const;
+    const user = await tx.user.update({
+      // The role predicate stops a stale update even without relying solely on
+      // the database's serializable conflict detection.
+      where: { id: userId, role: target.role },
+      data: { role },
+      select: { id: true, email: true, displayName: true, role: true },
+    });
+    return { status: 'updated', user, previousRole: target.role } as const;
+  });
 }
 
 export async function registerAdminRoutes(app: FastifyInstance) {
@@ -97,8 +165,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     // The list ignored limit/offset and returned the whole user table on every
     // panel load; the panel now pages it.
     const { limit, offset } = (req.query ?? {}) as { limit?: string; offset?: string };
-    const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
-    const skip = Math.max(Number(offset) || 0, 0);
+    const take = paginationLimit(limit, 50, 200);
+    const skip = paginationOffset(offset);
     const users = await prisma.user.findMany({
       select: { id: true, email: true, displayName: true, role: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
@@ -127,29 +195,21 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const { role } = (req.body ?? {}) as { role?: unknown };
     if (!isAssignableRole(role)) return reply.code(400).send({ error: 'نقش معتبر نیست.' });
-    const target = await prisma.user.findUnique({
-      where: { id },
-      select: { id: true, email: true, displayName: true, role: true },
+    const result = await changeUserRole(admin.id, id, role).catch((err: unknown) => {
+      if ((err as { code?: string })?.code === 'P2034') return { status: 'conflict' } as const;
+      throw err;
     });
-    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
-    const superadminCount = target.role === 'superadmin' && role !== 'superadmin'
-      ? await prisma.user.count({ where: { role: 'superadmin' } })
-      : 0;
-    // Self-demotion and demoting the last superadmin would lock the panel out.
-    const refusal = roleChangeError({ actorId: admin.id, target, role, superadminCount });
-    if (refusal) return reply.code(400).send({ error: refusal });
-    if (target.role === role) return { user: target, unchanged: true };
-    const user = await prisma.user.update({
-      where: { id },
-      data: { role },
-      select: { id: true, email: true, displayName: true, role: true },
-    });
+    if (result.status === 'not-found') return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    if (result.status === 'refusal') return reply.code(400).send({ error: result.error });
+    if (result.status === 'conflict') return reply.code(409).send({ error: 'نقش هم‌زمان تغییر کرد؛ دوباره تلاش کن.' });
+    if (result.status === 'unchanged') return { user: result.user, unchanged: true };
+    const { user, previousRole } = result;
     // A key authenticates as `bot` with its OWN scopes, never the owner's role, so
     // demoting someone left their `backup:read` key working forever (docs/ADMIN.md
     // calls backups superadmin-only). Only a demotion needs this — promotions and
     // lateral moves keep the keys their owner already trusted.
-    const revokedKeys = ROLE_RANK[role] < ROLE_RANK[target.role] ? await revokeApiKeys(id) : 0;
-    await auditFromReq(req, 'user.role', { type: 'user', id }, { role: target.role }, { role, revokedKeys });
+    const revokedKeys = ROLE_RANK[role] < ROLE_RANK[previousRole] ? await revokeApiKeys(id) : 0;
+    await auditFromReq(req, 'user.role', { type: 'user', id }, { role: previousRole }, { role, revokedKeys });
     return { user, revokedKeys };
   });
 
@@ -484,17 +544,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       if (!a) artistId = null;
     }
     try {
-      await prisma.track.create({
-        data: {
-          id: t.id, slug: t.slug, title: t.title, artistName: t.artistName, artistId,
-          albumTitle: t.albumTitle ?? null, coverUrl: t.coverUrl ?? null, streamUrl: t.streamUrl,
-          duration: t.duration ?? 0, qualityBitrate: t.qualityBitrate ?? 320, source: t.source ?? 'LOCAL',
-          sourceId: t.sourceId ?? null, sourceUrl: t.sourceUrl ?? null,
-          hasMeasuredStream: Boolean(t.hasMeasuredStream), syncedLyrics: t.syncedLyrics ?? null,
-          searchText: t.searchText ?? buildTrackSearchText(t.title, t.artistName),
-          isFeatured: Boolean(t.isFeatured),
-        },
-      });
+      await prisma.track.create({ data: restoreQuarantinedTrackData(t, artistId) });
     } catch (err) {
       console.warn('[admin] quarantine restore failed:', err);
       return reply.code(409).send({ error: 'internal error' });

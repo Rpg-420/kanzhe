@@ -11,7 +11,7 @@ import { asWaveform, computeWaveform } from './lib/waveform';
 import { FfmpegUnavailableError } from './lib/loudness-scan';
 import { resolveMeasurableInput } from './lib/media-input';
 import { canEditPlaylist, canManagePlaylist, isMemberRole, playlistRole } from './playlist-access';
-import { requirePermission, hasPersonalAccess } from './acl';
+import { requirePermission, hasPersonalAccess, ADMIN_MODULES, can } from './acl';
 import { enqueueScrobble } from './lastfm';
 import { buildM3U, jalaliYearOfTehran, jalaliYearStartUtc } from '@jamiomusic/core';
 import { suggestCorrection } from './search-suggest';
@@ -117,6 +117,20 @@ export async function registerRoutes(app: FastifyInstance) {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     return { user };
+  });
+
+  // A signed-in viewer's own permissions are not an admin-scope read. Using
+  // GET /admin/acl for this returned 403 to normal listeners on every comment
+  // panel, and mixed an administrator surface into a public reading page.
+  app.get('/api/v1/me/permissions', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    return {
+      permissions: Object.fromEntries(ADMIN_MODULES.map((module) => [module, {
+        read: can(user.role, module, 'read', user.scopes),
+        write: can(user.role, module, 'write', user.scopes),
+      }])),
+    };
   });
 
   /**

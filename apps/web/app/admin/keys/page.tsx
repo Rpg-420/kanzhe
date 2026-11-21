@@ -4,7 +4,7 @@
  * /admin/keys — API keys: create (the secret is shown once) and revoke.
  * Reads only `/admin/api-keys`.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
@@ -22,8 +22,13 @@ export default function KeysPage() {
   const writable = canWrite('keys');
   const expired = (k: ApiKeyRow) => !!k.expiresAt && Date.parse(k.expiresAt) < Date.now();
   const expiredLabel = locale === 'fa' ? 'منقضی' : 'expired';
-  /** The API answers a new secret exactly once; keep it only for this view. */
+  /** The API answers a new secret exactly once; discard it on Done or timeout. */
   const [newKey, setNewKey] = useState('');
+  useEffect(() => {
+    if (!newKey) return;
+    const timer = window.setTimeout(() => setNewKey(''), 60_000);
+    return () => window.clearTimeout(timer);
+  }, [newKey]);
 
   async function createApiKey(name: string, scopes: string) {
     setMsg('');
@@ -57,23 +62,30 @@ export default function KeysPage() {
       {res.data !== null && (
         <AdminSection title={tr('keysTitle')}>
           <p style={{ ...muted, marginTop: 0 }}>{tr('keysDesc')}</p>
-          {newKey && <p role="status" style={{ ...msgStyle, direction: 'ltr', wordBreak: 'break-all' }}>{newKey}</p>}
-          <form onSubmit={(e) => {
-            e.preventDefault();
-            const fd = new FormData(e.currentTarget);
-            void createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'tracks:read'));
-          }} style={{ display: writable ? 'flex' : 'none', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            <input name="name" aria-label={tr('keyNamePlaceholder')} placeholder={tr('keyNamePlaceholder')} style={input} required />
-            <input name="scopes" list="jm-key-scopes" aria-label={tr('scopesPlaceholder')} placeholder={tr('scopesPlaceholder')} defaultValue="tracks:read" dir="ltr" style={{ ...input, maxWidth: 200 }} />
-            <datalist id="jm-key-scopes">
-              <option value="tracks:read" />
-              <option value="tracks:write" />
-              <option value="personal:read" />
-              <option value="keys:read" />
-              <option value="webhooks:read" />
-            </datalist>
-            <button style={btn}>{tr('createKey')}</button>
-          </form>
+          {newKey && (
+            <div role="status" style={{ ...msgStyle, display: 'flex', gap: 10, alignItems: 'center' }}>
+              <code style={{ direction: 'ltr', wordBreak: 'break-all', flex: 1 }}>{newKey}</code>
+              <button type="button" style={btnGhost} onClick={() => setNewKey('')}>{tr('close')}</button>
+            </div>
+          )}
+          {writable && (
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              const fd = new FormData(e.currentTarget);
+              void createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'tracks:read'));
+            }} style={{ display: 'flex', gap: 8, margin: '10px 0', flexWrap: 'wrap' }}>
+              <input name="name" aria-label={tr('keyNamePlaceholder')} placeholder={tr('keyNamePlaceholder')} style={input} required />
+              <input name="scopes" list="jm-key-scopes" aria-label={tr('scopesPlaceholder')} placeholder={tr('scopesPlaceholder')} defaultValue="tracks:read" dir="ltr" style={{ ...input, maxWidth: 200 }} />
+              <datalist id="jm-key-scopes">
+                <option value="tracks:read" />
+                <option value="tracks:write" />
+                <option value="personal:read" />
+                <option value="keys:read" />
+                <option value="webhooks:read" />
+              </datalist>
+              <button style={btn}>{tr('createKey')}</button>
+            </form>
+          )}
           <table style={table} aria-labelledby="keys-caption">
             <caption id="keys-caption" style={srOnly}>{tr('keysTitle')}</caption>
             <thead><tr>

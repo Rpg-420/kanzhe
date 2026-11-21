@@ -37,8 +37,13 @@ interface SavedFilters {
 
 const FILTER_KEY = 'jm_admin_track_filters';
 const DEFAULT_FILTERS: SavedFilters = { source: '', genre: '', featured: 'all' };
+const SEARCH_LIMIT = 200;
+const VISIBLE_PAGE_SIZE = 25;
 
 interface BulkDeleteResult {
+  requiresApproval?: boolean;
+  approvalId?: string;
+  status?: string;
   requiresConfirmation?: boolean;
   confirmToken?: string;
   count?: number;
@@ -53,7 +58,7 @@ interface EnrichData {
 }
 
 function EnrichPanel() {
-  const { t: tr } = useLocale();
+  const { t: tr, num } = useLocale();
   const [trackId, setTrackId] = useState('');
   const [preview, setPreview] = useState<EnrichData | null>(null);
   const [msg, setMsg] = useState('');
@@ -65,22 +70,24 @@ function EnrichPanel() {
     });
     if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
     setPreview(res.data);
-    setMsg(apply ? 'اعمال شد' : res.data?.found ? 'پیشنما آماده است' : 'چیزی یافت نشد');
+    setMsg(apply
+      ? tr('msgFlagUpdated', { key: 'MusicBrainz' })
+      : res.data?.found ? tr('msgFormOk', { label: 'MusicBrainz' }) : tr('noResults'));
   }
 
   return (
     <div style={{ marginTop: 12 }}>
-      <b style={{ fontSize: 12, color: 'var(--muted)' }}>غنیسازی متادیتا (MusicBrainz)</b>
+      <b style={{ fontSize: 12, color: 'var(--muted)' }}>MusicBrainz</b>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-        <input aria-label="شناسه آهنگ" placeholder="شناسه آهنگ" value={trackId}
+        <input aria-label="trackId" placeholder="trackId" value={trackId}
           onChange={(e) => setTrackId(e.target.value)} style={input} dir="ltr" />
-        <button style={btnGhost} onClick={() => void run(false)}>پیشنما</button>
+        <button style={btnGhost} onClick={() => void run(false)}>Preview</button>
         <button style={btnGhost} disabled={!preview?.found || preview?.applied === true}
-          onClick={() => void run(true)}>اعمال روی فیلدهای خالی</button>
+          onClick={() => void run(true)}>{tr('save')}</button>
       </div>
       {preview?.found && (
         <p style={{ fontSize: 12, color: 'var(--muted)' }}>
-          {preview.release?.title} — {preview.release?.artist} · {preview.preview?.releaseYear ?? '؟'}
+          {preview.release?.title} — {preview.release?.artist} · {preview.preview?.releaseYear == null ? tr('dash') : num(preview.preview.releaseYear)}
         </p>
       )}
       {msg && <p style={{ fontSize: 12, color: 'var(--accent)' }}>{msg}</p>}
@@ -89,7 +96,7 @@ function EnrichPanel() {
 }
 
 export default function TracksPage() {
-  const { t: tr, num } = useLocale();
+  const { t: tr, num, locale } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
   const canEdit = canWrite('tracks');
   const canIngest = canWrite('ingest');
@@ -101,6 +108,8 @@ export default function TracksPage() {
   const [lastQuery, setLastQuery] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmToken, setConfirmToken] = useState('');
+  const [approvalId, setApprovalId] = useState('');
+  const [visiblePage, setVisiblePage] = useState(0);
   const [bulkGenre, setBulkGenre] = useState('');
   const [bulkYear, setBulkYear] = useState('');
   const [filters, setFilters] = useState<SavedFilters>(DEFAULT_FILTERS);
@@ -123,6 +132,7 @@ export default function TracksPage() {
   }, []);
 
   function updateFilter<K extends keyof SavedFilters>(key: K, value: SavedFilters[K]) {
+    setVisiblePage(0);
     setFilters((prev) => {
       const next = { ...prev, [key]: value };
       try {
@@ -135,6 +145,7 @@ export default function TracksPage() {
   }
 
   function clearFilters() {
+    setVisiblePage(0);
     setFilters(DEFAULT_FILTERS);
     try {
       localStorage.removeItem(FILTER_KEY);
@@ -149,6 +160,9 @@ export default function TracksPage() {
     (!filters.source || t.source === filters.source)
     && (!filters.genre || t.genre === filters.genre)
     && (filters.featured === 'all' || (filters.featured === 'yes') === Boolean(t.isFeatured)));
+  const visiblePageCount = Math.max(1, Math.ceil(visible.length / VISIBLE_PAGE_SIZE));
+  const currentVisiblePage = Math.min(visiblePage, visiblePageCount - 1);
+  const pageRows = visible.slice(currentVisiblePage * VISIBLE_PAGE_SIZE, (currentVisiblePage + 1) * VISIBLE_PAGE_SIZE);
   const hasFilters = filters.source !== '' || filters.genre !== '' || filters.featured !== 'all';
   const selectedCount = [...selected].filter((id) => editList.some((t) => t.id === id)).length;
   const allVisibleSelected = visible.length > 0 && visible.every((t) => selected.has(t.id));
@@ -156,6 +170,7 @@ export default function TracksPage() {
   function resetSelection() {
     setSelected(new Set());
     setConfirmToken('');
+    setApprovalId('');
   }
 
   function toggleRow(id: string) {
@@ -166,6 +181,7 @@ export default function TracksPage() {
       return next;
     });
     setConfirmToken('');
+    setApprovalId('');
   }
 
   function toggleAllVisible() {
@@ -177,14 +193,16 @@ export default function TracksPage() {
       return next;
     });
     setConfirmToken('');
+    setApprovalId('');
   }
 
   async function findTracks(q: string) {
     setMsg('');
     setSearched(true);
     setLastQuery(q);
+    setVisiblePage(0);
     resetSelection();
-    const out = await adminRequest<{ tracks?: EditTrackRow[] }>(`/tracks?q=${encodeURIComponent(q)}`);
+    const out = await adminRequest<{ tracks?: EditTrackRow[] }>(`/tracks?q=${encodeURIComponent(q)}&limit=${SEARCH_LIMIT}`);
     if (!out.ok) {
       setMsg(out.error ?? tr('error'));
       return;
@@ -229,40 +247,62 @@ export default function TracksPage() {
       return;
     }
     const ignored = out.data?.ignored ?? [];
-    setMsg(`${success} (${num(out.data?.updated ?? ids.length)})${ignored.length ? ` — نادیده گرفتهشده: ${ignored.join(', ')}` : ''}`);
+    setMsg(`${success} (${num(out.data?.updated ?? ids.length)})${ignored.length ? ` — ${ignored.join(', ')}` : ''}`);
     await findTracks(lastQuery);
   }
 
-  /** First call fetches a confirm token; the second call must echo it back. */
-  async function bulkDelete(token?: string) {
+  /** Echo the retained approval or legacy token for the exact selected id set. */
+  async function bulkDelete() {
     const ids = [...selected];
     if (ids.length === 0) return;
     setBusy('bulk');
     setMsg('');
     const out = await adminRequest<BulkDeleteResult>('/admin/tracks/bulk/delete', {
       method: 'POST',
-      body: token ? { ids, confirmToken: token } : { ids },
+      body: approvalId
+        ? { ids, approvalId }
+        : confirmToken ? { ids, confirmToken } : { ids },
     });
     setBusy('');
     if (!out.ok) {
       setMsg(out.error ?? tr('error'));
       return;
     }
+    if (out.data?.requiresApproval) {
+      const proposedId = out.data.approvalId ?? '';
+      if (!proposedId) {
+        setMsg(out.error ?? tr('error'));
+        return;
+      }
+      setApprovalId(proposedId);
+      setConfirmToken('');
+      setMsg(locale === 'fa'
+        ? `هیچ آهنگی حذف نشد. درخواست ${proposedId} در وضعیت ${out.data.status ?? 'PENDING'} است؛ پس از تأیید مدیر دوم، دکمهٔ تلاش مجدد را بزنید تا همان approvalId ارسال شود.`
+        : `No tracks were deleted. Approval ${proposedId} is ${out.data.status ?? 'PENDING'}; after a second admin approves it, select Retry to resubmit the same approvalId.`);
+      return;
+    }
     if (out.data?.requiresConfirmation) {
       setConfirmToken(out.data.confirmToken ?? '');
-      setMsg(`تأیید حذف ${num(out.data?.count ?? ids.length)} آهنگ؛ دوباره دکمهٔ «تأیید نهایی حذف» را بزن.`);
+      setApprovalId('');
+      setMsg(locale === 'fa'
+        ? `تأیید حذف ${num(out.data.count ?? ids.length)} آهنگ؛ دوباره دکمهٔ «تأیید نهایی حذف» را بزن.`
+        : `Confirm deletion of ${num(out.data.count ?? ids.length)} tracks; press Final delete again.`);
       return;
     }
     setConfirmToken('');
-    setMsg(`حذف و قرنطینه شد: ${num(out.data?.deleted ?? 0)}`);
+    setApprovalId('');
+    const successMessage = typeof out.data?.deleted === 'number'
+      ? (locale === 'fa' ? `حذف و قرنطینه شد: ${num(out.data.deleted)}` : `Deleted and quarantined: ${num(out.data.deleted)}`)
+      : tr('msgFormOk', { label: tr('deleteAction') });
     await findTracks(lastQuery);
+    setMsg(successMessage);
   }
 
   function exportCsv() {
     const ids = selectedCount > 0 ? [...selected] : (hasFilters ? visible.map((t) => t.id) : []);
     const suffix = ids.length ? `?ids=${encodeURIComponent(ids.join(','))}` : '';
     void adminDownload(`/admin/tracks/export-csv${suffix}`, `jamio-tracks-${new Date().toISOString().slice(0, 10)}.csv`)
-      .then((ok) => { if (!ok) setMsg('خروجی CSV ناموفق بود.'); });
+      .then((ok) => { if (!ok) setMsg(tr('msgExportFailed')); });
   }
 
   return (
@@ -303,69 +343,78 @@ export default function TracksPage() {
           {/* Saved filters: localStorage only, applied to the current result set. */}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
             <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6 }}>
-              منبع
+              {tr('colSource')}
               <select value={filters.source} onChange={(e) => updateFilter('source', e.target.value)} style={{ ...input, width: 'auto' }}>
-                <option value="">همه</option>
+                <option value="">{tr('all')}</option>
                 {sources.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             </label>
             <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6 }}>
-              ژانر
+              genre
               <select value={filters.genre} onChange={(e) => updateFilter('genre', e.target.value)} style={{ ...input, width: 'auto' }}>
-                <option value="">همه</option>
+                <option value="">{tr('all')}</option>
                 {genres.map((g) => <option key={g} value={g}>{g}</option>)}
               </select>
             </label>
             <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6 }}>
-              برجسته
+              {tr('featureAction')}
               <select value={filters.featured} onChange={(e) => updateFilter('featured', e.target.value as SavedFilters['featured'])} style={{ ...input, width: 'auto' }}>
-                <option value="all">همه</option>
-                <option value="yes">بلی</option>
-                <option value="no">خیر</option>
+                <option value="all">{tr('all')}</option>
+                <option value="yes">yes</option>
+                <option value="no">no</option>
               </select>
             </label>
-            <button style={btnGhost} onClick={clearFilters}>پاک کردن فیلترها</button>
+            <button style={btnGhost} onClick={clearFilters}>{tr('clearSearch')}</button>
           </div>
           <p style={{ ...muted, margin: '0 0 10px' }}>
-            فیلترها در این مرورگر ذخیره میشوند. ژانر در مدل آهنگ تعریف نشده است؛ فیلتر آن فقط بر ردیفهایی اعمال میشود که حامل ژانر باشند.
+            {locale === 'fa'
+              ? 'فیلترها فقط در این مرورگر و روی نتایج بارگذاری‌شده اعمال می‌شوند؛ تعداد نمایش‌داده‌شده مجموع کل آرشیو نیست.'
+              : 'Filters are stored in this browser and apply only to loaded results; the visible count is not an archive-wide total.'}
+          </p>
+
+          <p style={{ ...muted, margin: '0 0 10px' }}>
+            {`${tr('colItems')}: ${num(visible.length)} / ${num(editList.length)} · ${tr('resultLimit')}: ${num(SEARCH_LIMIT)}`}
           </p>
 
           {editList.length > 0 && (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: 8, border: '1px solid var(--border)', borderRadius: 8, marginBottom: 10 }}>
               <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} disabled={visible.length === 0} aria-label="انتخاب همهٔ ردیفهای نمایان" />
-                انتخاب همه
+                <input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} disabled={visible.length === 0} aria-label={tr('all')} />
+                {tr('all')}
               </label>
-              <span style={muted}>{`${num(selectedCount)} انتخاب شده`}</span>
+              <span style={muted}>{`${tr('colItems')}: ${num(selectedCount)}`}</span>
               <button style={btnGhost} disabled={selectedCount === 0 || busy === 'bulk'}
-                onClick={() => void bulkPatch({ isFeatured: true }, 'برجسته شدند')}>برجسته کردن</button>
+                onClick={() => void bulkPatch({ isFeatured: true }, tr('featuredState'))}>{tr('featureAction')}</button>
               <button style={btnGhost} disabled={selectedCount === 0 || busy === 'bulk'}
-                onClick={() => void bulkPatch({ isFeatured: false }, 'از برجسته خارج شدند')}>حذف برجستگی</button>
-              <input aria-label="ژانر گروهی" placeholder="ژانر" value={bulkGenre}
+                onClick={() => void bulkPatch({ isFeatured: false }, tr('unfeaturedState'))}>{tr('unfeatureAction')}</button>
+              <input aria-label="genre" placeholder="genre" value={bulkGenre}
                 onChange={(e) => setBulkGenre(e.target.value)} style={input} />
-              <input aria-label="سال انتشار گروهی" placeholder="سال" value={bulkYear}
+              <input aria-label="releaseYear" placeholder="releaseYear" value={bulkYear}
                 onChange={(e) => setBulkYear(e.target.value)} style={input} dir="ltr" />
               <button style={btnGhost} disabled={selectedCount === 0 || busy === 'bulk' || (!bulkGenre.trim() && !bulkYear.trim())}
                 onClick={() => void bulkPatch({
                   ...(bulkGenre.trim() ? { genre: bulkGenre.trim() } : {}),
                   ...(bulkYear.trim() ? { releaseYear: Number(bulkYear) } : {}),
-                }, 'ژانر/سال اعمال شد')}>اعمال ژانر/سال</button>
+                }, tr('msgFlagUpdated', { key: 'genre/releaseYear' }))}>{tr('save')}</button>
               <button style={{ ...btnGhost, color: '#e05565' }} disabled={selectedCount === 0 || busy === 'bulk'}
-                onClick={() => void bulkDelete(confirmToken || undefined)}>
-                {confirmToken ? 'تأیید نهایی حذف' : 'حذف گروهی'}
+                onClick={() => void bulkDelete()}>
+                {approvalId ? tr('retryAction') : confirmToken
+                  ? (locale === 'fa' ? 'تأیید نهایی حذف' : 'Final delete')
+                  : tr('deleteAction')}
               </button>
-              {confirmToken && (
-                <button style={btnGhost} onClick={() => { setConfirmToken(''); setMsg(''); }}>لغو</button>
+              {(confirmToken || approvalId) && (
+                <button style={btnGhost} onClick={() => { setConfirmToken(''); setApprovalId(''); setMsg(''); }}>{tr('cancel')}</button>
               )}
-              <button style={btnGhost} onClick={exportCsv}>خروجی CSV</button>
+              {approvalId && <code style={muted} dir="ltr">{approvalId}</code>}
+              <button style={btnGhost} onClick={exportCsv}>{tr('exportCsv')}</button>
             </div>
           )}
 
           <div style={{ display: 'grid', gap: 8 }}>
-            {visible.map((track) => (
+            {pageRows.map((track) => (
               <div key={track.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 8, alignItems: 'start' }}>
                 <label style={{ display: 'flex', alignItems: 'center', paddingTop: 14 }}>
-                  <input type="checkbox" checked={selected.has(track.id)} onChange={() => toggleRow(track.id)} aria-label={`انتخاب ${track.title}`} />
+                  <input type="checkbox" checked={selected.has(track.id)} onChange={() => toggleRow(track.id)} aria-label={`${tr('edit')}: ${track.title}`} />
                 </label>
                 <TrackEditor t={track} />
               </div>
@@ -374,6 +423,13 @@ export default function TracksPage() {
               <p style={{ ...muted, margin: 0 }}>{tr('noResults')}</p>
             )}
           </div>
+          {visiblePageCount > 1 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
+              <button style={btnGhost} disabled={currentVisiblePage === 0} onClick={() => setVisiblePage(currentVisiblePage - 1)}>{tr('previous')}</button>
+              <span style={muted}>{`${num(currentVisiblePage + 1)} / ${num(visiblePageCount)}`}</span>
+              <button style={btnGhost} disabled={currentVisiblePage >= visiblePageCount - 1} onClick={() => setVisiblePage(currentVisiblePage + 1)}>{tr('next')}</button>
+            </div>
+          )}
         </AdminSection>
       )}
 

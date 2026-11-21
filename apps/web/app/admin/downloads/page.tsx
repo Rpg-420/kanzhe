@@ -82,19 +82,21 @@ export default function DownloadsPage() {
           )}
         >
           <p style={{ ...muted, marginTop: 0 }}>{tr('downloadsDesc')}</p>
-          <form onSubmit={(e) => {
-            e.preventDefault();
-            const fd = new FormData(e.currentTarget);
-            void discover((fd.get('kind') as 'chart' | 'podcasts') ?? 'chart', String(fd.get('q') ?? ''), Number(fd.get('limit') ?? 20));
-          }} style={{ display: writable ? 'flex' : 'none', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-            <select name="kind" aria-label={tr('discoverAction')} style={{ ...input, maxWidth: 200 }} defaultValue="chart">
-              <option value="chart">{tr('deezerChart')}</option>
-              <option value="podcasts">{tr('itunesPodcasts')}</option>
-            </select>
-            <input name="q" aria-label={tr('searchTermPlaceholder')} placeholder={tr('searchTermPlaceholder')} style={input} />
-            <input name="limit" type="number" aria-label={tr('resultLimit')} defaultValue={20} min={1} max={100} style={{ ...input, maxWidth: 90 }} />
-            <button style={btn} disabled={busy === 'discover'}>{busy === 'discover' ? '…' : tr('discoverAction')}</button>
-          </form>
+          {writable && (
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              const fd = new FormData(e.currentTarget);
+              void discover((fd.get('kind') as 'chart' | 'podcasts') ?? 'chart', String(fd.get('q') ?? ''), Number(fd.get('limit') ?? 20));
+            }} style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+              <select name="kind" aria-label={tr('discoverAction')} style={{ ...input, maxWidth: 200 }} defaultValue="chart">
+                <option value="chart">{tr('deezerChart')}</option>
+                <option value="podcasts">{tr('itunesPodcasts')}</option>
+              </select>
+              <input name="q" aria-label={tr('searchTermPlaceholder')} placeholder={tr('searchTermPlaceholder')} style={input} />
+              <input name="limit" type="number" aria-label={tr('resultLimit')} defaultValue={20} min={1} max={100} style={{ ...input, maxWidth: 90 }} />
+              <button style={btn} disabled={busy === 'discover'}>{busy === 'discover' ? '…' : tr('discoverAction')}</button>
+            </form>
+          )}
           <div style={{ display: 'grid', gap: 8 }}>
             {downloads.map((d) => (
               <div key={d.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10 }}>

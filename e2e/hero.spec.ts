@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 /**
  * Hero-flow coverage for the behaviours most often regressed. These tests stub
@@ -41,9 +44,52 @@ test('the player audio element survives client-side navigation', async ({ page }
   await expect(after).toHaveJSProperty('__e2e', 'kept');
 });
 
-// Requires the offline-pin feature (tracked in ROADMAP Phase 5); the API and UI
-// are not wired yet, so keep this as a documented placeholder, not a red test.
-test.skip('offline pin plays from cache with a Range 206 seek', async () => {
-  // TODO: implement filesystem pinning in apps/mobile + the web SW, then assert
-  // a pinned track plays after going offline and that /stream answers 206.
+test.describe('offline service worker', () => {
+  // The default project blocks workers so API route stubs stay deterministic.
+  // This test deliberately exercises the real worker and Cache Storage instead.
+  test.use({ serviceWorkers: 'allow' });
+
+  test('pinned audio answers an offline Range request with a 206 slice', async ({ page, context }) => {
+    const bytes = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]);
+    const server = createServer((_request, response) => {
+      response.writeHead(200, {
+        'Access-Control-Allow-Origin': '*',
+        'Content-Type': 'audio/mpeg',
+        'Content-Length': bytes.length,
+      });
+      response.end(bytes);
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const mediaUrl = `http://127.0.0.1:${port}/api/v1/stream/e2e-range`;
+
+    try {
+      await page.goto('/');
+      await page.waitForFunction(() => navigator.serviceWorker?.controller);
+      await page.evaluate(async (url) => {
+        const registration = await navigator.serviceWorker.ready;
+        registration.active?.postMessage({ type: 'jm-pin', url });
+      }, mediaUrl);
+      await expect.poll(() => page.evaluate(async (url) => {
+        const cache = await caches.open('jm-media');
+        return Boolean(await cache.match(url));
+      }, mediaUrl)).toBe(true);
+
+      await context.setOffline(true);
+      const sliced = await page.evaluate(async (url) => {
+        const response = await fetch(url, { headers: { Range: 'bytes=2-4' } });
+        return {
+          status: response.status,
+          contentRange: response.headers.get('Content-Range'),
+          body: [...new Uint8Array(await response.arrayBuffer())],
+        };
+      }, mediaUrl);
+      expect(sliced).toEqual({ status: 206, contentRange: 'bytes 2-4/8', body: [2, 3, 4] });
+    } finally {
+      await context.setOffline(false);
+      server.close();
+      await once(server, 'close');
+    }
+  });
 });

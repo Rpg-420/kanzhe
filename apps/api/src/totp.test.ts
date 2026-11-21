@@ -134,6 +134,13 @@ test('buildOtpauthUri produces a scannable provisioning URI', () => {
   assert.equal(params.get('period'), '30');
 });
 
+test('TOTP digit counts are bounded to interoperable 1–9 digit codes', () => {
+  assert.equal(totpCode(RFC_SECRET_B32, { digits: 9 }, 59_000).length, 9);
+  assert.throws(() => totpCode(RFC_SECRET_B32, { digits: 10 }, 59_000), /between 1 and 9/);
+  assert.throws(() => buildOtpauthUri(RFC_SECRET_B32, { digits: 10 }), /between 1 and 9/);
+  assert.equal(verifyTotp('1234567890', RFC_SECRET_B32, { digits: 10 }, 59_000), false);
+});
+
 test('buildOtpauthUri reflects non-default options and has safe defaults', () => {
   const uri = buildOtpauthUri('jbswy3dpehpk3pxp', { algorithm: 'SHA256', digits: 8, periodSeconds: 60 });
   const params = new URLSearchParams(uri.split('?')[1]);

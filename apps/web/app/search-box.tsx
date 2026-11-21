@@ -39,6 +39,7 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   // One keyboard cursor over both sections: artists first, then tracks.
   const total = artists.length + items.length;
 
@@ -50,19 +51,33 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
       setItems([]);
       setArtists([]);
       setOpen(false);
+      setFailed(false);
       setLoading(false);
       return;
     }
     let cancelled = false;
     setLoading(true);
+    setFailed(false);
     const timer = window.setTimeout(() => {
       void Promise.all([
         api.get<{ tracks: Track[] }>('/tracks', { q, limit: 6 }),
         api.get<{ artists: ArtistHit[] }>('/artists', { q, limit: 3 }),
       ]).then(([trackRes, artistRes]) => {
         if (cancelled) return;
-        setItems(trackRes.data?.tracks ?? []);
-        setArtists(artistRes.data?.artists ?? []);
+        const requestFailed = !trackRes.ok && !artistRes.ok;
+        // Track and artist search are independent surfaces behind one menu. A
+        // missing optional artist endpoint must not discard valid track hits.
+        setItems(trackRes.ok ? (trackRes.data?.tracks ?? []) : []);
+        setArtists(artistRes.ok ? (artistRes.data?.artists ?? []) : []);
+        setFailed(requestFailed);
+        setActive(-1);
+        setOpen(true);
+        setLoading(false);
+      }).catch(() => {
+        if (cancelled) return;
+        setItems([]);
+        setArtists([]);
+        setFailed(true);
         setActive(-1);
         setOpen(true);
         setLoading(false);
@@ -122,6 +137,16 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
       setActive((i) => Math.max(i - 1, -1));
       return;
     }
+    if (event.key === 'Home' && total > 0) {
+      event.preventDefault();
+      setActive(0);
+      return;
+    }
+    if (event.key === 'End' && total > 0) {
+      event.preventDefault();
+      setActive(total - 1);
+      return;
+    }
     // Enter on a highlighted suggestion opens it; otherwise the form submits.
     if (event.key === 'Enter' && open && active >= 0 && active < total) {
       event.preventDefault();
@@ -147,54 +172,61 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
         style={inputStyle}
       />
       {open && (
-        <div id={listId} role="listbox" aria-label={tr('searchSuggestions')} style={menu}>
-          {artists.length > 0 && (
-            <>
-              <div style={menuTitle}>{tr('artists')}</div>
-              {artists.map((artist, index) => (
-                <button
-                  key={artist.id}
-                  id={`${listId}-${index}`}
-                  type="button"
-                  role="option"
-                  aria-selected={index === active}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onMouseEnter={() => setActive(index)}
-                  onClick={() => pick(index)}
-                  style={{ ...item, background: index === active ? 'var(--bg)' : 'transparent' }}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={artist.avatarUrl ?? '/icon.svg'} alt="" width={34} height={34} style={cover} />
-                  <span style={{ ...title, flex: 1, minWidth: 0, textAlign: 'start' }}>{artist.name}</span>
-                </button>
-              ))}
-            </>
-          )}
-          {(items.length > 0 || artists.length === 0) && <div style={menuTitle}>{tr('searchSuggestions')}</div>}
-          {items.length === 0 ? (
-            artists.length === 0 && <div style={empty}>{loading ? tr('loading') : tr('noResults')}</div>
-          ) : (
-            items.map((track, index) => (
-              <button
-                key={track.id}
-                id={`${listId}-${artists.length + index}`}
-                type="button"
-                role="option"
-                aria-selected={artists.length + index === active}
-                onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => setActive(artists.length + index)}
-                onClick={() => pick(artists.length + index)}
-                style={{ ...item, background: artists.length + index === active ? 'var(--bg)' : 'transparent' }}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={track.coverUrl ?? '/icon.svg'} alt="" width={34} height={34} style={cover} />
-                <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
-                  <span style={title}>{track.title}</span>
-                  <span style={subtitle}>{track.artistName}</span>
-                </span>
-                <span style={{ color: 'var(--muted)', fontSize: 11 }} dir="ltr">{formatDuration(track.duration)}</span>
-              </button>
-            ))
+        <div style={menu}>
+          <div id={listId} role="listbox" aria-label={tr('searchSuggestions')}>
+            {artists.length > 0 && (
+              <div role="group" aria-label={tr('artists')}>
+                <div style={menuTitle}>{tr('artists')}</div>
+                {artists.map((artist, index) => (
+                  <button
+                    key={artist.id}
+                    id={`${listId}-${index}`}
+                    type="button"
+                    role="option"
+                    aria-selected={index === active}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => setActive(index)}
+                    onClick={() => pick(index)}
+                    style={{ ...item, background: index === active ? 'var(--bg)' : 'transparent' }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={artist.avatarUrl ?? '/icon.svg'} alt="" width={34} height={34} style={cover} />
+                    <span style={{ ...title, flex: 1, minWidth: 0, textAlign: 'start' }}>{artist.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {items.length > 0 && (
+              <div role="group" aria-label={tr('searchSuggestions')}>
+                <div style={menuTitle}>{tr('searchSuggestions')}</div>
+                {items.map((track, index) => (
+                  <button
+                    key={track.id}
+                    id={`${listId}-${artists.length + index}`}
+                    type="button"
+                    role="option"
+                    aria-selected={artists.length + index === active}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => setActive(artists.length + index)}
+                    onClick={() => pick(artists.length + index)}
+                    style={{ ...item, background: artists.length + index === active ? 'var(--bg)' : 'transparent' }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={track.coverUrl ?? '/icon.svg'} alt="" width={34} height={34} style={cover} />
+                    <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
+                      <span style={title}>{track.title}</span>
+                      <span style={subtitle}>{track.artistName}</span>
+                    </span>
+                    <span style={{ color: 'var(--muted)', fontSize: 11 }} dir="ltr">{formatDuration(track.duration)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {items.length === 0 && artists.length === 0 && (
+            <div role="status" style={empty}>
+              {loading ? tr('loading') : failed ? tr('errLoad') : tr('noResults')}
+            </div>
           )}
           <button
             type="button"

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRoomEvent } from './room-bus';
+import { Client } from 'pg';
+import { parseRoomEvent, publishRoomEvent, roomBusRetryDelay, startRoomBus } from './room-bus';
 
 test('room bus parses every event kind with the fields it needs', () => {
   assert.deepEqual(parseRoomEvent(JSON.stringify({ kind: 'room', roomId: 'r1' })), { kind: 'room', roomId: 'r1' });
@@ -16,6 +17,80 @@ test('room bus parses every event kind with the fields it needs', () => {
   assert.deepEqual(parseRoomEvent(JSON.stringify({ kind: 'presence', roomId: 'r1', userId: 'u1', online: true })), {
     kind: 'presence', roomId: 'r1', userId: 'u1', online: true,
   });
+});
+
+test('LISTEN retry backoff grows and remains bounded', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 20].map(roomBusRetryDelay), [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+});
+
+test('a transient LISTEN connection failure is retried without another start call', async () => {
+  const previousDsn = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/jamio';
+  const prototype = Client.prototype as unknown as {
+    connect: () => Promise<void>;
+    query: () => Promise<unknown>;
+    end: () => Promise<void>;
+  };
+  const originals = {
+    connect: prototype.connect,
+    query: prototype.query,
+    end: prototype.end,
+  };
+  let attempts = 0;
+  Object.assign(prototype, {
+    connect: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('transient test outage');
+    },
+    query: async () => undefined,
+    end: async () => undefined,
+  });
+  let stop = () => {};
+  try {
+    stop = await startRoomBus();
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    assert.equal(attempts, 2, 'the supervisor connected again after the first failure');
+  } finally {
+    stop();
+    Object.assign(prototype, originals);
+    if (previousDsn === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDsn;
+  }
+});
+
+test('a failed publish client does not permanently disable later publishes', async () => {
+  const previousDsn = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/jamio';
+  const prototype = Client.prototype as unknown as {
+    connect: () => Promise<void>;
+    query: () => Promise<unknown>;
+    end: () => Promise<void>;
+  };
+  const originals = {
+    connect: prototype.connect,
+    query: prototype.query,
+    end: prototype.end,
+  };
+  let attempts = 0;
+  let notifications = 0;
+  Object.assign(prototype, {
+    connect: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('transient publish outage');
+    },
+    query: async () => { notifications += 1; },
+    end: async () => undefined,
+  });
+  try {
+    await publishRoomEvent({ kind: 'room', roomId: 'r1' });
+    await publishRoomEvent({ kind: 'room', roomId: 'r1' });
+    assert.equal(attempts, 2);
+    assert.equal(notifications, 1);
+  } finally {
+    Object.assign(prototype, originals);
+    if (previousDsn === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDsn;
+  }
 });
 
 test('room bus ignores malformed, incomplete and foreign notifications', () => {

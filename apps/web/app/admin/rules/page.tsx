@@ -147,7 +147,8 @@ function validate(form: FormState, t: (key: 'ruleErrName' | 'ruleErrLimit' | 'ru
 
   if (form.sort !== '') rule.sort = form.sort;
 
-  const hasFilter = rule.source !== undefined || rule.artistName !== undefined || rule.days !== undefined;
+  const hasFilter = rule.source !== undefined || rule.artistName !== undefined
+    || rule.minPlays !== undefined || rule.days !== undefined;
   if (!hasFilter && rule.sort === undefined) {
     return { ok: false, error: t('ruleErrEmpty') };
   }

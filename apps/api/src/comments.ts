@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { requirePermission } from './acl';
+import { requirePermission, hasPersonalWrite } from './acl';
 
 /**
  * Timed track comments (Phase 6) — a note pinned to a second of a track, so a
@@ -85,6 +85,14 @@ function querySeconds(raw: unknown): number | null {
   return Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
 }
 
+export function commentPage<T extends { id: string }>(input: T[], limit: number): { rows: T[]; nextCursor: string | null } {
+  const rows = input.slice(0, limit);
+  return {
+    rows,
+    nextCursor: input.length > limit && rows.length > 0 ? rows[rows.length - 1]!.id : null,
+  };
+}
+
 export async function registerCommentRoutes(app: FastifyInstance) {
   /** Public: the timeline of a track, oldest-position first, optional window. */
   app.get('/api/v1/tracks/:id/comments', async (req, reply) => {
@@ -105,6 +113,14 @@ export async function registerCommentRoutes(app: FastifyInstance) {
     const limit = Number.isFinite(requested) && requested > 0
       ? Math.min(Math.floor(requested), COMMENT_MAX_LIMIT)
       : COMMENT_DEFAULT_LIMIT;
+    if (query.cursor !== undefined && (typeof query.cursor !== 'string' || !query.cursor)) {
+      return reply.code(400).send({ error: 'Invalid cursor.' });
+    }
+    const cursor = typeof query.cursor === 'string' ? query.cursor : null;
+    if (cursor) {
+      const anchor = await prisma.trackComment.findUnique({ where: { id: cursor }, select: { trackId: true } });
+      if (!anchor || anchor.trackId !== id) return reply.code(400).send({ error: 'Invalid cursor.' });
+    }
 
     const comments = await prisma.trackComment.findMany({
       where: {
@@ -112,12 +128,15 @@ export async function registerCommentRoutes(app: FastifyInstance) {
         ...(from !== null ? { atSeconds: { gte: from } } : {}),
         ...(to !== null ? { atSeconds: { ...(from !== null ? { gte: from } : {}), lte: to } } : {}),
       },
-      // Newest-last: the player renders the timeline top-down.
-      orderBy: [{ atSeconds: 'asc' }, { createdAt: 'asc' }],
-      take: limit,
+      // Newest-last: the player renders the timeline top-down. The id tiebreak
+      // makes equal timestamps safe for the unique cursor.
+      orderBy: [{ atSeconds: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: limit + 1,
       select: COMMENT_SELECT,
     });
-    return { comments: comments.map(toPublicComment) };
+    const page = commentPage(comments, limit);
+    return { comments: page.rows.map(toPublicComment), nextCursor: page.nextCursor };
   });
 
   app.post('/api/v1/tracks/:id/comments', {
@@ -136,7 +155,7 @@ export async function registerCommentRoutes(app: FastifyInstance) {
     },
   }, async (req, reply) => {
     const user = await userFromRequest(req);
-    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!user || !hasPersonalWrite(user)) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     const track = await prisma.track.findUnique({ where: { id }, select: { id: true, duration: true } });
     if (!track) return reply.code(404).send({ error: 'Track not found.' });
@@ -164,7 +183,9 @@ export async function registerCommentRoutes(app: FastifyInstance) {
     // A comment on another track is "not found" here, never a 403: the pair is
     // the resource, and guessing ids must not confirm they exist.
     if (!comment || comment.trackId !== id) return reply.code(404).send({ error: 'Comment not found.' });
-    if (comment.userId !== user.id) {
+    if (comment.userId === user.id) {
+      if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write is required.' });
+    } else {
       const moderator = await requirePermission(req, 'tracks', 'write');
       if (!moderator) return reply.code(403).send({ error: 'You can only delete your own comments.' });
     }

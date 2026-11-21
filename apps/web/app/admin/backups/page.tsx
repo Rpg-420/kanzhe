@@ -38,6 +38,7 @@ export default function BackupsPage() {
   const [restoreTarget, setRestoreTarget] = useState<string | null>(null);
   const [dryReport, setDryReport] = useState<RestoreReport | null>(null);
   const [confirmName, setConfirmName] = useState('');
+  const [replacePhrase, setReplacePhrase] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialog(dialogRef, restoreTarget !== null, () => setRestoreTarget(null));
 
@@ -60,12 +61,12 @@ export default function BackupsPage() {
    * server's dry-run first, shows what would be written, and only proceeds when
    * the operator types the snapshot's file name. The server repeats the check.
    */
-  async function restoreSnapshot(name: string) {
+  async function restoreSnapshot(name: string, mode: 'merge' | 'replace') {
     setBusy(name);
     setMsg('');
     const dry = await adminRequest<RestoreReport>(`/admin/backups/${encodeURIComponent(name)}/restore`, {
       method: 'POST',
-      body: { dryRun: true },
+      body: { dryRun: true, mode },
     });
     setBusy('');
     if (!dry.ok || !dry.data) {
@@ -75,6 +76,7 @@ export default function BackupsPage() {
     // Show the dry-run and ask for the exact file name in a focus-trapped dialog.
     setDryReport(dry.data);
     setConfirmName('');
+    setReplacePhrase('');
     setRestoreTarget(name);
   }
 
@@ -86,7 +88,7 @@ export default function BackupsPage() {
     setBusy(name);
     const real = await adminRequest<RestoreReport>(`/admin/backups/${encodeURIComponent(name)}/restore`, {
       method: 'POST',
-      body: { dryRun: false, mode: 'merge', confirm: name },
+      body: { dryRun: false, mode: report.mode, confirm: name },
     });
     setBusy('');
     setMsg(real.ok
@@ -100,9 +102,8 @@ export default function BackupsPage() {
 
   function confirmRestore() {
     if (!restoreTarget || !dryReport) return;
-    if (confirmName !== restoreTarget) {
+    if (confirmName !== restoreTarget || (dryReport.mode === 'replace' && replacePhrase !== 'REPLACE')) {
       setMsg(locale === 'fa' ? 'لغو شد — بازیابی انجام نشد.' : 'Cancelled — no restore was performed.');
-      setRestoreTarget(null);
       return;
     }
     void performRestore();
@@ -138,9 +139,14 @@ export default function BackupsPage() {
                 <td style={td}>
                   <button style={btnGhost} onClick={() => void downloadBackup(b.name)}>{tr('download')}</button>{' '}
                   {writable && (
-                    <button style={btnGhost} onClick={() => void restoreSnapshot(b.name)} disabled={busy === b.name}>
-                      {busy === b.name ? '…' : tr('restoreAction')}
-                    </button>
+                    <>
+                      <button style={btnGhost} onClick={() => void restoreSnapshot(b.name, 'merge')} disabled={busy === b.name}>
+                        {busy === b.name ? '…' : tr('restoreAction')}
+                      </button>{' '}
+                      <button style={{ ...btnGhost, color: '#e05565' }} onClick={() => void restoreSnapshot(b.name, 'replace')} disabled={busy === b.name}>
+                        {`${tr('restoreAction')}: replace`}
+                      </button>
+                    </>
                   )}
                 </td>
               </tr>
@@ -159,22 +165,42 @@ export default function BackupsPage() {
         >
           <div style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: 18, maxWidth: 440 }}>
             <h2 id="restore-dialog-title" style={{ ...h2, marginTop: 0 }}>
-              {locale === 'fa' ? 'بازیابی پشتیبان' : 'Restore backup'}
+              {`${tr('restoreAction')}: ${dryReport.mode}`}
             </h2>
             <p style={muted}>
-              {tr('restoreConfirmPrompt', { name: restoreTarget, n: num(rowsIn(dryReport, 'inBackup')) })}
+              {dryReport.mode === 'replace'
+                ? (locale === 'fa'
+                  ? `حالت replace پیش از بازیابی «${restoreTarget}» همهٔ ردیف‌های جداول پشتیبان را پاک می‌کند. نام فایل و سپس REPLACE را برای تأیید نهایی بنویسید.`
+                  : `Replace mode deletes every row in the snapshotted tables before restoring “${restoreTarget}”. Type both the exact file name and REPLACE for final confirmation.`)
+                : tr('restoreConfirmPrompt', { name: restoreTarget, n: num(rowsIn(dryReport, 'inBackup')) })}
             </p>
             <input
               autoFocus
               value={confirmName}
               onChange={(e) => setConfirmName(e.target.value)}
-              aria-label={tr('restoreConfirmPrompt', { name: restoreTarget, n: num(rowsIn(dryReport, 'inBackup')) })}
+              aria-label={`${tr('colFile')}: ${restoreTarget}`}
               dir="ltr"
               style={{ ...input, marginBottom: 10 }}
             />
+            {dryReport.mode === 'replace' && (
+              <input
+                value={replacePhrase}
+                onChange={(e) => setReplacePhrase(e.target.value)}
+                aria-label="REPLACE"
+                placeholder="REPLACE"
+                dir="ltr"
+                style={{ ...input, marginBottom: 10, borderColor: '#e05565' }}
+              />
+            )}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button style={btnGhost} onClick={() => setRestoreTarget(null)}>{tr('cancel')}</button>
-              <button style={btn} onClick={confirmRestore}>{tr('restoreAction')}</button>
+              <button
+                style={{ ...btn, ...(dryReport.mode === 'replace' ? { background: '#e05565', color: '#fff' } : {}) }}
+                disabled={confirmName !== restoreTarget || (dryReport.mode === 'replace' && replacePhrase !== 'REPLACE')}
+                onClick={confirmRestore}
+              >
+                {tr('restoreAction')}
+              </button>
             </div>
           </div>
         </div>

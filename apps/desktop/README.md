@@ -12,8 +12,9 @@ hardcoded `http://localhost:3100` was unusable on any other machine.
 - **Packaged:** `npm run tauri:build` bundles the address screen; the user enters
   their hosted URL (e.g. `https://music.example.com`). The choice is saved in
   `localStorage` and can be changed at any time from the **Jamio Music →
-  تغییر آدرس سرور…** menu item (it prompts for the new origin and reloads the
-  window at it).
+  تغییر آدرس سرور…** menu item. That native action navigates back to the bundled
+  address editor with `?change=1`; edit mode suppresses the saved-address automatic
+  redirect, so a stale or unreachable server cannot lock the user out of changing it.
 
 ## Scripts
 
@@ -60,16 +61,26 @@ apps/desktop/
     src/main.rs         # Builder + native menu ("change server address")
     tauri.conf.json     # window + bundle + CSP + beforeDevCommand
     capabilities/
-      default.json      # ACL: core:default only — the window calls no IPC
+      default.json      # local-only core/dialog; command guards live in main.rs
     icons/              # png + generated ico/icns
 ```
 
-## Capabilities
+## Capabilities and local-folder import
 
-`capabilities/default.json` grants `core:default` to the `main` window and
-nothing else: the shell's own page uses plain DOM APIs, and the player talks to
-its API over HTTP rather than through Tauri commands. Any future IPC command or
-plugin has to be added there explicitly — which is the point.
+`capabilities/default.json` applies only to bundled/local content in `main`; it
+has no `remote` grant and lists `core:default` plus `dialog:default`. Tauri's
+custom app commands do not have a generated permission manifest in this crate,
+so `pick_music_folder` and `scan_music_folder` enforce an explicit live-origin
+check in Rust. Both reject remote origins because an operator-selected hosted
+player must not gain local file read access. The local-folder import control is
+therefore unavailable from a hosted player; this restriction is intentional.
+
+Set `JAMIO_IMPORT_ROOT` for the desktop process to an existing directory before
+using import (normally the same root supplied to the API). The picker starts at
+this root. Both commands canonicalize the root and selected directory, reject
+absolute or relative paths outside it, refuse symlink escapes, and list only
+non-symlink audio files directly inside the selected directory. There is no cwd
+or home-directory fallback and no arbitrary path enumeration.
 
 ## Icons
 

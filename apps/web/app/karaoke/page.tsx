@@ -24,8 +24,10 @@ import {
 } from '@jamiomusic/core';
 import { api, API, authHeaders } from '../api';
 import { usePlayer, usePlayerPosition } from '../player';
+import { LocaleToggle, useLocale } from '../i18n';
 import {
   MicRecorder,
+  MicError,
   blobToBase64,
   describeMicError,
   hashLyrics,
@@ -35,27 +37,14 @@ import {
   type TimingReport,
 } from './recorder';
 
-// Inline Farsi strings — this feature does not touch the shared message catalog.
+// Feature-specific bilingual fallbacks; shared labels use the message catalog.
 const fa = {
-  title: 'کارائوکه',
   intro: 'آهنگی انتخاب کن، متن همزمان را دنبال کن و صدایت را ضبط و دانلود کن.',
-  back: 'بازگشت به پخش کننده',
-  lyrics: 'متن آهنگ',
   pickTrack: 'انتخاب آهنگ',
-  filter: 'جستجو در آهنگ ها',
-  loadingTracks: 'در حال بارگذاری آهنگ ها…',
-  trackError: 'فهرست آهنگ ها بارگذاری نشد.',
-  retry: 'تلاش مجدد',
-  noTracks: 'هیچ آهنگی در کتابخانه یافت نشد.',
-  noMatch: 'آهنگی با این جستجو یافت نشد.',
   chooseFirst: 'ابتدا یک آهنگ انتخاب کن.',
-  lyricsLoading: 'در حال بارگذاری متن آهنگ…',
-  lyricsMissing: 'برای این آهنگ متن همزمانی یافت نشد.',
-  lyricsError: 'دریافت متن آهنگ ناموفق بود.',
   notTimed: 'متن این آهنگ دارای زمانبندی نیست، بنابراین همزمان با پخش برجسته نمی شود:',
   backingPlay: 'پخش آهنگ همراه',
   backingPause: 'توقف آهنگ همراه',
-  seek: 'جستجوی موقعیت پخش',
   record: 'ضبط صدا',
   recordStart: 'شروع ضبط',
   recordRequesting: 'در حال آماده سازی میکروفن…',
@@ -63,14 +52,12 @@ const fa = {
   recording: 'در حال ضبط…',
   playRecording: 'پخش ضبط',
   pauseRecording: 'توقف پخش ضبط',
-  download: 'دانلود',
   discard: 'پاک کردن ضبط',
   noRecording: 'هنوز ضبطی نداری.',
   emptyRecording: 'هیچ صدایی ضبط نشد. میکروفن را بررسی کن.',
   playbackFailed: 'پخش ضبط امکان پذیر نبود.',
   duration: 'مدت ضبط',
-  recordedNote: 'ضبط ها روی سرور ذخیره می شوند و فقط حساب تو می تواند آنها را ببیند.',
-  save: 'ذخیره ضبط',
+  recordedNote: 'ضبط‌های ذخیرهشده روی سرور نگهداری می‌شوند و فقط حساب تو می‌تواند آنها را ببیند.',
   saving: 'در حال ذخیره…',
   saved: 'ضبط ذخیره شد.',
   saveFailed: 'ذخیره ضبط ناموفق بود. وارد حساب شو و دوباره تلاش کن.',
@@ -81,13 +68,43 @@ const fa = {
   myTakes: 'ضبط های من',
   showTakes: 'نمایش ضبط های من',
   hideTakes: 'پنهان کردن ضبط ها',
-  takesLoading: 'در حال بارگذاری ضبط ها…',
-  takesError: 'دریافت ضبط ها ناموفق بود.',
   takesEmpty: 'هنوز ضبط ذخیره شده ای نداری.',
-  remove: 'حذف',
   removeFailed: 'حذف ضبط ناموفق بود.',
-  downloadFailed: 'دانلود ضبط ناموفق بود.',
 } as const;
+
+const en: Record<keyof typeof fa, string> = {
+  intro: 'Choose a track, follow its synced lyrics, then record and download your vocal take.',
+  pickTrack: 'Choose a track',
+  chooseFirst: 'Choose a track first.',
+  notTimed: 'These lyrics have no timing tags, so they will not be highlighted with playback:',
+  backingPlay: 'Play backing track',
+  backingPause: 'Pause backing track',
+  record: 'Record vocals',
+  recordStart: 'Start recording',
+  recordRequesting: 'Preparing microphone…',
+  recordStop: 'Stop recording',
+  recording: 'Recording…',
+  playRecording: 'Play recording',
+  pauseRecording: 'Pause recording',
+  discard: 'Discard recording',
+  noRecording: 'You have not recorded anything yet.',
+  emptyRecording: 'No audio was recorded. Check your microphone.',
+  playbackFailed: 'Could not play the recording.',
+  duration: 'Recording duration',
+  recordedNote: 'Saved recordings are stored on the server and visible only to your account.',
+  saving: 'Saving…',
+  saved: 'Recording saved.',
+  saveFailed: 'Could not save the recording. Sign in and try again.',
+  loginToSave: 'Sign in to save recordings.',
+  score: 'Timing score',
+  scoreDetail: 'Lines: %hits of %expected · mean error: %error ms',
+  noScore: 'Synced lyrics are required to calculate a timing score.',
+  myTakes: 'My recordings',
+  showTakes: 'Show my recordings',
+  hideTakes: 'Hide recordings',
+  takesEmpty: 'You have no saved recordings yet.',
+  removeFailed: 'Could not delete the recording.',
+};
 
 /** One saved take as returned by GET /karaoke/takes (never carries ownerId). */
 interface SavedTake {
@@ -107,6 +124,8 @@ type LyricStatus = 'idle' | 'loading' | 'ok' | 'missing' | 'error';
 type RecStatus = 'idle' | 'requesting' | 'recording' | 'stopping' | 'ready';
 
 export default function KaraokePage() {
+  const { locale, t: tr, num, dateTime } = useLocale();
+  const s = locale === 'fa' ? fa : en;
   const [catalog, setCatalog] = useState<CatalogState>('loading');
   const [tracks, setTracks] = useState<Track[]>([]);
   const [filter, setFilter] = useState('');
@@ -158,9 +177,9 @@ export default function KaraokePage() {
       setTakesStatus('ok');
     } else {
       setTakesStatus('error');
-      setTakesError(res.status === 401 ? fa.loginToSave : fa.takesError);
+      setTakesError(res.status === 401 ? s.loginToSave : tr('errLoad'));
     }
-  }, []);
+  }, [s, tr]);
 
   const getRecorder = useCallback((): MicRecorder => {
     if (!recorderRef.current) recorderRef.current = new MicRecorder();
@@ -284,7 +303,9 @@ export default function KaraokePage() {
       setRecStatus('recording');
     } catch (err) {
       setRecStatus('idle');
-      setRecError(describeMicError(err));
+      setRecError(err instanceof MicError && err.code === 'denied'
+        ? tr('voiceDenied')
+        : describeMicError(err, locale));
     }
   };
 
@@ -296,7 +317,7 @@ export default function KaraokePage() {
       setRecording(result);
       setScore(cues.length > 0 ? timingScore(cues, changesRef.current) : null);
     } else {
-      setRecError(fa.emptyRecording);
+      setRecError(s.emptyRecording);
     }
   };
 
@@ -306,7 +327,7 @@ export default function KaraokePage() {
     if (audio.paused) {
       void audio.play()
         .then(() => setPlayingTake(true))
-        .catch(() => setRecError(fa.playbackFailed));
+        .catch(() => setRecError(s.playbackFailed));
     } else {
       audio.pause();
       setPlayingTake(false);
@@ -340,13 +361,13 @@ export default function KaraokePage() {
         timingScore: score?.score ?? null,
       });
       if (res.ok) {
-        setSaveMessage(fa.saved);
+        setSaveMessage(s.saved);
         void loadTakes();
       } else {
-        setSaveMessage(res.status === 401 ? fa.loginToSave : fa.saveFailed);
+        setSaveMessage(res.status === 401 ? s.loginToSave : s.saveFailed);
       }
     } catch {
-      setSaveMessage(fa.saveFailed);
+      setSaveMessage(s.saveFailed);
     } finally {
       setSaving(false);
     }
@@ -378,14 +399,14 @@ export default function KaraokePage() {
       anchor.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch {
-      setRecError(fa.downloadFailed);
+      setRecError(tr('msgDownloadFailed'));
     }
   };
 
   const deleteTake = async (take: SavedTake) => {
     const res = await api.del(`/karaoke/takes/${encodeURIComponent(take.id)}`);
     if (res.ok) setTakes((current) => current.filter((item) => item.id !== take.id));
-    else setRecError(fa.removeFailed);
+    else setRecError(s.removeFailed);
   };
 
   const backingPlaying = player.state.playing && player.current?.id === selectedId;
@@ -401,21 +422,24 @@ export default function KaraokePage() {
     <main id="main" style={wrap}>
       <header style={headerRow}>
         <div>
-          <h1 style={{ fontSize: 26, margin: 0 }}>{fa.title}</h1>
-          <p style={{ color: 'var(--muted)', margin: '6px 0 0' }}>{fa.intro}</p>
+          <h1 style={{ fontSize: 26, margin: 0 }}>{tr('navKaraoke')}</h1>
+          <p style={{ color: 'var(--muted)', margin: '6px 0 0' }}>{s.intro}</p>
         </div>
-        <Link href="/" style={{ color: 'var(--accent)' }}>{fa.back}</Link>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <LocaleToggle />
+          <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
+        </div>
       </header>
 
       <section style={card}>
-        <label htmlFor="karaoke-track" style={label}>{fa.pickTrack}</label>
+        <label htmlFor="karaoke-track" style={label}>{s.pickTrack}</label>
         <select
           id="karaoke-track"
           value={selectedId}
           onChange={(event) => choose(event.target.value)}
           style={select}
         >
-          <option value="">{fa.pickTrack}</option>
+          <option value="">{s.pickTrack}</option>
           {selectedTrack && !filtered.some((track) => track.id === selectedTrack.id) && (
             <option value={selectedTrack.id}>{selectedTrack.title} — {selectedTrack.artistName}</option>
           )}
@@ -426,42 +450,42 @@ export default function KaraokePage() {
         <input
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
-          placeholder={fa.filter}
-          aria-label={fa.filter}
+          placeholder={tr('searchPlaceholder')}
+          aria-label={tr('searchPlaceholder')}
           autoComplete="off"
           style={input}
         />
-        {catalog === 'loading' && <p style={muted}>{fa.loadingTracks}</p>}
+        {catalog === 'loading' && <p style={muted}>{tr('loading')}</p>}
         {catalog === 'error' && (
           <p style={errorStyle} role="alert">
-            {fa.trackError}{' '}
-            <button style={linkBtn} onClick={() => void loadTracks()}>{fa.retry}</button>
+            {tr('errLoad')}{' '}
+            <button style={linkBtn} onClick={() => void loadTracks()}>{tr('retryAction')}</button>
           </p>
         )}
         {catalog === 'ok' && filtered.length === 0 && (
-          <p style={muted}>{tracks.length === 0 ? fa.noTracks : fa.noMatch}</p>
+          <p style={muted}>{tr('noResults')}</p>
         )}
       </section>
 
       <section style={card}>
         <div style={rowBetween}>
-          <h2 style={h2}>{fa.lyrics}</h2>
+          <h2 style={h2}>{tr('lyricsAction')}</h2>
           <button
             style={btnGhost}
             onClick={toggleBacking}
             disabled={!selectedTrack}
-            aria-label={backingPlaying ? fa.backingPause : fa.backingPlay}
+            aria-label={backingPlaying ? s.backingPause : s.backingPlay}
           >
-            {backingPlaying ? fa.backingPause : fa.backingPlay}
+            {backingPlaying ? s.backingPause : s.backingPlay}
           </button>
         </div>
-        {!selectedId && <p style={muted}>{fa.chooseFirst}</p>}
-        {lyricStatus === 'loading' && <p style={muted}>{fa.lyricsLoading}</p>}
-        {lyricStatus === 'error' && <p style={errorStyle} role="alert">{fa.lyricsError}</p>}
-        {lyricStatus === 'missing' && <p style={muted}>{fa.lyricsMissing}</p>}
+        {!selectedId && <p style={muted}>{s.chooseFirst}</p>}
+        {lyricStatus === 'loading' && <p style={muted}>{tr('loading')}</p>}
+        {lyricStatus === 'error' && <p style={errorStyle} role="alert">{tr('errLoad')}</p>}
+        {lyricStatus === 'missing' && <p style={muted}>{tr('lyricsMissing')}</p>}
         {lyricStatus === 'ok' && cues.length === 0 && (
           <>
-            <p style={muted}>{fa.notTimed}</p>
+            <p style={muted}>{s.notTimed}</p>
             <p dir="auto" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{(rawLyrics ?? '').trim()}</p>
           </>
         )}
@@ -476,20 +500,20 @@ export default function KaraokePage() {
       </section>
 
       <section style={card}>
-        <h2 style={h2}>{fa.record}</h2>
+        <h2 style={h2}>{s.record}</h2>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <button style={{ ...btn, opacity: canStart ? 1 : 0.5 }} onClick={() => void startTake()} disabled={!canStart}>
-            {recStatus === 'requesting' ? fa.recordRequesting : fa.recordStart}
+            {recStatus === 'requesting' ? s.recordRequesting : s.recordStart}
           </button>
           <button
             style={{ ...btnDanger, opacity: recStatus === 'recording' ? 1 : 0.5 }}
             onClick={() => void stopTake()}
             disabled={recStatus !== 'recording'}
           >
-            ⏹ {fa.recordStop}
+            ⏹ {s.recordStop}
           </button>
           <button style={{ ...btnGhost, opacity: recording ? 1 : 0.5 }} onClick={toggleTake} disabled={!recording}>
-            {playingTake ? fa.pauseRecording : fa.playRecording}
+            {playingTake ? s.pauseRecording : s.playRecording}
           </button>
           {recording ? (
             <a
@@ -497,58 +521,58 @@ export default function KaraokePage() {
               href={recording.url}
               download={recording.fileName}
             >
-              ⬇ {fa.download}
+              ⬇ {tr('download')}
             </a>
           ) : (
-            <button style={{ ...btnGhost, opacity: 0.5 }} disabled>{fa.download}</button>
+            <button style={{ ...btnGhost, opacity: 0.5 }} disabled>{tr('download')}</button>
           )}
           <button
             style={{ ...btn, opacity: recording && !saving ? 1 : 0.5 }}
             onClick={() => void saveTake()}
             disabled={!recording || saving}
           >
-            {saving ? fa.saving : fa.save}
+            {saving ? s.saving : tr('save')}
           </button>
           <button
             style={{ ...btnGhost, opacity: recording || recStatus === 'ready' ? 1 : 0.5 }}
             onClick={discard}
             disabled={!recording && recStatus !== 'ready'}
           >
-            {fa.discard}
+            {s.discard}
           </button>
           <button style={btnGhost} onClick={toggleTakes}>
-            {takesOpen ? fa.hideTakes : fa.showTakes}
+            {takesOpen ? s.hideTakes : s.showTakes}
           </button>
         </div>
-        {recStatus === 'recording' && <p style={{ color: 'var(--accent)' }}>● {fa.recording}</p>}
+        {recStatus === 'recording' && <p style={{ color: 'var(--accent)' }}>● {s.recording}</p>}
         {recError && <p style={errorStyle} role="alert">{recError}</p>}
         {saveMessage && <p style={{ color: 'var(--accent)' }} role="status">{saveMessage}</p>}
         {recording ? (
           <p style={muted}>
-            {fa.duration}: {formatDuration(recording.durationMs / 1000)} · {recording.mimeType} · {recording.fileName}
+            {s.duration}: {formatDuration(recording.durationMs / 1000, locale)} · {recording.mimeType} · {recording.fileName}
           </p>
         ) : (
-          <p style={muted}>{fa.noRecording}</p>
+          <p style={muted}>{s.noRecording}</p>
         )}
         {score ? (
           <p style={muted}>
-            {fa.score}: {score.score}/100 · {fa.scoreDetail
-              .replace('%hits', String(score.hits))
-              .replace('%expected', String(score.expected))
-              .replace('%error', String(score.meanAbsErrorMs))}
+            {s.score}: {num(score.score)}/{num(100)} · {s.scoreDetail
+              .replace('%hits', num(score.hits))
+              .replace('%expected', num(score.expected))
+              .replace('%error', num(score.meanAbsErrorMs))}
           </p>
         ) : (
-          !recording && <p style={muted}>{fa.noScore}</p>
+          !recording && <p style={muted}>{s.noScore}</p>
         )}
-        <p style={{ color: 'var(--muted)', fontSize: 12 }}>{fa.recordedNote}</p>
+        <p style={{ color: 'var(--muted)', fontSize: 12 }}>{s.recordedNote}</p>
       </section>
 
       {takesOpen && (
         <section style={card}>
-          <h2 style={h2}>{fa.myTakes}</h2>
-          {takesStatus === 'loading' && <p style={muted}>{fa.takesLoading}</p>}
+          <h2 style={h2}>{s.myTakes}</h2>
+          {takesStatus === 'loading' && <p style={muted}>{tr('loading')}</p>}
           {takesStatus === 'error' && <p style={errorStyle} role="alert">{takesError}</p>}
-          {takesStatus === 'ok' && takes.length === 0 && <p style={muted}>{fa.takesEmpty}</p>}
+          {takesStatus === 'ok' && takes.length === 0 && <p style={muted}>{s.takesEmpty}</p>}
           {takes.map((take) => {
             const title = tracks.find((track) => track.id === take.trackId);
             return (
@@ -558,13 +582,13 @@ export default function KaraokePage() {
                     {title ? `${title.title} — ${title.artistName}` : take.trackId}
                   </div>
                   <div style={{ color: 'var(--muted)', fontSize: 12 }}>
-                    {new Date(take.createdAt).toLocaleString()} · {formatDuration(take.durationMs / 1000)}
-                    {take.timingScore !== null ? ` · ${fa.score}: ${take.timingScore}/100` : ''}
+                    {dateTime(take.createdAt)} · {formatDuration(take.durationMs / 1000, locale)}
+                    {take.timingScore !== null ? ` · ${s.score}: ${num(take.timingScore)}/${num(100)}` : ''}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-                  <button style={btnGhost} onClick={() => void downloadTake(take)}>{fa.download}</button>
-                  <button style={btnDanger} onClick={() => void deleteTake(take)}>{fa.remove}</button>
+                  <button style={btnGhost} onClick={() => void downloadTake(take)}>{tr('download')}</button>
+                  <button style={btnDanger} onClick={() => void deleteTake(take)}>{tr('remove')}</button>
                 </div>
               </div>
             );
@@ -573,6 +597,24 @@ export default function KaraokePage() {
       )}
     </main>
   );
+}
+
+function usePrefersReducedMotion(): boolean {
+  // Opt out until the media query is read, so the first active-line update can
+  // never smooth-scroll for someone who requested reduced motion.
+  const [reduced, setReduced] = useState(true);
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReduced(query.matches);
+    update();
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', update);
+      return () => query.removeEventListener('change', update);
+    }
+    query.addListener(update);
+    return () => query.removeListener(update);
+  }, []);
+  return reduced;
 }
 
 /** Timed lines; the active one (and its word cue, when present) follows the
@@ -591,6 +633,8 @@ function LyricStage({
 }) {
   const position = usePlayerPosition();
   const player = usePlayer();
+  const { locale, t: tr } = useLocale();
+  const reducedMotion = usePrefersReducedMotion();
   const active = activeLrcIndex(cues, position);
   const boxRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLDivElement>(null);
@@ -611,8 +655,11 @@ function LyricStage({
     if (!boxRef.current || !activeRef.current || typeof boxRef.current.scrollTo !== 'function') return;
     const box = boxRef.current;
     const line = activeRef.current;
-    box.scrollTo({ top: line.offsetTop - box.clientHeight / 2 + line.clientHeight / 2, behavior: 'smooth' });
-  }, [active]);
+    box.scrollTo({
+      top: line.offsetTop - box.clientHeight / 2 + line.clientHeight / 2,
+      behavior: reducedMotion ? 'auto' : 'smooth',
+    });
+  }, [active, reducedMotion]);
 
   return (
     <>
@@ -626,6 +673,7 @@ function LyricStage({
               dir="auto"
               style={{
                 ...lyricLine,
+                transition: reducedMotion ? 'none' : lyricLine.transition,
                 fontSize: on ? 22 : 16,
                 fontWeight: on ? 800 : 400,
                 color: on ? 'var(--accent)' : 'var(--muted)',
@@ -658,11 +706,11 @@ function LyricStage({
           step={0.1}
           value={Math.min(position, max)}
           onChange={(event) => player.seek(Number(event.target.value))}
-          aria-label={fa.seek}
+          aria-label={tr('seekPosition')}
           style={{ flex: 1, minWidth: 120, accentColor: 'var(--accent)' }}
         />
         <span dir="ltr" style={{ color: 'var(--muted)', fontSize: 12, whiteSpace: 'nowrap' }}>
-          {formatDuration(position)} / {formatDuration(duration)}
+          {formatDuration(position, locale)} / {formatDuration(duration, locale)}
         </span>
       </div>
     </>

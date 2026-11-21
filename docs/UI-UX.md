@@ -42,11 +42,11 @@ concrete practice below.
   Awesome-Persian-Fonts repo (linked in References) — anything we ship must be
   OFL/GPL, never a licensed TTF.
 
-## 2. Language & tone — لحن من rules as CI-enforceable style
+## 2. Language & tone — لحن من rules as a manual review style
 
-All Persian microcopy follows the **lahne-man** rules (MIT; the skill is
-installed on the build machine and must be run over every user-facing string
-batch):
+All Persian microcopy follows the **lahne-man** rules (MIT). Run the installed
+skill manually over each user-facing string batch; this is a review convention,
+not a CI-enforced lint:
 
 - ❌ No «در دنیای امروز», «لازم به ذکر است», «حقیقت این است» openers.
 - ❌ No unsupported «انقلابی / بی‌نظیر / تحولآفرین / نقطه عطف».
@@ -63,7 +63,7 @@ batch):
 ## 3. Anti-slop canon — what the UI must never do
 
 We adopt the **unslop** discipline (detector + canon; skill installed locally)
-as a PR gate for every new screen:
+as a manual review checklist for every new screen, not as a CI gate:
 
 - ❌ purple/blue gradient hero buttons; gradient-on-gradient anything
 - ❌ emoji as feature icons
@@ -75,9 +75,10 @@ as a PR gate for every new screen:
 - ✅ every screen must survive the question: «قهرمان صفحه، لحظهی پخش است»
   — the Now-Playing surface is the hero; navigation serves it, never competes.
 
-Process: when a screen is built, the agent runs the unslop audit (skill:
-`unslop-audit`, installed locally) against the canon and fixes every RED/B-1
-finding before the PR. Non-negotiable for landing-page surfaces.
+Process: before PR review, manually run the unslop audit (`unslop-audit`, when
+available locally) against the canon and resolve every RED/B-1 finding before
+requesting merge. Required for landing-page surfaces by reviewer convention;
+no repository CI job currently enforces it.
 
 ## 4. Layout, RTL & the Persian-ready component kit
 
@@ -109,9 +110,9 @@ finding before the PR. Non-negotiable for landing-page surfaces.
   fills it (never a sad ghost illustration alone).
 - Accessibility floor: WCAG 2.1 AA — focus rings visible (2px, accent), all
   controls reachable by keyboard, player fully operable with media keys;
-  reduced-motion respects the OS setting. Every new surface is audited with
+  reduced-motion respects the OS setting. Audit each new surface manually with
   axe-core (wcag2a/2aa/21a/21aa) in **both** fa and en; see ROADMAP Sprint 3
-  for the current evidence.
+  for the recorded manual evidence. This is not an automated CI axe gate.
 
 ## 6. Screen inventory (v1) & the admin surface
 
@@ -129,7 +130,7 @@ finding before the PR. Non-negotiable for landing-page surfaces.
 |---|---|
 | `ui-ux-pro-max` skill (installed) | design-system intelligence when inventing new screens |
 | `popular-web-designs` skill (installed) | reference real production systems, not invented ones |
-| unslop detector + canon | PR gate: no RED findings merge |
+| unslop detector + canon | manual PR checklist: resolve RED findings before requesting merge; not CI-enforced |
 | `humanizer` / lahne-man skills (installed) | review pass over every batch of Persian strings |
 | FarsiUI CLI | component source of truth |
 | Awesome-Persian-Fonts list | font licensing/vetting checklist |

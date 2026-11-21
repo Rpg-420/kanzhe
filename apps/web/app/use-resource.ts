@@ -58,20 +58,24 @@ function worstStatus(statuses: number[]): ResourceStatus {
 }
 
 export function useResource<T>(path: string | string[] | null): Resource<T> {
-  const [data, setData] = useState<T | null>(null);
-  const [status, setStatus] = useState<ResourceStatus>(path ? 'loading' : 'idle');
-  const [error, setError] = useState<string | null>(null);
-  const [nonce, setNonce] = useState(0);
-
   // Newline-joined so the effect's dependency is a value, not a fresh array.
   const key = Array.isArray(path) ? path.join('\n') : path ?? '';
+  const [state, setState] = useState<{
+    key: string;
+    data: T | null;
+    status: ResourceStatus;
+    error: string | null;
+  }>(() => ({ key, data: null, status: key ? 'loading' : 'idle', error: null }));
+  const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
-    if (!key) return; // caller is still resolving its route param
-    const paths = key.split('\n');
     let cancelled = false;
-    setStatus('loading');
-    setError(null);
+    // Clear synchronously with the request lifecycle, including when a signed-in
+    // resource becomes idle. Never leave the previous route's data renderable.
+    setState({ key, data: null, status: key ? 'loading' : 'idle', error: null });
+    if (!key) return () => { cancelled = true; }; // caller is still resolving its route param
+
+    const paths = key.split('\n');
     void (async () => {
       const failures: number[] = [];
       let lastError: string | null = null;
@@ -79,19 +83,23 @@ export function useResource<T>(path: string | string[] | null): Resource<T> {
         const res = await api.get<T>(candidate);
         if (cancelled) return;
         if (res.ok && res.data !== null) {
-          setData(res.data);
-          setStatus('ok');
+          setState({ key, data: res.data, status: 'ok', error: null });
           return;
         }
         failures.push(res.status);
         lastError = res.error ?? lastError;
       }
-      setStatus(worstStatus(failures));
-      setError(lastError);
+      if (cancelled) return;
+      setState({ key, data: null, status: worstStatus(failures), error: lastError });
     })();
     return () => { cancelled = true; };
   }, [key, nonce]);
 
   const retry = useCallback(() => setNonce((n) => n + 1), []);
-  return { data, status, error, retry };
+  // Effects run after render. Gate the transitional render too, so changing a
+  // user/playlist key cannot paint the old data even for one frame.
+  const current: Omit<Resource<T>, 'retry'> = state.key === key
+    ? state
+    : { data: null, status: key ? 'loading' : 'idle', error: null };
+  return { data: current.data, status: current.status, error: current.error, retry };
 }

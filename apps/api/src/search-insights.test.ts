@@ -81,12 +81,37 @@ test('GET /api/v1/admin/search-queries returns a ranked page and a truncated fla
   const res = await app.inject({ method: 'GET', url: '/api/v1/admin/search-queries' });
   assert.equal(res.statusCode, 200);
   const body = res.json() as { queries: unknown[]; truncated: boolean };
-  assert.equal(seenLimit, QUERY_LIMIT + 1, 'one extra row is read to detect truncation');
+  assert.equal(seenLimit, (QUERY_LIMIT + 1) * QUERY_LIMIT, 'oversample before normalization to fill the folded page');
   assert.equal(body.queries.length, QUERY_LIMIT);
   assert.equal(body.truncated, true);
 
   const small = await app.inject({ method: 'GET', url: '/api/v1/admin/search-queries' });
   assert.equal(small.json().truncated, true); // same fake; just proving the field is present
+});
+
+test('search insights over-fetches and detects truncation after normalization', async (t) => {
+  let seenLimit = 0;
+  const rows = [
+    ...Array.from({ length: QUERY_LIMIT }, (_, i) => ({
+      query: i % 2 === 0 ? 'METALLICA' : 'metallica',
+      count: 1,
+      lastAt: at(i),
+    })),
+    { query: 'extra normalized result', count: 2, lastAt: at(100) },
+  ];
+  const app: FastifyInstance = Fastify();
+  await registerSearchInsightRoutes(app, {
+    authorizeRead: async () => true,
+    db: fakeDb({ async aggregateZeroHitQueries(limit) { seenLimit = limit; return rows; } }),
+  });
+  t.after(() => app.close());
+
+  const res = await app.inject({ method: 'GET', url: '/api/v1/admin/search-queries' });
+  assert.equal(res.statusCode, 200);
+  const body = res.json() as { queries: unknown[]; truncated: boolean };
+  assert.equal(seenLimit, (QUERY_LIMIT + 1) * QUERY_LIMIT);
+  assert.equal(body.queries.length, 2);
+  assert.equal(body.truncated, true, 'the extra pre-normalization row still proves more results exist');
 });
 
 test('GET /api/v1/admin/search-queries reports truncated=false for a short result', async (t) => {
