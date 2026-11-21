@@ -57,7 +57,7 @@ const CHANGE_SERVER_JS: &str = r#"
 
 /// One menu shared by the native menubar and the system tray, so a control
 /// behaves the same regardless of where the listener clicks it.
-fn build_menu(app: &AppHandle) -> tauri::Result<Menu> {
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let change_server = MenuItem::with_id(app, CHANGE_SERVER, "تغییر آدرس سرور…", true, None::<&str>)?;
     // Minimize-to-tray needs a way back: this is the tray item that restores the
     // window (and also available in the menubar, where it is equally harmless).

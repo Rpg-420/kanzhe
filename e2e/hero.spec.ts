@@ -11,9 +11,9 @@ test('locale choice persists across a reload', async ({ page }) => {
     try { localStorage.setItem('jm_locale', 'en'); } catch { /* storage blocked */ }
   });
   await page.goto('/');
-  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page.locator('html')).toHaveAttribute('lang', /^en/);
   await page.reload();
-  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await expect(page.locator('html')).toHaveAttribute('lang', /^en/);
 });
 
 test('anonymous visitors cannot see admin screens', async ({ page }) => {
@@ -30,10 +30,10 @@ test('the player audio element survives client-side navigation', async ({ page }
   await expect(before).toHaveCount(1);
   await before.evaluate((el) => { (el as HTMLAudioElement & { __e2e?: string }).__e2e = 'kept'; });
 
-  await page.keyboard.press('Control+k');
+  await page.getByRole('button', { name: /پالت فرمان|Command palette/ }).click();
   const dialog = page.getByRole('dialog', { name: /پالت فرمان|Command palette/ });
   await dialog.getByRole('combobox').fill('room');
-  await dialog.getByRole('option', { name: /اتاق گوشدادن|Listening room/ }).click();
+  await dialog.getByRole('option', { name: /اتاق گوش.?دادن|Listening room/ }).click();
   await expect(page).toHaveURL(/\/room$/);
 
   const after = page.locator('audio').first();

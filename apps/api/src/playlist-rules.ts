@@ -258,7 +258,9 @@ export async function runRule(ruleId: string): Promise<{ playlistId: string; tra
   // playlist instead of publishing duplicates.
   const lockId = [...autoKind].reduce((hash, ch) => (hash * 31 + ch.charCodeAt(0)) | 0, 0);
   const playlist = await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(${lockId})`;
+    // `$executeRaw` returns an affected-row count, so the function's `void`
+    // column is never deserialised (Prisma cannot map void through $queryRaw).
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockId})`;
     const existing = await tx.playlist.findFirst({ where: { isAuto: true, autoKind }, select: { id: true } });
     return existing
       ? tx.playlist.update({ where: { id: existing.id }, data })

@@ -55,6 +55,10 @@ async function ensureOwner(): Promise<Authed> {
 
 before(async () => {
   if (!process.env.DATABASE_URL) return;
+  // On a fresh database the first registration becomes superadmin when this
+  // env var is unset, which would turn the "plain user is denied" assertions
+  // into false failures. Pin the bootstrap identity to an unrelated address.
+  process.env.ADMIN_BOOTSTRAP_EMAIL = 'bootstrap-not-a-test-account@jamiomusic.test';
   try {
     await prisma.$queryRaw`SELECT 1`;
     db = true;

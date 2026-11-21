@@ -31,8 +31,12 @@ test('a zero-hit search offers the server spelling correction', async ({ page })
     await route.continue();
   });
   await page.goto('/');
-  await page.getByRole('textbox', { name: /جستجو|Search/ }).fill('همایون شجر یان');
-  await expect(page.getByRole('button', { name: /همایون شجریان/ })).toBeVisible();
+  // Search lives in the command palette, not in a standalone home-page input.
+  await page.getByRole('button', { name: /پالت فرمان|Command palette/ }).click();
+  const dialog = page.getByRole('dialog', { name: /پالت فرمان|Command palette/ });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('combobox').fill('همایون شجر یان');
+  await expect(dialog.getByRole('button', { name: /همایون شجریان/ })).toBeVisible();
 });
 
 test('a public playlist shows reaction buttons and counts', async ({ page }) => {
@@ -47,5 +51,8 @@ test('a public playlist shows reaction buttons and counts', async ({ page }) => 
   });
   await page.goto('/playlist/e2e-list');
   await expect(page.getByRole('heading', { level: 1 })).toContainText(PLAYLIST.title);
-  await expect(page.getByRole('button', { name: /❤\s*3/ })).toBeVisible();
+  // Counts are localised to Persian digits by the locale provider.
+  const heart = page.getByRole('button', { name: /❤/ });
+  await expect(heart).toBeVisible();
+  await expect(heart).toContainText('۳');
 });

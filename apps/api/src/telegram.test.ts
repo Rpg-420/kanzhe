@@ -300,7 +300,9 @@ let trackId = '';
 
 before(async () => {
   // The REST link route verifies HMAC tokens with this secret in-process.
-  process.env.TELEGRAM_BOT_TOKEN ??= 'telegram-test-secret';
+  // dotenv may already have loaded a different TELEGRAM_BOT_TOKEN from apps/api/.env,
+  // so set it explicitly — `??=` would leave the file value in place.
+  process.env.TELEGRAM_BOT_TOKEN = 'telegram-test-secret';
   try {
     await prisma.$queryRaw`select 1`;
     db = true;
@@ -395,7 +397,12 @@ withDb('GET/POST/DELETE /me/telegram mirror the chat link over the session', asy
   const bad = await app!.inject({ method: 'POST', url: '/api/v1/me/telegram/link', headers: auth, payload: { chatId: 'not-a-chat' } });
   assert.equal(bad.statusCode, 400, bad.body);
 
-  const linked = await app!.inject({ method: 'POST', url: '/api/v1/me/telegram/link', headers: auth, payload: { chatId: chat } });
+  const linked = await app!.inject({
+    method: 'POST',
+    url: '/api/v1/me/telegram/link',
+    headers: auth,
+    payload: { chatId: chat, token: createChatLinkToken(chat, 'telegram-test-secret') },
+  });
   assert.equal(linked.statusCode, 200, linked.body);
 
   const status = await app!.inject({ method: 'GET', url: '/api/v1/me/telegram', headers: auth });

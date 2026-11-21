@@ -43,6 +43,7 @@ export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [suggestion, setSuggestion] = useState<string | null>(null);
   const [active, setActive] = useState(0);
 
   // Ctrl/Cmd+K toggles from anywhere; the home header dispatches the event so
@@ -86,9 +87,10 @@ export function CommandPalette() {
     }
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void api.get<{ tracks: Track[] }>('/tracks', { q, limit: 6 }).then((res) => {
+      void api.get<{ tracks: Track[]; suggestion?: string }>('/tracks', { q, limit: 6 }).then((res) => {
         if (cancelled) return;
         setTracks(res.data?.tracks ?? []);
+        setSuggestion(res.data?.suggestion ?? null);
         setActive(0);
       });
     }, 200);
@@ -194,6 +196,13 @@ export function CommandPalette() {
               </button>
             );
           })}
+
+          {tracks.length === 0 && suggestion && (
+            <button type="button" style={item} onClick={() => setQuery(suggestion)}>
+              <span style={icon}>✎</span>
+              <span style={{ flex: 1, textAlign: 'start' }}>{tr('didYouMean', { title: suggestion })}</span>
+            </button>
+          )}
 
           {entries.length === 0 && <div style={empty}>{tr('commandNoResults')}</div>}
         </div>
