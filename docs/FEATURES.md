@@ -18,7 +18,9 @@
   Web Audio (`MediaElementSource`), so they engage only behind the same-origin media
   proxy or CORS-enabled sources (otherwise: silence, and the panel says so);
   ✅ opt-in sample-accurate Web Audio gapless (Sound panel toggle, crossfade off)
-  sharing the same filter/trim graph as the equaliser
+  sharing the same filter/trim graph as the equaliser for newly scheduled
+  buffers (a voice started before the graph engages keeps its old route; the
+  decode cache is a soft cap on buffer count, not on bytes)
 - ✅ queue panel (jump, reorder via ↑/↓ **and drag**, remove, play-next, add-to-queue)
 - Lyrics: ✅ synced (LRCLIB, LRC/timed) + word-level karaoke highlight and
   microphone take recording at `/karaoke` with a timing score and saved takes
