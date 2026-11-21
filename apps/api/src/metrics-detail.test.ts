@@ -7,6 +7,7 @@ import {
   assembleDashboard,
   dayKey,
   fillDays,
+  groupPlayEventsByDay,
   loadDbFacts,
   registerMetricsDetailRoutes,
   startOfToday,
@@ -15,6 +16,8 @@ import {
   type MetricsDb,
 } from './metrics-detail';
 import { inc, resetMetrics } from './observability';
+import { WEBHOOK_DLQ_WHERE } from './webhooks';
+import { MAX_DELIVERY_ATTEMPTS } from './retry';
 
 const NOW = new Date(2026, 10, 21, 15, 45, 30); // 2026-11-21, local time
 
@@ -67,6 +70,29 @@ test('fillDays returns exactly N consecutive days ending today, filling gaps', (
 test('fillDays crosses month and year boundaries without shifting a bucket', () => {
   const points = fillDays([], 3, new Date(2027, 0, 2, 12, 0));
   assert.deepEqual(points.map((p) => p.day), ['2026-12-31', '2027-01-01', '2027-01-02']);
+});
+
+test('groupPlayEventsByDay buckets raw instants into local days, agreeing with fillDays (non-UTC TZ)', (t) => {
+  const originalTz = process.env.TZ;
+  t.after(() => { process.env.TZ = originalTz; });
+  process.env.TZ = 'Asia/Tehran'; // UTC+03:30, no DST
+
+  // All three instants are 2026-05-01 in UTC; the last two cross Iranian
+  // midnight. A UTC SQL date_trunc would report one bucket of three here.
+  const rows = [
+    { playedAt: new Date('2026-05-01T20:00:00Z') }, // 23:30 local, 05-01
+    { playedAt: new Date('2026-05-01T20:29:59Z') }, // 23:59:59 local, 05-01
+    { playedAt: new Date('2026-05-01T20:30:00Z') }, // 00:00 local, 05-02
+  ];
+  const buckets = groupPlayEventsByDay(rows);
+  assert.deepEqual(buckets, [
+    { day: '2026-05-01', plays: 2 },
+    { day: '2026-05-02', plays: 1 },
+  ]);
+
+  const now = new Date('2026-05-01T21:00:00Z'); // 00:30 local, 05-02
+  assert.deepEqual(fillDays(buckets, 2, now), buckets);
+  assert.equal(dayKey(now), '2026-05-02');
 });
 
 test('assembleDashboard is a pure join and copies its inputs', () => {
@@ -124,6 +150,10 @@ test('loadDbFacts uses the right windows and returns 14 zero-filled days', async
   assert.equal(facts.byDay[0].plays, 0);
 });
 
+test('the webhookDlq card shares the exhausted-attempts DLQ definition', () => {
+  assert.deepEqual(WEBHOOK_DLQ_WHERE, { status: 'FAILED', attempts: { gte: MAX_DELIVERY_ATTEMPTS } });
+});
+
 // ── route integration (real Fastify, injected auth + DB) ─────────────────
 
 test('GET /api/v1/admin/metrics/dashboard joins counters and DB facts for an authorized caller', async (t) => {
@@ -174,4 +204,18 @@ test('a rejected authorize hook short-circuits before any DB read', async (t) =>
   const res = await app.inject({ method: 'GET', url: '/api/v1/admin/metrics/dashboard' });
   assert.equal(res.statusCode, 403);
   assert.deepEqual(res.json(), { error: 'unauthorized' });
+});
+
+test('GET /api/v1/admin/metrics/dashboard answers 503 when a DB read fails', async (t) => {
+  const app: FastifyInstance = Fastify();
+  await registerMetricsDetailRoutes(app, {
+    authorize: async () => true,
+    db: makeDb({ async userCount() { throw new Error('db down'); } }),
+    now: () => NOW,
+  });
+  t.after(() => app.close());
+
+  const res = await app.inject({ method: 'GET', url: '/api/v1/admin/metrics/dashboard' });
+  assert.equal(res.statusCode, 503);
+  assert.deepEqual(res.json(), { error: 'سرویس موقتاً در دسترس نیست؛ دوباره تلاش کن.' });
 });

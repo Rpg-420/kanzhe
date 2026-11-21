@@ -10,7 +10,7 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 8     |
-| Test files         | 76    |
+| Test files         | 77    |
 | API routes         | 212   |
 | Route source files | 46    |
 | Migrations         | 16    |
@@ -25,7 +25,7 @@ From the root `package.json` `workspaces` globs.
 
 | Path                 | Package                 | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | -------------------- | ----------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 55         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 56         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`       | `@jamiomusic/desktop`   | 0.1.0   | no   | yes    | no         | 2          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`        | `@jamiomusic/mobile`    | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`           | `@jamiomusic/web`       | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
@@ -37,11 +37,11 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`, `.next` and
-`dist`. Listed, not executed — `76` file(s) in total.
+`dist`. Listed, not executed — `77` file(s) in total.
 
 | Workspace            | Test files |
 | -------------------- | ---------- |
-| `apps/api`           | 55         |
+| `apps/api`           | 56         |
 | `apps/desktop`       | 2          |
 | `apps/mobile`        | 0          |
 | `apps/web`           | 0          |
@@ -51,7 +51,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 | `packages/ui`        | 1          |
 | _repo root / other_  | 0          |
 
-<details><summary><code>apps/api</code> — 55 file(s)</summary>
+<details><summary><code>apps/api</code> — 56 file(s)</summary>
 
 - apps/api/src/account-delete.test.ts
 - apps/api/src/account.test.ts
@@ -108,6 +108,7 @@ Files matching `*.test.ts`, `*.test.tsx` or `*.test.mjs` outside `node_modules`,
 - apps/api/src/totp.test.ts
 - apps/api/src/user-admin.test.ts
 - apps/api/src/waveform-route.test.ts
+- apps/api/src/webhooks.test.ts
 
 </details>
 

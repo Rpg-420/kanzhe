@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import fs from 'node:fs';
 import path from 'node:path';
 import { prisma } from './db';
-import { SOURCES, runSource, sourceHealth, persist } from './sourcer';
+import { SOURCES, runSource, sourceHealth, persist, sourceRunHttpStatus } from './sourcer';
 import { slugify, probeStream, asBool, publicTrack } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
 import { streamLocalFile } from './lib/media-file';
@@ -82,6 +82,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const { key } = req.params as { key: string };
     try {
       const res = await runSource(key, 15);
+      if (res.blocked) return reply.code(sourceRunHttpStatus(res)).send(res);
       await auditFromReq(req, 'source.run', { type: 'source', id: key }, undefined, { saved: res.saved, seen: res.seen });
       return { ok: true, ...res };
     } catch (err) {

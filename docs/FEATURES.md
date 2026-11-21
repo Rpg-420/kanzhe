@@ -43,6 +43,10 @@
   `DownloadTask` ledger; a task becomes a playable track only after a real
   stream is attached and probed (`/api/v1/discover/*`, admin `/downloads/*`);
   a post-run watcher auto-closes tasks the archive can now satisfy
+- The only wired discovery sources are those two (Deezer chart + iTunes
+  podcasts). YouTube, SoundCloud and Piped are **exploratory research only** —
+  documented in `SOURCE-EXTRACTION-PLAYBOOK.md`, not wired as discovery sources
+  (see `docs/ARCHITECTURE.md` §3)
 - Charts & editorial rails (Just Released, Weekly Top, playlists)
 - Artist pages (bio, top tracks, albums), search with Persian skeleton matching
   (ki→ک، ئ→ی، omissions of ZWNJ — proven algorithms carried over)

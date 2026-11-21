@@ -64,7 +64,7 @@ Most players fail at one of two ends: either your library is locked to a central
 | Mobile | Expo / React Native | one codebase → Android + iOS |
 | Desktop | Tauri (web shell) | tiny binary, macOS/Win/Linux |
 | Shared | `packages/core` (types, formatters, PlayerEngine, i18n) | contract between everything |
-| Sources | `packages/sourcer` (source registry + pure HTML/URL parsers) | one source ABI, no DB/HTTP; API and web share it |
+| Sources | `packages/sourcer` (source registry + pure HTML/URL parsers) | one source ABI, no DB/HTTP; the API imports it directly, the web consumes it **only through the API** (never imports it) |
 | UI kit | `packages/ui` (design tokens + primitives, React as a peer) | one visual language across player and admin |
 
 ## Getting started

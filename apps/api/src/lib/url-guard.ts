@@ -168,3 +168,19 @@ export async function assertPublicUrl(raw: string): Promise<URL> {
   }
   return url;
 }
+
+/**
+ * Resolve a redirect's `Location` against the URL we are currently on, then
+ * re-apply the full guard. Every hop of a manually followed redirect must go
+ * through this: a public first hop can otherwise bounce us into localhost, and
+ * a relative `Location` must not be resolved against the page origin instead.
+ */
+export async function assertPublicRedirect(current: URL | string, location: string): Promise<URL> {
+  let next: URL;
+  try {
+    next = new URL(location, current);
+  } catch {
+    throw new UnsafeUrlError('invalid redirect target');
+  }
+  return assertPublicUrl(next.toString());
+}

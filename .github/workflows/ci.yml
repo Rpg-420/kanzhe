@@ -48,6 +48,37 @@ jobs:
         run: npm run status && git diff --exit-code docs/STATUS.md
       - name: Test
         run: npm test
+      # A green `npm test` is not proof the crawler suites still exist: if their
+      # test files are deleted or stop being discovered, the run stays green with
+      # zero tests. Run both sourcer suites explicitly with the TAP reporter and
+      # require a non-zero top-level `# tests N` summary for each.
+      - name: Crawler suites report non-zero tests
+        run: |
+          set -euo pipefail
+          assert_tests() {
+            local label="$1" tap_file="$2" count
+            # Only the final, unindented TAP summary counts — subtests indent
+            # their own `# tests` lines.
+            count="$(grep -E '^# tests [0-9]+$' "$tap_file" | tail -n1 | awk '{print $3}')"
+            if [[ -z "${count:-}" ]]; then
+              echo "::error::$label: no TAP '# tests' summary found"
+              return 1
+            fi
+            if (( count < 1 )); then
+              echo "::error::$label: crawler suite reported 0 tests"
+              return 1
+            fi
+            echo "$label: $count tests (expected > 0)"
+          }
+
+          node --import tsx --test --test-reporter=tap \
+            packages/sourcer/src/index.test.ts 2>&1 | tee /tmp/sourcer-packages.tap
+          assert_tests "packages/sourcer" /tmp/sourcer-packages.tap
+
+          node --import tsx --test --test-reporter=tap \
+            apps/api/src/sourcer/index.test.ts \
+            apps/api/src/sourcer/fetch-html.test.ts 2>&1 | tee /tmp/sourcer-api.tap
+          assert_tests "apps/api/src/sourcer" /tmp/sourcer-api.tap
       # The production images are only as good as the build step they skip, so
       # build the real thing here instead of discovering it on the server.
       - name: Build

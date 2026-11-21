@@ -6,6 +6,10 @@
  *
  * Nothing here writes to the database or reads global state. The API/C worker
  * decides when to call these and what to persist.
+ *
+ * The network helpers never throw: a rejected fetch, an aborted request, a body
+ * over `safeFetch`'s byte budget or a malformed payload all resolve to the same
+ * typed "not found" (`NO_LYRICS` / `null`) as an upstream 404.
  */
 import { safeFetch } from './lib/safe-fetch';
 
@@ -56,7 +60,7 @@ export interface LyricsResult {
   found: boolean;
 }
 
-const NO_LYRICS: LyricsResult = { syncedLyrics: null, plainLyrics: null, lyrics: null, found: false };
+export const NO_LYRICS: LyricsResult = { syncedLyrics: null, plainLyrics: null, lyrics: null, found: false };
 
 /** Build the documented `GET /api/get` URL, omitting absent optional fields. */
 export function buildLrclibUrl(params: LyricsParams): string {
@@ -87,7 +91,9 @@ export interface LrcCue {
   text: string;
 }
 
-const TIME_TAG = /\[(\d+):(\d+(?:\.\d+)?)\]/g;
+// `[mm:ss.xx]` and `[hh:mm:ss.xx]` (the latter emitted by several LRC writers).
+// Hours are listed first so the three-field alternative wins on `[hh:mm:ss]`.
+const TIME_TAG = /\[(\d{1,3}):(\d{1,2}):(\d{1,2}(?:\.\d+)?)\]|\[(\d+):(\d{1,2}(?:\.\d+)?)\]/g;
 const WORD_TAG = /<\d{1,2}:\d{1,2}(?:\.\d+)?>/g;
 const BRACKET_TAG = /\[[^\]]*\]/g;
 
@@ -95,6 +101,7 @@ const BRACKET_TAG = /\[[^\]]*\]/g;
  * Parse an LRC string into time-ordered cues. Non-timestamp metadata tags
  * (`[ar:…]`) are ignored, multiple timestamps on one line each produce a cue,
  * and Apple/QQ-style `<mm:ss.cc>` word cues are stripped from the text.
+ * An optional hours field (`[01:02:03.00]`) is expanded into seconds.
  * Plain (untagged) lyrics yield no cues.
  */
 export function parseLrcLines(raw: string | null | undefined): LrcCue[] {
@@ -110,27 +117,35 @@ export function parseLrcLines(raw: string | null | undefined): LrcCue[] {
       .trim();
     if (!text) continue;
     for (const time of times) {
-      cues.push({ at: Number(time[1]) * 60 + Number(time[2]), text });
+      const at = time[1] !== undefined
+        ? Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3])
+        : Number(time[4]) * 60 + Number(time[5]);
+      cues.push({ at, text });
     }
   }
   return cues.sort((a, b) => a.at - b.at);
 }
 
-/** Fetch and parse LRCLIB lyrics. Non-ok/malformed responses mean "not found". */
+/**
+ * Fetch and parse LRCLIB lyrics. Every failure mode — transport rejection,
+ * timeout, non-ok status, a body over the shared byte budget, malformed JSON —
+ * resolves to the typed "not found" result instead of throwing at the caller.
+ */
 export async function fetchLyrics(params: LyricsParams, deps: FetchDeps = {}): Promise<LyricsResult> {
-  const doFetch = deps.fetch ?? safeFetch;
-  const res = await doFetch(buildLrclibUrl(params), {
-    headers: { 'User-Agent': deps.userAgent ?? LRCLIB_UA },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!res.ok) return { ...NO_LYRICS };
-  let data: unknown;
   try {
-    data = await res.json();
+    const res = await (deps.fetch ?? safeFetch)(buildLrclibUrl(params), {
+      headers: { 'User-Agent': deps.userAgent ?? LRCLIB_UA },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return { ...NO_LYRICS };
+    }
+    const data: unknown = await res.json();
+    return parseLrclibJson(data);
   } catch {
     return { ...NO_LYRICS };
   }
-  return parseLrclibJson(data);
 }
 
 /* ── MusicBrainz-style release fields ────────────────────────────────────── */
@@ -154,13 +169,26 @@ export interface MusicRelease {
   coverArtUrl: string | null;
 }
 
+/**
+ * Every Lucene metacharacter, including the doubled `&&` / `||` operators (both
+ * characters are escaped individually, which also covers them when doubled).
+ */
+const LUCENE_SPECIAL = /[\\+\-!(){}[\]^"~*?:&|/]/g;
+
+/** Escape all Lucene specials so user-supplied text is a literal phrase/term. */
+export function escapeLucene(value: string): string {
+  return value.replace(LUCENE_SPECIAL, '\\$&');
+}
+
+/** MusicBrainz IDs are UUIDs; nothing else may reach a cover-art URL. */
+const MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Build a MusicBrainz `release` search URL (JSON, single result). */
 export function buildMusicBrainzUrl(params: ReleaseParams): string {
-  const quote = (s: string): string => s.replace(/"/g, '');
   const parts: string[] = [];
-  if (params.artist) parts.push(`artist:"${quote(params.artist)}"`);
-  if (params.title) parts.push(`release:"${quote(params.title)}"`);
-  if (params.barcode) parts.push(`barcode:${quote(params.barcode)}`);
+  if (params.artist) parts.push(`artist:"${escapeLucene(params.artist)}"`);
+  if (params.title) parts.push(`release:"${escapeLucene(params.title)}"`);
+  if (params.barcode) parts.push(`barcode:${escapeLucene(params.barcode)}`);
   const url = new URL(MUSICBRAINZ_ENDPOINT);
   url.searchParams.set('query', parts.join(' AND ') || '*:*');
   url.searchParams.set('fmt', 'json');
@@ -170,13 +198,17 @@ export function buildMusicBrainzUrl(params: ReleaseParams): string {
 
 /**
  * Normalize a MusicBrainz release (or a `{ releases: [...] }` search response)
- * into a flat shape the app can store. Returns `null` for empty/invalid input.
+ * into a flat shape the app can store. Returns `null` for empty/invalid input,
+ * including a release whose `id` is not a UUID-shaped MBID.
  */
 export function parseMusicBrainzRelease(data: unknown): MusicRelease | null {
   const top = asObject(data);
   const source = top && Array.isArray(top.releases) ? top.releases[0] : data;
   const release = asObject(source);
   if (!release || (!release.id && !release.title)) return null;
+
+  const mbid = asString(release.id);
+  if (!mbid || !MBID_RE.test(mbid)) return null;
 
   const credits = Array.isArray(release['artist-credit']) ? release['artist-credit'] : [];
   let artist = '';
@@ -208,10 +240,9 @@ export function parseMusicBrainzRelease(data: unknown): MusicRelease | null {
     if (format === null) format = asString(medium.format);
   }
 
-  const mbid = asString(release.id) ?? '';
   const cover = asObject(release['cover-art-archive']);
   const coverArtUrl =
-    mbid && cover?.front === true ? `https://coverartarchive.org/release/${mbid}/front` : null;
+    cover?.front === true ? `https://coverartarchive.org/release/${mbid}/front` : null;
 
   return {
     mbid,
@@ -227,19 +258,23 @@ export function parseMusicBrainzRelease(data: unknown): MusicRelease | null {
   };
 }
 
-/** Fetch and parse the first MusicBrainz release result. `null` on no match. */
+/**
+ * Fetch and parse the first MusicBrainz release result. `null` on no match or
+ * on any fetch/parse failure (transport, timeout, byte budget, bad JSON).
+ */
 export async function fetchRelease(params: ReleaseParams, deps: FetchDeps = {}): Promise<MusicRelease | null> {
-  const doFetch = deps.fetch ?? safeFetch;
-  const res = await doFetch(buildMusicBrainzUrl(params), {
-    headers: { 'User-Agent': deps.userAgent ?? MUSICBRAINZ_UA },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!res.ok) return null;
-  let data: unknown;
   try {
-    data = await res.json();
+    const res = await (deps.fetch ?? safeFetch)(buildMusicBrainzUrl(params), {
+      headers: { 'User-Agent': deps.userAgent ?? MUSICBRAINZ_UA },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    const data: unknown = await res.json();
+    return parseMusicBrainzRelease(data);
   } catch {
     return null;
   }
-  return parseMusicBrainzRelease(data);
 }

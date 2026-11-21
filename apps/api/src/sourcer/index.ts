@@ -12,6 +12,7 @@ import { fetchHtml } from './fetch-html';
 import { buildTrackSearchText } from '../lib/search-core';
 import { fulfilDownloadTasks } from '../downloads';
 import { dispatchWebhooks } from '../webhooks';
+import { auditFromReq } from '../audit';
 import {
   SOURCES,
   rjStream,
@@ -27,11 +28,68 @@ import {
   type SourceDef,
 } from '@jamiomusic/sourcer';
 import { CircuitBreakerRegistry, type CircuitSnapshot } from '@jamiomusic/sourcer';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { requirePermission } from '../acl';
 
 export { SOURCES, rjStream };
 export type { SourceDef };
+
+/* ── bounds ─────────────────────────────────────────────────────────────────
+ * One admin click (and one scheduler tick) must not turn into an unbounded
+ * crawl: the caller's limit is clamped, a listing's MP3 soup is capped before
+ * grouping, each hop is polite, and the whole run has a single hard deadline.
+ */
+export const DEFAULT_LIMIT = 20;
+export const MAX_LIMIT = 50;
+export const MAX_PAGE_MP3S = 500;
+export const MAX_PAGE_GROUPS = 200;
+/** Mutable so unit tests can set delays to zero without weakening production defaults. */
+export const crawlerTuning = {
+  fetchDelayMs: 250,
+  crawlDeadlineMs: 90_000,
+  ledgerRetries: 3,
+  staleRunMs: 15 * 60_000,
+};
+
+/** Clamp any caller-supplied limit into 1..50 (non-finite → the default). */
+export function clampLimit(limit: unknown, fallback = DEFAULT_LIMIT): number {
+  const n = typeof limit === 'number' ? limit : Number(limit);
+  if (!Number.isFinite(n)) return Math.min(MAX_LIMIT, Math.max(1, Math.floor(fallback)));
+  return Math.min(MAX_LIMIT, Math.max(1, Math.floor(n)));
+}
+
+/** Derive a media filename from a URL, dropping ?query and #fragment via URL.pathname. */
+export function mediaFilename(url: string): string {
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    pathname = url.split(/[?#]/, 1)[0] ?? '';
+  }
+  return pathname.split('/').pop() ?? '';
+}
+
+/** Collision suffix kept pure so the P2002 fallback is testable. */
+export function fallbackSlug(baseSlug: string, at = Date.now()): string {
+  return `${baseSlug}-${at.toString(36)}`;
+}
+
+export type IngestEvent = 'ingest.completed' | 'ingest.partial' | 'ingest.failed';
+
+/** The ledger is the truth: a partly-saved or failed run must not announce success. */
+export function ingestEventForStatus(status: string): IngestEvent {
+  if (status === 'FAILED') return 'ingest.failed';
+  if (status === 'PARTIAL') return 'ingest.partial';
+  return 'ingest.completed';
+}
+
+/** Pure status classification shared by the runner and its tests. */
+export function runStatus(seen: number, saved: number, failed: number, timedOut = false, prior = 'COMPLETED'): string {
+  if (prior === 'FAILED') return 'FAILED';
+  if (timedOut && saved === 0) return 'FAILED';
+  if (seen > 0 && (saved < seen || failed > 0 || timedOut)) return 'PARTIAL';
+  return 'COMPLETED';
+}
 
 /* ── fetch ── */
 // SSRF-safe HTML fetch (redirects re-guarded every hop) lives in ./fetch-html so
@@ -39,6 +97,12 @@ export type { SourceDef };
 const getHtml = fetchHtml;
 
 /* ── persistence (probe first, then upsert identity-first) ── */
+/** Optional seams for tests: a fake probe gate and/or a fake Prisma-shaped store. */
+export interface PersistDeps {
+  probe?: (url: string) => Promise<boolean>;
+  db?: typeof prisma;
+}
+
 export async function persist(opts: {
   title: string;
   artist: string;
@@ -48,15 +112,18 @@ export async function persist(opts: {
   bitrate?: number;
   sourceUrl?: string;
   sourceId?: string;
-}): Promise<boolean> {
+}, deps: PersistDeps = {}): Promise<boolean> {
   const { title, artist, streamUrl, source } = opts;
   if (!title || title.trim().length < 2) return false;
-  if (!(await probeStream(streamUrl))) return false;
+  // The probe gate runs before ANY write: an unplayable URL must never enter the
+  // archive, and it is the first thing to skip when the stream cannot be measured.
+  if (!(await (deps.probe ?? probeStream)(streamUrl))) return false;
 
-  let a = await prisma.artist.findFirst({ where: { name: artist } });
+  const db = deps.db ?? prisma;
+  let a = await db.artist.findFirst({ where: { name: artist } });
   if (!a) {
-    try { a = await prisma.artist.create({ data: { name: artist, slug: slugify(artist, 'artist'), avatarUrl: opts.coverUrl ?? null } }); }
-    catch { a = await prisma.artist.findFirst({ where: { name: artist } }); }
+    try { a = await db.artist.create({ data: { name: artist, slug: slugify(artist, 'artist'), avatarUrl: opts.coverUrl ?? null } }); }
+    catch { a = await db.artist.findFirst({ where: { name: artist } }); }
   }
   if (!a) return false;
 
@@ -67,7 +134,7 @@ export async function persist(opts: {
   // Identity is `@@unique([title, artistName])`, not the slug: upserting by slug
   // let two spellings of the same song create two rows and made a slug collision
   // abort the whole run.
-  const track = await prisma.track.upsert({
+  const track = await db.track.upsert({
     where: { title_artistName: { title: normalizedTitle, artistName: normalizedArtist } },
     update: {
       streamUrl,
@@ -94,8 +161,8 @@ export async function persist(opts: {
     if (err?.code !== 'P2002') throw err;
     // A different track already owns this slug — keep the identity unique and
     // give the newcomer a suffixed slug instead of losing it.
-    const slug = `${baseSlug}-${Date.now().toString(36)}`;
-    return prisma.track.upsert({
+    const slug = fallbackSlug(baseSlug);
+    return db.track.upsert({
       where: { title_artistName: { title: normalizedTitle, artistName: normalizedArtist } },
       update: { streamUrl, coverUrl: opts.coverUrl ?? null, sourceUrl: opts.sourceUrl ?? null, hasMeasuredStream: true, searchText },
       create: {
@@ -115,13 +182,13 @@ export async function persist(opts: {
     });
   });
   // Quality ladder: remember every resolved stream so a better one can be promoted later.
-  await recordVariant(track.id, streamUrl, opts.bitrate ?? 320, source).catch(() => null);
+  await recordVariant(track.id, streamUrl, opts.bitrate ?? 320, source, db).catch(() => null);
   return true;
 }
 
 /** Upsert a probe-gated quality variant for a track (docs/ROADMAP.md — quality ladder). */
-export async function recordVariant(trackId: string, url: string, bitrate: number, source: string): Promise<void> {
-  await prisma.trackVariant.upsert({
+export async function recordVariant(trackId: string, url: string, bitrate: number, source: string, db: typeof prisma = prisma): Promise<void> {
+  await db.trackVariant.upsert({
     where: { trackId_url: { trackId, url } },
     update: { bitrate },
     create: { trackId, url, bitrate, source, format: guessFormat(url) },
@@ -148,7 +215,7 @@ export interface SourceRunOutcome {
   status: string;
 }
 
-/** Honest result of a breaker-guarded run: either the real run or a refusal. */
+/** Honest result of a breaker-guarded run: either the real run or a typed refusal. */
 export type SourceRunResult =
   | { seen: number; saved: number; ledgerId: string; status: string; blocked: false }
   | {
@@ -159,6 +226,15 @@ export type SourceRunResult =
       blocked: true;
       reason: 'circuit-open';
       retryAfterMs: number;
+      message: string;
+    }
+  | {
+      seen: 0;
+      saved: 0;
+      ledgerId: '';
+      status: 'ALREADY_RUNNING';
+      blocked: true;
+      reason: 'already-running';
       message: string;
     };
 
@@ -173,7 +249,7 @@ export async function runSourceWithBreaker(
   registry: CircuitBreakerRegistry,
   run: (key: string, limit: number) => Promise<SourceRunOutcome>,
   key: string,
-  limit = 20,
+  limit = DEFAULT_LIMIT,
 ): Promise<SourceRunResult> {
   const breaker = registry.for(key);
   // tryAcquire also materialises the time-based OPEN → HALF-OPEN transition and
@@ -208,59 +284,141 @@ export async function runSourceWithBreaker(
   }
 }
 
+/** Map a run result to its HTTP status: a double-clicked run is a conflict, not a 500. */
+export function sourceRunHttpStatus(result: SourceRunResult): number {
+  return result.blocked ? 409 : 200;
+}
+
 /* ── source runners ── */
 /** One in-flight run per source: a double-clicked admin button must not run twice. */
 const runningSources = new Set<string>();
 
-export async function runSource(key: string, limit = 20): Promise<SourceRunResult> {
-  if (runningSources.has(key)) throw new Error(`منبع «${key}» همین حالا در حال اجراست`);
+export async function runSource(key: string, limit = DEFAULT_LIMIT, deps?: CrawlDeps): Promise<SourceRunResult> {
+  if (runningSources.has(key)) {
+    // Typed, not thrown: the admin route can answer 409 instead of masking a
+    // benign double-click as an internal error (see sourceRunHttpStatus).
+    return {
+      seen: 0,
+      saved: 0,
+      ledgerId: '',
+      status: 'ALREADY_RUNNING',
+      blocked: true,
+      reason: 'already-running',
+      message: `منبع «${key}» همین حالا در حال اجراست`,
+    };
+  }
   runningSources.add(key);
   try {
-    return await runSourceWithBreaker(sourceBreakers, runSourceInner, key, limit);
+    return await runSourceWithBreaker(sourceBreakers, (k, l) => runSourceInner(k, l, deps), key, clampLimit(limit));
   } finally {
     runningSources.delete(key);
   }
 }
 
-async function runSourceInner(key: string, limit = 20): Promise<SourceRunOutcome> {
+/** Injectable seams so the crawl can be exercised without network, DB or real sleeps. */
+export interface CrawlDeps {
+  getHtml?: (url: string) => Promise<string | null>;
+  probe?: (url: string) => Promise<boolean>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  db?: typeof prisma;
+  dispatch?: (event: IngestEvent, data: Record<string, unknown>) => Promise<void>;
+  fulfil?: () => Promise<void>;
+}
+
+/**
+ * Close a ledger row, retrying a few times. A still-failing update leaves the
+ * row RUNNING; the next run's stale-row watchdog (`reapStaleRuns`) is the backstop.
+ */
+async function closeLedger(
+  db: typeof prisma,
+  id: string,
+  data: { status: string; itemsCount: number; message: string },
+  sleep: (ms: number) => Promise<void>,
+): Promise<boolean> {
+  for (let attempt = 1; attempt <= crawlerTuning.ledgerRetries; attempt += 1) {
+    try {
+      await db.ingestJob.update({ where: { id }, data });
+      return true;
+    } catch (err) {
+      console.warn(`[sourcer] ledger close attempt ${attempt}/${crawlerTuning.ledgerRetries} failed:`, (err as Error)?.message ?? err);
+      if (attempt < crawlerTuning.ledgerRetries) await sleep(100 * attempt);
+    }
+  }
+  return false;
+}
+
+/** Watchdog: mark orphaned RUNNING rows FAILED so a crashed run never looks alive. */
+export async function reapStaleRuns(db: typeof prisma = prisma, now: () => number = Date.now): Promise<number> {
+  const cutoff = new Date(now() - crawlerTuning.staleRunMs);
+  try {
+    const res = await db.ingestJob.updateMany({
+      where: { status: 'RUNNING', createdAt: { lt: cutoff } },
+      data: { status: 'FAILED', message: 'اجرای ناتمام توسط نگهبان ردیف‌های راکد بسته شد' },
+    });
+    return res.count;
+  } catch (err) {
+    console.warn('[sourcer] stale-ledger watchdog failed:', (err as Error)?.message ?? err);
+    return 0;
+  }
+}
+
+export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: CrawlDeps = {}): Promise<SourceRunOutcome> {
+  const boundedLimit = clampLimit(limit);
+  const db = deps.db ?? prisma;
+  const page = deps.getHtml ?? getHtml;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = deps.now ?? Date.now;
+  const persistOne = (opts: Parameters<typeof persist>[0]) => persist(opts, { probe: deps.probe, db: deps.db });
+  const dispatch = deps.dispatch ?? ((event: IngestEvent, data: Record<string, unknown>) =>
+    dispatchWebhooks(event as unknown as Parameters<typeof dispatchWebhooks>[0], data));
+
   const site = SOURCES.find((s) => s.key === key);
   if (!site) throw new Error(`unknown source: ${key}`);
 
-  const cfg = await prisma.sourceConfig.findUnique({ where: { key } });
+  const cfg = await db.sourceConfig.findUnique({ where: { key } });
   if (cfg && !cfg.enabled) throw new Error(`منبع «${key}» غیرفعال است — از پنل ادمین فعالش کن`);
 
-  const ledger = await prisma.ingestJob.create({ data: { source: key, status: 'RUNNING', message: `limit=${limit}` } });
+  // Before opening a new row, close any row a crashed process left RUNNING.
+  await reapStaleRuns(db, now);
+
+  const ledger = await db.ingestJob.create({ data: { source: key, status: 'RUNNING', message: `limit=${boundedLimit}` } });
   let seen = 0;
   let saved = 0;
   let failed = 0;
+  let timedOut = false;
   let status = 'COMPLETED';
   let message = '';
+  const deadlineAt = now() + crawlerTuning.crawlDeadlineMs;
+  const expired = () => now() >= deadlineAt;
 
   try {
-    const listHtml = await getHtml(site.listUrl);
+    const listHtml = await page(site.listUrl);
     if (!listHtml) throw new Error('listing page unreachable');
 
     if (site.strategy === 'inline') {
       // One listing page, many songs: group the page's MP3s by track identity,
-      // then keep the best bitrate found for each.
+      // then keep the best bitrate found for each. Both the scan and the group
+      // count are capped so a huge page cannot blow up the run.
       const byKey = new Map<string, string[]>();
-      for (const url of extractMp3s(listHtml)) {
+      for (const url of extractMp3s(listHtml).slice(0, MAX_PAGE_MP3S)) {
         const k = songKey(url);
         if (!k || k.length < 3) continue;
+        if (!byKey.has(k) && byKey.size >= MAX_PAGE_GROUPS) break;
         const arr = byKey.get(k) || [];
         if (!arr.includes(url)) arr.push(url);
         byKey.set(k, arr);
       }
       for (const [k, urls] of byKey.entries()) {
-        if (seen >= limit) break;
+        if (seen >= boundedLimit || expired()) { timedOut = expired(); if (timedOut) failed += 1; break; }
         seen += 1;
         const best = pickBestVariant(urls);
-        if (!best) continue;
+        if (!best) { failed += 1; continue; }
         const { artist, title } = splitArtistTitle(k);
         // One bad item (probe failure, slug collision, DB hiccup) must not abort
         // the rest of the run — count it and keep going.
         try {
-          if (await persist({ title, artist, streamUrl: best.url, source: site.key, bitrate: best.bitrate, sourceUrl: site.listUrl })) saved += 1;
+          if (await persistOne({ title, artist, streamUrl: best.url, source: site.key, bitrate: best.bitrate, sourceUrl: site.listUrl })) saved += 1;
           else failed += 1;
         } catch (err) {
           failed += 1;
@@ -268,19 +426,22 @@ async function runSourceInner(key: string, limit = 20): Promise<SourceRunOutcome
         }
       }
     } else {
-      const postLinks = extractPostLinks(listHtml, site.postLinkFilter, site.baseUrl).slice(0, limit);
+      const postLinks = extractPostLinks(listHtml, site.postLinkFilter, site.baseUrl).slice(0, boundedLimit);
       for (const postUrl of postLinks) {
-        if (seen >= limit) break;
+        if (seen >= boundedLimit) break;
         seen += 1;
-        const html = await getHtml(postUrl);
-        if (!html) continue;
+        // Be polite to the upstream site, and stop the whole crawl at one deadline.
+        if (crawlerTuning.fetchDelayMs > 0) await sleep(crawlerTuning.fetchDelayMs);
+        if (expired()) { timedOut = true; failed += 1; break; }
+        const html = await page(postUrl);
+        if (!html) { failed += 1; continue; }
 
         if (site.key === 'radiojavan') {
           const post = parseRadioJavanPost(html, postUrl);
-          if (!post) continue;
+          if (!post) { failed += 1; continue; }
           // RadioJavan's measured deterministic pattern — probeStream validates it.
           try {
-            if (await persist({ title: post.title, artist: post.artist, streamUrl: rjStream(post.slug), source: site.key, coverUrl: post.cover, bitrate: 320, sourceUrl: postUrl, sourceId: `rj-${post.slug}` })) saved += 1;
+            if (await persistOne({ title: post.title, artist: post.artist, streamUrl: rjStream(post.slug), source: site.key, coverUrl: post.cover, bitrate: 320, sourceUrl: postUrl, sourceId: `rj-${post.slug}` })) saved += 1;
             else failed += 1;
           } catch (err) {
             failed += 1;
@@ -294,9 +455,12 @@ async function runSourceInner(key: string, limit = 20): Promise<SourceRunOutcome
         // cannot abort the rest of the batch.
         try {
           const best = pickBestVariant(extractMp3s(html));
-          if (!best) continue;
-          const parsed = splitArtistTitle(safeDecode(best.url.split('/').pop()!.replace(/\.mp3$/i, '')));
-          if (await persist({ title: parsed.title, artist: parsed.artist, streamUrl: best.url, source: site.key, coverUrl: ogImage(html), bitrate: best.bitrate, sourceUrl: postUrl })) saved += 1;
+          if (!best) { failed += 1; continue; }
+          // A media URL may carry ?token or #fragment: strip both before
+          // deriving the filename (URL.pathname), or the title ends up with
+          // the query string glued to it.
+          const parsed = splitArtistTitle(safeDecode(mediaFilename(best.url).replace(/\.mp3$/i, '')));
+          if (await persistOne({ title: parsed.title, artist: parsed.artist, streamUrl: best.url, source: site.key, coverUrl: ogImage(html), bitrate: best.bitrate, sourceUrl: postUrl })) saved += 1;
           else failed += 1;
         } catch (err) {
           failed += 1;
@@ -304,29 +468,30 @@ async function runSourceInner(key: string, limit = 20): Promise<SourceRunOutcome
         }
       }
     }
-    message = `${saved}/${seen} ذخیره شد${failed ? ` — ${failed} خطا` : ''}`;
-    // A run that saved nothing out of N is not "completed": the ledger is what the
-    // panel and the webhook report, so say PARTIAL instead of claiming success.
-    if (status !== 'FAILED' && seen > 0 && saved < seen) status = 'PARTIAL';
+    message = `${saved}/${seen} ذخیره شد${failed ? ` — ${failed} خطا` : ''}${timedOut ? ' — مهلت جستجو به پایان رسید' : ''}`;
+    // A run that saved nothing out of N (or lost items to skips/deadline) is not
+    // "completed": the ledger is what the panel and webhook report.
+    status = runStatus(seen, saved, failed, timedOut);
   } catch (err: any) {
     status = 'FAILED';
     message = err?.message || String(err);
   }
 
-  // A failure to write the ledger must not lose the run: log it and keep going,
-  // otherwise the row stays RUNNING forever with no watchdog to close it.
-  await prisma.ingestJob
-    .update({ where: { id: ledger.id }, data: { status, itemsCount: saved, message } })
-    .catch((err) => console.warn('[sourcer] could not close the run ledger:', (err as Error)?.message ?? err));
+  // Retry the final write; if every attempt fails the row is left RUNNING and
+  // the next run's stale-ledger watchdog closes it. Never lose the run's result.
+  const closed = await closeLedger(db, ledger.id, { status, itemsCount: saved, message }, sleep);
+  if (!closed) console.warn(`[sourcer] run ${ledger.id} left RUNNING; the stale-row watchdog will close it`);
 
   // Post-run automation, best-effort: close discovery tasks the archive can now
   // satisfy, then tell subscribers. Neither step may fail the ingest itself.
   try {
-    await fulfilDownloadTasks();
+    await (deps.fulfil ?? fulfilDownloadTasks)();
   } catch (err: any) {
     console.warn('[sourcer] fulfil watcher failed:', err?.message ?? err);
   }
-  void dispatchWebhooks('ingest.completed', { source: key, seen, saved, status, message, ledgerId: ledger.id });
+  const event = ingestEventForStatus(status);
+  void dispatch(event, { source: key, seen, saved, failed, status, message, ledgerId: ledger.id })
+    .catch((err) => console.warn('[sourcer] webhook dispatch failed:', (err as Error)?.message ?? err));
 
   return { seen, saved, ledgerId: ledger.id, status };
 }
@@ -358,17 +523,36 @@ export function resetSourceBreaker(key?: string): boolean {
   return true;
 }
 
+/** Inject the ACL/audit seams so the permission surface is testable without a DB. */
+export interface BreakerRouteDeps {
+  permit?: (req: FastifyRequest, module: 'sources', action: 'read' | 'write') => Promise<unknown>;
+  audit?: (
+    req: FastifyRequest,
+    action: string,
+    target?: { type?: string; id?: string },
+    before?: unknown,
+    after?: unknown,
+  ) => Promise<void>;
+}
+
 /** Register the breaker state/reset routes (called from server.ts). */
-export async function registerSourceBreakerRoutes(app: FastifyInstance): Promise<void> {
+export async function registerSourceBreakerRoutes(app: FastifyInstance, deps: BreakerRouteDeps = {}): Promise<void> {
+  const permit = deps.permit ?? ((req, module, action) => requirePermission(req, module, action));
+  const audit = deps.audit ?? ((req, action, target, before, after) => auditFromReq(req, action, target, before, after));
+
   app.get('/api/v1/admin/sources/breakers', async (req, reply) => {
-    if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await permit(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     return { breakers: sourceBreakerBoard() };
   });
 
   app.post('/api/v1/admin/sources/breakers/:key/reset', async (req, reply) => {
-    if (!(await requirePermission(req, 'sources', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await permit(req, 'sources', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { key } = req.params as { key: string };
+    const before = sourceBreakerBoard()[key] ?? null;
     if (!resetSourceBreaker(key)) return reply.code(404).send({ error: 'unknown source breaker' });
+    const after = sourceBreakerBoard()[key] ?? null;
+    await audit(req, 'source.breaker.reset', { type: 'source', id: key }, before, after)
+      .catch((err) => console.warn('[sourcer] breaker reset audit failed:', (err as Error)?.message ?? err));
     return { ok: true, key };
   });
 }

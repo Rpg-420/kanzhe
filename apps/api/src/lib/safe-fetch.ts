@@ -17,7 +17,79 @@ import { assertPublicUrl, isPrivateOrReservedIp, UnsafeUrlError } from './url-gu
  *
  * This complements (does not replace) `assertPublicUrl`: same scheme/host policy,
  * plus connect-time pinning. Callers still re-guard every redirect hop by hand.
+ *
+ * Every response body is also wrapped in a shared byte budget (see
+ * `withByteBudget`): a host that answers with an endless body can otherwise pin
+ * memory in any egress caller. The budget is enforced while the consumer reads,
+ * so streaming callers keep streaming until they cross it.
  */
+
+/** Default ceiling for a single guarded response body (~5 MiB). */
+export const RESPONSE_BYTE_BUDGET = 5 * 1024 * 1024;
+
+/** Raised when a guarded response body exceeds its byte budget. */
+export class ResponseTooLargeError extends Error {
+  readonly status = 413;
+  constructor(public readonly maxBytes: number) {
+    super(`response body exceeds ${maxBytes} bytes`);
+    this.name = 'ResponseTooLargeError';
+  }
+}
+
+/** A `RequestInit` plus the optional per-call byte-budget override. */
+export interface SafeFetchInit extends RequestInit {
+  /**
+   * Raise (or lower) the body ceiling for this request. Binary downloads such as
+   * audio measurement may need more than the default; JSON callers inherit the
+   * shared 5 MiB cap without passing anything.
+   */
+  maxResponseBytes?: number;
+}
+
+/**
+ * Wrap a response body so reading past `maxBytes` fails with
+ * `ResponseTooLargeError` instead of buffering without bound. Bodies with no
+ * readable stream (204/304/HEAD) are returned untouched.
+ */
+export function withByteBudget(res: Response, maxBytes = RESPONSE_BYTE_BUDGET): Response {
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : RESPONSE_BYTE_BUDGET;
+  if (!res.body || res.status < 200 || res.status > 599) return res;
+
+  const reader = res.body.getReader();
+  let seen = 0;
+  let stopped = false;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (stopped) return;
+      const { done, value } = await reader.read();
+      if (done) {
+        stopped = true;
+        controller.close();
+        return;
+      }
+      if (!value) return;
+      seen += value.byteLength;
+      if (seen > limit) {
+        stopped = true;
+        // Stop the upstream socket — do not leave it open after the cap trips.
+        await reader.cancel().catch(() => undefined);
+        controller.error(new ResponseTooLargeError(limit));
+        return;
+      }
+      controller.enqueue(value);
+    },
+    async cancel(reason) {
+      stopped = true;
+      await reader.cancel(reason).catch(() => undefined);
+    },
+  });
+
+  return new Response(stream, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+  });
+}
 
 export interface ResolvedAddress {
   address: string;
@@ -81,17 +153,19 @@ const pinnedAgent = new Agent({ connect: { lookup: safeLookup as unknown as Look
  * scheme/literal-host policy of `assertPublicUrl`, then performs the request
  * through the pinned agent so the connect-time IP is re-validated. Returns a
  * standard (web `ReadableStream`-body) `Response`, matching the global fetch.
+ * The body is wrapped in the shared byte budget; redirect handling stays manual.
  */
-export async function safeFetch(input: string | URL, init?: RequestInit): Promise<Response> {
+export async function safeFetch(input: string | URL, init: SafeFetchInit = {}): Promise<Response> {
   const checked = await assertPublicUrl(input.toString());
+  const { maxResponseBytes, ...fetchInit } = init;
   try {
     const res = await undiciFetch(
       checked.toString(),
       // Force manual redirects: an implicit hop would bypass the pinned lookup
       // and could land on a private address. Callers re-guard every hop.
-      { ...(init ?? {}), redirect: 'manual', dispatcher: pinnedAgent } as UndiciRequestInit & { dispatcher: Dispatcher },
+      { ...fetchInit, redirect: 'manual', dispatcher: pinnedAgent } as UndiciRequestInit & { dispatcher: Dispatcher },
     );
-    return res as unknown as Response;
+    return withByteBudget(res as unknown as Response, maxResponseBytes);
   } catch (err) {
     // A connect-time rejection from safeLookup (a name that rebound to a private
     // address) surfaces wrapped by undici; restore the UnsafeUrlError so callers

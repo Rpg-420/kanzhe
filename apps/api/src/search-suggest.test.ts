@@ -16,6 +16,13 @@ test('suggestCorrection finds a close Persian title and ignores distant ones', (
   assert.equal(suggestCorrection('همایون شجر یان', ['محسن یگانه']), null);
 });
 
+test('suggestCorrection caps the absolute edit budget at three', () => {
+  // 12-char query: 35% would allow 5 edits; the absolute cap must reject 4.
+  assert.equal(suggestCorrection('abcdefghijkl', ['xxxxefghijkl']), null);
+  // Three edits still land — the cap is a ceiling, not a new floor.
+  assert.equal(suggestCorrection('abcdefghijkl', ['xxxdefghijkl']), 'xxxdefghijkl');
+});
+
 test('suggestCorrection skips very short queries and empty candidates', () => {
   assert.equal(suggestCorrection('ع', ['علی']), null);
   assert.equal(suggestCorrection('علی', []), null);

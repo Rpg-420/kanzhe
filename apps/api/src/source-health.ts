@@ -7,13 +7,24 @@
  * never run reports `null` timestamps and zero counts, and a throttle is only
  * claimed when a run's own message says so.
  */
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from './db';
 import { requirePermission } from './acl';
 import { SOURCES } from './sourcer';
 
-/** A run message that says the upstream pushed back. */
-export const THROTTLE_PATTERN = /((?:^|[\s:(])429\b|rate.?limit|too many|throttl|slow down)/i;
+/**
+ * A run message that says the upstream pushed back.
+ *
+ * A bare `429` is only a throttle when it stands as a token — the start of the
+ * message, or after whitespace / `(` / `:`. `429/500 ذخیره شد` is a successful
+ * save summary ("429/500 saved") and must not be counted as push-back. The
+ * negative lookahead also excludes single runs such as `429/1`: a fraction,
+ * not an HTTP status.
+ */
+export const THROTTLE_PATTERN = /((?:^|[\s:(])429\b(?![/\d])|rate.?limit|too many|throttl|slow down)/i;
+
+/** Broad, cheap DB-side prefilter for the exact pattern above. */
+export const THROTTLE_SEARCH_TERMS = ['429', 'rate', 'too many', 'throttl', 'slow down'] as const;
 
 export const WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -42,6 +53,12 @@ export interface SourceRunSummary {
   throttled24h: number;
   /** Newest throttled run of any age — when the last push-back happened. */
   lastThrottleAt: Date | null;
+  /**
+   * True when a bounded ledger query hit `MAX_RUNS_PER_SOURCE`. The window
+   * counts are then lower bounds, not exact; `lastThrottleAt` still comes from
+   * its own (independent) query.
+   */
+  capped: boolean;
 }
 
 export interface SourceHealthRow extends SourceRunSummary {
@@ -52,9 +69,10 @@ export interface SourceHealthRow extends SourceRunSummary {
 /**
  * Pure aggregation over one source's ledger rows. `now` is injected so the
  * 24-hour window is testable; a run exactly 24 hours old still counts (the
- * window is inclusive at the boundary).
+ * window is inclusive at the boundary). `capped` is carried through so a caller
+ * can flag inexact counts without the pure helper talking to a database.
  */
-export function summarizeRuns(runs: RunLedgerRow[], now: Date | number): SourceRunSummary {
+export function summarizeRuns(runs: RunLedgerRow[], now: Date | number, capped = false): SourceRunSummary {
   const nowMs = typeof now === 'number' ? now : now.getTime();
   const since = nowMs - WINDOW_MS;
 
@@ -84,39 +102,106 @@ export function summarizeRuns(runs: RunLedgerRow[], now: Date | number): SourceR
     failures24h,
     throttled24h,
     lastThrottleAt: lastThrottle?.createdAt ?? null,
+    capped,
   };
 }
+
+/** The bounded ledger reads the board needs, behind a small test seam. */
+export interface SourceHealthDb {
+  recentRuns(source: string, since: Date): Promise<RunLedgerRow[]>;
+  newestRun(source: string): Promise<RunLedgerRow | null>;
+  /** Broad prefilter rows, newest first; the caller confirms with THROTTLE_PATTERN. */
+  throttledCandidates(source: string, terms: readonly string[]): Promise<RunLedgerRow[]>;
+}
+
+const SELECT = { id: true, source: true, status: true, message: true, createdAt: true } as const;
+
+export const prismaSourceHealthDb: SourceHealthDb = {
+  async recentRuns(source, since) {
+    return prisma.ingestJob.findMany({
+      where: { source, createdAt: { gte: since } },
+      select: SELECT,
+      orderBy: { createdAt: 'desc' },
+      take: MAX_RUNS_PER_SOURCE,
+    });
+  },
+  async newestRun(source) {
+    return prisma.ingestJob.findFirst({
+      where: { source },
+      select: SELECT,
+      orderBy: { createdAt: 'desc' },
+    });
+  },
+  async throttledCandidates(source, terms) {
+    return prisma.ingestJob.findMany({
+      where: {
+        source,
+        OR: terms.map((contains) => ({ message: { contains, mode: 'insensitive' as const } })),
+      },
+      select: SELECT,
+      orderBy: { createdAt: 'desc' },
+      take: MAX_RUNS_PER_SOURCE,
+    });
+  },
+};
 
 /**
  * One row per *registered* source — including sources with no runs at all, so a
  * source that silently stopped running is visible instead of absent.
  */
-export async function sourceHealthBoard(now: Date = new Date()): Promise<SourceHealthRow[]> {
+export async function sourceHealthBoard(
+  now: Date = new Date(),
+  db: SourceHealthDb = prismaSourceHealthDb,
+): Promise<SourceHealthRow[]> {
   const since = new Date(now.getTime() - WINDOW_MS);
   const board: SourceHealthRow[] = [];
   for (const source of SOURCES) {
-    const select = { id: true, source: true, status: true, message: true, createdAt: true } as const;
-    const [recent, newest] = await Promise.all([
-      prisma.ingestJob.findMany({
-        where: { source: source.key, createdAt: { gte: since } },
-        select,
-        orderBy: { createdAt: 'desc' },
-        take: MAX_RUNS_PER_SOURCE,
-      }),
-      // One extra row so `lastRunAt`/`lastMessage` stay honest for a source whose
-      // last run is older than the window.
-      prisma.ingestJob.findFirst({ where: { source: source.key }, select, orderBy: { createdAt: 'desc' } }),
+    // The third query is independent of the capped 24h window: a source with
+    // thousands of runs must still report when it was last actually throttled.
+    const [recent, newest, candidates] = await Promise.all([
+      db.recentRuns(source.key, since),
+      db.newestRun(source.key),
+      db.throttledCandidates(source.key, THROTTLE_SEARCH_TERMS),
     ]);
     const runs: RunLedgerRow[] =
       newest && !recent.some((r) => r.id === newest.id) ? [...recent, newest] : recent;
-    board.push({ key: source.key, label: source.label, ...summarizeRuns(runs, now) });
+    const summary = summarizeRuns(runs, now);
+
+    // Broad prefilter rows are confirmed with the exact pattern in JS so the
+    // DB stays cheap without changing what counts as a throttle.
+    const candidate = candidates.find((r) => THROTTLE_PATTERN.test(r.message ?? ''))?.createdAt ?? null;
+    const lastThrottleAt = candidate && (!summary.lastThrottleAt || candidate > summary.lastThrottleAt)
+      ? candidate
+      : summary.lastThrottleAt;
+    const capped =
+      recent.length >= MAX_RUNS_PER_SOURCE || candidates.length >= MAX_RUNS_PER_SOURCE;
+
+    board.push({ key: source.key, label: source.label, ...summary, lastThrottleAt, capped });
   }
   return board;
 }
 
-export function registerSourceHealthRoutes(app: FastifyInstance) {
+export interface SourceHealthRouteOptions {
+  /** Test seam only; production always goes through `requirePermission`. */
+  authorize?: (req: FastifyRequest) => boolean | Promise<boolean>;
+  /** Test seam only; defaults to the real Prisma-backed ledger reads. */
+  db?: SourceHealthDb;
+  /** Test seam only; defaults to the wall clock. */
+  now?: () => Date;
+}
+
+export const DB_UNAVAILABLE_ERROR = 'سرویس موقتاً در دسترس نیست؛ دوباره تلاش کن.';
+
+export function registerSourceHealthRoutes(app: FastifyInstance, options: SourceHealthRouteOptions = {}) {
   app.get('/api/v1/admin/source-health', async (req, reply) => {
-    if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
-    return { sources: await sourceHealthBoard() };
+    const allowed = options.authorize
+      ? await options.authorize(req)
+      : !!(await requirePermission(req, 'sources', 'read'));
+    if (!allowed) return reply.code(403).send({ error: 'unauthorized' });
+    try {
+      return { sources: await sourceHealthBoard(options.now?.() ?? new Date(), options.db ?? prismaSourceHealthDb) };
+    } catch {
+      return reply.code(503).send({ error: DB_UNAVAILABLE_ERROR });
+    }
   });
 }

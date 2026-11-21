@@ -16,6 +16,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from './db';
 import { requirePermission } from './acl';
 import { snapshot, type CounterSnapshotEntry, type MetricsSnapshot } from './observability';
+import { WEBHOOK_DLQ_WHERE } from './webhooks';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -35,7 +36,7 @@ export interface DbCounts {
   tracks: number;
   /** PlayEvent rows since local midnight. */
   playsToday: number;
-  /** Dead-letter webhook deliveries (status FAILED). */
+  /** Dead-letter webhook deliveries (exhausted attempts, status FAILED). */
   webhookDlq: number;
   /** FAILED ingest runs in the trailing 24 hours. */
   sourceFailures24h: number;
@@ -71,6 +72,24 @@ export function startOfToday(now: Date | number = new Date()): Date {
 export function dayKey(value: Date | number): string {
   const d = asDate(value);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Group raw PlayEvent timestamps into local-calendar day buckets.
+ *
+ * The DB stores `playedAt` as an absolute instant; `to_char(date_trunc('day',
+ * …))` buckets it in the *server's* timezone (UTC in production), which
+ * disagrees with the local `dayKey()` used everywhere else in this module and
+ * with `playsToday`. Bucketing the raw rows here makes both sides use the same
+ * app timezone and removes the midnight boundary error entirely.
+ */
+export function groupPlayEventsByDay(rows: readonly { playedAt: Date | string | number }[]): DayPoint[] {
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    const key = dayKey(row.playedAt instanceof Date ? row.playedAt : new Date(row.playedAt));
+    totals.set(key, (totals.get(key) ?? 0) + 1);
+  }
+  return [...totals.entries()].map(([day, plays]) => ({ day, plays }));
 }
 
 /**
@@ -150,22 +169,24 @@ export const prismaMetricsDb: MetricsDb = {
     return prisma.playEvent.count({ where: { playedAt: { gte: since } } });
   },
   async webhookDlqCount() {
-    // WebhookDelivery rows left in FAILED are the dead-letter queue: the schema
-    // keeps them with attempts + nextAttemptAt so a retry sweep can recover.
-    return prisma.webhookDelivery.count({ where: { status: 'FAILED' } });
+    // "Dead letter" means the delivery exhausted its retries — a FAILED row
+    // still inside its backoff window is expected and not operator attention.
+    // The shared predicate lives in webhooks.ts so the dashboard card, the
+    // webhook list and the dead queue all agree on what DLQ means.
+    return prisma.webhookDelivery.count({ where: WEBHOOK_DLQ_WHERE });
   },
   async ingestFailureCountSince(since) {
     return prisma.ingestJob.count({ where: { status: 'FAILED', createdAt: { gte: since } } });
   },
   async playEventByDaySince(since) {
-    const rows = await prisma.$queryRaw<Array<{ day: string; plays: number }>>`
-      SELECT to_char(date_trunc('day', "playedAt"), 'YYYY-MM-DD') AS day, COUNT(*)::int AS plays
+    // Read raw instants and bucket them with dayKey() in JS. A UTC `date_trunc`
+    // in SQL silently disagreed with the local-day windows used everywhere else.
+    const rows = await prisma.$queryRaw<Array<{ playedAt: Date }>>`
+      SELECT "playedAt"
       FROM "PlayEvent"
       WHERE "playedAt" >= ${since}
-      GROUP BY 1
-      ORDER BY 1
     `;
-    return rows.map((row) => ({ day: row.day, plays: Number(row.plays) }));
+    return groupPlayEventsByDay(rows);
   },
 };
 
@@ -204,9 +225,12 @@ export interface MetricsDetailRouteOptions {
   now?: () => Date;
 }
 
+export const DB_UNAVAILABLE_ERROR = 'سرویس موقتاً در دسترس نیست؛ دوباره تلاش کن.';
+
 /**
  * GET /api/v1/admin/metrics/dashboard — same 403 shape as the rest of the
- * admin surface. The permission check runs before any DB read.
+ * admin surface. The permission check runs before any DB read; a failed read
+ * becomes an explicit 503 instead of leaking a Prisma stack into a 500.
  */
 export async function registerMetricsDetailRoutes(
   app: FastifyInstance,
@@ -219,7 +243,11 @@ export async function registerMetricsDetailRoutes(
     if (!allowed) return reply.code(403).send({ error: 'unauthorized' });
 
     const now = options.now ? options.now() : new Date();
-    const facts = await loadDbFacts(options.db ?? prismaMetricsDb, now);
-    return assembleDashboard(snapshot(), facts, now);
+    try {
+      const facts = await loadDbFacts(options.db ?? prismaMetricsDb, now);
+      return assembleDashboard(snapshot(), facts, now);
+    } catch {
+      return reply.code(503).send({ error: DB_UNAVAILABLE_ERROR });
+    }
   });
 }

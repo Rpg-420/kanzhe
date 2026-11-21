@@ -5,9 +5,26 @@
 import { prisma } from './db';
 import { currentRetentionWindows, retentionCutoff, type RetentionTargetKey } from './retention';
 import { metric } from './observability';
+import { normalizeFa } from './lib/search-core';
 
 const DIGEST_FLAG = 'searchDigestEnabled';
 const DIGEST_KEY = 'search.digest.latest';
+
+/**
+ * Fold zero-hit queries with THE search canonical form before counting. A
+ * second local `trim().toLocaleLowerCase('fa')` split the same query across
+ * ZWNJ / Arabic-yeh / digit variants and made the digest under-report.
+ */
+export function rankDigestQueries(rows: readonly { query: string }[]): Array<{ query: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const key = normalizeFa(row.query);
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([query, count]) => ({ query, count }));
+}
 
 export function buildDigestText(rows: readonly { query: string; count: number }[]): string {
   if (rows.length === 0) return 'جستجوهای بی نتیجهای در هفتهٔ گذشته ثبت نشد.';
@@ -45,14 +62,7 @@ export async function runSearchDigest(now = new Date()): Promise<{ sent: number;
     select: { query: true },
     take: 5000,
   });
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    const key = row.query.trim().toLocaleLowerCase('fa');
-    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const top = [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([query, count]) => ({ query, count }));
+  const top = rankDigestQueries(rows);
   const text = buildDigestText(top);
   metric('maintenance.search-digest').inc({ queries: String(top.length) });
   await prisma.config.upsert({ where: { key: DIGEST_KEY }, update: { value: text }, create: { key: DIGEST_KEY, value: text } });

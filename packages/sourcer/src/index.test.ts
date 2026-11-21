@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   SOURCES,
   rjStream,
+  isValidSlug,
   stripQuality,
   songKey,
   bitrateOf,
@@ -416,4 +417,192 @@ test('posts fixture: radiojavan song links parse into deterministic streams', ()
     cover: 'https://cdn.rjmedia-content.app/covers/baran.jpg',
   });
   assert.equal(rjStream(post!.slug), 'https://host2.rjmedia-content.app/media/mp3/baran-baroon/mp3_320.mp3');
+});
+
+/* ── audit regressions: URL / parsing helpers ───────────────────────────── */
+
+test('bitrateOf scans only the filename, never the host or query string', () => {
+  assert.equal(bitrateOf('https://128.example.com/song.mp3'), 320);
+  assert.equal(bitrateOf('https://cdn.example.com/song.mp3?bitrate=128'), 320);
+  assert.equal(bitrateOf('https://cdn.example.com/song-128.mp3?x=64'), 128);
+  assert.equal(bitrateOf('https://64.example.com/song%20(64).mp3'), 64);
+});
+
+test('extractMp3s does not jump across an embedded http in a query string', () => {
+  const html = `<a href="https://a.example/page?next=http://b.example/song.mp3">x</a>`;
+  assert.deepEqual(extractMp3s(html), ['http://b.example/song.mp3']);
+  assert.deepEqual(extractMp3s('https://a.example/x.mp3?next=http://b.example/y.mp3'), [
+    'https://a.example/x.mp3?next=http://b.example/y.mp3',
+  ]);
+});
+
+test('extractPostLinks tolerates a global filter regex without skipping links', () => {
+  const html = `
+    <a href="/song/a/">a</a>
+    <a href="/song/b/">b</a>
+    <a href="/song/c/">c</a>`;
+  const filter = /\/song\//g; // a naive test() would skip every other link
+  assert.deepEqual(extractPostLinks(html, filter, 'https://site.example'), [
+    'https://site.example/song/a/',
+    'https://site.example/song/b/',
+    'https://site.example/song/c/',
+  ]);
+  assert.equal(filter.lastIndex, 0, 'the caller-supplied regex is not mutated');
+});
+
+test('extractPostLinks reads single-quoted, unquoted and uppercase hrefs', () => {
+  const html = `
+    <a href='/song/a/'>a</a>
+    <a href=/song/b/>b</a>
+    <A HREF = "/song/c/">c</A>`;
+  assert.deepEqual(extractPostLinks(html, /\/song\//, 'https://site.example'), [
+    'https://site.example/song/a/',
+    'https://site.example/song/b/',
+    'https://site.example/song/c/',
+  ]);
+});
+
+test('guessFormat strips a hash suffix as well as a query string', () => {
+  assert.equal(guessFormat('https://x/a.m4a#t=10'), 'm4a');
+  assert.equal(guessFormat('https://x/a.mp3#t=10'), 'mp3');
+  assert.equal(guessFormat('https://x/a.mp3?q=1#t=2'), 'mp3');
+});
+
+test('parseRadioJavanPost splits on the last "by" when the title contains one', () => {
+  const html = `<meta property="og:title" content="Song by Band by Producer" />`;
+  const post = parseRadioJavanPost(html, 'https://play.radiojavan.com/song/x');
+  assert.equal(post?.title, 'Song by Band');
+  assert.equal(post?.artist, 'Producer');
+
+  const withSuffix = `<meta property="og:title" content="Stand By Me - Single by The Artist" />`;
+  const post2 = parseRadioJavanPost(withSuffix, 'https://play.radiojavan.com/song/y');
+  assert.equal(post2?.title, 'Stand By Me');
+  assert.equal(post2?.artist, 'The Artist');
+});
+
+test('parseRadioJavanPost accepts uppercase and underscored slugs', () => {
+  const html = `<meta property="og:title" content="T by A" />`;
+  const post = parseRadioJavanPost(html, 'https://play.radiojavan.com/song/Baran_Baroon/');
+  assert.equal(post?.slug, 'Baran_Baroon');
+  assert.equal(
+    rjStream(post!.slug),
+    'https://host2.rjmedia-content.app/media/mp3/Baran_Baroon/mp3_320.mp3',
+  );
+});
+
+test('rjStream rejects slugs that are not a single safe path segment', () => {
+  assert.throws(() => rjStream('../../evil'), TypeError);
+  assert.throws(() => rjStream(''), TypeError);
+  assert.throws(() => rjStream('bad slug'), TypeError);
+  assert.equal(isValidSlug('abc-123_XYZ'), true);
+  assert.equal(isValidSlug('../evil'), false);
+});
+
+/* ── audit regressions: circuit breaker ─────────────────────────────────── */
+
+test('concurrent execute calls in half-open admit only one probe', async () => {
+  const clock = fakeClock();
+  const cb = new CircuitBreaker({ failureThreshold: 1, cooldownMs: 100, now: clock.now });
+  cb.recordFailure();
+  clock.advance(100);
+  assert.equal(cb.state(), 'half-open');
+
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let started = 0;
+  const first = cb.execute(async () => { started += 1; await gate; return 'first'; });
+  await assert.rejects(
+    cb.execute(() => { started += 1; return 'second'; }),
+    CircuitOpenError,
+  );
+  assert.equal(started, 1, 'the concurrent caller never ran');
+  release();
+  assert.equal(await first, 'first');
+  assert.equal(cb.state(), 'closed');
+});
+
+test('a hung half-open probe releases its slot after probeTimeoutMs', () => {
+  const clock = fakeClock();
+  const cb = new CircuitBreaker({
+    failureThreshold: 1, cooldownMs: 500, probeTimeoutMs: 300, now: clock.now,
+  });
+  cb.recordFailure();                       // open at t=1000
+  clock.advance(500);                       // t=1500 -> half-open
+  assert.equal(cb.tryAcquire(), true, 'probe acquired');
+  assert.equal(cb.tryAcquire(), false, 'only one probe');
+  assert.equal(cb.retryAfterMs(), 300, 'remaining probe timeout');
+
+  clock.advance(299);                       // t=1799
+  assert.equal(cb.state(), 'half-open');
+  assert.equal(cb.tryAcquire(), false);
+  assert.equal(cb.retryAfterMs(), 1);
+
+  clock.advance(1);                         // t=1800 -> probe deadline
+  assert.equal(cb.state(), 'open', 'auto-reopened on probe timeout');
+  assert.equal(cb.tryAcquire(), false);
+  assert.equal(cb.retryAfterMs(), 500, 'fresh cooldown after the timeout');
+
+  clock.advance(499);
+  assert.equal(cb.tryAcquire(), false);
+  clock.advance(1);
+  assert.equal(cb.state(), 'half-open');
+  assert.equal(cb.tryAcquire(), true, 'a fresh probe can now run');
+});
+
+test('retryAfterMs counts down through the OPEN cooldown', () => {
+  const clock = fakeClock();
+  const cb = new CircuitBreaker({ failureThreshold: 1, cooldownMs: 1_000, now: clock.now });
+  cb.recordFailure();
+  assert.equal(cb.retryAfterMs(), 1_000);
+  clock.advance(250);
+  assert.equal(cb.retryAfterMs(), 750);
+  clock.advance(749);
+  assert.equal(cb.retryAfterMs(), 1);
+  clock.advance(1);
+  assert.equal(cb.retryAfterMs(), 0, 'probe is due');
+  assert.equal(cb.state(), 'half-open');
+});
+
+test('a stale cross-generation outcome cannot close a later probe', async () => {
+  const clock = fakeClock();
+  const cb = new CircuitBreaker({
+    failureThreshold: 1, cooldownMs: 100, probeTimeoutMs: 50, now: clock.now,
+  });
+  cb.recordFailure();
+  clock.advance(100);
+
+  let finishOld!: (v: string) => void;
+  const oldGate = new Promise<string>((resolve) => { finishOld = resolve; });
+  const old = cb.execute(() => oldGate);   // probe generation A (deadline 1150)
+
+  clock.advance(50);
+  assert.equal(cb.state(), 'open', 'the hung probe timed out');
+  clock.advance(100);                       // fresh cooldown elapsed
+
+  let finishFresh!: (v: string) => void;
+  const freshGate = new Promise<string>((resolve) => { finishFresh = resolve; });
+  const fresh = cb.execute(() => freshGate); // probe generation B
+  assert.equal(cb.tryAcquire(), false, 'generation B owns the single probe slot');
+
+  finishOld('stale');
+  assert.equal(await old, 'stale');
+  assert.equal(cb.state(), 'half-open', 'a stale success did not close the circuit');
+  assert.equal(cb.tryAcquire(), false, 'generation B still owns the slot');
+
+  finishFresh('fresh');
+  assert.equal(await fresh, 'fresh');
+  assert.equal(cb.state(), 'closed', 'the current generation succeeds');
+});
+
+test('an outcome arriving after reset is ignored', async () => {
+  const clock = fakeClock();
+  const cb = new CircuitBreaker({ failureThreshold: 1, cooldownMs: 1_000, now: clock.now });
+  let fail!: () => void;
+  const gate = new Promise<void>((_resolve, reject) => { fail = () => reject(new Error('late')); });
+  const settled = cb.execute(() => gate).catch(() => 'failed');
+  cb.reset();
+  fail();
+  await settled;
+  assert.equal(cb.state(), 'closed');
+  assert.equal(cb.failureCount, 0, 'the stale failure was ignored');
 });

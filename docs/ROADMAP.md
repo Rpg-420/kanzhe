@@ -6,8 +6,8 @@
 > Legend: `[x]` shipped · `[scaffold]` skeleton committed, not wired end-to-end ·
 > `[ ]` not started.
 
-> **Canonical test count:** the latest recorded full green run is **371 tests**
-> (core 131, sourcer 19, ui 3, api 218). The per-sprint "Verified" notes below
+> **Canonical test count:** the latest recorded full green run is **687 tests**
+> (core 147, sourcer 47, ui 3, api 480, api-types 10). The per-sprint "Verified" notes below
 > captured the count at the moment each phase shipped — they are historical
 > snapshots, not a running tally. [CHANGELOG.md](../CHANGELOG.md) is the
 > authoritative, dated verification record.
@@ -52,7 +52,8 @@
 - [x] Workspace packages grow real seams — `@jamiomusic/sourcer` (source
       registry + pure HTML/URL parsers, no DB/HTTP) and `@jamiomusic/ui` (style
       tokens + primitives, React as a peer), each with its own test suite; the
-      API and the web app consume them instead of local copies
+      API imports `@jamiomusic/sourcer` directly, while the web app consumes it
+      **only through the API** (the web imports only `@jamiomusic/ui`)
 - [x] DeviceSync — `DeviceSync` model + `GET/PUT /api/v1/sync`; the web player
       resumes the last session on login and pushes state (on transport change + every 10s)
 - [x] Mobile app (`apps/mobile`) — real login + auth'd playback, prev/next,

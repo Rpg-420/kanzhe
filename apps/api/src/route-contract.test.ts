@@ -41,7 +41,9 @@ test('every /api/v1/admin route has a permission gate', () => {
       const next = Math.min(...starts.filter((s) => s > match.index), source.length);
       const handler = source.slice(match.index, next);
       // `hasAnyAdmin` is the deliberate gate on the ACL-description route itself.
-      if (!/requirePermission\(|requireAdmin\(|hasAnyAdmin\(/.test(handler)) {
+      // `permit` (sourcer) and `allowedRead` (webhooks) are local aliases that
+      // delegate to requirePermission; both are set up in their register fn.
+      if (!/requirePermission\(|requireAdmin\(|hasAnyAdmin\(|permit\(|allowedRead\(/.test(handler)) {
         missing.push(`${path.relative(ROOT, file)}: ${match[1]}`);
       }
     }

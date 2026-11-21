@@ -97,28 +97,63 @@ One concern per file, all wired in `server.ts`:
 parsers live in `packages/sourcer` (imported by `apps/api` as
 `@jamiomusic/sourcer`), while `apps/api/src/sourcer` keeps the side effects —
 the probe gate, the run ledger, download fulfilment, webhook dispatch. The
-plugin contract:
+contract is deliberately split across those two layers:
 
 ```ts
-export interface MusicSource {
-  key: string;                       // 'radiojavan' | 'nex1music' | 'deezer-chart' | ...
-  kind: 'catalog' | 'chart' | 'metadata';
-  discover(opts): AsyncIterable<TrackDiscovery>;   // metadata only
-  resolveStream(ref): Promise<string | null>;      // must be verified (HTTP 2xx/206) before use
+// packages/sourcer — shared, pure: no DB, no HTTP, no side effects
+export interface SourceDef {
+  key: string;                  // 'radiojavan' | 'nex1music' | 'tehranmusic' | ...
+  label: string;
+  baseUrl: string;
+  listUrl: string;
+  strategy: 'inline' | 'posts'; // MP3s on one listing page, or one song per post
+  postLinkFilter?: RegExp;      // same-origin filter for post URLs
 }
+// SOURCES: SourceDef[] plus pure parsers: safeDecode, stripQuality, songKey,
+// bitrateOf, splitArtistTitle, extractMp3s, extractPostLinks, guessFormat,
+// pickBestVariant, parseRadioJavanPost, ogImage, rjStream — and a pure
+// CircuitBreaker / CircuitBreakerRegistry state machine (see below).
 ```
+```ts
+// apps/api/src/sourcer — side effects, one IngestJob ledger row per run
+export async function runSource(key: string, limit = 20): Promise<SourceRunResult>;
+export async function persist(o: {
+  title: string; artist: string; streamUrl: string; source: string; /* +cover, bitrate, sourceUrl, sourceId */
+}): Promise<boolean>; // probe first, then upsert by the real identity (title, artistName)
+```
+
+There is **no** `MusicSource` interface with `discover()`/`resolveStream()` —
+that was the pre-implementation sketch. An `AsyncIterable` discovery ABI is a
+possible **v2 plan**, not shipped code; the shipped ABI is `SourceDef` + the
+pure parsers + `runSource`/`persist` above.
 
 **Non-negotiable rules (learned the hard way):**
 
 1. **Archive-first playback** — a track becomes a real, playable row only after
-   its stream URL passes a live probe (HTTP 2xx/206 on a Range request).
-   Discovery sources that cannot resolve audio (Deezer chart, YouTube search)
-   feed the **DownloadTask** pipeline instead of the catalogue — no 30-second
-   preview rows, no dead URLs, no fabricated anything.
+   its stream URL passes a live probe (HTTP 2xx/206 on a Range request). The
+   only wired discovery sources are the **Deezer chart**
+   (`fetchDeezerChart`, `GET /api/v1/discover/tracks`) and **iTunes podcast
+   search** (`searchItunesPodcasts`, `GET /api/v1/discover/podcasts`); both emit
+   `DownloadTask` rows, never `Track` rows — no 30-second preview rows, no dead
+   URLs, no fabricated anything. **YouTube, SoundCloud and Piped are
+   exploratory only** — documented in `SOURCE-EXTRACTION-PLAYBOOK.md` and the
+   measured playbook below, *not* wired as discovery sources.
 2. Every source writes a **run ledger** (source, status, counts, samples) so the
    admin dashboard shows live state, never silence.
-3. Never probe from the API's request path — sources run as background jobs with
-   per-source rate limits, backoff, and byte budgets.
+3. **Source runs are background jobs, not hidden work in a read path** — a run
+   (`runSource`) is triggered by the admin "run now" button or the in-process
+   scheduler, fetches with a **20 s timeout** and a **5-hop redirect cap** (each
+   hop re-checked for SSRF), and is guarded by **one circuit breaker per source
+   with a cooldown**: 3 consecutive failures open the circuit for 60 s, after
+   which a single half-open probe decides recovery (admin view/reset at
+   `GET/POST /api/v1/admin/sources/breakers*`). The rate-limit/throttle board
+   (`GET /api/v1/admin/source-health`) is a **read-only metric** derived entirely
+   from the `IngestJob` ledger — a source that never ran shows zero counts, and
+   nothing is estimated or retried on a read. The probe gate *does* also run
+   **synchronously inside write routes**: the two quality-ladder admin writes
+   (add variant + promote variant), the admin track-edit write, and
+   `POST /api/v1/tracks/import-url` — deliberate exceptions bounded by the same
+   SSRF/timeout guard, not background crawling.
 
 ### Measured playbook (see SOURCE-EXTRACTION-PLAYBOOK.md for the full matrix)
 

@@ -1,6 +1,9 @@
-import { test } from 'node:test';
+import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickRadioCandidates, skeletonTokens, RADIO_CANDIDATE_CAP } from './radio';
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+import { buildApp } from './server';
+import { artistKey, pickRadioCandidates, skeletonTokens, RADIO_CANDIDATE_CAP } from './radio';
 
 interface Row {
   id: string;
@@ -34,6 +37,80 @@ function seeded(seedValue: number): () => number {
 }
 
 const ids = (rows: Row[]) => rows.map((r) => r.id);
+
+/* ── HTTP-level coverage (needs a live database, skipped otherwise) ─────── */
+
+let app: FastifyInstance | null = null;
+let db = false;
+const stamp = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+const created: string[] = [];
+
+before(async () => {
+  if (!process.env.DATABASE_URL) return;
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    db = true;
+  } catch {
+    return;
+  }
+  const instance = await buildApp();
+  await instance.ready();
+  app = instance;
+});
+
+after(async () => {
+  if (!db || !app) return;
+  await prisma.track.deleteMany({ where: { id: { in: created } } }).catch(() => undefined);
+  await app.close();
+});
+
+const withDb = (name: string, fn: () => Promise<void>) =>
+  test(name, async (t) => {
+    if (!db || !app) return t.skip('needs DATABASE_URL');
+    await fn();
+  });
+
+withDb('the radio route finds a same-artist row whose casing and spacing differ', async () => {
+  const artist = `Casefold Artist ${stamp}`;
+  const create = async (suffix: string, artistName: string) => {
+    const slug = `radio-case-${suffix}-${stamp}`;
+    const track = await prisma.track.create({
+      data: {
+        slug,
+        title: `Radio Case ${suffix} ${stamp}`,
+        artistName,
+        streamUrl: `/api/v1/media/${slug}`,
+        sourceId: slug,
+        source: 'LOCAL',
+        searchText: null,
+      },
+    });
+    created.push(track.id);
+    return track;
+  };
+
+  const seedTrack = await create('seed', artist);
+  // The SQL arm used to compare artistName with exact equality, which missed
+  // every imported row carrying the same artist in a different case.
+  const sameArtist = await create('same', `  ${artist.toLowerCase()}  `);
+  const other = await create('other', `Different Artist ${stamp}`);
+
+  const res = await app!.inject({ method: 'GET', url: `/api/v1/tracks/${seedTrack.id}/radio?limit=20` });
+  assert.equal(res.statusCode, 200, res.body);
+  const body = res.json() as { tracks: Array<{ id: string }> };
+  const returned = body.tracks.map((t) => t.id);
+  assert.ok(returned.includes(sameArtist.id), 'case/space-folded artist name is found by the SQL arm');
+  assert.equal(returned.includes(other.id), false, 'an unrelated artist is not returned');
+  assert.equal(returned.includes(seedTrack.id), false, 'the seed itself is never returned');
+});
+
+/* ── pure selection logic ────────────────────────────────────────────────── */
+
+test('artistKey folds case, surrounding and repeated whitespace', () => {
+  assert.equal(artistKey('  Casefold   Artist  '), 'casefold artist');
+  assert.equal(artistKey(null), '');
+  assert.equal(artistKey(undefined), '');
+});
 
 test('skeletonTokens takes the skeleton arm and emits trigrams', () => {
   assert.deepEqual(skeletonTokens('tantei ｜ تانتی ｜ tntx'), ['tnt', 'ntx']);

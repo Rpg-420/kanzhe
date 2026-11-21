@@ -155,6 +155,9 @@ async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHeader: st
       try {
         upstream = await safeFetch(current, {
           redirect: 'manual',
+          // Audio relay is intentionally unbounded at the shared 5 MiB HTML/API
+          // budget; full tracks are streamed through here.
+          maxResponseBytes: 512 * 1024 * 1024,
           headers: rangeHeader ? { ...UPSTREAM_HEADERS, Range: rangeHeader } : UPSTREAM_HEADERS,
           signal: controller.signal,
         });

@@ -46,7 +46,7 @@ export function skeletonTokens(searchText: string | null | undefined): string[] 
 }
 
 /** Case/space-insensitive artist key — most imported rows have no `artistId`. */
-function artistKey(name: string | null | undefined): string {
+export function artistKey(name: string | null | undefined): string {
   return String(name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
@@ -148,7 +148,13 @@ export async function registerRadioRoutes(app: FastifyInstance) {
     if (seed.artistId) arms.push({ artistId: seed.artistId });
     // Same artist by name: the id is null on most imported rows, so without this
     // arm "more from this artist" silently degrades to "random recent tracks".
-    if (seed.artistName) arms.push({ artistName: seed.artistName });
+    // Stored names keep their original casing/spacing, so fold the seed exactly
+    // as the JS scorer does and ask the DB for a case-insensitive substring:
+    // a case-sensitive equality arm misses `casefold artist` for `Casefold Artist`.
+    if (seed.artistName) {
+      const folded = artistKey(seed.artistName);
+      if (folded) arms.push({ artistName: { contains: folded, mode: 'insensitive' } });
+    }
     if (seed.source) arms.push({ source: seed.source });
     // The trigram index on `searchText` makes the token arms cheap; without a
     // corpus (old rows, backfill pending) only the identity arms run.

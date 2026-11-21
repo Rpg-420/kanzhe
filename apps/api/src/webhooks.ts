@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Prisma, Webhook, WebhookDelivery } from '@prisma/client';
 import { prisma } from './db';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
@@ -17,8 +18,44 @@ import { safeFetch } from './lib/safe-fetch';
  * endpoint is visible and recoverable instead of silent. If a `secret` is set,
  * the body is signed with `X-Jamio-Signature: sha256=<hmac>`.
  */
-export type WebhookEvent = 'ingest.completed' | 'download.fulfilled';
-export const WEBHOOK_EVENTS: WebhookEvent[] = ['ingest.completed', 'download.fulfilled'];
+export type WebhookEvent = 'ingest.completed' | 'ingest.partial' | 'ingest.failed' | 'download.fulfilled';
+export const WEBHOOK_EVENTS: WebhookEvent[] = ['ingest.completed', 'ingest.partial', 'ingest.failed', 'download.fulfilled'];
+
+export const DB_UNAVAILABLE_ERROR = 'سرویس موقتاً در دسترس نیست؛ دوباره تلاش کن.';
+
+/**
+ * The dead-letter queue is *exhausted* deliveries, not every FAILED row: a
+ * delivery still inside its backoff window is expected and will be retried.
+ * Shared with the metrics card so the two counts cannot disagree.
+ */
+export const WEBHOOK_DLQ_WHERE: Prisma.WebhookDeliveryWhereInput = {
+  status: 'FAILED',
+  attempts: { gte: MAX_DELIVERY_ATTEMPTS },
+};
+
+/** Narrow DB seam for the two admin read routes (accepts real query args so
+ * tests can assert the DLQ predicate, not a fake that hides it). */
+export interface WebhookReadDb {
+  webhookFindMany(args: Prisma.WebhookFindManyArgs): Promise<Webhook[]>;
+  deliveryCount(args: Prisma.WebhookDeliveryCountArgs): Promise<number>;
+  deliveryFindMany(
+    args: Prisma.WebhookDeliveryFindManyArgs,
+  ): Promise<Array<WebhookDelivery & { webhook: { url: string } }>>;
+}
+
+export const prismaWebhookReadDb: WebhookReadDb = {
+  webhookFindMany: (args) => prisma.webhook.findMany(args) as Promise<Webhook[]>,
+  deliveryCount: (args) => prisma.webhookDelivery.count(args),
+  deliveryFindMany: (args) =>
+    prisma.webhookDelivery.findMany(args) as Promise<Array<WebhookDelivery & { webhook: { url: string } }>>,
+};
+
+export interface WebhookReadRouteOptions {
+  /** Test seam only; production always goes through `requirePermission`. */
+  authorizeRead?: (req: FastifyRequest) => boolean | Promise<boolean>;
+  /** Test seam only; defaults to the real Prisma-backed reads. */
+  db?: WebhookReadDb;
+}
 
 function sign(secret: string, timestamp: string, body: string): string {
   // `sha256=<hex>` is the format the docs promise and the format receivers
@@ -203,12 +240,21 @@ async function requireAdmin(req: { headers: Record<string, string | string[] | u
   return requirePermission(req, 'webhooks', 'write');
 }
 
-export async function registerWebhookRoutes(app: FastifyInstance) {
+export async function registerWebhookRoutes(app: FastifyInstance, options: WebhookReadRouteOptions = {}) {
+  const readDb = options.db ?? prismaWebhookReadDb;
+  const allowedRead = async (req: FastifyRequest) =>
+    options.authorizeRead ? await options.authorizeRead(req) : !!(await requirePermission(req, 'webhooks', 'read'));
   app.get('/api/v1/admin/webhooks', async (req, reply) => {
-    if (!(await requirePermission(req, 'webhooks', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
-    const hooks = await prisma.webhook.findMany({ orderBy: { createdAt: 'desc' } });
-    const failed = await prisma.webhookDelivery.count({ where: { status: 'FAILED' } });
-    return { webhooks: hooks.map(maskWebhook), events: WEBHOOK_EVENTS, failedDeliveries: failed, maxAttempts: MAX_DELIVERY_ATTEMPTS };
+    if (!(await allowedRead(req))) return reply.code(403).send({ error: 'unauthorized' });
+    try {
+      const [hooks, failed] = await Promise.all([
+        readDb.webhookFindMany({ orderBy: { createdAt: 'desc' } }),
+        readDb.deliveryCount({ where: WEBHOOK_DLQ_WHERE }),
+      ]);
+      return { webhooks: hooks.map(maskWebhook), events: WEBHOOK_EVENTS, failedDeliveries: failed, maxAttempts: MAX_DELIVERY_ATTEMPTS };
+    } catch {
+      return reply.code(503).send({ error: DB_UNAVAILABLE_ERROR });
+    }
   });
 
   app.post('/api/v1/admin/webhooks', {
@@ -272,18 +318,22 @@ export async function registerWebhookRoutes(app: FastifyInstance) {
     return { webhook: maskWebhook(webhook) };
   });
 
-  /** The dead-letter queue: FAILED deliveries across every hook, newest first. */
+  /** The dead-letter queue: FAILED deliveries whose attempts are exhausted. */
   app.get('/api/v1/admin/webhooks/deliveries/dead', async (req, reply) => {
-    if (!(await requirePermission(req, 'webhooks', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await allowedRead(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { limit } = (req.query ?? {}) as { limit?: string };
     const take = Math.min(Math.max(Number(limit) || 50, 1), 200);
-    const deliveries = await prisma.webhookDelivery.findMany({
-      where: { status: 'FAILED' },
-      include: { webhook: { select: { url: true } } },
-      orderBy: { createdAt: 'desc' },
-      take,
-    });
-    return { deliveries, maxAttempts: MAX_DELIVERY_ATTEMPTS };
+    try {
+      const deliveries = await readDb.deliveryFindMany({
+        where: WEBHOOK_DLQ_WHERE,
+        include: { webhook: { select: { url: true } } },
+        orderBy: { createdAt: 'desc' },
+        take,
+      });
+      return { deliveries, maxAttempts: MAX_DELIVERY_ATTEMPTS };
+    } catch {
+      return reply.code(503).send({ error: DB_UNAVAILABLE_ERROR });
+    }
   });
 
   /** Retry all due FAILED deliveries now (same work the scheduler tick does). */

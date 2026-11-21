@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   LRCLIB_ENDPOINT,
   MUSICBRAINZ_ENDPOINT,
+  NO_LYRICS,
   buildLrclibUrl,
   parseLrclibJson,
   parseLrcLines,
@@ -12,6 +13,7 @@ import {
   fetchRelease,
   type FetchLike,
 } from './metadata-enrichment';
+import { ResponseTooLargeError, withByteBudget } from './lib/safe-fetch';
 
 /** A tiny injected fetch that records calls — no live network in any test. */
 function recordingFetch(res: Response, calls: Array<{ url: string; init?: RequestInit }> = []): FetchLike {
@@ -86,6 +88,15 @@ test('parseLrcLines expands multiple tags on one line and strips word-level cues
   ]);
 });
 
+test('parseLrcLines expands an optional hours field into seconds', () => {
+  const lines = parseLrcLines('[01:02:03.50]hour\n[00:01:30]minute\n[1:00:00]one-hour');
+  assert.deepEqual(lines, [
+    { at: 90, text: 'minute' },
+    { at: 3600, text: 'one-hour' },
+    { at: 3723.5, text: 'hour' },
+  ]);
+});
+
 test('parseLrcLines returns no cues for plain or missing lyrics', () => {
   assert.deepEqual(parseLrcLines('just plain text'), []);
   assert.deepEqual(parseLrcLines(null), []);
@@ -115,7 +126,7 @@ test('fetchLyrics reports not found on a non-ok response without parsing the bod
     { artistName: 'A', trackName: 'T' },
     { fetch: recordingFetch(jsonResponse({ syncedLyrics: 'ignored' }, 404)) },
   );
-  assert.deepEqual(result, { syncedLyrics: null, plainLyrics: null, lyrics: null, found: false });
+  assert.deepEqual(result, NO_LYRICS);
 });
 
 test('fetchLyrics tolerates a malformed JSON body', async () => {
@@ -127,10 +138,29 @@ test('fetchLyrics tolerates a malformed JSON body', async () => {
   assert.equal(result.found, false);
 });
 
+test('fetchLyrics returns typed not-found when the fetch is rejected', async () => {
+  const rejected: FetchLike = async () => { throw new Error('network down'); };
+  const result = await fetchLyrics({ artistName: 'A', trackName: 'T' }, { fetch: rejected });
+  assert.deepEqual(result, NO_LYRICS);
+});
+
+test('fetchLyrics treats a body over the shared byte budget as not found', async () => {
+  // `withByteBudget` is what every safeFetch response is wrapped in; a capped
+  // body must surface as a typed miss, never as an exception at the caller.
+  const capped = withByteBudget(
+    jsonResponse({ syncedLyrics: '[00:01.00]' + 'x'.repeat(500) }),
+    32,
+  );
+  const result = await fetchLyrics({ artistName: 'A', trackName: 'T' }, { fetch: recordingFetch(capped) });
+  assert.deepEqual(result, NO_LYRICS);
+});
+
 /* ── MusicBrainz-style release fields ────────────────────────────────────── */
 
+const MBID = '3f1c2a7e-9b4d-4c8a-8e21-0d6f5a3b7c90';
+
 const MB_RELEASE = {
-  id: 'release-uid-1',
+  id: MBID,
   title: 'Baran',
   date: '2021-03-04',
   country: 'IR',
@@ -144,7 +174,7 @@ const MB_RELEASE = {
 };
 
 const MUSIC_RELEASE = {
-  mbid: 'release-uid-1',
+  mbid: MBID,
   title: 'Baran',
   artist: 'Hamid Hami feat. Guest',
   releaseDate: '2021-03-04',
@@ -153,7 +183,7 @@ const MUSIC_RELEASE = {
   barcode: '1234567890123',
   trackCount: 12,
   format: 'Digital Media',
-  coverArtUrl: 'https://coverartarchive.org/release/release-uid-1/front',
+  coverArtUrl: `https://coverartarchive.org/release/${MBID}/front`,
 };
 
 test('buildMusicBrainzUrl queries the release endpoint with fmt=json', () => {
@@ -169,14 +199,33 @@ test('buildMusicBrainzUrl supports a barcode-only lookup', () => {
   assert.equal(url.searchParams.get('query'), 'barcode:1234567890123');
 });
 
+test('buildMusicBrainzUrl escapes every Lucene special in artist/title/barcode', () => {
+  const url = new URL(buildMusicBrainzUrl({
+    artist: 'A+B (feat "X")',
+    title: 'T*?',
+    barcode: '1|2&3',
+  }));
+  assert.equal(
+    url.searchParams.get('query'),
+    'artist:"A\\+B \\(feat \\"X\\"\\)" AND release:"T\\*\\?" AND barcode:1\\|2\\&3',
+  );
+  // The doubled operators and the path separator must be escaped too, so a
+  // crafted query cannot add clauses or change the requested resource.
+  const escaped = new URL(buildMusicBrainzUrl({ title: 'a && b || c \\ / ~ ! ^ : {} [] -' }));
+  assert.equal(
+    escaped.searchParams.get('query'),
+    'release:"a \\&\\& b \\|\\| c \\\\ \\/ \\~ \\! \\^ \\: \\{\\} \\[\\] \\-"',
+  );
+});
+
 test('parseMusicBrainzRelease maps artist-credit, date, media and cover art', () => {
   assert.deepEqual(parseMusicBrainzRelease(MB_RELEASE), MUSIC_RELEASE);
 });
 
 test('parseMusicBrainzRelease unwraps a search response and handles missing fields', () => {
-  const minimal = parseMusicBrainzRelease({ releases: [{ id: 'x', title: 'Only Title' }] });
+  const minimal = parseMusicBrainzRelease({ releases: [{ id: MBID, title: 'Only Title' }] });
   assert.deepEqual(minimal, {
-    mbid: 'x',
+    mbid: MBID,
     title: 'Only Title',
     artist: 'Unknown Artist',
     releaseDate: null,
@@ -187,6 +236,18 @@ test('parseMusicBrainzRelease unwraps a search response and handles missing fiel
     format: null,
     coverArtUrl: null,
   });
+});
+
+test('parseMusicBrainzRelease requires a UUID-shaped MBID before building a cover URL', () => {
+  for (const bad of ['release-uid-1', '../../etc/passwd', 'x', MBID.slice(0, -1)]) {
+    assert.equal(
+      parseMusicBrainzRelease({ id: bad, title: 'T', 'cover-art-archive': { front: true } }),
+      null,
+      `unexpected release for ${bad}`,
+    );
+  }
+  // Case is the only flexibility: a real MBID may arrive uppercased.
+  assert.equal(parseMusicBrainzRelease({ id: MBID.toUpperCase(), title: 'T' })?.mbid, MBID.toUpperCase());
 });
 
 test('parseMusicBrainzRelease returns null for empty or invalid payloads', () => {
@@ -215,4 +276,24 @@ test('fetchRelease returns null on a non-ok response or empty result set', async
     await fetchRelease({ title: 'x' }, { fetch: recordingFetch(jsonResponse({ releases: [] })) }),
     null,
   );
+});
+
+test('fetchRelease returns null when the fetch is rejected', async () => {
+  const rejected: FetchLike = async () => { throw new Error('DNS failure'); };
+  assert.equal(await fetchRelease({ title: 'x' }, { fetch: rejected }), null);
+});
+
+test('fetchRelease treats a body over the shared byte budget as not found', async () => {
+  const capped = withByteBudget(jsonResponse({ releases: [MB_RELEASE, { title: 'x'.repeat(500) }] }), 32);
+  assert.equal(await fetchRelease({ title: 'x' }, { fetch: recordingFetch(capped) }), null);
+});
+
+test('withByteBudget enforces the cap while preserving status and headers', async () => {
+  const capped = withByteBudget(jsonResponse({ a: 1 }), 4);
+  assert.equal(capped.status, 200);
+  assert.equal(capped.headers.get('content-type'), 'application/json');
+  await assert.rejects(() => capped.json(), ResponseTooLargeError);
+
+  const under = withByteBudget(jsonResponse({ a: 1 }), 64);
+  assert.deepEqual(await under.json(), { a: 1 });
 });

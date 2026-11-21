@@ -54,7 +54,7 @@ real table.
 | **Per-module ACL** (roles × modules × read/write) | Impersonation, ACL override table |
 | Users list (superadmin) + **role change** + **force-logout** | Tier, ban/mute, device list |
 | Editable tracks (title/artist/cover/feature) | Re-probe stream |
-| **Quality ladder** (`TrackVariant`: probe-gated add/promote/delete, player picker) | Auto-populated variants from crawlers |
+| **Quality ladder** (`TrackVariant`: probe-gated add/promote/delete, player picker) + **auto-populated variants from crawlers** (every resolved stream is recorded via `recordVariant` in `persist`) | — |
 | **Duplicate detection + merge approval queue** (skeleton clusters, audited merge) | Bulk/auto merge |
 | **Playlist porting** (paste a list → fuzzy-match the archive) | Import from Spotify/YouTube URLs |
 | Delete → restorable quarantine | Reason field + bulk restore |
@@ -100,7 +100,7 @@ real table.
 | Entity | Admin surface |
 |---|---|
 | Tracks | full editor (title/artist/album/cover/quality/url), **duplicate merge approval queue** (`GET/POST /api/v1/admin/duplicates*` — skeleton clusters, audited merge), re-probe stream, feature/unfeature, delete → quarantine (restorable) |
-| Artists | alias management (فارسی/لاتین), bio editor, photo, discography re-crawl button, merge into canonical artist |
+| Artists | alias management (فارسی/لاتین), bio editor, photo, merge into canonical artist; **[scaffold/roadmap]** discography re-crawl button (stubbed, not wired end-to-end) |
 | Playlists | platform playlists are admin-owned objects: reorder via drag, cover, share links, schedule publish/unpublish |
 | Quality/URLs | **quality ladder shipped** — every resolved stream kept as a probe-gated `TrackVariant` (`/api/v1/tracks/:id/variants` public, admin add/promote/delete), player quality picker; "re-verify all" job still roadmap |
 | Podcasts | shows/episodes moderation, re-feed now button |

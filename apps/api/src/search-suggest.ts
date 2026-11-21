@@ -32,7 +32,9 @@ export function editDistance(a: string, b: string): number {
 export function suggestCorrection(query: string, candidates: readonly string[]): string | null {
   const needle = normalizeFa(query).trim();
   if (needle.length < 3) return null;
-  const limit = Math.max(1, Math.ceil(needle.length * 0.35));
+  // Forgiving for short typos, but the absolute budget is 3: a longer query
+  // must not drift into unrelated titles just because 35% of it grows.
+  const limit = Math.min(3, Math.max(1, Math.ceil(needle.length * 0.35)));
   let best: { title: string; distance: number } | null = null;
   for (const raw of candidates) {
     const title = normalizeFa(raw).trim();
