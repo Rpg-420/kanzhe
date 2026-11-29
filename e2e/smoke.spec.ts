@@ -16,7 +16,9 @@ test.beforeAll(async ({ request }) => {
 
 test('home renders and the command palette navigates', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(/جامیو موزیک|Jamio Music/);
+  // The shell renders the brand h1 on desktop and the studio tagline h1 on
+  // narrow viewports, so match either rather than one exact string.
+  await expect(page.getByRole('heading', { level: 1 }).first()).toContainText(/جامیو موزیک|Jamio Music|استودیو و پخش زنده موسیقی/);
   await page.waitForLoadState('networkidle');
 
   await page.keyboard.press('Control+k');
