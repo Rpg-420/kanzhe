@@ -231,28 +231,9 @@ export default function PlayerPage() {
     });
   }, [token, loadPlaylists]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target as HTMLElement | null)?.isContentEditable) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.code === 'Space') {
-        if (playerRef.current.current) { e.preventDefault(); playerRef.current.toggle(); }
-      } else if (e.code === 'ArrowRight') {
-        if (playerRef.current.current) { e.preventDefault(); playerRef.current.skipBy(10); }
-      } else if (e.code === 'ArrowLeft') {
-        if (playerRef.current.current) { e.preventDefault(); playerRef.current.skipBy(-10); }
-      } else if (e.key === 'n' || e.key === 'N') {
-        if (playerRef.current.current) { e.preventDefault(); playerRef.current.next(); }
-      } else if (e.key === 'p' || e.key === 'P') {
-        if (playerRef.current.current) { e.preventDefault(); playerRef.current.prev(); }
-      } else if (e.key === 'l' || e.key === 'L') {
-        if (playerRef.current.current) { e.preventDefault(); setShowLyrics((v) => !v); }
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  // Transport keys (Space, ←/→, Shift+N/P, M) are owned by the player in
+  // player.tsx. This page used to add a second, unguarded set — ArrowRight then
+  // seeked 10+10+15s and Space toggled twice. Only the page-level extras live here.
 
   useEffect(() => {
     void api.get<{ announcement?: { text: string; level: 'info' | 'warning' } | null }>('/config').then((res) => {
@@ -408,22 +389,16 @@ export default function PlayerPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [showLyrics, showNowPlaying, queueOpen, pinsOpen, soundOpen]);
 
-  // Keyboard transport (ignored while typing in a field).
+  // Page-level shortcut only: the lyrics pane. Transport is the player's.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
-      if (e.key === ' ') {
-        // A focused button/link already activates on Space, and a dialog owns its
-        // own keys — handling it here would toggle playback a second time.
-        const active = document.activeElement as HTMLElement | null;
-        const owned = (node: HTMLElement | null) =>
-          !!node?.closest('button, a, [role="button"], [role="dialog"], dialog, [contenteditable="true"]');
-        if (owned(el) || owned(active)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
-        playerRef.current.toggle();
-      } else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'L') playerRef.current.skipBy(15);
-      else if (e.key === 'ArrowLeft' || e.key === 'j' || e.key === 'J') playerRef.current.skipBy(-15);
+        setShowLyrics((v) => !v);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
