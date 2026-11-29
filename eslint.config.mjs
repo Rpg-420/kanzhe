@@ -30,6 +30,11 @@ export default tseslint.config(
       '**/*.d.ts',
       '**/*.tsbuildinfo',
       'apps/api/prisma/generated/**',
+      // Vendored upstream detector (MIT code / CC BY 4.0 rules), kept verbatim
+      // with its notices under scripts/unslop/ — do not reformat or gate it.
+      'scripts/unslop/**',
+      '**/.agents/**',
+      '**/.opencode/**',
     ],
   },
 
