@@ -499,7 +499,7 @@ in `apps/api/prisma`.
 | `CORS_ORIGINS`               | active       | documented            | `apps/api/src/lib/origin.ts`, `apps/api/src/server.ts`                                                                                                                                   |
 | `DATABASE_URL`               | active       | documented            | `apps/api/prisma/schema.prisma`, `apps/api/scripts/migrate.ts`, `apps/api/src/room-bus.ts`                                                                                               |
 | `DIRECT_URL`                 | —            | code-only             | `apps/api/src/room-bus.ts`                                                                                                                                                               |
-| `FFMPEG_PATH`                | commented    | documented (optional) | `apps/api/src/admin-ops.ts`, `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts`                                                                                         |
+| `FFMPEG_PATH`                | commented    | documented (optional) | `apps/api/src/admin-ops.ts`, `apps/api/src/discover.ts`, `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts`                                                             |
 | `GOOGLE_CLIENT_ID`           | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                  |
 | `GOOGLE_CLIENT_SECRET`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                  |
 | `GOOGLE_OAUTH_REDIRECT_URI`  | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                  |
@@ -537,9 +537,9 @@ in `apps/api/prisma`.
 | `TELEGRAM_BOT_USERNAME`      | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                  |
 | `TRUST_PROXY`                | active       | documented            | `apps/api/src/server.ts`                                                                                                                                                                 |
 | `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                                                                                                                       |
-| `YTDLP_PATH`                 | —            | code-only             | `apps/api/src/admin-ops.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                              |
+| `YTDLP_PATH`                 | commented    | documented (optional) | `apps/api/src/admin-ops.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                              |
 
-- documented: 22 · code-only: 21 · optional (commented in the example): 18 · example-only/unused: 2
+- documented: 23 · code-only: 20 · optional (commented in the example): 19 · example-only/unused: 2
 
 Code-only variables (referenced but missing from `.env.example`):
 
@@ -563,7 +563,6 @@ Code-only variables (referenced but missing from `.env.example`):
 - `SMOKE_API`
 - `TELEGRAM_BOT_USERNAME`
 - `WEB_BASE`
-- `YTDLP_PATH`
 
 Documented but never read by the API or its scripts (Prisma-invisible or stale):
 
