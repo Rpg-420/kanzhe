@@ -38,6 +38,24 @@ npx tsc --noEmit -p apps/mobile/tsconfig.json   # the Expo app's only typecheck
 cd apps/desktop && npm run tauri:dev            # needs Rust + the Tauri CLI (see its README)
 ```
 
+### Running the Expo app on a USB phone
+
+The dev build talks to Metro and to the API over `adb reverse`, so the phone needs
+no LAN address and the API can stay on the laptop's `localhost`:
+
+```bash
+adb reverse tcp:8081 tcp:8081 && adb reverse tcp:4001 tcp:4001
+cd apps/mobile
+EXPO_PUBLIC_API_URL=http://localhost:4001 npx expo start --dev-client
+adb shell am start -n ir.jamiomusic.mobile/.MainActivity
+```
+
+`EXPO_PUBLIC_API_URL` is inlined at bundle time, so changing it needs a Metro
+restart (`--clear` if the old value sticks). If bundling fails with
+`Cannot find module 'expo/config'`, `apps/mobile/babel.config.js` is missing or
+was removed — it exists because npm workspaces hoists `babel-preset-expo` to the
+repo root while `expo` stays in `apps/mobile/node_modules`.
+
 ## Keeping docs/STATUS.md honest
 
 `docs/STATUS.md` is generated, never written by hand. After you change anything it
