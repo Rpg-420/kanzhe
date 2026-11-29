@@ -520,7 +520,17 @@ export async function replayOfflineActions(options: ReplayOptions = {}): Promise
       changed = true;
       continue;
     }
-    if (status === 401) summary.authRequired = true;
+    // A rejected token is not a semantic rejection: the server never processed
+    // the action, so it must NOT be counted as dropped. The missing-token case
+    // above already keeps the action; this keeps it too and backs off, so signing
+    // in again replays everything. Dropping here used to lose every offline
+    // like/play the moment the session expired, into the conflicts bucket only.
+    if (status === 401) {
+      summary.authRequired = true;
+      remaining.push({ ...action, nextAttemptAt: now + RETRY_BASE_MS });
+      changed = true;
+      continue;
+    }
 
     if (status === 429 || status >= 500) {
       const attempts = action.attempts + 1;
