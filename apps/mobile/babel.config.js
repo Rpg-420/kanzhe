@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports, no-undef */
 /**
  * The monorepo puts `babel-preset-expo` at the repo root (npm workspaces hoists
  * it), but that preset resolves `expo/config` relative to its own location, and
