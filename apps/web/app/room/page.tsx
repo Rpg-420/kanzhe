@@ -434,6 +434,17 @@ export default function RoomPage() {
                     <span style={{ display: 'flex', gap: 6 }}>
                       <button
                         style={btnGhost}
+                        onClick={() => {
+                          if (window.confirm(tr('confirmTransferHost', { name: m.displayName }))) {
+                            void api('/api/v1/rooms/transfer', { userId: m.id });
+                          }
+                        }}
+                        aria-label={`${tr('transferHostAction')}: ${m.displayName}`}
+                      >
+                        {tr('transferHostAction')}
+                      </button>
+                      <button
+                        style={btnGhost}
                         onClick={() => api(`/api/v1/rooms/members/${encodeURIComponent(m.id)}/mute`, { muted: !m.muted })}
                         aria-label={`${m.muted ? tr('unmuteAction') : tr('muteAction')}: ${m.displayName}`}
                       >
@@ -450,6 +461,18 @@ export default function RoomPage() {
                   </div>
                 ))}
               </div>
+            )}
+            {/* Host-only, and available to a solo host too: closing is the only
+                way to clean up a room after a session. */}
+            {isHost && (
+              <button
+                style={{ ...btnGhost, marginTop: 10 }}
+                onClick={() => {
+                  if (window.confirm(tr('confirmCloseRoom'))) void api('/api/v1/rooms/close');
+                }}
+              >
+                {tr('closeRoomAction')}
+              </button>
             )}
           </section>
 

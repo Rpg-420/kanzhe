@@ -46,7 +46,7 @@ import { registerCommentRoutes } from './comments';
 import { registerPlaylistRuleRoutes } from './playlist-rules';
 import { registerTelegramRoutes } from './telegram';
 import { startScheduler } from './scheduler';
-import { startRoomBus } from './room-bus';
+import { startRoomBus, closeRoomBus } from './room-bus';
 import { registerRecommendationRoutes } from './recommendations';
 import { registerSearchInsightRoutes } from './search-insights';
 import { registerReactionRoutes } from './reactions';
@@ -292,6 +292,13 @@ await registerLiveRadioRoutes(app);
   if (docsEnabled) {
     await app.register(swaggerUi, { routePrefix: '/docs' });
   }
+
+  // Release the room-bus connections when the app closes. The publish client is
+  // opened lazily by the first room mutation and nothing used to close it, so a
+  // graceful shutdown — and any test that touched a room — never settled.
+  app.addHook('onClose', async () => {
+    await closeRoomBus();
+  });
 
   return app;
 }

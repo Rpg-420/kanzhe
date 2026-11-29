@@ -10,13 +10,13 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 8     |
-| Test files         | 100   |
-| API routes         | 269   |
+| Test files         | 101   |
+| API routes         | 271   |
 | Route source files | 53    |
 | Migrations         | 19    |
 | Env var names      | 45    |
-| i18n keys (fa)     | 833   |
-| i18n keys (en)     | 833   |
+| i18n keys (fa)     | 837   |
+| i18n keys (en)     | 837   |
 | i18n drift         | 0     |
 
 ## Workspaces
@@ -25,7 +25,7 @@ From the root `package.json` `workspaces` globs.
 
 | Path                 | Package                 | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | -------------------- | ----------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 70         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 71         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`       | `@jamiomusic/desktop`   | 0.1.0   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`        | `@jamiomusic/mobile`    | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`           | `@jamiomusic/web`       | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
@@ -37,11 +37,11 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx`, `*.test.mjs` or `*.spec.ts` outside dependency, build and
-test-output directories. Listed, not executed — `100` file(s) in total, including Playwright E2E specs.
+test-output directories. Listed, not executed — `101` file(s) in total, including Playwright E2E specs.
 
 | Workspace            | Test files |
 | -------------------- | ---------- |
-| `apps/api`           | 70         |
+| `apps/api`           | 71         |
 | `apps/desktop`       | 3          |
 | `apps/mobile`        | 0          |
 | `apps/web`           | 0          |
@@ -51,7 +51,7 @@ test-output directories. Listed, not executed — `100` file(s) in total, includ
 | `packages/ui`        | 1          |
 | _repo root / other_  | 7          |
 
-<details><summary><code>apps/api</code> — 70 file(s)</summary>
+<details><summary><code>apps/api</code> — 71 file(s)</summary>
 
 - apps/api/src/account-delete.test.ts
 - apps/api/src/account.test.ts
@@ -107,6 +107,7 @@ test-output directories. Listed, not executed — `100` file(s) in total, includ
 - apps/api/src/retention.test.ts
 - apps/api/src/room-bus.test.ts
 - apps/api/src/room-presence.test.ts
+- apps/api/src/rooms-host.test.ts
 - apps/api/src/route-contract.test.ts
 - apps/api/src/scheduler.test.ts
 - apps/api/src/search-insights.test.ts
@@ -181,7 +182,7 @@ Tests outside any workspace:
 
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 269 route(s)
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 271 route(s)
 across 53 file(s).
 
 | Source file                         | Method | Path                                             |
@@ -362,6 +363,7 @@ across 53 file(s).
 | `apps/api/src/rooms-ws.ts`          | GET    | `/api/v1/rooms/ws`                               |
 | `apps/api/src/rooms.ts`             | GET    | `/api/v1/rooms`                                  |
 | `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms`                                  |
+| `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/close`                            |
 | `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/join`                             |
 | `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/leave`                            |
 | `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/members/:userId/kick`             |
@@ -372,6 +374,7 @@ across 53 file(s).
 | `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/queue`                            |
 | `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/queue/:itemId/vote`               |
 | `apps/api/src/rooms.ts`             | GET    | `/api/v1/rooms/state`                            |
+| `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/transfer`                         |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/artists`                                |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/artists/by-id/:id`                      |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/artists/by-slug/:slug`                  |
@@ -581,7 +584,7 @@ the English catalog must match it key-for-key.
 
 | Catalog                | Keys |
 | ---------------------- | ---- |
-| `fa` (source of truth) | 833  |
-| `en`                   | 833  |
+| `fa` (source of truth) | 837  |
+| `en`                   | 837  |
 
-Parity: **clean** — both catalogs hold the same 833 keys.
+Parity: **clean** — both catalogs hold the same 837 keys.

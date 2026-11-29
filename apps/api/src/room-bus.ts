@@ -126,6 +126,22 @@ export async function publishRoomEvent(event: RoomBusEvent): Promise<void> {
   }
 }
 
+/**
+ * Release the bus connections. A listening replica's stop() already closes both
+ * clients; this also covers the publish-only connection that the first REST
+ * mutation opens, which used to stay open until the process died — so a
+ * graceful shutdown (and any test that touches a room) never settled.
+ */
+export async function closeRoomBus(): Promise<void> {
+  if (stopCurrent) {
+    stopCurrent();
+    return;
+  }
+  const client = publishClient;
+  publishClient = null;
+  if (client) await client.end().catch(() => {});
+}
+
 async function superviseListen(connection: string, runId: number, isActive: () => boolean): Promise<void> {
   let failures = 0;
   while (isActive()) {

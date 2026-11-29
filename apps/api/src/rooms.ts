@@ -372,4 +372,51 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     if (member) await broadcastRoom(member.roomId);
     return { ok: true };
   });
+
+  /**
+   * Hand the room to another member. Hosting was frozen at creation: a host who
+   * wanted out could only close the tab, which left the room unmoderatable —
+   * nobody could advance the queue, mute or kick — with no way to pass it on.
+   */
+  app.post('/api/v1/rooms/transfer', async (req, reply) => {
+    const user = await writer(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const room = await hostRoom(user.id);
+    if (!room) return reply.code(403).send({ error: 'فقط میزبان می‌تواند میزبانی را منتقل کند.' });
+    const body = roomBody(req.body);
+    if (!body || typeof body.userId !== 'string' || !body.userId) {
+      return reply.code(400).send({ error: 'userId لازم است.' });
+    }
+    const targetId = body.userId;
+    if (targetId === user.id) return reply.code(400).send({ error: 'میزبان همین حالاست.' });
+    const target = await prisma.roomMember.findUnique({ where: { userId: targetId } });
+    if (!target || target.roomId !== room.id) return reply.code(404).send({ error: 'عضو پیدا نشد.' });
+    await prisma.room.update({ where: { id: room.id }, data: { hostId: targetId } });
+    // Other replicas hold a cached snapshot; tell them the host changed.
+    void publishRoomEvent({ kind: 'room', roomId: room.id });
+    await broadcastRoom(room.id);
+    return { ok: true, hostId: targetId };
+  });
+
+  /**
+   * Host ends the room for everyone. Members, queue and chat cascade with the
+   * row, so this is the only way to clean up after a session (everyone leaving
+   * one by one used to leave orphaned rooms behind until the hourly sweep).
+   */
+  app.post('/api/v1/rooms/close', async (req, reply) => {
+    const user = await writer(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const room = await hostRoom(user.id);
+    if (!room) return reply.code(403).send({ error: 'فقط میزبان می‌تواند اتاق را ببندد.' });
+    const members = await prisma.roomMember.findMany({ where: { roomId: room.id }, select: { userId: true } });
+    await prisma.room.delete({ where: { id: room.id } });
+    // Close every socket immediately: a deleted room must not keep streaming
+    // snapshots to people who are still connected.
+    for (const m of members) {
+      setMemberMuted(room.id, m.userId, false);
+      closeSocketsForUser(m.userId, 4404, 'room closed');
+      void publishRoomEvent({ kind: 'kick', userId: m.userId, code: 4404, reason: 'room closed' });
+    }
+    return { ok: true };
+  });
 }
