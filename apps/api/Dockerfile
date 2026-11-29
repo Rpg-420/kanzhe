@@ -1,6 +1,20 @@
 # Jamio Music API — runs the TypeScript source through tsx (no build step).
 FROM node:22-slim
 
+# Playback needs two external binaries and neither lived in this image, so a
+# docker-compose deployment could not resolve a single external stream (every
+# import/proxy call answered 503) while the same checkout worked on a laptop
+# that happened to have them on PATH.
+#   yt-dlp  — resolves audio URLs (imports, live-radio previews, the yt proxy)
+#   ffmpeg  — loudness, and remuxing HLS-only sources to progressive MP3
+# The upstream zipapp needs python3; Debian's own yt-dlp package is far too old
+# to survive YouTube's player changes.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg python3 \
+ && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
+ && chmod a+rx /usr/local/bin/yt-dlp \
+ && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 # Workspace manifests first, for better layer caching. npm ci validates the
