@@ -13,12 +13,14 @@ export const API = raw.replace(/\/+$/, '');
 
 export const isConfigured = API.length > 0;
 
-export function apiUrl(path: string): string {
+export function apiUrl(path: string | null | undefined): string {
+  if (!path) return API;
   return `${API}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
 /** Media URLs may already be absolute; the proxy path is relative. */
-export function absoluteUrl(url: string): string {
+export function absoluteUrl(url: string | null | undefined): string {
+  if (!url) return '';
   return /^https?:\/\//i.test(url) ? url : apiUrl(url);
 }
 

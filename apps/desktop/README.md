@@ -99,5 +99,27 @@ npx tauri icon path/to/logo.png   # writes the full png/ico/icns set
 scripts/styles, and the remote app is governed by the web app's own CSP headers
 (see `apps/web/next.config.mjs`).
 
+Why `'unsafe-inline'` is still present in **both** `script-src` and `style-src`
+(`src-tauri/tauri.conf.json`):
+
+- Tauri injects this policy only into assets it serves itself (the bundled
+  `dist/index.html` address screen). A hosted player responds with Next's own
+  CSP headers, so the two inline scripts in `apps/web/app/layout.tsx` (theme
+  restore at line 100, service-worker registration at line 109) are **not**
+  governed by this string. They run under the policy in `next.config.mjs`,
+  which must also keep `'unsafe-inline'` for Next's inline hydration/bootstrap
+  scripts — those are generated per page and cannot be pinned to fixed hashes.
+- `style-src 'unsafe-inline'` is needed by the address screen's single inline
+  `<style>` block (`dist/index.html`, lines 7–34). Tauri auto-generates
+  SHA-256 hashes for bundled inline `<script>` elements, but **not** for inline
+  styles, so removing it would leave the bundled screen unstyled.
+- `tauri.conf.json` is parsed with `deny_unknown_fields` and the `config-json5`
+  feature is not enabled, so a comment key or `//` comment inside the JSON
+  would break both Tauri and `scripts/config.test.ts`. This section is the
+  in-repo rationale for that line.
+
+No executable escape hatch is granted: `'unsafe-eval'` is absent, and sources
+stay restricted to `'self'` (plus `ipc:` for Tauri's IPC bridge).
+
 The env contract is identical to the web app (`NEXT_PUBLIC_API_URL` for the web
 build, API on `:4001`).

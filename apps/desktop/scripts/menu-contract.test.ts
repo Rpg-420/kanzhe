@@ -31,6 +31,19 @@ test('native menu/tray/media keys all drive a selector that exists in the web pl
   }
 });
 
+test('native play/pause never toggles a raw <audio> element', () => {
+  // Pages without the home transport (/profile, /karaoke, /podcasts, ...) must
+  // not have a hidden deck toggled behind the player engine's back.
+  assert.ok(
+    !main.includes("querySelector('audio')"),
+    'the native JS must not fall back to a raw <audio> element',
+  );
+  assert.ok(
+    main.includes("new CustomEvent('jm-native-transport',{detail:'play-pause'})"),
+    'the web player needs the jm-native-transport fallback event',
+  );
+});
+
 test('menu ids are dispatched by the registered menubar listener and the tray', () => {
   for (const id of ['change-server', 'show-window', 'play-pause', 'next-track', 'prev-track', 'cycle-quality', 'quit']) {
     const constant = id.replace(/-/g, '_').toUpperCase();
@@ -75,7 +88,7 @@ test('folder IPC has local-only plugin capabilities plus caller-origin/root guar
     assert.ok(main.includes(`window: WebviewWindow`), `${command} cannot validate its caller origin`);
   }
   assert.ok(
-    main.includes('generate_handler![pick_music_folder, scan_music_folder]'),
+    main.includes('generate_handler![pick_music_folder, scan_music_folder'),
     'both import commands must be reachable from the webview',
   );
   assert.match(cargo, /tauri-plugin-dialog\s*=\s*\{\s*version\s*=\s*"2"/);

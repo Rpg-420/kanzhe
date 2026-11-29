@@ -25,6 +25,11 @@ test('beforeDevCommand resolves to the repository root', () => {
   assert.ok(fs.existsSync(path.join(resolved, 'package.json')), `cwd is not the repo root: ${resolved}`);
 });
 
+// 'unsafe-inline' is deliberate here, not an oversight: the full rationale
+// (bundled address-screen inline style, and the web layout scripts at
+// apps/web/app/layout.tsx:100,109 which are governed by Next's own CSP) lives
+// in apps/desktop/README.md under "CSP". This JSON cannot hold a comment:
+// Tauri's config deserializer uses deny_unknown_fields and JSON5 is disabled.
 test('the Tauri CSP has exact, narrow directives and no executable escape hatches', () => {
   const csp = conf.app.security?.csp ?? '';
   const directives = new Map<string, string[]>();

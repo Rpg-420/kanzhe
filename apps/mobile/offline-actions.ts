@@ -8,7 +8,6 @@
  * file. Legacy rows that captured credentials are dropped and their files are
  * rewritten; legacy rows without credentials become anonymous-owned rows.
  */
-// @ts-ignore installed with `npx expo install expo-file-system`
 import * as FileSystem from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { apiUrl, STORAGE_KEYS } from './src/config';

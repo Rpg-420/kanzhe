@@ -13,7 +13,9 @@
       "resizeMode": "contain",
       "backgroundColor": "#0b0d10"
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "android": {
       "package": "ir.jamiomusic.mobile",
       "versionCode": 1,
@@ -26,6 +28,10 @@
       "bundleIdentifier": "ir.jamiomusic.mobile",
       "supportsTablet": true,
       "buildNumber": "1"
-    }
+    },
+    "plugins": [
+      "expo-asset",
+      "expo-font"
+    ]
   }
 }

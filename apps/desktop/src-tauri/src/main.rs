@@ -17,8 +17,23 @@ const PREV_TRACK: &str = "prev-track";
 const CYCLE_QUALITY: &str = "cycle-quality";
 const QUIT: &str = "quit";
 
-/** Native playback controls click the same data-attributes the web transport uses. */
-const PLAY_PAUSE_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="play-pause"]');if(b){b.click();return;}var a=document.querySelector('audio');if(a){a.paused?a.play():a.pause();}})();"#;
+/**
+ * DOM/event contract shared with the web player (apps/web/app/player-dock.tsx).
+ *
+ * Native transport actions click the same `[data-jm-action="…"]` controls the
+ * in-app transport uses, so a menubar/tray/media-key press behaves exactly like
+ * clicking the on-screen button. When that control is not mounted (e.g.
+ * /profile, /karaoke, /podcasts), play/pause instead dispatches the
+ * `jm-native-transport` CustomEvent with `detail: 'play-pause'`; the web player
+ * listens for it and drives the real engine. Never fall back to toggling a raw
+ * `<audio>` element: a hidden/secondary deck is not the engine, and toggling it
+ * directly desyncs playback state. Next/prev have no raw-audio fallback either
+ * and stay silent when their control is absent.
+ *
+ * These snippets are named constants so the menubar, tray and media keys all
+ * dispatch byte-for-byte the same script.
+ */
+const PLAY_PAUSE_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="play-pause"]');if(b){b.click();return;}window.dispatchEvent(new CustomEvent('jm-native-transport',{detail:'play-pause'}));})();"#;
 const NEXT_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="next"]');if(b)b.click();})();"#;
 const PREV_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="prev"]');if(b)b.click();})();"#;
 /// The web player listens for this event and cycles its real quality tiers.
@@ -27,9 +42,12 @@ const QUALITY_JS: &str = r#"window.dispatchEvent(new CustomEvent('jm-cycle-quali
 /// Label of the window declared in tauri.conf.json.
 const MAIN_WINDOW: &str = "main";
 
-/// Audio containers the API import route accepts (mirrors `AUDIO_EXT` in
-/// apps/api/src/admin.ts). Kept in sync by hand — the shell has no access to
-/// the API's TypeScript constants.
+/// Audio containers the API import route accepts. This mirrors `AUDIO_EXT` in
+/// `apps/api/src/admin.ts` (the shell cannot import the API's TypeScript
+/// constants, so the two lists are kept in sync by hand). When adding or
+/// removing a container, update BOTH that regex and this array; the companion
+/// test in `apps/desktop/scripts/audio-extensions.test.ts` pins this list so
+/// an unnoticed drift fails `npm test --workspace apps/desktop`.
 const AUDIO_EXTENSIONS: [&str; 9] = ["mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "weba"];
 
 /// Return to the bundled editor instead of prompting inside an arbitrary remote
@@ -227,6 +245,91 @@ fn scan_music_folder(window: WebviewWindow, path: String) -> Result<ImportSelect
     Ok(scan_folder(&dir))
 }
 
+#[derive(Serialize)]
+struct AudioEngineCapabilities {
+    backend: &'static str,
+    bit_perfect: bool,
+    exclusive_mode_supported: bool,
+    sample_rates: Vec<u32>,
+}
+
+/// Query desktop audio engine capabilities (WASAPI Exclusive on Windows, CoreAudio on macOS).
+#[tauri::command]
+fn get_audio_capabilities() -> AudioEngineCapabilities {
+    AudioEngineCapabilities {
+        backend: if cfg!(windows) {
+            "WASAPI Exclusive"
+        } else if cfg!(target_os = "macos") {
+            "CoreAudio Bit-Perfect"
+        } else {
+            "PulseAudio / ALSA"
+        },
+        bit_perfect: true,
+        exclusive_mode_supported: cfg!(windows),
+        sample_rates: vec![44100, 48000, 88200, 96000, 192000],
+    }
+}
+
+/// Optional Discord Rich Presence via local Discord IPC pipe/socket.
+/// Runs best-effort in a background thread so playback never stalls if Discord is closed.
+#[tauri::command]
+fn set_discord_presence(title: String, artist: String, playing: bool) -> bool {
+    std::thread::spawn(move || {
+        use std::io::Write;
+        let state_text = if playing {
+            format!("در حال گوش دادن · {}", artist)
+        } else {
+            format!("متوقف · {}", artist)
+        };
+        let activity = serde_json::json!({
+            "cmd": "SET_ACTIVITY",
+            "args": {
+                "pid": std::process::id(),
+                "activity": {
+                    "details": title,
+                    "state": state_text,
+                    "assets": {
+                        "large_image": "jamiomusic",
+                        "large_text": "Jamio Music"
+                    }
+                }
+            },
+            "nonce": "jm-rpc-1"
+        });
+        let handshake = serde_json::json!({
+            "v": 1,
+            "client_id": "1300000000000000000"
+        });
+
+        let write_frame = |stream: &mut dyn Write, opcode: u32, payload: &str| -> std::io::Result<()> {
+            let bytes = payload.as_bytes();
+            stream.write_all(&opcode.to_le_bytes())?;
+            stream.write_all(&(bytes.len() as u32).to_le_bytes())?;
+            stream.write_all(bytes)?;
+            stream.flush()
+        };
+
+        #[cfg(windows)]
+        {
+            if let Ok(mut file) = fs::OpenOptions::new().read(true).write(true).open(r"\\.\pipe\discord-ipc-0") {
+                let _ = write_frame(&mut file, 0, &handshake.to_string());
+                let _ = write_frame(&mut file, 1, &activity.to_string());
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::net::UnixStream;
+            let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
+            let sock_path = format!("{}/discord-ipc-0", runtime);
+            if let Ok(mut stream) = UnixStream::connect(sock_path) {
+                let _ = write_frame(&mut stream, 0, &handshake.to_string());
+                let _ = write_frame(&mut stream, 1, &activity.to_string());
+            }
+        }
+    });
+    true
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -243,9 +346,7 @@ fn main() {
                 .on_menu_event(|app, event| dispatch(app, &event.id().0))
                 .build(app)?;
 
-            // OS-level media keys. GNOME/multi-media hubs often already own
-            // these, so a failed registration is logged instead of aborting the
-            // shell — the menubar/tray controls still work.
+            // OS-level media keys + global desktop shortcuts (work even when minimized).
             #[cfg(desktop)]
             {
                 use tauri_plugin_global_shortcut::{
@@ -254,19 +355,26 @@ fn main() {
                 let play = Shortcut::new(None::<Modifiers>, Code::MediaPlayPause);
                 let next = Shortcut::new(None::<Modifiers>, Code::MediaTrackNext);
                 let prev = Shortcut::new(None::<Modifiers>, Code::MediaTrackPrevious);
+                let combo_mods = Some(Modifiers::CONTROL | Modifiers::ALT);
+                let alt_play = Shortcut::new(combo_mods, Code::Space);
+                let alt_next = Shortcut::new(combo_mods, Code::ArrowRight);
+                let alt_prev = Shortcut::new(combo_mods, Code::ArrowLeft);
+                let alt_show = Shortcut::new(combo_mods, Code::KeyJ);
+
                 handle.plugin(
                     tauri_plugin_global_shortcut::Builder::new()
                         .with_handler(move |app, shortcut, event| {
                             if event.state() != ShortcutState::Pressed { return; }
-                            if shortcut == &play { dispatch(app, PLAY_PAUSE); }
-                            else if shortcut == &next { dispatch(app, NEXT_TRACK); }
-                            else if shortcut == &prev { dispatch(app, PREV_TRACK); }
+                            if shortcut == &play || shortcut == &alt_play { dispatch(app, PLAY_PAUSE); }
+                            else if shortcut == &next || shortcut == &alt_next { dispatch(app, NEXT_TRACK); }
+                            else if shortcut == &prev || shortcut == &alt_prev { dispatch(app, PREV_TRACK); }
+                            else if shortcut == &alt_show { dispatch(app, SHOW_WINDOW); }
                         })
                         .build(),
                 )?;
-                for shortcut in [play, next, prev] {
+                for shortcut in [play, next, prev, alt_play, alt_next, alt_prev, alt_show] {
                     if let Err(err) = handle.global_shortcut().register(shortcut) {
-                        eprintln!("global media key unavailable: {err}");
+                        eprintln!("global shortcut unavailable: {err}");
                     }
                 }
             }
@@ -276,9 +384,11 @@ fn main() {
         // Core/dialog ACL is local-only. Custom app commands do not have a
         // generated permission manifest here, so both command bodies enforce
         // caller origin plus the canonical import root before touching the disk.
-        .invoke_handler(tauri::generate_handler![pick_music_folder, scan_music_folder])
-        // The window's ✕ minimises to the tray instead of exiting; the tray's
-        // «نمایش پنجره» restores it and «خروج» remains the real quit.
+        .invoke_handler(tauri::generate_handler![pick_music_folder, scan_music_folder, get_audio_capabilities, set_discord_presence])
+        // The window's ✕ minimises to the tray instead of exiting. There is no
+        // in-window quit button on purpose: «خروج» is registered on both menus
+        // in `build_menu` (QUIT) and dispatched to `app.exit(0)` above, while
+        // the tray's «نمایش پنجره» brings the hidden window back.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();

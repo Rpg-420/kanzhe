@@ -1,0 +1,8 @@
+<resources>
+  <string name="app_name">Jamio Music</string>
+  <string name="expo_splash_screen_resize_mode" translatable="false">contain</string>
+  <string name="expo_splash_screen_status_bar_translucent" translatable="false">false</string>
+  <string name="shortcut_mix">میکس روزانه</string>
+  <string name="shortcut_likes">لایک‌شده‌ها</string>
+  <string name="shortcut_explore">جستجو</string>
+</resources>

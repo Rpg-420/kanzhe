@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut
+    android:shortcutId="daily_mix"
+    android:enabled="true"
+    android:icon="@mipmap/ic_launcher"
+    android:shortcutShortLabel="@string/shortcut_mix">
+    <intent
+      android:action="android.intent.action.VIEW"
+      android:targetPackage="ir.jamiomusic.mobile"
+      android:targetClass="ir.jamiomusic.mobile.MainActivity"
+      android:data="jamiomusic://mix" />
+  </shortcut>
+  <shortcut
+    android:shortcutId="liked_tracks"
+    android:enabled="true"
+    android:icon="@mipmap/ic_launcher"
+    android:shortcutShortLabel="@string/shortcut_likes">
+    <intent
+      android:action="android.intent.action.VIEW"
+      android:targetPackage="ir.jamiomusic.mobile"
+      android:targetClass="ir.jamiomusic.mobile.MainActivity"
+      android:data="jamiomusic://likes" />
+  </shortcut>
+  <shortcut
+    android:shortcutId="explore_search"
+    android:enabled="true"
+    android:icon="@mipmap/ic_launcher"
+    android:shortcutShortLabel="@string/shortcut_explore">
+    <intent
+      android:action="android.intent.action.VIEW"
+      android:targetPackage="ir.jamiomusic.mobile"
+      android:targetClass="ir.jamiomusic.mobile.MainActivity"
+      android:data="jamiomusic://explore" />
+  </shortcut>
+</shortcuts>
