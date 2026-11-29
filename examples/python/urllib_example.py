@@ -31,7 +31,7 @@ def api(path, payload=None):
 
 def main():
     if not KEY:
-        raise SystemExit("Set JAMIO_API_KEY to a jamk_… key (personal:read is needed for playlists).")
+        raise SystemExit("Set JAMIO_API_KEY to a jamk_… key (personal:write is needed for playlists).")
 
     # 1) Search tracks — GET /api/v1/tracks?q=
     query = urllib.parse.urlencode({"q": QUERY, "limit": 5})
@@ -46,7 +46,7 @@ def main():
     else:
         print("track detail: no results; set JAMIO_TRACK_ID to inspect a known track.")
 
-    # 3) Create a playlist — POST /api/v1/playlists (needs the personal:read scope)
+    # 3) Create a playlist — POST /api/v1/playlists (needs the personal:write scope)
     playlist = api(
         "/api/v1/playlists",
         {"title": "API example playlist", "description": "Created with urllib", "isPublic": False},

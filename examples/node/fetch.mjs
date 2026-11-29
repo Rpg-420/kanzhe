@@ -1,11 +1,11 @@
 // Jamio Music public API — Node 22+ native fetch + x-api-key.
 // Run: JAMIO_API_KEY='jamk_…' node examples/node/fetch.mjs
-// See examples/README.md for the required personal:read scope.
+// See examples/README.md for the required personal:write scope.
 
 const base = (process.env.JAMIO_API_URL ?? 'http://localhost:4001').replace(/\/$/, '');
 const key = process.env.JAMIO_API_KEY;
 if (!key) {
-  console.error('JAMIO_API_KEY is required (a jamk_… key with personal:read for playlists).');
+  console.error('JAMIO_API_KEY is required (a jamk_… key with personal:write for playlists).');
   process.exit(1);
 }
 
@@ -38,7 +38,7 @@ if (id) {
   console.log('track detail: no results; set JAMIO_TRACK_ID to inspect a known track.');
 }
 
-// 3) Create a playlist — POST /api/v1/playlists (needs the personal:read scope)
+// 3) Create a playlist — POST /api/v1/playlists (needs the personal:write scope)
 const { playlist } = await api('/api/v1/playlists', {
   method: 'POST',
   body: { title: 'API example playlist', description: 'Created with fetch', isPublic: false },

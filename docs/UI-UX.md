@@ -16,8 +16,9 @@ concrete practice below.
 > in `packages/ui` (`tokens.ts`, a dependency of `apps/web`) and are mirrored into
 > CSS variables in `apps/web/app/globals.css` (dark-first, accent `#1db9a3`);
 > Vazirmatn is the typeface. `packages/ui` also ships the shared primitives
-> (`components.tsx`). "Installed skills" below are
-> build-machine tooling, not repo dependencies.
+> (`components.tsx`). The unslop detector and the لحن من skill are now vendored
+> in this repo (`scripts/unslop/`, `.opencode/skills/lahne-man/`) so the design
+> and tone gates are reproducible on any machine, not just the author's.
 
 ---
 
@@ -82,10 +83,17 @@ no repository CI job currently enforces it.
 
 ## 4. Layout, RTL & the Persian-ready component kit
 
-- Base component kit: **FarsiUI** (MIT, shadcn-compatible CLI, ~500 components,
-  built specifically for Persian: RTL-first spacing/controls, Jalali calendar,
-  Persian digits) — used `npx farsiui add <component>` style; we own the copied
-  source and may override anything.
+- Base component kit: **`packages/ui`** (`tokens.ts` + `components.tsx`, consumed
+  by web/mobile). **FarsiUI** (MIT, shadcn-compatible, ~500 components) was
+  evaluated in 2026-11 but **not adopted**: it requires Tailwind v4 + shadcn
+  tokens, which would duplicate our CSS-variable design system. Its RTL/Jalali
+  patterns stay as a reference.
+- **Farsify** (FCL v1.0) was evaluated separately in 2026-11. Its dependency-free
+  Pulse Heart is adapted for playlist reactions in
+  `apps/web/app/components/pulse-heart.tsx` with RTL/reduced-motion behavior and
+  fa/en counts. `clsx`/`tailwind-merge` were removed rather than introducing
+  Tailwind; the FCL is retained in `FARSIFY-LICENSE.md`. The component remains
+  app-local under the larger-product exception and is not republished as a kit.
 - RTL rules that must hold everywhere:
   - mirror icons: back/forward, chevrons, progress arrows, "next track" is
     visually LEFT-pointing in RTL context; play/pause/next-media glyphs are the
@@ -130,10 +138,11 @@ no repository CI job currently enforces it.
 |---|---|
 | `ui-ux-pro-max` skill (installed) | design-system intelligence when inventing new screens |
 | `popular-web-designs` skill (installed) | reference real production systems, not invented ones |
-| unslop detector + canon | manual PR checklist: resolve RED findings before requesting merge; not CI-enforced |
-| `humanizer` / lahne-man skills (installed) | review pass over every batch of Persian strings |
-| FarsiUI CLI | component source of truth |
-| Awesome-Persian-Fonts list | font licensing/vetting checklist |
+| unslop detector + canon | vendored at `scripts/unslop/`; `npm run lint:design` runs the deterministic detector over `apps/web/app` + `packages/ui/src` with documented exceptions (OG cards, error boundary, QR, token definitions). Canon judgement is still a manual PR review; not CI-enforced. |
+| لحن من (lahne-man) skill | vendored at `.opencode/skills/lahne-man/`; `npm run lint:tone` checks the Persian catalog in `packages/core/src/messages.ts` against its cliché patterns. Use the skill itself when editing any Persian microcopy. |
+| FarsiUI CLI | **evaluated, not adopted** (2026-11-23): it requires Tailwind v4 + shadcn tokens, which this repo does not use — adopting it would introduce a parallel styling system alongside `packages/ui`. Its RTL/Jalali patterns remain a reference, not a dependency. |
+| Farsify `pulse-heart` | Adapted into `apps/web/app/components/pulse-heart.tsx` for the like action (FCL v1.0, notice in `FARSIFY-LICENSE.md`). Tailwind classes were replaced with the app's CSS tokens; kept inside the app, not in the shared kit, per the FCL larger-product exception. |
+| Awesome-Persian-Fonts list | vetting checklist for font licensing; Vazirmatn (OFL) is bundled via `next-persian-fonts`, no runtime font CDN |
 
 ## 8. References
 

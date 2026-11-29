@@ -10,13 +10,13 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 8     |
-| Test files         | 82    |
-| API routes         | 213   |
-| Route source files | 46    |
-| Migrations         | 16    |
-| Env var names      | 34    |
-| i18n keys (fa)     | 642   |
-| i18n keys (en)     | 642   |
+| Test files         | 98    |
+| API routes         | 269   |
+| Route source files | 53    |
+| Migrations         | 19    |
+| Env var names      | 45    |
+| i18n keys (fa)     | 833   |
+| i18n keys (en)     | 833   |
 | i18n drift         | 0     |
 
 ## Workspaces
@@ -25,50 +25,57 @@ From the root `package.json` `workspaces` globs.
 
 | Path                 | Package                 | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | -------------------- | ----------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 57         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
-| `apps/desktop`       | `@jamiomusic/desktop`   | 0.1.0   | no   | yes    | no         | 2          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
+| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 70         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/desktop`       | `@jamiomusic/desktop`   | 0.1.0   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`        | `@jamiomusic/mobile`    | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`           | `@jamiomusic/web`       | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
 | `packages/api-types` | `@jamiomusic/api-types` | 0.1.0   | yes  | no     | no         | 0          | `build`, `generate`, `typecheck`                                            |
-| `packages/core`      | `@jamiomusic/core`      | 0.1.0   | yes  | yes    | no         | 17         | `build`, `test`, `typecheck`                                                |
+| `packages/core`      | `@jamiomusic/core`      | 0.1.0   | yes  | yes    | no         | 18         | `build`, `test`, `typecheck`                                                |
 | `packages/sourcer`   | `@jamiomusic/sourcer`   | 0.1.0   | yes  | yes    | no         | 1          | `build`, `test`, `typecheck`                                                |
 | `packages/ui`        | `@jamiomusic/ui`        | 0.1.0   | yes  | yes    | no         | 1          | `build`, `test`, `typecheck`                                                |
 
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx`, `*.test.mjs` or `*.spec.ts` outside dependency, build and
-test-output directories. Listed, not executed — `82` file(s) in total, including Playwright E2E specs.
+test-output directories. Listed, not executed — `98` file(s) in total, including Playwright E2E specs.
 
 | Workspace            | Test files |
 | -------------------- | ---------- |
-| `apps/api`           | 57         |
-| `apps/desktop`       | 2          |
+| `apps/api`           | 70         |
+| `apps/desktop`       | 3          |
 | `apps/mobile`        | 0          |
 | `apps/web`           | 0          |
 | `packages/api-types` | 0          |
-| `packages/core`      | 17         |
+| `packages/core`      | 18         |
 | `packages/sourcer`   | 1          |
 | `packages/ui`        | 1          |
-| _repo root / other_  | 4          |
+| _repo root / other_  | 5          |
 
-<details><summary><code>apps/api</code> — 57 file(s)</summary>
+<details><summary><code>apps/api</code> — 70 file(s)</summary>
 
 - apps/api/src/account-delete.test.ts
 - apps/api/src/account.test.ts
 - apps/api/src/acl.test.ts
+- apps/api/src/admin-ops.test.ts
+- apps/api/src/ai-engine.test.ts
 - apps/api/src/approval-gate.test.ts
 - apps/api/src/approvals.test.ts
+- apps/api/src/archive.test.ts
 - apps/api/src/auth.test.ts
 - apps/api/src/backup.integration.test.ts
 - apps/api/src/backup.test.ts
+- apps/api/src/branding.test.ts
 - apps/api/src/bulk.test.ts
 - apps/api/src/comments-routes.test.ts
 - apps/api/src/comments.test.ts
+- apps/api/src/discover.test.ts
 - apps/api/src/duplicates.test.ts
+- apps/api/src/fingerprint.test.ts
 - apps/api/src/http.test.ts
 - apps/api/src/karaoke.test.ts
 - apps/api/src/lastfm.test.ts
 - apps/api/src/lib.test.ts
+- apps/api/src/lib/artist-match.test.ts
 - apps/api/src/lib/loudness-scan.test.ts
 - apps/api/src/lib/loudness.test.ts
 - apps/api/src/lib/media-file.test.ts
@@ -78,6 +85,8 @@ test-output directories. Listed, not executed — `82` file(s) in total, includi
 - apps/api/src/lib/url-guard.test.ts
 - apps/api/src/lib/waveform.test.ts
 - apps/api/src/library-export.test.ts
+- apps/api/src/live-radio.test.ts
+- apps/api/src/lyrics-lrclib.test.ts
 - apps/api/src/maintenance.test.ts
 - apps/api/src/media-routing-route.test.ts
 - apps/api/src/metadata-enrichment.test.ts
@@ -87,6 +96,7 @@ test-output directories. Listed, not executed — `82` file(s) in total, includi
 - apps/api/src/playlist-access.test.ts
 - apps/api/src/playlist-rules-routes.test.ts
 - apps/api/src/playlist-rules.test.ts
+- apps/api/src/playlists-blend.test.ts
 - apps/api/src/podcast-offline.test.ts
 - apps/api/src/podcast-playback.test.ts
 - apps/api/src/podcasts.test.ts
@@ -104,26 +114,31 @@ test-output directories. Listed, not executed — `82` file(s) in total, includi
 - apps/api/src/source-health.test.ts
 - apps/api/src/sourcer/fetch-html.test.ts
 - apps/api/src/sourcer/index.test.ts
+- apps/api/src/spotify-crawler.test.ts
+- apps/api/src/step-up.test.ts
 - apps/api/src/telegram-recap.test.ts
 - apps/api/src/telegram.test.ts
 - apps/api/src/totp.test.ts
 - apps/api/src/user-admin.test.ts
 - apps/api/src/waveform-route.test.ts
 - apps/api/src/webhooks.test.ts
+- apps/api/src/ytdlp-worker.test.ts
 
 </details>
 
-<details><summary><code>apps/desktop</code> — 2 file(s)</summary>
+<details><summary><code>apps/desktop</code> — 3 file(s)</summary>
 
+- apps/desktop/scripts/audio-extensions.test.ts
 - apps/desktop/scripts/config.test.ts
 - apps/desktop/scripts/menu-contract.test.ts
 
 </details>
 
-<details><summary><code>packages/core</code> — 17 file(s)</summary>
+<details><summary><code>packages/core</code> — 18 file(s)</summary>
 
 - packages/core/src/api-client.test.ts
 - packages/core/src/cover-color.test.ts
+- packages/core/src/dj-transition.test.ts
 - packages/core/src/gapless.test.ts
 - packages/core/src/i18n.test.ts
 - packages/core/src/index.test.ts
@@ -156,6 +171,7 @@ test-output directories. Listed, not executed — `82` file(s) in total, includi
 
 Tests outside any workspace:
 
+- e2e/catalog-admin.spec.ts
 - e2e/features.spec.ts
 - e2e/hero.spec.ts
 - e2e/live.spec.ts
@@ -163,8 +179,8 @@ Tests outside any workspace:
 
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 213 route(s)
-across 46 file(s).
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 269 route(s)
+across 53 file(s).
 
 | Source file                         | Method | Path                                             |
 | ----------------------------------- | ------ | ------------------------------------------------ |
@@ -176,6 +192,14 @@ across 46 file(s).
 | `apps/api/src/account.ts`           | POST   | `/api/v1/me/totp/confirm`                        |
 | `apps/api/src/account.ts`           | POST   | `/api/v1/me/totp/setup`                          |
 | `apps/api/src/acl.ts`               | GET    | `/api/v1/admin/acl`                              |
+| `apps/api/src/admin-ops.ts`         | GET    | `/api/v1/admin/comments`                         |
+| `apps/api/src/admin-ops.ts`         | DELETE | `/api/v1/admin/comments/:id`                     |
+| `apps/api/src/admin-ops.ts`         | POST   | `/api/v1/admin/metadata/enrich-batch`            |
+| `apps/api/src/admin-ops.ts`         | GET    | `/api/v1/admin/rooms`                            |
+| `apps/api/src/admin-ops.ts`         | DELETE | `/api/v1/admin/rooms/:id`                        |
+| `apps/api/src/admin-ops.ts`         | GET    | `/api/v1/admin/system-health`                    |
+| `apps/api/src/admin.ts`             | PATCH  | `/api/v1/admin/artists/:id`                      |
+| `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/artists/merge`                    |
 | `apps/api/src/admin.ts`             | GET    | `/api/v1/admin/downloads`                        |
 | `apps/api/src/admin.ts`             | DELETE | `/api/v1/admin/downloads/:id`                    |
 | `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/downloads/:id/attach`             |
@@ -187,6 +211,8 @@ across 46 file(s).
 | `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/source-config/:key`               |
 | `apps/api/src/admin.ts`             | GET    | `/api/v1/admin/sources`                          |
 | `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/sources/:key/run`                 |
+| `apps/api/src/admin.ts`             | GET    | `/api/v1/admin/stream-health`                    |
+| `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/stream-health/scan`               |
 | `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/tracks/:id`                       |
 | `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/tracks/:id/delete`                |
 | `apps/api/src/admin.ts`             | PATCH  | `/api/v1/admin/tracks/:id/gain`                  |
@@ -196,7 +222,11 @@ across 46 file(s).
 | `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/users/:id/force-logout`           |
 | `apps/api/src/admin.ts`             | GET    | `/api/v1/media/:slug`                            |
 | `apps/api/src/admin.ts`             | GET    | `/api/v1/tracks/:id/lyrics`                      |
+| `apps/api/src/admin.ts`             | GET    | `/api/v1/tracks/:id/lyrics/translate`            |
+| `apps/api/src/ai-engine.ts`         | GET    | `/api/v1/ai/dj-intro`                            |
+| `apps/api/src/ai-engine.ts`         | POST   | `/api/v1/ai/prompt-playlist`                     |
 | `apps/api/src/analytics.ts`         | GET    | `/api/v1/admin/analytics`                        |
+| `apps/api/src/analytics.ts`         | GET    | `/api/v1/admin/analytics/retention`              |
 | `apps/api/src/api-keys.ts`          | GET    | `/api/v1/admin/api-keys`                         |
 | `apps/api/src/api-keys.ts`          | POST   | `/api/v1/admin/api-keys`                         |
 | `apps/api/src/api-keys.ts`          | DELETE | `/api/v1/admin/api-keys/:id`                     |
@@ -204,6 +234,9 @@ across 46 file(s).
 | `apps/api/src/approvals.ts`         | POST   | `/api/v1/admin/approvals`                        |
 | `apps/api/src/approvals.ts`         | POST   | `/api/v1/admin/approvals/:id/approve`            |
 | `apps/api/src/approvals.ts`         | POST   | `/api/v1/admin/approvals/:id/reject`             |
+| `apps/api/src/archive.ts`           | GET    | `/api/v1/albums`                                 |
+| `apps/api/src/archive.ts`           | GET    | `/api/v1/albums/detail`                          |
+| `apps/api/src/archive.ts`           | GET    | `/api/v1/archive`                                |
 | `apps/api/src/audit.ts`             | GET    | `/api/v1/admin/audit`                            |
 | `apps/api/src/audit.ts`             | GET    | `/api/v1/admin/audit/actions`                    |
 | `apps/api/src/audit.ts`             | GET    | `/api/v1/admin/audit/export`                     |
@@ -220,17 +253,40 @@ across 46 file(s).
 | `apps/api/src/comments.ts`          | GET    | `/api/v1/tracks/:id/comments`                    |
 | `apps/api/src/comments.ts`          | POST   | `/api/v1/tracks/:id/comments`                    |
 | `apps/api/src/comments.ts`          | DELETE | `/api/v1/tracks/:id/comments/:commentId`         |
+| `apps/api/src/config.ts`            | GET    | `/api/v1/admin/branding`                         |
+| `apps/api/src/config.ts`            | PATCH  | `/api/v1/admin/branding`                         |
+| `apps/api/src/config.ts`            | POST   | `/api/v1/admin/branding/reset`                   |
 | `apps/api/src/config.ts`            | GET    | `/api/v1/admin/config`                           |
 | `apps/api/src/config.ts`            | POST   | `/api/v1/admin/config/:key`                      |
+| `apps/api/src/config.ts`            | PATCH  | `/api/v1/admin/config/announcement`              |
 | `apps/api/src/config.ts`            | PATCH  | `/api/v1/admin/config/media-routing`             |
+| `apps/api/src/config.ts`            | GET    | `/api/v1/branding`                               |
 | `apps/api/src/config.ts`            | GET    | `/api/v1/config`                                 |
+| `apps/api/src/discover.ts`          | GET    | `/api/v1/admin/health/broken-links`              |
+| `apps/api/src/discover.ts`          | POST   | `/api/v1/admin/health/enrich-covers`             |
+| `apps/api/src/discover.ts`          | POST   | `/api/v1/admin/lyrics/backfill`                  |
+| `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/albums`                        |
+| `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/albums/:source/:id`            |
+| `apps/api/src/discover.ts`          | POST   | `/api/v1/discover/import`                        |
+| `apps/api/src/discover.ts`          | POST   | `/api/v1/discover/import-album`                  |
+| `apps/api/src/discover.ts`          | POST   | `/api/v1/discover/import-artist`                 |
+| `apps/api/src/discover.ts`          | POST   | `/api/v1/discover/import-batch`                  |
+| `apps/api/src/discover.ts`          | POST   | `/api/v1/discover/import-channel`                |
+| `apps/api/src/discover.ts`          | POST   | `/api/v1/discover/import-user-playlist`          |
 | `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/podcasts`                      |
+| `apps/api/src/discover.ts`          | POST   | `/api/v1/discover/preview`                       |
+| `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/search`                        |
+| `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/telegram-sources`              |
 | `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/tracks`                        |
+| `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/yt-search-stream`              |
+| `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/yt-stream/:videoId`            |
 | `apps/api/src/downloads.ts`         | POST   | `/api/v1/admin/downloads/:id/retry`              |
 | `apps/api/src/downloads.ts`         | POST   | `/api/v1/admin/downloads/fulfil`                 |
+| `apps/api/src/downloads.ts`         | POST   | `/api/v1/admin/downloads/resolve-url`            |
 | `apps/api/src/duplicates.ts`        | GET    | `/api/v1/admin/duplicates`                       |
 | `apps/api/src/duplicates.ts`        | POST   | `/api/v1/admin/duplicates/merge`                 |
 | `apps/api/src/enrichment-routes.ts` | POST   | `/api/v1/admin/tracks/:id/enrich`                |
+| `apps/api/src/fingerprint.ts`       | POST   | `/api/v1/admin/tracks/:id/fingerprint`           |
 | `apps/api/src/jobs.ts`              | GET    | `/api/v1/admin/jobs`                             |
 | `apps/api/src/jobs.ts`              | POST   | `/api/v1/admin/jobs`                             |
 | `apps/api/src/jobs.ts`              | DELETE | `/api/v1/admin/jobs/:id`                         |
@@ -248,16 +304,27 @@ across 46 file(s).
 | `apps/api/src/lastfm.ts`            | POST   | `/api/v1/me/lastfm/complete`                     |
 | `apps/api/src/lastfm.ts`            | POST   | `/api/v1/me/lastfm/start`                        |
 | `apps/api/src/library-export.ts`    | GET    | `/api/v1/me/export`                              |
+| `apps/api/src/live-radio.ts`        | GET    | `/api/v1/me/dashboard`                           |
+| `apps/api/src/live-radio.ts`        | GET    | `/api/v1/radio/stations`                         |
 | `apps/api/src/metrics-detail.ts`    | GET    | `/api/v1/admin/metrics/dashboard`                |
+| `apps/api/src/oauth.ts`             | GET    | `/api/v1/admin/auth-settings`                    |
+| `apps/api/src/oauth.ts`             | PATCH  | `/api/v1/admin/auth-settings`                    |
 | `apps/api/src/oauth.ts`             | GET    | `/api/v1/auth/oauth/github`                      |
 | `apps/api/src/oauth.ts`             | GET    | `/api/v1/auth/oauth/github/callback`             |
+| `apps/api/src/oauth.ts`             | GET    | `/api/v1/auth/oauth/google`                      |
+| `apps/api/src/oauth.ts`             | GET    | `/api/v1/auth/oauth/google/callback`             |
 | `apps/api/src/oauth.ts`             | GET    | `/api/v1/auth/oauth/status`                      |
+| `apps/api/src/oauth.ts`             | GET    | `/api/v1/auth/providers`                         |
+| `apps/api/src/oauth.ts`             | POST   | `/api/v1/auth/telegram`                          |
 | `apps/api/src/observability.ts`     | GET    | `/api/v1/admin/metrics`                          |
 | `apps/api/src/playlist-rules.ts`    | GET    | `/api/v1/admin/playlist-rules`                   |
 | `apps/api/src/playlist-rules.ts`    | POST   | `/api/v1/admin/playlist-rules`                   |
 | `apps/api/src/playlist-rules.ts`    | DELETE | `/api/v1/admin/playlist-rules/:id`               |
 | `apps/api/src/playlist-rules.ts`    | PATCH  | `/api/v1/admin/playlist-rules/:id`               |
 | `apps/api/src/playlist-rules.ts`    | POST   | `/api/v1/admin/playlist-rules/:id/run`           |
+| `apps/api/src/playlist-rules.ts`    | POST   | `/api/v1/admin/playlist-rules/preview`           |
+| `apps/api/src/playlists-auto.ts`    | POST   | `/api/v1/admin/playlists/auto-smart`             |
+| `apps/api/src/playlists-blend.ts`   | POST   | `/api/v1/playlists/blend`                        |
 | `apps/api/src/podcast-offline.ts`   | GET    | `/api/v1/podcasts/:id/offline-manifest`          |
 | `apps/api/src/podcast-playback.ts`  | GET    | `/api/v1/podcasts/:id/episodes/:episodeId/play`  |
 | `apps/api/src/podcast-playback.ts`  | DELETE | `/api/v1/podcasts/:id/subscribe`                 |
@@ -267,6 +334,7 @@ across 46 file(s).
 | `apps/api/src/podcasts.ts`          | POST   | `/api/v1/admin/podcasts`                         |
 | `apps/api/src/podcasts.ts`          | POST   | `/api/v1/admin/podcasts/:id/episodes`            |
 | `apps/api/src/podcasts.ts`          | PATCH  | `/api/v1/admin/podcasts/episodes/:id/attach`     |
+| `apps/api/src/podcasts.ts`          | POST   | `/api/v1/admin/podcasts/import-rss`              |
 | `apps/api/src/podcasts.ts`          | GET    | `/api/v1/podcasts`                               |
 | `apps/api/src/podcasts.ts`          | GET    | `/api/v1/podcasts/:id`                           |
 | `apps/api/src/profiles.ts`          | GET    | `/api/v1/profiles`                               |
@@ -300,6 +368,7 @@ across 46 file(s).
 | `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/messages`                         |
 | `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/next`                             |
 | `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/queue`                            |
+| `apps/api/src/rooms.ts`             | POST   | `/api/v1/rooms/queue/:itemId/vote`               |
 | `apps/api/src/rooms.ts`             | GET    | `/api/v1/rooms/state`                            |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/artists`                                |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/artists/by-id/:id`                      |
@@ -311,6 +380,7 @@ across 46 file(s).
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/auth/me`                                |
 | `apps/api/src/routes.ts`            | POST   | `/api/v1/auth/password`                          |
 | `apps/api/src/routes.ts`            | POST   | `/api/v1/auth/register`                          |
+| `apps/api/src/routes.ts`            | GET    | `/api/v1/discover/home`                          |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/likes`                                  |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/me/permissions`                         |
 | `apps/api/src/routes.ts`            | GET    | `/api/v1/me/wrapped`                             |
@@ -363,10 +433,12 @@ across 46 file(s).
 | `apps/api/src/users.ts`             | GET    | `/api/v1/feed`                                   |
 | `apps/api/src/users.ts`             | PUT    | `/api/v1/me/activity`                            |
 | `apps/api/src/users.ts`             | GET    | `/api/v1/users/:id`                              |
+| `apps/api/src/users.ts`             | GET    | `/api/v1/users/:id/badges`                       |
 | `apps/api/src/users.ts`             | DELETE | `/api/v1/users/:id/follow`                       |
 | `apps/api/src/users.ts`             | POST   | `/api/v1/users/:id/follow`                       |
 | `apps/api/src/users.ts`             | GET    | `/api/v1/users/:id/followers`                    |
 | `apps/api/src/users.ts`             | GET    | `/api/v1/users/:id/following`                    |
+| `apps/api/src/users.ts`             | GET    | `/api/v1/users/:id/radio`                        |
 | `apps/api/src/variants.ts`          | POST   | `/api/v1/admin/tracks/:id/variants`              |
 | `apps/api/src/variants.ts`          | DELETE | `/api/v1/admin/tracks/:id/variants/:vid`         |
 | `apps/api/src/variants.ts`          | POST   | `/api/v1/admin/tracks/:id/variants/:vid/promote` |
@@ -386,24 +458,27 @@ across 46 file(s).
 
 `apps/api/prisma/migrations/*/migration.sql`, in apply order. The title is the file's first SQL comment.
 
-| Migration                                   | Lines | First comment                                                                                                                                                                                                                                                                                                                 |
-| ------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `20261028000000_init`                       | 567   | CreateSchema                                                                                                                                                                                                                                                                                                                  |
-| `20261101000000_hardening`                  | 34    | Hardening pass: indexes for the hot read paths and constraints that the application-level races were papering over.                                                                                                                                                                                                           |
-| `20261103000000_social`                     | 68    | Social layer: user follows, collaborative playlists and room chat.                                                                                                                                                                                                                                                            |
-| `20261109000000_session_expiry_index`       | 5     | Maintenance index: pruneExpiredSessions deletes on `expiresAt < now()`. Without an index that was a full-table scan on every scheduler tick. Negligible for a family instance, cheap insurance for a busier one.                                                                                                              |
-| `20261116225816_phase4_scrobble_gain`       | 78    | Phase 4 — ReplayGain + Last.fm scrobbling. Every statement is guarded: deploying this over a schema that predates the migration but already got these objects from `prisma db push` is a no-op.                                                                                                                               |
-| `20261117081158_phase5_waveform`            | 3     | Phase 5 — cached waveforms. Guarded so a db-pushed baseline is a no-op.                                                                                                                                                                                                                                                       |
-| `20261117110955_phase6_comments_rules`      | 61    | Phase 6 — timed comments + auto-playlist rules. All objects are guarded so re-applying over a db-pushed schema does nothing.                                                                                                                                                                                                  |
-| `20261117111412_phase6_rule_owner`          | 59    | Phase 6b — owner for auto-playlist rules. A fresh deploy has no rules, so the NOT NULL column is free. A db-pushed baseline can have rules created before ownership existed: add the column nullable, backfill it with a real user, then enforce NOT NULL. Every step is guarded so the migration is a no-op when re-applied. |
-| `20261117121033_phase7_telegram_link`       | 24    | Phase 7 — Telegram chat ↔ account bindings. Guarded for db-push baselines.                                                                                                                                                                                                                                                    |
-| `20261118120000_telegram_link_token`        | 21    | Telegram REST-link verification tokens. Only a hash is stored; the plaintext is handed to the bot once and the row is deleted after a successful exchange. Guarded like the other post-baseline migrations so deploy is idempotent.                                                                                           |
-| `20261120130000_search_queries`             | 13    | CreateTable                                                                                                                                                                                                                                                                                                                   |
-| `20261120140000_totp_and_reactions`         | 23    | AlterTable                                                                                                                                                                                                                                                                                                                    |
-| `20261121010000_approvals`                  | 21    | CreateTable                                                                                                                                                                                                                                                                                                                   |
-| `20261121020000_track_genre`                | 3     | AlterTable                                                                                                                                                                                                                                                                                                                    |
-| `20261121030000_podcast_and_isrc`           | 52    | AlterTable                                                                                                                                                                                                                                                                                                                    |
-| `20261121040000_release_year_subscriptions` | 21    | AlterTable                                                                                                                                                                                                                                                                                                                    |
+| Migration                                         | Lines | First comment                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `20261028000000_init`                             | 567   | CreateSchema                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `20261101000000_hardening`                        | 34    | Hardening pass: indexes for the hot read paths and constraints that the application-level races were papering over.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `20261103000000_social`                           | 68    | Social layer: user follows, collaborative playlists and room chat.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `20261109000000_session_expiry_index`             | 5     | Maintenance index: pruneExpiredSessions deletes on `expiresAt < now()`. Without an index that was a full-table scan on every scheduler tick. Negligible for a family instance, cheap insurance for a busier one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `20261116225816_phase4_scrobble_gain`             | 78    | Phase 4 — ReplayGain + Last.fm scrobbling. Every statement is guarded: deploying this over a schema that predates the migration but already got these objects from `prisma db push` is a no-op.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `20261117081158_phase5_waveform`                  | 3     | Phase 5 — cached waveforms. Guarded so a db-pushed baseline is a no-op.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `20261117110955_phase6_comments_rules`            | 61    | Phase 6 — timed comments + auto-playlist rules. All objects are guarded so re-applying over a db-pushed schema does nothing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `20261117111412_phase6_rule_owner`                | 59    | Phase 6b — owner for auto-playlist rules. A fresh deploy has no rules, so the NOT NULL column is free. A db-pushed baseline can have rules created before ownership existed: add the column nullable, backfill it with a real user, then enforce NOT NULL. Every step is guarded so the migration is a no-op when re-applied.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `20261117121033_phase7_telegram_link`             | 24    | Phase 7 — Telegram chat ↔ account bindings. Guarded for db-push baselines.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `20261118120000_telegram_link_token`              | 21    | Telegram REST-link verification tokens. Only a hash is stored; the plaintext is handed to the bot once and the row is deleted after a successful exchange. Guarded like the other post-baseline migrations so deploy is idempotent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `20261120130000_search_queries`                   | 13    | CreateTable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `20261120140000_totp_and_reactions`               | 23    | AlterTable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `20261121010000_approvals`                        | 21    | CreateTable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `20261121020000_track_genre`                      | 3     | AlterTable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `20261121030000_podcast_and_isrc`                 | 52    | AlterTable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `20261121040000_release_year_subscriptions`       | 21    | AlterTable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `20261123000000_audit_schema_fixes`               | 85    | Audit schema fixes (2026-11-23). Hot-path indexes, Room.updatedAt for the empty-room prune, the missing TelegramLinkToken -> User cascade, and the nullable Approval.approvedBy -> User SetNull relation. Every statement is guarded (IF NOT EXISTS / catalog lookups in DO $$ blocks), so deploying over a `prisma db push` baseline is a no-op, matching the phase4-7 convention described in apps/api/scripts/migrate.ts. ROLLBACK (Prisma generates no down migration for this): drop the two FK constraints by name ("Approval_approvedBy_fkey", "TelegramLinkToken_userId_fkey"), DROP COLUMN "Room"."updatedAt", and DROP INDEX the six indexes created below. Approval.requestedBy is deliberately not altered here (see its schema comment).                                                                                                                                                                                                                                                                       |
+| `20261125000000_artist_portal_track_numbers`      | 9     | AlterTable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `20261129000000_user_identity_and_artist_indexes` | 36    | User identity columns + Track artist indexes (2026-11-29). schema.prisma gained three optional identity columns on User (the `username` handle used by username-or-email login, and the `googleId` / `telegramId` provider links) plus the two artist-ordering indexes on Track. None of them had a migration, so `prisma migrate deploy` left a database that Prisma still selects from: register, login-by-username and both OAuth links died with P2022 (Prisma sends the column list for every default select) and every artist page scanned without an index. CI's parity job caught it; a fresh install did not, because it only fails at runtime. Every statement is guarded (IF NOT EXISTS), so deploying over a `prisma db push` baseline is a no-op, matching the phase4-7 convention described in apps/api/scripts/migrate.ts. ROLLBACK (Prisma generates no down migration for this): DROP INDEX the five indexes created below, then DROP COLUMN "User"."username", "User"."googleId" and "User"."telegramId". |
 
 ## Environment variables
 
@@ -411,59 +486,79 @@ Union of the `KEY=` lines in `apps/api/.env.example` and every `process.env.X` /
 reference under `apps/api/src` **or** `apps/api/scripts` (tests excluded), plus `env("X")` reads
 in `apps/api/prisma`.
 
-| Variable                     | .env.example | Status                | Read by                                                                                                                     |
-| ---------------------------- | ------------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `ADMIN_BOOTSTRAP_EMAIL`      | commented    | documented (optional) | `apps/api/src/routes.ts`                                                                                                    |
-| `BULK_CONFIRM_SECRET`        | —            | code-only             | `apps/api/src/bulk.ts`                                                                                                      |
-| `CORS_ORIGINS`               | active       | documented            | `apps/api/src/server.ts`                                                                                                    |
-| `DATABASE_URL`               | active       | documented            | `apps/api/prisma/schema.prisma`, `apps/api/scripts/migrate.ts`, `apps/api/src/room-bus.ts`                                  |
-| `DIRECT_URL`                 | —            | code-only             | `apps/api/src/room-bus.ts`                                                                                                  |
-| `FFMPEG_PATH`                | commented    | documented (optional) | `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts`                                                         |
-| `JAMIO_API`                  | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                              |
-| `JAMIO_BACKUP_KEY`           | commented    | documented (optional) | `apps/api/src/backup.ts`, `apps/api/src/telegram.ts`                                                                        |
-| `JAMIO_EMAIL`                | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                              |
-| `JAMIO_ENABLE_DOCS`          | commented    | documented (optional) | `apps/api/src/server.ts`                                                                                                    |
-| `JAMIO_GUEST_ALLOW_REGISTER` | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                               |
-| `JAMIO_GUEST_EMAIL`          | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                               |
-| `JAMIO_GUEST_PASSWORD`       | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                               |
-| `JAMIO_IMPORT_DIR`           | commented    | documented (optional) | `apps/api/src/lib/media-input.ts`                                                                                           |
-| `JAMIO_MAX_STREAMS`          | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                    |
-| `JAMIO_MAX_STREAMS_PER_IP`   | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                    |
-| `JAMIO_MAX_STREAM_BYTES`     | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                    |
-| `JAMIO_NO_LISTEN`            | commented    | documented (optional) | `apps/api/src/server.ts`                                                                                                    |
-| `JAMIO_PASSWORD`             | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                              |
-| `JAMIO_SCHEDULER`            | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                 |
-| `JAMIO_SCHEDULER_MS`         | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                 |
-| `LASTFM_API_KEY`             | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                    |
-| `LASTFM_SHARED_SECRET`       | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                    |
-| `MIGRATE_FAIL_ON_DRIFT`      | commented    | documented (optional) | `apps/api/scripts/migrate.ts`                                                                                               |
-| `NODE_ENV`                   | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/server.ts`                                                                     |
-| `NODE_TEST_CONTEXT`          | —            | code-only             | `apps/api/src/server.ts`                                                                                                    |
-| `PORT`                       | active       | documented            | `apps/api/src/server.ts`                                                                                                    |
-| `SMOKE_ALLOW_AUDIT_PURGE`    | commented    | example only (unused) | —                                                                                                                           |
-| `SMOKE_ALLOW_LIVE`           | commented    | example only (unused) | —                                                                                                                           |
-| `SMOKE_API`                  | —            | code-only             | `apps/api/scripts/smoke-live.ts`                                                                                            |
-| `SOURCE_DB_URL`              | commented    | documented (optional) | `apps/api/scripts/seed.ts`                                                                                                  |
-| `TELEGRAM_BOT_TOKEN`         | commented    | documented (optional) | `apps/api/scripts/telegram-bot.ts`, `apps/api/src/maintenance.ts`, `apps/api/src/recap-push.ts`, `apps/api/src/telegram.ts` |
-| `TRUST_PROXY`                | active       | documented            | `apps/api/src/server.ts`                                                                                                    |
-| `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                                                          |
+| Variable                     | .env.example | Status                | Read by                                                                                                                                                                                  |
+| ---------------------------- | ------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACOUSTID_API_KEY`           | —            | code-only             | `apps/api/src/fingerprint.ts`                                                                                                                                                            |
+| `ADMIN_BOOTSTRAP_EMAIL`      | commented    | documented (optional) | `apps/api/src/routes.ts`                                                                                                                                                                 |
+| `BULK_CONFIRM_SECRET`        | —            | code-only             | `apps/api/src/bulk.ts`                                                                                                                                                                   |
+| `CORS_ORIGINS`               | active       | documented            | `apps/api/src/lib/origin.ts`, `apps/api/src/server.ts`                                                                                                                                   |
+| `DATABASE_URL`               | active       | documented            | `apps/api/prisma/schema.prisma`, `apps/api/scripts/migrate.ts`, `apps/api/src/room-bus.ts`                                                                                               |
+| `DIRECT_URL`                 | —            | code-only             | `apps/api/src/room-bus.ts`                                                                                                                                                               |
+| `FFMPEG_PATH`                | commented    | documented (optional) | `apps/api/src/admin-ops.ts`, `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts`                                                                                         |
+| `GOOGLE_CLIENT_ID`           | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                  |
+| `GOOGLE_CLIENT_SECRET`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                  |
+| `GOOGLE_OAUTH_REDIRECT_URI`  | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                  |
+| `JAMIO_API`                  | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                           |
+| `JAMIO_BACKUP_KEY`           | commented    | documented (optional) | `apps/api/src/backup.ts`, `apps/api/src/telegram.ts`                                                                                                                                     |
+| `JAMIO_EMAIL`                | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                           |
+| `JAMIO_ENABLE_DOCS`          | commented    | documented (optional) | `apps/api/src/server.ts`                                                                                                                                                                 |
+| `JAMIO_GUEST_ALLOW_REGISTER` | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                                                                                            |
+| `JAMIO_GUEST_EMAIL`          | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                                                                                            |
+| `JAMIO_GUEST_PASSWORD`       | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                                                                                            |
+| `JAMIO_IMPORT_DIR`           | commented    | documented (optional) | `apps/api/src/lib/media-input.ts`                                                                                                                                                        |
+| `JAMIO_IMPORT_ROOT`          | —            | code-only             | `apps/api/src/lib/media-input.ts`                                                                                                                                                        |
+| `JAMIO_MAX_STREAMS`          | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                                                                                 |
+| `JAMIO_MAX_STREAMS_PER_IP`   | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                                                                                 |
+| `JAMIO_MAX_STREAM_BYTES`     | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                                                                                 |
+| `JAMIO_NO_LISTEN`            | commented    | documented (optional) | `apps/api/src/server.ts`                                                                                                                                                                 |
+| `JAMIO_PASSWORD`             | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                           |
+| `JAMIO_SCHEDULER`            | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                              |
+| `JAMIO_SCHEDULER_MS`         | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                              |
+| `JAMIO_SLOW_QUERY_MS`        | commented    | documented (optional) | `apps/api/src/db.ts`                                                                                                                                                                     |
+| `LASTFM_API_KEY`             | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                                                                                 |
+| `LASTFM_SHARED_SECRET`       | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                                                                                 |
+| `LOCALAPPDATA`               | —            | code-only             | `apps/api/src/ytdlp-worker.ts`                                                                                                                                                           |
+| `MIGRATE_FAIL_ON_DRIFT`      | commented    | documented (optional) | `apps/api/scripts/migrate.ts`                                                                                                                                                            |
+| `NEXT_PUBLIC_WEB_URL`        | —            | code-only             | `apps/api/src/lib/origin.ts`                                                                                                                                                             |
+| `NODE_ENV`                   | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/server.ts`                                                                                                                                  |
+| `NODE_TEST_CONTEXT`          | —            | code-only             | `apps/api/src/db.ts`, `apps/api/src/server.ts`                                                                                                                                           |
+| `PORT`                       | active       | documented            | `apps/api/src/server.ts`                                                                                                                                                                 |
+| `PUBLIC_ORIGIN`              | commented    | documented (optional) | `apps/api/src/lib/origin.ts`                                                                                                                                                             |
+| `SMOKE_ALLOW_AUDIT_PURGE`    | commented    | example only (unused) | —                                                                                                                                                                                        |
+| `SMOKE_ALLOW_LIVE`           | commented    | example only (unused) | —                                                                                                                                                                                        |
+| `SMOKE_API`                  | —            | code-only             | `apps/api/scripts/smoke-live.ts`                                                                                                                                                         |
+| `SOURCE_DB_URL`              | commented    | documented (optional) | `apps/api/scripts/seed.ts`                                                                                                                                                               |
+| `TELEGRAM_BOT_TOKEN`         | commented    | documented (optional) | `apps/api/scripts/telegram-bot.ts`, `apps/api/src/maintenance.ts`, `apps/api/src/oauth.ts`, `apps/api/src/recap-push.ts`, `apps/api/src/telegram-crawler.ts`, `apps/api/src/telegram.ts` |
+| `TELEGRAM_BOT_USERNAME`      | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                  |
+| `TRUST_PROXY`                | active       | documented            | `apps/api/src/server.ts`                                                                                                                                                                 |
+| `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                                                                                                                       |
+| `YTDLP_PATH`                 | —            | code-only             | `apps/api/src/admin-ops.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                              |
 
-- documented: 20 · code-only: 12 · optional (commented in the example): 16 · example-only/unused: 2
+- documented: 22 · code-only: 21 · optional (commented in the example): 18 · example-only/unused: 2
 
 Code-only variables (referenced but missing from `.env.example`):
 
+- `ACOUSTID_API_KEY`
 - `BULK_CONFIRM_SECRET`
 - `DIRECT_URL`
+- `GOOGLE_CLIENT_ID`
+- `GOOGLE_CLIENT_SECRET`
+- `GOOGLE_OAUTH_REDIRECT_URI`
 - `JAMIO_API`
 - `JAMIO_EMAIL`
 - `JAMIO_GUEST_ALLOW_REGISTER`
 - `JAMIO_GUEST_EMAIL`
 - `JAMIO_GUEST_PASSWORD`
+- `JAMIO_IMPORT_ROOT`
 - `JAMIO_PASSWORD`
+- `LOCALAPPDATA`
+- `NEXT_PUBLIC_WEB_URL`
 - `NODE_ENV`
 - `NODE_TEST_CONTEXT`
 - `SMOKE_API`
+- `TELEGRAM_BOT_USERNAME`
 - `WEB_BASE`
+- `YTDLP_PATH`
 
 Documented but never read by the API or its scripts (Prisma-invisible or stale):
 
@@ -484,7 +579,7 @@ the English catalog must match it key-for-key.
 
 | Catalog                | Keys |
 | ---------------------- | ---- |
-| `fa` (source of truth) | 642  |
-| `en`                   | 642  |
+| `fa` (source of truth) | 833  |
+| `en`                   | 833  |
 
-Parity: **clean** — both catalogs hold the same 642 keys.
+Parity: **clean** — both catalogs hold the same 833 keys.

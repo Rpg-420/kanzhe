@@ -16,9 +16,10 @@ key on every request so the header is visible in one place.
 - A running API (the examples default to `http://localhost:4001`, the port used
   by `docker compose`; the OpenAPI UI is at `/docs`).
 - An API key: `jamk_…`, created in the admin panel and shown only once. Create
-  it with at least the **`personal:read`** scope — playlist creation checks
-  `hasPersonalAccess(user)`, and a key (unlike an interactive session) must
-  explicitly name that scope. Search and track detail need no scope.
+  it with the **`personal:write`** scope — playlist creation is a mutation and
+  checks `hasPersonalWrite(user)`; `personal:read` is read-only. A key (unlike
+  an interactive session) must explicitly name the scope. Search and track
+  detail need no scope.
 
 Set the environment variables, then run any example:
 
@@ -45,5 +46,5 @@ x-api-key: <your jamk_… key>
 ```
 
 A `401` means the key is unknown/revoked/expired; a `403` on playlist creation
-means it is missing `personal:read`. Do not commit real keys — these examples
+means it is missing `personal:write`. Do not commit real keys — these examples
 read them from the environment only.

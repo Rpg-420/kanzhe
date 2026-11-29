@@ -5,7 +5,7 @@ set -euo pipefail
 BASE="${JAMIO_API_URL:-http://localhost:4001}"
 KEY="${JAMIO_API_KEY:-}"
 if [ -z "$KEY" ]; then
-  echo "Set JAMIO_API_KEY to a jamk_… key (with personal:read for playlists)." >&2
+  echo "Set JAMIO_API_KEY to a jamk_… key (with personal:write for playlists)." >&2
   exit 1
 fi
 QUERY="${JAMIO_QUERY:-dariush}"
@@ -28,7 +28,7 @@ else
   echo "== track detail: set JAMIO_TRACK_ID to a real id from the search above =="
 fi
 
-# 3) Create a playlist — POST /api/v1/playlists (needs the personal:read scope)
+# 3) Create a playlist — POST /api/v1/playlists (needs the personal:write scope)
 echo "== create playlist =="
 curl -sS --fail -X POST "$BASE/api/v1/playlists" \
   -H "x-api-key: $KEY" \

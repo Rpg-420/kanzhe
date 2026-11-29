@@ -28,7 +28,9 @@ const MAX_DEPTH = 20;
 // ── small helpers ─────────────────────────────────────────────────────────
 
 function openApiUrl() {
-  return `${API_URL.replace(/\/+$/, '')}/openapi.json`;
+  // @fastify/swagger publishes the document through swagger-ui's route prefix;
+  // `/openapi.json` was never registered (404), so this script could not run.
+  return `${API_URL.replace(/\/+$/, '')}/docs/json`;
 }
 
 async function fetchDocument() {

@@ -12,7 +12,7 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy strict-origin-when-cross-origin
-		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Permissions-Policy "camera=(), microphone=(self), geolocation=()"
 		Strict-Transport-Security "max-age=63072000; includeSubDomains"
 		# A defence-in-depth CSP, shipped as REPORT-ONLY first. This policy is new
 		# and not yet browser-validated; enforcing it risks blocking a real origin

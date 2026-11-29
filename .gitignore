@@ -25,6 +25,27 @@ Thumbs.db
 /uploads/
 /data/*.db
 
+# the API's default import root when cwd is apps/api (user media — never source;
+# the root-level `/imports/` pattern above does not reach this path)
+/apps/api/imports/
+
+# local Postgres cluster created by repo-root tooling
+/.pgdata/
+
+# local agent / editor tooling state
+/.agents/
+/.opencode/
+
+# Expo runtime state and generated Android build output. The hand-written
+# JamioMedia module under android/app/src IS source and stays tracked.
+/apps/mobile/.expo/
+/apps/mobile/android/.gradle/
+/apps/mobile/android/build/
+/apps/mobile/android/app/build/
+/apps/mobile/android/app/.cxx/
+/apps/mobile/android/local.properties
+/apps/mobile/android/app/debug.keystore
+
 # local runtime state (telegram bot + admin quarantine)
 .tg-chats.json
 .tg-offset.json

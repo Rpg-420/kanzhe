@@ -36,15 +36,17 @@ real table.
 >
 > **API-key trust boundary:** an `x-api-key` authenticates as the key owner with
 > role `bot`, so it can never reach an admin route. Scope gates the admin modules;
-> personal-data routes (playlists, likes, history, sync, profiles, follows,
-> rooms) additionally require a session **or** the new `personal:read` scope — a
-> narrow `tracks:read` key cannot read a private playlist or its invite code.
+> personal-data routes require a session or an explicit personal scope:
+> `personal:read` for reads and `personal:write` for **all mutations** (the old
+> contract accepted a read key for writes; that is closed). A narrow
+> `tracks:read` key cannot read a private playlist or its invite code.
 >
 > **Telegram link:** the bot's `/linktoken` command sends a single-use, 10-minute
 > chat. The web panel redeems it at `POST /api/v1/me/telegram/linktoken` with
 > only `{ token }` (the chat id is embedded in the signed token); the older
 > `/me/telegram/link` also accepts a chat id plus the same token. A bare chat id
-> is not proof of ownership and is refused with 403.
+> is not proof of ownership and is refused with 403. One-use is enforced by a
+> unique `TelegramLinkToken` row (survives an API restart), not a local Set.
 
 ## 0. Shipped vs target (quick map)
 

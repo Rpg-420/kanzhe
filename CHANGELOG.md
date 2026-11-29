@@ -6,6 +6,31 @@ semantic versioning and this file tracks work against `main` (unreleased).
 
 ## [Unreleased]
 
+### Security audit remediation (2026-11-23) — BREAKING for bot keys
+
+**Changed**
+- Personal-data **mutations** now require the `personal:write` scope. A key with
+  only `personal:read` can still read likes, playlists, history, sync and
+  profiles, but can no longer create/alter them, change integrations, disable
+  2FA or erase an account. Interactive sessions are unaffected.
+- `DELETE /me/totp` and `DELETE /me/account` additionally require step-up
+  (current password or a valid 6-digit code) for interactive sessions.
+- Telegram link tokens are single-use via a database row, so a replay after an
+  API restart can no longer bind a chat to a second account.
+- Destructive approvals are consumed atomically and cannot be replayed.
+- GitHub OAuth no longer accepts an unverified profile email as identity.
+
+**Fixed**
+- Public waveform generation is rate-limited and single-flight per track.
+- Bulk audit writes are batched; metrics/retention read paths are bounded and
+  cached; request status/latency counters were added.
+- RTL mini-dock anchoring, accessibility contrast, mobile RTL styles and the
+  native desktop transport fallback were corrected; the design-system tokens
+  are now actually consumed by the web surfaces.
+
+**Migration note (BREAKING):** regenerate any `x-api-key` used for writes with
+the `personal:write` scope. See `examples/README.md`.
+
 ### Desktop close-to-tray + developer API examples (2026-11-20)
 
 **Added**

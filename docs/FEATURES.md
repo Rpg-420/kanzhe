@@ -77,7 +77,9 @@
 - ✅ Listen-together room presence dots, merged across replicas via NOTIFY and
   backed by a TTL on `RoomMember.lastSeenAt` (survives a full restart)
 - ✅ Two-person approvals for destructive admin work (wired into bulk delete
-  and duplicate merge behind `requireApprovalForDestructive`), configurable data
+  and duplicate merge behind `requireApprovalForDestructive`), with exact
+  server-side `offset`/`total` pagination and confirmation on approve/reject;
+  configurable data
   retention with dry-run and a scheduled sweep; bulk track edit/delete/CSV and
   saved filters including genre/year
 - ✅ Desktop native folder picker → existing local-library import pipeline

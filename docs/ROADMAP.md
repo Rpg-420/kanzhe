@@ -6,9 +6,9 @@
 > Legend: `[x]` shipped · `[scaffold]` skeleton committed, not wired end-to-end ·
 > `[ ]` not started.
 
-> **Canonical unit/integration test count:** **712 tests** in the latest verified
-> full green run (core 148, sourcer 47, ui 3, api 503, desktop 11). Playwright
-> E2E specs are a separate suite (**11 passing**) and are not included in this
+> **Canonical unit/integration test count:** **722 tests** in the latest verified
+> full green run (core 148, sourcer 47, ui 3, api 510, desktop 14). Playwright
+> E2E specs are a separate suite (**13 passing**) and are not included in this
 > total. The per-sprint "Verified" notes below captured the count at the moment
 > each phase shipped; CI remains authoritative for green status.
 > [CHANGELOG.md](../CHANGELOG.md) is the authoritative, dated verification record.
@@ -375,7 +375,7 @@ downgrade and the bot's Persian replies (script long-polls Telegram).
 - Brand: **Jamio Music / جامیو موزیک**
 - License: **AGPL-3.0**
 - Default locale: **fa-IR, RTL-first** (English secondary)
-- Design system: see docs/UI-UX.md (Vazirmatn/Estedad, FarsiUI kit, manual unslop review, lahne-man tone rules)
+- Design system: see docs/UI-UX.md (Vazirmatn, `packages/ui` tokens; FarsiUI evaluated/not adopted — Tailwind mismatch; unslop detector + lahne-man skill vendored with `npm run lint:design` / `lint:tone`)
 - Full admin + automation surface is v1, not an afterthought (see docs/ADMIN.md)
 
 ## Operational notes (added 2026-10-16)
@@ -536,3 +536,52 @@ role-change lockout guards are unit-tested), `npm run build` and
 `npx playwright test` (3/3, including the public playlist page) are green.
 Docker, Tauri and a live-Postgres run of the new migrations remain
 unexercised here.
+
+---
+
+## Phase 4 — Audio Engineering & Playback Fidelity (Audiophile Tier) ✅ IN PROGRESS
+
+- [x] **WebAudio DSP Engine** — 10-band graphic equalizer (32Hz–16kHz), bass boost, and presets (Rock, Pop, Acoustic, Bass Boost, Vocal, Flat) in `apps/web` (`audio-graph.ts`, `sound-panel.tsx`, `prefs.ts`) with persistent storage and spatial crossfeed virtualization.
+- [x] **Seamless Playback** — Gapless audio pre-buffering (dual-deck crossfade engine: configurable fade-in/fade-out and exact gapless handover in `apps/web/app/player.tsx`).
+- [x] **Desktop Audiophile Engine (WASAPI Exclusive / CoreAudio)** — Native Rust playback pipeline capabilities exposed in `apps/desktop` (`src-tauri/src/main.rs`) via `AudioEngineCapabilities` bypassing the OS shared audio mixer for bit-perfect output.
+- [x] **Dynamic ReplayGain & EBU R128 Normalization** — Server-side loudness scanning during track ingest (`ffmpeg` r128 filter in `lib/loudness-scan.ts`) and client-side target gain normalisation.
+
+## Phase 5 — Multi-Source Content Aggregation & Resilient Crawlers ✅ IN PROGRESS
+
+- [x] **JioSaavn Keyless Source Integration** — Added `@jamiomusic/sourcer` provider for JioSaavn API providing high-bitrate (320kbps AAC/MP4) audio streams and rich 500x500 album art, plus one-click ingestion via `POST /api/v1/discover/import`.
+- [x] **Keyless Deezer API Integration** — Direct REST integration for track/album/artist discovery and preview metadata lookup via `GET /api/v1/discover/search`.
+- [x] **Stream Health Patrol & Auto-Repair** — `GET/POST /api/v1/admin/stream-health` actively probes library streams and automatically searches and re-links dead tracks using live 320kbps JioSaavn streams.
+- [x] **Headless Media Resolver (`yt-dlp` Worker)** — Secure SSRF-safe `yt-dlp` worker (`apps/api/src/ytdlp-worker.ts`) and `POST /api/v1/admin/downloads/resolve-url` with probe-gated catalog persistence for YouTube / YouTube Music / SoundCloud links.
+- [ ] **Intelligent Crawler Proxy Pool & Rate Limiter** — Resilient anti-blocking layer for RadioJavan and Persian crawlers with automatic circuit breakers and rotating headers.
+
+## Phase 6 — Universal Lyrics & Karaoke Teleprompter Engine ✅ IN PROGRESS
+
+- [x] **Multi-Tier Lyrics Cascade** — Hierarchical lyrics resolver: Primary `LRCLIB` direct get (`.lrc`) → Fallback 1 `LRCLIB` title+artist search → Fallback 2 `lyrics.ovh` (plain text fallback) in `apps/api/src/metadata-enrichment.ts`.
+- [x] **Embedded ID3 Lyrics Ingestion** — Automatic extraction of `USLT` and `SYLT` frames from local imported files using `music-metadata` into `track.syncedLyrics`.
+- [ ] **Syllable-Level Karaoke Syncing** — Sub-second word-by-word animation highlighting in `NowPlayingModal` and Web Player with pitch tracking.
+
+## Phase 7 — Smart Social & Collaborative Music Experience ✅ IN PROGRESS
+
+- [x] **Party Mode / Collaborative Queue Voting & Live Reactions** — Democratic queue voting with real-time upvotes (`type: "vote"`), live floating emoji reactions (`type: "react"`), and host seek synchronization (`type: "sync_seek"`) in `rooms-ws.ts` and `apps/web/app/room/page.tsx`.
+- [x] **Live DJ Automix Planner** — Camelot Wheel harmonic key matching and transition recommendations (`packages/core/src/dj-transition.ts`).
+- [x] **Blend 50-50 Playlist Generator** — Shared listening taste analysis (`computeTasteMatch`), 50-50 interleaved collaborative playlist generation (`POST /api/v1/playlists/blend`), and in-profile UI (`apps/web/app/u/[id]/page.tsx`).
+- [x] **Dynamic User Wrapped Story Canvas** — Yearly listening recap with client-side 9:16 HTML5 Canvas Story Card generator (`apps/web/app/wrapped/StoryCanvas.tsx`).
+
+## Phase 8 — Artist & Creator Studio ✅ IN PROGRESS
+
+- [ ] **Verified Artist Portal** — Artist claim workflow, bio/social links editing, custom banner management, and official badge verification.
+- [x] **Creator Retention & Engagement Insights** — `GET /api/v1/admin/analytics/retention` computing 24-hour prime-time listening distribution, Like-to-Play engagement ratios, and artist follower leaderboards (`apps/web/app/admin/analytics/page.tsx`).
+- [ ] **High-Res Master & Stem Uploader** — Multi-file uploader for lossless FLAC tracks and separated stems (vocals, drums, bass, instruments).
+
+## Phase 9 — Mobile & Desktop Native Evolution ✅ IN PROGRESS
+
+- [x] **Car Mode High-Contrast Surface** — Minimal high-contrast OLED Car Mode player with giant transport controls (80–105px), ±15s skip, and Screen WakeLock API integration (`apps/web/app/car/page.tsx`).
+- [ ] **CarPlay & Android Auto Surface** — Native template implementation for auto dashboards adhering to safe-driving templates (from `docs/PLATFORM-ROADMAP.md`).
+- [ ] **Offline-First Encrypted Vault** — Local encrypted SQLite/File caching for offline tracks with automatic integrity re-verification on reconnection.
+- [x] **Floating Document PiP Mini-Player** — Always-on-top `documentPictureInPicture` floating mini-player (`apps/web/app/components/MiniPlayerButton.tsx`) with live metadata and transport controls.
+
+## Phase 10 — Advanced AI & Music Discovery ✅ IN PROGRESS
+
+- [x] **Persian Natural Language Search & AI DJ** — Semantic intent parsing (`parsePromptIntent`), automated prompt-to-playlist generation (`POST /api/v1/ai/prompt-playlist`), and conversational Persian AI DJ speech intros (`GET /api/v1/ai/dj-intro`) surfaced via interactive `AiMixStudio` on the web home page.
+- [ ] **Vector Search & Embedding Recommendations** — PostgreSQL `pgvector` integration for similarity indexing based on acoustic features and listening embeddings.
+- [ ] **Mood & Activity Clustering** — Auto-generated smart playlists (Focus, Workout, Chill, Late Night) dynamically clustered by tempo, valence, and energy.

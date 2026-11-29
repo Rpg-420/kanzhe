@@ -38,6 +38,35 @@ A professional, self-hostable, multi-source music player — **web, mobile & des
 
 ---
 
+## Quick Start & Deployment (v1.0)
+
+### 1. Local Development
+```bash
+cp .env.example .env
+npm install
+npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
+npm run dev:api   # API on http://localhost:4001
+npm run dev:web   # Web on http://localhost:3100
+```
+The very first registered user automatically receives the `superadmin` role (unless `ADMIN_BOOTSTRAP_EMAIL` is set in `.env`).
+
+### 2. Self-Host (One-Line Linux / Docker + Caddy)
+```bash
+bash scripts/install.sh
+```
+Or manually with Docker Compose:
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+### 3. Free Cloud Deploy (Vercel + Managed Postgres / API)
+1. Deploy the API (`apps/api`) + PostgreSQL on any free-tier backend host (Render / Railway / Neon / Fly.io).
+2. Import this repository into **Vercel** (`vercel.json` is preconfigured for `apps/web`).
+3. Set `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WEB_URL` in Vercel Environment Variables and deploy.
+
+---
+
 ## Why another music player?
 
 <div dir="rtl">
@@ -71,9 +100,9 @@ Most players fail at one of two ends: either your library is locked to a central
 
 ```bash
 npm install
-npx prisma generate     # @prisma/client ships no client until this runs; the API imports it
+npx prisma generate --schema apps/api/prisma/schema.prisma   # @prisma/client ships no client until this runs
 
-# A) everything in Docker — Postgres (:5438), the migrator, api (:4001), web (:3100)
+# A) everything in Docker — Postgres (:5438), the migrator, api (:4001), web (:3000)
 docker compose up --build
 
 # B) …or run the app processes locally against the compose database:
@@ -88,7 +117,8 @@ npm run dev:web                            # http://localhost:3100
 (cd apps/api && npx prisma migrate deploy)
 npm run dev:api
 
-# Don't mix A with B/C — both publish the API on :4001 and the web app on :3100.
+# Don't mix A with B/C — both publish the API on :4001, and the web app on :3000
+# under Docker (the Next standalone image sets PORT=3000) versus :3100 for `next dev`.
 
 # quality gates
 npm run typecheck
@@ -112,8 +142,8 @@ cd apps/api && npx tsx scripts/backfill-search-text.ts
 [`examples/`](examples/README.md) has small, runnable clients for the public
 HTTP API — **curl**, **Node (`fetch`)** and **Python (`urllib`)** — each showing
 track search, track detail and playlist creation with an `x-api-key` header.
-Playlist writes need a key with the `personal:read` scope; the full reference
-is the Swagger UI below.
+Playlist writes need a key with the **`personal:write`** scope (`personal:read`
+is for read-only endpoints only); the full reference is the Swagger UI below.
 
 ## Docs
 
