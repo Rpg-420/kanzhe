@@ -14,7 +14,7 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | API routes         | 271   |
 | Route source files | 53    |
 | Migrations         | 19    |
-| Env var names      | 45    |
+| Env var names      | 46    |
 | i18n keys (fa)     | 837   |
 | i18n keys (en)     | 837   |
 | i18n drift         | 0     |
@@ -520,6 +520,7 @@ in `apps/api/prisma`.
 | `JAMIO_SCHEDULER`            | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                              |
 | `JAMIO_SCHEDULER_MS`         | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                              |
 | `JAMIO_SLOW_QUERY_MS`        | commented    | documented (optional) | `apps/api/src/db.ts`                                                                                                                                                                     |
+| `JAMIO_STREAM_BITRATE`       | commented    | documented (optional) | `apps/api/src/discover.ts`                                                                                                                                                               |
 | `LASTFM_API_KEY`             | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                                                                                 |
 | `LASTFM_SHARED_SECRET`       | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                                                                                 |
 | `LOCALAPPDATA`               | —            | code-only             | `apps/api/src/ytdlp-worker.ts`                                                                                                                                                           |
@@ -539,7 +540,7 @@ in `apps/api/prisma`.
 | `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                                                                                                                       |
 | `YTDLP_PATH`                 | commented    | documented (optional) | `apps/api/src/admin-ops.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                              |
 
-- documented: 23 · code-only: 20 · optional (commented in the example): 19 · example-only/unused: 2
+- documented: 24 · code-only: 20 · optional (commented in the example): 20 · example-only/unused: 2
 
 Code-only variables (referenced but missing from `.env.example`):
 

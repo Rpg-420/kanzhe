@@ -364,6 +364,22 @@ export async function fetchAlbumTracks(
   };
 }
 
+/**
+ * Ordered, de-duplicated fallback candidates for one query. Only absolute http(s)
+ * URLs survive: a scraper that returns a relative path or an empty string must
+ * not stop the next source from being tried (it used to).
+ */
+export function pickStreamCandidates(...urls: Array<string | null | undefined>): string[] {
+  const out: string[] = [];
+  for (const url of urls) {
+    if (typeof url !== 'string') continue;
+    const trimmed = url.trim();
+    if (!/^https?:\/\//i.test(trimmed)) continue;
+    if (!out.includes(trimmed)) out.push(trimmed);
+  }
+  return out;
+}
+
 export async function registerDiscoverRoutes(app: FastifyInstance) {
   app.get('/api/v1/discover/tracks', async (req, reply) => {
     const { limit } = (req.query ?? {}) as { limit?: string };
@@ -1489,10 +1505,14 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
    */
   function streamAudioViaFfmpeg(url: string, reply: any): Promise<boolean> {
     const bin = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
+    // JAMIO_STREAM_BITRATE lets a small self-host trade quality for bandwidth
+    // (e.g. '128k' on a metered connection); anything malformed falls back.
+    const configured = process.env.JAMIO_STREAM_BITRATE?.trim() || '';
+    const bitrate = /^\d{2,3}k$/.test(configured) ? configured : '192k';
     return new Promise((resolve) => {
       const child = spawn(
         bin,
-        ['-hide_banner', '-loglevel', 'error', '-i', url, '-vn', '-f', 'mp3', '-b:a', '192k', '-'],
+        ['-hide_banner', '-loglevel', 'error', '-i', url, '-vn', '-f', 'mp3', '-b:a', bitrate, '-'],
         { stdio: ['ignore', 'pipe', 'ignore'] },
       );
       let answered = false;
@@ -1561,8 +1581,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     // scraper used to end the request with a 404 even though SoundCloud had the
     // track. Some of these also return HLS playlists, which only the mobile
     // players can consume — that is a client capability, not a server error.
-    const candidates = [persianHits[0]?.streamUrl, saavnParsed?.streamUrl, scResolved?.streamUrl]
-      .filter((u): u is string => typeof u === 'string' && u.startsWith('http'));
+    const candidates = pickStreamCandidates(persianHits[0]?.streamUrl, saavnParsed?.streamUrl, scResolved?.streamUrl);
     for (const stream of candidates) {
       if (await serveUpstream(stream, req, USER_AGENT, reply)) {
         // Remember it: on a YouTube-blocked host this is the URL that actually plays.
