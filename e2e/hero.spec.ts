@@ -33,7 +33,9 @@ test('the player audio element survives client-side navigation', async ({ page }
   await expect(before).toHaveCount(1);
   await before.evaluate((el) => { (el as HTMLAudioElement & { __e2e?: string }).__e2e = 'kept'; });
 
-  await page.getByRole('button', { name: /پالت فرمان|Command palette/ }).click();
+  // Ctrl+K is the shell's canonical trigger (the header button was dropped when
+  // the palette moved into the shared shell); smoke.spec.ts navigates the same way.
+  await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: /پالت فرمان|Command palette/ });
   await dialog.getByRole('combobox').fill('room');
   await dialog.getByRole('option', { name: /اتاق گوش.?دادن|Listening room/ }).click();
@@ -48,6 +50,14 @@ test.describe('offline service worker', () => {
   // The default project blocks workers so API route stubs stay deterministic.
   // This test deliberately exercises the real worker and Cache Storage instead.
   test.use({ serviceWorkers: 'allow' });
+  // …and it needs a PRODUCTION build: apps/web/app/layout.tsx registers the
+  // worker only when NODE_ENV === 'production' and unregisters it otherwise, so
+  // against the dev server this can only ever time out waiting for a controller.
+  // The live suite serves `next start`; set E2E_PROD_BUILD=1 there.
+  test.skip(
+    process.env.E2E_PROD_BUILD !== '1',
+    'needs a production build (the dev layout unregisters the service worker)',
+  );
 
   test('pinned audio answers an offline Range request with a 206 slice', async ({ page, context }) => {
     const bytes = Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]);

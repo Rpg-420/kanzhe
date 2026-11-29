@@ -190,6 +190,43 @@ jobs:
       # (backup/restore round-trip, schema invariants); elsewhere they self-skip.
       - name: Database integration tests
         run: npm run test:integration --workspace apps/api
+      # The stub suite in the `e2e` job never crosses the wire, so it cannot see
+      # a register/login that 500s or a client bundle that never hydrates — both
+      # shipped once. This job already has the database; boot the API and a
+      # production web build on top of it and run the live specs.
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Build the web app against the API origin
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:4001
+        run: npm run build --workspace apps/web
+      - name: Boot API and web
+        env:
+          PORT: '4001'
+          NODE_ENV: development
+          JAMIO_SCHEDULER: '0'
+          CORS_ORIGINS: http://127.0.0.1:3100
+        run: |
+          set -euo pipefail
+          (cd apps/api && npx tsx src/server.ts > /tmp/api.log 2>&1 &)
+          (cd apps/web && PORT=3100 npx next start -p 3100 > /tmp/web.log 2>&1 &)
+          for _ in $(seq 1 60); do
+            api=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4001/api/v1/health || true)
+            web=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/ || true)
+            if [ "$api" = "200" ] && [ "$web" = "200" ]; then echo "stack up"; exit 0; fi
+            sleep 2
+          done
+          echo "::error::the stack never came up"
+          tail -40 /tmp/api.log || true
+          tail -40 /tmp/web.log || true
+          exit 1
+      - name: Live browser suite
+        env:
+          E2E_LIVE: '1'
+          E2E_API_URL: http://127.0.0.1:4001
+          E2E_WEB_URL: http://127.0.0.1:3100
+          E2E_PROD_BUILD: '1'
+        run: npx playwright test e2e/live.spec.ts e2e/auth-2fa.spec.ts --reporter=line
 
   docker:
     runs-on: ubuntu-latest
