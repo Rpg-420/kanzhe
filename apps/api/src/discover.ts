@@ -1447,8 +1447,38 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
   });
 
   // ── Zero-Disk Live YouTube Audio Stream Proxy (no files saved on hard drive) ─
+  // Both caches are keyed by something a caller controls (a video id or a free
+  // search string) and were previously unbounded, so an anonymous client could
+  // grow them without limit. They are bounded now, and the expensive resolve is
+  // rate-limited per address: this is the most costly thing an unauthenticated
+  // request can ask for (it spawns yt-dlp).
   const ytStreamCache = new Map<string, { url: string; exp: number }>();
   const ytSearchIdCache = new Map<string, string>();
+  const YT_CACHE_MAX = 500;
+  const YT_MAX_INFLIGHT_PER_IP = 4;
+  const ytInflight = new Map<string, number>();
+
+  /** Insert with FIFO eviction — Map keeps insertion order, so the first key is oldest. */
+  function cacheSet<T>(cache: Map<string, T>, key: string, value: T): void {
+    if (!cache.has(key) && cache.size >= YT_CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(key, value);
+  }
+
+  function claimYtSlot(ip: string): boolean {
+    const current = ytInflight.get(ip) ?? 0;
+    if (current >= YT_MAX_INFLIGHT_PER_IP) return false;
+    ytInflight.set(ip, current + 1);
+    return true;
+  }
+
+  function releaseYtSlot(ip: string): void {
+    const current = ytInflight.get(ip) ?? 0;
+    if (current <= 1) ytInflight.delete(ip);
+    else ytInflight.set(ip, current - 1);
+  }
 
   async function proxyYouTubeVideoStream(cleanId: string, req: { headers: Record<string, unknown> }, reply: { code: (c: number) => any; header: (k: string, v: string) => any; send: (b: unknown) => any }) {
     const now = Date.now();
@@ -1457,7 +1487,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       try {
         const resolved = await resolveMediaWithYtdlp(`https://www.youtube.com/watch?v=${cleanId}`);
         cached = { url: resolved.streamUrl, exp: now + 3 * 3600 * 1000 };
-        ytStreamCache.set(cleanId, cached);
+        cacheSet(ytStreamCache, cleanId, cached);
       } catch {
         return reply.code(502).send({ error: 'استخراج استریم زنده یوتیوب ناموفق بود' });
       }
@@ -1489,13 +1519,20 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     if (!cleanId || cleanId.length < 5 || cleanId.length > 20) {
       return reply.code(400).send({ error: 'invalid video id' });
     }
-    return proxyYouTubeVideoStream(cleanId, req as unknown as { headers: Record<string, unknown> }, reply);
+    if (!claimYtSlot(req.ip)) return reply.code(429).send({ error: 'درخواست‌های استریم بیش از حد مجاز است.' });
+    try {
+      return await proxyYouTubeVideoStream(cleanId, req as unknown as { headers: Record<string, unknown> }, reply);
+    } finally {
+      releaseYtSlot(req.ip);
+    }
   });
 
   app.get('/api/v1/discover/yt-search-stream', async (req, reply) => {
     const { q } = (req.query ?? {}) as { q?: string };
     const query = typeof q === 'string' ? q.trim() : '';
     if (!query) return reply.code(400).send({ error: 'missing q' });
+    if (!claimYtSlot(req.ip)) return reply.code(429).send({ error: 'درخواست‌های استریم بیش از حد مجاز است.' });
+    try {
 
     const key = query.toLowerCase();
     const cachedFallbackUrl = ytStreamCache.get(`fb:${key}`);
@@ -1523,8 +1560,8 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       const ytResolved = await resolveSearchMediaWithYtdlp(`${query} official audio`, 'ytsearch1').catch(() => null);
       if (ytResolved?.externalId && ytResolved.streamUrl) {
         videoId = ytResolved.externalId;
-        ytSearchIdCache.set(key, videoId);
-        ytStreamCache.set(videoId, { url: ytResolved.streamUrl, exp: Date.now() + 3 * 3600 * 1000 });
+        cacheSet(ytSearchIdCache, key, videoId);
+        cacheSet(ytStreamCache, videoId, { url: ytResolved.streamUrl, exp: Date.now() + 3 * 3600 * 1000 });
       } else {
         // 2. Fallback to SoundCloud (scsearch1), Persian Music Sites, and JioSaavn in parallel
         const [scResolved, persianHits, saavnRes] = await Promise.all([
@@ -1541,13 +1578,12 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         const saavnParsed = saavnJson?.data?.results?.[0] ? parseJioSaavnItem(saavnJson.data.results[0]) : null;
         const fallbackStream = persianHits[0]?.streamUrl || scResolved?.streamUrl || saavnParsed?.streamUrl || '';
         if (fallbackStream) {
-          ytStreamCache.set(`fb:${key}`, { url: fallbackStream, exp: Date.now() + 3 * 3600 * 1000 });
-          if (persianHits[0]?.streamUrl) {
-            void prisma.track.updateMany({
-              where: { streamUrl: `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(query)}` },
-              data: { streamUrl: persianHits[0].streamUrl },
-            }).catch(() => undefined);
-          }
+          cacheSet(ytStreamCache, `fb:${key}`, { url: fallbackStream, exp: Date.now() + 3 * 3600 * 1000 });
+          // This used to rewrite the Track row that pointed at this query with
+          // the freshly resolved URL. A GET must never mutate the catalogue, and
+          // this one is unauthenticated: anyone could rewrite stream URLs for
+          // every matching track (and proxies replay GETs). The in-memory
+          // fallback cache already serves the resolved URL for this query.
           const upstream = await undiciFetch(fallbackStream, {
             headers: {
               ...(typeof req.headers.range === 'string' ? { Range: req.headers.range } : {}),
@@ -1567,6 +1603,9 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       }
     }
     return proxyYouTubeVideoStream(videoId, req as unknown as { headers: Record<string, unknown> }, reply);
+    } finally {
+      releaseYtSlot(req.ip);
+    }
   });
 
   /**
