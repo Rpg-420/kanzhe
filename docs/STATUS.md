@@ -10,7 +10,7 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 8     |
-| Test files         | 98    |
+| Test files         | 100   |
 | API routes         | 269   |
 | Route source files | 53    |
 | Migrations         | 19    |
@@ -37,7 +37,7 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx`, `*.test.mjs` or `*.spec.ts` outside dependency, build and
-test-output directories. Listed, not executed — `98` file(s) in total, including Playwright E2E specs.
+test-output directories. Listed, not executed — `100` file(s) in total, including Playwright E2E specs.
 
 | Workspace            | Test files |
 | -------------------- | ---------- |
@@ -49,7 +49,7 @@ test-output directories. Listed, not executed — `98` file(s) in total, includi
 | `packages/core`      | 18         |
 | `packages/sourcer`   | 1          |
 | `packages/ui`        | 1          |
-| _repo root / other_  | 5          |
+| _repo root / other_  | 7          |
 
 <details><summary><code>apps/api</code> — 70 file(s)</summary>
 
@@ -171,9 +171,11 @@ test-output directories. Listed, not executed — `98` file(s) in total, includi
 
 Tests outside any workspace:
 
+- e2e/auth-2fa.spec.ts
 - e2e/catalog-admin.spec.ts
 - e2e/features.spec.ts
 - e2e/hero.spec.ts
+- e2e/hydration.spec.ts
 - e2e/live.spec.ts
 - e2e/smoke.spec.ts
 

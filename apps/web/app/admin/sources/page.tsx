@@ -40,7 +40,13 @@ interface ExternalResultItem {
   streamUrl: string;
   coverUrl?: string;
   bitrate?: number;
-  source: 'JIOSAAVN' | 'DEEZER';
+  /**
+   * The preview fans out over every configured source, so this is NOT just
+   * JIOSAAVN/DEEZER: Audius, Spotify, iTunes, YouTube, the Persian site scraper,
+   * SoundCloud and Telegram all feed the same list. Typing it as a closed pair
+   * made the union lie and hid the mismatch from the compiler.
+   */
+  source: 'JIOSAAVN' | 'DEEZER' | 'AUDIUS' | 'SPOTIFY' | 'ITUNES' | 'YOUTUBE' | 'YOUTUBE_MUSIC' | 'PERSIAN_SITES' | 'SOUNDCLOUD' | 'TELEGRAM';
 }
 
 export default function SourcesPage() {

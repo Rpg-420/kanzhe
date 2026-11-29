@@ -1,29 +1,535 @@
 /**
  * GENERATED FILE — DO NOT EDIT BY HAND.
- *
- * Managed by `node scripts/generate-api-types.mjs`, which reads /openapi.json
- * from the running Jamio Music API and replaces this entire file with types for
- * every request body, parameter set and declared response body in that document.
- *
- * This checked-in copy is the MINIMAL FALLBACK: it keeps the workspace
- * typechecking when no API is running and has not yet been regenerated. Run the
- * generator (see packages/api-types/README.md) to get the complete, live set.
+ * Produced by `node scripts/generate-api-types.mjs` from the running API's
+ * /openapi.json endpoint (http://127.0.0.1:4999/docs/json).
+ * API: Jamio Music API v0.1.0
+ * Regenerate with: node scripts/generate-api-types.mjs
+ * A minimal fallback is checked in so typechecks pass with no server running.
  */
 
-/** POST /api/v1/auth/register — request body. */
+/** DELETE /api/v1/admin/api-keys/{id} — path parameters */
+export interface DeleteApiV1AdminApiKeysIdPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/approvals/{id}/approve — path parameters */
+export interface PostApiV1AdminApprovalsIdApprovePathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/approvals/{id}/reject — path parameters */
+export interface PostApiV1AdminApprovalsIdRejectPathParams {
+  id: string;
+}
+
+/** PATCH /api/v1/admin/artists/{id} — path parameters */
+export interface PatchApiV1AdminArtistsIdPathParams {
+  id: string;
+}
+
+/** GET /api/v1/admin/backups/{name} — path parameters */
+export interface GetApiV1AdminBackupsNamePathParams {
+  name: string;
+}
+
+/** POST /api/v1/admin/backups/{name}/restore — path parameters */
+export interface PostApiV1AdminBackupsNameRestorePathParams {
+  name: string;
+}
+
+/** DELETE /api/v1/admin/comments/{id} — path parameters */
+export interface DeleteApiV1AdminCommentsIdPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/config/{key} — path parameters */
+export interface PostApiV1AdminConfigKeyPathParams {
+  key: string;
+}
+
+/** POST /api/v1/admin/downloads/resolve-url — request body */
+export interface PostApiV1AdminDownloadsResolveUrlRequestBody {
+  url: string;
+}
+
+/** DELETE /api/v1/admin/downloads/{id} — path parameters */
+export interface DeleteApiV1AdminDownloadsIdPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/downloads/{id}/attach — path parameters */
+export interface PostApiV1AdminDownloadsIdAttachPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/downloads/{id}/retry — path parameters */
+export interface PostApiV1AdminDownloadsIdRetryPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/admin/jobs/{id} — path parameters */
+export interface DeleteApiV1AdminJobsIdPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/jobs/{id}/run — path parameters */
+export interface PostApiV1AdminJobsIdRunPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/jobs/{id}/toggle — request body */
+export interface PostApiV1AdminJobsIdToggleRequestBody {
+  enabled: boolean;
+}
+
+/** POST /api/v1/admin/jobs/{id}/toggle — path parameters */
+export interface PostApiV1AdminJobsIdTogglePathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/admin/playlist-rules/{id} — path parameters */
+export interface DeleteApiV1AdminPlaylistRulesIdPathParams {
+  id: string;
+}
+
+/** PATCH /api/v1/admin/playlist-rules/{id} — path parameters */
+export interface PatchApiV1AdminPlaylistRulesIdPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/playlist-rules/{id}/run — path parameters */
+export interface PostApiV1AdminPlaylistRulesIdRunPathParams {
+  id: string;
+}
+
+/** PATCH /api/v1/admin/podcasts/episodes/{id}/attach — path parameters */
+export interface PatchApiV1AdminPodcastsEpisodesIdAttachPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/podcasts/{id}/episodes — path parameters */
+export interface PostApiV1AdminPodcastsIdEpisodesPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/quarantine/{id}/restore — path parameters */
+export interface PostApiV1AdminQuarantineIdRestorePathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/admin/rooms/{id} — path parameters */
+export interface DeleteApiV1AdminRoomsIdPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/source-config/{key} — request body */
+export interface PostApiV1AdminSourceConfigKeyRequestBody {
+  enabled: boolean;
+}
+
+/** POST /api/v1/admin/source-config/{key} — path parameters */
+export interface PostApiV1AdminSourceConfigKeyPathParams {
+  key: string;
+}
+
+/** POST /api/v1/admin/sources/breakers/{key}/reset — path parameters */
+export interface PostApiV1AdminSourcesBreakersKeyResetPathParams {
+  key: string;
+}
+
+/** POST /api/v1/admin/sources/{key}/run — query parameters */
+export interface PostApiV1AdminSourcesKeyRunQuery {
+  limit?: number;
+}
+
+/** POST /api/v1/admin/sources/{key}/run — path parameters */
+export interface PostApiV1AdminSourcesKeyRunPathParams {
+  key: string;
+}
+
+/** POST /api/v1/admin/tracks/{id} — path parameters */
+export interface PostApiV1AdminTracksIdPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/tracks/{id}/delete — path parameters */
+export interface PostApiV1AdminTracksIdDeletePathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/tracks/{id}/enrich — path parameters */
+export interface PostApiV1AdminTracksIdEnrichPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/tracks/{id}/fingerprint — path parameters */
+export interface PostApiV1AdminTracksIdFingerprintPathParams {
+  id: string;
+}
+
+/** PATCH /api/v1/admin/tracks/{id}/gain — path parameters */
+export interface PatchApiV1AdminTracksIdGainPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/tracks/{id}/measure-loudness — path parameters */
+export interface PostApiV1AdminTracksIdMeasureLoudnessPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/tracks/{id}/variants — path parameters */
+export interface PostApiV1AdminTracksIdVariantsPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/admin/tracks/{id}/variants/{vid} — path parameters */
+export interface DeleteApiV1AdminTracksIdVariantsVidPathParams {
+  id: string;
+  vid: string;
+}
+
+/** POST /api/v1/admin/tracks/{id}/variants/{vid}/promote — path parameters */
+export interface PostApiV1AdminTracksIdVariantsVidPromotePathParams {
+  id: string;
+  vid: string;
+}
+
+/** PATCH /api/v1/admin/users/{id} — path parameters */
+export interface PatchApiV1AdminUsersIdPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/users/{id}/force-logout — path parameters */
+export interface PostApiV1AdminUsersIdForceLogoutPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/webhooks — request body */
+export interface PostApiV1AdminWebhooksRequestBody {
+  url: string;
+  secret?: string;
+  events?: string[];
+}
+
+/** POST /api/v1/admin/webhooks/deliveries/{id}/retry — path parameters */
+export interface PostApiV1AdminWebhooksDeliveriesIdRetryPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/admin/webhooks/{id} — path parameters */
+export interface DeleteApiV1AdminWebhooksIdPathParams {
+  id: string;
+}
+
+/** PATCH /api/v1/admin/webhooks/{id} — path parameters */
+export interface PatchApiV1AdminWebhooksIdPathParams {
+  id: string;
+}
+
+/** GET /api/v1/admin/webhooks/{id}/deliveries — path parameters */
+export interface GetApiV1AdminWebhooksIdDeliveriesPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/webhooks/{id}/rotate-secret — path parameters */
+export interface PostApiV1AdminWebhooksIdRotateSecretPathParams {
+  id: string;
+}
+
+/** POST /api/v1/admin/webhooks/{id}/test — path parameters */
+export interface PostApiV1AdminWebhooksIdTestPathParams {
+  id: string;
+}
+
+/** POST /api/v1/ai/prompt-playlist — request body */
+export interface PostApiV1AiPromptPlaylistRequestBody {
+  prompt: string;
+  limit?: number;
+}
+
+/** GET /api/v1/artists — query parameters */
+export interface GetApiV1ArtistsQuery {
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** GET /api/v1/artists/by-id/{id} — path parameters */
+export interface GetApiV1ArtistsByIdIdPathParams {
+  id: string;
+}
+
+/** GET /api/v1/artists/by-slug/{slug} — path parameters */
+export interface GetApiV1ArtistsBySlugSlugPathParams {
+  slug: string;
+}
+
+/** POST /api/v1/artists/{id}/follow — path parameters */
+export interface PostApiV1ArtistsIdFollowPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/artists/{id}/follow — path parameters */
+export interface DeleteApiV1ArtistsIdFollowPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/auth/account — request body */
+export interface DeleteApiV1AuthAccountRequestBody {
+  password: string;
+  confirm: string;
+}
+
+/** POST /api/v1/auth/login — request body */
+export interface PostApiV1AuthLoginRequestBody {
+  email?: string;
+  username?: string;
+  identifier?: string;
+  password: string;
+  totpCode?: string;
+}
+
+/** POST /api/v1/auth/password — request body */
+export interface PostApiV1AuthPasswordRequestBody {
+  currentPassword: string;
+  newPassword: string;
+}
+
+/** POST /api/v1/auth/register — request body */
 export interface PostApiV1AuthRegisterRequestBody {
   email: string;
   password: string;
   displayName: string;
 }
 
-/** POST /api/v1/auth/login — request body. */
-export interface PostApiV1AuthLoginRequestBody {
-  email: string;
-  password: string;
+/** GET /api/v1/discover/albums/{source}/{id} — path parameters */
+export interface GetApiV1DiscoverAlbumsSourceIdPathParams {
+  source: string;
+  id: string;
 }
 
-/** GET /api/v1/tracks — query parameters. */
+/** GET /api/v1/discover/yt-stream/{videoId} — path parameters */
+export interface GetApiV1DiscoverYtStreamVideoIdPathParams {
+  videoId: string;
+}
+
+/** GET /api/v1/karaoke/takes/{id} — path parameters */
+export interface GetApiV1KaraokeTakesIdPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/karaoke/takes/{id} — path parameters */
+export interface DeleteApiV1KaraokeTakesIdPathParams {
+  id: string;
+}
+
+/** GET /api/v1/karaoke/takes/{id}/blob — path parameters */
+export interface GetApiV1KaraokeTakesIdBlobPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/me/sessions/{id} — path parameters */
+export interface DeleteApiV1MeSessionsIdPathParams {
+  id: string;
+}
+
+/** GET /api/v1/media/{slug} — path parameters */
+export interface GetApiV1MediaSlugPathParams {
+  slug: string;
+}
+
+/** POST /api/v1/playlists — request body */
+export interface PostApiV1PlaylistsRequestBody {
+  title?: string;
+  description?: string | null;
+  isPublic?: boolean;
+}
+
+/** POST /api/v1/playlists/blend — request body */
+export interface PostApiV1PlaylistsBlendRequestBody {
+  targetUserId: string;
+  title?: string;
+}
+
+/** GET /api/v1/playlists/{id} — path parameters */
+export interface GetApiV1PlaylistsIdPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/playlists/{id} — path parameters */
+export interface DeleteApiV1PlaylistsIdPathParams {
+  id: string;
+}
+
+/** PATCH /api/v1/playlists/{id} — request body */
+export interface PatchApiV1PlaylistsIdRequestBody {
+  title?: string;
+  description?: string | null;
+  isPublic?: boolean;
+}
+
+/** PATCH /api/v1/playlists/{id} — path parameters */
+export interface PatchApiV1PlaylistsIdPathParams {
+  id: string;
+}
+
+/** GET /api/v1/playlists/{id}/export — query parameters */
+export interface GetApiV1PlaylistsIdExportQuery {
+  format?: "m3u" | "json";
+}
+
+/** GET /api/v1/playlists/{id}/export — path parameters */
+export interface GetApiV1PlaylistsIdExportPathParams {
+  id: string;
+}
+
+/** POST /api/v1/playlists/{id}/invite — path parameters */
+export interface PostApiV1PlaylistsIdInvitePathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/playlists/{id}/invite — path parameters */
+export interface DeleteApiV1PlaylistsIdInvitePathParams {
+  id: string;
+}
+
+/** POST /api/v1/playlists/{id}/items — path parameters */
+export interface PostApiV1PlaylistsIdItemsPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/playlists/{id}/items/{itemId} — path parameters */
+export interface DeleteApiV1PlaylistsIdItemsItemIdPathParams {
+  id: string;
+  itemId: string;
+}
+
+/** POST /api/v1/playlists/{id}/members — path parameters */
+export interface PostApiV1PlaylistsIdMembersPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/playlists/{id}/members/{userId} — path parameters */
+export interface DeleteApiV1PlaylistsIdMembersUserIdPathParams {
+  id: string;
+  userId: string;
+}
+
+/** PATCH /api/v1/playlists/{id}/members/{userId} — path parameters */
+export interface PatchApiV1PlaylistsIdMembersUserIdPathParams {
+  id: string;
+  userId: string;
+}
+
+/** GET /api/v1/playlists/{id}/reactions — path parameters */
+export interface GetApiV1PlaylistsIdReactionsPathParams {
+  id: string;
+}
+
+/** POST /api/v1/playlists/{id}/reactions — path parameters */
+export interface PostApiV1PlaylistsIdReactionsPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/playlists/{id}/reactions — path parameters */
+export interface DeleteApiV1PlaylistsIdReactionsPathParams {
+  id: string;
+}
+
+/** POST /api/v1/playlists/{id}/reorder — path parameters */
+export interface PostApiV1PlaylistsIdReorderPathParams {
+  id: string;
+}
+
+/** GET /api/v1/podcasts/{id} — path parameters */
+export interface GetApiV1PodcastsIdPathParams {
+  id: string;
+}
+
+/** GET /api/v1/podcasts/{id}/episodes/{episodeId}/play — path parameters */
+export interface GetApiV1PodcastsIdEpisodesEpisodeIdPlayPathParams {
+  id: string;
+  episodeId: string;
+}
+
+/** GET /api/v1/podcasts/{id}/offline-manifest — path parameters */
+export interface GetApiV1PodcastsIdOfflineManifestPathParams {
+  id: string;
+}
+
+/** POST /api/v1/podcasts/{id}/subscribe — path parameters */
+export interface PostApiV1PodcastsIdSubscribePathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/podcasts/{id}/subscribe — path parameters */
+export interface DeleteApiV1PodcastsIdSubscribePathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/profiles/{id} — path parameters */
+export interface DeleteApiV1ProfilesIdPathParams {
+  id: string;
+}
+
+/** PATCH /api/v1/profiles/{id} — path parameters */
+export interface PatchApiV1ProfilesIdPathParams {
+  id: string;
+}
+
+/** POST /api/v1/profiles/{id}/default — path parameters */
+export interface PostApiV1ProfilesIdDefaultPathParams {
+  id: string;
+}
+
+/** GET /api/v1/profiles/{id}/history — path parameters */
+export interface GetApiV1ProfilesIdHistoryPathParams {
+  id: string;
+}
+
+/** POST /api/v1/profiles/{id}/history — path parameters */
+export interface PostApiV1ProfilesIdHistoryPathParams {
+  id: string;
+}
+
+/** GET /api/v1/profiles/{id}/likes — path parameters */
+export interface GetApiV1ProfilesIdLikesPathParams {
+  id: string;
+}
+
+/** PUT /api/v1/profiles/{id}/likes/{trackId} — path parameters */
+export interface PutApiV1ProfilesIdLikesTrackIdPathParams {
+  id: string;
+  trackId: string;
+}
+
+/** DELETE /api/v1/profiles/{id}/likes/{trackId} — path parameters */
+export interface DeleteApiV1ProfilesIdLikesTrackIdPathParams {
+  id: string;
+  trackId: string;
+}
+
+/** POST /api/v1/rooms/members/{userId}/kick — path parameters */
+export interface PostApiV1RoomsMembersUserIdKickPathParams {
+  userId: string;
+}
+
+/** POST /api/v1/rooms/members/{userId}/mute — path parameters */
+export interface PostApiV1RoomsMembersUserIdMutePathParams {
+  userId: string;
+}
+
+/** POST /api/v1/rooms/queue/{itemId}/vote — path parameters */
+export interface PostApiV1RoomsQueueItemIdVotePathParams {
+  itemId: string;
+}
+
+/** GET /api/v1/stream/{trackId} — path parameters */
+export interface GetApiV1StreamTrackIdPathParams {
+  trackId: string;
+}
+
+/** GET /api/v1/tracks — query parameters */
 export interface GetApiV1TracksQuery {
   q?: string;
   ids?: string;
@@ -31,22 +537,108 @@ export interface GetApiV1TracksQuery {
   offset?: number;
 }
 
-/** GET /api/v1/tracks/{id} — path parameters. */
+/** GET /api/v1/tracks/{id} — path parameters */
 export interface GetApiV1TracksIdPathParams {
   id: string;
 }
 
-/** GET /api/v1/health — response body. */
-export interface GetApiV1HealthResponse {
-  ok: boolean;
-  version: string;
-  uptimeSeconds: number;
-  streams: unknown;
+/** GET /api/v1/tracks/{id}/comments — path parameters */
+export interface GetApiV1TracksIdCommentsPathParams {
+  id: string;
 }
 
-/** Common error envelope returned on 4xx/5xx responses. */
-export interface ApiErrorResponse {
-  error: string;
-  statusCode?: number;
-  message?: string;
+/** POST /api/v1/tracks/{id}/comments — path parameters */
+export interface PostApiV1TracksIdCommentsPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/tracks/{id}/comments/{commentId} — path parameters */
+export interface DeleteApiV1TracksIdCommentsCommentIdPathParams {
+  id: string;
+  commentId: string;
+}
+
+/** POST /api/v1/tracks/{id}/like — path parameters */
+export interface PostApiV1TracksIdLikePathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/tracks/{id}/like — path parameters */
+export interface DeleteApiV1TracksIdLikePathParams {
+  id: string;
+}
+
+/** GET /api/v1/tracks/{id}/lyrics — path parameters */
+export interface GetApiV1TracksIdLyricsPathParams {
+  id: string;
+}
+
+/** GET /api/v1/tracks/{id}/lyrics/translate — path parameters */
+export interface GetApiV1TracksIdLyricsTranslatePathParams {
+  id: string;
+}
+
+/** POST /api/v1/tracks/{id}/plays — path parameters */
+export interface PostApiV1TracksIdPlaysPathParams {
+  id: string;
+}
+
+/** GET /api/v1/tracks/{id}/radio — query parameters */
+export interface GetApiV1TracksIdRadioQuery {
+  limit?: number;
+}
+
+/** GET /api/v1/tracks/{id}/radio — path parameters */
+export interface GetApiV1TracksIdRadioPathParams {
+  id: string;
+}
+
+/** GET /api/v1/tracks/{id}/similar — path parameters */
+export interface GetApiV1TracksIdSimilarPathParams {
+  id: string;
+}
+
+/** GET /api/v1/tracks/{id}/variants — path parameters */
+export interface GetApiV1TracksIdVariantsPathParams {
+  id: string;
+}
+
+/** GET /api/v1/tracks/{id}/waveform — path parameters */
+export interface GetApiV1TracksIdWaveformPathParams {
+  id: string;
+}
+
+/** GET /api/v1/users/{id} — path parameters */
+export interface GetApiV1UsersIdPathParams {
+  id: string;
+}
+
+/** GET /api/v1/users/{id}/badges — path parameters */
+export interface GetApiV1UsersIdBadgesPathParams {
+  id: string;
+}
+
+/** POST /api/v1/users/{id}/follow — path parameters */
+export interface PostApiV1UsersIdFollowPathParams {
+  id: string;
+}
+
+/** DELETE /api/v1/users/{id}/follow — path parameters */
+export interface DeleteApiV1UsersIdFollowPathParams {
+  id: string;
+}
+
+/** GET /api/v1/users/{id}/followers — path parameters */
+export interface GetApiV1UsersIdFollowersPathParams {
+  id: string;
+}
+
+/** GET /api/v1/users/{id}/following — path parameters */
+export interface GetApiV1UsersIdFollowingPathParams {
+  id: string;
+}
+
+/** GET /api/v1/users/{id}/radio — path parameters */
+export interface GetApiV1UsersIdRadioPathParams {
+  id: string;
 }
