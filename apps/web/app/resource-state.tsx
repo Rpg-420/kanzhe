@@ -10,6 +10,7 @@
 import type { MessageKey } from '@jamiomusic/core';
 import { useLocale } from './i18n';
 import type { ResourceStatus } from './use-resource';
+import { btnSolid, surface } from '@jamiomusic/ui';
 
 const DEFAULT_MESSAGE: Partial<Record<ResourceStatus, MessageKey>> = {
   unauthorized: 'errUnauthorized',
@@ -42,24 +43,6 @@ export function ResourceMessage({ status, error, retry, messages }: ResourceMess
   );
 }
 
-const box: React.CSSProperties = {
-  background: 'var(--card)',
-  border: '1px solid var(--border)',
-  borderRadius: 12,
-  padding: '14px 16px',
-  margin: '18px 0',
-  display: 'grid',
-  gap: 10,
-  justifyItems: 'start',
-};
+const box: React.CSSProperties = { ...surface, padding: '14px 16px', margin: '18px 0', display: 'grid', gap: 10, justifyItems: 'start' };
 const muted: React.CSSProperties = { color: 'var(--muted)', fontSize: 12 };
-const btn: React.CSSProperties = {
-  background: 'var(--accent)',
-  color: '#04211d',
-  border: 'none',
-  borderRadius: 8,
-  padding: '7px 16px',
-  fontWeight: 700,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
+const btn: React.CSSProperties = { ...btnSolid, padding: '7px 16px' };

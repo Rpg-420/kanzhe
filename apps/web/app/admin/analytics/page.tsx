@@ -9,17 +9,26 @@ import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
-import { AdminGate, AdminLoading, AdminSection, bar, barCol, barLabel, chart, h3, statCard, statGrid, statValue, twoCols } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, bar, barCol, barLabel, chart, h3, statCard, statGrid, statValue } from '../admin-ui';
 import type { Analytics } from '../types';
+
+interface RetentionAnalytics {
+  byHour: Array<{ hour: number; plays: number }>;
+  engagementTop: Array<{ id: string; title: string; artistName: string; plays: number; likes: number; likeRatioPercent: number }>;
+  topFollowedArtists: Array<{ id: string; name: string; slug: string; followers: number; tracks: number }>;
+}
 
 export default function AnalyticsPage() {
   const { t: tr, num, date } = useLocale();
   const { canRead } = useAdmin();
   const allowed = canRead('analytics');
   const res = useResource<Analytics>(allowed ? '/admin/analytics' : null);
+  const retention = useResource<RetentionAnalytics>(allowed ? '/admin/analytics/retention' : null);
   const zero = useResource<{ queries: Array<{ query: string; count: number }> }>(allowed ? '/admin/search-queries' : null);
   const analytics = res.data;
+  const retentionData = retention.data;
   const chartMax = analytics ? Math.max(...analytics.byDay.map((d) => d.plays), 1) : 1;
+  const hourMax = retentionData ? Math.max(...retentionData.byHour.map((h) => h.plays), 1) : 1;
 
   return (
     <AdminGate allow={allowed}>
@@ -64,7 +73,7 @@ export default function AnalyticsPage() {
             </div>
           )}
 
-          <div style={twoCols}>
+          <div className="jm-cols-2">
             <div>
               <h3 style={h3}>{tr('analyticsTopTracks')}</h3>
               <ol style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
@@ -103,8 +112,50 @@ export default function AnalyticsPage() {
             ))}
             {analytics.sources.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('analyticsNoData')}</li>}
           </ul>
-        </AdminSection>
-      )}
+          </AdminSection>
+        )}
+        {retentionData && (
+          <AdminSection title="نرخ تعامل، ساعات اوج و محبوبیت هنرمندان">
+            <h3 style={{ ...h3, marginTop: 0 }}>توزیع ساعات گوش‌سپاری (۲۴ ساعته)</h3>
+            <div style={chart} role="img" aria-label="توزیع ساعتی">
+              {retentionData.byHour.map((h) => (
+                <div key={h.hour} style={barCol} title={`${num(h.hour)}:۰۰ — ${num(h.plays)} پخش`}>
+                  <div style={{ ...bar, height: `${Math.max((h.plays / hourMax) * 100, 2)}%` }} />
+                  <span style={barLabel}>{num(h.hour)}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="jm-cols-2" style={{ marginTop: 18 }}>
+              <div>
+                <h3 style={h3}>بیشترین نرخ پسند (Like / Play)</h3>
+                <ol style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
+                  {retentionData.engagementTop.map((t) => (
+                    <li key={t.id} style={{ marginBottom: 4 }}>
+                      <Link href={`/track/${t.id}`} style={{ color: 'var(--fg)' }}>{t.title}</Link>
+                      <span style={{ color: 'var(--muted)' }}>
+                        {' '}— {t.artistName} · {num(t.likeRatioPercent)}٪ ({num(t.likes)}♥ / {num(t.plays)}▶)
+                      </span>
+                    </li>
+                  ))}
+                  {retentionData.engagementTop.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('analyticsNoData')}</li>}
+                </ol>
+              </div>
+              <div>
+                <h3 style={h3}>هنرمندان پرمخاطب (دنبال‌کنندگان)</h3>
+                <ol style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
+                  {retentionData.topFollowedArtists.map((a) => (
+                    <li key={a.id} style={{ marginBottom: 4 }}>
+                      <Link href={`/artist/${encodeURIComponent(a.slug)}`} style={{ color: 'var(--fg)' }}>{a.name}</Link>
+                      <span style={{ color: 'var(--muted)' }}> · {num(a.followers)} دنبال‌کننده ({num(a.tracks)} ترک)</span>
+                    </li>
+                  ))}
+                  {retentionData.topFollowedArtists.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('analyticsNoData')}</li>}
+                </ol>
+              </div>
+            </div>
+          </AdminSection>
+        )}
       {zero.data && (
         <AdminSection title={tr('zeroHitSearches')}>
           {zero.data.queries.length === 0

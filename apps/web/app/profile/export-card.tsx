@@ -78,7 +78,7 @@ export function ExportCard({ signedIn }: { signedIn: boolean }) {
       {!signedIn && <p style={{ ...mutedText, fontSize: 12, marginBottom: 0 }}>{t('exportNeedsLogin')}</p>}
       {message && (
         <p
-          style={{ color: failed ? 'var(--danger, #e5484d)' : 'var(--accent)', fontSize: 13, marginBottom: 0 }}
+          style={{ color: failed ? 'var(--danger-fg)' : 'var(--accent)', fontSize: 13, marginBottom: 0 }}
           role="status"
           aria-live="polite"
         >

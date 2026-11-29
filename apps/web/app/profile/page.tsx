@@ -69,7 +69,7 @@ const codeChip: React.CSSProperties = {
 };
 
 export default function ProfilePage() {
-  const { locale, t: tr, num, date } = useLocale();
+  const { t: tr, num, date } = useLocale();
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<{ id: string; displayName: string; email: string; role: string } | null>(null);
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
@@ -92,6 +92,14 @@ export default function ProfilePage() {
   const [tgToken, setTgToken] = useState('');
   const [tgMsg, setTgMsg] = useState('');
   const [tgBusy, setTgBusy] = useState(false);
+  const [badges, setBadges] = useState<Array<{ id: string; icon: string; title: string; description: string; unlocked: boolean; progress: number; target: number }>>([]);
+
+  useEffect(() => {
+    if (!me?.id) return;
+    void api.get<{ badges?: typeof badges }>(`/users/${encodeURIComponent(me.id)}/badges`).then((res) => {
+      if (res.ok && res.data?.badges) setBadges(res.data.badges);
+    });
+  }, [me?.id]);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -153,10 +161,10 @@ export default function ProfilePage() {
     const res = await api.post<{ ok: true }>('/me/telegram/linktoken', { token: value });
     setTgBusy(false);
     if (!res.ok) {
-      setTgMsg(res.error ?? (locale === 'fa' ? 'لینک نشد. دوباره تلاش کنید.' : 'Could not link. Please try again.'));
+      setTgMsg(res.error ?? tr('tgLinkError'));
       return;
     }
-    setTgMsg(locale === 'fa' ? 'حساب تلگرام متصل شد.' : 'Telegram account linked.');
+    setTgMsg(tr('tgLinkSuccess'));
     setTgToken('');
   };
 
@@ -278,6 +286,7 @@ export default function ProfilePage() {
           <LocaleToggle />
           <Link href="/feed" style={{ color: 'var(--accent)' }}>{tr('feedTitle')}</Link>
           {me && <Link href={`/u/${me.id}`} style={{ color: 'var(--accent)' }}>{tr('myPublicProfile')}</Link>}
+          {me && <Link href={`/radio/${me.id}`} style={{ color: 'var(--accent)' }}>📻 رادیوی من</Link>}
           <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
         </span>
       )}
@@ -294,7 +303,7 @@ export default function ProfilePage() {
         <ExportCard signedIn={false} />
         <LastfmCard signedIn={false} />
         <Card>
-          <SectionTitle>{locale === 'fa' ? 'اتصال به تلگرام' : 'Telegram link'}</SectionTitle>
+          <SectionTitle>{tr('tgSectionTitle')}</SectionTitle>
           <p style={mutedText}>{tr('profileLoginRequired')}</p>
         </Card>
       </main>
@@ -306,6 +315,33 @@ export default function ProfilePage() {
   return (
     <main id="main" style={pageWrap}>
       {header(`${tr('profileTitle')}${me ? `: ${me.displayName}` : ''}`)}
+
+      {badges.length > 0 && (
+        <Card>
+          <SectionTitle>🏅 نشان‌ها و دستاوردهای شنیداری</SectionTitle>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 10 }}>
+            {badges.map((b) => (
+              <div
+                key={b.id}
+                style={{
+                  border: b.unlocked ? '1px solid var(--accent)' : '1px solid var(--border)',
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                  opacity: b.unlocked ? 1 : 0.65,
+                  background: b.unlocked ? 'rgba(232,163,61,.08)' : 'transparent',
+                }}
+              >
+                <div style={{ fontSize: 20 }}>{b.icon}</div>
+                <div style={{ fontWeight: 700, marginTop: 4 }}>{b.title}</div>
+                <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{b.description}</div>
+                <div style={{ fontSize: 11, color: b.unlocked ? 'var(--accent)' : 'var(--muted)', marginTop: 6 }}>
+                  {b.unlocked ? '✓ باز شده' : `${num(b.progress)} / ${num(b.target)}`}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <Card>
         <SectionTitle>{tr('securityTitle')}</SectionTitle>
@@ -341,25 +377,23 @@ export default function ProfilePage() {
       {/* Telegram chat linking: the bot issues a one-time token (via /linktoken
           on the platform) that this form redeems against the user's session. */}
       <Card>
-        <SectionTitle>{locale === 'fa' ? 'اتصال به تلگرام' : 'Telegram link'}</SectionTitle>
+        <SectionTitle>{tr('tgSectionTitle')}</SectionTitle>
         <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>
-          {locale === 'fa'
-            ? 'ربات را استارت کنید، کد یکبارمصرفی را که میدهد وارد کنید تا صفحهٔ شما با تلگرام متصل شود. هر کد فقط یک بار قابل استفاده است.'
-            : 'Send /start to the bot, then paste the one-time token it gives you here. Each token works once.'}
+          {tr('tgLinkHelp')}
         </p>
         <form onSubmit={(e) => { void linkTelegram(e); }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', maxWidth: 460 }}>
           <input
             value={tgToken}
             onChange={(e) => setTgToken(e.target.value)}
-            placeholder={locale === 'fa' ? 'کد یکبارمصرف ربات' : 'One-time bot token'}
-            aria-label={locale === 'fa' ? 'کد یکبارمصرف ربات' : 'One-time bot token'}
+            placeholder={tr('tgTokenPlaceholder')}
+            aria-label={tr('tgTokenLabel')}
             autoComplete="off"
             dir="ltr"
             required
             style={{ ...field, flex: 1, minWidth: 180 }}
           />
           <Button type="submit" disabled={tgBusy || !tgToken.trim()}>
-            {locale === 'fa' ? 'اتصال' : 'Link'}
+            {tr('tgLinkAction')}
           </Button>
         </form>
         {tgMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite" dir="auto">{tgMsg}</p>}

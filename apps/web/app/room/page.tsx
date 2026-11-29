@@ -4,6 +4,7 @@
  * everyone sees the same queue, anyone adds, host/adder advances. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { btnSolid, btnGhost as btnGhostToken, field, headerRow as headerRowToken, pageWrap, sectionTitle, surface } from '@jamiomusic/ui';
 import { formatDuration, mergeRoomMessages } from '@jamiomusic/core';
 import { usePlayer, usePlayerPosition, type PlayerTrack } from '../player';
 import { LocaleToggle, useLocale } from '../i18n';
@@ -25,16 +26,12 @@ interface RoomState {
     code: string; title: string; host: string; hostId: string;
     members: Array<{ id: string; displayName: string; muted: boolean; online?: boolean }>;
     messages?: RoomMessage[];
-    queue: Array<{ id: string; addedBy: string; addedById?: string; startedAt?: string | null; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
+    queue: Array<{ id: string; addedBy: string; addedById?: string; startedAt?: string | null; votes?: number; voted?: boolean; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
   };
 }
 
-/** Snapshots and chat frames arrive out of order; core dedupes by id and caps
- * the log (referentially stable for unchanged frames). */
-const mergeMessages = mergeRoomMessages;
-
 export default function RoomPage() {
-  const { t: tr, num, locale } = useLocale();
+  const { t: tr, num } = useLocale();
   const trRef = useRef(tr);
   trRef.current = tr;
   const player = usePlayer();
@@ -46,6 +43,7 @@ export default function RoomPage() {
   const [state, setState] = useState<RoomState | null>(null);
   const [catalog, setCatalog] = useState<Array<{ id: string; title: string; artistName: string }>>([]);
   const [messages, setMessages] = useState<RoomMessage[]>([]);
+  const [reactions, setReactions] = useState<Array<{ id: string; emoji: string; userName: string }>>([]);
   const [draft, setDraft] = useState('');
   const [meId, setMeId] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
@@ -75,7 +73,7 @@ export default function RoomPage() {
       setState(data);
       if (data.room?.messages) {
         const history = data.room.messages;
-        setMessages((prev) => mergeMessages(prev, history));
+        setMessages((prev) => mergeRoomMessages(prev, history));
       } else if (!data.inRoom) {
         setMessages([]);
       }
@@ -97,7 +95,7 @@ export default function RoomPage() {
     fetch(`${API}/api/v1/auth/me`, { headers: H() })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { user?: { id?: string } } | null) => setMeId(d?.user?.id ?? null))
-      .catch(() => {});
+      .catch(() => { });
   }, [token, H]);
 
   // Keep the chat pinned to the newest message without scrolling the whole page.
@@ -122,8 +120,28 @@ export default function RoomPage() {
     fetch(`${API}/api/v1/tracks`, { headers: H() })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setCatalog(d?.tracks ?? []))
-      .catch(() => {});
+      .catch(() => { });
   }, [token, H]);
+
+  const voteQueueItem = (queueItemId: string) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'vote', queueItemId }));
+    } else {
+      void api(`/api/v1/rooms/queue/${queueItemId}/vote`);
+    }
+  };
+
+  const sendReaction = (emoji: string) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'react', emoji }));
+    }
+  };
+
+  const broadcastHostSeek = (pos: number) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'sync_seek', position: pos }));
+    }
+  };
 
   const roomCode = state?.inRoom ? state.room?.code ?? null : null;
   useEffect(() => {
@@ -164,15 +182,25 @@ export default function RoomPage() {
             inRoom?: boolean;
             room?: RoomState['room'];
             message?: RoomMessage;
+            reaction?: { id: string; emoji: string; userName: string };
+            position?: number;
           };
           // Snapshots are `{ type: 'room', room }`; REST state is `{ inRoom, room }`.
           if (d.type === 'room' && d.room) {
             const snapshot = d.room;
             setState({ inRoom: true, room: snapshot });
-            if (snapshot.messages) setMessages((prev) => mergeMessages(prev, snapshot.messages ?? []));
+            if (snapshot.messages) setMessages((prev) => mergeRoomMessages(prev, snapshot.messages ?? []));
           } else if (d.type === 'message' && d.message) {
             const message = d.message;
-            setMessages((prev) => mergeMessages(prev, [message]));
+            setMessages((prev) => mergeRoomMessages(prev, [message]));
+          } else if (d.type === 'reaction' && d.reaction) {
+            const r = d.reaction;
+            setReactions((prev) => [...prev.slice(-11), r]);
+            setTimeout(() => {
+              setReactions((prev) => prev.filter((item) => item.id !== r.id));
+            }, 3500);
+          } else if (d.type === 'sync_seek' && typeof d.position === 'number') {
+            playerRef.current.seek(d.position);
           } else {
             setState(d as RoomState);
           }
@@ -284,11 +312,18 @@ export default function RoomPage() {
     return () => clearInterval(id);
   }, [frontItemId, frontStartedAt, frontDuration]);
 
-  // A natural end asks the server to advance; returning true keeps the provider
-  // from guessing a "next" of its own (only the host/adder may advance).
-  const nextRef = useRef<() => void>(() => {});
+  // A natural end asks the server to advance — but only for a track that is
+  // actually in this room's queue. Otherwise the global player must keep its
+  // normal "advance to the next track" behaviour (e.g. when the listener left
+  // the room but its transport had not been torn down yet).
+  const nextRef = useRef<() => void>(() => { });
   nextRef.current = () => { if (canAdvance) void api('/api/v1/rooms/next'); };
-  useEffect(() => playerRef.current.onEnded(() => { nextRef.current(); return true; }), []);
+  useEffect(() => playerRef.current.onEnded(() => {
+    const currentId = playerRef.current.current?.id;
+    if (!currentId || !roomTracksRef.current.some((t) => t.id === currentId)) return false;
+    nextRef.current();
+    return true;
+  }), []);
 
   // Leaving the room page ends room playback (the dock is hidden here, so
   // nothing else would offer transport controls).
@@ -380,19 +415,19 @@ export default function RoomPage() {
             {isHost && state.room.members.length > 1 && (
               <div style={{ marginTop: 10, display: 'grid', gap: 4 }}>
                 <b style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  {locale === 'fa' ? 'مدیریت اعضا' : 'Member moderation'}
+                  {tr('memberModeration')}
                 </b>
                 {state.room.members.filter((m) => m.id !== meId).map((m) => (
                   <div key={m.id} style={{ ...row, padding: '4px 0' }}>
                     <span>
                       {m.displayName}{' '}
                       <span
-                        title={m.online ? (locale === 'fa' ? 'آنلاین' : 'online') : (locale === 'fa' ? 'آفلاین' : 'offline')}
-                        style={{ color: m.online ? '#1db9a3' : 'var(--muted)', fontSize: 11 }}
+                        title={m.online ? tr('online') : tr('offline')}
+                        style={{ color: m.online ? 'var(--accent)' : 'var(--muted)', fontSize: 11 }}
                       >●</span>{' '}
                       {m.muted && (
                         <span style={{ color: 'var(--muted)', fontSize: 11 }}>
-                          ({locale === 'fa' ? 'میوت' : 'muted'})
+                          ({tr('mutedState')})
                         </span>
                       )}
                     </span>
@@ -400,16 +435,16 @@ export default function RoomPage() {
                       <button
                         style={btnGhost}
                         onClick={() => api(`/api/v1/rooms/members/${encodeURIComponent(m.id)}/mute`, { muted: !m.muted })}
-                        aria-label={`${m.muted ? (locale === 'fa' ? 'آزاد کردن' : 'Unmute') : (locale === 'fa' ? 'میوت' : 'Mute')}: ${m.displayName}`}
+                        aria-label={`${m.muted ? tr('unmuteAction') : tr('muteAction')}: ${m.displayName}`}
                       >
-                        {m.muted ? (locale === 'fa' ? 'آزاد کردن' : 'Unmute') : (locale === 'fa' ? 'میوت' : 'Mute')}
+                        {m.muted ? tr('unmuteAction') : tr('muteAction')}
                       </button>
                       <button
                         style={btnGhost}
                         onClick={() => api(`/api/v1/rooms/members/${encodeURIComponent(m.id)}/kick`)}
-                        aria-label={`${locale === 'fa' ? 'اخراج' : 'Kick'}: ${m.displayName}`}
+                        aria-label={`${tr('kickAction')}: ${m.displayName}`}
                       >
-                        {locale === 'fa' ? 'اخراج' : 'Kick'}
+                        {tr('kickAction')}
                       </button>
                     </span>
                   </div>
@@ -422,9 +457,22 @@ export default function RoomPage() {
             <h2 style={h2}>{tr('sharedQueue', { n: num(state.room.queue.length) })}</h2>
             <ol style={{ listStyle: 'none', padding: 0 }}>
               {state.room.queue.map((q, i) => (
-                <li key={q.id} style={{ ...row, fontWeight: i === 0 ? 700 : 400 }}>
-                  {i === 0 ? '▶ ' : ''}{q.track.title} — {q.track.artistName}
-                  <span style={{ color: 'var(--muted)', fontSize: 12, marginInlineStart: 8 }}>{tr('addedBy', { name: q.addedBy })}</span>
+                <li key={q.id} style={{ ...row, fontWeight: i === 0 ? 700 : 400, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span>
+                    {i === 0 ? '▶ ' : `${i + 1}. `}{q.track.title} — {q.track.artistName}
+                    <span style={{ color: 'var(--muted)', fontSize: 12, marginInlineStart: 8 }}>{tr('addedBy', { name: q.addedBy })}</span>
+                  </span>
+                  {i > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => voteQueueItem(q.id)}
+                      style={{ ...btnGhost, fontSize: '0.8rem', padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: q.voted ? 'var(--accent)' : 'inherit' }}
+                      title="رأی به آهنگ"
+                    >
+                      <span>▲</span>
+                      <span>{num(q.votes ?? 0)}</span>
+                    </button>
+                  )}
                 </li>
               ))}
               {state.room.queue.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('roomQueueEmpty')}</li>}
@@ -448,7 +496,31 @@ export default function RoomPage() {
           </section>
 
           <section style={card}>
-            <h2 style={h2}>{tr('roomChatTitle')}</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+              <h2 style={{ ...h2, margin: 0 }}>{tr('roomChatTitle')}</h2>
+              <div style={{ display: 'flex', gap: 4 }}>
+                {['🔥', '❤️', '👏', '🎵', '💃', '🤩'].map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => sendReaction(emoji)}
+                    style={{ ...btnGhost, padding: '2px 8px', fontSize: 16, borderRadius: 999 }}
+                    aria-label={emoji}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {reactions.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                {reactions.map((r) => (
+                  <span key={r.id} style={{ fontSize: 12, background: 'var(--bg)', border: '1px solid var(--accent)', borderRadius: 999, padding: '2px 10px' }}>
+                    {r.emoji} {r.userName}
+                  </span>
+                ))}
+              </div>
+            )}
             <ul
               ref={chatListRef}
               role="log"
@@ -495,6 +567,8 @@ export default function RoomPage() {
               artistName={front.track.artistName}
               duration={front.track.duration}
               playing={playing}
+              isHost={meId !== null && state.room.hostId === meId}
+              onHostSeek={broadcastHostSeek}
             />
           )}
         </>
@@ -507,11 +581,13 @@ export default function RoomPage() {
  * The room's synced transport. It owns its own playhead subscription so the
  * room page (queue, chat, catalog) does not re-render four times a second.
  */
-function RoomTransport({ title, artistName, duration, playing }: {
+function RoomTransport({ title, artistName, duration, playing, isHost, onHostSeek }: {
   title: string;
   artistName: string;
   duration: number;
   playing: boolean;
+  isHost: boolean;
+  onHostSeek: (pos: number) => void;
 }) {
   const { t: tr, locale } = useLocale();
   const { toggle, seek } = usePlayer();
@@ -531,10 +607,24 @@ function RoomTransport({ title, artistName, duration, playing }: {
         min={0}
         max={max}
         value={Math.min(position, max)}
-        onChange={(e) => seek(Number(e.target.value))}
+        onChange={(e) => {
+          const val = Number(e.target.value);
+          seek(val);
+          if (isHost) onHostSeek(val);
+        }}
         aria-label={tr('seekPosition')}
         style={{ flex: 1, minWidth: 120 }}
       />
+      {isHost && (
+        <button
+          type="button"
+          style={{ ...btnGhost, fontSize: 12, padding: '4px 10px' }}
+          onClick={() => onHostSeek(position)}
+          title="همگام‌سازی ثانیه پخش همه اعضا با شما"
+        >
+          ⚡ Sync
+        </button>
+      )}
       <span style={{ color: 'var(--muted)', fontSize: 12, whiteSpace: 'nowrap' }} dir="ltr">
         {formatDuration(position, locale)} / {formatDuration(duration, locale)}
       </span>
@@ -542,13 +632,13 @@ function RoomTransport({ title, artistName, duration, playing }: {
   );
 }
 
-const wrap: React.CSSProperties = { maxWidth: 780, marginInline: 'auto', padding: '36px 20px 90px' };
-const headerRow: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 };
-const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '14px 18px', marginBottom: 14 };
-const h2: React.CSSProperties = { fontSize: 16, margin: '0 0 8px' };
-const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '7px 14px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
-const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontFamily: 'inherit' };
-const input: React.CSSProperties = { display: 'block', background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '8px 12px', margin: '8px 0', fontFamily: 'inherit', width: '100%' };
+const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 780, padding: '36px 20px 90px' };
+const headerRow: React.CSSProperties = { ...headerRowToken, marginBottom: 18 };
+const card: React.CSSProperties = { ...surface, padding: '14px 18px', marginBottom: 14 };
+const h2: React.CSSProperties = { ...sectionTitle, fontSize: 16, margin: '0 0 8px' };
+const btn: React.CSSProperties = { ...btnSolid, padding: '7px 14px' };
+const btnGhost: React.CSSProperties = btnGhostToken;
+const input: React.CSSProperties = { ...field, display: 'block', margin: '8px 0', width: '100%' };
 const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
 const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' };
 const codeBox: React.CSSProperties = { background: 'var(--bg)', border: '1px dashed var(--accent)', color: 'var(--accent)', borderRadius: 8, padding: '2px 10px', marginInlineStart: 10 };

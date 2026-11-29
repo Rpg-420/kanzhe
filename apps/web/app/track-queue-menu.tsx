@@ -58,7 +58,7 @@ export function TrackQueueMenu({ track, style }: { track: PlayerTrack; style?: R
     }
     let target: number | null = null;
     if (e.key === 'ArrowDown') target = (active + 1) % 2;
-    else if (e.key === 'ArrowUp') target = (active + 1) % 2;
+    else if (e.key === 'ArrowUp') target = (active + 1) % 2; // 2 items ⇒ same step either way
     else if (e.key === 'Home') target = 0;
     else if (e.key === 'End') target = 1;
     if (target === null) return;

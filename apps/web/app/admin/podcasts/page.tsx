@@ -26,7 +26,6 @@ import {
   table,
   td,
   th,
-  twoCols,
 } from '../admin-ui';
 
 interface Show {
@@ -87,7 +86,7 @@ function shortId(id: string | null): string {
 }
 
 export default function PodcastsPage() {
-  const { t: tr, num, date, locale } = useLocale();
+  const { t: tr, num, date } = useLocale();
   const { canRead, canWrite, setMsg, busy, setBusy } = useAdmin();
   const allowed = canRead('ingest');
   const writable = canWrite('ingest');
@@ -95,7 +94,7 @@ export default function PodcastsPage() {
   const shows = res.data?.shows ?? [];
   const episodes = res.data?.episodes ?? [];
   const [showId, setShowId] = useState('');
-  const episodeLabel = locale === 'fa' ? 'قسمت' : 'Episode';
+  const episodeLabel = tr('podEpisode');
   const showTitle = (id: string) => shows.find((s) => s.id === id)?.title ?? shortId(id);
 
   async function addShow(e: FormEvent<HTMLFormElement>) {
@@ -112,12 +111,32 @@ export default function PodcastsPage() {
     }
   }
 
+  async function importRss(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const feedUrl = fdValue(new FormData(e.currentTarget), 'feedUrl');
+    if (!feedUrl) return;
+    setBusy('rss');
+    setMsg('');
+    const out = await adminRequest<{ show?: Show; importedEpisodes?: number }>('/admin/podcasts/import-rss', {
+      method: 'POST',
+      body: { feedUrl },
+    });
+    setBusy('');
+    if (out.ok) {
+      setMsg(tr('importRssSuccess', { n: num(out.data?.importedEpisodes ?? 0) }));
+      e.currentTarget.reset();
+      res.retry();
+    } else {
+      setMsg(out.error ?? tr('error'));
+    }
+  }
+
   async function addEpisode(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     const chosenShow = fdValue(fd, 'showId');
     if (!chosenShow) {
-      setMsg(locale === 'fa' ? 'ابتدا یک پادکست را صریحاً انتخاب کنید.' : 'Choose a podcast show explicitly first.');
+      setMsg(tr('podChooseShow'));
       return;
     }
     const body: Record<string, unknown> = textBody(fd, ['title', 'description', 'coverUrl', 'streamUrl', 'trackId', 'externalId']);
@@ -144,7 +163,7 @@ export default function PodcastsPage() {
     e.preventDefault();
     const trackId = fdValue(new FormData(e.currentTarget), 'trackId');
     if (!trackId) {
-      setMsg(locale === 'fa' ? 'شناسه آهنگ الزامی است.' : 'A track id is required.');
+      setMsg(tr('podTrackIdRequired'));
       return;
     }
     setBusy(episodeId);
@@ -195,14 +214,34 @@ export default function PodcastsPage() {
       </AdminSection>
 
       {writable && (
+        <AdminSection title={tr('importRss')}>
+          <form onSubmit={(e) => void importRss(e)} style={formGrid}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                name="feedUrl"
+                aria-label={tr('feedUrl')}
+                placeholder={tr('feedUrl')}
+                dir="ltr"
+                style={{ ...input, flex: 1, minWidth: 260 }}
+                required
+              />
+              <button type="submit" style={btn} disabled={busy === 'rss'}>
+                {busy === 'rss' ? '…' : tr('importRssAction')}
+              </button>
+            </div>
+          </form>
+        </AdminSection>
+      )}
+
+      {writable && (
         <AdminSection title={`${tr('add')} ${tr('adminNavPodcasts')}`}>
           <form onSubmit={(e) => void addShow(e)} style={formGrid}>
-            <div style={twoCols}>
+            <div className="jm-cols-2">
               <input name="title" aria-label={tr('fieldTitle')} placeholder={tr('fieldTitle')} required style={input} />
               <input name="source" aria-label={tr('colSource')} placeholder={`${tr('colSource')} (ITUNES)`} style={input} />
             </div>
             <input name="description" aria-label={tr('playlistDescField')} placeholder={tr('playlistDescField')} style={input} />
-            <div style={twoCols}>
+            <div className="jm-cols-2">
               <input name="coverUrl" aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} style={input} />
               <input name="externalId" aria-label="externalId" placeholder="externalId" style={input} />
             </div>
@@ -227,15 +266,15 @@ export default function PodcastsPage() {
             </select>
             <input name="title" aria-label={tr('fieldTitle')} placeholder={tr('fieldTitle')} required style={input} />
             <input name="description" aria-label={tr('playlistDescField')} placeholder={tr('playlistDescField')} style={input} />
-            <div style={twoCols}>
+            <div className="jm-cols-2">
               <input name="publishedAt" aria-label={tr('colTime')} placeholder={tr('colTime')} type="datetime-local" style={input} />
               <input name="duration" aria-label="duration" placeholder="duration" type="number" min={0} style={input} />
             </div>
-            <div style={twoCols}>
+            <div className="jm-cols-2">
               <input name="coverUrl" aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} style={input} />
               <input name="streamUrl" aria-label={tr('fieldStreamUrl')} placeholder={tr('fieldStreamUrl')} style={input} />
             </div>
-            <div style={twoCols}>
+            <div className="jm-cols-2">
               <input name="trackId" aria-label="trackId" placeholder="trackId" style={input} />
               <input name="externalId" aria-label="externalId" placeholder="externalId" style={input} />
             </div>

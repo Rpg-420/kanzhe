@@ -15,7 +15,7 @@ import { AdminGate, AdminLoading, AdminSection, btnGhost, cellSelect, muted, srO
 import type { UserRow } from '../types';
 
 export default function UsersPage() {
-  const { t: tr, num, locale } = useLocale();
+  const { t: tr, num } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
   const allowed = canRead('users');
   const PAGE = 50;
@@ -47,10 +47,8 @@ export default function UsersPage() {
     if (typeof res.data.total === 'number') setTotal(res.data.total);
   }
 
-  const shownLabel = locale === 'fa'
-    ? `نمایش ${num(rows.length)} از ${num(total ?? rows.length)}`
-    : `Showing ${num(rows.length)} of ${num(total ?? rows.length)}`;
-  const moreLabel = locale === 'fa' ? 'بارگذاری بیشتر' : 'Load more';
+  const shownLabel = tr('adminShownOfTotal', { shown: num(rows.length), total: num(total ?? rows.length) });
+  const moreLabel = tr('loadMore');
   const hasMore = total !== null ? rows.length < total : rows.length >= PAGE;
 
   async function changeRole(user: UserRow, role: string, select: HTMLSelectElement) {
@@ -90,7 +88,7 @@ export default function UsersPage() {
       {users.data !== null && (
         <AdminSection title={tr('usersTitle', { n: num(total ?? rows.length) })}>
           <p style={{ ...muted, marginTop: -6 }}>{shownLabel}</p>
-          {moreError && <p role="alert" style={{ color: '#e05565', fontSize: 12 }}>{moreError}</p>}
+          {moreError && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>{moreError}</p>}
           <table style={table} aria-labelledby="users-caption">
             <caption id="users-caption" style={srOnly}>{tr('usersTitle', { n: num(total ?? rows.length) })}</caption>
             <thead><tr>

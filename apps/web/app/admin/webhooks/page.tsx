@@ -167,7 +167,7 @@ export default function WebhooksPage() {
             <tbody>{webhooks.map((w) => (
               <tr key={w.id}>
                 <td style={{ ...td, direction: 'ltr' }}>{w.url}</td>
-                <td style={{ ...td, color: w.lastStatus && w.lastStatus >= 200 && w.lastStatus < 300 ? 'var(--accent)' : '#e05565' }}>
+                <td style={{ ...td, color: w.lastStatus && w.lastStatus >= 200 && w.lastStatus < 300 ? 'var(--accent)' : 'var(--danger-fg)' }}>
                   {w.lastStatus === null ? tr('notSent') : num(w.lastStatus)}
                 </td>
                 <td style={td}>

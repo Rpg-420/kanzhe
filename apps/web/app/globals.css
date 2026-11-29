@@ -5,6 +5,16 @@
   --accent: #1db9a3;
   --card: #14171c;
   --border: #23282f;
+  /* Destructive actions. The background is deliberately dark enough to carry a
+     white label at ≥4.5:1 (WCAG AA); `--danger-fg` is for danger text on a dark
+     surface, where the dark background would disappear into the page. */
+  --danger: #b4232b;
+  --danger-fg: #ff8b8b;
+  /* Label on the teal accent: 6.8:1, so never white. */
+  --on-accent: #04211d;
+  --warning: #e8a33d;
+  /* A QR code must sit on pure white to stay scannable. */
+  --qr-bg: #ffffff;
   /* Dark-only palette: tells the browser to paint form controls, scrollbars and
      the canvas dark instead of the default light chrome. */
   color-scheme: dark;
@@ -21,7 +31,35 @@ html[data-theme='oled'] {
   --accent: #1db9a3;
   --card: #080808;
   --border: #1a1a1a;
+  --danger: #b4232b;
+  --danger-fg: #ff8b8b;
+  --on-accent: #04211d;
+  --warning: #e8a33d;
+  --qr-bg: #ffffff;
 }
+
+html[data-theme='light'] {
+  --bg: #f4f6f9;
+  --fg: #11161d;
+  --muted: #5a6573;
+  --card: #ffffff;
+  --border: #dde2e9;
+  --danger: #c62828;
+  --danger-fg: #b71c1c;
+  --on-accent: #ffffff;
+  --warning: #b26a00;
+  --qr-bg: #ffffff;
+  color-scheme: light;
+}
+
+html[data-palette='teal'] { --accent: #1db9a3; --on-accent: #04211d; }
+html[data-palette='violet'] { --accent: #8b5cf6; --on-accent: #ffffff; }
+html[data-palette='sunset'] { --accent: #f97316; --on-accent: #ffffff; }
+html[data-palette='rose'] { --accent: #ec4899; --on-accent: #ffffff; }
+html[data-palette='ocean'] { --accent: #3b82f6; --on-accent: #ffffff; }
+html[data-palette='emerald'] { --accent: #10b981; --on-accent: #032219; }
+html[data-theme='light'][data-palette='teal'] { --accent: #0d9488; --on-accent: #ffffff; }
+html[data-theme='light'][data-palette='emerald'] { --accent: #059669; --on-accent: #ffffff; }
 
 * { box-sizing: border-box; }
 
@@ -30,6 +68,13 @@ html, body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-vazirmatn-variable), 'Segoe UI', Tahoma, sans-serif;
+  font-feature-settings: "ss01", "tnum";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Mixed-direction Persian + English text stability (Easy-Fa / PersianLabs UI) */
+h1, h2, h3, h4, p, span, a, label {
+  unicode-bidi: plaintext;
 }
 
 a { color: inherit; text-decoration: none; }
@@ -47,7 +92,7 @@ a { color: inherit; text-decoration: none; }
   inset-inline-start: 8px;
   top: -48px;
   background: var(--accent);
-  color: #04211d;
+  color: var(--on-accent);
   padding: 8px 14px;
   border-radius: 8px;
   font-weight: 700;
@@ -87,6 +132,22 @@ img { max-width: 100%; height: auto; }
     bottom: 8px !important;
     padding: 8px 10px !important;
   }
+  /* The compact dock is anchored to the inline start only. The shorthand above
+     would otherwise force a second offset on the far edge and stretch it. */
+  .jm-dock-mini { inset-inline-end: auto !important; }
+}
+
+/* ── tablets (≤1024px): wide reading columns use the whole viewport ─────── */
+@media (max-width: 1024px) {
+  #main { max-width: 100% !important; padding-inline: 16px !important; }
+}
+
+/* ── small laptops / tablets (≤900px): the admin sidebar stacks above content
+      instead of squeezing it into a fixed 220px column. Desktop is unchanged. */
+@media (max-width: 900px) {
+  .jm-admin-shell { grid-template-columns: 1fr !important; gap: 14px !important; }
+  .jm-admin-shell nav { position: static !important; }
+  .jm-admin-shell nav ul { grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; }
 }
 
 /* ── Waveform seek bar ──────────────────────────────────────────────────────
@@ -130,4 +191,206 @@ img { max-width: 100%; height: auto; }
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ── Modern Shimmer Skeletons, Scrollbars & Mobile Bottom Nav ── */
+@keyframes jm-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.jm-skeleton {
+  background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.09) 50%, rgba(255,255,255,0.04) 75%);
+  background-size: 200% 100%;
+  animation: jm-shimmer 1.6s infinite linear;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+.jm-mobile-nav { display: none; }
+.jm-mobile-only { display: none; }
+
+@media (max-width: 768px) {
+  .jm-desktop-only { display: none !important; }
+  .jm-mobile-only { display: flex !important; }
+  .jm-home-header {
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 10px !important;
+    margin-bottom: 14px !important;
+  }
+  .jm-home-logo {
+    font-size: 20px !important;
+    white-space: nowrap;
+  }
+  .jm-mobile-nav {
+    display: flex;
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 40;
+    background: rgba(11, 13, 16, 0.92);
+    backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border);
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    justify-content: space-around;
+    align-items: center;
+  }
+  .jm-nowplaying, .jm-dock {
+    bottom: 64px !important;
+  }
+  body {
+    padding-bottom: 120px;
+  }
+}
+
+/* ── Apple Liquid Glass + MagicUI Visual System ─────────────────────────────── */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(620px circle at 85% 8%, rgba(29, 185, 163, 0.13), transparent 60%),
+    radial-gradient(540px circle at 12% 24%, rgba(99, 102, 241, 0.09), transparent 60%),
+    radial-gradient(480px circle at 50% 92%, rgba(232, 163, 61, 0.06), transparent 60%);
+}
+
+.jm-liquid-glass {
+  background: linear-gradient(135deg, rgba(22, 27, 34, 0.78), rgba(14, 17, 22, 0.68)) !important;
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 16px 42px rgba(0, 0, 0, 0.55) !important;
+}
+
+html[data-theme='light'] .jm-liquid-glass {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.9), rgba(244, 246, 249, 0.84)) !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 14px 34px rgba(15, 23, 42, 0.08) !important;
+}
+
+.jm-magic-card {
+  border-radius: 14px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01));
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+html[data-theme='light'] .jm-magic-card {
+  background: var(--card);
+}
+
+.jm-magic-card:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22), 0 0 22px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+@keyframes jm-live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(1.25); }
+}
+
+.jm-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ff4d5a;
+  box-shadow: 0 0 10px rgba(255, 77, 90, 0.7);
+  animation: jm-live-pulse 1.5s infinite ease-in-out;
+}
+
+/* ── Modern Streaming App Shell (Sidebar + Hero Showcase) ─────────────────── */
+.jm-shell {
+  width: 100%;
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 18px 16px 120px;
+}
+
+@media (min-width: 980px) {
+  .jm-shell {
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr);
+    gap: 22px;
+    align-items: start;
+    padding: 22px 24px 120px;
+  }
+}
+
+.jm-sidebar {
+  position: sticky;
+  top: 18px;
+  border-radius: 20px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.jm-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jm-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  color: var(--fg);
+  text-decoration: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.16s ease;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: start;
+}
+
+.jm-nav-item:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent);
+}
+
+.jm-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  padding: 24px;
+  margin-bottom: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.jm-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
 }

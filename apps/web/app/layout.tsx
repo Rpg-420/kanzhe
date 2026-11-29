@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 import { cookies, headers } from 'next/headers';
 // Bundled Vazirmatn (next/font/local): the build never reaches out to Google,
 // so it also works on restricted networks and in offline CI/Docker builds.
@@ -12,9 +13,13 @@ import {
   type Locale,
 } from '@jamiomusic/core';
 import { LocaleProvider, SkipLink } from './i18n';
+import { RouteLoading } from './components/RouteLoading';
 import { PlayerProvider } from './player';
 import { PlayerDock } from './player-dock';
 import { CommandPalette } from './command-palette';
+import { BrandingProvider } from './components/BrandingProvider';
+import { SiteFooter } from './components/SiteFooter';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import './globals.css';
 
 /** The visitor's locale, known before the first paint because it is a cookie. */
@@ -97,16 +102,25 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             localStorage, which the server cannot read, so an effect alone
             would flash the default palette on every reload; this runs while
             the document is still parsing, ahead of anything painting. */}
-        <script dangerouslySetInnerHTML={{ __html: `try{var p=JSON.parse(localStorage.getItem('jm_audio')||'{}');if(p&&p.theme==='oled')document.documentElement.setAttribute('data-theme','oled')}catch(e){}` }} />
+        <script dangerouslySetInnerHTML={{ __html: `try{var m=localStorage.getItem('jm_web_mode');if(m==='oled'||m==='light')document.documentElement.setAttribute('data-theme',m);else{var p=JSON.parse(localStorage.getItem('jm_audio')||'{}');if(p&&p.theme==='oled')document.documentElement.setAttribute('data-theme','oled')}var pal=localStorage.getItem('jm_web_palette');if(pal)document.documentElement.setAttribute('data-palette',pal)}catch(e){}` }} />
         <LocaleProvider initial={locale}>
           <SkipLink />
-          <PlayerProvider>
-            {children}
-            <PlayerDock />
-            <CommandPalette />
-          </PlayerProvider>
+          <BrandingProvider>
+            <PlayerProvider>
+              {/* Route segments may suspend while their metadata/data resolves;
+                  the shell (player + dock + palette) stays mounted throughout. */}
+              <Suspense fallback={<RouteLoading label={t(locale, 'loading')} />}>
+                {children}
+              </Suspense>
+              <SiteFooter />
+              <PlayerDock />
+              <MobileBottomNav />
+              <CommandPalette />
+            </PlayerProvider>
+          </BrandingProvider>
         </LocaleProvider>
-        <script dangerouslySetInnerHTML={{ __html: `if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}))}` }} />
+        {/* Only register the service worker in production; in dev mode, unregister any stale SW so Next.js chunks never mismatch. */}
+        <script dangerouslySetInnerHTML={{ __html: process.env.NODE_ENV === 'production' ? `if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').then(r=>{r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)w.postMessage({type:'SKIP_WAITING'})})})}).catch(()=>{});navigator.serviceWorker.addEventListener('controllerchange',()=>window.location.reload())})}` : `if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister())).catch(()=>{})}` }} />
       </body>
     </html>
   );

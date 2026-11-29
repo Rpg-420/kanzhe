@@ -8,24 +8,41 @@
  * queue, quarantine and duplicate clusters. Everything else lives on its own
  * route now, so opening the panel no longer costs sixteen requests.
  */
+import { useState } from 'react';
 import Link from 'next/link';
 import type { MessageKey } from '@jamiomusic/core';
+import { api } from '../api';
 import { useLocale } from '../i18n';
 import { useResource } from '../use-resource';
 import { ResourceMessage } from '../resource-state';
 import { useAdmin } from './admin-context';
-import { AdminLoading, AdminSection, attentionLink, muted } from './admin-ui';
+import { AdminLoading, AdminSection, attentionLink, muted, statCard, statGrid } from './admin-ui';
+import { btnGhost as btnGhostToken } from '@jamiomusic/ui';
 import type { DeliveryRow, DownloadRow, DupCluster, QuarantineRow, ScheduledJobRow } from './types';
+
+interface SystemHealth {
+  db: { ok: boolean; latencyMs: number };
+  binaries: { ffmpeg: boolean; ytdlp: boolean };
+  process: { nodeVersion: string; uptimeSeconds: number; memoryRssMb: number };
+  storage: {
+    imports: { exists: boolean; files: number; bytes: number };
+    quarantine: { exists: boolean; files: number; bytes: number };
+    karaoke: { exists: boolean; files: number; bytes: number };
+  };
+}
 
 export default function AdminOverviewPage() {
   const { t: tr, num } = useLocale();
   const { role, canRead, readableModules } = useAdmin();
+  const [healthMsg, setHealthMsg] = useState('');
+  const [healthBusy, setHealthBusy] = useState(false);
 
   const jobs = useResource<{ jobs?: ScheduledJobRow[] }>(canRead('jobs') ? '/admin/jobs' : null);
   const downloads = useResource<{ tasks?: DownloadRow[] }>(canRead('downloads') ? '/admin/downloads' : null);
   const dead = useResource<{ deliveries?: DeliveryRow[] }>(canRead('webhooks') ? '/admin/webhooks/deliveries/dead?limit=20' : null);
   const quarantine = useResource<{ items?: QuarantineRow[] }>(canRead('tracks') ? '/admin/quarantine' : null);
   const dups = useResource<{ clusters?: DupCluster[] }>(canRead('tracks') ? '/admin/duplicates' : null);
+  const sysHealth = useResource<SystemHealth>(canRead('analytics') ? '/admin/system-health' : null);
 
   const loads = [jobs, downloads, dead, quarantine, dups];
   const failedJobs = (jobs.data?.jobs ?? []).filter((j) => j.lastStatus === 'FAILED').length;
@@ -80,6 +97,78 @@ export default function AdminOverviewPage() {
               ))}
             </ul>
           )}
+        </AdminSection>
+      )}
+
+      {sysHealth.data && (
+        <AdminSection title="وضعیت سیستم، وابستگی‌ها و فضای دیسک">
+          <div style={statGrid}>
+            <div style={statCard}>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>PostgreSQL</div>
+              <div style={{ fontWeight: 700, color: sysHealth.data.db.ok ? 'var(--accent)' : 'var(--danger-fg)' }}>
+                {sysHealth.data.db.ok ? `متصل (${num(sysHealth.data.db.latencyMs)}ms)` : 'قطع'}
+              </div>
+            </div>
+            <div style={statCard}>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>FFmpeg / yt-dlp</div>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>
+                <span style={{ color: sysHealth.data.binaries.ffmpeg ? 'var(--accent)' : 'var(--muted)' }}>
+                  ffmpeg {sysHealth.data.binaries.ffmpeg ? '✓' : '✕'}
+                </span>
+                {' · '}
+                <span style={{ color: sysHealth.data.binaries.ytdlp ? 'var(--accent)' : 'var(--muted)' }}>
+                  yt-dlp {sysHealth.data.binaries.ytdlp ? '✓' : '✕'}
+                </span>
+              </div>
+            </div>
+            <div style={statCard}>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>حافظه API</div>
+              <div style={{ fontWeight: 700 }}>{num(sysHealth.data.process.memoryRssMb)} MB</div>
+            </div>
+            <div style={statCard}>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>پوشه‌های آرشیو</div>
+              <div style={{ fontWeight: 700, fontSize: 13 }}>
+                imports: {num(sysHealth.data.storage.imports.files)} · quarantine: {num(sysHealth.data.storage.quarantine.files)}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginTop: 12 }}>
+            <button
+              type="button"
+              disabled={healthBusy}
+              style={{ ...btnGhostToken, padding: '7px 12px' }}
+              onClick={async () => {
+                setHealthBusy(true);
+                const res = await api.get<{ checked?: number; broken?: Array<{ title: string }> }>('/admin/health/broken-links');
+                setHealthBusy(false);
+                if (res.ok && res.data) {
+                  setHealthMsg(`اسکن ${num(res.data.checked ?? 0)} ترک: ${num(res.data.broken?.length ?? 0)} لینک خراب یافت شد`);
+                } else {
+                  setHealthMsg(res.error ?? 'خطا در اسکن لینک‌ها');
+                }
+              }}
+            >
+              🩺 اسکنر لینک‌های خراب
+            </button>
+            <button
+              type="button"
+              disabled={healthBusy}
+              style={{ ...btnGhostToken, padding: '7px 12px' }}
+              onClick={async () => {
+                setHealthBusy(true);
+                const res = await api.post<{ scanned?: number; updated?: number }>('/admin/health/enrich-covers');
+                setHealthBusy(false);
+                if (res.ok && res.data) {
+                  setHealthMsg(`تکمیل کاور HD: ${num(res.data.updated ?? 0)} از ${num(res.data.scanned ?? 0)} ترک به‌روزرسانی شد`);
+                } else {
+                  setHealthMsg(res.error ?? 'خطا در تکمیل کاورها');
+                }
+              }}
+            >
+              🖼 تکمیل کاورهای باکیفیت (HD)
+            </button>
+            {healthMsg && <span style={{ color: 'var(--accent)', fontSize: 13, fontWeight: 600 }}>{healthMsg}</span>}
+          </div>
         </AdminSection>
       )}
     </>

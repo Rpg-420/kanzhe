@@ -14,14 +14,14 @@ import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, msgStyle, 
 import type { ApiKeyRow } from '../types';
 
 export default function KeysPage() {
-  const { t: tr, dateTime, locale } = useLocale();
+  const { t: tr, dateTime } = useLocale();
   const { canRead, canWrite, setMsg } = useAdmin();
   const allowed = canRead('keys');
   const res = useResource<{ keys?: ApiKeyRow[] }>(allowed ? '/admin/api-keys' : null);
   const keys = res.data?.keys ?? [];
   const writable = canWrite('keys');
   const expired = (k: ApiKeyRow) => !!k.expiresAt && Date.parse(k.expiresAt) < Date.now();
-  const expiredLabel = locale === 'fa' ? 'منقضی' : 'expired';
+  const expiredLabel = tr('keyExpired');
   /** The API answers a new secret exactly once; discard it on Done or timeout. */
   const [newKey, setNewKey] = useState('');
   useEffect(() => {
@@ -80,6 +80,7 @@ export default function KeysPage() {
                 <option value="tracks:read" />
                 <option value="tracks:write" />
                 <option value="personal:read" />
+                <option value="personal:write" />
                 <option value="keys:read" />
                 <option value="webhooks:read" />
               </datalist>
@@ -100,7 +101,7 @@ export default function KeysPage() {
                 <td style={td}>{k.name}</td>
                 <td style={{ ...td, direction: 'ltr' }}>{k.prefix}…</td>
                 <td style={td}>{k.lastUsedAt ? dateTime(k.lastUsedAt) : tr('dash')}</td>
-                <td style={{ ...td, color: k.revokedAt || expired(k) ? '#e05565' : 'var(--accent)' }}>
+                <td style={{ ...td, color: k.revokedAt || expired(k) ? 'var(--danger-fg)' : 'var(--accent)' }}>
                   {k.revokedAt ? tr('revokedState') : expired(k) ? expiredLabel : tr('enabled')}
                 </td>
                 <td style={td}>{writable && !k.revokedAt && !expired(k) && <button style={btnGhost} onClick={() => void revokeApiKey(k)}>{tr('revokeAction')}</button>}</td>

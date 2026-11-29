@@ -397,7 +397,7 @@ const input: React.CSSProperties = {
 };
 const btn: React.CSSProperties = {
   background: 'var(--accent)',
-  color: '#04211d',
+  color: 'var(--on-accent)',
   border: 'none',
   borderRadius: 8,
   padding: '8px 16px',
@@ -414,4 +414,4 @@ const needLogin: React.CSSProperties = {
   color: 'var(--fg)',
   fontSize: 13,
 };
-const errorText: React.CSSProperties = { margin: 0, color: '#e05565', fontSize: 12 };
+const errorText: React.CSSProperties = { margin: 0, color: 'var(--danger-fg)', fontSize: 12 };

@@ -8,8 +8,9 @@
  */
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { btnGhost as btnGhostToken, btnSolid, pageWrap, sectionTitle, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../../i18n';
-import { usePlayer } from '../../player';
+import { toPlayerTrack, usePlayer } from '../../player';
 import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { api } from '../../api';
@@ -42,10 +43,21 @@ interface PublicActivity {
   topArtists: Array<{ name: string; plays: number }>;
 }
 
+interface ListenerBadge {
+  id: string;
+  icon: string;
+  title: string;
+  description: string;
+  unlocked: boolean;
+  progress: number;
+  target: number;
+}
+
 interface PublicProfileData {
   user: PublicUser;
   playlists: PublicPlaylist[];
   activity: PublicActivity | null;
+  badges?: ListenerBadge[];
   isFollowing: boolean;
   isMe: boolean;
 }
@@ -65,6 +77,8 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
   const [id, setId] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [following, setFollowing] = useState(false);
+  const [blending, setBlending] = useState(false);
+  const [blendResult, setBlendResult] = useState<{ id: string; title: string; match: number } | null>(null);
   const [msg, setMsg] = useState('');
 
   const { data, status, error, retry } = useResource<PublicProfileData>(
@@ -87,14 +101,35 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
     else setMsg(res.error ?? tr('msgGenericError'));
   };
 
+  const createBlend = async () => {
+    if (!data) return;
+    if (!token) { setMsg(tr('followNeedsLogin')); return; }
+    setBlending(true);
+    setMsg('');
+    const res = await api.post<{ playlist: { id: string; title: string }; tasteMatchPercent: number }>(
+      '/playlists/blend',
+      { targetUserId: data.user.id },
+    );
+    setBlending(false);
+    if (res.ok && res.data) {
+      setBlendResult({
+        id: res.data.playlist.id,
+        title: res.data.playlist.title,
+        match: res.data.tasteMatchPercent,
+      });
+    } else {
+      setMsg(res.error ?? tr('msgGenericError'));
+    }
+  };
+
   const playTrack = (t: MinimalTrack) => {
     if (!t.id) return;
-    const track = { ...t, streamUrl: t.streamUrl ?? '', duration: t.duration ?? 0 } as never;
+    const track = toPlayerTrack(t);
     const list = data?.activity?.topTracks
       ?.map((x) => x.track)
       .filter((x) => x.id)
-      .map((x) => ({ ...x, streamUrl: x.streamUrl ?? '', duration: x.duration ?? 0 }) as never) ?? [];
-    player.playTrack(track as never, list.length ? list : [track as never]);
+      .map(toPlayerTrack) ?? [];
+    player.playTrack(track, list.length ? list : [track]);
   };
 
   const playPlaylist = (playlist: PublicPlaylist) => {
@@ -102,7 +137,7 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
     const queue = playlist.items
       .map((item) => item.track)
       .filter((track) => Boolean(track?.id))
-      .map((track) => ({ ...track, streamUrl: '', duration: 0 }) as never);
+      .map(toPlayerTrack);
     if (!queue[0]) return;
     player.playTrack(queue[0], queue);
   };
@@ -131,19 +166,80 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
                 {tr('colFollowers')}: {num(data.user.counts.followers)} · {tr('colFollowing')}: {num(data.user.counts.following)} · {tr('playlists')}: {num(data.user.counts.publicPlaylists)}
               </p>
               {token ? (
-                <button
-                  onClick={() => void toggleFollow()}
-                  aria-pressed={following}
-                  style={following ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btn}
-                >
-                  {following ? tr('followed') : tr('followCta')}
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    onClick={() => void toggleFollow()}
+                    aria-pressed={following}
+                    style={following ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btn}
+                  >
+                    {following ? tr('followed') : tr('followCta')}
+                  </button>
+                  {!data.isMe && (
+                    <button
+                      onClick={() => void createBlend()}
+                      disabled={blending}
+                      style={btnGhost}
+                      title="ایجاد پلی‌لیست مشترک ۵۰-۵۰ با این کاربر"
+                    >
+                      {blending ? tr('loading') : '✨ میکس مشترک (Blend)'}
+                    </button>
+                  )}
+                  <Link href={`/radio/${encodeURIComponent(data.user.id)}`} style={btnGhost}>
+                    📻 رادیوی شخصی
+                  </Link>
+                </div>
               ) : (
-                <Link href="/" style={{ ...btnGhost, textAlign: 'center' }}>{tr('followNeedsLogin')}</Link>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <Link href="/" style={{ ...btnGhost, textAlign: 'center' }}>{tr('followNeedsLogin')}</Link>
+                  <Link href={`/radio/${encodeURIComponent(data.user.id)}`} style={btnGhost}>
+                    📻 رادیوی شخصی
+                  </Link>
+                </div>
               )}
             </div>
           </header>
           {msg && <p style={msgStyle} role="status" aria-live="polite">{msg}</p>}
+
+          {blendResult && (
+            <div style={{ ...card, background: 'rgba(232,163,61,.1)', border: '1px solid var(--accent)', margin: '14px 0' }}>
+              <div style={{ fontWeight: 700, color: 'var(--accent)', fontSize: 16 }}>
+                میکس مشترک ساخته شد! ({blendResult.match}٪ تشابه سلیقه موسیقی)
+              </div>
+              <div style={{ margin: '6px 0 12px', fontSize: 13, color: 'var(--muted)' }}>
+                {blendResult.title}
+              </div>
+              <Link href={`/playlist/${blendResult.id}`} style={btn}>
+                مشاهده و پخش پلی‌لیست مشترک →
+              </Link>
+            </div>
+          )}
+
+          {data.badges && data.badges.length > 0 && (
+            <section style={card}>
+              <h2 style={h2}>🏅 نشان‌ها و دستاوردهای شنیداری</h2>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10 }}>
+                {data.badges.map((b) => (
+                  <div
+                    key={b.id}
+                    style={{
+                      border: b.unlocked ? '1px solid var(--accent)' : '1px solid var(--border)',
+                      borderRadius: 10,
+                      padding: '10px 12px',
+                      opacity: b.unlocked ? 1 : 0.6,
+                      background: b.unlocked ? 'rgba(232,163,61,.08)' : 'transparent',
+                    }}
+                  >
+                    <div style={{ fontSize: 22 }}>{b.icon}</div>
+                    <div style={{ fontWeight: 700, marginTop: 4 }}>{b.title}</div>
+                    <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{b.description}</div>
+                    <div style={{ fontSize: 11, color: b.unlocked ? 'var(--accent)' : 'var(--muted)', marginTop: 6 }}>
+                      {b.unlocked ? '✓ باز شده' : `${num(b.progress)} / ${num(b.target)}`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {data.playlists.length > 0 ? (
             <section style={card}>
@@ -187,12 +283,12 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
   );
 }
 
-const wrap: React.CSSProperties = { maxWidth: 760, marginInline: 'auto', padding: '36px 20px 120px' };
+const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 760, padding: '36px 20px 120px' };
 const hero: React.CSSProperties = { display: 'flex', gap: 18, alignItems: 'center', margin: '18px 0 24px' };
-const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 18px', marginBottom: 16 };
-const h2: React.CSSProperties = { fontSize: 17, margin: '0 0 10px' };
-const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '8px 18px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
-const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 14px', cursor: 'pointer', fontFamily: 'inherit' };
+const card: React.CSSProperties = { ...surface, marginBottom: 16 };
+const h2: React.CSSProperties = { ...sectionTitle, fontSize: 17 };
+const btn: React.CSSProperties = { ...btnSolid, padding: '8px 18px' };
+const btnGhost: React.CSSProperties = { ...btnGhostToken, padding: '7px 14px' };
 const row: React.CSSProperties = { display: 'flex', gap: 10, alignItems: 'center', padding: '8px 10px', borderRadius: 10 };
 const inlineBtn: React.CSSProperties = { background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, fontFamily: 'inherit' };
 const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };

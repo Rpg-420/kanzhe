@@ -1,0 +1,93 @@
+'use client';
+
+/**
+ * /admin/comments — moderation queue for recent timed track comments.
+ */
+import Link from 'next/link';
+import { formatDuration } from '@jamiomusic/core';
+import { useLocale } from '../../i18n';
+import { useResource } from '../../use-resource';
+import { ResourceMessage } from '../../resource-state';
+import { useAdmin } from '../admin-context';
+import { adminRequest } from '../admin-fetch';
+import { AdminGate, AdminLoading, AdminSection, btnGhost, muted, row } from '../admin-ui';
+
+interface AdminCommentRow {
+  id: string;
+  body: string;
+  atSeconds: number;
+  createdAt: string;
+  user: { id: string; displayName: string };
+  track: { id: string; title: string; artistName: string };
+}
+
+export default function AdminCommentsPage() {
+  const { t: tr, num, dateTime, locale } = useLocale();
+  const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
+  const allowed = canRead('tracks');
+  const writable = canWrite('tracks');
+
+  const res = useResource<{ comments?: AdminCommentRow[]; total?: number }>(allowed ? '/admin/comments?limit=50' : null);
+  const comments = res.data?.comments ?? [];
+
+  async function deleteComment(id: string) {
+    if (!window.confirm(tr('confirmDeleteComment'))) return;
+    setBusy(id);
+    setMsg('');
+    const out = await adminRequest(`/admin/comments/${id}`, { method: 'DELETE' });
+    setBusy('');
+    if (out.ok) {
+      setMsg('نظر حذف شد ✓');
+      res.retry();
+    } else {
+      setMsg(out.error ?? tr('error'));
+    }
+  }
+
+  return (
+    <AdminGate allow={allowed}>
+      <AdminLoading status={res.status} hasData={res.data !== null} />
+      <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
+      {res.data !== null && (
+        <AdminSection title={`${tr('adminNavComments')} (${num(res.data.total ?? comments.length)})`}>
+          {comments.length === 0 ? (
+            <p style={{ ...muted, margin: 0 }}>هنوز نظری ثبت نشده است.</p>
+          ) : (
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
+              {comments.map((c) => (
+                <li key={c.id} style={row}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, marginBottom: 4 }}>{c.body}</div>
+                    <div style={{ ...muted, fontSize: 12 }}>
+                      <Link href={`/u/${encodeURIComponent(c.user.id)}`} style={{ color: 'var(--accent)' }}>
+                        {c.user.displayName}
+                      </Link>
+                      {' · '}
+                      <Link href={`/track/${encodeURIComponent(c.track.id)}`} style={{ color: 'var(--fg)' }}>
+                        {c.track.title} — {c.track.artistName}
+                      </Link>
+                      {' · '}
+                      <span dir="ltr">{formatDuration(c.atSeconds, locale)}</span>
+                      {' · '}
+                      {dateTime(c.createdAt)}
+                    </div>
+                  </div>
+                  {writable && (
+                    <button
+                      type="button"
+                      style={btnGhost}
+                      disabled={busy === c.id}
+                      onClick={() => void deleteComment(c.id)}
+                    >
+                      {busy === c.id ? '…' : tr('deleteAction')}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </AdminSection>
+      )}
+    </AdminGate>
+  );
+}

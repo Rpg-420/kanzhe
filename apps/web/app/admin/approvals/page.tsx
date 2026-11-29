@@ -2,8 +2,7 @@
 
 /**
  * /admin/approvals — the two-person approval queue (config:write).
- * The API returns a bounded list without a total, so pagination is deliberately
- * client-side over that list; the count below never claims to be a server total.
+ * Pagination is server-side: `total` is exact and no 200-row cap is hidden.
  */
 import { useState } from 'react';
 import { useLocale } from '../../i18n';
@@ -39,11 +38,14 @@ interface ApprovalRow {
 interface ApprovalsPayload {
   approvals?: ApprovalRow[];
   status?: string;
+  total?: number;
+  limit?: number;
+  offset?: number;
 }
 
-const FILTERS = ['PENDING', 'APPROVED', 'REJECTED'] as const;
+// CONSUMED approvals are historical rows: the gate refuses to replay them.
+const FILTERS = ['PENDING', 'APPROVED', 'REJECTED', 'CONSUMED'] as const;
 const PAGE_SIZE = 25;
-const SERVER_CAP = 200;
 
 function shortId(id: string | null | undefined) {
   if (!id) return '—';
@@ -51,19 +53,23 @@ function shortId(id: string | null | undefined) {
 }
 
 export default function ApprovalsPage() {
-  const { t: tr, num, dateTime, locale } = useLocale();
-  const { canRead, canWrite, setMsg, busy, setBusy } = useAdmin();
-  const allowed = canRead('config');
-  const writable = canWrite('config');
+  const { t: tr, num, dateTime } = useLocale();
+  const { canWrite, setMsg, busy, setBusy } = useAdmin();
+  const allowed = canWrite('config');
+  const writable = allowed;
   const [status, setStatus] = useState<string>('PENDING');
   const [page, setPage] = useState(0);
-  const res = useResource<ApprovalsPayload>(allowed ? `/admin/approvals?status=${encodeURIComponent(status)}` : null);
+  const res = useResource<ApprovalsPayload>(allowed
+    ? `/admin/approvals?status=${encodeURIComponent(status)}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`
+    : null);
   const approvals = res.data?.approvals ?? [];
-  const pageCount = Math.max(1, Math.ceil(approvals.length / PAGE_SIZE));
+  const total = res.data?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
-  const visible = approvals.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+  const visible = approvals;
 
   async function decide(id: string, action: 'approve' | 'reject') {
+    if (!window.confirm(tr(action === 'approve' ? 'approvalApproveConfirm' : 'approvalRejectConfirm', { id: shortId(id) }))) return;
     setBusy(id);
     setMsg('');
     const out = await adminRequest<{ approval?: ApprovalRow }>(`/admin/approvals/${id}/${action}`, { method: 'POST' });
@@ -92,11 +98,9 @@ export default function ApprovalsPage() {
         )}
       >
         <p style={{ ...muted, marginTop: 0 }}>
-          {locale === 'fa'
-            ? 'عملیات حساس فقط پس از تأیید مدیر دوم اجرا می‌شود. شناسهٔ approvalId را نگه دارید: بعد از APPROVED باید همان عملیات را با همان شناسه دوباره ارسال کنید؛ تأیید به‌تنهایی عملیات را اجرا نمی‌کند.'
-            : 'Sensitive operations run only after a second admin approves them. Keep the approvalId: once it is APPROVED, resubmit the original operation with that exact id; approval alone does not execute it.'}
+          {tr('approvalGuide')}
         </p>
-        <p style={muted}>{`${tr('colItems')}: ${num(approvals.length)} · ${tr('resultLimit')}: ${num(SERVER_CAP)}`}</p>
+        <p style={muted}>{`${tr('colItems')}: ${num(approvals.length)} / ${num(total)}`}</p>
         {res.data !== null && approvals.length === 0 && <p style={muted}>{tr('noResults')}</p>}
         {visible.length > 0 && (
           <table style={table}>
@@ -132,10 +136,10 @@ export default function ApprovalsPage() {
                     {a.status === 'PENDING' && writable ? (
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                         <button type="button" style={btn} disabled={busy === a.id} onClick={() => void decide(a.id, 'approve')}>
-                          {locale === 'fa' ? 'تأیید' : 'Approve'}
+                          {tr('approveAction')}
                         </button>
                         <button type="button" style={btnGhost} disabled={busy === a.id} onClick={() => void decide(a.id, 'reject')}>
-                          {locale === 'fa' ? 'رد' : 'Reject'}
+                          {tr('rejectAction')}
                         </button>
                       </div>
                     ) : <span style={muted}>{tr('dash')}</span>}

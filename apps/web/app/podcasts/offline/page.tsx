@@ -174,6 +174,6 @@ const wrap: CSSProperties = { maxWidth: 720, marginInline: 'auto', padding: '36p
 const card: CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '12px 16px' };
 const muted: CSSProperties = { color: 'var(--muted)' };
 const note: CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', fontSize: 13, margin: '0 0 14px' };
-const primaryBtn: CSSProperties = { background: 'var(--accent)', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '9px 16px' };
+const primaryBtn: CSSProperties = { background: 'var(--accent)', border: 'none', borderRadius: 8, color: 'var(--on-accent)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '9px 16px' };
 const ghostBtn: CSSProperties = { background: 'transparent', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '8px 12px' };
 const doneBtn: CSSProperties = { ...ghostBtn, color: 'var(--muted)', cursor: 'default' };

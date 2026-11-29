@@ -4,6 +4,7 @@
  * /admin/downloads — the queue, discovery and manual stream attaching.
  * Reads only `/admin/downloads`.
  */
+import { useState } from 'react';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
@@ -12,6 +13,18 @@ import { adminRequest } from '../admin-fetch';
 import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, muted, row } from '../admin-ui';
 import type { DownloadRow } from '../types';
 
+interface ExternalResultItem {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string;
+  streamUrl: string;
+  coverUrl?: string;
+  duration: number;
+  bitrate: number;
+  source: string;
+}
+
 export default function DownloadsPage() {
   const { t: tr, num, dateTime } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
@@ -19,6 +32,66 @@ export default function DownloadsPage() {
   const res = useResource<{ tasks?: DownloadRow[] }>(allowed ? '/admin/downloads' : null);
   const downloads = res.data?.tasks ?? [];
   const writable = canWrite('downloads');
+
+  const [extQuery, setExtQuery] = useState('');
+  const [extItems, setExtItems] = useState<ExternalResultItem[]>([]);
+  const [extSearching, setExtSearching] = useState(false);
+  const [mediaUrl, setMediaUrl] = useState('');
+  const [resolvingUrl, setResolvingUrl] = useState(false);
+
+  async function resolveMediaUrl(e: React.FormEvent) {
+    e.preventDefault();
+    if (!mediaUrl.trim()) return;
+    setResolvingUrl(true);
+    setMsg('');
+    const out = await adminRequest<{ ok?: boolean; resolved?: { title: string; artist: string } }>('/admin/downloads/resolve-url', {
+      method: 'POST',
+      body: { url: mediaUrl.trim() },
+    });
+    setResolvingUrl(false);
+    if (out.ok && out.data?.resolved) {
+      setMsg(`${out.data.resolved.title} — ${out.data.resolved.artist} استخراج و به آرشیو اضافه شد`);
+      setMediaUrl('');
+      res.retry();
+    } else {
+      setMsg(out.error ?? tr('error'));
+    }
+  }
+
+  async function searchExternal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!extQuery.trim()) return;
+    setExtSearching(true);
+    setMsg('');
+    const out = await adminRequest<{ items?: ExternalResultItem[] }>(`/discover/search?q=${encodeURIComponent(extQuery.trim())}`);
+    setExtSearching(false);
+    if (out.ok && out.data?.items) {
+      setExtItems(out.data.items);
+    } else {
+      setMsg(out.error ?? tr('error'));
+    }
+  }
+
+  async function importExternal(item: ExternalResultItem) {
+    setBusy(`import-${item.id}`);
+    setMsg('');
+    const out = await adminRequest('/discover/import', {
+      method: 'POST',
+      body: {
+        title: item.title,
+        artist: item.artist,
+        album: item.album,
+        streamUrl: item.streamUrl,
+        coverUrl: item.coverUrl,
+        duration: item.duration,
+        bitrate: item.bitrate,
+        source: item.source,
+      },
+    });
+    setBusy('');
+    setMsg(out.ok ? 'با موفقیت به آرشیو افزوده شد' : (out.error ?? tr('error')));
+    res.retry();
+  }
 
   async function discover(kind: 'chart' | 'podcasts', q: string, limit: number) {
     setBusy('discover');
@@ -83,6 +156,57 @@ export default function DownloadsPage() {
         >
           <p style={{ ...muted, marginTop: 0 }}>{tr('downloadsDesc')}</p>
           {writable && (
+            <div style={{ marginBottom: 20, padding: 12, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card-bg, rgba(255,255,255,0.02))' }}>
+              <h3 style={{ fontSize: '0.95rem', margin: '0 0 8px 0' }}>جستجو و افزودن آنی از JioSaavn / Deezer (کیفیت ۳۲۰Kbps)</h3>
+              <form onSubmit={searchExternal} style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+                <input
+                  value={extQuery}
+                  onChange={(e) => setExtQuery(e.target.value)}
+                  placeholder="نام آهنگ یا خواننده را وارد کنید…"
+                  style={{ ...input, flex: 1 }}
+                />
+                <button type="submit" style={btn} disabled={extSearching}>
+                  {extSearching ? 'در حال جستجو…' : 'جستجوی آنلاین'}
+                </button>
+              </form>
+              <form onSubmit={resolveMediaUrl} style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+                <input
+                  value={mediaUrl}
+                  onChange={(e) => setMediaUrl(e.target.value)}
+                  placeholder="لینک مستقیم YouTube / SoundCloud (استخراج با yt-dlp)…"
+                  style={{ ...input, flex: 1 }}
+                  dir="ltr"
+                />
+                <button type="submit" style={btnGhost} disabled={resolvingUrl || !mediaUrl.trim()}>
+                  {resolvingUrl ? 'در حال استخراج…' : 'استخراج لینک'}
+                </button>
+              </form>
+              {extItems.length > 0 && (
+                <div style={{ display: 'grid', gap: 6, maxHeight: 300, overflowY: 'auto' }}>
+                  {extItems.map((item) => (
+                    <div key={`${item.source}-${item.id}`} style={{ ...row, padding: '6px 8px', borderBottom: '1px solid var(--border)', fontSize: '0.88rem' }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <b>{item.title}</b> — <span style={muted}>{item.artist}</span>
+                        {item.album && <span style={{ ...muted, fontSize: 11, marginInlineStart: 6 }}>({item.album})</span>}
+                        <span style={{ fontSize: 11, marginInlineStart: 8, color: 'var(--accent)' }}>
+                          {item.source} · {item.bitrate}kbps
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        style={btn}
+                        disabled={busy === `import-${item.id}`}
+                        onClick={() => void importExternal(item)}
+                      >
+                        {busy === `import-${item.id}` ? '…' : '+ افزودن به آرشیو'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {writable && (
             <form onSubmit={(e) => {
               e.preventDefault();
               const fd = new FormData(e.currentTarget);
@@ -103,7 +227,7 @@ export default function DownloadsPage() {
                 <div style={row}>
                   <div style={{ flex: 1 }}>
                     <b>{d.title}</b> — <span style={muted}>{d.artist}</span>
-                    <span dir="ltr" style={{ marginInlineStart: 8, fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? '#e05565' : 'var(--muted)' }}>
+                    <span dir="ltr" style={{ marginInlineStart: 8, fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? 'var(--danger-fg)' : 'var(--muted)' }}>
                       {d.status} · {d.source}
                     </span>
                     {d.attempts > 0 && (
@@ -111,7 +235,7 @@ export default function DownloadsPage() {
                         {tr('attemptsLabel', { n: num(d.attempts) })}{d.nextAttemptAt ? tr('nextAttemptLabel', { when: dateTime(d.nextAttemptAt) }) : ''}
                       </span>
                     )}
-                    {d.error && <div style={{ color: '#e05565', fontSize: 12 }}>{d.error}</div>}
+                    {d.error && <div style={{ color: 'var(--danger-fg)', fontSize: 12 }}>{d.error}</div>}
                   </div>
                   {writable && d.status !== 'DONE' && (
                     <button style={btnGhost} disabled={busy === d.id} onClick={() => void retryDownload(d.id)}>{tr('retryAction')}</button>

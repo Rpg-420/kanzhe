@@ -22,6 +22,13 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
     dir: dir(locale),
     icons: [
       { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+      // Real PNGs under public/ — generated from the theme colours with the
+      // mark inside the 80% safe circle. Next's manifest type allows one
+      // purpose per entry, so each size is listed twice: `any` and `maskable`.
+      { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+      { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
   };
 }

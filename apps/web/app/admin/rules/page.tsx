@@ -35,7 +35,6 @@ import {
   table,
   td,
   th,
-  twoCols,
 } from '../admin-ui';
 import type { PlaylistRuleRow } from '../types';
 
@@ -169,9 +168,32 @@ function RuleForm({ mode, ruleId, initial, onSaved, onCancel }: {
   const [form, setForm] = useState<FormState>(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [preview, setPreview] = useState<{ count: number; tracks: Array<{ id: string; title: string; artistName: string; source: string }> } | null>(null);
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
+    setPreview(null);
+  };
+
+  const runPreview = async () => {
+    const parsed = validate({ ...form, name: form.name.trim() || 'preview' }, tr, num);
+    if (!parsed.ok) {
+      setError(parsed.error);
+      return;
+    }
+    setPreviewing(true);
+    setError(null);
+    const res = await adminRequest<{ count: number; tracks: Array<{ id: string; title: string; artistName: string; source: string }> }>(
+      '/admin/playlist-rules/preview',
+      { method: 'POST', body: { rule: parsed.body.rule } },
+    );
+    setPreviewing(false);
+    if (res.ok && res.data) {
+      setPreview(res.data);
+    } else {
+      setError(res.error ?? tr('error'));
+    }
   };
 
   const save = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -201,7 +223,7 @@ function RuleForm({ mode, ruleId, initial, onSaved, onCancel }: {
 
   return (
     <form onSubmit={(e) => void save(e)} style={formGrid}>
-      <div style={twoCols}>
+      <div className="jm-cols-2">
         <div>
           <label htmlFor="jm-rule-name" style={label}>{tr('ruleName')}</label>
           <input
@@ -228,7 +250,7 @@ function RuleForm({ mode, ruleId, initial, onSaved, onCancel }: {
         </div>
       </div>
 
-      <div style={twoCols}>
+      <div className="jm-cols-2">
         <div>
           <label htmlFor="jm-rule-source" style={label}>{tr('ruleSource')}</label>
           <select
@@ -316,14 +338,31 @@ function RuleForm({ mode, ruleId, initial, onSaved, onCancel }: {
         </select>
       </div>
 
-      {error && <p role="alert" style={{ margin: 0, color: '#e05565', fontSize: 12 }} dir="auto">{error}</p>}
+      {error && <p role="alert" style={{ margin: 0, color: 'var(--danger-fg)', fontSize: 12 }} dir="auto">{error}</p>}
 
-      <div style={{ display: 'flex', gap: 8 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button style={btn} disabled={busy}>
           {mode === 'edit' ? tr('ruleSave') : tr('ruleCreate')}
         </button>
+        <button type="button" style={btnGhost} disabled={previewing} onClick={() => void runPreview()}>
+          {previewing ? tr('loading') : 'پیش‌نمایش خروجی (Sandbox)'}
+        </button>
         {mode === 'edit' && <button type="button" style={btnGhost} onClick={onCancel}>{tr('cancel')}</button>}
       </div>
+      {preview && (
+        <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px', fontSize: 13 }}>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>
+            تعداد قطعات منطبق: <span style={{ color: 'var(--accent)' }}>{num(preview.count)}</span>
+          </div>
+          {preview.tracks.length > 0 && (
+            <ul style={{ margin: 0, paddingInlineStart: 18, color: 'var(--muted)' }}>
+              {preview.tracks.map((t) => (
+                <li key={t.id}>{t.title} — {t.artistName} ({t.source})</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </form>
   );
 }

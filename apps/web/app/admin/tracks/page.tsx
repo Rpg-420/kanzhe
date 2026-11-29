@@ -16,7 +16,7 @@ import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminDownload, adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminPostForm, AdminSection, btn, btnGhost, input, muted, row, twoCols } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminPostForm, AdminSection, btn, btnGhost, input, muted, row } from '../admin-ui';
 import TrackEditor from '../TrackEditor';
 import DesktopImport from '../../desktop-import';
 import type { EditTrackRow, QuarantineRow } from '../types';
@@ -96,7 +96,7 @@ function EnrichPanel() {
 }
 
 export default function TracksPage() {
-  const { t: tr, num, locale } = useLocale();
+  const { t: tr, num } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
   const canEdit = canWrite('tracks');
   const canIngest = canWrite('ingest');
@@ -276,23 +276,19 @@ export default function TracksPage() {
       }
       setApprovalId(proposedId);
       setConfirmToken('');
-      setMsg(locale === 'fa'
-        ? `هیچ آهنگی حذف نشد. درخواست ${proposedId} در وضعیت ${out.data.status ?? 'PENDING'} است؛ پس از تأیید مدیر دوم، دکمهٔ تلاش مجدد را بزنید تا همان approvalId ارسال شود.`
-        : `No tracks were deleted. Approval ${proposedId} is ${out.data.status ?? 'PENDING'}; after a second admin approves it, select Retry to resubmit the same approvalId.`);
+      setMsg(tr('approvalDeletePending', { id: proposedId, status: out.data.status ?? 'PENDING' }));
       return;
     }
     if (out.data?.requiresConfirmation) {
       setConfirmToken(out.data.confirmToken ?? '');
       setApprovalId('');
-      setMsg(locale === 'fa'
-        ? `تأیید حذف ${num(out.data.count ?? ids.length)} آهنگ؛ دوباره دکمهٔ «تأیید نهایی حذف» را بزن.`
-        : `Confirm deletion of ${num(out.data.count ?? ids.length)} tracks; press Final delete again.`);
+      setMsg(tr('bulkDeleteConfirmCount', { n: num(out.data.count ?? ids.length) }));
       return;
     }
     setConfirmToken('');
     setApprovalId('');
     const successMessage = typeof out.data?.deleted === 'number'
-      ? (locale === 'fa' ? `حذف و قرنطینه شد: ${num(out.data.deleted)}` : `Deleted and quarantined: ${num(out.data.deleted)}`)
+      ? tr('trackDeletedQuarantined', { n: num(out.data.deleted) })
       : tr('msgFormOk', { label: tr('deleteAction') });
     await findTracks(lastQuery);
     setMsg(successMessage);
@@ -311,7 +307,7 @@ export default function TracksPage() {
         <AdminSection title={tr('ingestTitle')}>
           {canIngest && (
             <>
-              <div style={twoCols}>
+              <div className="jm-cols-2">
                 <AdminPostForm path="/tracks/import-url" label={tr('addByUrl')}
                   fields={[{ name: 'title', ph: tr('fieldTitle') }, { name: 'artistName', ph: tr('fieldArtist') }, { name: 'streamUrl', ph: tr('fieldStreamUrl') }]} />
                 <AdminPostForm path="/admin/import-dir" label={tr('importDir')}
@@ -367,9 +363,7 @@ export default function TracksPage() {
             <button style={btnGhost} onClick={clearFilters}>{tr('clearSearch')}</button>
           </div>
           <p style={{ ...muted, margin: '0 0 10px' }}>
-            {locale === 'fa'
-              ? 'فیلترها فقط در این مرورگر و روی نتایج بارگذاری‌شده اعمال می‌شوند؛ تعداد نمایش‌داده‌شده مجموع کل آرشیو نیست.'
-              : 'Filters are stored in this browser and apply only to loaded results; the visible count is not an archive-wide total.'}
+            {tr('trackFiltersScope')}
           </p>
 
           <p style={{ ...muted, margin: '0 0 10px' }}>
@@ -396,10 +390,10 @@ export default function TracksPage() {
                   ...(bulkGenre.trim() ? { genre: bulkGenre.trim() } : {}),
                   ...(bulkYear.trim() ? { releaseYear: Number(bulkYear) } : {}),
                 }, tr('msgFlagUpdated', { key: 'genre/releaseYear' }))}>{tr('save')}</button>
-              <button style={{ ...btnGhost, color: '#e05565' }} disabled={selectedCount === 0 || busy === 'bulk'}
+              <button style={{ ...btnGhost, color: 'var(--danger-fg)' }} disabled={selectedCount === 0 || busy === 'bulk'}
                 onClick={() => void bulkDelete()}>
                 {approvalId ? tr('retryAction') : confirmToken
-                  ? (locale === 'fa' ? 'تأیید نهایی حذف' : 'Final delete')
+                  ? tr('finalDelete')
                   : tr('deleteAction')}
               </button>
               {(confirmToken || approvalId) && (

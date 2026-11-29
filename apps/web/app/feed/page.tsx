@@ -6,8 +6,9 @@
  */
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { pageWrap, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../i18n';
-import { usePlayer } from '../player';
+import { toPlayerTrack, usePlayer } from '../player';
 import { ResourceMessage } from '../resource-state';
 import { useResource } from '../use-resource';
 import { storageGet } from '../storage';
@@ -40,7 +41,7 @@ export default function FeedPage() {
   useEffect(() => { setToken(storageGet('jm_token')); }, []);
 
   const play = (track: FeedTrack) => {
-    const t = { ...track, streamUrl: '', duration: track.duration ?? 0 } as never;
+    const t = toPlayerTrack(track);
     player.playTrack(t, [t]);
   };
 
@@ -103,8 +104,8 @@ export default function FeedPage() {
   );
 }
 
-const wrap: React.CSSProperties = { maxWidth: 760, marginInline: 'auto', padding: '36px 20px 120px' };
-const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '14px 16px', marginBottom: 10 };
+const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 760, padding: '36px 20px 120px' };
+const card: React.CSSProperties = { ...surface, padding: '14px 16px', marginBottom: 10 };
 const badge: React.CSSProperties = { fontSize: 11, padding: '3px 8px', borderRadius: 999, color: 'var(--fg)', whiteSpace: 'nowrap' };
 const inlineBtn: React.CSSProperties = { background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, fontFamily: 'inherit' };
 const footnote: React.CSSProperties = { color: 'var(--muted)', fontSize: 12, marginTop: 12 };

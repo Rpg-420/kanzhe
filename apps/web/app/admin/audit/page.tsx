@@ -15,7 +15,7 @@ import { AdminGate, AdminLoading, AdminSection, btnGhost, input, muted, srOnly, 
 import type { AuditRow } from '../types';
 
 export default function AuditPage() {
-  const { t: tr, num, dateTime, locale } = useLocale();
+  const { t: tr, num, dateTime } = useLocale();
   const { canRead, canWrite, setMsg } = useAdmin();
   const allowed = canRead('audit');
   const PAGE = 50;
@@ -80,7 +80,7 @@ export default function AuditPage() {
     // is now a no-op with a message instead of a destructive default.
     // Zero is the server's explicit keep-forever policy; blanks are invalid.
     if (auditDays === null || !Number.isInteger(auditDays) || auditDays < 0) {
-      setMsg(locale === 'fa' ? 'روزها باید عددی صحیح و صفر یا بیشتر باشد؛ صفر یعنی همیشه.' : 'Days must be a whole number of zero or more; zero means forever.');
+      setMsg(tr('retentionWholeDaysZero'));
       return;
     }
     setMsg('');
@@ -118,7 +118,7 @@ export default function AuditPage() {
         >
           <p style={{ ...muted, marginTop: 0 }}>{tr('auditDesc')}</p>
           <p style={{ ...muted, marginTop: 0 }}>{shownLabel}</p>
-          {moreError && <p role="alert" style={{ color: '#e05565', fontSize: 12 }}>{moreError}</p>}
+          {moreError && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>{moreError}</p>}
           <table style={table} aria-labelledby="audit-caption">
             <caption id="audit-caption" style={srOnly}>{tr('auditTitle', { n: num(total ?? entries.length) })}</caption>
             <thead><tr>

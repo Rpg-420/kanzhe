@@ -10,6 +10,7 @@
  * results page.
  */
 import { useEffect, useId, useRef, useState } from 'react';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { formatDuration, type Track } from '@jamiomusic/core';
 import { useLocale } from './i18n';
@@ -30,7 +31,7 @@ interface SearchBoxProps {
 }
 
 export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps) {
-  const { t: tr } = useLocale();
+  const { locale, t: tr } = useLocale();
   const router = useRouter();
   const listId = useId();
   const boxRef = useRef<HTMLDivElement>(null);
@@ -189,8 +190,8 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
                     onClick={() => pick(index)}
                     style={{ ...item, background: index === active ? 'var(--bg)' : 'transparent' }}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={artist.avatarUrl ?? '/icon.svg'} alt="" width={34} height={34} style={cover} />
+                    {/* Arbitrary artist hosts; `unoptimized` keeps the URL. */}
+                    <Image src={artist.avatarUrl ?? '/icon.svg'} alt="" width={34} height={34} unoptimized loading="lazy" style={cover} />
                     <span style={{ ...title, flex: 1, minWidth: 0, textAlign: 'start' }}>{artist.name}</span>
                   </button>
                 ))}
@@ -211,13 +212,13 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
                     onClick={() => pick(artists.length + index)}
                     style={{ ...item, background: artists.length + index === active ? 'var(--bg)' : 'transparent' }}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={track.coverUrl ?? '/icon.svg'} alt="" width={34} height={34} style={cover} />
+                    {/* Arbitrary cover hosts; `unoptimized` keeps the URL. */}
+                    <Image src={track.coverUrl ?? '/icon.svg'} alt="" width={34} height={34} unoptimized loading="lazy" style={cover} />
                     <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
                       <span style={title}>{track.title}</span>
                       <span style={subtitle}>{track.artistName}</span>
                     </span>
-                    <span style={{ color: 'var(--muted)', fontSize: 11 }} dir="ltr">{formatDuration(track.duration)}</span>
+                    <span style={{ color: 'var(--muted)', fontSize: 11 }} dir="ltr">{formatDuration(track.duration, locale)}</span>
                   </button>
                 ))}
               </div>

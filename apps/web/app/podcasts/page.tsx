@@ -8,6 +8,7 @@
  * player, so the speed control writes straight to `player.setRate(rate)`.
  */
 import { useEffect, useState, type CSSProperties } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { api } from '../api';
 import { usePlayer, type PlayerTrack } from '../player';
@@ -47,44 +48,9 @@ interface PlayData {
 /** The four speeds the UI offers; all inside the API's 0.75–2 validator range. */
 const SPEEDS = [1, 1.25, 1.5, 2] as const;
 
-/** Feature-specific copy not yet represented in the shared message catalog. */
-const text = {
-  fa: {
-    intro: 'تنها قسمتهایی قابل پخشاند که آهنگ واقعی به آنها متصل شده باشد.',
-    unfollowed: 'اشتراک لغو شد.',
-    followed: 'پادکست دنبال شد.',
-    unplayable: 'این قسمت آهنگ قابل پخش ندارد.',
-    confirmedSpeed: 'سرعت تأییدشده:',
-    episodeUnit: 'قسمت',
-    showing: 'در حال نمایش',
-    episodes: 'قسمتها',
-    episodesOf: (title: string) => `قسمتهای ${title}`,
-    noEpisodes: 'قسمتی یافت نشد.',
-    noDate: 'بدون تاریخ',
-    linkedTrack: 'پخش با آهنگ متصلشده',
-    noLinkedTrack: 'آهنگ قابل پخش متصل نشده است',
-  },
-  en: {
-    intro: 'Only episodes with a real attached track can be played.',
-    unfollowed: 'Subscription removed.',
-    followed: 'Podcast followed.',
-    unplayable: 'This episode has no playable track.',
-    confirmedSpeed: 'Confirmed speed:',
-    episodeUnit: 'episodes',
-    showing: 'currently shown',
-    episodes: 'Episodes',
-    episodesOf: (title: string) => `Episodes of ${title}`,
-    noEpisodes: 'No episodes found.',
-    noDate: 'No date',
-    linkedTrack: 'Play the attached track',
-    noLinkedTrack: 'No playable track is attached',
-  },
-} as const;
-
 export default function PodcastsPage() {
   const { playTrack, setRate } = usePlayer();
-  const { locale, t: tr, num, date } = useLocale();
-  const s = text[locale];
+  const { t: tr, num, date } = useLocale();
   const [token, setToken] = useState<string | null>(null);
   const [shows, setShows] = useState<Show[]>([]);
   const [subscribed, setSubscribed] = useState<Set<string>>(new Set());
@@ -149,7 +115,7 @@ export default function PodcastsPage() {
       else next.add(show.id);
       return next;
     });
-    setMsg(wasSubscribed ? s.unfollowed : s.followed);
+    setMsg(wasSubscribed ? tr('podUnfollowed') : tr('podFollowed'));
   };
 
   const play = async (episode: Episode) => {
@@ -162,7 +128,7 @@ export default function PodcastsPage() {
     );
     setBusy(null);
     if (!res.ok || !res.data) {
-      setMsg(res.error ?? s.unplayable);
+      setMsg(res.error ?? tr('podUnplayable'));
       return;
     }
     setEcho(res.data.playbackRate);
@@ -176,7 +142,7 @@ export default function PodcastsPage() {
         <LocaleToggle />
       </div>
       <h1 style={{ fontSize: 26, margin: '18px 0 6px' }}>{tr('navPodcasts')}</h1>
-      <p style={{ ...muted, margin: '0 0 16px' }}>{s.intro}</p>
+      <p style={{ ...muted, margin: '0 0 16px' }}>{tr('podIntro')}</p>
 
       <div style={speedBar} role="group" aria-label={tr('speed')}>
         <span style={{ ...muted, fontSize: 13 }}>{tr('speed')}:</span>
@@ -192,7 +158,7 @@ export default function PodcastsPage() {
             {num(rate)}×
           </button>
         ))}
-        {echo !== null && <span style={{ ...muted, fontSize: 12 }}>{s.confirmedSpeed} {num(echo)}×</span>}
+        {echo !== null && <span style={{ ...muted, fontSize: 12 }}>{tr('podConfirmedSpeed')} {num(echo)}×</span>}
       </div>
 
       {msg && <p style={note} role="status">{msg}</p>}
@@ -206,18 +172,18 @@ export default function PodcastsPage() {
           return (
             <li key={show.id} style={card}>
               <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={show.coverUrl ?? '/icon.svg'} alt="" width={56} height={56} style={cover} />
+                {/* Arbitrary cover hosts; `unoptimized` keeps the original URL. */}
+                <Image src={show.coverUrl ?? '/icon.svg'} alt="" width={56} height={56} unoptimized loading="lazy" style={cover} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontWeight: 600 }}>{show.title}</div>
                   {show.description && <div style={{ ...muted, fontSize: 13, marginTop: 2 }}>{show.description}</div>}
                   <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>
-                    {num(show.episodeCount)} {s.episodeUnit} · {show.source}
-                    {selected?.id === show.id ? ` · ${s.showing}` : ''}
+                    {num(show.episodeCount)} {tr('podEpisodeUnit')} · {show.source}
+                    {selected?.id === show.id ? ` · ${tr('podShowing')}` : ''}
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <button type="button" onClick={() => void loadEpisodes(show)} style={ghostBtn}>{s.episodes}</button>
+                  <button type="button" onClick={() => void loadEpisodes(show)} style={ghostBtn}>{tr('podEpisodes')}</button>
                   <Link href={`/podcasts/offline?id=${encodeURIComponent(show.id)}`} style={ghostBtn}>{tr('offlineAction')}</Link>
                   <button
                     type="button"
@@ -236,9 +202,9 @@ export default function PodcastsPage() {
       </ul>
 
       {selected && (
-        <section aria-label={s.episodesOf(selected.title)}>
-          <h2 style={{ fontSize: 18, margin: '0 0 10px' }}>{s.episodesOf(selected.title)}</h2>
-          {episodes.length === 0 && <p style={muted}>{s.noEpisodes}</p>}
+        <section aria-label={tr('podEpisodesOf', { title: selected.title })}>
+          <h2 style={{ fontSize: 18, margin: '0 0 10px' }}>{tr('podEpisodesOf', { title: selected.title })}</h2>
+          {episodes.length === 0 && <p style={muted}>{tr('podNoEpisodes')}</p>}
           <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
             {episodes.map((episode) => (
               <li key={episode.id} style={{ ...card, display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -246,7 +212,7 @@ export default function PodcastsPage() {
                   <div style={{ fontWeight: 600 }}>{episode.title}</div>
                   {episode.description && <div style={{ ...muted, fontSize: 13, marginTop: 2 }}>{episode.description}</div>}
                   <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>
-                    {episode.publishedAt ? date(episode.publishedAt) : s.noDate}
+                    {episode.publishedAt ? date(episode.publishedAt) : tr('podNoDate')}
                     {episode.duration ? ` · ${tr('minutesShort', { n: num(Math.round(episode.duration / 60)) })}` : ''}
                   </div>
                 </div>
@@ -254,7 +220,7 @@ export default function PodcastsPage() {
                   type="button"
                   onClick={() => void play(episode)}
                   disabled={!episode.trackId || busy === episode.id}
-                  title={episode.trackId ? s.linkedTrack : s.noLinkedTrack}
+                  title={episode.trackId ? tr('podLinkedTrack') : tr('podNoLinkedTrack')}
                   style={playBtn}
                   data-jm-action="podcast-play"
                 >
@@ -276,6 +242,6 @@ const muted: CSSProperties = { color: 'var(--muted)' };
 const note: CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', fontSize: 13, margin: '0 0 14px' };
 const speedBar: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 18 };
 const speedBtn: CSSProperties = { background: 'transparent', border: '1px solid var(--border)', borderRadius: 999, color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '5px 12px' };
-const speedBtnOn: CSSProperties = { background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)' };
+const speedBtnOn: CSSProperties = { background: 'var(--accent)', color: 'var(--on-accent)', borderColor: 'var(--accent)' };
 const ghostBtn: CSSProperties = { background: 'transparent', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '6px 10px' };
-const playBtn: CSSProperties = { background: 'var(--accent)', border: 'none', borderRadius: 8, color: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '8px 18px' };
+const playBtn: CSSProperties = { background: 'var(--accent)', border: 'none', borderRadius: 8, color: 'var(--on-accent)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '8px 18px' };

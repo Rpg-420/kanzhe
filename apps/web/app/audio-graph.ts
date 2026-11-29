@@ -17,9 +17,9 @@
 // The band shape (gains in decibels, −12 dB … +12 dB) and flat preset live in
 // core, tested alongside the prefs sanitizer; re-exported here so existing
 // import sites keep working.
-import { EQ_FLAT, type EqBands } from '@jamiomusic/core';
+import { EQ_FLAT, EQ_PRESETS, type EqBands, type EqPresetName } from '@jamiomusic/core';
 
-export { EQ_FLAT, type EqBands };
+export { EQ_FLAT, EQ_PRESETS, type EqBands, type EqPresetName };
 
 export const EQ_RANGE = { min: -12, max: 12, step: 1 };
 
@@ -41,6 +41,11 @@ interface Chain {
   high: BiquadFilterNode;
   /** Loudness trim, after the bands so a boost cannot push the trim over the peak. */
   trim: GainNode;
+  /** Subtle Haas stereo ambience path for 3D Spatial Audio mode. */
+  spatialDelay: DelayNode;
+  spatialGain: GainNode;
+  /** Real-time FFT spectrum analyser for visualizers in NowPlaying and /car. */
+  analyser: AnalyserNode;
 }
 
 export class AudioFx {
@@ -52,6 +57,9 @@ export class AudioFx {
   private bands: EqBands = EQ_FLAT;
   /** The loudness factor the player wants, 1 when nothing is to be applied. */
   private loudness = 1;
+  /** Temporary ducking multiplier (e.g. 0.25 during AI DJ voiceover). */
+  private duckFactor = 1;
+  private spatial = false;
   private engaged = false;
 
   constructor(private readonly elements: HTMLAudioElement[]) {}
@@ -107,12 +115,23 @@ export class AudioFx {
         // The trim sits last: normalisation is a level, not a tone control, and
         // applying it after the bands keeps the clamp in loudness.ts honest.
         const trim = ctx.createGain();
-        trim.gain.value = this.loudness;
+        trim.gain.value = this.loudness * this.duckFactor;
+        const spatialDelay = ctx.createDelay(0.05);
+        spatialDelay.delayTime.value = 0.011;
+        const spatialGain = ctx.createGain();
+        spatialGain.gain.value = this.spatial ? 0.22 : 0;
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        analyser.smoothingTimeConstant = 0.78;
         low.connect(mid);
         mid.connect(high);
         high.connect(trim);
-        trim.connect(ctx.destination);
-        this.chain = { low, mid, high, trim };
+        trim.connect(analyser);
+        trim.connect(spatialDelay);
+        spatialDelay.connect(spatialGain);
+        spatialGain.connect(analyser);
+        analyser.connect(ctx.destination);
+        this.chain = { low, mid, high, trim, spatialDelay, spatialGain, analyser };
       }
       for (const el of this.elements) {
         let tap = this.taps.get(el);
@@ -142,8 +161,34 @@ export class AudioFx {
     const chain = this.chain;
     const ctx = this.ctx;
     if (!chain || !ctx || !this.engaged) return;
-    if (smooth) chain.trim.gain.setTargetAtTime(this.loudness, ctx.currentTime, 0.02);
-    else chain.trim.gain.value = this.loudness;
+    const target = this.loudness * this.duckFactor;
+    if (smooth) chain.trim.gain.setTargetAtTime(target, ctx.currentTime, 0.02);
+    else chain.trim.gain.value = target;
+  }
+
+  /** Smoothly duck or restore volume (used by AI DJ TTS voiceover). */
+  setDuck(active: boolean): void {
+    this.duckFactor = active ? 0.25 : 1;
+    const chain = this.chain;
+    const ctx = this.ctx;
+    if (!chain || !ctx || !this.engaged) return;
+    chain.trim.gain.setTargetAtTime(this.loudness * this.duckFactor, ctx.currentTime, 0.05);
+  }
+
+  /** Enable/disable subtle 3D Spatial stereo widening. */
+  setSpatial(on: boolean): void {
+    this.spatial = on;
+    const chain = this.chain;
+    const ctx = this.ctx;
+    if (!chain || !ctx || !this.engaged) return;
+    chain.spatialGain.gain.setTargetAtTime(on ? 0.22 : 0, ctx.currentTime, 0.04);
+  }
+
+  /** Fill `target` with live FFT frequency bins (0..255). Returns false if graph is disengaged. */
+  getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean {
+    if (!this.engaged || !this.chain) return false;
+    this.chain.analyser.getByteFrequencyData(target);
+    return true;
   }
 
   /** Silence the curve; the taps stay wired because unplugging them mutes the deck. */
@@ -173,6 +218,31 @@ export class AudioFx {
   /** A browser may park the context until a gesture — every play() should nudge it. */
   unlock(): void {
     if (this.ctx?.state === 'suspended') void this.ctx.resume().catch(() => undefined);
+  }
+
+  /**
+   * Release the Web Audio graph. Called once when the player provider really
+   * unmounts (app teardown, not route navigation): disconnecting the taps and
+   * filters first keeps the decoder from holding an alive context open, then the
+   * context itself is closed. Safe to call more than once.
+   */
+  dispose(): void {
+    const chain = this.chain;
+    if (chain) {
+      for (const node of [chain.low, chain.mid, chain.high, chain.trim, chain.spatialDelay, chain.spatialGain, chain.analyser]) {
+        try { node.disconnect(); } catch { /* already disconnected */ }
+      }
+      this.chain = null;
+    }
+    for (const el of this.elements) {
+      const tap = this.taps.get(el);
+      if (tap) { try { tap.disconnect(); } catch { /* already disconnected */ } }
+    }
+    this.taps = new WeakMap();
+    this.engaged = false;
+    const ctx = this.ctx;
+    this.ctx = null;
+    if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => undefined);
   }
 
   private apply(bands: EqBands, smooth: boolean): void {

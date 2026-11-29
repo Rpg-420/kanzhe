@@ -229,7 +229,7 @@ export function LastfmCard({ signedIn }: { signedIn: boolean }) {
 // no runtime list of used keys is needed here.
 
 const errorText: React.CSSProperties = {
-  color: 'var(--danger, #e5484d)',
+  color: 'var(--danger-fg)',
   fontSize: 13,
   margin: '6px 0 0',
 };

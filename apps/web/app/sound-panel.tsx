@@ -25,6 +25,9 @@ const PRESETS: Array<{ key: MessageKey; bands: EqBands }> = [
   { key: 'eqBassBoost', bands: { low: 5, mid: -1, high: 1 } },
   { key: 'eqVocal', bands: { low: -3, mid: 4, high: 1 } },
   { key: 'eqBright', bands: { low: -1, mid: 0, high: 5 } },
+  { key: 'eqRock', bands: { low: 5, mid: -1, high: 4 } },
+  { key: 'eqPop', bands: { low: 2, mid: 4, high: 2 } },
+  { key: 'eqAcoustic', bands: { low: 3, mid: 2, high: 4 } },
 ];
 
 const sameBands = (a: EqBands, b: EqBands): boolean =>
@@ -39,7 +42,10 @@ const withBand = (bands: EqBands, key: keyof EqBands, value: number): EqBands =>
 
 export function SoundPanel() {
   const { t, num } = useLocale();
-  const { crossfade, setCrossfade, gapless, setGapless, eqOn, setEqOn, eqBands, setEqBands, normaliseOn, setNormalise, theme, setTheme } = usePlayer();
+  const {
+    crossfade, setCrossfade, gapless, setGapless, eqOn, setEqOn, eqBands, setEqBands,
+    normaliseOn, setNormalise, theme, setTheme, endlessRadio, setEndlessRadio, spatialOn, setSpatialOn,
+  } = usePlayer();
   /** The sliders are disabled until the graph exists, so say so once it is on. */
   const [eqWorks, setEqWorks] = useState(true);
   /** Persian digits for a signed decibel value, e.g. «+۴ dB». */
@@ -157,6 +163,31 @@ export function SoundPanel() {
             <span style={{ ...value, opacity: eqOn ? 1 : 0.45 }}>{db(eqBands[band.key])}</span>
           </div>
         ))}
+      </div>
+
+      <div style={{ ...group, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setSpatialOn(!spatialOn)}
+            aria-pressed={spatialOn}
+            disabled={!eqWorks}
+            style={spatialOn ? { ...toggle, color: 'var(--accent)', borderColor: 'var(--accent)' } : toggle}
+          >
+            🎧 صدای سه‌بعدی (Spatial)
+          </button>
+          <button
+            type="button"
+            onClick={() => setEndlessRadio(!endlessRadio)}
+            aria-pressed={endlessRadio}
+            style={endlessRadio ? { ...toggle, color: 'var(--accent)', borderColor: 'var(--accent)' } : toggle}
+          >
+            ∞ رادیو هوشمند بی‌پایان
+          </button>
+        </div>
+        <p style={hint}>
+          میانبرهای صفحه‌کلید: Space (پخش/توقف) · ←/→ (۱۰ ثانیه) · Shift+N/P (بعدی/قبلی) · M (بی‌صدا)
+        </p>
       </div>
     </section>
   );

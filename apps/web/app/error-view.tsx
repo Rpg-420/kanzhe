@@ -10,6 +10,7 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { useLocale } from './i18n';
+import { btnSolid, btnGhost as btnGhostToken, pageWrap } from '@jamiomusic/ui';
 
 export function RouteErrorView({ error, reset }: {
   error: Error & { digest?: string };
@@ -33,7 +34,7 @@ export function RouteErrorView({ error, reset }: {
   );
 }
 
-const wrap: React.CSSProperties = { maxWidth: 640, marginInline: 'auto', padding: '60px 20px' };
+const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 640, padding: '60px 20px' };
 const title: React.CSSProperties = { fontSize: 26, margin: '0 0 10px' };
-const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '9px 18px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
-const ghost: React.CSSProperties = { border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '8px 16px', textDecoration: 'none' };
+const btn: React.CSSProperties = { ...btnSolid, padding: '9px 18px' };
+const ghost: React.CSSProperties = { ...btnGhostToken, textDecoration: 'none' };

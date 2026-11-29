@@ -1,0 +1,294 @@
+'use client';
+
+import { useState } from 'react';
+import type { Track } from '@jamiomusic/core';
+import { btnSolid, btnGhost as btnGhostToken, field, sectionTitle, surface } from '@jamiomusic/ui';
+import { API } from '../api';
+import { useLocale } from '../i18n';
+import { usePlayer } from '../player';
+import { TrackCard } from './TrackCard';
+
+interface AiMixResponse {
+  prompt: string;
+  analysis: {
+    mood: string;
+    genre: string | null;
+    isClassicEra: boolean;
+  };
+  title: string;
+  description: string;
+  tracks: Track[];
+  count: number;
+}
+
+interface DjSpeechResponse {
+  script: string;
+  energyLevel: 'high' | 'medium' | 'mellow';
+  estimatedDurationSec: number;
+}
+
+const PRESET_PROMPTS = [
+  { label: '🏃 باشگاه و تمرین', prompt: 'آهنگ‌های پر انرژی و ریتمیک برای ورزش و باشگاه' },
+  { label: '☕ آرامش و تمرکز', prompt: 'موسیقی بی‌کلام و ملایم برای تمرکز مطالعه و کار' },
+  { label: '🚗 جاده و رانندگی', prompt: 'موزیک‌های شاد و خاطره‌انگیز برای سفر و جاده' },
+  { label: '📻 گلچین نوستالژی', prompt: 'آهنگ‌های قدیمی و خاطره‌انگیز دهه ۶۰ و ۷۰' },
+  { label: '💃 مهمانی و دورهمی', prompt: 'موزیک‌های شاد و بیس‌دار برای دورهمی و رقص' },
+];
+
+export function AiMixStudio({
+  token,
+  onPlayTracks,
+  currentTrack,
+}: {
+  token: string | null;
+  onPlayTracks: (tracks: Track[], startTrack?: Track) => void;
+  currentTrack?: { title?: string; artistName?: string } | null;
+}) {
+  const { t: tr } = useLocale();
+  const { duckAudio } = usePlayer();
+  const [prompt, setPrompt] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [mix, setMix] = useState<AiMixResponse | null>(null);
+  const [djSpeech, setDjSpeech] = useState<DjSpeechResponse | null>(null);
+  const [loadingDj, setLoadingDj] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+
+  async function generateMix(customPrompt?: string) {
+    const text = (customPrompt ?? prompt).trim();
+    if (!text) return;
+    setLoading(true);
+    setDjSpeech(null);
+    setSaveSuccess(false);
+    try {
+      const res = await fetch(`${API}/api/v1/ai/prompt-playlist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: text, limit: 12 }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as AiMixResponse;
+        setMix(data);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function fetchDjIntro() {
+    if (!mix || mix.tracks.length === 0) return;
+    setLoadingDj(true);
+    try {
+      const nextTrack = mix.tracks[0];
+      const params = new URLSearchParams({
+        currentTrackTitle: currentTrack?.title ?? '',
+        currentArtist: currentTrack?.artistName ?? '',
+        nextTrackTitle: nextTrack?.title ?? '',
+        nextArtist: nextTrack?.artistName ?? '',
+        mood: mix.analysis.mood,
+      });
+      const res = await fetch(`${API}/api/v1/ai/dj-intro?${params.toString()}`);
+      if (res.ok) {
+        const data = (await res.json()) as DjSpeechResponse;
+        setDjSpeech(data);
+        // Speak DJ intro via Web Speech API while smoothly ducking background music.
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window && data.script) {
+          try {
+            window.speechSynthesis.cancel();
+            const utter = new SpeechSynthesisUtterance(data.script);
+            utter.lang = 'fa-IR';
+            utter.rate = 0.98;
+            const voices = window.speechSynthesis.getVoices();
+            const faVoice = voices.find((v) => v.lang.toLowerCase().startsWith('fa'));
+            if (faVoice) utter.voice = faVoice;
+            let restored = false;
+            const restore = () => {
+              if (restored) return;
+              restored = true;
+              duckAudio(false);
+            };
+            utter.onstart = () => duckAudio(true);
+            utter.onend = restore;
+            utter.onerror = restore;
+            duckAudio(true);
+            window.speechSynthesis.speak(utter);
+            window.setTimeout(restore, Math.max(4000, (data.estimatedDurationSec + 3) * 1000));
+          } catch {
+            duckAudio(false);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingDj(false);
+    }
+  }
+
+  async function saveAsPlaylist() {
+    if (!token || !mix || mix.tracks.length === 0) return;
+    try {
+      const res = await fetch(`${API}/api/v1/playlists`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          title: mix.title,
+          description: mix.description,
+          isPublic: false,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { playlist: { id: string } };
+        // Add items sequentially
+        for (let i = 0; i < mix.tracks.length; i++) {
+          await fetch(`${API}/api/v1/playlists/${data.playlist.id}/items`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ trackId: mix.tracks[i]!.id }),
+          });
+        }
+        setSaveSuccess(true);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return (
+    <section style={card}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+        <h2 style={{ ...h2, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span>✨</span>
+          <span>استودیوی هوش مصنوعی (AI Mix Studio)</span>
+        </h2>
+        <span style={{ fontSize: 12, color: 'var(--accent)', background: 'rgba(232,163,61,.12)', padding: '2px 8px', borderRadius: 12 }}>
+          نسل جدید
+        </span>
+      </div>
+
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+        {PRESET_PROMPTS.map((p) => (
+          <button
+            key={p.label}
+            type="button"
+            onClick={() => {
+              setPrompt(p.prompt);
+              void generateMix(p.prompt);
+            }}
+            style={{
+              ...btnGhost,
+              fontSize: 12,
+              padding: '4px 10px',
+              borderRadius: 16,
+              border: prompt === p.prompt ? '1px solid var(--accent)' : '1px solid var(--border)',
+              color: prompt === p.prompt ? 'var(--accent)' : 'inherit',
+            }}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void generateMix();
+        }}
+        style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 16 }}
+      >
+        <input
+          style={{ ...input, margin: 0, flex: 1 }}
+          type="text"
+          placeholder="حال و هوا یا آهنگ مد نظرت را توصیف کن..."
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+        />
+        <button style={btn} type="submit" disabled={loading || !prompt.trim()}>
+          {loading ? tr('loading') : 'تولید پلی‌لیست'}
+        </button>
+      </form>
+
+      {mix && (
+        <div style={{ marginTop: 12, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{mix.title}</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{mix.description}</div>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                style={btn}
+                onClick={() => onPlayTracks(mix.tracks)}
+              >
+                ▶ پخش قطعات ({mix.tracks.length})
+              </button>
+              <button
+                type="button"
+                style={btnGhost}
+                disabled={loadingDj}
+                onClick={() => void fetchDjIntro()}
+              >
+                🎙️ {loadingDj ? tr('loading') : 'کلام دی‌جی'}
+              </button>
+              {token && (
+                <button
+                  type="button"
+                  style={btnGhost}
+                  disabled={saveSuccess}
+                  onClick={() => void saveAsPlaylist()}
+                >
+                  {saveSuccess ? '✓ ذخیره شد' : 'ذخیره در کتابخانه'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {djSpeech && (
+            <div
+              style={{
+                background: 'linear-gradient(135deg, rgba(232,163,61,.1), rgba(20,24,30,.8))',
+                border: '1px solid var(--accent)',
+                borderRadius: 12,
+                padding: '12px 16px',
+                marginBottom: 14,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--accent)', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
+                <span>📻 رادیو دی‌جی هوش مصنوعی</span>
+                <span>·</span>
+                <span style={{ color: 'var(--muted)', fontWeight: 400 }}>{djSpeech.estimatedDurationSec} ثانیه</span>
+              </div>
+              <div style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--fg)' }}>
+                {djSpeech.script}
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
+            {mix.tracks.map((track) => (
+              <TrackCard
+                key={track.id}
+                track={track}
+                onPlay={(t) => onPlayTracks(mix.tracks, t)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+const card: React.CSSProperties = { ...surface, padding: '16px 20px', marginBottom: 16, borderRadius: 12 };
+const h2: React.CSSProperties = { ...sectionTitle, fontSize: 16 };
+const btn: React.CSSProperties = { ...btnSolid, padding: '7px 16px', fontSize: 13 };
+const btnGhost: React.CSSProperties = { ...btnGhostToken, padding: '7px 12px', fontSize: 13 };
+const input: React.CSSProperties = { ...field, width: '100%' };

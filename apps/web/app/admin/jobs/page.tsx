@@ -95,7 +95,7 @@ export default function JobsPage() {
                 <td style={{ ...td, direction: 'ltr' }}>{j.type}{j.payload?.key ? ` (${j.payload.key})` : ''}</td>
                 <td style={td}>{tr('minutesShortAdmin', { n: num(j.intervalMinutes) })}</td>
                 <td style={td}>{j.lastRunAt ? dateTime(j.lastRunAt) : tr('dash')}</td>
-                <td style={{ ...td, color: j.lastStatus === 'OK' ? 'var(--accent)' : j.lastStatus === 'FAILED' ? '#e05565' : 'var(--muted)' }}>
+                <td style={{ ...td, color: j.lastStatus === 'OK' ? 'var(--accent)' : j.lastStatus === 'FAILED' ? 'var(--danger-fg)' : 'var(--muted)' }}>
                   {j.enabled ? '' : `${tr('disabled')} — `}{j.lastStatus ?? tr('dash')}
                 </td>
                 <td style={td}>
@@ -121,7 +121,7 @@ export default function JobsPage() {
                       <div>
                         <b>{j.name}</b>{' '}
                         <span style={muted}>{j.type}{j.payload?.key ? ` (${j.payload.key})` : ''}</span>
-                        <div style={{ color: '#e05565', fontSize: 12, marginTop: 4 }}>{j.lastMessage}</div>
+                        <div style={{ color: 'var(--danger-fg)', fontSize: 12, marginTop: 4 }}>{j.lastMessage}</div>
                       </div>
                       {writable && (
                         <button style={btnGhost} disabled={busy === j.id} onClick={() => void runJob(j.id)}>{busy === j.id ? '…' : tr('runAction')}</button>

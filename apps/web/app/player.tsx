@@ -34,7 +34,7 @@ import {
   type ThemePref,
 } from '@jamiomusic/core';
 import { gaplessPlan, gaplessEviction, silenceAwareCrossfade, type GaplessRetention } from '@jamiomusic/core';
-import { AudioFx, type EqBands } from './audio-graph';
+import { AudioFx, EQ_PRESETS, type EqBands, type EqPresetName } from './audio-graph';
 import { cachedWaveform } from './waveform-cache';
 import { useLocale } from './i18n';
 import { api as client, authHeaders } from './api';
@@ -209,6 +209,38 @@ export interface PlayerTrack extends EngineTrack {
   peak?: number | null;
 }
 
+/**
+ * The fields a feed/profile payload can honestly promise about a track. Public
+ * rows and activity lists omit `streamUrl`/`duration`; the player resolves the
+ * real source from the id (see `resolvePlaybackUrl`), so callers must not invent
+ * one. This is the minimal typed shape those pages hand to `playTrack`.
+ */
+export interface PlayableTrackInput {
+  id: string;
+  title?: string;
+  artistName?: string;
+  coverUrl?: string | null;
+  duration?: number;
+  streamUrl?: string | null;
+}
+
+/**
+ * Complete a partial API row into a real `PlayerTrack`. When the payload has no
+ * stream URL we point at the API's own proxy for that id — the same URL the
+ * player would derive anyway — instead of fabricating an empty placeholder.
+ */
+export function toPlayerTrack(input: PlayableTrackInput): PlayerTrack {
+  const streamUrl = typeof input.streamUrl === 'string' ? input.streamUrl.trim() : '';
+  return {
+    id: input.id,
+    title: input.title ?? '',
+    artistName: input.artistName ?? '',
+    coverUrl: input.coverUrl ?? null,
+    duration: input.duration ?? 0,
+    streamUrl: streamUrl || streamProxyUrl(input.id, client.baseUrl),
+  };
+}
+
 interface PlayerApi {
   /**
    * Everything except the playhead. `position` lives behind
@@ -261,6 +293,7 @@ interface PlayerApi {
   eqBands: EqBands;
   setEqOn(on: boolean): void;
   setEqBands(bands: Partial<EqBands>): void;
+  applyEqPreset(name: EqPresetName): void;
   /** Loudness normalisation ("Normalise volume"); persisted with the audio prefs. */
   normaliseOn: boolean;
   setNormalise(on: boolean): void;
@@ -275,6 +308,19 @@ interface PlayerApi {
   onEnded(listener: () => boolean | void): () => void;
   /** The playhead right now, without subscribing to it (drift checks, sync push). */
   getPosition(): number;
+  /** Live FFT frequency bins from the WebAudio AnalyserNode (returns false if inactive). */
+  getFrequencyData(target: Uint8Array<ArrayBuffer>): boolean;
+  /** Smoothly duck or restore music volume (e.g. during AI DJ voiceover). */
+  duckAudio(active: boolean): void;
+  /** Karaoke pitch shift in semitones (-6..+6). */
+  pitchSemitones: number;
+  setPitchSemitones(semitones: number): void;
+  /** Endless smart radio: auto-append recommended tracks when the queue ends. */
+  endlessRadio: boolean;
+  setEndlessRadio(on: boolean): void;
+  /** 3D Spatial Audio widening via WebAudio delay ambience. */
+  spatialOn: boolean;
+  setSpatialOn(on: boolean): void;
 }
 
 /** The transport state minus the playhead — what `usePlayer().state` carries. */
@@ -423,6 +469,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [rate, setRateState] = useState(1);
+  const [pitchSemitones, setPitchSemitonesState] = useState(0);
+  const [endlessRadio, setEndlessRadioState] = useState<boolean>(() => {
+    try { return typeof localStorage !== 'undefined' ? localStorage.getItem('jm_endless_radio') !== '0' : true; } catch { return true; }
+  });
+  const endlessRadioRef = useRef(endlessRadio);
+  endlessRadioRef.current = endlessRadio;
+  const setPitchSemitones = useCallback((semitones: number) => {
+    const clamped = Math.max(-6, Math.min(6, Math.round(semitones)));
+    setPitchSemitonesState(clamped);
+  }, []);
+  const setEndlessRadio = useCallback((on: boolean) => {
+    setEndlessRadioState(on);
+    try { localStorage.setItem('jm_endless_radio', on ? '1' : '0'); } catch { /* ignore */ }
+  }, []);
+  const [spatialOn, setSpatialOnState] = useState<boolean>(() => {
+    try { return typeof localStorage !== 'undefined' && localStorage.getItem('jm_spatial') === '1'; } catch { return false; }
+  });
+  const setSpatialOn = useCallback((on: boolean) => {
+    setSpatialOnState(on);
+    try { localStorage.setItem('jm_spatial', on ? '1' : '0'); } catch { /* ignore */ }
+    if (on && !fxRef.current?.enabled) fxRef.current?.enable(readPrefs().bands);
+    fxRef.current?.setSpatial(on);
+  }, []);
   /** Sound preferences: read on the first render, written only by the panel. */
   const [prefs, setPrefs] = useState<AudioPrefs>(readPrefs);
   /** Opt-in sample-accurate handover; persisted under its own localStorage key. */
@@ -460,8 +529,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /** DeviceSync must not overwrite the server before the pull has finished. */
   const syncReadyRef = useRef(false);
   const endedListenersRef = useRef(new Set<() => boolean | void>());
-  const skipByRef = useRef<(seconds: number) => void>(() => {});
-  const tickRef = useRef<() => void>(() => {});
+  const skipByRef = useRef<(seconds: number) => void>(() => { });
+  const seekRef = useRef<(seconds: number) => void>(() => { });
+  const tickRef = useRef<() => void>(() => { });
 
   const activeEl = useCallback(
     () => (activeDeckRef.current === 'b' ? deckBRef.current : deckARef.current),
@@ -785,7 +855,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /** The opt-in path may only run while on, no crossfade, and not retiring. */
   const gaplessLive = useCallback((): boolean =>
     gaplessEnabledRef.current && prefsRef.current.crossfade === 0 && !gaplessRetireRef.current,
-  []);
+    []);
 
   /**
    * Keep the old deck quiet at the handover. The scheduled source's `start()`
@@ -1114,18 +1184,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [currentId, state.playing]);
 
   useEffect(() => {
+    const effectiveRate = rate * Math.pow(2, pitchSemitones / 12);
+    const keepPitch = pitchSemitones === 0;
     for (const a of [deckARef.current, deckBRef.current]) {
       if (!a) continue;
-      a.playbackRate = rate;
-      (a as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+      a.playbackRate = effectiveRate;
+      (a as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = keepPitch;
     }
     const voice = gaplessActiveRef.current ?? gaplessArmedRef.current;
     if (voice) {
       try {
-        voice.source.playbackRate.setValueAtTime(rate, voice.ctx.currentTime);
+        voice.source.playbackRate.setValueAtTime(effectiveRate, voice.ctx.currentTime);
       } catch { /* the source already ended */ }
     }
-  }, [rate, currentId]);
+  }, [rate, pitchSemitones, currentId]);
 
   // ── deck events + media session (attached once per deck) ────────────────
   useEffect(() => {
@@ -1139,7 +1211,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const handlers = decks.map((a) => {
       const onTime = () => {
         if (a !== activeEl()) return; // the standby deck is silent; its clock is not the session
-        if (!a.seeking) engine.setPosition(a.currentTime);
+        if (!a.seeking) {
+          engine.setPosition(a.currentTime);
+          if ('mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function') {
+            const dur = a.duration;
+            if (Number.isFinite(dur) && dur > 0 && Number.isFinite(a.currentTime)) {
+              try {
+                navigator.mediaSession.setPositionState({
+                  duration: dur,
+                  playbackRate: a.playbackRate || 1,
+                  position: Math.min(dur, Math.max(0, a.currentTime)),
+                });
+              } catch { /* ignore mediaSession sync transient error */ }
+            }
+          }
+        }
         tickRef.current(); // react to the seek instantly instead of up to a clock tick later
       };
       const onEnded = () => {
@@ -1171,7 +1257,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         engine.next(true);
         if (engine.current()?.id === before && engine.getState().playing) {
           a.currentTime = 0; // repeat-one: the same deck restarts in place
-          void a.play().catch(() => {});
+          void a.play().catch(() => { });
+          return;
+        }
+        // Endless Smart Radio: if we were on the last track (repeat off) and no upcoming track exists,
+        // fetch a recommended track and continue playback seamlessly.
+        if (!upcoming && engine.getState().repeat === 'off' && endlessRadioRef.current && before) {
+          const seenIds = new Set(engine.getState().queue.map((t) => t.id));
+          void (async () => {
+            const recRes = await client.get<{ tracks?: PlayerTrack[] }>('/recommendations', { trackId: before, limit: 8 });
+            let candidates = recRes.ok ? (recRes.data?.tracks ?? []) : [];
+            if (candidates.length === 0) {
+              const fallbackRes = await client.get<{ tracks?: PlayerTrack[] }>('/tracks', { limit: 15 });
+              candidates = fallbackRes.ok ? (fallbackRes.data?.tracks ?? []) : [];
+            }
+            const nextTrack = candidates.find((t: PlayerTrack) => !seenIds.has(t.id));
+            if (nextTrack) {
+              engine.enqueue(nextTrack);
+              engine.next(true);
+            }
+          })();
         }
       };
       const onError = () => {
@@ -1194,7 +1299,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           a.dataset.jmTrack = deckKey(failedId, streamProxyUrl(failedId, client.baseUrl));
           a.src = streamProxyUrl(failedId, client.baseUrl);
           a.load();
-          void a.play().catch(() => {});
+          void a.play().catch(() => { });
           return;
         }
         engine.pause();
@@ -1229,6 +1334,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       navigator.mediaSession.setActionHandler('nexttrack', next);
       navigator.mediaSession.setActionHandler('seekbackward', () => skipByRef.current(-15));
       navigator.mediaSession.setActionHandler('seekforward', () => skipByRef.current(15));
+      try {
+        navigator.mediaSession.setActionHandler('seekto', (details) => {
+          if (typeof details.seekTime === 'number' && Number.isFinite(details.seekTime)) {
+            seekRef.current(details.seekTime);
+          }
+        });
+      } catch { /* unsupported action */ }
     }
     return () => { for (const off of handlers) off(); };
   }, [activeEl, engine, next, parkDeck, prev, promote, recordListen, standbyEl]);
@@ -1350,6 +1462,62 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('jm-cycle-quality', onCycle);
   }, [engine, tier]);
 
+  // The native shell also sends a transport event. Pages without the home
+  // transport have no `[data-jm-action]` button to click, so handle the event
+  // here, against the same engine the UI drives.
+  useEffect(() => {
+    const onNativeTransport = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (detail !== 'play-pause') return;
+      if (engine.getState().playing) engine.pause();
+      else engine.play();
+    };
+    window.addEventListener('jm-native-transport', onNativeTransport);
+    return () => window.removeEventListener('jm-native-transport', onNativeTransport);
+  }, [engine]);
+
+  // Sync Discord Rich Presence in the Tauri desktop shell when track or play state changes.
+  useEffect(() => {
+    const tauri = (window as unknown as {
+      __TAURI__?: { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } };
+    }).__TAURI__;
+    if (!tauri?.core?.invoke || !current) return;
+    void tauri.core.invoke('set_discord_presence', {
+      title: current.title,
+      artist: current.artistName,
+      playing: state.playing,
+    }).catch(() => { });
+  }, [current, state.playing]);
+
+  /**
+   * Real-unmount teardown. `PlayerProvider` sits in the root layout, so route
+   * navigation does not run this — only a full app teardown does. Closing the
+   * lazily built Web Audio contexts and clearing MediaSession handlers prevents
+   * the browser from keeping an audio clock (and stale callbacks) alive.
+   */
+  useEffect(() => () => {
+    gaplessStop(gaplessActiveRef.current);
+    gaplessStop(gaplessArmedRef.current);
+    gaplessActiveRef.current = null;
+    gaplessArmedRef.current = null;
+    gaplessCacheRef.current.clear();
+    gaplessPendingRef.current.clear();
+    gaplessFailedRef.current.clear();
+    gaplessResumeRef.current = null;
+    fxRef.current?.dispose();
+    fxRef.current = null;
+    const ctx = gaplessCtxRef.current;
+    gaplessCtxRef.current = null;
+    if (ctx && ctx.state !== 'closed') void ctx.close().catch(() => undefined);
+    if ('mediaSession' in navigator) {
+      for (const action of [
+        'play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto',
+      ] as const) {
+        try { navigator.mediaSession.setActionHandler(action, null); } catch { /* unsupported action */ }
+      }
+    }
+  }, [gaplessStop]);
+
   // ── appearance ──────────────────────────────────────────────────────────
   /**
    * Tokens only: `<html data-theme="oled">` swaps a handful of CSS variables
@@ -1433,6 +1601,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     seek((voice && voice.track.id === current?.id ? gaplessPosition(voice) : a.currentTime) + seconds);
   }, [activeEl, current?.id, gaplessPosition, seek]);
   skipByRef.current = skipBy;
+  seekRef.current = seek;
 
   const stop = useCallback(() => {
     setError(null);
@@ -1553,6 +1722,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       eqBands: prefs.bands,
       setEqOn,
       setEqBands,
+      applyEqPreset: (name: EqPresetName) => {
+        const preset = EQ_PRESETS[name];
+        if (preset) setEqBands(preset);
+      },
       normaliseOn: prefs.normalise,
       setNormalise,
       moveInQueue: (fromId, toId) => {
@@ -1586,8 +1759,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return () => { endedListenersRef.current.delete(listener); };
       },
       getPosition: () => engine.getState().position,
+      getFrequencyData: (target) => fxRef.current?.getFrequencyData(target) ?? false,
+      duckAudio: (active) => {
+        fxRef.current?.setDuck(active);
+        const targetVol = active ? 0.28 : 1;
+        for (const el of [deckARef.current, deckBRef.current]) {
+          if (el) el.volume = targetVol;
+        }
+      },
+      pitchSemitones,
+      setPitchSemitones,
+      endlessRadio,
+      setEndlessRadio,
+      spatialOn,
+      setSpatialOn,
     };
-  }, [state, queue, current, currentId, adaptive, tier, notice, error, prefs, gapless, playQueue, playTrack, next, prev, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, engine]);
+  }, [state, queue, current, currentId, adaptive, tier, notice, error, prefs, gapless, pitchSemitones, endlessRadio, spatialOn, playQueue, playTrack, next, prev, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, setPitchSemitones, setEndlessRadio, setSpatialOn, engine]);
 
   /** Other surfaces (native shell, settings) can flip the flag via an event. */
   useEffect(() => {
@@ -1603,6 +1790,42 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('jm-gapless-changed', sync);
     return () => window.removeEventListener('jm-gapless-changed', sync);
   }, [gaplessStop]);
+
+  // Global Spotify-grade keyboard shortcuts (Space, ArrowLeft/Right, Shift+N/P, M).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!engine.current()) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (engine.getState().playing) engine.pause();
+        else engine.play();
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        skipBy(10);
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        skipBy(-10);
+      } else if (e.shiftKey && e.code === 'KeyN') {
+        e.preventDefault();
+        void next();
+      } else if (e.shiftKey && e.code === 'KeyP') {
+        e.preventDefault();
+        void prev();
+      } else if (e.code === 'KeyM') {
+        e.preventDefault();
+        for (const el of [deckARef.current, deckBRef.current]) {
+          if (el) el.muted = !el.muted;
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [engine, next, prev, skipBy]);
 
   // ── DeviceSync: pull once per session, then push debounced + periodically ─
   useEffect(() => {

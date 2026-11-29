@@ -14,7 +14,7 @@ import { AdminGate, AdminLoading, AdminSection, btnGhost, srOnly, table, td, th 
 import type { DupCluster } from '../types';
 
 export default function DuplicatesPage() {
-  const { t: tr, num, locale } = useLocale();
+  const { t: tr, num } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
   const allowed = canRead('tracks');
   const res = useResource<{ clusters?: DupCluster[] }>(allowed ? '/admin/duplicates' : null);
@@ -86,9 +86,7 @@ export default function DuplicatesPage() {
         return;
       }
       setApprovalIds((prev) => ({ ...prev, [approvalKey]: proposedId }));
-      setMsg(locale === 'fa'
-        ? `ادغام هنوز انجام نشد. درخواست ${proposedId} در وضعیت ${out.data.status ?? 'PENDING'} است؛ پس از تأیید مدیر دوم، همین عملیات را دوباره اجرا کنید تا همین approvalId ارسال شود.`
-        : `Nothing was merged. Approval ${proposedId} is ${out.data.status ?? 'PENDING'}; after a second admin approves it, repeat this action to resubmit the same approvalId.`);
+      setMsg(tr('approvalMergePending', { id: proposedId, status: out.data.status ?? 'PENDING' }));
       return;
     }
     if (out.data?.quarantinedIds?.length) setUndoIds(out.data.quarantinedIds);

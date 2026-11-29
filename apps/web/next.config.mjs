@@ -14,6 +14,13 @@ const nextConfig = {
   // Workspace packages ship TS source; let Next compile them.
   transpilePackages: ['@jamiomusic/core', '@jamiomusic/ui'],
   poweredByHeader: false,
+  webpack: (config, { dev }) => {
+    if (dev) {
+      // Prevent stale webpack chunk factory mismatches (`Cannot read properties of undefined (reading 'call')`).
+      config.cache = false;
+    }
+    return config;
+  },
   async headers() {
     // Next injects an inline bootstrap script, so `'unsafe-inline'` is still
     // required for script-src; everything else is locked down. The API origin is
@@ -42,7 +49,7 @@ const nextConfig = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          { key: 'Permissions-Policy', value: 'geolocation=(), camera=(), microphone=()' },
+          { key: 'Permissions-Policy', value: 'geolocation=(), camera=(), microphone=(self)' },
           { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
         ],
       },

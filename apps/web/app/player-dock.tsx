@@ -12,42 +12,45 @@
  * the expanded view stays the default.
  */
 import { useState } from 'react';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { usePlayer } from './player';
 import { WaveformSeekBar } from './waveform-seek';
 import { useLocale } from './i18n';
 import { RadioButton } from './radio-button';
 import { accentVars, useCoverAccent } from './cover-color';
+import { SpectrumVisualizer } from './components/SpectrumVisualizer';
 
 export function PlayerDock() {
   const pathname = usePathname() ?? '/';
-  const { current, state, notice, toggle, next, prev, stop } = usePlayer();
+  const { current, state, notice, endlessRadio, setEndlessRadio, toggle, next, prev, stop } = usePlayer();
   const { t } = useLocale();
   const [mini, setMini] = useState(false);
   // Called before the early return below: hooks cannot follow a bail-out.
   const accent = useCoverAccent(current?.coverUrl ?? null);
 
-  // Farsi labels stay inline so no new translation key / messages.ts edit is
-  // needed (other workers own that file).
-  const collapseLabel = 'کوچک کردن پخش‌کننده';
-  const expandLabel = 'باز کردن پخش‌کننده';
+  const collapseLabel = t('dockCollapse');
+  const expandLabel = t('dockExpand');
 
   // Home already renders the full player; the room page renders its own transport.
   if (!current || pathname === '/' || pathname.startsWith('/room')) return null;
 
   return (
     <div
-      className="jm-dock"
+      className={mini ? 'jm-dock jm-dock-mini jm-liquid-glass' : 'jm-dock jm-liquid-glass'}
       style={{ ...dock, ...(mini ? dockMini : null), ...accentVars(accent) }}
       role="region"
       aria-label={t('dockLabel')}
     >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
+      {/* Cover hosts are arbitrary (API media table); `unoptimized` keeps the
+          original URL instead of routing it through Next's host allow-list. */}
+      <Image
         src={current.coverUrl ?? '/icon.svg'}
         alt=""
         width={mini ? 34 : 44}
         height={mini ? 34 : 44}
+        unoptimized
+        loading="lazy"
         style={mini ? { ...cover, ...coverMini } : cover}
       />
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -69,11 +72,27 @@ export function PlayerDock() {
               aria-expanded={!mini}
             >{mini ? '▴' : '▾'}</button>
             {!mini && <RadioButton track={current} style={{ ...iconBtn, padding: '4px 8px' }} />}
+            {!mini && (
+              <button
+                type="button"
+                onClick={() => setEndlessRadio(!endlessRadio)}
+                style={{
+                  ...iconBtn,
+                  borderColor: endlessRadio ? 'var(--accent)' : 'var(--border)',
+                  color: endlessRadio ? 'var(--accent)' : 'var(--muted)',
+                }}
+                aria-pressed={endlessRadio}
+                title="رادیو هوشمند بی‌پایان"
+              >∞</button>
+            )}
             <button onClick={stop} style={iconBtn} aria-label={t('closePlayer')} title={t('closePlayer')}>✕</button>
           </div>
         </div>
         {!mini && (
           <>
+            <div style={{ marginTop: 4 }}>
+              <SpectrumVisualizer barCount={24} height={20} color="var(--jm-cover-accent, var(--accent))" />
+            </div>
             <WaveformSeekBar
               trackId={current.id}
               max={current.duration || 100}
@@ -96,8 +115,10 @@ const dock: React.CSSProperties = {
   boxShadow: '0 10px 34px rgba(0,0,0,.45)',
 };
 /** Compact bar: narrower, tighter padding; transport buttons remain. */
+/** Logical anchoring: the far edge stays unset so RTL and LTR both hug the
+ *  reading start. `.jm-dock-mini` keeps the mobile override from re-adding it. */
 const dockMini: React.CSSProperties = {
-  insetInline: 'auto', left: 12, width: 320,
+  insetInlineStart: 12, insetInlineEnd: 'auto', width: 320,
   padding: '6px 10px', gap: 9,
 };
 const cover: React.CSSProperties = { borderRadius: 8, objectFit: 'cover', background: 'var(--border)' };
@@ -110,7 +131,7 @@ const iconBtn: React.CSSProperties = {
   borderRadius: 8, padding: '4px 9px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13,
 };
 const playBtn: React.CSSProperties = {
-  background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 999,
+  background: 'var(--accent)', color: 'var(--on-accent)', border: 'none', borderRadius: 999,
   width: 34, height: 34, cursor: 'pointer', fontFamily: 'inherit', fontSize: 14,
 };
 const noticeStyle: React.CSSProperties = { color: 'var(--accent)', fontSize: 12, marginTop: 2 };

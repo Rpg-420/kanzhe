@@ -51,6 +51,20 @@ export interface UserRow {
   following: number;
 }
 
+export interface ArtistRow {
+  id: string;
+  name: string;
+  slug: string;
+  avatarUrl: string | null;
+  bio?: string | null;
+  bannerUrl?: string | null;
+  verified?: boolean;
+  _count?: {
+    tracks: number;
+    follows: number;
+  };
+}
+
 export interface QuarantineRow {
   id: string;
   title: string;
@@ -169,6 +183,10 @@ export interface EditTrackRow {
   artistName: string;
   coverUrl: string | null;
   isFeatured: boolean;
+  albumTitle?: string | null;
+  genre?: string | null;
+  releaseYear?: number | null;
+  syncedLyrics?: string | null;
 }
 
 /**

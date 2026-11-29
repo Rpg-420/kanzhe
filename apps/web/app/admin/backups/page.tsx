@@ -27,7 +27,7 @@ const rowsIn = (report: RestoreReport, key: 'inBackup' | 'written') =>
   report.tables.reduce((sum, row) => sum + row[key], 0);
 
 export default function BackupsPage() {
-  const { t: tr, num, dateTime, locale } = useLocale();
+  const { t: tr, num, dateTime } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
   const allowed = canRead('backup');
   const res = useResource<{ backups?: BackupRow[] }>(allowed ? '/admin/backups' : null);
@@ -103,7 +103,7 @@ export default function BackupsPage() {
   function confirmRestore() {
     if (!restoreTarget || !dryReport) return;
     if (confirmName !== restoreTarget || (dryReport.mode === 'replace' && replacePhrase !== 'REPLACE')) {
-      setMsg(locale === 'fa' ? 'لغو شد — بازیابی انجام نشد.' : 'Cancelled — no restore was performed.');
+      setMsg(tr('restoreCancelled'));
       return;
     }
     void performRestore();
@@ -143,7 +143,7 @@ export default function BackupsPage() {
                       <button style={btnGhost} onClick={() => void restoreSnapshot(b.name, 'merge')} disabled={busy === b.name}>
                         {busy === b.name ? '…' : tr('restoreAction')}
                       </button>{' '}
-                      <button style={{ ...btnGhost, color: '#e05565' }} onClick={() => void restoreSnapshot(b.name, 'replace')} disabled={busy === b.name}>
+                      <button style={{ ...btnGhost, color: 'var(--danger-fg)' }} onClick={() => void restoreSnapshot(b.name, 'replace')} disabled={busy === b.name}>
                         {`${tr('restoreAction')}: replace`}
                       </button>
                     </>
@@ -169,9 +169,7 @@ export default function BackupsPage() {
             </h2>
             <p style={muted}>
               {dryReport.mode === 'replace'
-                ? (locale === 'fa'
-                  ? `حالت replace پیش از بازیابی «${restoreTarget}» همهٔ ردیف‌های جداول پشتیبان را پاک می‌کند. نام فایل و سپس REPLACE را برای تأیید نهایی بنویسید.`
-                  : `Replace mode deletes every row in the snapshotted tables before restoring “${restoreTarget}”. Type both the exact file name and REPLACE for final confirmation.`)
+                ? tr('restoreReplacePrompt', { name: restoreTarget })
                 : tr('restoreConfirmPrompt', { name: restoreTarget, n: num(rowsIn(dryReport, 'inBackup')) })}
             </p>
             <input
@@ -189,13 +187,13 @@ export default function BackupsPage() {
                 aria-label="REPLACE"
                 placeholder="REPLACE"
                 dir="ltr"
-                style={{ ...input, marginBottom: 10, borderColor: '#e05565' }}
+                style={{ ...input, marginBottom: 10, borderColor: 'var(--danger-fg)' }}
               />
             )}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button style={btnGhost} onClick={() => setRestoreTarget(null)}>{tr('cancel')}</button>
               <button
-                style={{ ...btn, ...(dryReport.mode === 'replace' ? { background: '#e05565', color: '#fff' } : {}) }}
+                style={{ ...btn, ...(dryReport.mode === 'replace' ? { background: 'var(--danger)', color: 'var(--fg)' } : {}) }}
                 disabled={confirmName !== restoreTarget || (dryReport.mode === 'replace' && replacePhrase !== 'REPLACE')}
                 onClick={confirmRestore}
               >

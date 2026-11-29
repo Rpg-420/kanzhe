@@ -6,6 +6,15 @@
  * visual design is unchanged from the single-page panel.
  */
 import type { ReactNode } from 'react';
+import {
+  btnSolid,
+  btnGhost as btnGhostToken,
+  field,
+  headerRow as headerRowToken,
+  pageWrap,
+  sectionTitle,
+  surface,
+} from '@jamiomusic/ui';
 import { useLocale } from '../i18n';
 import type { ResourceStatus } from '../use-resource';
 import { useAdmin } from './admin-context';
@@ -13,21 +22,20 @@ import { adminRequest } from './admin-fetch';
 
 /* ── styles ─────────────────────────────────────────────────────────────── */
 
-export const wrap: React.CSSProperties = { maxWidth: 920, marginInline: 'auto', padding: '36px 20px' };
-export const headerRow: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 };
-export const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 18px', marginBottom: 16 };
-export const h2: React.CSSProperties = { fontSize: 17, margin: '0 0 10px' };
+export const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 920, padding: '36px 20px' };
+export const headerRow: React.CSSProperties = { ...headerRowToken, marginBottom: 20 };
+export const card: React.CSSProperties = { ...surface, marginBottom: 16 };
+export const h2: React.CSSProperties = { ...sectionTitle, fontSize: 17 };
 export const h3: React.CSSProperties = { fontSize: 14, margin: '18px 0 8px', color: 'var(--muted)', fontWeight: 600 };
-export const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '8px 16px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
-export const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontFamily: 'inherit' };
-export const input: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '8px 12px', fontFamily: 'inherit', width: '100%' };
+export const btn: React.CSSProperties = { ...btnSolid, padding: '8px 16px' };
+export const btnGhost: React.CSSProperties = btnGhostToken;
+export const input: React.CSSProperties = { ...field, width: '100%' };
 export const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
 export const table: React.CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: 13 };
 export const th: React.CSSProperties = { textAlign: 'start', color: 'var(--muted)', padding: '6px 8px', borderBottom: '1px solid var(--border)' };
 export const td: React.CSSProperties = { padding: '6px 8px', borderBottom: '1px solid var(--border)', textAlign: 'start' };
 export const cellSelect: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 6, padding: '3px 6px', fontFamily: 'inherit', fontSize: 12 };
 export const row: React.CSSProperties = { display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', padding: '8px 0' };
-export const twoCols: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 };
 export const formGrid: React.CSSProperties = { display: 'grid', gap: 8 };
 export const statGrid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 };
 export const statCard: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' };

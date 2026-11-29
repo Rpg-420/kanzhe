@@ -1,0 +1,55 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { useBranding } from './BrandingProvider';
+
+export function SiteFooter() {
+  const pathname = usePathname() ?? '/';
+  const b = useBranding();
+
+  // Keep embed, car mode, and admin shell focused without footer clutter.
+  if (pathname.startsWith('/embed') || pathname.startsWith('/car') || pathname.startsWith('/admin')) {
+    return null;
+  }
+
+  const socials = [
+    { key: 'telegram', label: 'تلگرام', href: b.socialLinks.telegram },
+    { key: 'instagram', label: 'اینستاگرام', href: b.socialLinks.instagram },
+    { key: 'github', label: 'گیت‌هاب', href: b.socialLinks.github },
+    { key: 'website', label: 'وب‌سایت', href: b.socialLinks.website },
+  ].filter((s) => Boolean(s.href));
+
+  return (
+    <footer
+      style={{
+        maxWidth: 1020,
+        margin: '32px auto 110px',
+        padding: '16px 20px',
+        borderTop: '1px solid var(--border)',
+        display: 'flex',
+        flexWrap: 'wrap',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: 12,
+        fontSize: 12,
+        color: 'var(--muted)',
+      }}
+    >
+      <div>
+        <strong style={{ color: 'var(--fg)' }}>{b.brandName}</strong>
+        {b.footerText ? ` — ${b.footerText}` : ''}
+      </div>
+      <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Link href="/archive" style={{ color: 'var(--muted)' }}>آرشیو</Link>
+        <Link href="/albums" style={{ color: 'var(--muted)' }}>آلبوم‌ها</Link>
+        <Link href="/karaoke" style={{ color: 'var(--muted)' }}>کارائوکه</Link>
+        {socials.map((s) => (
+          <a key={s.key} href={s.href} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>
+            {s.label}
+          </a>
+        ))}
+      </div>
+    </footer>
+  );
+}

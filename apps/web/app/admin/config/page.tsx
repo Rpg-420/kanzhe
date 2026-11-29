@@ -20,6 +20,7 @@ import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, muted, row
 
 interface ConfigPayload {
   mediaRouting?: { hosts?: string[]; mode?: 'proxy' | 'direct' };
+  announcement?: { text: string; level: 'info' | 'warning' } | null;
 }
 
 interface RetentionRow {
@@ -46,7 +47,7 @@ interface ApplyResult {
 }
 
 export default function ConfigPage() {
-  const { t: tr, num, locale } = useLocale();
+  const { t: tr, num } = useLocale();
   const { canRead, canWrite, setMsg } = useAdmin();
   const allowed = canRead('config');
   const res = useResource<{ flags?: Record<string, boolean> }>(allowed ? '/admin/config' : null);
@@ -82,6 +83,71 @@ export default function ConfigPage() {
     for (const r of retention.data.plan ?? []) next[r.key] = String(r.days);
     setWindowEdits(next);
   }, [retention.data]);
+
+  // Global announcement banner editor
+  const serverAnn = routing.data?.announcement ?? null;
+  const [annText, setAnnText] = useState<string | null>(null);
+  const [annLevel, setAnnLevel] = useState<'info' | 'warning' | null>(null);
+  const [annSaving, setAnnSaving] = useState(false);
+
+  // OAuth & Telegram Login Settings
+  const authSettingsRes = useResource<{
+    googleClientId?: string;
+    googleClientSecretSet?: boolean;
+    googleRedirectUri?: string;
+    telegramBotUsername?: string;
+    telegramBotTokenSet?: boolean;
+    githubClientId?: string;
+    githubClientSecretSet?: boolean;
+  }>(allowed ? '/admin/auth-settings' : null);
+  const [googleClientId, setGoogleClientId] = useState<string | null>(null);
+  const [googleClientSecret, setGoogleClientSecret] = useState('');
+  const [googleRedirectUri, setGoogleRedirectUri] = useState<string | null>(null);
+  const [telegramBotUsername, setTelegramBotUsername] = useState<string | null>(null);
+  const [telegramBotToken, setTelegramBotToken] = useState('');
+  const [authSaving, setAuthSaving] = useState(false);
+  const [authFeedback, setAuthFeedback] = useState('');
+
+  async function saveAuthSettings() {
+    setAuthSaving(true);
+    setAuthFeedback('');
+    const body: Record<string, string> = {};
+    if (googleClientId !== null) body.googleClientId = googleClientId;
+    if (googleClientSecret.trim()) body.googleClientSecret = googleClientSecret.trim();
+    if (googleRedirectUri !== null) body.googleRedirectUri = googleRedirectUri;
+    if (telegramBotUsername !== null) body.telegramBotUsername = telegramBotUsername;
+    if (telegramBotToken.trim()) body.telegramBotToken = telegramBotToken.trim();
+    const out = await adminRequest<{ ok?: boolean }>('/admin/auth-settings', { method: 'PATCH', body });
+    setAuthSaving(false);
+    if (out.ok) {
+      setAuthFeedback('تنظیمات ورود با گوگل و تلگرام با موفقیت ذخیره شد.');
+      setGoogleClientSecret('');
+      setTelegramBotToken('');
+      authSettingsRes.retry();
+    } else {
+      setAuthFeedback(out.error ?? tr('error'));
+    }
+  }
+
+  async function saveAnnouncement(clear = false) {
+    setAnnSaving(true);
+    setMsg('');
+    const nextText = clear ? '' : (annText ?? serverAnn?.text ?? '');
+    const nextLevel = annLevel ?? serverAnn?.level ?? 'info';
+    const out = await adminRequest<{ announcement?: { text: string; level: 'info' | 'warning' } | null }>(
+      '/admin/config/announcement',
+      { method: 'PATCH', body: { text: nextText, level: nextLevel } },
+    );
+    setAnnSaving(false);
+    if (out.ok) {
+      setAnnText(null);
+      setAnnLevel(null);
+      setMsg(clear ? 'اطلاعیه سراسری پاک شد' : 'اطلاعیه سراسری ذخیره شد');
+      routing.retry();
+    } else {
+      setMsg(out.error ?? tr('error'));
+    }
+  }
 
   async function toggleFlag(key: string, value: boolean) {
     setMsg('');
@@ -139,7 +205,7 @@ export default function ConfigPage() {
     const raw = windowEdits[key] ?? '';
     // `Number('')` is 0 = "keep forever" on the server; never send that by accident.
     if (raw.trim() === '' || !/^\d+$/.test(raw.trim())) {
-      setRetentionFeedback({ tone: 'error', text: locale === 'fa' ? 'روزها باید عددی صحیح و صفر یا بیشتر باشد.' : 'Days must be a whole number of zero or more.' });
+      setRetentionFeedback({ tone: 'error', text: tr('retentionWholeDays') });
       return;
     }
     setRetentionBusy(true);
@@ -173,7 +239,7 @@ export default function ConfigPage() {
       const total = (out.data?.plan ?? []).reduce((sum, r) => sum + r.projectedDeletes, 0);
       setRetentionFeedback({
         tone: 'ok',
-        text: locale === 'fa' ? `پیشنهاد حذف: ${num(total)} ردیف؛ هنوز چیزی حذف نشده است.` : `Deletion plan: ${num(total)} rows; nothing has been deleted yet.`,
+        text: tr('retentionDryRunPlan', { n: num(total) }),
       });
     } else {
       setRetentionFeedback({ tone: 'error', text: out.error ?? tr('error') });
@@ -273,7 +339,7 @@ export default function ConfigPage() {
             {feedback && (
               <p
                 role={feedback.tone === 'error' ? 'alert' : 'status'}
-                style={{ ...muted, marginBottom: 0, color: feedback.tone === 'ok' ? 'var(--accent)' : '#e05565' }}
+                style={{ ...muted, marginBottom: 0, color: feedback.tone === 'ok' ? 'var(--accent)' : 'var(--danger-fg)' }}
               >
                 {feedback.text}
               </p>
@@ -284,9 +350,7 @@ export default function ConfigPage() {
 
       <AdminSection title={tr('retentionLabel')}>
         <p style={{ ...muted, marginTop: 0 }}>
-          {locale === 'fa'
-            ? 'ردیف‌های قدیمی‌تر از پنجره حذف می‌شوند؛ صفر یعنی نگهداری همیشگی و dry-run چیزی حذف نمی‌کند.'
-            : 'Rows older than the window are deleted; zero keeps data forever and dry-run deletes nothing.'}
+          {tr('retentionHelp')}
         </p>
         <ResourceMessage status={retention.status} error={retention.error} retry={retention.retry} />
         {retention.data !== null && plan.length === 0 && <p style={muted}>{tr('noResults')}</p>}
@@ -329,11 +393,107 @@ export default function ConfigPage() {
         {retentionFeedback && (
           <p
             role={retentionFeedback.tone === 'error' ? 'alert' : 'status'}
-            style={{ ...muted, marginBottom: 0, color: retentionFeedback.tone === 'ok' ? 'var(--accent)' : '#e05565' }}
+            style={{ ...muted, marginBottom: 0, color: retentionFeedback.tone === 'ok' ? 'var(--accent)' : 'var(--danger-fg)' }}
           >
             {retentionFeedback.text}
           </p>
         )}
+      </AdminSection>
+
+      <AdminSection title="بنر اطلاع‌رسانی سراسری (Global Announcement)">
+        <p style={{ ...muted, marginTop: 0 }}>
+          پیام کوتاهی که در بالای صفحه اصلی برای همه کاربران نمایش داده می‌شود (خالی گذاشتن = مخفی).
+        </p>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <input
+            type="text"
+            value={annText ?? serverAnn?.text ?? ''}
+            onChange={(e) => setAnnText(e.target.value)}
+            disabled={!writable}
+            maxLength={300}
+            placeholder="مثلاً: نسخه جدید اپلیکیشن یا راهنمای پخش منتشر شد..."
+            style={input}
+          />
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select
+              value={annLevel ?? serverAnn?.level ?? 'info'}
+              onChange={(e) => setAnnLevel(e.target.value === 'warning' ? 'warning' : 'info')}
+              disabled={!writable}
+              style={{ ...input, width: 'auto' }}
+            >
+              <option value="info">اطلاع‌رسانی (آبی/سبز)</option>
+              <option value="warning">هشدار مهم (طلایی)</option>
+            </select>
+            {writable && (
+              <>
+                <button style={btn} disabled={annSaving} onClick={() => void saveAnnouncement(false)}>
+                  {annSaving ? tr('loading') : tr('save')}
+                </button>
+                {(serverAnn?.text || annText) && (
+                  <button style={btnGhost} disabled={annSaving} onClick={() => void saveAnnouncement(true)}>
+                    پاک کردن بنر
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </AdminSection>
+
+      <AdminSection title="تنظیمات ورود با Google و Telegram (OAuth / Login Widget)">
+        <p style={{ ...muted, marginTop: 0 }}>
+          با وارد کردن کلیدهای گوگل و ربات تلگرام، دکمه‌های ورود و عضویت سریع در وب و موبایل فعال می‌شوند.
+        </p>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <input
+            type="text"
+            value={googleClientId ?? authSettingsRes.data?.googleClientId ?? ''}
+            onChange={(e) => setGoogleClientId(e.target.value)}
+            disabled={!writable}
+            placeholder="Google OAuth Client ID (مثلاً ...apps.googleusercontent.com)"
+            style={input}
+          />
+          <input
+            type="password"
+            value={googleClientSecret}
+            onChange={(e) => setGoogleClientSecret(e.target.value)}
+            disabled={!writable}
+            placeholder={authSettingsRes.data?.googleClientSecretSet ? 'Google Client Secret (تنظیم شده — برای تغییر وارد کنید)' : 'Google Client Secret'}
+            style={input}
+          />
+          <input
+            type="text"
+            value={googleRedirectUri ?? authSettingsRes.data?.googleRedirectUri ?? ''}
+            onChange={(e) => setGoogleRedirectUri(e.target.value)}
+            disabled={!writable}
+            placeholder="Google Redirect URI (اختیاری — پیش‌فرض خودکار دامنه)"
+            style={input}
+          />
+          <input
+            type="text"
+            value={telegramBotUsername ?? authSettingsRes.data?.telegramBotUsername ?? ''}
+            onChange={(e) => setTelegramBotUsername(e.target.value)}
+            disabled={!writable}
+            placeholder="نام کاربری ربات تلگرام بدون @ (مثلاً JamioMusicBot)"
+            style={input}
+          />
+          <input
+            type="password"
+            value={telegramBotToken}
+            onChange={(e) => setTelegramBotToken(e.target.value)}
+            disabled={!writable}
+            placeholder={authSettingsRes.data?.telegramBotTokenSet ? 'Telegram Bot Token (تنظیم شده — برای تغییر وارد کنید)' : 'Telegram Bot Token'}
+            style={input}
+          />
+          {writable && (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <button style={btn} disabled={authSaving} onClick={() => void saveAuthSettings()}>
+                {authSaving ? tr('loading') : 'ذخیره تنظیمات گوگل و تلگرام'}
+              </button>
+              {authFeedback && <span style={{ color: 'var(--accent)', fontSize: 13 }}>{authFeedback}</span>}
+            </div>
+          )}
+        </div>
       </AdminSection>
     </AdminGate>
   );

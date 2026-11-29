@@ -11,6 +11,8 @@ import { ResourceMessage } from '../resource-state';
 import { useResource } from '../use-resource';
 import { jalaliYearOfTehran } from '@jamiomusic/core';
 import { storageGet } from '../storage';
+import { btnSolid, btnGhost as btnGhostToken, headerRow as headerRowToken, pageWrap, surface } from '@jamiomusic/ui';
+import { StoryCardModal } from './StoryCanvas';
 
 /** `publicTrack` carries the artist id and the track slug. Artist links use
  * only the artist id; the slug identifies the track, not its artist. */
@@ -37,6 +39,7 @@ interface Wrapped {
 export default function WrappedPage() {
   const { t: tr, num } = useLocale();
   const [token, setToken] = useState<string | null>(null);
+  const [showStory, setShowStory] = useState(false);
   // The Jalali year depends on the current clock. Computing it during render
   // would make the server and the browser disagree across a year boundary (and
   // whenever their clocks/timezones differ), so set it after hydration.
@@ -93,6 +96,17 @@ export default function WrappedPage() {
 
       {status === 'ok' && data && data.totals.plays > 0 && (
         <>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
+            <button
+              type="button"
+              style={{ ...btn, display: 'inline-flex', alignItems: 'center', gap: 8 }}
+              onClick={() => setShowStory(true)}
+            >
+              <span>📸</span>
+              <span>{tr('downloadStoryCard')}</span>
+            </button>
+          </div>
+
           <section style={card}>
             <h2 style={h2}>{tr('yearOverview', { year: num(data.year) })}</h2>
             <div style={statGrid}>
@@ -169,6 +183,18 @@ export default function WrappedPage() {
       )}
 
       {!token && <p style={card}>{tr('wrappedNeedsLogin')}</p>}
+
+      {showStory && data && (
+        <StoryCardModal
+          data={{
+            year: data.year,
+            totals: data.totals,
+            topTracks: data.topTracks,
+            topArtists: data.topArtists,
+          }}
+          onClose={() => setShowStory(false)}
+        />
+      )}
     </main>
   );
 }
@@ -182,10 +208,10 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-const wrap: React.CSSProperties = { maxWidth: 760, marginInline: 'auto', padding: '36px 20px' };
-const headerRow: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 };
-const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 18px', marginBottom: 16 };
+const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 760, padding: '36px 20px' };
+const headerRow: React.CSSProperties = { ...headerRowToken, marginBottom: 20 };
+const card: React.CSSProperties = { ...surface, marginBottom: 16 };
 const h2: React.CSSProperties = { fontSize: 17, margin: '0 0 12px' };
 const statGrid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10 };
-const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '8px 16px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
-const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 12px', cursor: 'pointer', fontFamily: 'inherit' };
+const btn: React.CSSProperties = { ...btnSolid, padding: '8px 16px' };
+const btnGhost: React.CSSProperties = btnGhostToken;

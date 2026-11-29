@@ -5,6 +5,11 @@
  * outside it, so it must ship its own `<html>`/`<body>`, its own styles (no
  * globals.css, no font variable) and cannot use the locale provider. The locale
  * still comes from the cookie so a Persian reader gets Persian.
+ *
+ * The hard-coded font stack below is intentional: this document never receives
+ * the root layout's `vazirmatnVariable` class, and importing globals.css here
+ * would defeat the point of a self-contained last-resort boundary. System fonts
+ * are the only fallback available to it.
  */
 import { DEFAULT_LOCALE, LOCALE_COOKIE, dir, localeTag, resolveLocale, t } from '@jamiomusic/core';
 

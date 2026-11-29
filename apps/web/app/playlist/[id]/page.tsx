@@ -16,6 +16,7 @@ import { TrackQueueMenu } from '../../track-queue-menu';
 import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { api, API, authHeaders } from '../../api';
+import { PulseHeart } from '../../components/pulse-heart';
 
 type PlaylistRole = 'owner' | 'editor' | 'viewer';
 
@@ -48,6 +49,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
   const [msg, setMsg] = useState('');
   const [reactionCounts, setReactionCounts] = useState<Record<string, number>>({});
   const [myReaction, setMyReaction] = useState<string | null>(null);
+  const [reactionBusy, setReactionBusy] = useState<string | null>(null);
 
   // Owner-only editing (the API enforces `canManagePlaylist`; this is just UI).
   const [editing, setEditing] = useState(false);
@@ -81,13 +83,30 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
   }, [id]);
 
   const react = async (kind: string) => {
-    if (!data) return;
+    if (!data || reactionBusy) return;
     if (!authHeaders().Authorization) { setMsg(tr('loginToReact')); return; }
+    const previousCounts = reactionCounts;
+    const previousReaction = myReaction;
+    const selected = previousReaction === kind;
+    // The Farsify control is controlled by server-backed state: optimistic taps
+    // roll back on failure instead of leaving a heart/count the server rejected.
+    setMyReaction(selected ? null : kind);
+    setReactionCounts((current) => ({
+      ...current,
+      [kind]: Math.max(0, (current[kind] ?? 0) + (selected ? -1 : previousReaction ? 0 : 1)),
+    }));
+    setReactionBusy(kind);
     const res = await api.post<{ counts: Record<string, number>; mine: string | null }>(
       `/playlists/${data.id}/reactions`,
       { kind },
     );
-    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    setReactionBusy(null);
+    if (!res.ok) {
+      setReactionCounts(previousCounts);
+      setMyReaction(previousReaction);
+      setMsg(res.error ?? tr('error'));
+      return;
+    }
     setReactionCounts(res.data?.counts ?? {});
     setMyReaction(res.data?.mine ?? null);
   };
@@ -301,21 +320,22 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
               </p>
               <div style={{ display: 'flex', gap: 6, margin: '6px 0', flexWrap: 'wrap' }} aria-label={tr('reactToPlaylist')}>
                 {([['heart', tr('reactionHeart')], ['fire', tr('reactionFire')], ['star', tr('reactionStar')], ['clap', tr('reactionClap')]] as const).map(([kind, label]) => (
-                  <button
+                  <PulseHeart
                     key={kind}
-                    type="button"
-                    onClick={() => void react(kind)}
-                    aria-pressed={myReaction === kind}
-                    title={label}
-                    style={{
-                      background: myReaction === kind ? 'var(--accent)' : 'transparent',
-                      color: myReaction === kind ? '#04211d' : 'var(--fg)',
-                      border: '1px solid var(--border)', borderRadius: 999,
-                      padding: '3px 9px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13,
-                    }}
-                  >
-                    {label} {num(reactionCounts[kind] ?? 0)}
-                  </button>
+                    liked={myReaction === kind}
+                    count={reactionCounts[kind] ?? 0}
+                    onChange={() => void react(kind)}
+                    disabled={reactionBusy !== null}
+                    label={label}
+                    locale={locale}
+                    size={22}
+                    corner={999}
+                    pillColor="var(--bg)"
+                    idleColor="var(--muted)"
+                    textColor="var(--fg)"
+                    likedColor={kind === 'heart' ? 'var(--danger-fg)' : 'var(--accent)'}
+                    icon={kind === 'heart' || kind === 'star' ? kind : <span style={{ fontSize: 22, lineHeight: 1 }}>{label}</span>}
+                  />
                 ))}
               </div>
               {data.description && <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>{data.description}</p>}
@@ -381,7 +401,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
               {!editing ? (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button style={btnGhost} onClick={startEditing}>{tr('playlistEditAction')}</button>
-                  <button style={{ ...btnGhost, color: 'var(--danger, #e5484d)', borderColor: 'var(--danger, #e5484d)' }} onClick={() => void deletePlaylist()}>{tr('playlistDelete')}</button>
+                  <button style={{ ...btnGhost, color: 'var(--danger-fg)', borderColor: 'var(--danger)' }} onClick={() => void deletePlaylist()}>{tr('playlistDelete')}</button>
                 </div>
               ) : (
                 <form
@@ -487,7 +507,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
 const wrap: React.CSSProperties = { maxWidth: 780, marginInline: 'auto', padding: '36px 20px 120px' };
 const hero: React.CSSProperties = { display: 'flex', gap: 18, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', margin: '22px 0 24px' };
 const panel: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '12px 16px', marginBottom: 18 };
-const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '8px 18px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
+const btn: React.CSSProperties = { background: 'var(--accent)', color: 'var(--on-accent)', border: 'none', borderRadius: 8, padding: '8px 18px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
 const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 14px', cursor: 'pointer', fontFamily: 'inherit' };
 const row: React.CSSProperties = { display: 'flex', gap: 10, alignItems: 'center', padding: '8px 10px', borderRadius: 10 };
 const inlineBtn: React.CSSProperties = { background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, fontFamily: 'inherit' };

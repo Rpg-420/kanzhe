@@ -74,6 +74,12 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('message', (e) => {
   const { type, url } = e.data ?? {};
+  // The page asks a waiting worker to take over as soon as an update lands.
+  // Cache lifecycles are untouched: this only changes which worker is active.
+  if (type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
   if (!url) return;
   if (type === 'jm-pin') {
     e.waitUntil(pin(url));

@@ -36,96 +36,15 @@ import {
   type Recording,
   type TimingReport,
 } from './recorder';
+import {
+  wrap, headerRow, card, h2, rowBetween, btnGhost, muted, errorStyle, lyricBox, lyricLine,
+} from './ui';
+import { CatalogPicker, RecorderControls, SavedTakes, type CatalogState, type RecStatus, type SavedTake } from './parts';
 
-// Feature-specific bilingual fallbacks; shared labels use the message catalog.
-const fa = {
-  intro: 'آهنگی انتخاب کن، متن همزمان را دنبال کن و صدایت را ضبط و دانلود کن.',
-  pickTrack: 'انتخاب آهنگ',
-  chooseFirst: 'ابتدا یک آهنگ انتخاب کن.',
-  notTimed: 'متن این آهنگ دارای زمانبندی نیست، بنابراین همزمان با پخش برجسته نمی شود:',
-  backingPlay: 'پخش آهنگ همراه',
-  backingPause: 'توقف آهنگ همراه',
-  record: 'ضبط صدا',
-  recordStart: 'شروع ضبط',
-  recordRequesting: 'در حال آماده سازی میکروفن…',
-  recordStop: 'توقف ضبط',
-  recording: 'در حال ضبط…',
-  playRecording: 'پخش ضبط',
-  pauseRecording: 'توقف پخش ضبط',
-  discard: 'پاک کردن ضبط',
-  noRecording: 'هنوز ضبطی نداری.',
-  emptyRecording: 'هیچ صدایی ضبط نشد. میکروفن را بررسی کن.',
-  playbackFailed: 'پخش ضبط امکان پذیر نبود.',
-  duration: 'مدت ضبط',
-  recordedNote: 'ضبط‌های ذخیرهشده روی سرور نگهداری می‌شوند و فقط حساب تو می‌تواند آنها را ببیند.',
-  saving: 'در حال ذخیره…',
-  saved: 'ضبط ذخیره شد.',
-  saveFailed: 'ذخیره ضبط ناموفق بود. وارد حساب شو و دوباره تلاش کن.',
-  loginToSave: 'برای ذخیره ضبط ابتدا وارد حساب شو.',
-  score: 'امتیاز زمانبندی',
-  scoreDetail: 'خطوط: %hits از %expected · میانگین خطا: %error میلی ثانیه',
-  noScore: 'برای محاسبه امتیاز زمانبندی، متن همزمان لازم است.',
-  myTakes: 'ضبط های من',
-  showTakes: 'نمایش ضبط های من',
-  hideTakes: 'پنهان کردن ضبط ها',
-  takesEmpty: 'هنوز ضبط ذخیره شده ای نداری.',
-  removeFailed: 'حذف ضبط ناموفق بود.',
-} as const;
-
-const en: Record<keyof typeof fa, string> = {
-  intro: 'Choose a track, follow its synced lyrics, then record and download your vocal take.',
-  pickTrack: 'Choose a track',
-  chooseFirst: 'Choose a track first.',
-  notTimed: 'These lyrics have no timing tags, so they will not be highlighted with playback:',
-  backingPlay: 'Play backing track',
-  backingPause: 'Pause backing track',
-  record: 'Record vocals',
-  recordStart: 'Start recording',
-  recordRequesting: 'Preparing microphone…',
-  recordStop: 'Stop recording',
-  recording: 'Recording…',
-  playRecording: 'Play recording',
-  pauseRecording: 'Pause recording',
-  discard: 'Discard recording',
-  noRecording: 'You have not recorded anything yet.',
-  emptyRecording: 'No audio was recorded. Check your microphone.',
-  playbackFailed: 'Could not play the recording.',
-  duration: 'Recording duration',
-  recordedNote: 'Saved recordings are stored on the server and visible only to your account.',
-  saving: 'Saving…',
-  saved: 'Recording saved.',
-  saveFailed: 'Could not save the recording. Sign in and try again.',
-  loginToSave: 'Sign in to save recordings.',
-  score: 'Timing score',
-  scoreDetail: 'Lines: %hits of %expected · mean error: %error ms',
-  noScore: 'Synced lyrics are required to calculate a timing score.',
-  myTakes: 'My recordings',
-  showTakes: 'Show my recordings',
-  hideTakes: 'Hide recordings',
-  takesEmpty: 'You have no saved recordings yet.',
-  removeFailed: 'Could not delete the recording.',
-};
-
-/** One saved take as returned by GET /karaoke/takes (never carries ownerId). */
-interface SavedTake {
-  id: string;
-  trackId: string;
-  mimeType: string;
-  durationMs: number;
-  lyricHash: string;
-  timingScore: number | null;
-  bytes: number;
-  createdAt: string;
-  downloadUrl: string;
-}
-
-type CatalogState = 'loading' | 'ok' | 'error';
 type LyricStatus = 'idle' | 'loading' | 'ok' | 'missing' | 'error';
-type RecStatus = 'idle' | 'requesting' | 'recording' | 'stopping' | 'ready';
 
 export default function KaraokePage() {
-  const { locale, t: tr, num, dateTime } = useLocale();
-  const s = locale === 'fa' ? fa : en;
+  const { locale, t: tr } = useLocale();
   const [catalog, setCatalog] = useState<CatalogState>('loading');
   const [tracks, setTracks] = useState<Track[]>([]);
   const [filter, setFilter] = useState('');
@@ -143,6 +62,9 @@ export default function KaraokePage() {
   const [takesOpen, setTakesOpen] = useState(false);
   const [takesStatus, setTakesStatus] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
   const [takesError, setTakesError] = useState('');
+  const [bilingualOn, setBilingualOn] = useState(false);
+  const [translations, setTranslations] = useState<string[]>([]);
+  const [loadingTrans, setLoadingTrans] = useState(false);
 
   const recorderRef = useRef<MicRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -177,9 +99,9 @@ export default function KaraokePage() {
       setTakesStatus('ok');
     } else {
       setTakesStatus('error');
-      setTakesError(res.status === 401 ? s.loginToSave : tr('errLoad'));
+      setTakesError(res.status === 401 ? tr('karaokeLoginToSave') : tr('errLoad'));
     }
-  }, [s, tr]);
+  }, [tr]);
 
   const getRecorder = useCallback((): MicRecorder => {
     if (!recorderRef.current) recorderRef.current = new MicRecorder();
@@ -276,6 +198,11 @@ export default function KaraokePage() {
     setRecStatus('idle');
     setScore(null);
     setSaveMessage('');
+    // Translation state belongs to the song that was selected, not to the pane:
+    // carrying it over rendered the previous track's lines under the new lyrics
+    // and (because the pane looked "already translated") blocked a re-fetch.
+    setTranslations([]);
+    setBilingualOn(false);
     changesRef.current = [];
   };
 
@@ -317,7 +244,7 @@ export default function KaraokePage() {
       setRecording(result);
       setScore(cues.length > 0 ? timingScore(cues, changesRef.current) : null);
     } else {
-      setRecError(s.emptyRecording);
+      setRecError(tr('karaokeEmptyRecording'));
     }
   };
 
@@ -327,7 +254,7 @@ export default function KaraokePage() {
     if (audio.paused) {
       void audio.play()
         .then(() => setPlayingTake(true))
-        .catch(() => setRecError(s.playbackFailed));
+        .catch(() => setRecError(tr('karaokePlaybackFailed')));
     } else {
       audio.pause();
       setPlayingTake(false);
@@ -361,13 +288,13 @@ export default function KaraokePage() {
         timingScore: score?.score ?? null,
       });
       if (res.ok) {
-        setSaveMessage(s.saved);
+        setSaveMessage(tr('karaokeSaved'));
         void loadTakes();
       } else {
-        setSaveMessage(res.status === 401 ? s.loginToSave : s.saveFailed);
+        setSaveMessage(res.status === 401 ? tr('karaokeLoginToSave') : tr('karaokeSaveFailed'));
       }
     } catch {
-      setSaveMessage(s.saveFailed);
+      setSaveMessage(tr('karaokeSaveFailed'));
     } finally {
       setSaving(false);
     }
@@ -406,7 +333,7 @@ export default function KaraokePage() {
   const deleteTake = async (take: SavedTake) => {
     const res = await api.del(`/karaoke/takes/${encodeURIComponent(take.id)}`);
     if (res.ok) setTakes((current) => current.filter((item) => item.id !== take.id));
-    else setRecError(s.removeFailed);
+    else setRecError(tr('karaokeRemoveFailed'));
   };
 
   const backingPlaying = player.state.playing && player.current?.id === selectedId;
@@ -423,7 +350,7 @@ export default function KaraokePage() {
       <header style={headerRow}>
         <div>
           <h1 style={{ fontSize: 26, margin: 0 }}>{tr('navKaraoke')}</h1>
-          <p style={{ color: 'var(--muted)', margin: '6px 0 0' }}>{s.intro}</p>
+          <p style={{ color: 'var(--muted)', margin: '6px 0 0' }}>{tr('karaokeIntro')}</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <LocaleToggle />
@@ -431,67 +358,69 @@ export default function KaraokePage() {
         </div>
       </header>
 
-      <section style={card}>
-        <label htmlFor="karaoke-track" style={label}>{s.pickTrack}</label>
-        <select
-          id="karaoke-track"
-          value={selectedId}
-          onChange={(event) => choose(event.target.value)}
-          style={select}
-        >
-          <option value="">{s.pickTrack}</option>
-          {selectedTrack && !filtered.some((track) => track.id === selectedTrack.id) && (
-            <option value={selectedTrack.id}>{selectedTrack.title} — {selectedTrack.artistName}</option>
-          )}
-          {filtered.map((track) => (
-            <option key={track.id} value={track.id}>{track.title} — {track.artistName}</option>
-          ))}
-        </select>
-        <input
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          placeholder={tr('searchPlaceholder')}
-          aria-label={tr('searchPlaceholder')}
-          autoComplete="off"
-          style={input}
-        />
-        {catalog === 'loading' && <p style={muted}>{tr('loading')}</p>}
-        {catalog === 'error' && (
-          <p style={errorStyle} role="alert">
-            {tr('errLoad')}{' '}
-            <button style={linkBtn} onClick={() => void loadTracks()}>{tr('retryAction')}</button>
-          </p>
-        )}
-        {catalog === 'ok' && filtered.length === 0 && (
-          <p style={muted}>{tr('noResults')}</p>
-        )}
-      </section>
+      <CatalogPicker
+        selectedId={selectedId}
+        filter={filter}
+        filtered={filtered}
+        selectedTrack={selectedTrack}
+        catalog={catalog}
+        onChoose={choose}
+        onFilter={setFilter}
+        onRetry={() => void loadTracks()}
+      />
 
       <section style={card}>
         <div style={rowBetween}>
           <h2 style={h2}>{tr('lyricsAction')}</h2>
-          <button
-            style={btnGhost}
-            onClick={toggleBacking}
-            disabled={!selectedTrack}
-            aria-label={backingPlaying ? s.backingPause : s.backingPlay}
-          >
-            {backingPlaying ? s.backingPause : s.backingPlay}
-          </button>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {lyricStatus === 'ok' && cues.length > 0 && (
+              <button
+                type="button"
+                style={{
+                  ...btnGhost,
+                  borderColor: bilingualOn ? 'var(--accent)' : 'var(--border)',
+                  color: bilingualOn ? 'var(--accent)' : 'inherit',
+                }}
+                disabled={loadingTrans}
+                onClick={() => {
+                  const nextOn = !bilingualOn;
+                  setBilingualOn(nextOn);
+                  if (nextOn && selectedId && translations.length === 0) {
+                    setLoadingTrans(true);
+                    void api.get<{ translations?: string[] }>(`/tracks/${selectedId}/lyrics/translate`).then((r) => {
+                      if (r.ok && r.data?.translations) setTranslations(r.data.translations);
+                      setLoadingTrans(false);
+                    });
+                  }
+                }}
+              >
+                {loadingTrans ? tr('loading') : '🌐 ترجمه فارسی'}
+              </button>
+            )}
+            <button
+              style={btnGhost}
+              onClick={toggleBacking}
+              disabled={!selectedTrack}
+              aria-label={backingPlaying ? tr('karaokeBackingPause') : tr('karaokeBackingPlay')}
+            >
+              {backingPlaying ? tr('karaokeBackingPause') : tr('karaokeBackingPlay')}
+            </button>
+          </div>
         </div>
-        {!selectedId && <p style={muted}>{s.chooseFirst}</p>}
+        {!selectedId && <p style={muted}>{tr('karaokeChooseFirst')}</p>}
         {lyricStatus === 'loading' && <p style={muted}>{tr('loading')}</p>}
         {lyricStatus === 'error' && <p style={errorStyle} role="alert">{tr('errLoad')}</p>}
         {lyricStatus === 'missing' && <p style={muted}>{tr('lyricsMissing')}</p>}
         {lyricStatus === 'ok' && cues.length === 0 && (
           <>
-            <p style={muted}>{s.notTimed}</p>
+            <p style={muted}>{tr('karaokeNotTimed')}</p>
             <p dir="auto" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{(rawLyrics ?? '').trim()}</p>
           </>
         )}
         {lyricStatus === 'ok' && cues.length > 0 && (
           <LyricStage
             cues={cues}
+            translations={bilingualOn ? translations : undefined}
             duration={selectedTrack?.duration ?? 0}
             onActiveChange={recordActiveLine}
             onPosition={trackPosition}
@@ -499,101 +428,66 @@ export default function KaraokePage() {
         )}
       </section>
 
-      <section style={card}>
-        <h2 style={h2}>{s.record}</h2>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <button style={{ ...btn, opacity: canStart ? 1 : 0.5 }} onClick={() => void startTake()} disabled={!canStart}>
-            {recStatus === 'requesting' ? s.recordRequesting : s.recordStart}
-          </button>
-          <button
-            style={{ ...btnDanger, opacity: recStatus === 'recording' ? 1 : 0.5 }}
-            onClick={() => void stopTake()}
-            disabled={recStatus !== 'recording'}
-          >
-            ⏹ {s.recordStop}
-          </button>
-          <button style={{ ...btnGhost, opacity: recording ? 1 : 0.5 }} onClick={toggleTake} disabled={!recording}>
-            {playingTake ? s.pauseRecording : s.playRecording}
-          </button>
-          {recording ? (
-            <a
-              style={{ ...btn, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
-              href={recording.url}
-              download={recording.fileName}
-            >
-              ⬇ {tr('download')}
-            </a>
-          ) : (
-            <button style={{ ...btnGhost, opacity: 0.5 }} disabled>{tr('download')}</button>
-          )}
-          <button
-            style={{ ...btn, opacity: recording && !saving ? 1 : 0.5 }}
-            onClick={() => void saveTake()}
-            disabled={!recording || saving}
-          >
-            {saving ? s.saving : tr('save')}
-          </button>
-          <button
-            style={{ ...btnGhost, opacity: recording || recStatus === 'ready' ? 1 : 0.5 }}
-            onClick={discard}
-            disabled={!recording && recStatus !== 'ready'}
-          >
-            {s.discard}
-          </button>
-          <button style={btnGhost} onClick={toggleTakes}>
-            {takesOpen ? s.hideTakes : s.showTakes}
-          </button>
+      <section style={{ ...card, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+        <div>
+          <strong style={{ fontSize: 14 }}>تغییر گام صدا (Pitch Shift)</strong>
+          <div style={muted}>تنظیم گام موزیک بین ۶- تا ۶+ نیم‌پرده متناسب با صدای شما</div>
         </div>
-        {recStatus === 'recording' && <p style={{ color: 'var(--accent)' }}>● {s.recording}</p>}
-        {recError && <p style={errorStyle} role="alert">{recError}</p>}
-        {saveMessage && <p style={{ color: 'var(--accent)' }} role="status">{saveMessage}</p>}
-        {recording ? (
-          <p style={muted}>
-            {s.duration}: {formatDuration(recording.durationMs / 1000, locale)} · {recording.mimeType} · {recording.fileName}
-          </p>
-        ) : (
-          <p style={muted}>{s.noRecording}</p>
-        )}
-        {score ? (
-          <p style={muted}>
-            {s.score}: {num(score.score)}/{num(100)} · {s.scoreDetail
-              .replace('%hits', num(score.hits))
-              .replace('%expected', num(score.expected))
-              .replace('%error', num(score.meanAbsErrorMs))}
-          </p>
-        ) : (
-          !recording && <p style={muted}>{s.noScore}</p>
-        )}
-        <p style={{ color: 'var(--muted)', fontSize: 12 }}>{s.recordedNote}</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            style={btnGhost}
+            disabled={player.pitchSemitones <= -6}
+            onClick={() => player.setPitchSemitones(player.pitchSemitones - 1)}
+          >
+            −۱
+          </button>
+          <span style={{ minWidth: 68, textAlign: 'center', fontWeight: 700, direction: 'ltr' }}>
+            {player.pitchSemitones > 0 ? `+${player.pitchSemitones}` : player.pitchSemitones} st
+          </span>
+          <button
+            type="button"
+            style={btnGhost}
+            disabled={player.pitchSemitones >= 6}
+            onClick={() => player.setPitchSemitones(player.pitchSemitones + 1)}
+          >
+            +۱
+          </button>
+          {player.pitchSemitones !== 0 && (
+            <button type="button" style={btnGhost} onClick={() => player.setPitchSemitones(0)}>
+              بازنشانی
+            </button>
+          )}
+        </div>
       </section>
 
+      <RecorderControls
+        recStatus={recStatus}
+        canStart={canStart}
+        recording={recording}
+        playingTake={playingTake}
+        saving={saving}
+        takesOpen={takesOpen}
+        recError={recError}
+        saveMessage={saveMessage}
+        score={score}
+        onStart={() => void startTake()}
+        onStop={() => void stopTake()}
+        onToggleTake={toggleTake}
+        onSave={() => void saveTake()}
+        onDiscard={discard}
+        onToggleTakes={toggleTakes}
+      />
+
       {takesOpen && (
-        <section style={card}>
-          <h2 style={h2}>{s.myTakes}</h2>
-          {takesStatus === 'loading' && <p style={muted}>{tr('loading')}</p>}
-          {takesStatus === 'error' && <p style={errorStyle} role="alert">{takesError}</p>}
-          {takesStatus === 'ok' && takes.length === 0 && <p style={muted}>{s.takesEmpty}</p>}
-          {takes.map((take) => {
-            const title = tracks.find((track) => track.id === take.trackId);
-            return (
-              <div key={take.id} style={{ ...rowBetween, borderTop: '1px solid var(--border)', padding: '10px 0' }}>
-                <div style={{ minWidth: 0 }}>
-                  <div dir="auto" style={{ fontWeight: 700 }}>
-                    {title ? `${title.title} — ${title.artistName}` : take.trackId}
-                  </div>
-                  <div style={{ color: 'var(--muted)', fontSize: 12 }}>
-                    {dateTime(take.createdAt)} · {formatDuration(take.durationMs / 1000, locale)}
-                    {take.timingScore !== null ? ` · ${s.score}: ${num(take.timingScore)}/${num(100)}` : ''}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-                  <button style={btnGhost} onClick={() => void downloadTake(take)}>{tr('download')}</button>
-                  <button style={btnDanger} onClick={() => void deleteTake(take)}>{tr('remove')}</button>
-                </div>
-              </div>
-            );
-          })}
-        </section>
+        <SavedTakes
+          takes={takes}
+          tracks={tracks}
+          status={takesStatus}
+          error={takesError}
+          onDownload={(take) => void downloadTake(take)}
+          onDelete={(take) => void deleteTake(take)}
+        />
       )}
     </main>
   );
@@ -622,11 +516,13 @@ function usePrefersReducedMotion(): boolean {
  * position tick does not re-render the catalog and recorder controls. */
 function LyricStage({
   cues,
+  translations,
   duration,
   onActiveChange,
   onPosition,
 }: {
   cues: LrcLine[];
+  translations?: string[];
   duration: number;
   onActiveChange?: (index: number) => void;
   onPosition?: (seconds: number) => void;
@@ -687,13 +583,18 @@ function LyricStage({
                         key={wordIndex}
                         style={{
                           marginInlineEnd: '0.25em',
-                          color: wordOn ? '#1db9a3' : 'inherit',
+                          color: wordOn ? 'var(--accent)' : 'inherit',
                           borderBottom: wordOn ? '2px solid currentColor' : 'none',
                         }}
                       >{word.text}</span>
                     );
                   })
                 : (line.text || '♪')}
+              {translations?.[index] && (
+                <div dir="rtl" style={{ fontSize: on ? 14 : 12, fontWeight: 400, color: 'var(--muted)', marginTop: 2 }}>
+                  {translations[index]}
+                </div>
+              )}
             </div>
           );
         })}
@@ -716,21 +617,3 @@ function LyricStage({
     </>
   );
 }
-
-/* ── styles (CSS custom properties per docs/UI-UX.md) ── */
-const wrap: React.CSSProperties = { maxWidth: 860, marginInline: 'auto', padding: '36px 20px 90px' };
-const headerRow: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 18 };
-const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '16px 18px', marginBottom: 14 };
-const h2: React.CSSProperties = { fontSize: 16, margin: '0 0 10px' };
-const rowBetween: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 };
-const label: React.CSSProperties = { display: 'block', fontWeight: 700, marginBottom: 6 };
-const select: React.CSSProperties = { width: '100%', background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', fontFamily: 'inherit' };
-const input: React.CSSProperties = { ...select, marginTop: 8 };
-const muted: React.CSSProperties = { color: 'var(--muted)', margin: '10px 0 0' };
-const errorStyle: React.CSSProperties = { color: '#ff8a80', margin: '10px 0 0' };
-const btn: React.CSSProperties = { background: 'var(--accent)', color: '#04211d', border: 'none', borderRadius: 8, padding: '8px 14px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
-const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 12px', cursor: 'pointer', fontFamily: 'inherit' };
-const btnDanger: React.CSSProperties = { ...btnGhost, borderColor: '#ff8a80', color: '#ff8a80' };
-const linkBtn: React.CSSProperties = { background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontFamily: 'inherit', padding: 0 };
-const lyricBox: React.CSSProperties = { maxHeight: 340, overflowY: 'auto', padding: '8px 4px', textAlign: 'center' };
-const lyricLine: React.CSSProperties = { padding: '7px 4px', transition: 'all .2s ease', lineHeight: 1.6 };
