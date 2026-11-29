@@ -134,3 +134,74 @@ test('an authenticated admin sees the users returned by the admin API', async ({
   await expect(page.getByRole('combobox', { name: /تغییر نقش: کاربر آزمایشی/ })).toHaveValue('user');
   expect(usersAuthorization).toBe('Bearer e2e-admin-token');
 });
+
+test('the approvals queue pages by server offset and exact total', async ({ page }) => {
+  const offsets: number[] = [];
+  await page.addInitScript(() => localStorage.setItem('jm_token', 'e2e-admin-token'));
+  await page.route(/\/api\/v1\//, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/v1/auth/me') {
+      await route.fulfill({ json: { user: { id: 'admin-e2e', displayName: 'مدیر آزمایشی', role: 'superadmin', totpEnabled: true } } });
+      return;
+    }
+    if (url.pathname === '/api/v1/admin/acl') {
+      await route.fulfill({ json: { mine: { config: ['read', 'write'] } } });
+      return;
+    }
+    if (url.pathname === '/api/v1/admin/approvals') {
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      offsets.push(offset);
+      const row = (n: number) => ({
+        id: `approval-${n}`, kind: 'tracks.bulk-delete', resourceId: `plan-${n}`,
+        payload: '{"ids":["track-1"]}', requestedBy: 'requester-1', approvedBy: null,
+        status: 'PENDING', createdAt: '2026-11-23T00:00:00.000Z', decidedAt: null,
+      });
+      await route.fulfill({
+        json: {
+          approvals: offset === 0
+            ? Array.from({ length: 25 }, (_, i) => row(i + 1))
+            : [row(26)],
+          status: 'PENDING', total: 26, limit: 25, offset,
+        },
+      });
+      return;
+    }
+    await route.fulfill({ json: {} });
+  });
+
+  await page.goto('/admin/approvals');
+  await expect(page.locator('code').filter({ hasText: /^approval-1$/ })).toBeVisible();
+  await page.locator('main').getByRole('button', { name: /^(بعدی|Next)$/ }).click();
+  await expect(page.locator('code').filter({ hasText: 'approval-26' })).toBeVisible();
+  // React Strict Mode may issue the first GET twice in development; the page
+  // transition itself must issue exactly one request for offset 25.
+  expect(offsets.at(-1)).toBe(25);
+  expect(offsets.filter((offset) => offset === 25)).toHaveLength(1);
+});
+
+test('a failed playlist reaction rolls the optimistic Farsify state back', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('jm_token', 'e2e-listener-token'));
+  await page.route(/\/api\/v1\/playlists\/e2e-list(\/reactions)?$/, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/reactions') && route.request().method() === 'POST') {
+      await route.fulfill({ status: 503, json: { error: 'temporary failure' } });
+      return;
+    }
+    await route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: url.pathname.endsWith('/reactions')
+        ? { counts: { heart: 1, fire: 0, star: 0, clap: 0 }, mine: 'heart' }
+        : { playlist: PLAYLIST },
+    });
+  });
+  await page.goto('/playlist/e2e-list');
+  const heart = page.getByRole('button', { name: /❤/ });
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+  // The first server hydration plays the 560 ms pulse animation; the control
+  // intentionally ignores a second tap until that transition has finished.
+  await page.waitForTimeout(700);
+  await heart.click();
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+  await expect(heart).toContainText('۱');
+  await expect(page.getByText('temporary failure')).toBeVisible();
+});
