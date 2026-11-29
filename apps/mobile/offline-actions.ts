@@ -11,6 +11,7 @@
 import * as FileSystem from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { apiUrl, STORAGE_KEYS } from './src/config';
+import { authHeader } from './src/api';
 
 const DOC_DIR = FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? '';
 const QUEUE_FILE = `${DOC_DIR}jm-offline-actions.json`;
@@ -497,7 +498,7 @@ export async function replayOfflineActions(options: ReplayOptions = {}): Promise
         remaining.push(action);
         continue;
       }
-      headers.authorization = `Bearer ${storedToken}`;
+      headers.authorization = authHeader(storedToken).authorization ?? '';
     }
 
     let status: number;

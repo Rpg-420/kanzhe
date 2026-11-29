@@ -15,6 +15,7 @@ import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import { useAppLang } from '../i18n';
 import { useAppTheme, type Theme } from '../theme';
+import { authHeader } from '../api';
 
 const GENRE_COLORS = ['#1db9a3', '#e8a33d', '#6366f1', '#ec4899', '#14b8a6', '#f97316'];
 
@@ -176,7 +177,7 @@ export function ExploreScreen({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          authorization: `Bearer ${token}`,
+          ...authHeader(token),
         },
         body: JSON.stringify({ id: alb.id, source: alb.source }),
       });
@@ -210,7 +211,7 @@ export function ExploreScreen({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          authorization: `Bearer ${token}`,
+          ...authHeader(token),
         },
         body: JSON.stringify(item),
       });

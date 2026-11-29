@@ -43,6 +43,7 @@ import { AppThemeProvider, theme, useAppTheme } from './src/theme';
 import type { CacheEnvelope, CoverEntry, LocalPin, Playlist, Profile, RoomSummary } from './src/types';
 import { useOfflineSync } from './src/useOfflineSync';
 import { usePlayback } from './src/usePlayback';
+import { authHeader } from './src/api';
 
 // Keep the public pure helpers exported from App for any existing importer.
 export {
@@ -148,7 +149,7 @@ export default function App() {
   useEffect(() => { profileRef.current = profileId; }, [profileId]);
 
   const authHeaders = useCallback(
-    (): Record<string, string> => (token ? { authorization: `Bearer ${token}` } : {}),
+    (): Record<string, string> => authHeader(token),
     [token],
   );
 
@@ -213,7 +214,7 @@ export default function App() {
   useEffect(() => {
     if (!token || !isConfigured) { setIsAdmin(false); return; }
     let active = true;
-    void fetch(apiUrl('/api/v1/me/permissions'), { headers: { authorization: `Bearer ${token}` } })
+    void fetch(apiUrl('/api/v1/me/permissions'), { headers: { ...authHeader(token) } })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { role?: string; permissions?: Record<string, { read?: boolean; write?: boolean }> | string[] } | null) => {
         if (!active || !d) return;
@@ -474,7 +475,7 @@ export default function App() {
         const saved = await SecureStore.getItemAsync(STORAGE_KEYS.token).catch(() => null);
         if (!saved || !isConfigured) return;
         const res = await fetch(apiUrl('/api/v1/auth/me'), {
-          headers: { authorization: `Bearer ${saved}` },
+          headers: { ...authHeader(saved) },
           signal: controller.signal,
         });
         if (cancelled) return;
@@ -731,7 +732,7 @@ export default function App() {
     if (sessionToken && isConfigured) {
       await fetch(apiUrl('/api/v1/auth/logout'), {
         method: 'POST',
-        headers: { authorization: `Bearer ${sessionToken}` },
+        headers: { ...authHeader(sessionToken) },
       }).catch(() => undefined);
     }
     await unloadSound();
@@ -828,7 +829,7 @@ export default function App() {
       const t = m?.[1] ? decodeURIComponent(m[1]) : '';
       if (!t || !isConfigured) return;
       try {
-        const res = await fetch(apiUrl('/api/v1/auth/me'), { headers: { authorization: `Bearer ${t}` } });
+        const res = await fetch(apiUrl('/api/v1/auth/me'), { headers: { ...authHeader(t) } });
         if (res.ok) {
           const d = (await res.json()) as { user?: Me };
           await persistSessionRef.current(t, d.user ?? null);

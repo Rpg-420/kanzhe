@@ -13,6 +13,7 @@ import { RoomPanel, type PartyQueueEntry } from '../RoomPanel';
 import { SettingsModal } from './SettingsModal';
 import { useAppTheme, type Theme } from '../theme';
 import type { Profile, RoomSummary } from '../types';
+import { authHeader } from '../api';
 
 interface Badge {
   id: string;
@@ -113,13 +114,13 @@ export function SocialProfileScreen({
   useEffect(() => {
     if (!token) { setFollowedArtists([]); setDashboard(null); return; }
     let active = true;
-    void fetch(apiUrl('/api/v1/follows'), { headers: { authorization: `Bearer ${token}` } })
+    void fetch(apiUrl('/api/v1/follows'), { headers: { ...authHeader(token) } })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { artists?: Array<{ id: string; name: string }> } | null) => {
         if (active && Array.isArray(d?.artists)) setFollowedArtists(d.artists);
       })
       .catch(() => { });
-    void fetch(apiUrl('/api/v1/me/dashboard'), { headers: { authorization: `Bearer ${token}` } })
+    void fetch(apiUrl('/api/v1/me/dashboard'), { headers: { ...authHeader(token) } })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { streakDays?: number; totalPlays?: number; topGenres?: Array<{ genre: string; count: number; percent: number }> } | null) => {
         if (active && d && typeof d.totalPlays === 'number') {

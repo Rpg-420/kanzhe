@@ -20,6 +20,7 @@ import { downloadTrackDirect } from '../direct-downloads';
 import { useAppLang } from '../i18n';
 import { normalizePersian, toPersianDigits } from '../persian';
 import { useAppTheme, type Theme } from '../theme';
+import { authHeader } from '../api';
 
 export type DetailTarget =
   | { kind: 'artist'; artistName: string; artistId?: string | null }
@@ -70,7 +71,7 @@ export function DetailSheetModal({
 
   useEffect(() => {
     if (!artistInfo?.id || !token) { setFollowing(false); return; }
-    void fetch(apiUrl('/api/v1/follows'), { headers: { authorization: `Bearer ${token}` } })
+    void fetch(apiUrl('/api/v1/follows'), { headers: { ...authHeader(token) } })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { artists?: Array<{ id: string }> } | null) => {
         if (Array.isArray(d?.artists)) setFollowing(d.artists.some((a) => a.id === artistInfo.id));
@@ -85,7 +86,7 @@ export function DetailSheetModal({
     try {
       const res = await fetch(apiUrl(`/api/v1/artists/${encodeURIComponent(artistInfo.id)}/follow`), {
         method,
-        headers: { authorization: `Bearer ${token}` },
+        headers: { ...authHeader(token) },
       });
       if (!res.ok) setFollowing(following);
     } catch {
@@ -116,7 +117,7 @@ export function DetailSheetModal({
         .finally(() => { if (active) setLoading(false); });
     } else if (target.kind === 'playlist') {
       setLoading(true);
-      const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
+      const headers: Record<string, string> = token ? { ...authHeader(token) } : {};
       void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}`), { headers })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { playlist?: { items?: Array<{ track?: Track }> } } | null) => {
@@ -234,7 +235,7 @@ export function DetailSheetModal({
                   onPress={() => {
                     void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
                       method: 'POST',
-                      headers: { authorization: `Bearer ${token}` },
+                      headers: { ...authHeader(token) },
                     })
                       .then((r) => (r.ok ? r.json() : null))
                       .then((d: { code?: string; joinCode?: string } | null) => {
@@ -334,7 +335,7 @@ export function DetailSheetModal({
                   disabled={dlProgress !== null}
                   onPress={() => {
                     void (async () => {
-                      const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
+                      const headers: Record<string, string> = token ? { ...authHeader(token) } : {};
                       for (let i = 0; i < list.length; i += 1) {
                         setDlProgress(`${toPersianDigits(i + 1)}/${toPersianDigits(list.length)}`);
                         await downloadTrackDirect(list[i]!, headers).catch(() => {});
@@ -355,7 +356,7 @@ export function DetailSheetModal({
                   onPress={() => {
                     void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
                       method: 'POST',
-                      headers: { authorization: `Bearer ${token}` },
+                      headers: { ...authHeader(token) },
                     })
                       .then((r) => (r.ok ? r.json() : null))
                       .then((d: { code?: string; joinCode?: string } | null) => {
@@ -403,7 +404,7 @@ export function DetailSheetModal({
                   onPress={() => {
                     void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
                       method: 'POST',
-                      headers: { authorization: `Bearer ${token}` },
+                      headers: { ...authHeader(token) },
                     })
                       .then((r) => (r.ok ? r.json() : null))
                       .then((d: { code?: string; joinCode?: string } | null) => {
@@ -434,7 +435,7 @@ export function DetailSheetModal({
                   onPress={() => {
                     void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
                       method: 'POST',
-                      headers: { authorization: `Bearer ${token}` },
+                      headers: { ...authHeader(token) },
                     })
                       .then((r) => (r.ok ? r.json() : null))
                       .then((d: { code?: string; joinCode?: string } | null) => {
@@ -475,7 +476,7 @@ export function DetailSheetModal({
                   onPress={() => {
                     void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
                       method: 'POST',
-                      headers: { authorization: `Bearer ${token}` },
+                      headers: { ...authHeader(token) },
                     })
                       .then((r) => (r.ok ? r.json() : null))
                       .then((d: { code?: string; joinCode?: string } | null) => {

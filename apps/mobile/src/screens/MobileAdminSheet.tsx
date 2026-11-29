@@ -17,6 +17,7 @@ import { apiUrl } from '../config';
 import { useAppLang } from '../i18n';
 import { normalizePersian, toPersianDigits } from '../persian';
 import { useAppTheme, type Theme } from '../theme';
+import { authHeader } from '../api';
 
 interface ApprovalItem {
   id: string;
@@ -52,7 +53,7 @@ export function MobileAdminSheet({
 
   useEffect(() => {
     if (!visible || !token) return;
-    const headers = { authorization: `Bearer ${token}` };
+    const headers = { ...authHeader(token) };
     void fetch(apiUrl('/api/v1/admin/branding'), { headers })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { branding?: { siteName?: string; tagline?: string } } | null) => {
@@ -84,7 +85,7 @@ export function MobileAdminSheet({
     try {
       const res = await fetch(apiUrl(`/api/v1/admin/approvals/${encodeURIComponent(id)}/${decision}`), {
         method: 'POST',
-        headers: { authorization: `Bearer ${token}` },
+        headers: { ...authHeader(token) },
       });
       if (res.ok) {
         setApprovals((prev) => prev.filter((a) => a.id !== id));
@@ -103,7 +104,7 @@ export function MobileAdminSheet({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          authorization: `Bearer ${token}`,
+          ...authHeader(token),
         },
         body: JSON.stringify({ url }),
       });
@@ -130,7 +131,7 @@ export function MobileAdminSheet({
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
-          authorization: `Bearer ${token}`,
+          ...authHeader(token),
         },
         body: JSON.stringify({ siteName: siteName.trim(), tagline: tagline.trim() }),
       });
@@ -152,7 +153,7 @@ export function MobileAdminSheet({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          authorization: `Bearer ${token}`,
+          ...authHeader(token),
         },
         body: JSON.stringify({ artist, albumLimit: 3, songLimit: 8 }),
       });
@@ -178,7 +179,7 @@ export function MobileAdminSheet({
     try {
       const res = await fetch(apiUrl('/api/v1/admin/playlists/auto-smart'), {
         method: 'POST',
-        headers: { authorization: `Bearer ${token}` },
+        headers: { ...authHeader(token) },
       });
       if (res.ok) {
         const d = (await res.json()) as { generated?: number };
@@ -200,7 +201,7 @@ export function MobileAdminSheet({
     try {
       const res = await fetch(apiUrl('/api/v1/admin/lyrics/backfill'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', ...authHeader(token) },
         body: JSON.stringify({ limit: 25 }),
       });
       if (res.ok) {
@@ -226,7 +227,7 @@ export function MobileAdminSheet({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          authorization: `Bearer ${token}`,
+          ...authHeader(token),
         },
         body: JSON.stringify({ url, limit: 20 }),
       });
@@ -292,7 +293,7 @@ export function MobileAdminSheet({
               onPress={() => {
                 if (!token) return;
                 setBusy(true);
-                void fetch(apiUrl('/api/v1/admin/health/broken-links'), { headers: { authorization: `Bearer ${token}` } })
+                void fetch(apiUrl('/api/v1/admin/health/broken-links'), { headers: { ...authHeader(token) } })
                   .then((r) => (r.ok ? r.json() : null))
                   .then((d: { checked?: number; broken?: Array<{ title: string }> } | null) => {
                     if (d) setMsg(`بررسی ${toPersianDigits(d.checked ?? 0)} ترک: ${toPersianDigits(d.broken?.length ?? 0)} لینک خراب یافت شد`);
@@ -309,7 +310,7 @@ export function MobileAdminSheet({
               onPress={() => {
                 if (!token) return;
                 setBusy(true);
-                void fetch(apiUrl('/api/v1/admin/health/enrich-covers'), { method: 'POST', headers: { authorization: `Bearer ${token}` } })
+                void fetch(apiUrl('/api/v1/admin/health/enrich-covers'), { method: 'POST', headers: { ...authHeader(token) } })
                   .then((r) => (r.ok ? r.json() : null))
                   .then((d: { scanned?: number; updated?: number } | null) => {
                     if (d) setMsg(`تکمیل کاور HD: ${toPersianDigits(d.updated ?? 0)} از ${toPersianDigits(d.scanned ?? 0)} ترک به‌روزرسانی شد`);
