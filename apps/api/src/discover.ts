@@ -7,6 +7,7 @@
  * attached and passes probeStream. No fake rows, ever.
  */
 import { spawn } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { fetch as undiciFetch } from 'undici';
 import type { FastifyInstance } from 'fastify';
 import { extractMp3s, parseJioSaavnItem, parseDeezerItem, USER_AGENT, type ExternalStreamTrack } from '@jamiomusic/sourcer';
@@ -1500,38 +1501,75 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
   /**
    * Some sources only offer HLS (`application/vnd.apple.mpegurl`), which a web
    * <audio> element cannot play at all and which the mobile build may refuse.
-   * Remux it to progressive MP3 with ffmpeg so every client receives one plain
-   * byte stream — that is the point of the zero-disk proxy.
+   * Either output is one plain byte stream, which is the point of the zero-disk
+   * proxy:
+   *   - MP3 transcode (default). Verified to play in every client tried,
+   *     including expo-av on Android, so it is the safe default.
+   *   - Fragmented MP4 with `-c:a copy` (JAMIO_STREAM_FORMAT=fmp4): half the
+   *     bytes and no re-encode, but expo-av rejects the stream on the device
+   *     (no duration in the init segment), so it is opt-in.
    */
-  function streamAudioViaFfmpeg(url: string, reply: any): Promise<boolean> {
-    const bin = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
+  async function streamAudioViaFfmpeg(url: string, reply: any): Promise<boolean> {
+    const wantFmp4 = (process.env.JAMIO_STREAM_FORMAT?.trim() || 'mp3').toLowerCase() === 'fmp4';
+    if (wantFmp4 && await pipeThroughFfmpeg(url, reply, ['-c:a', 'copy', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov', '-'], 'audio/mp4')) {
+      return true;
+    }
     // JAMIO_STREAM_BITRATE lets a small self-host trade quality for bandwidth
     // (e.g. '128k' on a metered connection); anything malformed falls back.
     const configured = process.env.JAMIO_STREAM_BITRATE?.trim() || '';
     const bitrate = /^\d{2,3}k$/.test(configured) ? configured : '192k';
+    return pipeThroughFfmpeg(url, reply, ['-c:a', 'mp3', '-b:a', bitrate, '-f', 'mp3', '-'], 'audio/mpeg');
+  }
+
+  /** Answer with the first bytes ffmpeg produces; false when it produces none. */
+  function pipeThroughFfmpeg(url: string, reply: any, outArgs: string[], contentType: string): Promise<boolean> {
+    const bin = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
     return new Promise((resolve) => {
       const child = spawn(
         bin,
-        ['-hide_banner', '-loglevel', 'error', '-i', url, '-vn', '-f', 'mp3', '-b:a', bitrate, '-'],
+        ['-hide_banner', '-loglevel', 'error', '-i', url, '-vn', ...outArgs],
         { stdio: ['ignore', 'pipe', 'ignore'] },
       );
       let answered = false;
       const giveUp = () => { if (!answered) { answered = true; resolve(false); } };
       child.once('error', giveUp);
-      child.stdout.once('data', (chunk: Buffer) => {
-        if (answered) return;
+      // Wait for the first byte WITHOUT consuming it, then hand the stream to
+      // Fastify. `once('data')` + `pipe()` swallows that first chunk (it silently
+      // dropped the fMP4 init segment, making the stream undecodable), and
+      // pause() before a data listener deadlocks because pause() is explicit —
+      // 'readable' fires with data buffered and consumes nothing.
+      const out = new PassThrough();
+      child.stdout.pipe(out);
+      out.once('readable', () => {
         answered = true;
         reply.code(200);
-        reply.header('content-type', 'audio/mpeg');
+        reply.header('content-type', contentType);
         reply.header('accept-ranges', 'none');
-        void reply.send(child.stdout);
+        void reply.send(out);
         resolve(true);
-        void chunk;
       });
       child.once('close', giveUp);
       // The listener went away: stop paying for the transcode.
       reply.raw?.once?.('close', () => { try { child.kill('SIGKILL'); } catch { /* already gone */ } });
     });
+  }
+
+  /**
+   * Write a resolved stream to the database so a restart (or another replica)
+   * does not pay the 3-8s yt-dlp resolve again. Only non-YouTube URLs are kept:
+   * a googlevideo URL is bound to the resolving IP and dies within hours, so
+   * persisting it would only manufacture dead rows.
+   */
+  async function persistStream(query: string, streamUrl: string, source: string): Promise<void> {
+    if (/^https?:\/\/(?:[\w.-]*\.)?(?:googlevideo\.com|youtube\.com)\//i.test(streamUrl)) return;
+    const expiresAt = new Date(Date.now() + 3 * 3600 * 1000);
+    await prisma.streamResolution
+      .upsert({
+        where: { query },
+        update: { streamUrl, source, expiresAt, failures: 0 },
+        create: { query, streamUrl, source, expiresAt },
+      })
+      .catch(() => undefined);
   }
 
   /** Copy an upstream audio response to the client, preserving range headers. */
@@ -1579,13 +1617,20 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     const saavnParsed = saavnJson?.data?.results?.[0] ? parseJioSaavnItem(saavnJson.data.results[0]) : null;
     // Try each source, not just the first one that answered: a dead link from one
     // scraper used to end the request with a 404 even though SoundCloud had the
-    // track. Some of these also return HLS playlists, which only the mobile
-    // players can consume — that is a client capability, not a server error.
+    // track. Some of these also return HLS playlists, which the proxy remuxes.
+    const sources = new Map<string, string>();
+    const note = (url: string | null | undefined, source: string) => {
+      if (typeof url === 'string' && url.trim()) sources.set(url.trim(), source);
+    };
+    note(persianHits[0]?.streamUrl, 'PERSIAN_SITES');
+    note(saavnParsed?.streamUrl, 'JIOSAAVN');
+    note(scResolved?.streamUrl, 'SOUNDCLOUD');
     const candidates = pickStreamCandidates(persianHits[0]?.streamUrl, saavnParsed?.streamUrl, scResolved?.streamUrl);
     for (const stream of candidates) {
       if (await serveUpstream(stream, req, USER_AGENT, reply)) {
         // Remember it: on a YouTube-blocked host this is the URL that actually plays.
         cacheSet(ytStreamCache, `fb:${key}`, { url: stream, exp: Date.now() + 3 * 3600 * 1000 });
+        await persistStream(key, stream, sources.get(stream) ?? 'FALLBACK');
         return true;
       }
     }
@@ -1660,10 +1705,25 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     try {
 
     const key = query.toLowerCase();
+    const nowMs = Date.now();
     const cachedFallbackUrl = ytStreamCache.get(`fb:${key}`);
-    if (cachedFallbackUrl && cachedFallbackUrl.exp >= Date.now()) {
+    if (cachedFallbackUrl && cachedFallbackUrl.exp >= nowMs) {
       if (await serveUpstream(cachedFallbackUrl.url, req as unknown as { headers: Record<string, unknown> }, USER_AGENT, reply)) return reply;
       ytStreamCache.delete(`fb:${key}`);
+    }
+
+    // The in-memory cache dies with the process, so every deploy used to pay the
+    // full 3-8s resolve again for every track. The row also records how often a
+    // kept URL stopped serving, which is what makes a dead link visible.
+    const persisted = await prisma.streamResolution.findUnique({ where: { query: key } }).catch(() => null);
+    if (persisted && persisted.expiresAt.getTime() > nowMs) {
+      if (await serveUpstream(persisted.streamUrl, req as unknown as { headers: Record<string, unknown> }, USER_AGENT, reply)) {
+        cacheSet(ytStreamCache, `fb:${key}`, { url: persisted.streamUrl, exp: persisted.expiresAt.getTime() });
+        return reply;
+      }
+      void prisma.streamResolution
+        .update({ where: { query: key }, data: { failures: { increment: 1 } } })
+        .catch(() => undefined);
     }
 
     let videoId = ytSearchIdCache.get(key);

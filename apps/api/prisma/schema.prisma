@@ -835,3 +835,21 @@ model TelegramLinkToken {
 
   @@index([userId])
 }
+
+/// The stream URL a free-text query resolves to, so a restart (or a second
+/// replica) does not pay the 3-8s yt-dlp resolve again. `failures` counts how
+/// often a kept URL stopped serving bytes, which is how a dead link becomes
+/// visible instead of being retried forever.
+model StreamResolution {
+  /// Lower-cased query text — the same key the in-memory cache uses.
+  query     String   @id
+  streamUrl String
+  /// Which source produced it (YOUTUBE, SOUNDCLOUD, PERSIAN_SITES, JIOSAAVN…).
+  source    String
+  failures  Int      @default(0)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([expiresAt])
+}

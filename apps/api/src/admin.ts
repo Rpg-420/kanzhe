@@ -913,6 +913,24 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /**
+   * Resolved external streams. Sorted by failure count so an operator can see
+   * which kept URL stopped serving bytes instead of guessing from user reports.
+   */
+  app.get('/api/v1/admin/stream-resolutions', async (req, reply) => {
+    if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { limit } = (req.query ?? {}) as { limit?: string };
+    const take = paginationLimit(limit, 50, 200);
+    const [resolutions, deadCount] = await Promise.all([
+      prisma.streamResolution.findMany({
+        orderBy: [{ failures: 'desc' }, { updatedAt: 'desc' }],
+        take,
+      }),
+      prisma.streamResolution.count({ where: { failures: { gt: 0 } } }),
+    ]);
+    return { resolutions, deadCount };
+  });
+
   // ── Source registry: enable/disable without touching code ────────────────
   app.get('/api/v1/admin/source-config', async (req, reply) => {
     if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });

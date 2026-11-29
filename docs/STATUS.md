@@ -10,11 +10,11 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 8     |
-| Test files         | 101   |
-| API routes         | 271   |
+| Test files         | 102   |
+| API routes         | 272   |
 | Route source files | 53    |
-| Migrations         | 19    |
-| Env var names      | 46    |
+| Migrations         | 20    |
+| Env var names      | 47    |
 | i18n keys (fa)     | 837   |
 | i18n keys (en)     | 837   |
 | i18n drift         | 0     |
@@ -25,7 +25,7 @@ From the root `package.json` `workspaces` globs.
 
 | Path                 | Package                 | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | -------------------- | ----------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 71         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 72         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`       | `@jamiomusic/desktop`   | 0.1.0   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`        | `@jamiomusic/mobile`    | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`           | `@jamiomusic/web`       | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
@@ -37,11 +37,11 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx`, `*.test.mjs` or `*.spec.ts` outside dependency, build and
-test-output directories. Listed, not executed — `101` file(s) in total, including Playwright E2E specs.
+test-output directories. Listed, not executed — `102` file(s) in total, including Playwright E2E specs.
 
 | Workspace            | Test files |
 | -------------------- | ---------- |
-| `apps/api`           | 71         |
+| `apps/api`           | 72         |
 | `apps/desktop`       | 3          |
 | `apps/mobile`        | 0          |
 | `apps/web`           | 0          |
@@ -51,7 +51,7 @@ test-output directories. Listed, not executed — `101` file(s) in total, includ
 | `packages/ui`        | 1          |
 | _repo root / other_  | 7          |
 
-<details><summary><code>apps/api</code> — 71 file(s)</summary>
+<details><summary><code>apps/api</code> — 72 file(s)</summary>
 
 - apps/api/src/account-delete.test.ts
 - apps/api/src/account.test.ts
@@ -117,6 +117,7 @@ test-output directories. Listed, not executed — `101` file(s) in total, includ
 - apps/api/src/sourcer/index.test.ts
 - apps/api/src/spotify-crawler.test.ts
 - apps/api/src/step-up.test.ts
+- apps/api/src/stream-cache.test.ts
 - apps/api/src/telegram-recap.test.ts
 - apps/api/src/telegram.test.ts
 - apps/api/src/totp.test.ts
@@ -182,7 +183,7 @@ Tests outside any workspace:
 
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 271 route(s)
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 272 route(s)
 across 53 file(s).
 
 | Source file                         | Method | Path                                             |
@@ -216,6 +217,7 @@ across 53 file(s).
 | `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/sources/:key/run`                 |
 | `apps/api/src/admin.ts`             | GET    | `/api/v1/admin/stream-health`                    |
 | `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/stream-health/scan`               |
+| `apps/api/src/admin.ts`             | GET    | `/api/v1/admin/stream-resolutions`               |
 | `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/tracks/:id`                       |
 | `apps/api/src/admin.ts`             | POST   | `/api/v1/admin/tracks/:id/delete`                |
 | `apps/api/src/admin.ts`             | PATCH  | `/api/v1/admin/tracks/:id/gain`                  |
@@ -484,6 +486,7 @@ across 53 file(s).
 | `20261123000000_audit_schema_fixes`               | 85    | Audit schema fixes (2026-11-23). Hot-path indexes, Room.updatedAt for the empty-room prune, the missing TelegramLinkToken -> User cascade, and the nullable Approval.approvedBy -> User SetNull relation. Every statement is guarded (IF NOT EXISTS / catalog lookups in DO $$ blocks), so deploying over a `prisma db push` baseline is a no-op, matching the phase4-7 convention described in apps/api/scripts/migrate.ts. ROLLBACK (Prisma generates no down migration for this): drop the two FK constraints by name ("Approval_approvedBy_fkey", "TelegramLinkToken_userId_fkey"), DROP COLUMN "Room"."updatedAt", and DROP INDEX the six indexes created below. Approval.requestedBy is deliberately not altered here (see its schema comment).                                                                                                                                                                                                                                                                       |
 | `20261125000000_artist_portal_track_numbers`      | 9     | AlterTable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `20261129000000_user_identity_and_artist_indexes` | 36    | User identity columns + Track artist indexes (2026-11-29). schema.prisma gained three optional identity columns on User (the `username` handle used by username-or-email login, and the `googleId` / `telegramId` provider links) plus the two artist-ordering indexes on Track. None of them had a migration, so `prisma migrate deploy` left a database that Prisma still selects from: register, login-by-username and both OAuth links died with P2022 (Prisma sends the column list for every default select) and every artist page scanned without an index. CI's parity job caught it; a fresh install did not, because it only fails at runtime. Every statement is guarded (IF NOT EXISTS), so deploying over a `prisma db push` baseline is a no-op, matching the phase4-7 convention described in apps/api/scripts/migrate.ts. ROLLBACK (Prisma generates no down migration for this): DROP INDEX the five indexes created below, then DROP COLUMN "User"."username", "User"."googleId" and "User"."telegramId". |
+| `20261130000000_stream_resolution_cache`          | 22    | Stream resolution cache: one row per lower-cased query, so a restart (or a second replica) does not pay the 3-8s yt-dlp resolve again. Written with IF NOT EXISTS and a matching ROLLBACK so it is safe to re-run on a database that was migrated by hand (the repo's convention for new tables).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ## Environment variables
 
@@ -521,6 +524,7 @@ in `apps/api/prisma`.
 | `JAMIO_SCHEDULER_MS`         | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                              |
 | `JAMIO_SLOW_QUERY_MS`        | commented    | documented (optional) | `apps/api/src/db.ts`                                                                                                                                                                     |
 | `JAMIO_STREAM_BITRATE`       | commented    | documented (optional) | `apps/api/src/discover.ts`                                                                                                                                                               |
+| `JAMIO_STREAM_FORMAT`        | commented    | documented (optional) | `apps/api/src/discover.ts`                                                                                                                                                               |
 | `LASTFM_API_KEY`             | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                                                                                 |
 | `LASTFM_SHARED_SECRET`       | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                                                                                 |
 | `LOCALAPPDATA`               | —            | code-only             | `apps/api/src/ytdlp-worker.ts`                                                                                                                                                           |
@@ -540,7 +544,7 @@ in `apps/api/prisma`.
 | `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                                                                                                                       |
 | `YTDLP_PATH`                 | commented    | documented (optional) | `apps/api/src/admin-ops.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                              |
 
-- documented: 24 · code-only: 20 · optional (commented in the example): 20 · example-only/unused: 2
+- documented: 25 · code-only: 20 · optional (commented in the example): 21 · example-only/unused: 2
 
 Code-only variables (referenced but missing from `.env.example`):
 

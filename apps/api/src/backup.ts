@@ -86,6 +86,9 @@ export const BACKUP_EXCLUDED_MODELS = [
   // One-time link tokens are single-use and expire in minutes; a backup copy
   // would be a replayable credential. SearchQuery is disposable telemetry.
   'TelegramLinkToken', 'SearchQuery', 'Approval',
+  // A cache of resolved external stream URLs. Restoring it would resurrect
+  // signed URLs that have long expired, so it is rebuilt on demand instead.
+  'StreamResolution',
 ] as const;
 
 /** The subset of Prisma's delegate surface a restore needs, so one map can cover every table. */
