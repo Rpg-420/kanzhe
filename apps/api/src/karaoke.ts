@@ -35,6 +35,8 @@ const DATA_URL_RE = /^data:[^,]*;base64,([\s\S]*)$/;
 /** ~8 MB of decoded audio: enough for a long song, small enough to bound disk use. */
 export const MAX_TAKE_BYTES = 8 * 1024 * 1024;
 const MAX_TAKE_DURATION_MS = 2 * 3600 * 1000;
+/** Hard limit on number of takes stored per user account to prevent disk exhaustion. */
+export const MAX_TAKES_PER_USER = 25;
 
 export interface TakeMetadata {
   id: string;
@@ -229,6 +231,15 @@ export async function registerKaraokeRoutes(app: FastifyInstance) {
     const parsed = parseTakeBody(req.body);
     if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
 
+    if (fs.existsSync(KARAOKE_DIR)) {
+      const names = fs.readdirSync(KARAOKE_DIR).filter((name) => /^[A-Za-z0-9_-]+\.json$/.test(name));
+      const loaded = await Promise.all(names.map((name) => readMeta(name.slice(0, -5))));
+      const userTakes = loaded.filter((m): m is TakeMetadata => !!m && m.ownerId === user.id);
+      if (userTakes.length >= MAX_TAKES_PER_USER) {
+        return reply.code(400).send({ error: `سقف تعداد ضبط‌های کارائوکه (${MAX_TAKES_PER_USER}) پر شده است. لطفاً فایل‌های قدیمی را حذف کنید.` });
+      }
+    }
+
     const id = crypto.randomUUID();
     const meta: TakeMetadata = {
       id,
@@ -290,4 +301,27 @@ export async function registerKaraokeRoutes(app: FastifyInstance) {
     await fs.promises.unlink(takeFilePath(id, 'bin')).catch(() => {});
     return { ok: true };
   });
+}
+
+/**
+ * Retention sweep for karaoke takes: deletes takes older than retentionDays.
+ * retentionDays = 0 means keep forever.
+ */
+export async function pruneOldKaraokeTakes(retentionDays = 30): Promise<number> {
+  if (retentionDays <= 0 || !fs.existsSync(KARAOKE_DIR)) return 0;
+  const cutoff = Date.now() - retentionDays * 24 * 3600 * 1000;
+  const names = fs.readdirSync(KARAOKE_DIR).filter((name) => /^[A-Za-z0-9_-]+\.json$/.test(name));
+  let pruned = 0;
+  for (const name of names) {
+    const id = name.slice(0, -5);
+    const meta = await readMeta(id);
+    if (!meta) continue;
+    const createdAt = new Date(meta.createdAt).getTime();
+    if (Number.isFinite(createdAt) && createdAt < cutoff) {
+      await fs.promises.unlink(takeFilePath(id, 'json')).catch(() => {});
+      await fs.promises.unlink(takeFilePath(id, 'bin')).catch(() => {});
+      pruned += 1;
+    }
+  }
+  return pruned;
 }

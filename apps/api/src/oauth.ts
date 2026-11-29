@@ -20,6 +20,8 @@ import type { FastifyInstance } from 'fastify';
 import { fetch as undiciFetch } from 'undici';
 import { prisma } from './db';
 import { createSession, hashPassword } from './auth';
+import { requirePermission } from './acl';
+import { safeRequestOrigin } from './lib/origin';
 
 export const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 /** Fixed token endpoint — never taken from a query parameter or a redirect. */
@@ -155,10 +157,7 @@ export function deriveRedirectUri(
   configured?: string | null,
 ): string {
   if (configured) return configured;
-  const rawHost = Array.isArray(input.host) ? input.host[0] : input.host;
-  const host = rawHost ?? 'localhost';
-  const protocol = input.protocol === 'https' ? 'https' : 'http';
-  return `${protocol}://${host}${GITHUB_CALLBACK_PATH}`;
+  return `${safeRequestOrigin({ protocol: input.protocol, host: input.host })}${GITHUB_CALLBACK_PATH}`;
 }
 
 interface GithubEmailRecord {
@@ -241,11 +240,9 @@ export async function fetchGithubIdentity(
       const name = typeof profile?.name === 'string' ? profile.name.trim()
         : typeof profile?.login === 'string' ? profile.login.trim() : '';
       if (name) displayName = name.slice(0, 80);
-      // Fallback for accounts whose emails endpoint yields nothing; the emails
-      // endpoint remains the preferred, verified source.
-      if (!email && typeof profile?.email === 'string' && profile.email.includes('@')) {
-        email = profile.email.toLowerCase();
-      }
+      // NEVER fall back to `profile.email`: GitHub's public profile email can be
+      // unverified, so accepting it would let anyone claim an existing account
+      // by setting that field. Only the /user/emails endpoint proves ownership.
     }
     if (!email) return { ok: false, status: 400, error: 'GitHub account has no email we can use' };
     return { ok: true, email, displayName };
@@ -285,19 +282,259 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     const email = identity.email.toLowerCase();
     let user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
     if (!user) {
-      // OAuth accounts get a random scrypt hash: there is no usable password,
-      // so password login can never reach them. Role is always plain `user`.
-      user = await prisma.user.create({
-        data: {
-          email,
-          displayName: identity.displayName,
-          passwordHash: await hashPassword(randomUnusablePassword()),
-          role: 'user',
-        },
-        select: { id: true },
-      });
+      // Two first-time callbacks for the same email can race. The unique
+      // constraint is the arbiter: if another request won, read that row
+      // instead of answering 500 with a raw Prisma error.
+      try {
+        // OAuth accounts get a random scrypt hash: there is no usable password,
+        // so password login can never reach them. Role is always plain `user`.
+        user = await prisma.user.create({
+          data: {
+            email,
+            displayName: identity.displayName,
+            passwordHash: await hashPassword(randomUnusablePassword()),
+            role: 'user',
+          },
+          select: { id: true },
+        });
+      } catch (err) {
+        if ((err as { code?: string }).code !== 'P2002') throw err;
+        user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+        if (!user) throw err;
+      }
     }
     const { token, expiresAt } = await createSession(user.id);
     return { token, expiresAt: expiresAt.toISOString(), user: { id: user.id, email } };
+  });
+
+  // ── Runtime Auth Providers Config (DB overrides + Env fallback) ─────────────
+  async function loadAuthSettings() {
+    const keys = [
+      'auth.googleClientId',
+      'auth.googleClientSecret',
+      'auth.googleRedirectUri',
+      'auth.telegramBotToken',
+      'auth.telegramBotUsername',
+      'auth.githubClientId',
+      'auth.githubClientSecret',
+    ];
+    const rows = await prisma.config.findMany({ where: { key: { in: keys } } }).catch(() => []);
+    const map = new Map(rows.map((r) => [r.key, r.value]));
+    const googleClientId = (map.get('auth.googleClientId') || process.env.GOOGLE_CLIENT_ID || '').trim();
+    const googleClientSecret = (map.get('auth.googleClientSecret') || process.env.GOOGLE_CLIENT_SECRET || '').trim();
+    const googleRedirectUri = (map.get('auth.googleRedirectUri') || process.env.GOOGLE_OAUTH_REDIRECT_URI || '').trim();
+    const telegramBotToken = (map.get('auth.telegramBotToken') || process.env.TELEGRAM_BOT_TOKEN || '').trim();
+    const telegramBotUsername = (map.get('auth.telegramBotUsername') || process.env.TELEGRAM_BOT_USERNAME || '').trim();
+    return {
+      googleClientId,
+      googleClientSecret,
+      googleRedirectUri,
+      telegramBotToken,
+      telegramBotUsername,
+    };
+  }
+
+  /** Public provider capability check for Web & Mobile login/register screens. */
+  app.get('/api/v1/auth/providers', async () => {
+    const s = await loadAuthSettings();
+    return {
+      google: Boolean(s.googleClientId && s.googleClientSecret),
+      github: oauthConfig() !== null,
+      telegram: Boolean(s.telegramBotToken && s.telegramBotUsername),
+      telegramBotUsername: s.telegramBotUsername || null,
+    };
+  });
+
+  /** Admin read/write for Google OAuth, Telegram Login & GitHub OAuth settings. */
+  app.get('/api/v1/admin/auth-settings', async (req, reply) => {
+    if (!(await requirePermission(req, 'config', 'read'))) return reply.code(403).send({ error: 'forbidden' });
+    const s = await loadAuthSettings();
+    const gh = oauthConfig();
+    return {
+      googleClientId: s.googleClientId,
+      googleClientSecretSet: Boolean(s.googleClientSecret),
+      googleRedirectUri: s.googleRedirectUri,
+      telegramBotUsername: s.telegramBotUsername,
+      telegramBotTokenSet: Boolean(s.telegramBotToken),
+      githubClientId: gh?.clientId ?? '',
+      githubClientSecretSet: Boolean(gh?.clientSecret),
+    };
+  });
+
+  app.patch('/api/v1/admin/auth-settings', async (req, reply) => {
+    if (!(await requirePermission(req, 'config', 'write'))) return reply.code(403).send({ error: 'forbidden' });
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const updates: Array<[string, string]> = [];
+    const fields: Array<[string, string]> = [
+      ['googleClientId', 'auth.googleClientId'],
+      ['googleClientSecret', 'auth.googleClientSecret'],
+      ['googleRedirectUri', 'auth.googleRedirectUri'],
+      ['telegramBotToken', 'auth.telegramBotToken'],
+      ['telegramBotUsername', 'auth.telegramBotUsername'],
+      ['githubClientId', 'auth.githubClientId'],
+      ['githubClientSecret', 'auth.githubClientSecret'],
+    ];
+    for (const [prop, dbKey] of fields) {
+      if (typeof body[prop] === 'string') {
+        const val = body[prop] as string;
+        // Skip masked secret placeholders if untouched
+        if (val.trim() !== '••••••••') updates.push([dbKey, val.trim()]);
+      }
+    }
+    await Promise.all(
+      updates.map(([key, value]) =>
+        prisma.config.upsert({
+          where: { key },
+          update: { value },
+          create: { key, value },
+        }),
+      ),
+    );
+    return { ok: true, updated: updates.length };
+  });
+
+  // ── Google OAuth 2.0 ────────────────────────────────────────────────────────
+  app.get('/api/v1/auth/oauth/google', async (req, reply) => {
+    const s = await loadAuthSettings();
+    if (!s.googleClientId || !s.googleClientSecret) {
+      return reply.code(503).send({ error: 'ورود با گوگل در تنظیمات ادمین پیکربندی نشده است.' });
+    }
+    const state = createOAuthState(s.googleClientSecret, { clientId: s.googleClientId });
+    const origin = safeRequestOrigin({ protocol: req.protocol, host: req.headers.host });
+    const redirectUri = s.googleRedirectUri || `${origin}/api/v1/auth/oauth/google/callback`;
+    const params = new URLSearchParams({
+      client_id: s.googleClientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      access_type: 'online',
+      prompt: 'select_account',
+    });
+    return reply.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`, 302);
+  });
+
+  app.get('/api/v1/auth/oauth/google/callback', async (req, reply) => {
+    const s = await loadAuthSettings();
+    if (!s.googleClientId || !s.googleClientSecret) {
+      return reply.code(503).send({ error: 'ورود با گوگل پیکربندی نشده است.' });
+    }
+    const { code, state } = (req.query ?? {}) as { code?: unknown; state?: unknown };
+    const verified = verifyOAuthState(state, s.googleClientSecret, { clientId: s.googleClientId });
+    if (!verified.ok) return reply.code(400).send({ error: verified.error });
+    if (typeof code !== 'string' || !code) return reply.code(400).send({ error: 'کد تایید گوگل ارسال نشده است.' });
+
+    const origin = safeRequestOrigin({ protocol: req.protocol, host: req.headers.host });
+    const redirectUri = s.googleRedirectUri || `${origin}/api/v1/auth/oauth/google/callback`;
+
+    const tokenRes = await undiciFetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: s.googleClientId,
+        client_secret: s.googleClientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }).toString(),
+    });
+    if (!tokenRes.ok) return reply.code(502).send({ error: 'تبادل توکن با گوگل ناموفق بود.' });
+    const tokenJson = (await tokenRes.json()) as { access_token?: string };
+    if (!tokenJson.access_token) return reply.code(401).send({ error: 'توکن گوگل دریافت نشد.' });
+
+    const userRes = await undiciFetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { authorization: `Bearer ${tokenJson.access_token}` },
+    });
+    if (!userRes.ok) return reply.code(502).send({ error: 'دریافت پروفایل گوگل ناموفق بود.' });
+    const profile = (await userRes.json()) as { id?: string; email?: string; name?: string; verified_email?: boolean };
+    if (!profile.email || !profile.id) return reply.code(400).send({ error: 'ایمیل گوگل در دسترس نیست.' });
+
+    const email = profile.email.toLowerCase();
+    let user = await prisma.user.findFirst({
+      where: { OR: [{ googleId: profile.id }, { email }] },
+      select: { id: true, email: true, username: true, displayName: true, role: true },
+    });
+    if (!user) {
+      const baseUsername = email.split('@')[0]!.replace(/[^a-z0-9._-]/g, '').slice(0, 20) || 'user';
+      const candidateUsername = `${baseUsername}_${crypto.randomBytes(2).toString('hex')}`;
+      user = await prisma.user.create({
+        data: {
+          email,
+          username: candidateUsername,
+          googleId: profile.id,
+          displayName: (profile.name ?? baseUsername).slice(0, 80),
+          passwordHash: await hashPassword(randomUnusablePassword()),
+          role: 'user',
+        },
+        select: { id: true, email: true, username: true, displayName: true, role: true },
+      });
+    } else {
+      await prisma.user.update({ where: { id: user.id }, data: { googleId: profile.id } }).catch(() => undefined);
+    }
+
+    const { token } = await createSession(user.id);
+    const { redirect } = (req.query ?? {}) as { redirect?: string };
+    if (redirect && /^jamiomusic:\/\//i.test(redirect)) {
+      return reply.redirect(`${redirect}?token=${encodeURIComponent(token)}`, 302);
+    }
+    return { token, user };
+  });
+
+  // ── Telegram Login Widget Auth ──────────────────────────────────────────────
+  app.post('/api/v1/auth/telegram', async (req, reply) => {
+    const s = await loadAuthSettings();
+    if (!s.telegramBotToken) {
+      return reply.code(503).send({ error: 'ورود با تلگرام در تنظیمات ادمین پیکربندی نشده است.' });
+    }
+    const data = (req.body ?? {}) as Record<string, unknown>;
+    const hash = typeof data.hash === 'string' ? data.hash : '';
+    const tgId = data.id !== undefined ? String(data.id) : '';
+    const authDate = Number(data.auth_date ?? 0);
+    if (!hash || !tgId || !authDate) {
+      return reply.code(400).send({ error: 'اطلاعات ورود تلگرام ناقص است.' });
+    }
+    if (Math.abs(Date.now() / 1000 - authDate) > 86_400) {
+      return reply.code(401).send({ error: 'نشست تلگرام منقضی شده است.' });
+    }
+
+    const checkString = Object.keys(data)
+      .filter((k) => k !== 'hash' && data[k] !== undefined && data[k] !== null && data[k] !== '')
+      .sort()
+      .map((k) => `${k}=${String(data[k])}`)
+      .join('\n');
+    const secretKey = crypto.createHash('sha256').update(s.telegramBotToken).digest();
+    const expectedHash = crypto.createHmac('sha256', secretKey).update(checkString).digest('hex');
+    if (expectedHash.length !== hash.length || !crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(hash))) {
+      return reply.code(401).send({ error: 'امضای امنیتی تلگرام نامعتبر است.' });
+    }
+
+    const tgUsername = typeof data.username === 'string' ? data.username.trim().toLowerCase() : null;
+    const displayName = [data.first_name, data.last_name].filter((v) => typeof v === 'string' && v.trim()).join(' ').trim()
+      || tgUsername
+      || `Telegram ${tgId}`;
+
+    let user = await prisma.user.findUnique({
+      where: { telegramId: tgId },
+      select: { id: true, email: true, username: true, displayName: true, role: true },
+    });
+    if (!user) {
+      const syntheticEmail = `tg_${tgId}@telegram.jamiomusic.local`;
+      const candidateUsername = tgUsername && /^[a-z0-9._-]{3,32}$/.test(tgUsername)
+        ? tgUsername
+        : `tg_${tgId}`;
+      user = await prisma.user.create({
+        data: {
+          email: syntheticEmail,
+          username: candidateUsername,
+          telegramId: tgId,
+          displayName: displayName.slice(0, 80),
+          passwordHash: await hashPassword(randomUnusablePassword()),
+          role: 'user',
+        },
+        select: { id: true, email: true, username: true, displayName: true, role: true },
+      });
+    }
+    const { token } = await createSession(user.id);
+    return { token, user };
   });
 }

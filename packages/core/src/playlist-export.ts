@@ -19,7 +19,7 @@ const oneLine = (s: string): string => s.replace(/[\r\n]+/g, ' ').trim();
 export function buildM3U(entries: PlaylistExportEntry[]): string {
   const lines = ['#EXTM3U'];
   for (const entry of entries) {
-    const seconds = Math.max(0, Math.round(entry.duration));
+    const seconds = Number.isFinite(entry.duration) ? Math.max(0, Math.round(entry.duration)) : 0;
     lines.push(`#EXTINF:${seconds},${oneLine(`${entry.artistName} - ${entry.title}`)}`);
     lines.push(oneLine(entry.streamUrl));
   }

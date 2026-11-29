@@ -4,6 +4,8 @@ import { dispatchWebhooks } from './webhooks';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 import { backoffFor } from './retry';
+import { persist } from './sourcer';
+import { resolveMediaWithYtdlp, InvalidMediaUrlError, YtdlpUnavailableError } from './ytdlp-worker';
 
 /**
  * Download-pipeline helpers (docs/ADMIN.md §2).
@@ -92,5 +94,54 @@ export async function registerDownloadRoutes(app: FastifyInstance) {
     const fulfilled = await fulfilDownloadTasks();
     await auditFromReq(req, 'download.fulfil', { type: 'download', id: 'bulk' }, undefined, { fulfilled });
     return { fulfilled };
+  });
+
+  /** Resolve a YouTube or SoundCloud URL via headless yt-dlp worker (probe-gated). */
+  app.post('/api/v1/admin/downloads/resolve-url', {
+    schema: {
+      body: {
+        type: 'object',
+        required: ['url'],
+        properties: { url: { type: 'string', minLength: 8, maxLength: 500 } },
+      },
+    },
+  }, async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { url } = (req.body ?? {}) as { url: string };
+
+    try {
+      const resolved = await resolveMediaWithYtdlp(url);
+      const ok = await persist({
+        title: resolved.title,
+        artist: resolved.artist,
+        streamUrl: resolved.streamUrl,
+        source: resolved.source,
+        coverUrl: resolved.coverUrl,
+        sourceUrl: url,
+        sourceId: `${resolved.source.toLowerCase()}-${resolved.externalId}`,
+        duration: resolved.duration,
+      });
+
+      if (!ok) {
+        return reply.code(422).send({ error: 'استریم استخراج‌شده پروب نشد — چیزی ذخیره نشد' });
+      }
+
+      const track = await prisma.track.findFirst({ where: { streamUrl: resolved.streamUrl } });
+      await auditFromReq(req, 'download.resolve_url', { type: 'download', id: track?.id ?? resolved.externalId }, undefined, {
+        url,
+        source: resolved.source,
+        trackId: track?.id ?? null,
+      });
+
+      return { ok: true, resolved, trackId: track?.id ?? null };
+    } catch (err) {
+      if (err instanceof InvalidMediaUrlError) {
+        return reply.code(400).send({ error: err.message });
+      }
+      if (err instanceof YtdlpUnavailableError) {
+        return reply.code(503).send({ error: 'سرویس yt-dlp روی سرور نصب نیست.' });
+      }
+      return reply.code(502).send({ error: 'استخراج مدیا ناموفق بود', detail: (err as Error)?.message });
+    }
   });
 }

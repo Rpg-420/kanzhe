@@ -1,11 +1,13 @@
 /**
- * Jamio Music API — bootstrap server (Phase 0).
- * Honest contract: /tracks returns what the DB holds; right now the DB layer
- * (Prisma/Postgres) lands in the next step, so this returns an explicitly
- * empty list — never fabricated data.
+ * Jamio Music API — bootstrap and application factory.
+ * Honest contract: /tracks returns what Postgres actually holds. Discovery
+ * sources never fabricate playable rows; they only create DownloadTasks until
+ * an operator attaches a real, probed stream.
  */
 import 'dotenv/config'; // local dev: apps/api/.env (no-op in the container, where compose sets env)
+import dns from 'node:dns';
 import fs from 'node:fs';
+dns.setDefaultResultOrder('ipv4first');
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
@@ -19,6 +21,8 @@ import { prisma } from './db';
 import { registerAdminRoutes } from './admin';
 import { registerSocialRoutes } from './social';
 import { registerDiscoverRoutes } from './discover';
+import { registerFingerprintRoutes } from './fingerprint';
+import { registerAutoPlaylistRoutes } from './playlists-auto';
 import { registerRoomRoutes } from './rooms';
 import { registerRoomWs } from './rooms-ws';
 import { registerWebhookRoutes } from './webhooks';
@@ -57,10 +61,15 @@ import { registerAccountDeleteRoutes } from './account-delete';
 import { registerOAuthRoutes } from './oauth';
 import { registerEnrichmentRoutes } from './enrichment-routes';
 import { registerPodcastPlaybackRoutes } from './podcast-playback';
+import { registerLiveRadioRoutes } from './live-radio';
 import { registerMetricsDetailRoutes } from './metrics-detail';
 import { registerSourceBreakerRoutes } from './sourcer';
 import { registerPodcastOfflineRoutes } from './podcast-offline';
 import { registerKaraokeRoutes } from './karaoke';
+import { registerBlendRoutes } from './playlists-blend';
+import { registerAiRoutes } from './ai-engine';
+import { registerAdminOpsRoutes } from './admin-ops';
+import { registerArchiveRoutes } from './archive';
 
 const VERSION = (() => {
   // One source of truth: the workspace manifest. `VERSION` had drifted to
@@ -97,185 +106,192 @@ function allowedOrigins(): string[] {
 // Exported so tests can `buildApp()` + `app.inject()` without binding a port or
 // starting the scheduler; `start()` below is the only thing that listens.
 export async function buildApp(): Promise<FastifyInstance> {
-// The node test runner drives hundreds of injected requests; pino would drown the
-// assertions in JSON. Silence it there, keep it everywhere else.
-const app = Fastify({ logger: process.env.NODE_TEST_CONTEXT ? false : { transport: undefined }, trustProxy: process.env.TRUST_PROXY === '1' });
-// Hooks must exist before any route is registered; keep the test runner quiet.
-registerObservability(app, {
-  sink: (line) => { if (!process.env.NODE_TEST_CONTEXT) process.stdout.write(`${line}\n`); },
-});
+  // The node test runner drives hundreds of injected requests; pino would drown the
+  // assertions in JSON. Silence it there, keep it everywhere else.
+  const app = Fastify({ logger: process.env.NODE_TEST_CONTEXT ? false : { transport: undefined }, trustProxy: process.env.TRUST_PROXY === '1' });
+  // Hooks must exist before any route is registered; keep the test runner quiet.
+  registerObservability(app, {
+    sink: (line) => { if (!process.env.NODE_TEST_CONTEXT) process.stdout.write(`${line}\n`); },
+  });
 
-/**
- * One error shape for the whole API. Fastify's default handler echoes
- * `err.message`, and a Prisma message embeds the failing call **and the absolute
- * source path** — a bad `trackId` at `POST /playlists/:id/items` answered
- * 500 "Invalid `prisma.playlistItem.upsert()` invocation in
- * D:\\...\\apps\\api\\src\\routes.ts:722". Client mistakes get their real
- * status; anything unexpected becomes a generic 500 with the detail logged
- * server-side only.
- */
-const PRISMA_ERROR_STATUS: Record<string, number> = {
-  P2000: 400, // value too long for the column
-  P2001: 404, // record searched for does not exist
-  P2002: 409, // unique constraint
-  P2003: 409, // foreign key constraint
-  P2025: 404, // dependent record not found (update/delete on a missing row)
-  P2028: 503, // interactive transaction timed out
-  P2034: 503, // write conflict / deadlock, retry
-  P1001: 503, // cannot reach the database
-  P1002: 503, // database timed out
-  P1008: 503, // operation timed out
-  P1017: 503, // server closed the connection
-};
+  /**
+   * One error shape for the whole API. Fastify's default handler echoes
+   * `err.message`, and a Prisma message embeds the failing call **and the absolute
+   * source path** — a bad `trackId` at `POST /playlists/:id/items` answered
+   * 500 "Invalid `prisma.playlistItem.upsert()` invocation in
+   * D:\\...\\apps\\api\\src\\routes.ts:722". Client mistakes get their real
+   * status; anything unexpected becomes a generic 500 with the detail logged
+   * server-side only.
+   */
+  const PRISMA_ERROR_STATUS: Record<string, number> = {
+    P2000: 400, // value too long for the column
+    P2001: 404, // record searched for does not exist
+    P2002: 409, // unique constraint
+    P2003: 409, // foreign key constraint
+    P2025: 404, // dependent record not found (update/delete on a missing row)
+    P2028: 503, // interactive transaction timed out
+    P2034: 503, // write conflict / deadlock, retry
+    P1001: 503, // cannot reach the database
+    P1002: 503, // database timed out
+    P1008: 503, // operation timed out
+    P1017: 503, // server closed the connection
+  };
 
-const ERROR_TEXT: Record<number, string> = {
-  400: 'درخواست نامعتبر است.',
-  404: 'not found',
-  409: 'این عملیات با وضعیت فعلی داده سازگار نیست.',
-  503: 'سرویس موقتاً در دسترس نیست؛ دوباره تلاش کن.',
-};
+  const ERROR_TEXT: Record<number, string> = {
+    400: 'درخواست نامعتبر است.',
+    404: 'not found',
+    409: 'این عملیات با وضعیت فعلی داده سازگار نیست.',
+    503: 'سرویس موقتاً در دسترس نیست؛ دوباره تلاش کن.',
+  };
 
-app.setErrorHandler((err, req, reply) => {
-  const code = (err as { code?: unknown }).code;
-  if (typeof code === 'string' && PRISMA_ERROR_STATUS[code]) {
-    const status = PRISMA_ERROR_STATUS[code];
-    req.log.warn(`[jamio-music api] prisma ${code} → ${status}: ${why(err)}`);
-    return reply.code(status).send({ error: ERROR_TEXT[status] ?? 'request failed' });
-  }
-  const status = (err as { statusCode?: number }).statusCode ?? 500;
-  if (status >= 400 && status < 500) {
-    // Fastify's own 4xx (schema validation, unsupported media type) carry a
-    // safe, actionable message — keep it, minus any stack.
-    const detail = err as { name?: string; message?: string };
-    return reply.code(status).send({ statusCode: status, error: detail.name ?? 'Bad Request', message: detail.message ?? '' });
-  }
-  req.log.error(`[jamio-music api] unhandled error: ${why(err)}`);
-  return reply.code(500).send({ error: 'internal error' });
-});
+  app.setErrorHandler((err, req, reply) => {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === 'string' && PRISMA_ERROR_STATUS[code]) {
+      const status = PRISMA_ERROR_STATUS[code];
+      req.log.warn(`[jamio-music api] prisma ${code} → ${status}: ${why(err)}`);
+      return reply.code(status).send({ error: ERROR_TEXT[status] ?? 'request failed' });
+    }
+    const status = (err as { statusCode?: number }).statusCode ?? 500;
+    if (status >= 400 && status < 500) {
+      // Fastify's own 4xx (schema validation, unsupported media type) carry a
+      // safe, actionable message — keep it, minus any stack.
+      const detail = err as { name?: string; message?: string };
+      return reply.code(status).send({ statusCode: status, error: detail.name ?? 'Bad Request', message: detail.message ?? '' });
+    }
+    req.log.error(`[jamio-music api] unhandled error: ${why(err)}`);
+    return reply.code(500).send({ error: 'internal error' });
+  });
 
-/**
- * Baseline hardening without pulling in @fastify/helmet: none of these depend on
- * the deployment (Caddy sets the CSP/HSTS pair for the browser-facing origin).
- */
-app.addHook('onSend', async (_req, reply) => {
-  reply.header('x-content-type-options', 'nosniff');
-  reply.header('referrer-policy', 'no-referrer');
-  reply.header('x-frame-options', 'DENY');
-});
+  /**
+   * Baseline hardening without pulling in @fastify/helmet: none of these depend on
+   * the deployment (Caddy sets the CSP/HSTS pair for the browser-facing origin).
+   */
+  app.addHook('onSend', async (_req, reply) => {
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('referrer-policy', 'no-referrer');
+    reply.header('x-frame-options', 'DENY');
+  });
 
-/**
- * An empty `application/json` body means "no fields", not a client error.
- * Fastify's default parser rejects it (FST_ERR_CTP_EMPTY_JSON_BODY), which broke
- * every `DELETE`/`POST` sent by a client that always sets the JSON content-type
- * — axios does, and so did our own probes. Malformed JSON still fails with 400.
- */
-app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
-  const text = typeof body === 'string' ? body : '';
-  if (text.trim() === '') return done(null, {});
-  try {
-    done(null, JSON.parse(text));
-  } catch {
-    const err = Object.assign(new Error('Body is not valid JSON'), {
-      statusCode: 400,
-      code: 'FST_ERR_CTP_INVALID_JSON_BODY',
-    });
-    done(err, undefined);
-  }
-});
+  /**
+   * An empty `application/json` body means "no fields", not a client error.
+   * Fastify's default parser rejects it (FST_ERR_CTP_EMPTY_JSON_BODY), which broke
+   * every `DELETE`/`POST` sent by a client that always sets the JSON content-type
+   * — axios does, and so did our own probes. Malformed JSON still fails with 400.
+   */
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const text = typeof body === 'string' ? body : '';
+    if (text.trim() === '') return done(null, {});
+    try {
+      done(null, JSON.parse(text));
+    } catch {
+      const err = Object.assign(new Error('Body is not valid JSON'), {
+        statusCode: 400,
+        code: 'FST_ERR_CTP_INVALID_JSON_BODY',
+      });
+      done(err, undefined);
+    }
+  });
 
-await app.register(cors, {
-  origin(origin, cb) {
-    // Same-origin requests, curl and server-to-server calls send no Origin.
-    cb(null, !origin || allowedOrigins().includes(origin.replace(/\/$/, '')));
-  },
-});
-// A baseline for every route; auth/plays/rooms add stricter per-route limits.
-// Without this, an unlisted endpoint had no ceiling at all.
-await app.register(rateLimit, { global: true, max: 300, timeWindow: '1 minute' });
-await app.register(swagger, {
-  openapi: {
-    info: {
-      title: 'Jamio Music API',
-      description: 'Persian-first, self-hostable music API. Archive-first: tracks exist only after a live stream probe.',
-      version: VERSION,
+  await app.register(cors, {
+    origin(origin, cb) {
+      // Same-origin requests, curl and server-to-server calls send no Origin.
+      cb(null, !origin || allowedOrigins().includes(origin.replace(/\/$/, '')));
     },
-    servers: [{ url: `http://localhost:${PORT}` }],
-    tags: [{ name: 'auth' }, { name: 'tracks' }, { name: 'social' }, { name: 'profiles' }, { name: 'rooms' }, { name: 'sync' }, { name: 'admin' }, { name: 'config' }],
-  },
-});
+  });
+  // A baseline for every route; auth/plays/rooms add stricter per-route limits.
+  // Without this, an unlisted endpoint had no ceiling at all.
+  await app.register(rateLimit, { global: true, max: 300, timeWindow: '1 minute' });
+  await app.register(swagger, {
+    openapi: {
+      info: {
+        title: 'Jamio Music API',
+        description: 'Persian-first, self-hostable music API. Archive-first: tracks exist only after a live stream probe.',
+        version: VERSION,
+      },
+      servers: [{ url: `http://localhost:${PORT}` }],
+      tags: [{ name: 'auth' }, { name: 'tracks' }, { name: 'social' }, { name: 'profiles' }, { name: 'rooms' }, { name: 'sync' }, { name: 'admin' }, { name: 'config' }],
+    },
+  });
 
-/** Liveness: the process is up and looping. Cheap, never touches dependencies. */
-app.get('/api/v1/health', async () => ({
-  ok: true,
-  version: VERSION,
-  uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
-  streams: streamStats(),
-}));
+  /** Liveness: the process is up and looping. Cheap, never touches dependencies. */
+  app.get('/api/v1/health', async () => ({
+    ok: true,
+    version: VERSION,
+    uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
+    streams: streamStats(),
+  }));
 
-/** Readiness: can it actually serve traffic — a bounded DB round-trip, 503 when not. */
-app.get('/api/v1/readyz', async (_req, reply) => {
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-    return { ok: true, db: true };
-  } catch {
-    return reply.code(503).send({ ok: false, db: false });
+  /** Readiness: can it actually serve traffic — a bounded DB round-trip, 503 when not. */
+  app.get('/api/v1/readyz', async (_req, reply) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      return { ok: true, db: true };
+    } catch {
+      return reply.code(503).send({ ok: false, db: false });
+    }
+  });
+
+  await registerRoutes(app);
+  await registerStreamRoutes(app);
+  await registerAdminRoutes(app);
+  await registerSocialRoutes(app);
+  await registerDiscoverRoutes(app);
+  await registerFingerprintRoutes(app);
+  await registerAutoPlaylistRoutes(app);
+  await registerRoomRoutes(app);
+  await registerRoomWs(app);
+  await registerWebhookRoutes(app);
+  await registerDownloadRoutes(app);
+  await registerApiKeyRoutes(app);
+  await registerConfigRoutes(app);
+  await registerAuditRoutes(app);
+  await registerAclRoutes(app);
+  await registerBackupRoutes(app);
+  await registerScheduleRoutes(app);
+  await registerDuplicateRoutes(app);
+  await registerVariantRoutes(app);
+  await registerProfileRoutes(app);
+  await registerRadioRoutes(app);
+  await registerExportRoutes(app);
+  await registerLastfmRoutes(app);
+  await registerUserRoutes(app);
+  await registerAnalyticsRoutes(app);
+  await registerRecommendationRoutes(app);
+  await registerSearchInsightRoutes(app);
+  await registerReactionRoutes(app);
+  await registerMetricsRoutes(app);
+  await registerAccountRoutes(app);
+  await registerApprovalRoutes(app);
+  await registerRetentionRoutes(app);
+  await registerBulkRoutes(app);
+  await registerRecapRoutes(app);
+  await registerPodcastRoutes(app);
+  await registerAccountDeleteRoutes(app);
+  await registerOAuthRoutes(app);
+  await registerEnrichmentRoutes(app);
+  await registerPodcastPlaybackRoutes(app);
+await registerLiveRadioRoutes(app);
+  await registerMetricsDetailRoutes(app);
+  await registerSourceBreakerRoutes(app);
+  await registerPodcastOfflineRoutes(app);
+  await registerKaraokeRoutes(app);
+  await registerSourceHealthRoutes(app);
+  await registerCommentRoutes(app);
+  await registerPlaylistRuleRoutes(app);
+  await registerTelegramRoutes(app);
+  await registerBlendRoutes(app);
+  await registerAiRoutes(app);
+  await registerAdminOpsRoutes(app);
+  await registerArchiveRoutes(app);
+
+  // Served last so every route above is in the generated document. The Swagger UI
+  // publishes the whole admin surface, so it is off by default in production: keep
+  // it for dev, and opt back in with JAMIO_ENABLE_DOCS=1 (Caddy never proxies /docs,
+  // so an operator reaching :4001 directly is the only exposure).
+  const docsEnabled = process.env.JAMIO_ENABLE_DOCS === '1' || process.env.NODE_ENV !== 'production';
+  if (docsEnabled) {
+    await app.register(swaggerUi, { routePrefix: '/docs' });
   }
-});
-
-await registerRoutes(app);
-await registerStreamRoutes(app);
-await registerAdminRoutes(app);
-await registerSocialRoutes(app);
-await registerDiscoverRoutes(app);
-await registerRoomRoutes(app);
-await registerRoomWs(app);
-await registerWebhookRoutes(app);
-await registerDownloadRoutes(app);
-await registerApiKeyRoutes(app);
-await registerConfigRoutes(app);
-await registerAuditRoutes(app);
-await registerAclRoutes(app);
-await registerBackupRoutes(app);
-await registerScheduleRoutes(app);
-await registerDuplicateRoutes(app);
-await registerVariantRoutes(app);
-await registerProfileRoutes(app);
-await registerRadioRoutes(app);
-await registerExportRoutes(app);
-await registerLastfmRoutes(app);
-await registerUserRoutes(app);
-await registerAnalyticsRoutes(app);
-await registerRecommendationRoutes(app);
-await registerSearchInsightRoutes(app);
-await registerReactionRoutes(app);
-await registerMetricsRoutes(app);
-await registerAccountRoutes(app);
-await registerApprovalRoutes(app);
-await registerRetentionRoutes(app);
-await registerBulkRoutes(app);
-await registerRecapRoutes(app);
-await registerPodcastRoutes(app);
-await registerAccountDeleteRoutes(app);
-await registerOAuthRoutes(app);
-await registerEnrichmentRoutes(app);
-await registerPodcastPlaybackRoutes(app);
-await registerMetricsDetailRoutes(app);
-await registerSourceBreakerRoutes(app);
-await registerPodcastOfflineRoutes(app);
-await registerKaraokeRoutes(app);
-await registerSourceHealthRoutes(app);
-await registerCommentRoutes(app);
-await registerPlaylistRuleRoutes(app);
-await registerTelegramRoutes(app);
-
-// Served last so every route above is in the generated document. The Swagger UI
-// publishes the whole admin surface, so it is off by default in production: keep
-// it for dev, and opt back in with JAMIO_ENABLE_DOCS=1 (Caddy never proxies /docs,
-// so an operator reaching :4001 directly is the only exposure).
-const docsEnabled = process.env.JAMIO_ENABLE_DOCS === '1' || process.env.NODE_ENV !== 'production';
-if (docsEnabled) {
-  await app.register(swaggerUi, { routePrefix: '/docs' });
-}
 
   return app;
 }

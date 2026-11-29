@@ -35,8 +35,8 @@ export interface AuthedUser {
   role: string;
   /**
    * Trust boundary: `session` is an interactive login and may reach the owner's
-   * personal data; `apiKey` authenticates as the owner with reduced rights and
-   * must be explicitly granted `personal:read` for likes/playlists/history/etc.
+   * personal data; an `apiKey` authenticates as the owner with reduced rights.
+   * It needs `personal:read` for reads and `personal:write` for every mutation.
    */
   kind: 'session' | 'apiKey';
   /** API-key scopes; a session-authenticated user has none (their role decides). */

@@ -15,6 +15,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { requirePermission } from './acl';
+import { safeFetch } from './lib/safe-fetch';
 
 /** The permission module that gates the whole podcast admin surface. */
 export const PODCAST_MODULE = 'ingest' as const;
@@ -179,6 +180,110 @@ export function orderEpisodes<T extends EpisodeForOrdering>(rows: readonly T[]):
     .map(({ row }) => row);
 }
 
+/* ── pure RSS feed parsing ──────────────────────────────────────────────── */
+
+export function cleanXmlText(raw: string): string {
+  return raw
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .trim();
+}
+
+export function parseDurationSeconds(raw: string): number | undefined {
+  const text = raw.trim();
+  if (/^\d+$/.test(text)) {
+    const n = Number(text);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  }
+  const parts = text.split(':').map((p) => Number(p));
+  if (parts.length === 2 && parts.every((p) => Number.isFinite(p) && p >= 0)) {
+    return Math.round(parts[0] * 60 + parts[1]);
+  }
+  if (parts.length === 3 && parts.every((p) => Number.isFinite(p) && p >= 0)) {
+    return Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+  }
+  return undefined;
+}
+
+export function parsePodcastRss(xmlText: string, feedUrl: string): { show: ShowInput; episodes: EpisodeInput[] } {
+  const channelMatch = xmlText.match(/<channel[\s\S]*?<\/channel>/i);
+  const channelText = channelMatch ? channelMatch[0] : xmlText;
+
+  const firstItemIdx = channelText.indexOf('<item');
+  const showHead = firstItemIdx > 0 ? channelText.slice(0, firstItemIdx) : channelText;
+
+  const showTitleMatch = showHead.match(/<title>([\s\S]*?)<\/title>/i);
+  const showTitle = showTitleMatch ? cleanXmlText(showTitleMatch[1]) : 'Untitled Podcast';
+
+  const showDescMatch = showHead.match(/<description>([\s\S]*?)<\/description>/i);
+  const showDescription = showDescMatch ? cleanXmlText(showDescMatch[1]) : undefined;
+
+  const showImageMatch =
+    showHead.match(/<itunes:image[^>]+href=["']([^"']+)["']/i) ||
+    showHead.match(/<image>[\s\S]*?<url>([\s\S]*?)<\/url>/i);
+  const showCoverUrl = showImageMatch ? cleanXmlText(showImageMatch[1]) : undefined;
+
+  const show: ShowInput = {
+    title: showTitle,
+    description: showDescription || undefined,
+    coverUrl: showCoverUrl || undefined,
+    source: 'RSS',
+    externalId: feedUrl,
+  };
+
+  const episodes: EpisodeInput[] = [];
+  const itemMatches = channelText.matchAll(/<item[\s\S]*?<\/item>/gi);
+
+  for (const match of itemMatches) {
+    const itemXml = match[0];
+    const titleMatch = itemXml.match(/<title>([\s\S]*?)<\/title>/i);
+    if (!titleMatch) continue;
+    const title = cleanXmlText(titleMatch[1]);
+    if (!title) continue;
+
+    const descMatch =
+      itemXml.match(/<description>([\s\S]*?)<\/description>/i) ||
+      itemXml.match(/<itunes:summary>([\s\S]*?)<\/itunes:summary>/i);
+    const description = descMatch ? cleanXmlText(descMatch[1]) : undefined;
+
+    const pubDateMatch = itemXml.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+    let publishedAt: Date | undefined;
+    if (pubDateMatch) {
+      const ms = Date.parse(cleanXmlText(pubDateMatch[1]));
+      if (!Number.isNaN(ms)) publishedAt = new Date(ms);
+    }
+
+    const enclosureMatch = itemXml.match(/<enclosure[^>]+url=["']([^"']+)["']/i);
+    const streamUrl = enclosureMatch ? enclosureMatch[1].trim() : undefined;
+
+    const guidMatch = itemXml.match(/<guid[^>]*>([\s\S]*?)<\/guid>/i);
+    const externalId = guidMatch ? cleanXmlText(guidMatch[1]) : (streamUrl || undefined);
+
+    const durationMatch = itemXml.match(/<itunes:duration>([\s\S]*?)<\/itunes:duration>/i);
+    const duration = durationMatch ? parseDurationSeconds(cleanXmlText(durationMatch[1])) : undefined;
+
+    const imgMatch = itemXml.match(/<itunes:image[^>]+href=["']([^"']+)["']/i);
+    const coverUrl = imgMatch ? cleanXmlText(imgMatch[1]) : (showCoverUrl || undefined);
+
+    episodes.push({
+      title,
+      description: description || undefined,
+      publishedAt,
+      streamUrl,
+      externalId,
+      duration,
+      coverUrl,
+    });
+  }
+
+  return { show, episodes };
+}
+
 /* ── HTTP layer ─────────────────────────────────────────────────────────── */
 
 function isUniqueViolation(error: unknown): boolean {
@@ -292,5 +397,64 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
     if (!track) return reply.code(404).send({ error: 'آهنگ یافت نشد.' });
     const updated = await prisma.podcastEpisode.update({ where: { id }, data: { trackId: track.id } });
     return { episode: updated };
+  });
+
+  app.post('/api/v1/admin/podcasts/import-rss', async (req, reply) => {
+    if (!(await requirePermission(req, PODCAST_MODULE, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { feedUrl } = (req.body ?? {}) as { feedUrl?: string };
+    if (typeof feedUrl !== 'string' || !feedUrl.trim()) {
+      return reply.code(400).send({ error: 'آدرس فید RSS الزامی است.' });
+    }
+
+    const cleanFeedUrl = feedUrl.trim();
+    let res: Response;
+    try {
+      res = await safeFetch(cleanFeedUrl);
+    } catch (err: unknown) {
+      return reply.code(422).send({ error: `دریافت فید ناموفق بود: ${(err as Error)?.message}` });
+    }
+
+    if (!res.ok) {
+      return reply.code(422).send({ error: `پاسخ فید نامعتبر بود (کد وضعیت: ${res.status}).` });
+    }
+
+    const xml = await res.text();
+    const { show: showInput, episodes: episodeInputs } = parsePodcastRss(xml, cleanFeedUrl);
+
+    // Upsert the show by externalId (feedUrl)
+    const show = await prisma.podcastShow.upsert({
+      where: { externalId: cleanFeedUrl },
+      create: showInput,
+      update: {
+        title: showInput.title,
+        description: showInput.description,
+        coverUrl: showInput.coverUrl,
+      },
+    });
+
+    let importedCount = 0;
+    for (const ep of episodeInputs) {
+      if (ep.externalId) {
+        await prisma.podcastEpisode.upsert({
+          where: { showId_externalId: { showId: show.id, externalId: ep.externalId } },
+          create: { showId: show.id, ...ep },
+          update: {
+            title: ep.title,
+            description: ep.description,
+            publishedAt: ep.publishedAt,
+            duration: ep.duration,
+            streamUrl: ep.streamUrl,
+            coverUrl: ep.coverUrl,
+          },
+        });
+      } else {
+        await prisma.podcastEpisode.create({
+          data: { showId: show.id, ...ep },
+        });
+      }
+      importedCount += 1;
+    }
+
+    return { show, importedEpisodes: importedCount, totalEpisodes: episodeInputs.length };
   });
 }

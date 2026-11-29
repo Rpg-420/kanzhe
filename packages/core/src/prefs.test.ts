@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clampEqBand, DEFAULT_AUDIO_PREFS, sanitizeAudioPrefs } from './prefs';
+import { clampEqBand, DEFAULT_AUDIO_PREFS, sanitizeAudioPrefs, EQ_PRESETS } from './prefs';
 
 test('sanitizeAudioPrefs falls back to defaults for non-object JSON', () => {
   for (const raw of [null, undefined, 'x', 42, [1, 2], true]) {
@@ -51,4 +51,12 @@ test('sanitizeAudioPrefs keeps theme even when the rest of the JSON is junk', ()
   assert.equal(out.crossfade, 0);
   assert.deepEqual(out.bands, { low: 0, mid: 0, high: 0 });
   assert.equal(out.eqOn, false);
+});
+
+test('EQ_PRESETS provides valid within-limit bands for all presets', () => {
+  for (const [name, bands] of Object.entries(EQ_PRESETS)) {
+    assert.ok(bands.low >= -12 && bands.low <= 12, `${name} low in range`);
+    assert.ok(bands.mid >= -12 && bands.mid <= 12, `${name} mid in range`);
+    assert.ok(bands.high >= -12 && bands.high <= 12, `${name} high in range`);
+  }
 });

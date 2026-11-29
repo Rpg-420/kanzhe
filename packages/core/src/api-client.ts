@@ -20,6 +20,12 @@ export interface ApiResult<T> {
   data: T | null;
   /** The server's human-readable reason, when it sent one. */
   error: string | null;
+  /**
+   * The parsed JSON body, also on a non-ok response. `data` is deliberately
+   * null there, but a challenge envelope (e.g. `{ totpRequired: true }`) is
+   * information the caller must be able to read.
+   */
+  body: unknown;
 }
 
 export interface ApiClientOptions {
@@ -80,8 +86,18 @@ export interface JmioClient {
 }
 
 export function createApiClient(options: ApiClientOptions = {}): JmioClient {
-  const env = typeof process !== 'undefined' ? process.env : ({} as NodeJS.ProcessEnv);
-  const baseUrl = options.baseUrl ?? resolveApiBase(env.NEXT_PUBLIC_API_URL, env.NODE_ENV);
+  // Both reads must stay DIRECT property accesses on `process.env`: Next.js and
+  // Expo inline `process.env.NEXT_PUBLIC_*` textually at build time, so copying
+  // `process.env` into a local first defeats the replacement and ships a bundle
+  // that always falls back to http://localhost:4001 (see apps/mobile/src/config.ts
+  // for the same rule on the mobile side). The `typeof process` guards keep the
+  // module loadable where `process` is absent.
+  const baseUrl =
+    options.baseUrl ??
+    resolveApiBase(
+      typeof process === 'undefined' ? undefined : process.env.NEXT_PUBLIC_API_URL,
+      typeof process === 'undefined' ? undefined : process.env.NODE_ENV,
+    );
   const doFetch = options.fetchImpl ?? fetch;
 
   async function request<T>(method: string, path: string, body?: unknown, params?: Record<string, QueryValue>): Promise<ApiResult<T>> {
@@ -117,7 +133,7 @@ export function createApiClient(options: ApiClientOptions = {}): JmioClient {
         await new Promise((r) => setTimeout(r, backoff));
         continue;
       }
-      if (res === null) return { ok: false, status: 0, data: null, error: null };
+      if (res === null) return { ok: false, status: 0, data: null, error: null, body: null };
 
       let text: string;
       try {
@@ -125,7 +141,7 @@ export function createApiClient(options: ApiClientOptions = {}): JmioClient {
       } catch {
         // A body stream that dies mid-response is a network failure too; keep
         // the never-throw contract instead of rejecting into the caller.
-        return { ok: false, status: 0, data: null, error: null };
+        return { ok: false, status: 0, data: null, error: null, body: null };
       }
       let parsed: unknown = null;
       if (text) {
@@ -140,10 +156,11 @@ export function createApiClient(options: ApiClientOptions = {}): JmioClient {
         status: res.status,
         data: res.ok ? (parsed as T) : null,
         error: res.ok ? null : errorMessage(parsed, res),
+        body: parsed,
       };
     }
     // Unreachable (the loop always returns on its last attempt), kept for TS.
-    return { ok: false, status: 0, data: null, error: null };
+    return { ok: false, status: 0, data: null, error: null, body: null };
   }
 
   return {

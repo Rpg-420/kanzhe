@@ -32,6 +32,35 @@ const socketUsers = new Map<import('ws').WebSocket, string>();
  */
 const mutedRooms = new Map<string, Set<string>>();
 
+/**
+ * Party Mode: Collaborative Queue Voting.
+ * queueItemId → Set of userIds who upvoted this item.
+ */
+const queueVotes = new Map<string, Set<string>>();
+
+export function getQueueItemVotes(queueItemId: string): number {
+  return queueVotes.get(queueItemId)?.size ?? 0;
+}
+
+export function hasUserVoted(queueItemId: string, userId: string): boolean {
+  return queueVotes.get(queueItemId)?.has(userId) ?? false;
+}
+
+export function toggleQueueVote(queueItemId: string, userId: string): { votes: number; voted: boolean } {
+  const voters = queueVotes.get(queueItemId) ?? new Set<string>();
+  let voted = false;
+  if (voters.has(userId)) {
+    voters.delete(userId);
+    voted = false;
+  } else {
+    voters.add(userId);
+    voted = true;
+  }
+  if (voters.size === 0) queueVotes.delete(queueItemId);
+  else queueVotes.set(queueItemId, voters);
+  return { votes: voters.size, voted };
+}
+
 /** roomId → user ids with at least one live socket here (merged across replicas). */
 const presence = new Map<string, Set<string>>();
 /** Durable fallback: last socket sighting from RoomMember, so presence survives
@@ -172,6 +201,16 @@ export async function broadcastRoom(roomId: string, publish = true) {
     },
   });
   if (!room) return;
+  const unplayed = room.queue;
+  const currentItem = unplayed[0];
+  const upcoming = unplayed.slice(1).sort((a, b) => {
+    const vA = getQueueItemVotes(a.id);
+    const vB = getQueueItemVotes(b.id);
+    if (vB !== vA) return vB - vA;
+    return a.position - b.position;
+  });
+  const orderedQueue = currentItem ? [currentItem, ...upcoming] : [];
+
   const payload = JSON.stringify({
     type: 'room',
     room: {
@@ -185,11 +224,12 @@ export async function broadcastRoom(roomId: string, publish = true) {
         muted: isMemberMuted(roomId, m.userId),
         online: isMemberOnline(roomId, m.userId),
       })),
-      queue: room.queue.map((q) => ({
+      queue: orderedQueue.map((q) => ({
         id: q.id,
         startedAt: q.startedAt?.toISOString() ?? null,
         addedBy: q.addedBy.displayName,
         addedById: q.addedById,
+        votes: getQueueItemVotes(q.id),
         track: {
           id: q.track.id, title: q.track.title, artistName: q.track.artistName,
           coverUrl: q.track.coverUrl, streamUrl: q.track.streamUrl, duration: q.track.duration,
@@ -207,6 +247,29 @@ export interface RoomMessagePayload {
   body: string;
   createdAt: string;
   user: { id: string; displayName: string };
+}
+
+const ALLOWED_REACTIONS = new Set(['🔥', '❤️', '👏', '🎵', '💃', '🤩']);
+
+/** Push an ephemeral live emoji reaction to everyone in the room. */
+export function broadcastRoomReaction(roomId: string, reaction: { id: string; emoji: string; userName: string }) {
+  const channel = channels.get(roomId);
+  if (!channel || channel.sockets.size === 0) return;
+  const payload = JSON.stringify({ type: 'reaction', reaction });
+  for (const ws of channel.sockets) {
+    try { ws.send(payload); } catch { /* connection closing */ }
+  }
+}
+
+/** Push host seek position to all room listeners for synchronized playback. */
+export function broadcastRoomSeek(roomId: string, position: number, senderSocket?: import('ws').WebSocket) {
+  const channel = channels.get(roomId);
+  if (!channel || channel.sockets.size === 0) return;
+  const payload = JSON.stringify({ type: 'sync_seek', position, at: Date.now() });
+  for (const ws of channel.sockets) {
+    if (ws === senderSocket) continue;
+    try { ws.send(payload); } catch { /* connection closing */ }
+  }
 }
 
 /** Push one chat message to the room channel without resending the whole queue. */
@@ -251,11 +314,19 @@ export async function advanceRoomQueue(roomId: string, userId: string): Promise<
     if (!room) return 'roomMissing' as const;
     if (room.hostId !== userId && front.addedById !== userId) return 'forbidden' as const;
     await tx.roomQueueItem.update({ where: { id: front.id }, data: { played: true } });
-    const next = await tx.roomQueueItem.findFirst({
+    const candidates = await tx.roomQueueItem.findMany({
       where: { roomId, played: false },
       orderBy: { position: 'asc' },
     });
-    if (next) await tx.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
+    if (candidates.length > 0) {
+      const next = candidates.slice().sort((a, b) => {
+        const vA = getQueueItemVotes(a.id);
+        const vB = getQueueItemVotes(b.id);
+        if (vB !== vA) return vB - vA;
+        return a.position - b.position;
+      })[0];
+      if (next) await tx.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
+    }
     return 'advanced' as const;
   });
 }
@@ -355,7 +426,13 @@ export async function registerRoomWs(app: FastifyInstance) {
           await broadcastRoom(roomId);
         }
         // A read-only personal key may subscribe to snapshots, never mutate one.
-        if ((msg.type === 'add' || msg.type === 'next' || msg.type === 'skip' || msg.type === 'chat') && !hasPersonalWrite(user)) {
+        // vote / react / sync_seek are mutations too — they used to slip past this
+        // gate while the equivalent REST routes all required writer access.
+        if (
+          (msg.type === 'add' || msg.type === 'next' || msg.type === 'skip' || msg.type === 'chat' ||
+            msg.type === 'vote' || msg.type === 'react' || msg.type === 'sync_seek') &&
+          !hasPersonalWrite(user)
+        ) {
           socket.close(4403, 'personal:write required');
           return;
         }
@@ -405,6 +482,26 @@ export async function registerRoomWs(app: FastifyInstance) {
             createdAt: message.createdAt.toISOString(),
             user: message.user,
           });
+        } else if (msg.type === 'vote' && typeof (msg as { queueItemId?: unknown }).queueItemId === 'string') {
+          const queueItemId = (msg as { queueItemId: string }).queueItemId;
+          toggleQueueVote(queueItemId, user.id);
+          await broadcastRoom(roomId);
+        } else if (msg.type === 'react' && typeof (msg as { emoji?: unknown }).emoji === 'string') {
+          if (isMemberMuted(roomId, user.id)) return;
+          const emoji = (msg as { emoji: string }).emoji.trim();
+          if (!ALLOWED_REACTIONS.has(emoji)) return;
+          broadcastRoomReaction(roomId, {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            emoji,
+            userName: user.displayName,
+          });
+        } else if (msg.type === 'sync_seek' && typeof (msg as { position?: unknown }).position === 'number') {
+          const pos = (msg as { position: number }).position;
+          if (!Number.isFinite(pos) || pos < 0) return;
+          const room = await prisma.room.findUnique({ where: { id: roomId }, select: { hostId: true } });
+          if (room && room.hostId === user.id) {
+            broadcastRoomSeek(roomId, pos, socket);
+          }
         }
       } catch { /* malformed message — ignore */ }
     });

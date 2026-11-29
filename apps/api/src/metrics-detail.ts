@@ -179,14 +179,19 @@ export const prismaMetricsDb: MetricsDb = {
     return prisma.ingestJob.count({ where: { status: 'FAILED', createdAt: { gte: since } } });
   },
   async playEventByDaySince(since) {
-    // Read raw instants and bucket them with dayKey() in JS. A UTC `date_trunc`
-    // in SQL silently disagreed with the local-day windows used everywhere else.
-    const rows = await prisma.$queryRaw<Array<{ playedAt: Date }>>`
-      SELECT "playedAt"
+    // Bucket in SQL instead of loading every play event into Node. The app's
+    // resolved IANA zone is passed explicitly so the day key matches dayKey()
+    // (which uses the same Node timezone) instead of the server's default zone.
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const rows = await prisma.$queryRaw<Array<{ day: string; plays: bigint }>>`
+      SELECT to_char(("playedAt" AT TIME ZONE ${tz})::date, 'YYYY-MM-DD') AS day,
+             COUNT(*)::bigint AS plays
       FROM "PlayEvent"
       WHERE "playedAt" >= ${since}
+      GROUP BY 1
+      ORDER BY 1
     `;
-    return groupPlayEventsByDay(rows);
+    return rows.map((row) => ({ day: row.day, plays: Number(row.plays) }));
   },
 };
 

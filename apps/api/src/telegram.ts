@@ -14,17 +14,17 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { hashApiKey, userFromRequest } from './auth';
-import { hasPersonalAccess } from './acl';
+import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { trackSearchArms } from './lib/search-core';
 
 /**
  * One-time link tokens for the REST mirror. The bot issues a token inside the
- * chat (proving control of that chat); the web panel pastes it together with
- * the chat id. The token is an HMAC over chatId+expiry, so no extra DB row is
- * needed and a pasted id alone can never claim someone else's chat.
+ * chat (proving control of that chat); the web panel pastes it with the chat id.
+ * The token is an HMAC over chatId+expiry, so a pasted id alone can never claim
+ * someone else's chat. One-use is a DATABASE row, not a process-local Set: a
+ * restart must not make every still-valid token replayable on a second account.
  */
 export const LINK_TOKEN_TTL_MS = 10 * 60 * 1000;
-const usedLinkTokens = new Set<string>();
 
 function linkSecret(): string {
   return process.env.TELEGRAM_BOT_TOKEN ?? process.env.JAMIO_BACKUP_KEY ?? '';
@@ -41,7 +41,7 @@ export function createChatLinkToken(chatId: string, secret = linkSecret(), now =
  * Verify the HMAC + expiry and return the chat id bound to the token.
  * Does not consume it — callers decide when the one-time mark is spent.
  */
-export function readChatLinkToken(token: string, secret = linkSecret(), now = Date.now()): { chatId: string; mac: string } | null {
+export function readChatLinkToken(token: string, secret = linkSecret(), now = Date.now()): { chatId: string; mac: string; exp: number } | null {
   if (!secret) return null;
   const [payload, mac, extra] = String(token ?? '').trim().split('.');
   if (!payload || !mac || extra) return null;
@@ -53,23 +53,51 @@ export function readChatLinkToken(token: string, secret = linkSecret(), now = Da
   try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
   if (typeof data.chatId !== 'string' || !data.chatId) return null;
   if (typeof data.exp !== 'number' || data.exp <= now) return null;
-  return { chatId: data.chatId, mac };
+  return { chatId: data.chatId, mac, exp: data.exp };
 }
 
+/**
+ * Verify the HMAC, expiry and chat binding. Pure: one-use enforcement lives in
+ * `consumeChatLinkToken` below so it survives an API restart.
+ */
 export function verifyChatLinkToken(token: string, chatId: string, secret = linkSecret(), now = Date.now()): boolean {
   const parsed = readChatLinkToken(token, secret, now);
-  if (!parsed || parsed.chatId !== String(chatId)) return false;
-  // One use per token: a replay would otherwise let a second account re-bind the chat.
-  if (usedLinkTokens.has(parsed.mac)) return false;
-  usedLinkTokens.add(parsed.mac);
-  return true;
+  return !!parsed && parsed.chatId === String(chatId);
 }
 
-/** Redeem a pasted token and return its chat id, or null when invalid/spent. */
+/** Validate a pasted token and return its chat id, or null when malformed. */
 export function redeemChatLinkToken(token: string, secret = linkSecret(), now = Date.now()): string | null {
+  return readChatLinkToken(token, secret, now)?.chatId ?? null;
+}
+
+/**
+ * Atomically spend a token for one account. The `TelegramLinkToken.tokenHash`
+ * UNIQUE constraint is the one-use guard: a concurrent or later replay by
+ * another account fails with P2002. The bot never knows a userId, so the row is
+ * created at redemption time with the expiry carried inside the signed token.
+ * `expectedChatId` binds the web form's chat id to the token.
+ */
+export async function consumeChatLinkToken(
+  userId: string,
+  token: string,
+  expectedChatId?: string,
+  secret = linkSecret(),
+  now = Date.now(),
+): Promise<string | null> {
   const parsed = readChatLinkToken(token, secret, now);
-  if (!parsed || usedLinkTokens.has(parsed.mac)) return null;
-  usedLinkTokens.add(parsed.mac);
+  if (!parsed) return null;
+  if (expectedChatId !== undefined && parsed.chatId !== String(expectedChatId)) return null;
+  const tokenHash = crypto.createHash('sha256').update(parsed.mac).digest('hex');
+  try {
+    await prisma.telegramLinkToken.create({
+      data: { userId, tokenHash, expiresAt: new Date(parsed.exp) },
+    });
+  } catch (err) {
+    if ((err as { code?: string }).code === 'P2002') return null; // already spent
+    throw err;
+  }
+  // Best-effort housekeeping: expired rows are never needed again.
+  void prisma.telegramLinkToken.deleteMany({ where: { expiresAt: { lt: new Date(now) } } }).catch(() => null);
   return parsed.chatId;
 }
 
@@ -352,6 +380,12 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     return user && hasPersonalAccess(user) ? user : null;
   }
 
+  /** Personal mutations need the separate write grant; read keys stay GET-only. */
+  async function meWrite(req: { headers: Record<string, string | string[] | undefined> }) {
+    const user = await userFromRequest(req);
+    return user && hasPersonalWrite(user) ? user : null;
+  }
+
   app.get('/api/v1/me/telegram', async (req, reply) => {
     const user = await me(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
@@ -369,13 +403,13 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
    * chat id is accepted on its own.
    */
   app.post('/api/v1/me/telegram/linktoken', async (req, reply) => {
-    const user = await me(req);
+    const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { token } = (req.body ?? {}) as { token?: unknown };
     if (typeof token !== 'string' || !token.trim()) {
       return reply.code(400).send({ error: 'توکن لازم است — آن را از ربات تلگرام بگیرید.' });
     }
-    const chatId = redeemChatLinkToken(token);
+    const chatId = await consumeChatLinkToken(user.id, token);
     if (!chatId) {
       return reply.code(403).send({ error: 'توکن نامعتبر است یا قبلاً استفاده شده — در چت /linktoken بزن و توکن تازه بگیر.' });
     }
@@ -385,7 +419,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/me/telegram/link', async (req, reply) => {
-    const user = await me(req);
+    const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { chatId, token } = (req.body ?? {}) as { chatId?: unknown; token?: unknown };
     if (typeof chatId !== 'string' || !/^-?\d{1,32}$/.test(chatId.trim())) {
@@ -393,7 +427,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     }
     // A chat id is observable/guessable — it is not proof of ownership. Require
     // the one-time token the bot sent to that very chat via /linktoken.
-    if (typeof token !== 'string' || !verifyChatLinkToken(token, chatId.trim())) {
+    if (typeof token !== 'string' || !(await consumeChatLinkToken(user.id, token, chatId.trim()))) {
       return reply.code(403).send({ error: 'برای وصل کردن چت، ابتدا در همان چت /linktoken را بزن و توکنی که ربات میدهد را اینجا وارد کن.' });
     }
     const res = await linkUserChat(user.id, chatId);
@@ -402,14 +436,14 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/v1/me/telegram', async (req, reply) => {
-    const user = await me(req);
+    const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { removed } = await unlinkUser(user.id);
     return { ok: true, removed };
   });
 
   app.post('/api/v1/me/telegram/queue', async (req, reply) => {
-    const user = await me(req);
+    const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { query } = (req.body ?? {}) as { query?: unknown };
     if (typeof query !== 'string' || !query.trim()) return reply.code(400).send({ error: 'query لازم است' });

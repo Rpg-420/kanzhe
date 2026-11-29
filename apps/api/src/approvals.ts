@@ -16,9 +16,10 @@ import { auditFromReq } from './audit';
 export const APPROVAL_MODULE: AdminModule = 'config';
 
 export type ApprovalDecision = 'APPROVE' | 'REJECT';
-export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CONSUMED';
 
-export const APPROVAL_STATUSES: readonly ApprovalStatus[] = ['PENDING', 'APPROVED', 'REJECTED'];
+// CONSUMED is historical: an approval that was already used to execute a plan.
+export const APPROVAL_STATUSES: readonly ApprovalStatus[] = ['PENDING', 'APPROVED', 'REJECTED', 'CONSUMED'];
 
 /** The slice of an Approval the decision rule actually reads. */
 export interface ApprovalForDecision {
@@ -78,6 +79,15 @@ export function parseApprovalStatus(raw: unknown): ApprovalStatus {
   return APPROVAL_STATUSES.find((s) => s === raw) ?? 'PENDING';
 }
 
+/** Integer pagination shared by the approval queue and its route tests. */
+export function approvalPage(query: { limit?: unknown; offset?: unknown }): { take: number; skip: number } {
+  const limit = Number(query.limit);
+  const offset = Number(query.offset);
+  const take = Number.isFinite(limit) && limit > 0 ? Math.min(Math.max(Math.floor(limit), 1), 200) : 25;
+  const skip = Number.isFinite(offset) && offset > 0 ? Math.floor(offset) : 0;
+  return { take, skip };
+}
+
 export async function registerApprovalRoutes(app: FastifyInstance) {
   /** Propose a decision. The requester is always the authenticated caller. */
   app.post('/api/v1/admin/approvals', async (req, reply) => {
@@ -99,13 +109,19 @@ export async function registerApprovalRoutes(app: FastifyInstance) {
   /** List decisions, newest first. Defaults to the pending queue (the action list). */
   app.get('/api/v1/admin/approvals', async (req, reply) => {
     if (!(await requirePermission(req, APPROVAL_MODULE, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
-    const status = parseApprovalStatus((req.query as { status?: unknown } | undefined)?.status);
-    const approvals = await prisma.approval.findMany({
-      where: { status },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-    });
-    return { approvals, status };
+    const query = (req.query ?? {}) as { status?: unknown; limit?: unknown; offset?: unknown };
+    const status = parseApprovalStatus(query.status);
+    const { take, skip } = approvalPage(query);
+    const [approvals, total] = await Promise.all([
+      prisma.approval.findMany({
+        where: { status },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take,
+        skip,
+      }),
+      prisma.approval.count({ where: { status } }),
+    ]);
+    return { approvals, status, total, limit: take, offset: skip };
   });
 
   /** Shared handler for approve/reject so the transition rule cannot drift. */

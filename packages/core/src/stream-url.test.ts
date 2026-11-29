@@ -35,3 +35,8 @@ test('the proxy URL follows the same base rules as any stream URL', () => {
   assert.equal(streamProxyUrl('t1', ''), '/api/v1/stream/t1');
   assert.equal(streamProxyUrl('t1', 'https://music.example/', 'v2'), 'https://music.example/api/v1/stream/t1?variant=v2');
 });
+
+test('a protocol-relative URL inherits the base scheme (http stays http)', () => {
+  assert.equal(resolveStreamUrl('//cdn.example/a.mp3', 'http://localhost:4001'), 'http://cdn.example/a.mp3');
+  assert.equal(resolveStreamUrl('//cdn.example/a.mp3', 'https://music.example'), 'https://cdn.example/a.mp3');
+});

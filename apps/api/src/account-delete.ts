@@ -4,10 +4,11 @@
  * touching the legacy password-based `DELETE /api/v1/auth/account`.
  *
  * Safety model:
- *  - the caller must authenticate with personal access (interactive session, or
- *    a key explicitly granted `personal:read`), exactly like account.ts;
+ *  - the caller must have personal WRITE access (interactive session, or a key
+ *    explicitly granted `personal:write`), exactly like the other mutations;
  *  - an explicit confirmation phrase is required, so a stray DELETE cannot end
- *    an account;
+ *    an account, and an interactive session must also pass step-up (password or
+ *    a current TOTP code) so a stolen session cannot erase the account;
  *  - the only identity used for any write is `user.id` from the session. No
  *    body/param id is ever trusted, so another user's rows cannot be reached;
  *  - every model with a cascading FK from User is removed by `user.delete`
@@ -23,7 +24,8 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { hasPersonalAccess } from './acl';
+import { hasPersonalWrite } from './acl';
+import { requireStepUp } from './step-up';
 
 /** The exact string a client must send to authorise erasure. */
 export const DELETE_CONFIRMATION_PHRASE = 'DELETE MY ACCOUNT';
@@ -118,10 +120,15 @@ export function buildDeletionPlan(userId: string): DeletionPlan {
 export async function registerAccountDeleteRoutes(app: FastifyInstance) {
   app.delete('/api/v1/me/account', async (req, reply) => {
     const user = await userFromRequest(req);
-    if (!user || !hasPersonalAccess(user)) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!user || !hasPersonalWrite(user)) return reply.code(401).send({ error: 'unauthenticated' });
 
     const confirmation = validateDeleteConfirmation(req.body);
     if (!confirmation.ok) return reply.code(400).send({ error: confirmation.error });
+    // The confirmation phrase stops a stray DELETE; step-up stops a stolen
+    // session from erasing the account. Bot keys carry personal:write already.
+    if (user.kind === 'session' && !(await requireStepUp(user.id, req.body))) {
+      return reply.code(403).send({ error: 'برای حذف حساب، رمز عبور یا کد فعلی لازم است.' });
+    }
 
     const plan = buildDeletionPlan(user.id);
     // Explicit (non-cascading) purges and the User deletion are one atomic

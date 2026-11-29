@@ -61,6 +61,84 @@ async function activityFor(userId: string) {
   };
 }
 
+export interface ListenerBadge {
+  id: string;
+  icon: string;
+  title: string;
+  description: string;
+  unlocked: boolean;
+  progress: number;
+  target: number;
+}
+
+/** Real listener milestones computed from the user's PlayEvent ledger. */
+async function badgesFor(userId: string): Promise<ListenerBadge[]> {
+  const events = await prisma.playEvent.findMany({
+    where: { userId },
+    select: {
+      playedAt: true,
+      track: { select: { artistName: true, duration: true } },
+    },
+    take: 5000,
+  });
+
+  const totalPlays = events.length;
+  const distinctArtists = new Set(events.map((e) => e.track?.artistName).filter(Boolean)).size;
+  const nightPlays = events.filter((e) => {
+    const h = e.playedAt.getHours();
+    return h >= 0 && h < 5;
+  }).length;
+  const totalMinutes = Math.floor(events.reduce((acc, e) => acc + (e.track?.duration ?? 0), 0) / 60);
+
+  return [
+    {
+      id: 'first_play',
+      icon: '🎵',
+      title: 'اولین نت',
+      description: 'پخش اولین قطعه در جمیو موزیک',
+      unlocked: totalPlays >= 1,
+      progress: Math.min(totalPlays, 1),
+      target: 1,
+    },
+    {
+      id: 'night_owl',
+      icon: '🦉',
+      title: 'شب‌زنده‌دار',
+      description: 'پخش ۵ قطعه بین نیمه‌شب تا ۵ صبح',
+      unlocked: nightPlays >= 5,
+      progress: Math.min(nightPlays, 5),
+      target: 5,
+    },
+    {
+      id: 'artist_explorer',
+      icon: '🧭',
+      title: 'کاشف ۵۰ هنرمند',
+      description: 'گوش دادن به ۵۰ هنرمند متفاوت',
+      unlocked: distinctArtists >= 50,
+      progress: Math.min(distinctArtists, 50),
+      target: 50,
+    },
+    {
+      id: 'collector_100',
+      icon: '🔥',
+      title: 'شنونده پرشور',
+      description: 'ثبت ۱۰۰ پخش در آرشیو',
+      unlocked: totalPlays >= 100,
+      progress: Math.min(totalPlays, 100),
+      target: 100,
+    },
+    {
+      id: 'marathon_1000m',
+      icon: '⏱️',
+      title: '۱۰۰۰ دقیقه موسیقی',
+      description: 'بیش از ۱۰۰۰ دقیقه گوش دادن به موسیقی',
+      unlocked: totalMinutes >= 1000,
+      progress: Math.min(totalMinutes, 1000),
+      target: 1000,
+    },
+  ];
+}
+
 export async function registerUserRoutes(app: FastifyInstance) {
   const viewerOf = (req: { headers: Record<string, string | string[] | undefined> }): Promise<Viewer> => userFromRequest(req);
 
@@ -110,8 +188,61 @@ export async function registerUserRoutes(app: FastifyInstance) {
       },
       playlists,
       activity: user.showActivity ? await activityFor(user.id) : null,
+      badges: user.showActivity || viewer?.id === user.id ? await badgesFor(user.id) : [],
       isFollowing: Boolean(isFollowing),
       isMe: viewer?.id === user.id,
+    };
+  });
+
+  /** Listener achievement badges (public when showActivity is enabled, or for self). */
+  app.get('/api/v1/users/:id/badges', async (req, reply) => {
+    const viewer = await viewerOf(req);
+    const { id } = req.params as { id: string };
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, showActivity: true } });
+    if (!user) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    if (!user.showActivity && viewer?.id !== user.id) {
+      return { private: true, badges: [] };
+    }
+    return { private: false, badges: await badgesFor(user.id) };
+  });
+
+  /** Personal live radio station: latest & recent tracks played by this user. */
+  app.get('/api/v1/users/:id/radio', async (req, reply) => {
+    const viewer = await viewerOf(req);
+    const { id } = req.params as { id: string };
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, displayName: true, showActivity: true },
+    });
+    if (!user) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    const allowed = user.showActivity || viewer?.id === user.id;
+    if (!allowed) {
+      return { user: { id: user.id, displayName: user.displayName, showActivity: false }, nowPlaying: null, recentTracks: [] };
+    }
+    const events = await prisma.playEvent.findMany({
+      where: { userId: user.id },
+      orderBy: { playedAt: 'desc' },
+      take: 25,
+      include: {
+        track: {
+          select: { id: true, title: true, artistName: true, coverUrl: true, streamUrl: true, duration: true, genre: true },
+        },
+      },
+    });
+    const seen = new Set<string>();
+    const recentTracks: Array<NonNullable<(typeof events)[number]['track']> & { playedAt: string }> = [];
+    for (const ev of events) {
+      if (!ev.track || seen.has(ev.track.id)) continue;
+      seen.add(ev.track.id);
+      recentTracks.push({ ...ev.track, playedAt: ev.playedAt.toISOString() });
+      if (recentTracks.length >= 10) break;
+    }
+    const latest = events[0];
+    const isLive = Boolean(latest && Date.now() - latest.playedAt.getTime() <= 10 * 60_000);
+    return {
+      user: { id: user.id, displayName: user.displayName, showActivity: true },
+      nowPlaying: recentTracks[0] ? { ...recentTracks[0], isLive } : null,
+      recentTracks,
     };
   });
 

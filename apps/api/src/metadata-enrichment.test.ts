@@ -2,9 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LRCLIB_ENDPOINT,
+  LRCLIB_SEARCH_ENDPOINT,
+  LYRICS_OVH_ENDPOINT,
   MUSICBRAINZ_ENDPOINT,
   NO_LYRICS,
   buildLrclibUrl,
+  buildLrclibSearchUrl,
+  buildLyricsOvhUrl,
+  parseLyricsOvhJson,
   parseLrclibJson,
   parseLrcLines,
   fetchLyrics,
@@ -46,6 +51,26 @@ test('buildLrclibUrl omits optional album and duration when absent', () => {
   const url = new URL(buildLrclibUrl({ artistName: 'A', trackName: 'T' }));
   assert.equal(url.searchParams.has('album_name'), false);
   assert.equal(url.searchParams.has('duration'), false);
+});
+
+test('buildLrclibSearchUrl formats query parameter', () => {
+  const url = new URL(buildLrclibSearchUrl({ artistName: 'Ebi', trackName: 'Gole Yakh' }));
+  assert.equal(url.origin + url.pathname, LRCLIB_SEARCH_ENDPOINT);
+  assert.equal(url.searchParams.get('q'), 'Ebi Gole Yakh');
+});
+
+test('buildLyricsOvhUrl and parseLyricsOvhJson correctly parse plain lyrics fallback', () => {
+  const url = buildLyricsOvhUrl({ artistName: 'Adele', trackName: 'Hello' });
+  assert.equal(url, `${LYRICS_OVH_ENDPOINT}/Adele/Hello`);
+
+  const parsed = parseLyricsOvhJson({ lyrics: 'Hello from the other side\nI must have called' });
+  assert.equal(parsed.found, true);
+  assert.equal(parsed.syncedLyrics, null);
+  assert.equal(parsed.plainLyrics, 'Hello from the other side\nI must have called');
+  assert.equal(parsed.lyrics, 'Hello from the other side\nI must have called');
+
+  assert.equal(parseLyricsOvhJson(null).found, false);
+  assert.equal(parseLyricsOvhJson({}).found, false);
 });
 
 test('parseLrclibJson prefers synced lyrics but keeps plain as a fallback', () => {
@@ -142,6 +167,25 @@ test('fetchLyrics returns typed not-found when the fetch is rejected', async () 
   const rejected: FetchLike = async () => { throw new Error('network down'); };
   const result = await fetchLyrics({ artistName: 'A', trackName: 'T' }, { fetch: rejected });
   assert.deepEqual(result, NO_LYRICS);
+});
+
+test('fetchLyrics falls back to lyrics.ovh when LRCLIB has no match', async () => {
+  const customFetch: FetchLike = async (input) => {
+    const url = String(input);
+    if (url.includes('lrclib.net')) {
+      return jsonResponse({ error: 'not found' }, 404);
+    }
+    if (url.includes('lyrics.ovh')) {
+      return jsonResponse({ lyrics: 'Fallback plain words' }, 200);
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const result = await fetchLyrics({ artistName: 'Artist', trackName: 'Track' }, { fetch: customFetch });
+  assert.equal(result.found, true);
+  assert.equal(result.syncedLyrics, null);
+  assert.equal(result.plainLyrics, 'Fallback plain words');
+  assert.equal(result.lyrics, 'Fallback plain words');
 });
 
 test('fetchLyrics treats a body over the shared byte budget as not found', async () => {

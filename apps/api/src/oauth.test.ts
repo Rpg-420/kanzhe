@@ -176,14 +176,14 @@ test('fetchGithubIdentity surfaces token-exchange failures', async () => {
   });
 });
 
-test('fetchGithubIdentity falls back to the profile email and rejects no email', async () => {
+test('fetchGithubIdentity refuses an unverified profile email (account-takeover guard)', async () => {
   const fallback = fakeFetch((url) => {
     if (url === GITHUB_TOKEN_URL) return jsonResponse({ access_token: 't' });
     if (url === GITHUB_EMAILS_URL) return jsonResponse([{ email: 'hidden@x.test', verified: false }]);
     return jsonResponse({ login: 'octo', email: 'PUBLIC@Example.test' });
   });
   assert.deepEqual(await fetchGithubIdentity({ clientId: 'c', clientSecret: 's', redirectUri: null }, 'x', fallback.impl), {
-    ok: true, email: 'public@example.test', displayName: 'octo',
+    ok: false, status: 400, error: 'GitHub account has no email we can use',
   });
 
   const none = fakeFetch((url) => {

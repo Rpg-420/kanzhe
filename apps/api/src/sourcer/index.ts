@@ -8,7 +8,7 @@
  */
 import { prisma } from '../db';
 import { probeStream, slugify } from '../lib';
-import { fetchHtml } from './fetch-html';
+import { fetchHtml, fetchHtmlDetailed } from './fetch-html';
 import { buildTrackSearchText } from '../lib/search-core';
 import { fulfilDownloadTasks } from '../downloads';
 import { dispatchWebhooks } from '../webhooks';
@@ -17,6 +17,7 @@ import {
   SOURCES,
   rjStream,
   extractMp3s,
+  extractInlineTracks,
   extractPostLinks,
   ogImage,
   guessFormat,
@@ -25,6 +26,7 @@ import {
   safeDecode,
   songKey,
   splitArtistTitle,
+  type InlineTrackHint,
   type SourceDef,
 } from '@jamiomusic/sourcer';
 import { CircuitBreakerRegistry, type CircuitSnapshot } from '@jamiomusic/sourcer';
@@ -112,6 +114,10 @@ export async function persist(opts: {
   bitrate?: number;
   sourceUrl?: string;
   sourceId?: string;
+  albumTitle?: string;
+  genre?: string;
+  releaseYear?: number;
+  duration?: number;
 }, deps: PersistDeps = {}): Promise<boolean> {
   const { title, artist, streamUrl, source } = opts;
   if (!title || title.trim().length < 2) return false;
@@ -122,8 +128,28 @@ export async function persist(opts: {
   const db = deps.db ?? prisma;
   let a = await db.artist.findFirst({ where: { name: artist } });
   if (!a) {
-    try { a = await db.artist.create({ data: { name: artist, slug: slugify(artist, 'artist'), avatarUrl: opts.coverUrl ?? null } }); }
-    catch { a = await db.artist.findFirst({ where: { name: artist } }); }
+    const baseSlug = slugify(artist, 'artist');
+    try {
+      a = await db.artist.create({ data: { name: artist, slug: baseSlug, avatarUrl: opts.coverUrl ?? null } });
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'P2002') throw err;
+      // Two different display names can slugify to the same slug. Reuse the
+      // owner of that slug, or append a short suffix — never silently drop the
+      // track because an artist insert collided.
+      const owner = await db.artist.findFirst({ where: { slug: baseSlug } });
+      if (owner) a = owner;
+      else {
+        for (let attempt = 2; attempt <= 10 && !a; attempt += 1) {
+          try {
+            a = await db.artist.create({
+              data: { name: artist, slug: `${baseSlug}-${attempt}`, avatarUrl: opts.coverUrl ?? null },
+            });
+          } catch (retryErr) {
+            if ((retryErr as { code?: string }).code !== 'P2002') throw retryErr;
+          }
+        }
+      }
+    }
   }
   if (!a) return false;
 
@@ -138,16 +164,24 @@ export async function persist(opts: {
     where: { title_artistName: { title: normalizedTitle, artistName: normalizedArtist } },
     update: {
       streamUrl,
-      coverUrl: opts.coverUrl ?? null,
+      ...(opts.coverUrl ? { coverUrl: opts.coverUrl } : {}),
       sourceUrl: opts.sourceUrl ?? null,
       hasMeasuredStream: true,
       searchText,
+      ...(opts.albumTitle ? { albumTitle: opts.albumTitle } : {}),
+      ...(opts.genre ? { genre: opts.genre } : {}),
+      ...(opts.releaseYear ? { releaseYear: opts.releaseYear } : {}),
+      ...(opts.duration && opts.duration > 0 ? { duration: Math.round(opts.duration) } : {}),
     },
     create: {
       slug: baseSlug,
       title: normalizedTitle,
       artistName: normalizedArtist,
       artistId: a.id,
+      albumTitle: opts.albumTitle ?? null,
+      genre: opts.genre ?? null,
+      releaseYear: opts.releaseYear ?? null,
+      duration: opts.duration && opts.duration > 0 ? Math.round(opts.duration) : 0,
       coverUrl: opts.coverUrl ?? null,
       streamUrl,
       qualityBitrate: opts.bitrate ?? 320,
@@ -294,18 +328,36 @@ export function sourceRunHttpStatus(result: SourceRunResult): number {
 const runningSources = new Set<string>();
 
 export async function runSource(key: string, limit = DEFAULT_LIMIT, deps?: CrawlDeps): Promise<SourceRunResult> {
+  const alreadyRunning = (message: string): SourceRunResult => ({
+    seen: 0,
+    saved: 0,
+    ledgerId: '',
+    status: 'ALREADY_RUNNING',
+    blocked: true,
+    reason: 'already-running',
+    message,
+  });
   if (runningSources.has(key)) {
     // Typed, not thrown: the admin route can answer 409 instead of masking a
     // benign double-click as an internal error (see sourceRunHttpStatus).
-    return {
-      seen: 0,
-      saved: 0,
-      ledgerId: '',
-      status: 'ALREADY_RUNNING',
-      blocked: true,
-      reason: 'already-running',
-      message: `منبع «${key}» همین حالا در حال اجراست`,
-    };
+    return alreadyRunning(`منبع «${key}» همین حالا در حال اجراست`);
+  }
+  // The local Set only protects one process. A second replica has its own Set,
+  // so also check the shared ledger: a RUNNING row inside the stale window is
+  // proof that someone is already crawling this source. The stale-row watchdog
+  // closes orphans, so a crash cannot block the source forever.
+  try {
+    const db = deps?.db ?? prisma;
+    const active = await db.ingestJob.count({
+      where: {
+        source: key,
+        status: 'RUNNING',
+        createdAt: { gte: new Date(Date.now() - crawlerTuning.staleRunMs) },
+      },
+    });
+    if (active > 0) return alreadyRunning(`منبع «${key}» در نسخه دیگری در حال اجراست`);
+  } catch {
+    // A ledger outage must not stop a legitimate run; the local guard still holds.
   }
   runningSources.add(key);
   try {
@@ -341,7 +393,7 @@ async function closeLedger(
       await db.ingestJob.update({ where: { id }, data });
       return true;
     } catch (err) {
-      console.warn(`[sourcer] ledger close attempt ${attempt}/${crawlerTuning.ledgerRetries} failed:`, (err as Error)?.message ?? err);
+      console.warn(`[sourcer] ledger close attempt ${attempt}/${crawlerTuning.ledgerRetries} failed:`, (err as { message?: string })?.message ?? err);
       if (attempt < crawlerTuning.ledgerRetries) await sleep(100 * attempt);
     }
   }
@@ -358,7 +410,7 @@ export async function reapStaleRuns(db: typeof prisma = prisma, now: () => numbe
     });
     return res.count;
   } catch (err) {
-    console.warn('[sourcer] stale-ledger watchdog failed:', (err as Error)?.message ?? err);
+    console.warn('[sourcer] stale-ledger watchdog failed:', (err as { message?: string })?.message ?? err);
     return 0;
   }
 }
@@ -393,88 +445,147 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
   const expired = () => now() >= deadlineAt;
 
   try {
-    const listHtml = await page(site.listUrl);
-    if (!listHtml) throw new Error('listing page unreachable');
+    const fetchListing = async (url: string, timeoutMs?: number): Promise<{ html: string | null; reason?: string }> => {
+      if (deps.getHtml) {
+        const html = await deps.getHtml(url);
+        return html ? { html } : { html: null, reason: 'listing page unreachable' };
+      }
+      return fetchHtmlDetailed(url, undefined, timeoutMs);
+    };
 
-    if (site.strategy === 'inline') {
-      // One listing page, many songs: group the page's MP3s by track identity,
-      // then keep the best bitrate found for each. Both the scan and the group
-      // count are capped so a huge page cannot blow up the run.
-      const byKey = new Map<string, string[]>();
-      for (const url of extractMp3s(listHtml).slice(0, MAX_PAGE_MP3S)) {
-        const k = songKey(url);
+    const candidateListUrls = [site.listUrl, ...(site.fallbackListUrls ?? [])];
+    let listHtml: string | null = null;
+    let activeListUrl = site.listUrl;
+    let lastReason = 'listing page unreachable';
+    for (let i = 0; i < candidateListUrls.length; i += 1) {
+      const candidateUrl = candidateListUrls[i]!;
+      const hasMoreFallbacks = i < candidateListUrls.length - 1;
+      // Fail fast on primary URLs when a fast RSS/feed fallback exists; give single-URL slow sites 30s.
+      const timeoutMs = hasMoreFallbacks ? 10_000 : 30_000;
+      const res = await fetchListing(candidateUrl, timeoutMs);
+      if (res.html) {
+        listHtml = res.html;
+        activeListUrl = candidateUrl;
+        break;
+      }
+      if (res.reason) lastReason = res.reason;
+    }
+    if (!listHtml) throw new Error(lastReason);
+
+    const collectInlineGroup = (html: string, byKey: Map<string, InlineTrackHint[]>) => {
+      for (const hint of extractInlineTracks(html).slice(0, MAX_PAGE_MP3S)) {
+        const k = songKey(hint.url);
         if (!k || k.length < 3) continue;
         if (!byKey.has(k) && byKey.size >= MAX_PAGE_GROUPS) break;
         const arr = byKey.get(k) || [];
-        if (!arr.includes(url)) arr.push(url);
+        if (!arr.some((item) => item.url === hint.url)) arr.push(hint);
         byKey.set(k, arr);
       }
-      for (const [k, urls] of byKey.entries()) {
+    };
+
+    const inlineByKey = new Map<string, InlineTrackHint[]>();
+    const isFeedFallback = activeListUrl !== site.listUrl && /\/feed\/?$/i.test(activeListUrl);
+    if (site.strategy === 'inline' || isFeedFallback) {
+      collectInlineGroup(listHtml, inlineByKey);
+      // Paginate (`/page/2/`, `/page/3/`, ...) when requested limit needs more tracks.
+      if (site.strategy === 'inline' && site.paginate && inlineByKey.size < boundedLimit && !expired()) {
+        const base = activeListUrl.replace(/\/+$/, '');
+        for (let pageNum = 2; pageNum <= 5 && inlineByKey.size < boundedLimit && !expired(); pageNum += 1) {
+          if (crawlerTuning.fetchDelayMs > 0) await sleep(crawlerTuning.fetchDelayMs);
+          const nextHtml = await page(`${base}/page/${pageNum}/`);
+          if (!nextHtml) break;
+          const before = inlineByKey.size;
+          collectInlineGroup(nextHtml, inlineByKey);
+          if (inlineByKey.size === before) break;
+        }
+      }
+    }
+
+    // If an inline source fell back to an RSS feed without inline MP3s (e.g. mifamusic/feed),
+    // treat the feed's `<link>` entries as post pages.
+    const usePostCrawl = site.strategy === 'posts'
+      ? inlineByKey.size === 0
+      : (inlineByKey.size === 0 && isFeedFallback);
+
+    if (!usePostCrawl) {
+      for (const [k, hints] of inlineByKey.entries()) {
         if (seen >= boundedLimit || expired()) { timedOut = expired(); if (timedOut) failed += 1; break; }
         seen += 1;
-        const best = pickBestVariant(urls);
+        const best = pickBestVariant(hints.map((h) => h.url));
         if (!best) { failed += 1; continue; }
-        const { artist, title } = splitArtistTitle(k);
+        const matchedHint = hints.find((h) => h.url === best.url) ?? hints[0];
+        const coverUrl = matchedHint?.coverUrl ?? hints.find((h) => h.coverUrl)?.coverUrl;
+        const fallback = splitArtistTitle(k);
+        const artist = matchedHint?.artist || hints.find((h) => h.artist)?.artist || fallback.artist;
+        const title = matchedHint?.title || hints.find((h) => h.title)?.title || fallback.title;
         // One bad item (probe failure, slug collision, DB hiccup) must not abort
         // the rest of the run — count it and keep going.
         try {
-          if (await persistOne({ title, artist, streamUrl: best.url, source: site.key, bitrate: best.bitrate, sourceUrl: site.listUrl })) saved += 1;
+          if (await persistOne({ title, artist, streamUrl: best.url, source: site.key, coverUrl, bitrate: best.bitrate, sourceUrl: activeListUrl })) saved += 1;
           else failed += 1;
         } catch (err) {
           failed += 1;
-          console.warn(`[sourcer] item failed (${k}):`, (err as Error)?.message ?? err);
+          console.warn(`[sourcer] item failed (${k}):`, (err as { message?: string })?.message ?? err);
         }
       }
     } else {
-      const postLinks = extractPostLinks(listHtml, site.postLinkFilter, site.baseUrl).slice(0, boundedLimit);
-      for (const postUrl of postLinks) {
-        if (seen >= boundedLimit) break;
-        seen += 1;
-        // Be polite to the upstream site, and stop the whole crawl at one deadline.
-        if (crawlerTuning.fetchDelayMs > 0) await sleep(crawlerTuning.fetchDelayMs);
-        if (expired()) { timedOut = true; failed += 1; break; }
+      const feedFilter =
+        site.postLinkFilter ??
+        new RegExp(`^${site.baseUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?!feed/?$)[^/]+/?$`, 'i');
+      const postLinks = extractPostLinks(listHtml, feedFilter, site.baseUrl).slice(0, boundedLimit);
+      const concurrency = crawlerTuning.fetchDelayMs > 0 ? 4 : 1;
+      let cursor = 0;
+
+      const processPost = async (postUrl: string) => {
+        if (expired()) { timedOut = true; failed += 1; return; }
         const html = await page(postUrl);
-        if (!html) { failed += 1; continue; }
+        if (!html) { failed += 1; return; }
 
         if (site.key === 'radiojavan') {
           const post = parseRadioJavanPost(html, postUrl);
-          if (!post) { failed += 1; continue; }
-          // RadioJavan's measured deterministic pattern — probeStream validates it.
+          if (!post) { failed += 1; return; }
           try {
             if (await persistOne({ title: post.title, artist: post.artist, streamUrl: rjStream(post.slug), source: site.key, coverUrl: post.cover, bitrate: 320, sourceUrl: postUrl, sourceId: `rj-${post.slug}` })) saved += 1;
             else failed += 1;
           } catch (err) {
             failed += 1;
-            console.warn(`[sourcer] item failed (${postUrl}):`, (err as Error)?.message ?? err);
+            console.warn(`[sourcer] item failed (${postUrl}):`, (err as { message?: string })?.message ?? err);
           }
-          continue;
+          return;
         }
 
-        // nex1 / irmusic: one song per post page; highest-bitrate MP3 wins.
-        // Parsing stays inside the per-item guard so one malformed filename
-        // cannot abort the rest of the batch.
+        // nex1 / irmusic / mifa: one song per post page; highest-bitrate MP3 wins.
         try {
           const best = pickBestVariant(extractMp3s(html));
-          if (!best) { failed += 1; continue; }
-          // A media URL may carry ?token or #fragment: strip both before
-          // deriving the filename (URL.pathname), or the title ends up with
-          // the query string glued to it.
+          if (!best) { failed += 1; return; }
           const parsed = splitArtistTitle(safeDecode(mediaFilename(best.url).replace(/\.mp3$/i, '')));
           if (await persistOne({ title: parsed.title, artist: parsed.artist, streamUrl: best.url, source: site.key, coverUrl: ogImage(html), bitrate: best.bitrate, sourceUrl: postUrl })) saved += 1;
           else failed += 1;
         } catch (err) {
           failed += 1;
-          console.warn(`[sourcer] item failed (${postUrl}):`, (err as Error)?.message ?? err);
+          console.warn(`[sourcer] item failed (${postUrl}):`, (err as { message?: string })?.message ?? err);
         }
-      }
+      };
+
+      const workers = Array.from({ length: Math.min(concurrency, Math.max(1, postLinks.length)) }, async () => {
+        while (cursor < postLinks.length && !expired()) {
+          const idx = cursor;
+          cursor += 1;
+          const postUrl = postLinks[idx]!;
+          seen += 1;
+          if (crawlerTuning.fetchDelayMs > 0 && idx > 0) await sleep(crawlerTuning.fetchDelayMs);
+          await processPost(postUrl);
+        }
+      });
+      await Promise.all(workers);
     }
     message = `${saved}/${seen} ذخیره شد${failed ? ` — ${failed} خطا` : ''}${timedOut ? ' — مهلت جستجو به پایان رسید' : ''}`;
     // A run that saved nothing out of N (or lost items to skips/deadline) is not
     // "completed": the ledger is what the panel and webhook report.
     status = runStatus(seen, saved, failed, timedOut);
-  } catch (err: any) {
+  } catch (err: unknown) {
     status = 'FAILED';
-    message = err?.message || String(err);
+    message = (err as { message?: string })?.message || String(err);
   }
 
   // Retry the final write; if every attempt fails the row is left RUNNING and
@@ -486,12 +597,12 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
   // satisfy, then tell subscribers. Neither step may fail the ingest itself.
   try {
     await (deps.fulfil ?? fulfilDownloadTasks)();
-  } catch (err: any) {
-    console.warn('[sourcer] fulfil watcher failed:', err?.message ?? err);
+  } catch (err: unknown) {
+    console.warn('[sourcer] fulfil watcher failed:', (err as { message?: string })?.message ?? err);
   }
   const event = ingestEventForStatus(status);
   void dispatch(event, { source: key, seen, saved, failed, status, message, ledgerId: ledger.id })
-    .catch((err) => console.warn('[sourcer] webhook dispatch failed:', (err as Error)?.message ?? err));
+    .catch((err) => console.warn('[sourcer] webhook dispatch failed:', (err as { message?: string })?.message ?? err));
 
   return { seen, saved, ledgerId: ledger.id, status };
 }
@@ -552,7 +663,7 @@ export async function registerSourceBreakerRoutes(app: FastifyInstance, deps: Br
     if (!resetSourceBreaker(key)) return reply.code(404).send({ error: 'unknown source breaker' });
     const after = sourceBreakerBoard()[key] ?? null;
     await audit(req, 'source.breaker.reset', { type: 'source', id: key }, before, after)
-      .catch((err) => console.warn('[sourcer] breaker reset audit failed:', (err as Error)?.message ?? err));
+      .catch((err) => console.warn('[sourcer] breaker reset audit failed:', (err as { message?: string })?.message ?? err));
     return { ok: true, key };
   });
 }

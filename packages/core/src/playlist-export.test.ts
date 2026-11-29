@@ -28,3 +28,12 @@ test('newlines in titles or URLs cannot forge extra entries', () => {
   assert.equal(lines[1], '#EXTINF:0,A B - evil #EXTINF:999,fake');
   assert.equal(lines[2], 'https://cdn/x.mp3 https://evil');
 });
+test('a non-finite duration never leaks NaN into EXTINF', () => {
+  const m3u = buildM3U([
+    { title: 'T', artistName: 'A', duration: Number.NaN, streamUrl: 'https://cdn/x.mp3' },
+    { title: 'U', artistName: 'B', duration: Number.POSITIVE_INFINITY, streamUrl: 'https://cdn/y.mp3' },
+  ]);
+  const lines = m3u.trimEnd().split('\n');
+  assert.equal(lines[1], '#EXTINF:0,A - T');
+  assert.equal(lines[3], '#EXTINF:0,B - U');
+});

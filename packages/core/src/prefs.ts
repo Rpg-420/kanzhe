@@ -15,6 +15,18 @@ export interface EqBands {
 
 export const EQ_FLAT: EqBands = { low: 0, mid: 0, high: 0 };
 
+/** Curated EQ presets across musical styles and listening environments. */
+export const EQ_PRESETS: Record<string, EqBands> = {
+  flat: EQ_FLAT,
+  bass_boost: { low: 7, mid: 1, high: -1 },
+  vocal: { low: -2, mid: 5, high: 3 },
+  rock: { low: 5, mid: -1, high: 4 },
+  pop: { low: 2, mid: 4, high: 2 },
+  acoustic: { low: 3, mid: 2, high: 4 },
+  electronic: { low: 6, mid: 0, high: 5 },
+};
+export type EqPresetName = keyof typeof EQ_PRESETS;
+
 /** The EQ is a ±12 dB three-band shelf/peak chain; anything outside is noise. */
 export const EQ_BAND_LIMIT = 12;
 
@@ -26,10 +38,16 @@ export const THEMES = ['default', 'oled'] as const;
 export type ThemePref = (typeof THEMES)[number];
 export const DEFAULT_THEME: ThemePref = 'default';
 
+export const GRAPHIC_EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
+export type GraphicEqBands = [number, number, number, number, number, number, number, number, number, number];
+export const DEFAULT_GRAPHIC_EQ: GraphicEqBands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
 export interface AudioPrefs {
   crossfade: number;
   eqOn: boolean;
   bands: EqBands;
+  graphicBands?: GraphicEqBands;
+  spatialAudio?: boolean;
   /** Loudness normalisation — on unless the listener turned it off. */
   normalise: boolean;
   /** Palette choice; anything unrecognised (or older saved prefs) is `default`. */
@@ -40,6 +58,8 @@ export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   crossfade: 0,
   eqOn: false,
   bands: EQ_FLAT,
+  graphicBands: DEFAULT_GRAPHIC_EQ,
+  spatialAudio: false,
   normalise: true,
   theme: DEFAULT_THEME,
 };
@@ -71,6 +91,10 @@ export function sanitizeAudioPrefs(
     // An older save has no `theme`, a hand-edited one may hold anything: only
     // the two known palettes survive, everything else is the default.
     theme: THEMES.includes(prefs.theme as ThemePref) ? (prefs.theme as ThemePref) : DEFAULT_THEME,
+    spatialAudio: prefs.spatialAudio === true,
+    graphicBands: Array.isArray(prefs.graphicBands) && prefs.graphicBands.length === 10
+      ? (prefs.graphicBands.map(clampEqBand) as GraphicEqBands)
+      : DEFAULT_GRAPHIC_EQ,
     bands: {
       low: clampEqBand(bandsRaw.low),
       mid: clampEqBand(bandsRaw.mid),

@@ -16,6 +16,7 @@ export * from './cover-color';
 export * from './loudness';
 export * from './waveform-crossfade';
 export * from './gapless';
+export * from './dj-transition';
 
 import { faNum, type Locale } from './i18n';
 
@@ -35,6 +36,8 @@ export interface Track {
   title: string;
   artistName: string;
   albumTitle?: string;
+  genre?: string | null;
+  releaseYear?: number | null;
   coverUrl: string;
   streamUrl: string;
   duration: number;

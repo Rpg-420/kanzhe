@@ -14,7 +14,10 @@
 import { safeFetch } from './lib/safe-fetch';
 
 export const LRCLIB_ENDPOINT = 'https://lrclib.net/api/get';
+export const LRCLIB_SEARCH_ENDPOINT = 'https://lrclib.net/api/search';
+export const LYRICS_OVH_ENDPOINT = 'https://api.lyrics.ovh/v1';
 export const MUSICBRAINZ_ENDPOINT = 'https://musicbrainz.org/ws/2/release/';
+export const MUSICBRAINZ_RECORDING_ENDPOINT = 'https://musicbrainz.org/ws/2/recording/';
 
 const LRCLIB_UA = 'JamioMusic/0.1 (https://github.com/)';
 // MusicBrainz requires a contactable User-Agent on every request.
@@ -74,6 +77,33 @@ export function buildLrclibUrl(params: LyricsParams): string {
   return url.toString();
 }
 
+/** Build the LRCLIB search query URL when exact match misses. */
+export function buildLrclibSearchUrl(params: LyricsParams): string {
+  const url = new URL(LRCLIB_SEARCH_ENDPOINT);
+  url.searchParams.set('q', `${params.artistName} ${params.trackName}`.trim());
+  return url.toString();
+}
+
+/** Build the lyrics.ovh free public API URL for plain lyrics fallback. */
+export function buildLyricsOvhUrl(params: LyricsParams): string {
+  return `${LYRICS_OVH_ENDPOINT}/${encodeURIComponent(params.artistName.trim())}/${encodeURIComponent(params.trackName.trim())}`;
+}
+
+/** Parse a response from lyrics.ovh (`{ lyrics: string }`). */
+export function parseLyricsOvhJson(data: unknown): LyricsResult {
+  const body = asObject(data);
+  if (!body) return { ...NO_LYRICS };
+  const lyrics = asString(body.lyrics);
+  if (!lyrics) return { ...NO_LYRICS };
+  const cleaned = lyrics.trim();
+  return {
+    syncedLyrics: null,
+    plainLyrics: cleaned,
+    lyrics: cleaned,
+    found: cleaned.length > 0,
+  };
+}
+
 /** Normalize a parsed LRCLIB response (single object or search-style array). */
 export function parseLrclibJson(data: unknown): LyricsResult {
   const first = Array.isArray(data) ? data[0] : data;
@@ -127,25 +157,68 @@ export function parseLrcLines(raw: string | null | undefined): LrcCue[] {
 }
 
 /**
- * Fetch and parse LRCLIB lyrics. Every failure mode — transport rejection,
- * timeout, non-ok status, a body over the shared byte budget, malformed JSON —
- * resolves to the typed "not found" result instead of throwing at the caller.
+ * Fetch lyrics through a multi-tier cascade (inspired by unstream):
+ * 1. Primary: LRCLIB exact get (synced LRC)
+ * 2. Fallback 1: LRCLIB search query (synced or plain)
+ * 3. Fallback 2: lyrics.ovh free public API (plain text)
+ * Every failure mode resolves gracefully to the typed "not found" result.
  */
 export async function fetchLyrics(params: LyricsParams, deps: FetchDeps = {}): Promise<LyricsResult> {
+  const fetcher = deps.fetch ?? safeFetch;
+  const headers = { 'User-Agent': deps.userAgent ?? LRCLIB_UA };
+
+  // Tier 1: LRCLIB exact get
   try {
-    const res = await (deps.fetch ?? safeFetch)(buildLrclibUrl(params), {
-      headers: { 'User-Agent': deps.userAgent ?? LRCLIB_UA },
+    const res = await fetcher(buildLrclibUrl(params), {
+      headers,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) {
+    if (res.ok) {
+      const data: unknown = await res.json();
+      const parsed = parseLrclibJson(data);
+      if (parsed.found) return parsed;
+    } else {
       await res.body?.cancel().catch(() => undefined);
-      return { ...NO_LYRICS };
     }
-    const data: unknown = await res.json();
-    return parseLrclibJson(data);
   } catch {
-    return { ...NO_LYRICS };
+    // Proceed to tier 2
   }
+
+  // Tier 2: LRCLIB search query
+  try {
+    const res = await fetcher(buildLrclibSearchUrl(params), {
+      headers,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (res.ok) {
+      const data: unknown = await res.json();
+      const parsed = parseLrclibJson(data);
+      if (parsed.found) return parsed;
+    } else {
+      await res.body?.cancel().catch(() => undefined);
+    }
+  } catch {
+    // Proceed to tier 3
+  }
+
+  // Tier 3: lyrics.ovh fallback
+  try {
+    const res = await fetcher(buildLyricsOvhUrl(params), {
+      headers,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (res.ok) {
+      const data: unknown = await res.json();
+      const parsed = parseLyricsOvhJson(data);
+      if (parsed.found) return parsed;
+    } else {
+      await res.body?.cancel().catch(() => undefined);
+    }
+  } catch {
+    // All tiers exhausted
+  }
+
+  return { ...NO_LYRICS };
 }
 
 /* ── MusicBrainz-style release fields ────────────────────────────────────── */
@@ -196,6 +269,18 @@ export function buildMusicBrainzUrl(params: ReleaseParams): string {
   return url.toString();
 }
 
+/** Build a MusicBrainz `recording` search URL (JSON, single result). */
+export function buildMusicBrainzRecordingUrl(params: ReleaseParams): string {
+  const parts: string[] = [];
+  if (params.artist) parts.push(`artist:"${escapeLucene(params.artist)}"`);
+  if (params.title) parts.push(`recording:"${escapeLucene(params.title)}"`);
+  const url = new URL(MUSICBRAINZ_RECORDING_ENDPOINT);
+  url.searchParams.set('query', parts.join(' AND ') || '*:*');
+  url.searchParams.set('fmt', 'json');
+  url.searchParams.set('limit', '1');
+  return url.toString();
+}
+
 /**
  * Normalize a MusicBrainz release (or a `{ releases: [...] }` search response)
  * into a flat shape the app can store. Returns `null` for empty/invalid input,
@@ -203,7 +288,13 @@ export function buildMusicBrainzUrl(params: ReleaseParams): string {
  */
 export function parseMusicBrainzRelease(data: unknown): MusicRelease | null {
   const top = asObject(data);
-  const source = top && Array.isArray(top.releases) ? top.releases[0] : data;
+  let source = top && Array.isArray(top.releases) ? top.releases[0] : data;
+  if (!source && top && Array.isArray(top.recordings) && top.recordings[0]) {
+    const rec = asObject(top.recordings[0]);
+    if (rec && Array.isArray(rec.releases) && rec.releases[0]) {
+      source = rec.releases[0];
+    }
+  }
   const release = asObject(source);
   if (!release || (!release.id && !release.title)) return null;
 
@@ -263,18 +354,40 @@ export function parseMusicBrainzRelease(data: unknown): MusicRelease | null {
  * on any fetch/parse failure (transport, timeout, byte budget, bad JSON).
  */
 export async function fetchRelease(params: ReleaseParams, deps: FetchDeps = {}): Promise<MusicRelease | null> {
+  const doFetch = deps.fetch ?? safeFetch;
+  const headers = { 'User-Agent': deps.userAgent ?? MUSICBRAINZ_UA };
   try {
-    const res = await (deps.fetch ?? safeFetch)(buildMusicBrainzUrl(params), {
-      headers: { 'User-Agent': deps.userAgent ?? MUSICBRAINZ_UA },
+    const res = await doFetch(buildMusicBrainzUrl(params), {
+      headers,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) {
+    if (res.ok) {
+      const data: unknown = await res.json();
+      const parsed = parseMusicBrainzRelease(data);
+      if (parsed) return parsed;
+    } else {
       await res.body?.cancel().catch(() => undefined);
+    }
+  } catch {
+    // Release lookup failed; attempt fallback below
+  }
+
+  // Fallback: search as a recording if release title did not match an album
+  if (params.title) {
+    try {
+      const recRes = await doFetch(buildMusicBrainzRecordingUrl(params), {
+        headers,
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (recRes.ok) {
+        const data: unknown = await recRes.json();
+        return parseMusicBrainzRelease(data);
+      }
+      await recRes.body?.cancel().catch(() => undefined);
+    } catch {
       return null;
     }
-    const data: unknown = await res.json();
-    return parseMusicBrainzRelease(data);
-  } catch {
-    return null;
   }
+
+  return null;
 }

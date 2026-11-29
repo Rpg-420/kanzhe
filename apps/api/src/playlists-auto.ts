@@ -1,4 +1,6 @@
+import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
+import { requirePermission } from './acl';
 
 /**
  * Auto-curated playlists (docs/ADMIN.md §3). Aggregates **real** PlayEvents into
@@ -63,4 +65,113 @@ export async function generateAutoPlaylists(): Promise<Array<{ kind: AutoKind; t
     if (r) out.push(r);
   }
   return out;
+}
+
+const SMART_MOODS: Array<{ kind: string; title: string; keywords: string[] }> = [
+  { kind: 'persian_pop_hits', title: 'پاپ ایرانی برتر (هوشمند)', keywords: ['پاپ', 'persian pop', 'محسن یگانه', 'چاوشی', 'شادمهر', 'بهنام بانی', 'بابک جهانبخش', 'عسگری', 'فرزاد فرخ', 'آصف آریا', 'moein', 'yeganeh', 'chavoshi', 'shadmehr'] },
+  { kind: 'persian_rap', title: 'رپ و هیپ‌هاپ فارسی (هوشمند)', keywords: ['رپ', 'هیپ', 'خلسه', 'تتلو', 'یاس', 'پیشرو', 'حصین', 'شایع', 'اپیکور', 'بهرام', 'khalse', 'yas', 'pishro', 'tataloo', 'shaye', 'rap', 'hip'] },
+  { kind: 'persian_nostalgia', title: 'نوستالژی و خاطره‌انگیز ایرانی (هوشمند)', keywords: ['هایده', 'معین', 'ابی', 'داریوش', 'گوگوش', 'مهستی', 'ستار', 'سنتی', 'شجریان', 'haydeh', 'moein', 'ebi', 'dariush', 'googoosh', 'nostalg'] },
+  { kind: 'persian_party', title: 'دورهمی و شاد ایرانی (هوشمند)', keywords: ['شاد', 'ریمیکس', 'بندری', '۶و۸', 'انرژی', 'باشگاه', 'remix', 'dance', 'party', 'club', 'dj'] },
+  { kind: 'persian_night', title: 'شبانه و دلتنگی فارسی (هوشمند)', keywords: ['شب', 'باران', 'پاییز', 'غمگین', 'دلتنگ', 'آرام', 'گیتار', 'پیانو', 'chill', 'calm', 'night', 'acoustic'] },
+  { kind: 'mood_drive', title: 'جاده و رانندگی (هوشمند)', keywords: ['pop', 'rock', 'drive', 'road', 'پاپ', 'جاده', 'سفر'] },
+];
+
+async function upsertAutoPlaylist(ownerId: string, kind: string, title: string, trackIds: string[]) {
+  if (trackIds.length === 0) return null;
+  const cover = (await prisma.track.findUnique({ where: { id: trackIds[0] }, select: { coverUrl: true } }))?.coverUrl ?? null;
+  const lockId = [...`auto:${kind}`].reduce((hash, ch) => (hash * 31 + ch.charCodeAt(0)) | 0, 0);
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockId})`;
+    const existing = await tx.playlist.findFirst({ where: { isAuto: true, autoKind: kind }, select: { id: true } });
+    const playlist = existing
+      ? await tx.playlist.update({ where: { id: existing.id }, data: { title, coverUrl: cover, isPublic: true, description: DESCRIPTION } })
+      : await tx.playlist.create({
+          data: { ownerId, title, description: DESCRIPTION, isPublic: true, coverUrl: cover, isAuto: true, autoKind: kind },
+        });
+    await tx.playlistItem.deleteMany({ where: { playlistId: playlist.id } });
+    await tx.playlistItem.createMany({
+      data: trackIds.map((trackId, i) => ({ playlistId: playlist.id, trackId, position: i })),
+      skipDuplicates: true,
+    });
+  });
+  return { kind, title, trackCount: trackIds.length };
+}
+
+/**
+ * Generates & refreshes smart auto-playlists by Mood and Top Genres from the
+ * live track catalog (no play-history required).
+ */
+export async function generateSmartCatalogPlaylists() {
+  const owner =
+    (await prisma.user.findFirst({ where: { role: 'superadmin' }, orderBy: { createdAt: 'asc' } })) ??
+    (await prisma.user.findFirst({ orderBy: { createdAt: 'asc' } }));
+  if (!owner) return [];
+
+  const allTracks = await prisma.track.findMany({
+    select: { id: true, title: true, artistName: true, genre: true, searchText: true, createdAt: true },
+    orderBy: { createdAt: 'desc' },
+    take: 500,
+  });
+  if (allTracks.length === 0) return [];
+
+  const results: Array<{ kind: string; title: string; trackCount: number }> = [];
+
+  for (const mood of SMART_MOODS) {
+    const matched = allTracks
+      .filter((t) => {
+        const hay = `${t.title} ${t.artistName} ${t.genre ?? ''} ${t.searchText ?? ''}`.toLowerCase();
+        return mood.keywords.some((kw) => hay.includes(kw));
+      })
+      .slice(0, 20)
+      .map((t) => t.id);
+    if (matched.length >= 2) {
+      const saved = await upsertAutoPlaylist(owner.id, mood.kind, mood.title, matched);
+      if (saved) results.push(saved);
+    }
+  }
+
+  // Top genres from catalog
+  const byGenre = new Map<string, string[]>();
+  for (const t of allTracks) {
+    const g = t.genre?.trim();
+    if (!g) continue;
+    const list = byGenre.get(g) ?? [];
+    if (list.length < 20) {
+      list.push(t.id);
+      byGenre.set(g, list);
+    }
+  }
+  const topGenres = [...byGenre.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 4);
+  for (const [genre, ids] of topGenres) {
+    if (ids.length >= 2) {
+      const kind = `genre_${genre.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]+/g, '_')}`;
+      const saved = await upsertAutoPlaylist(owner.id, kind, `برترین‌های سبک ${genre}`, ids);
+      if (saved) results.push(saved);
+    }
+  }
+
+  // Time-of-day dynamic mix (Morning / Afternoon / Night)
+  const hour = new Date().getHours();
+  const dailyTitle =
+    hour < 12 ? 'میکس صبحگاهی (هوشمند)' : hour < 18 ? 'میکس عصرگاهی (هوشمند)' : 'میکس شبانه (هوشمند)';
+  const dailyIds = allTracks.slice(0, 15).map((t) => t.id);
+  const dailySaved = await upsertAutoPlaylist(owner.id, 'daily_mix', dailyTitle, dailyIds);
+  if (dailySaved) results.push(dailySaved);
+
+  // Fallback general mix if catalog has tracks
+  const recentIds = allTracks.slice(0, 20).map((t) => t.id);
+  const recentSaved = await upsertAutoPlaylist(owner.id, 'fresh_drops', 'تازه‌های برگزیده آرشیو', recentIds);
+  if (recentSaved) results.push(recentSaved);
+
+  return results;
+}
+
+export async function registerAutoPlaylistRoutes(app: FastifyInstance) {
+  app.post('/api/v1/admin/playlists/auto-smart', async (req, reply) => {
+    if (!(await requirePermission(req, 'tracks', 'write'))) {
+      return reply.code(403).send({ error: 'forbidden' });
+    }
+    const playlists = await generateSmartCatalogPlaylists();
+    return { ok: true, generated: playlists.length, playlists };
+  });
 }

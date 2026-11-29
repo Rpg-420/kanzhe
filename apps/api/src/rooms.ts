@@ -3,7 +3,20 @@ import crypto from 'node:crypto';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
-import { advanceRoomQueue, appendRoomQueueItem, broadcastRoom, broadcastRoomMessage, closeSocketsForUser, isMemberMuted, isMemberOnline, setMemberMuted, clearRoomMutes } from './rooms-ws';
+import {
+  advanceRoomQueue,
+  appendRoomQueueItem,
+  broadcastRoom,
+  broadcastRoomMessage,
+  closeSocketsForUser,
+  isMemberMuted,
+  isMemberOnline,
+  setMemberMuted,
+  clearRoomMutes,
+  getQueueItemVotes,
+  hasUserVoted,
+  toggleQueueVote,
+} from './rooms-ws';
 import { publishRoomEvent } from './room-bus';
 
 /**
@@ -171,16 +184,29 @@ export async function registerRoomRoutes(app: FastifyInstance) {
           createdAt: message.createdAt.toISOString(),
           user: message.user,
         })),
-        queue: room.queue.map((q) => ({
-          id: q.id,
-          startedAt: q.startedAt?.toISOString() ?? null,
-          track: {
-            id: q.track.id, title: q.track.title, artistName: q.track.artistName,
-            coverUrl: q.track.coverUrl, streamUrl: q.track.streamUrl, duration: q.track.duration,
-          },
-          addedBy: q.addedBy.displayName,
-          addedById: q.addedById,
-        })),
+        queue: (() => {
+          const unplayed = room.queue;
+          const currentItem = unplayed[0];
+          const upcoming = unplayed.slice(1).sort((a, b) => {
+            const vA = getQueueItemVotes(a.id);
+            const vB = getQueueItemVotes(b.id);
+            if (vB !== vA) return vB - vA;
+            return a.position - b.position;
+          });
+          const orderedQueue = currentItem ? [currentItem, ...upcoming] : [];
+          return orderedQueue.map((q) => ({
+            id: q.id,
+            startedAt: q.startedAt?.toISOString() ?? null,
+            track: {
+              id: q.track.id, title: q.track.title, artistName: q.track.artistName,
+              coverUrl: q.track.coverUrl, streamUrl: q.track.streamUrl, duration: q.track.duration,
+            },
+            addedBy: q.addedBy.displayName,
+            addedById: q.addedById,
+            votes: getQueueItemVotes(q.id),
+            voted: hasUserVoted(q.id, user.id),
+          }));
+        })(),
       },
     };
   });
@@ -253,6 +279,20 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     const item = await appendRoomQueueItem(member.roomId, track.id, user.id);
     await broadcastRoom(member.roomId);
     return { item };
+  });
+
+  /** Party Mode: Vote up/down on a room queue item. */
+  app.post('/api/v1/rooms/queue/:itemId/vote', async (req, reply) => {
+    const user = await writer(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const member = await prisma.roomMember.findUnique({ where: { userId: user.id } });
+    if (!member) return reply.code(400).send({ error: 'در اتاقی نیستی.' });
+    const { itemId } = req.params as { itemId: string };
+    const queueItem = await prisma.roomQueueItem.findUnique({ where: { id: itemId } });
+    if (!queueItem || queueItem.roomId !== member.roomId) return reply.code(404).send({ error: 'آیتم صف پیدا نشد.' });
+    const voteRes = toggleQueueVote(itemId, user.id);
+    await broadcastRoom(member.roomId);
+    return { ok: true, ...voteRes };
   });
 
   /** Host marks the front item played ⇒ everyone advances together (poll sync). */

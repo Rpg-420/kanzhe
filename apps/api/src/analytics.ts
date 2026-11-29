@@ -143,4 +143,75 @@ export async function registerAnalyticsRoutes(app: FastifyInstance) {
       byDay: fillDays(byDayRows.map((row) => ({ day: row.day, plays: Number(row.plays) })), 14),
     };
   });
+
+  /** Retention & Engagement Insights: prime-time hours, like-to-play ratio, top followed artists. */
+  app.get('/api/v1/admin/analytics/retention', async (req, reply) => {
+    if (!(await requirePermission(req, 'analytics', 'read'))) {
+      return reply.code(403).send({ error: 'unauthorized' });
+    }
+
+    const [hourRows, engagedRows, topFollowed] = await Promise.all([
+      prisma.$queryRaw<Array<{ hour: number; plays: number }>>`
+        SELECT EXTRACT(HOUR FROM "playedAt")::int AS hour, COUNT(*)::int AS plays
+        FROM "PlayEvent"
+        GROUP BY 1
+        ORDER BY 1
+      `,
+      prisma.$queryRaw<Array<{ id: string; title: string; artistName: string; plays: number; likes: number }>>`
+        SELECT
+          t.id,
+          t.title,
+          t."artistName",
+          COUNT(DISTINCT p.id)::int AS plays,
+          COUNT(DISTINCT l."userId")::int AS likes
+        FROM "Track" t
+        LEFT JOIN "PlayEvent" p ON p."trackId" = t.id
+        LEFT JOIN "Like" l ON l."trackId" = t.id
+        GROUP BY t.id
+        HAVING COUNT(DISTINCT p.id) > 0
+        ORDER BY (COUNT(DISTINCT l."userId")::float / GREATEST(COUNT(DISTINCT p.id), 1)) DESC, COUNT(DISTINCT p.id) DESC
+        LIMIT 10
+      `,
+      prisma.artist.findMany({
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          _count: { select: { follows: true, tracks: true } },
+        },
+        orderBy: { follows: { _count: 'desc' } },
+        take: 10,
+      }),
+    ]);
+
+    const byHour = Array.from({ length: 24 }, (_, hour) => {
+      const hit = hourRows.find((r) => Number(r.hour) === hour);
+      return { hour, plays: hit ? Number(hit.plays) : 0 };
+    });
+
+    const engagementTop = engagedRows.map((row) => {
+      const plays = Number(row.plays);
+      const likes = Number(row.likes);
+      return {
+        id: row.id,
+        title: row.title,
+        artistName: row.artistName,
+        plays,
+        likes,
+        likeRatioPercent: plays > 0 ? Math.min(100, Math.round((likes / plays) * 100)) : 0,
+      };
+    });
+
+    return {
+      byHour,
+      engagementTop,
+      topFollowedArtists: topFollowed.map((a) => ({
+        id: a.id,
+        name: a.name,
+        slug: a.slug,
+        followers: a._count.follows,
+        tracks: a._count.tracks,
+      })),
+    };
+  });
 }

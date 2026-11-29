@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest, type AuthedUser } from './auth';
+import { getConfigValueCached } from './lib/config-cache';
 
 /**
  * Per-module ACL (docs/ADMIN.md §1). A role is granted `read`/`write` on a set
@@ -108,8 +109,9 @@ export async function requirePermission(
   // cycle (config.ts already imports this module for its own routes). API keys
   // are bots by construction and cannot enrol in TOTP, so they are exempt.
   if (user.kind === 'session' && (TOTP_REQUIRED_ROLES as readonly string[]).includes(user.role) && !user.totpEnabled) {
-    const flag = await prisma.config.findUnique({ where: { key: 'require2FAForAdmin' }, select: { value: true } });
-    if (flag?.value === 'true') return null;
+    const flag = await getConfigValueCached('require2FAForAdmin', async () =>
+      (await prisma.config.findUnique({ where: { key: 'require2FAForAdmin' }, select: { value: true } }))?.value);
+    if (flag === 'true') return null;
   }
   return user;
 }

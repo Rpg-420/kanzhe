@@ -10,39 +10,57 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  displayName  String
-  passwordHash String
-  role         String   @default("user") // user | editor | moderator | superadmin
-  /** Opt-in: show likes/plays on the public profile and in followers' feeds. */
-  showActivity Boolean  @default(false)
-  /** TOTP enrolment for the admin console; null until confirmed. */
-  totpSecret   String?
-  totpEnabled  Boolean  @default(false)
-  createdAt    DateTime @default(now())
-  sessions     Session[]
-  playlists    Playlist[]
-  playEvents   PlayEvent[]
-  likes        Like[]
-  follows      ArtistFollow[]
-  roomsHosted  Room[]
-  roomMembership RoomMember?
-  roomAdds     RoomQueueItem[]
-  deviceSync   DeviceSync?
-  apiKeys      ApiKey[]
-  profiles     Profile[]
-  following    UserFollow[] @relation("UserFollowing")
-  followers    UserFollow[] @relation("UserFollowers")
-  playlistMemberships PlaylistMember[]
-  playlistReactions PlaylistReaction[]
+  id                   String                @id @default(uuid())
+  email                String                @unique
+  username             String?               @unique
+  googleId             String?               @unique
+  telegramId           String?               @unique
+  displayName          String
+  passwordHash         String
+  role                 String                @default("user") // user | editor | moderator | superadmin
+  /**
+   * Opt-in: show likes/plays on the public profile and in followers' feeds.
+   */
+  showActivity         Boolean               @default(false)
+  /**
+   * TOTP enrolment for the admin console; null until confirmed.
+   * PLAINTEXT AT REST: this stores the raw TOTP seed. The schema cannot encrypt
+   * it — a future application-level credential-encryption pass (backend-owned)
+   * must wrap it before any type/column change is made. Kept as-is here.
+   */
+  totpSecret           String?
+  totpEnabled          Boolean               @default(false)
+  createdAt            DateTime              @default(now())
+  sessions             Session[]
+  playlists            Playlist[]
+  playEvents           PlayEvent[]
+  likes                Like[]
+  follows              ArtistFollow[]
+  roomsHosted          Room[]
+  roomMembership       RoomMember?
+  roomAdds             RoomQueueItem[]
+  deviceSync           DeviceSync?
+  apiKeys              ApiKey[]
+  profiles             Profile[]
+  following            UserFollow[]          @relation("UserFollowing")
+  followers            UserFollow[]          @relation("UserFollowers")
+  playlistMemberships  PlaylistMember[]
+  playlistReactions    PlaylistReaction[]
   podcastSubscriptions PodcastSubscription[]
-  roomMessages RoomMessage[]
-  scrobbles    Scrobble[]
-  trackComments TrackComment[]
-  playlistRules PlaylistRule[]
-  telegramLinks TelegramLink[]
-  lastfmLink   LastfmLink?
+  roomMessages         RoomMessage[]
+  scrobbles            Scrobble[]
+  trackComments        TrackComment[]
+  playlistRules        PlaylistRule[]
+  telegramLinks        TelegramLink[]
+  /**
+   * One-time Telegram deep-link tokens; cascade with the account.
+   */
+  telegramLinkTokens   TelegramLinkToken[]
+  lastfmLink           LastfmLink?
+  /**
+   * Approvals this admin decided, via Approval.approvedBy (SetNull).
+   */
+  approvalsDecided     Approval[]            @relation("ApprovalApprovedBy")
 }
 
 /**
@@ -74,65 +92,92 @@ model Session {
 }
 
 model Artist {
-  id        String  @id @default(uuid())
-  name      String  @unique
-  slug      String  @unique
+  id        String         @id @default(uuid())
+  name      String         @unique
+  slug      String         @unique
   avatarUrl String?
+  bio       String?
+  bannerUrl String?
+  verified  Boolean        @default(false)
   tracks    Track[]
   follows   ArtistFollow[]
 }
 
 model Track {
-  id             String      @id @default(uuid())
-  slug           String      @unique
-  title          String
-  artistName     String
-  artistId       String?
-  artist         Artist?     @relation(fields: [artistId], references: [id], onDelete: SetNull)
-  albumTitle     String?
-  /** Free-form genre/tag used by the admin filters and bulk editor. */
-  genre          String?
-  /** Release year when upstream metadata provides it; null = unknown. */
-  releaseYear    Int?
-  coverUrl       String?
-  streamUrl      String
-  duration       Int         @default(0)
-  qualityBitrate Int         @default(320)
-  source         String      @default("LOCAL")
-  sourceId       String?     @unique
-  /** International Standard Recording Code, when upstream metadata provides it. */
-  isrc           String?
-  sourceUrl      String?
-  hasMeasuredStream Boolean  @default(false)
-  syncedLyrics   String?
-  /** ReplayGain track gain in dB (loudness normalisation); null = not measured. */
-  gainDb         Float?
-  /** ReplayGain track peak (0–1+); guards the gain against clipping. */
-  peak           Float?
+  id                String           @id @default(uuid())
+  slug              String           @unique
+  title             String
+  artistName        String
+  artistId          String?
+  artist            Artist?          @relation(fields: [artistId], references: [id], onDelete: SetNull)
+  albumTitle        String?
+  trackNumber       Int?
+  discNumber        Int?
+  /**
+   * Free-form genre/tag used by the admin filters and bulk editor.
+   */
+  genre             String?
+  /**
+   * Release year when upstream metadata provides it; null = unknown.
+   */
+  releaseYear       Int?
+  coverUrl          String?
+  streamUrl         String
+  duration          Int              @default(0)
+  qualityBitrate    Int              @default(320)
+  source            String           @default("LOCAL")
+  sourceId          String?          @unique
+  /**
+   * International Standard Recording Code, when upstream metadata provides it.
+   */
+  isrc              String?
+  sourceUrl         String?
+  hasMeasuredStream Boolean          @default(false)
+  syncedLyrics      String?
+  /**
+   * ReplayGain track gain in dB (loudness normalisation); null = not measured.
+   */
+  gainDb            Float?
+  /**
+   * ReplayGain track peak (0–1+); guards the gain against clipping.
+   */
+  peak              Float?
   /**
    * Cached waveform: an array of 0–100 integers, one per seek-bar column.
    * null = not computed yet (a missing waveform is never faked as a flat line).
    */
-  waveform       Json?
-  /** Folded title+artist corpus for search (Persian skeleton + latin respelling). */
-  searchText     String?
-  isFeatured     Boolean     @default(false)
-  createdAt      DateTime    @default(now())
-  playEvents     PlayEvent[]
-  podcastEpisodes PodcastEpisode[]
-  likes          Like[]
-  playlistItems  PlaylistItem[]
-  roomQueue      RoomQueueItem[]
-  variants       TrackVariant[]
-  profileLikes   ProfileLike[]
-  profilePlays   ProfilePlay[]
-  scrobbles      Scrobble[]
-  comments       TrackComment[]
+  waveform          Json?
+  /**
+   * Folded title+artist corpus for search (Persian skeleton + latin respelling).
+   */
+  searchText        String?
+  isFeatured        Boolean          @default(false)
+  createdAt         DateTime         @default(now())
+  playEvents        PlayEvent[]
+  podcastEpisodes   PodcastEpisode[]
+  likes             Like[]
+  playlistItems     PlaylistItem[]
+  roomQueue         RoomQueueItem[]
+  variants          TrackVariant[]
+  profileLikes      ProfileLike[]
+  profilePlays      ProfilePlay[]
+  scrobbles         Scrobble[]
+  comments          TrackComment[]
 
   @@unique([title, artistName])
   @@index([title])
   @@index([artistName])
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin)
+  /**
+   * Primary list ordering: featured tracks first, newest first.
+   */
+  @@index([isFeatured, createdAt])
+  /**
+   * Newest-first catalogue listing and incremental sync cursors.
+   */
+  @@index([createdAt])
+  @@index([artistId])
+  @@index([artistId, createdAt])
 }
 
 /**
@@ -156,45 +201,58 @@ model TrackVariant {
 }
 
 model Room {
-  id        String       @id @default(uuid())
-  code      String       @unique
-  title     String       @default("اتاق شنیدن با هم")
+  id        String          @id @default(uuid())
+  code      String          @unique
+  title     String          @default("اتاق شنیدن با هم")
   hostId    String
-  host      User         @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  host      User            @relation(fields: [hostId], references: [id], onDelete: Cascade)
   members   RoomMember[]
   queue     RoomQueueItem[]
   messages  RoomMessage[]
-  createdAt DateTime     @default(now())
+  createdAt DateTime        @default(now())
+  /**
+   * Touched on every room write; the hourly empty-room sweep prunes on this.
+   */
+  updatedAt DateTime        @default(now()) @updatedAt
 }
 
 model RoomMember {
-  id     String @id @default(uuid())
-  roomId String
-  room   Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  userId String @unique
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  joinedAt DateTime @default(now())
-  /** Last time a live socket from this member was seen; presence uses a TTL. */
+  id         String    @id @default(uuid())
+  roomId     String
+  room       Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  userId     String    @unique
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  joinedAt   DateTime  @default(now())
+  /**
+   * Last time a live socket from this member was seen; presence uses a TTL.
+   */
   lastSeenAt DateTime?
 
   @@index([roomId])
 }
 
 model RoomQueueItem {
-  id        String   @id @default(uuid())
+  id        String    @id @default(uuid())
   roomId    String
-  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  room      Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
   trackId   String
-  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  track     Track     @relation(fields: [trackId], references: [id], onDelete: Cascade)
   addedById String
-  addedBy   User     @relation(fields: [addedById], references: [id], onDelete: Cascade)
+  addedBy   User      @relation(fields: [addedById], references: [id], onDelete: Cascade)
   position  Int
-  played    Boolean  @default(false)
-  /** When this item became the front of the room queue (late joiners seek here). */
+  played    Boolean   @default(false)
+  /**
+   * When this item became the front of the room queue (late joiners seek here).
+   */
   startedAt DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
   @@index([roomId, played, position])
+  // No @@unique([roomId, position]): positions are only sequential among
+  // *unplayed* rows (appendRoomQueueItem uses max(position) of unplayed items),
+  // so a played row can share a position with a freshly appended one. A UNIQUE
+  // constraint would reject legitimate appends; this index serves the lookup.
+  @@index([roomId, position])
 }
 
 /**
@@ -225,16 +283,18 @@ model IngestJob {
   @@index([source, createdAt])
 }
 
-/** Podcast shows from discovery; episodes become playable only with a real track. */
+/**
+ * Podcast shows from discovery; episodes become playable only with a real track.
+ */
 model PodcastShow {
-  id          String           @id @default(uuid())
-  title       String
-  description String?
-  coverUrl    String?
-  source      String           @default("ITUNES")
-  externalId  String?          @unique
-  createdAt   DateTime         @default(now())
-  episodes    PodcastEpisode[]
+  id            String                @id @default(uuid())
+  title         String
+  description   String?
+  coverUrl      String?
+  source        String                @default("ITUNES")
+  externalId    String?               @unique
+  createdAt     DateTime              @default(now())
+  episodes      PodcastEpisode[]
   subscriptions PodcastSubscription[]
 
   @@index([source, createdAt])
@@ -252,6 +312,13 @@ model PodcastEpisode {
   streamUrl   String?
   trackId     String?
   track       Track?      @relation(fields: [trackId], references: [id], onDelete: SetNull)
+  // NULL externalId means the upstream feed did not give us a stable id.
+  // Postgres treats NULLs as distinct, so @@unique([showId, externalId]) below
+  // only dedupes episodes that have an external id — unlimited NULL rows are
+  // allowed. A partial unique index (WHERE "externalId" IS NOT NULL) makes that
+  // intent explicit; it cannot be expressed in Prisma's schema language, so it
+  // is created in migration 20261123000000_audit_schema_fixes instead. It does
+  // not (and cannot) stop duplicate NULLs.
   externalId  String?
   createdAt   DateTime    @default(now())
 
@@ -266,29 +333,38 @@ model PodcastEpisode {
  * Nothing is faked: a discovery row is never itself a playable track.
  */
 model DownloadTask {
-  id         String   @id @default(uuid())
-  title      String
-  artist     String
-  kind       String   @default("track") // track | podcast
-  source     String   @default("DEEZER") // where discovery found it
-  externalId String?
-  coverUrl   String?
-  streamUrl  String?
-  trackId    String?
-  status     String   @default("PENDING") // PENDING | DONE | FAILED
-  error      String?
-  attempts   Int      @default(0)
+  id            String    @id @default(uuid())
+  title         String
+  artist        String
+  kind          String    @default("track") // track | podcast
+  source        String    @default("DEEZER") // where discovery found it
+  // NULL externalId is allowed for discoveries without a stable upstream id.
+  // Postgres permits unlimited NULLs in @@unique([source, externalId]), so that
+  // constraint dedupes only rows that actually carry an external id. A partial
+  // unique index (WHERE "externalId" IS NOT NULL) makes that intent explicit;
+  // it is not expressible in Prisma's schema language, so it is created in
+  // migration 20261123000000_audit_schema_fixes instead. Duplicate NULLs remain
+  // possible by design.
+  externalId    String?
+  coverUrl      String?
+  streamUrl     String?
+  trackId       String?
+  status        String    @default("PENDING") // PENDING | DONE | FAILED
+  error         String?
+  attempts      Int       @default(0)
   nextAttemptAt DateTime?
-  sourceTried String[] @default([])
-  fulfilledAt DateTime?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  sourceTried   String[]  @default([])
+  fulfilledAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   @@unique([source, externalId])
   @@index([status, createdAt])
 }
 
-/** SourceConfig — enable/disable a source plugin without touching code. */
+/**
+ * SourceConfig — enable/disable a source plugin without touching code.
+ */
 model SourceConfig {
   key       String   @id
   enabled   Boolean  @default(true)
@@ -297,9 +373,9 @@ model SourceConfig {
 
 model ArtistFollow {
   userId   String
-  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   artistId String
-  artist   Artist @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  artist   Artist   @relation(fields: [artistId], references: [id], onDelete: Cascade)
   since    DateTime @default(now())
 
   @@id([userId, artistId])
@@ -307,27 +383,35 @@ model ArtistFollow {
 }
 
 model Playlist {
-  id          String         @id @default(uuid())
+  id          String             @id @default(uuid())
   ownerId     String
-  owner       User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner       User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   title       String
   description String?
-  isPublic    Boolean        @default(false)
+  isPublic    Boolean            @default(false)
   coverUrl    String?
-  isAuto      Boolean        @default(false)
+  isAuto      Boolean            @default(false)
   autoKind    String?
-  /** Rotatable join code; null means the owner has not opened collaboration. */
-  inviteCode  String?        @unique
-  /** Role granted by the invite link: editor (default) or viewer. */
-  inviteRole  String         @default("editor")
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @default(now()) @updatedAt
+  /**
+   * Rotatable join code; null means the owner has not opened collaboration.
+   */
+  inviteCode  String?            @unique
+  /**
+   * Role granted by the invite link: editor (default) or viewer.
+   */
+  inviteRole  String             @default("editor")
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @default(now()) @updatedAt
   items       PlaylistItem[]
   members     PlaylistMember[]
   reactions   PlaylistReaction[]
 
   @@index([ownerId])
   @@index([isAuto, autoKind])
+  /**
+   * Public-discover feed filters on isPublic.
+   */
+  @@index([isPublic])
 }
 
 /**
@@ -369,7 +453,9 @@ model PlayEvent {
 
   @@index([trackId])
   @@index([playedAt])
-  /** Personal history / Wrapped: one user's events in a time window. */
+  /**
+   * Personal history / Wrapped: one user's events in a time window.
+   */
   @@index([userId, playedAt])
 }
 
@@ -378,21 +464,30 @@ model PlayEvent {
  * decision; a *different* admin with the same module permission approves it.
  */
 model Approval {
-  id          String   @id @default(uuid())
+  id          String    @id @default(uuid())
   kind        String
   resourceId  String
   payload     String
+  // requestedBy stays a NON-NULL plain string with no FK. A SetNull relation
+  // would have to make it nullable, which breaks the ApprovalForExecution and
+  // ApprovalForDecision contracts in approval-gate.ts / approvals.ts (backend-
+  // owned files out of scope for this schema pass). Like AuditLog.actorId, the
+  // historical requester id is deliberately preserved when an admin is erased.
   requestedBy String
+  // approvedBy is already nullable, so the FK can safely use onDelete: SetNull.
   approvedBy  String?
-  status      String   @default("PENDING")
-  createdAt   DateTime @default(now())
+  approver    User?     @relation("ApprovalApprovedBy", fields: [approvedBy], references: [id], onDelete: SetNull)
+  status      String    @default("PENDING")
+  createdAt   DateTime  @default(now())
   decidedAt   DateTime?
 
   @@index([status, createdAt])
   @@index([kind, resourceId])
 }
 
-/** Zero-hit searches, used to decide which source to add next. */
+/**
+ * Zero-hit searches, used to decide which source to add next.
+ */
 model SearchQuery {
   id          String   @id @default(uuid())
   query       String
@@ -413,7 +508,9 @@ model PodcastSubscription {
   @@index([showId])
 }
 
-/** One reaction per listener per playlist; the kind can be changed later. */
+/**
+ * One reaction per listener per playlist; the kind can be changed later.
+ */
 model PlaylistReaction {
   playlistId String
   playlist   Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
@@ -434,7 +531,9 @@ model Like {
   createdAt DateTime @default(now())
 
   @@id([userId, trackId])
-  /** "who liked this track" / merge lookups scan by trackId, not userId. */
+  /**
+   * "who liked this track" / merge lookups scan by trackId, not userId.
+   */
   @@index([trackId])
 }
 
@@ -445,26 +544,30 @@ model Like {
  * lazily on first read, so nothing needs to be migrated up front.
  */
 model Profile {
-  id        String   @id @default(uuid())
+  id        String        @id @default(uuid())
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   name      String
   avatarUrl String?
-  /** Kids mode — the client hides non-kid surfaces for this profile. */
-  kidMode   Boolean  @default(false)
-  isDefault Boolean  @default(false)
-  createdAt DateTime @default(now())
+  /**
+   * Kids mode — the client hides non-kid surfaces for this profile.
+   */
+  kidMode   Boolean       @default(false)
+  isDefault Boolean       @default(false)
+  createdAt DateTime      @default(now())
   likes     ProfileLike[]
   plays     ProfilePlay[]
-
-  @@unique([userId, name])
-  @@index([userId])
   // A partial unique index (one `isDefault = true` row per user) lives in
   // migration 20261101000000_hardening; Prisma's schema language cannot express
   // a WHERE clause on an index.
+
+  @@unique([userId, name])
+  @@index([userId])
 }
 
-/** A profile-scoped like (the account-level `Like` is the pre-profile path). */
+/**
+ * A profile-scoped like (the account-level `Like` is the pre-profile path).
+ */
 model ProfileLike {
   profileId String
   profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
@@ -476,7 +579,9 @@ model ProfileLike {
   @@index([trackId])
 }
 
-/** A profile-scoped play event; the global PlayEvent is written alongside it. */
+/**
+ * A profile-scoped play event; the global PlayEvent is written alongside it.
+ */
 model ProfilePlay {
   id        String   @id @default(uuid())
   profileId String
@@ -489,7 +594,9 @@ model ProfilePlay {
   @@index([trackId])
 }
 
-/** DeviceSync — the last playback state per user, so another device can resume. */
+/**
+ * DeviceSync — the last playback state per user, so another device can resume.
+ */
 model DeviceSync {
   userId    String   @id
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -504,7 +611,9 @@ model DeviceSync {
   @@index([updatedAt])
 }
 
-/** ApiKey — a hashed, revocable key for bots/integrations (docs/ADMIN.md §3). */
+/**
+ * ApiKey — a hashed, revocable key for bots/integrations (docs/ADMIN.md §3).
+ */
 model ApiKey {
   id         String    @id @default(uuid())
   name       String
@@ -515,17 +624,27 @@ model ApiKey {
   scopes     String[]  @default(["read"])
   lastUsedAt DateTime?
   revokedAt  DateTime?
-  /** Optional expiry; a key past it is rejected like a revoked one. */
+  /**
+   * Optional expiry; a key past it is rejected like a revoked one.
+   */
   expiresAt  DateTime?
   createdAt  DateTime  @default(now())
 
   @@index([userId])
 }
 
-/** Webhook — outbound POST on ingest events, so bots don't have to poll. */
+/**
+ * Webhook — outbound POST on ingest events, so bots don't have to poll.
+ */
 model Webhook {
   id             String    @id @default(uuid())
   url            String
+  /**
+   * PLAINTEXT AT REST: the outbound HMAC secret is stored verbatim today.
+   * Backups already strip this field; a future application-level
+   * credential-encryption pass (backend-owned) must encrypt it before any
+   * type/column change. Never claim it is encrypted at rest.
+   */
   secret         String?
   events         String[]  @default(["ingest.completed", "download.fulfilled"])
   enabled        Boolean   @default(true)
@@ -559,14 +678,18 @@ model WebhookDelivery {
   @@index([status, nextAttemptAt])
 }
 
-/** Config — feature flags editable without redeploy. */
+/**
+ * Config — feature flags editable without redeploy.
+ */
 model Config {
   key       String   @id
   value     String
   updatedAt DateTime @updatedAt
 }
 
-/** AuditLog — every admin mutation, so the panel can answer "who changed what". */
+/**
+ * AuditLog — every admin mutation, so the panel can answer "who changed what".
+ */
 model AuditLog {
   id         String   @id @default(uuid())
   actorId    String?
@@ -613,7 +736,9 @@ model Scrobble {
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   trackId       String
   track         Track     @relation(fields: [trackId], references: [id], onDelete: Cascade)
-  /** When the play started — Last.fm's `uts` value. */
+  /**
+   * When the play started — Last.fm's `uts` value.
+   */
   playedAt      DateTime
   status        String    @default("pending") // pending | sent | failed
   attempts      Int       @default(0)
@@ -629,13 +754,19 @@ model Scrobble {
 /// user's own Last.fm account: it is written once, used by the scrobble worker
 /// and never included in an API response.
 model LastfmLink {
-  userId     String    @id
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId     String   @id
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   username   String
+  /**
+   * PLAINTEXT AT REST: this is a live Last.fm bearer credential, not a hash.
+   * It is never returned by the API and is excluded from backups, but the
+   * column itself is unencrypted. A future application-level credential-encryption
+   * pass (backend-owned) must wrap it before any type/column change.
+   */
   sessionKey String
-  enabled    Boolean   @default(true)
+  enabled    Boolean  @default(true)
   lastError  String?
-  createdAt  DateTime  @default(now())
+  createdAt  DateTime @default(now())
 }
 
 /// A comment anchored to a moment of a track ("timed comments"). `atSeconds`
@@ -661,7 +792,9 @@ model TrackComment {
 model PlaylistRule {
   id        String    @id @default(uuid())
   name      String    @unique
-  /** The admin who owns the generated playlist (a Playlist needs an owner). */
+  /**
+   * The admin who owns the generated playlist (a Playlist needs an owner).
+   */
   ownerId   String
   owner     User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   rule      Json
@@ -693,6 +826,9 @@ model TelegramLink {
 model TelegramLinkToken {
   id        String   @id @default(cuid())
   userId    String
+  // Cascade means account deletion (account-delete.ts) cannot leave orphaned
+  // link tokens; its explicit deleteMany is still harmless and self-scoped.
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   tokenHash String   @unique
   expiresAt DateTime
   createdAt DateTime @default(now())

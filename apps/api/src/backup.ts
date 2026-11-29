@@ -95,37 +95,51 @@ export interface TableDelegate {
   count(): Promise<number>;
 }
 
-export const DELEGATES: Record<string, TableDelegate> = {
-  users: prisma.user as unknown as TableDelegate,
-  artists: prisma.artist as unknown as TableDelegate,
-  tracks: prisma.track as unknown as TableDelegate,
-  playlists: prisma.playlist as unknown as TableDelegate,
-  playlistItems: prisma.playlistItem as unknown as TableDelegate,
-  playlistReactions: prisma.playlistReaction as unknown as TableDelegate,
-  podcastShows: prisma.podcastShow as unknown as TableDelegate,
-  podcastEpisodes: prisma.podcastEpisode as unknown as TableDelegate,
-  podcastSubscriptions: prisma.podcastSubscription as unknown as TableDelegate,
-  trackComments: prisma.trackComment as unknown as TableDelegate,
-  playlistRules: prisma.playlistRule as unknown as TableDelegate,
-  artistFollows: prisma.artistFollow as unknown as TableDelegate,
-  likes: prisma.like as unknown as TableDelegate,
-  playEvents: prisma.playEvent as unknown as TableDelegate,
-  sourceConfigs: prisma.sourceConfig as unknown as TableDelegate,
-  configs: prisma.config as unknown as TableDelegate,
-  downloadTasks: prisma.downloadTask as unknown as TableDelegate,
-  deviceSyncs: prisma.deviceSync as unknown as TableDelegate,
-  scheduledJobs: prisma.scheduledJob as unknown as TableDelegate,
-  profiles: prisma.profile as unknown as TableDelegate,
-  profileLikes: prisma.profileLike as unknown as TableDelegate,
-  profilePlays: prisma.profilePlay as unknown as TableDelegate,
-  playlistMembers: prisma.playlistMember as unknown as TableDelegate,
-  userFollows: prisma.userFollow as unknown as TableDelegate,
-  trackVariants: prisma.trackVariant as unknown as TableDelegate,
-  webhooks: prisma.webhook as unknown as TableDelegate,
-  webhookDeliveries: prisma.webhookDelivery as unknown as TableDelegate,
-  auditLogs: prisma.auditLog as unknown as TableDelegate,
-  ingestJobs: prisma.ingestJob as unknown as TableDelegate,
-};
+/**
+ * Semantic backup key → Prisma model delegate.
+ *
+ * Deliberately built from a CLIENT rather than from the `prisma` singleton: the
+ * restore path has to run every statement on the interactive transaction's
+ * client. Binding the delegates to the root client made `$transaction` wrap
+ * nothing, so a mid-restore failure left the database half-written.
+ */
+type DelegateSource = { [K in keyof typeof prisma]?: unknown };
+
+function tableDelegates(client: DelegateSource): Record<string, TableDelegate> {
+  return {
+    users: client.user as unknown as TableDelegate,
+    artists: client.artist as unknown as TableDelegate,
+    tracks: client.track as unknown as TableDelegate,
+    playlists: client.playlist as unknown as TableDelegate,
+    playlistItems: client.playlistItem as unknown as TableDelegate,
+    playlistReactions: client.playlistReaction as unknown as TableDelegate,
+    podcastShows: client.podcastShow as unknown as TableDelegate,
+    podcastEpisodes: client.podcastEpisode as unknown as TableDelegate,
+    podcastSubscriptions: client.podcastSubscription as unknown as TableDelegate,
+    trackComments: client.trackComment as unknown as TableDelegate,
+    playlistRules: client.playlistRule as unknown as TableDelegate,
+    artistFollows: client.artistFollow as unknown as TableDelegate,
+    likes: client.like as unknown as TableDelegate,
+    playEvents: client.playEvent as unknown as TableDelegate,
+    sourceConfigs: client.sourceConfig as unknown as TableDelegate,
+    configs: client.config as unknown as TableDelegate,
+    downloadTasks: client.downloadTask as unknown as TableDelegate,
+    deviceSyncs: client.deviceSync as unknown as TableDelegate,
+    scheduledJobs: client.scheduledJob as unknown as TableDelegate,
+    profiles: client.profile as unknown as TableDelegate,
+    profileLikes: client.profileLike as unknown as TableDelegate,
+    profilePlays: client.profilePlay as unknown as TableDelegate,
+    playlistMembers: client.playlistMember as unknown as TableDelegate,
+    userFollows: client.userFollow as unknown as TableDelegate,
+    trackVariants: client.trackVariant as unknown as TableDelegate,
+    webhooks: client.webhook as unknown as TableDelegate,
+    webhookDeliveries: client.webhookDelivery as unknown as TableDelegate,
+    auditLogs: client.auditLog as unknown as TableDelegate,
+    ingestJobs: client.ingestJob as unknown as TableDelegate,
+  };
+}
+
+export const DELEGATES: Record<string, TableDelegate> = tableDelegates(prisma);
 
 export function backupKey(): Buffer | null {
   const raw = process.env.JAMIO_BACKUP_KEY?.trim();
@@ -342,19 +356,24 @@ export async function restoreBackup(
     existingCounts.set(key, delegate ? await delegate.count() : 0);
   }
 
-  await prisma.$transaction(async () => {
+  await prisma.$transaction(async (tx) => {
+    // Every statement below must use the TRANSACTION's client. Using the
+    // module-level DELEGATES map (bound to the root connection) made the
+    // surrounding $transaction a no-op: each call committed on its own, so a
+    // failure halfway through 'replace' left the database half-empty.
+    const delegates = tableDelegates(tx);
     if (mode === 'replace') {
       // Never clear a table the backup did not explicitly include — otherwise a
       // partial snapshot would erase unrelated live rows. `key in data` also
       // counts an empty array, i.e. "this table should be empty after restore".
       const included = new Set(BACKUP_TABLES.filter(([, key]) => key in backup.data).map(([, key]) => key));
       for (const [, key] of [...BACKUP_TABLES].reverse()) {
-        const delegate = DELEGATES[key];
+        const delegate = delegates[key];
         if (delegate && included.has(key)) await delegate.deleteMany();
       }
     }
     for (const [, key] of BACKUP_TABLES) {
-      const delegate = DELEGATES[key];
+      const delegate = delegates[key];
       const rows = backup.data[key] ?? [];
       if (!delegate || rows.length === 0) {
         tables.push({ table: key, inBackup: rows.length, existing: existingCounts.get(key) ?? 0, written: 0 });

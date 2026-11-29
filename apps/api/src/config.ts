@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
+import { getConfigValueCached, invalidateConfigValue } from './lib/config-cache';
 import {
   DEFAULT_MEDIA_MODE,
   MEDIA_ROUTING_KEY,
@@ -29,8 +30,9 @@ export const CONFIG_DEFAULTS: Record<string, boolean> = {
 };
 
 export async function getConfigFlag(key: string, fallback = false): Promise<boolean> {
-  const row = await prisma.config.findUnique({ where: { key } });
-  if (row) return row.value === 'true';
+  const value = await getConfigValueCached(key, async () =>
+    (await prisma.config.findUnique({ where: { key }, select: { value: true } }))?.value);
+  if (value !== undefined) return value === 'true';
   return key in CONFIG_DEFAULTS ? CONFIG_DEFAULTS[key] : fallback;
 }
 
@@ -48,11 +50,13 @@ export async function getAllConfigFlags(): Promise<Record<string, boolean>> {
 }
 
 export async function setConfigFlag(key: string, value: boolean) {
-  return prisma.config.upsert({
+  const row = await prisma.config.upsert({
     where: { key },
     update: { value: String(value) },
     create: { key, value: String(value) },
   });
+  invalidateConfigValue(key);
+  return row;
 }
 
 /**
@@ -61,18 +65,21 @@ export async function setConfigFlag(key: string, value: boolean) {
  * behaves like a migrated one.
  */
 export async function getConfigNumber(key: string, fallback: number): Promise<number> {
-  const row = await prisma.config.findUnique({ where: { key } });
-  if (!row) return fallback;
-  const n = Number(row.value);
+  const value = await getConfigValueCached(key, async () =>
+    (await prisma.config.findUnique({ where: { key }, select: { value: true } }))?.value);
+  if (value === undefined) return fallback;
+  const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 }
 
 export async function setConfigValue(key: string, value: string) {
-  return prisma.config.upsert({
+  const row = await prisma.config.upsert({
     where: { key },
     update: { value },
     create: { key, value },
   });
+  invalidateConfigValue(key);
+  return row;
 }
 
 /**
@@ -106,11 +113,218 @@ async function requireAdmin(req: { headers: Record<string, string | string[] | u
   return requirePermission(req, 'config', 'write');
 }
 
+export const ANNOUNCEMENT_KEY = 'announcement';
+
+export interface SiteAnnouncement {
+  text: string;
+  level: 'info' | 'warning';
+}
+
+export async function getAnnouncement(): Promise<SiteAnnouncement | null> {
+  const value = await getConfigValueCached(ANNOUNCEMENT_KEY, async () =>
+    (await prisma.config.findUnique({ where: { key: ANNOUNCEMENT_KEY }, select: { value: true } }))?.value);
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as { text?: unknown; level?: unknown } | null;
+    const text = typeof parsed?.text === 'string' ? parsed.text.trim() : '';
+    if (!text) return null;
+    const level = parsed?.level === 'warning' ? 'warning' : 'info';
+    return { text, level };
+  } catch {
+    return null;
+  }
+}
+
+export async function setAnnouncement(text: string, level: 'info' | 'warning'): Promise<SiteAnnouncement | null> {
+  const clean = text.trim().slice(0, 300);
+  if (!clean) {
+    await prisma.config.deleteMany({ where: { key: ANNOUNCEMENT_KEY } });
+    invalidateConfigValue(ANNOUNCEMENT_KEY);
+    return null;
+  }
+  const payload: SiteAnnouncement = { text: clean, level: level === 'warning' ? 'warning' : 'info' };
+  await setConfigValue(ANNOUNCEMENT_KEY, JSON.stringify(payload));
+  return payload;
+}
+
+/* ── White-Label Branding Engine ─────────────────────────────────────────── */
+
+export const BRANDING_KEY = 'siteBranding';
+
+export interface SiteBranding {
+  brandName: string;
+  tagline: string;
+  description: string;
+  logoLightUrl: string;
+  logoDarkUrl: string;
+  faviconUrl: string;
+  accentColor: string;
+  secondaryColor: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  footerText: string;
+  seoKeywords: string;
+  socialLinks: {
+    telegram: string;
+    instagram: string;
+    github: string;
+    website: string;
+  };
+}
+
+export const DEFAULT_BRANDING: SiteBranding = {
+  brandName: 'جامیو موزیک',
+  tagline: 'پلیر موزیک فارسی و بین‌المللی',
+  description: 'پخش موسیقی با کیفیت بالا، همگام‌سازی بین دستگاه‌ها، هوش مصنوعی و کارائوکه.',
+  logoLightUrl: '/icon.svg',
+  logoDarkUrl: '/icon.svg',
+  faviconUrl: '/icon.svg',
+  accentColor: '#1db9a3',
+  secondaryColor: '#e8a33d',
+  heroTitle: 'موسیقی واقعی، بدون محدودیت',
+  heroSubtitle: 'آرشیو شخصی، میکس هوش مصنوعی، اتاق‌های گوش دادن هم‌زمان و کارائوکه',
+  footerText: 'ساخته‌شده با عشق برای علاقه‌مندان به موسیقی',
+  seoKeywords: 'موسیقی, پلیر موزیک, دانلود آهنگ, استریم موسیقی, Jamio Music',
+  socialLinks: {
+    telegram: '',
+    instagram: '',
+    github: '',
+    website: '',
+  },
+};
+
+function sanitizeColor(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toLowerCase() : fallback;
+}
+
+function sanitizeAssetUrl(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim().slice(0, 500);
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function sanitizeText(raw: unknown, fallback: string, maxLen = 200): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim().slice(0, maxLen);
+  return trimmed || fallback;
+}
+
+export function normalizeBranding(raw: unknown): SiteBranding {
+  const obj = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+  const social = typeof obj.socialLinks === 'object' && obj.socialLinks !== null
+    ? (obj.socialLinks as Record<string, unknown>)
+    : {};
+  return {
+    brandName: sanitizeText(obj.brandName, DEFAULT_BRANDING.brandName, 80),
+    tagline: sanitizeText(obj.tagline, DEFAULT_BRANDING.tagline, 140),
+    description: sanitizeText(obj.description, DEFAULT_BRANDING.description, 320),
+    logoLightUrl: sanitizeAssetUrl(obj.logoLightUrl, DEFAULT_BRANDING.logoLightUrl),
+    logoDarkUrl: sanitizeAssetUrl(obj.logoDarkUrl, DEFAULT_BRANDING.logoDarkUrl),
+    faviconUrl: sanitizeAssetUrl(obj.faviconUrl, DEFAULT_BRANDING.faviconUrl),
+    accentColor: sanitizeColor(obj.accentColor, DEFAULT_BRANDING.accentColor),
+    secondaryColor: sanitizeColor(obj.secondaryColor, DEFAULT_BRANDING.secondaryColor),
+    heroTitle: sanitizeText(obj.heroTitle, DEFAULT_BRANDING.heroTitle, 140),
+    heroSubtitle: sanitizeText(obj.heroSubtitle, DEFAULT_BRANDING.heroSubtitle, 240),
+    footerText: sanitizeText(obj.footerText, DEFAULT_BRANDING.footerText, 240),
+    seoKeywords: sanitizeText(obj.seoKeywords, DEFAULT_BRANDING.seoKeywords, 320),
+    socialLinks: {
+      telegram: sanitizeAssetUrl(social.telegram, ''),
+      instagram: sanitizeAssetUrl(social.instagram, ''),
+      github: sanitizeAssetUrl(social.github, ''),
+      website: sanitizeAssetUrl(social.website, ''),
+    },
+  };
+}
+
+export async function getBranding(): Promise<SiteBranding> {
+  const value = await getConfigValueCached(BRANDING_KEY, async () =>
+    (await prisma.config.findUnique({ where: { key: BRANDING_KEY }, select: { value: true } }))?.value);
+  if (!value) return DEFAULT_BRANDING;
+  try {
+    return normalizeBranding(JSON.parse(value));
+  } catch {
+    return DEFAULT_BRANDING;
+  }
+}
+
+export async function setBranding(patch: Record<string, unknown>): Promise<SiteBranding> {
+  const current = await getBranding();
+  const merged = normalizeBranding({
+    ...current,
+    ...patch,
+    socialLinks: {
+      ...current.socialLinks,
+      ...(typeof patch.socialLinks === 'object' && patch.socialLinks !== null ? patch.socialLinks : {}),
+    },
+  });
+  await setConfigValue(BRANDING_KEY, JSON.stringify(merged));
+  return merged;
+}
+
+export async function resetBranding(): Promise<SiteBranding> {
+  await prisma.config.deleteMany({ where: { key: BRANDING_KEY } });
+  invalidateConfigValue(BRANDING_KEY);
+  return DEFAULT_BRANDING;
+}
+
 export async function registerConfigRoutes(app: FastifyInstance) {
   /** Public flags the client needs before it renders (no secrets here). */
   app.get('/api/v1/config', async () => {
-    const [flags, mediaRouting] = await Promise.all([getAllConfigFlags(), getMediaRouting()]);
-    return { flags, mediaRouting };
+    const [flags, mediaRouting, announcement, branding] = await Promise.all([
+      getAllConfigFlags(),
+      getMediaRouting(),
+      getAnnouncement(),
+      getBranding(),
+    ]);
+    return { flags, mediaRouting, announcement, branding };
+  });
+
+  /** Public White-Label branding payload (safe defaults on a fresh DB). */
+  app.get('/api/v1/branding', async () => ({
+    branding: await getBranding(),
+  }));
+
+  app.get('/api/v1/admin/branding', async (req, reply) => {
+    if (!(await requirePermission(req, 'config', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    return { branding: await getBranding(), defaults: DEFAULT_BRANDING };
+  });
+
+  app.patch('/api/v1/admin/branding', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const before = await getBranding();
+    const after = await setBranding(body);
+    await auditFromReq(req, 'config.branding', { type: 'config', id: BRANDING_KEY }, before, after);
+    return { branding: after };
+  });
+
+  app.post('/api/v1/admin/branding/reset', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const before = await getBranding();
+    const after = await resetBranding();
+    await auditFromReq(req, 'config.branding.reset', { type: 'config', id: BRANDING_KEY }, before, after);
+    return { branding: after };
+  });
+
+  /** Set or clear the global announcement banner shown on the home page. */
+  app.patch('/api/v1/admin/config/announcement', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const { text, level } = (req.body ?? {}) as { text?: unknown; level?: unknown };
+    if (typeof text !== 'string') return reply.code(400).send({ error: 'متن اطلاعیه باید رشته باشد.' });
+    const normLevel = level === 'warning' ? 'warning' : 'info';
+    const before = await getAnnouncement();
+    const after = await setAnnouncement(text, normLevel);
+    await auditFromReq(req, 'config.announcement', { type: 'config', id: ANNOUNCEMENT_KEY }, before, after);
+    return { announcement: after };
   });
 
   /**

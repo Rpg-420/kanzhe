@@ -87,6 +87,31 @@ export async function recordAudit(entry: AuditEntry): Promise<void> {
   }
 }
 
+/**
+ * Batch variant for bulk operations. Resolving the actor once and writing all
+ * rows in one `createMany` avoids N `(session lookup + audit insert)` pairs —
+ * with 200 rows that used to be 400+ extra queries inside one request.
+ */
+export async function recordAudits(entries: AuditEntry[]): Promise<void> {
+  if (entries.length === 0) return;
+  try {
+    await prisma.auditLog.createMany({
+      data: entries.map((entry) => ({
+        actorId: entry.actorId ?? null,
+        actorEmail: entry.actorEmail ?? null,
+        action: entry.action,
+        targetType: entry.targetType ?? null,
+        targetId: entry.targetId ?? null,
+        before: (entry.before ?? undefined) as never,
+        after: (entry.after ?? undefined) as never,
+        meta: (entry.meta ?? undefined) as never,
+      })),
+    });
+  } catch (err) {
+    console.warn('[audit] batch write failed:', (err as Error)?.message ?? err);
+  }
+}
+
 /** A small helper so handlers can `audit(admin, 'track.update', ...)`. */
 export function auditor(actor: { id: string; email: string }) {
   return (action: string, target: { type?: string; id?: string }, before?: unknown, after?: unknown, meta?: unknown) =>

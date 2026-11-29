@@ -58,6 +58,14 @@ export function durationMs(startNs: bigint, endNs: bigint): number {
   return Math.round((Number(endNs - startNs) / 1e6) * 1000) / 1000;
 }
 
+/** Coarse latency bucket label for the histogram-style counter. */
+export function latencyBucket(durationMs: number): string {
+  for (const bound of [50, 100, 250, 500, 1000, 5000]) {
+    if (durationMs <= bound) return `<=${bound}`;
+  }
+  return '>5000';
+}
+
 export interface AccessLogEntry {
   method: string;
   url: string;
@@ -122,6 +130,11 @@ export function createAccessLogOnSend(options: ObservabilityOptions = {}) {
       requestId: ids.get(req) ?? '',
     };
     try {
+      // Status classes and coarse latency buckets give the metrics dashboard
+      // something actionable; raw per-request timings never leave the log line.
+      const statusClass = `${Math.floor(entry.status / 100)}xx`;
+      inc('http_requests_total', { method: entry.method, status: statusClass });
+      inc('http_request_duration_ms_bucket', { le: latencyBucket(entry.duration) });
       sink(formatAccessLog(entry));
     } catch {
       // A broken sink must never turn a successful request into a 500.
@@ -150,7 +163,9 @@ export interface MetricsSnapshot {
   counters: CounterSnapshotEntry[];
 }
 
-const COUNTER_NAME_PATTERN = /^[A-Za-z_:][A-Za-z0-9_:]*$/;
+// Dots and hyphens are used by the maintenance counters (e.g.
+// `maintenance.retention`) and by our own histogram buckets; spaces stay invalid.
+const COUNTER_NAME_PATTERN = /^[A-Za-z_:][A-Za-z0-9_.:-]*$/;
 const counters = new Map<string, { total: number; byLabel: Map<string, number> }>();
 
 export function isValidCounterName(value: unknown): value is string {

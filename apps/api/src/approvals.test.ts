@@ -4,6 +4,7 @@ import {
   decideApproval,
   validateApprovalInput,
   parseApprovalStatus,
+  approvalPage,
   type ApprovalForDecision,
 } from './approvals';
 
@@ -65,4 +66,12 @@ test('parseApprovalStatus defaults unknown filters to PENDING', () => {
   assert.equal(parseApprovalStatus('PENDING'), 'PENDING');
   assert.equal(parseApprovalStatus('APPROVED'), 'APPROVED');
   assert.equal(parseApprovalStatus('REJECTED'), 'REJECTED');
+  assert.equal(parseApprovalStatus('CONSUMED'), 'CONSUMED');
+});
+
+test('approvalPage clamps fractional sizes and offsets to bounded integers', () => {
+  assert.deepEqual(approvalPage({}), { take: 25, skip: 0 });
+  assert.deepEqual(approvalPage({ limit: '25.9', offset: '50.9' }), { take: 25, skip: 50 });
+  assert.deepEqual(approvalPage({ limit: '999', offset: '-2' }), { take: 200, skip: 0 });
+  assert.deepEqual(approvalPage({ limit: 'junk', offset: 'junk' }), { take: 25, skip: 0 });
 });

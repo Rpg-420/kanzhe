@@ -19,12 +19,14 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { requirePermission } from './acl';
-import { auditFromReq } from './audit';
+import { auditFromReq, recordAudits } from './audit';
+import { userFromRequest } from './auth';
 import { buildTrackSearchText } from './lib/search-core';
 import {
   approvalRequiredNow,
   buildApprovalRequest,
   checkExecutionApproval,
+  consumeExecutionApproval,
   proposeDestructiveApproval,
 } from './approval-gate';
 
@@ -340,12 +342,19 @@ export async function registerBulkRoutes(app: FastifyInstance) {
       },
     })));
 
-    // One audit record per mutation, grouped by a shared bulk id.
-    for (let i = 0; i < before.length; i += 1) {
-      await auditFromReq(req, 'track.bulk.update', { type: 'track', id: before[i]!.id }, before[i], after[i], {
-        bulkId, requested: parsed.ids.length, ignored: filter.ignored,
-      });
-    }
+    // One audit record per mutation, grouped by a shared bulk id. Resolve the
+    // actor once and insert all rows together instead of N re-authentications.
+    const actor = await userFromRequest(req);
+    await recordAudits(before.map((row, i) => ({
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: 'track.bulk.update',
+      targetType: 'track',
+      targetId: row.id,
+      before: row,
+      after: after[i],
+      meta: { bulkId, requested: parsed.ids.length, ignored: filter.ignored },
+    })));
     return {
       ok: true,
       updated: before.length,
@@ -404,6 +413,11 @@ export async function registerBulkRoutes(app: FastifyInstance) {
         hash: expected.hash,
       });
       if (!gate.ok) return reply.code(gate.status).send({ error: gate.error });
+      // Consume before touching any row so the same approval cannot authorise
+      // a second deletion after a restart or a replayed request.
+      if (!(await consumeExecutionApproval(gate.approvalId))) {
+        return reply.code(409).send({ error: 'تأییدیه قبلاً استفاده شده است.' });
+      }
       consumedApprovalId = gate.approvalId;
     }
 
@@ -447,11 +461,16 @@ export async function registerBulkRoutes(app: FastifyInstance) {
     const deleted = await prisma.$transaction(
       snapshots.map((row) => prisma.track.delete({ where: { id: row.id as string } })),
     );
-    for (const row of deleted) {
-      await auditFromReq(req, 'track.bulk.delete', { type: 'track', id: row.id }, row, undefined, {
-        bulkId, count: deleted.length, approvalId: consumedApprovalId,
-      });
-    }
+    const deleteActor = await userFromRequest(req);
+    await recordAudits(deleted.map((row) => ({
+      actorId: deleteActor?.id,
+      actorEmail: deleteActor?.email,
+      action: 'track.bulk.delete',
+      targetType: 'track',
+      targetId: row.id,
+      before: row,
+      meta: { bulkId, count: deleted.length, approvalId: consumedApprovalId },
+    })));
     return { ok: true, deleted: deleted.length, quarantined: true, bulkId };
   });
 

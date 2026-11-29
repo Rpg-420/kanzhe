@@ -2,9 +2,10 @@
  * Self-service account: TOTP enrolment, a full personal-data export, and
  * session management. Self-contained — register with `registerAccountRoutes`.
  *
- * Every route is gated by the same interactive-session-or-personal-scope check
- * used by telegram.ts (`userFromRequest` + `hasPersonalAccess`), returning the
- * identical `401 { error: 'unauthenticated' }` when it fails. Every query is
+ * Reads use `hasPersonalAccess` (session or `personal:read`); mutations use
+ * `hasPersonalWrite` (session or `personal:write`), the same split as
+ * telegram.ts / rooms.ts. Irreversible changes additionally require step-up
+ * (password or current TOTP). Every query is
  * scoped to `user.id`: an export or a session deletion can never reach another
  * account's rows, and neither the export nor the session list ever selects a
  * password hash, a token hash, the TOTP secret or a playlist invite code.
@@ -12,7 +13,8 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { hasPersonalAccess } from './acl';
+import { hasPersonalAccess, hasPersonalWrite } from './acl';
+import { requireStepUp } from './step-up';
 import {
   TOTP_DIGITS,
   TOTP_PERIOD_SECONDS,
@@ -187,9 +189,15 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     return user && hasPersonalAccess(user) ? user : null;
   }
 
+  /** Personal mutations need the separate write grant; read keys stay GET-only. */
+  async function meWrite(req: { headers: Record<string, string | string[] | undefined> }) {
+    const user = await userFromRequest(req);
+    return user && hasPersonalWrite(user) ? user : null;
+  }
+
   // ── TOTP enrolment ────────────────────────────────────────────────────
   app.post('/api/v1/me/totp/setup', async (req, reply) => {
-    const user = await me(req);
+    const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
 
     const secret = generateTotpSecret();
@@ -209,7 +217,7 @@ export async function registerAccountRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/me/totp/confirm', async (req, reply) => {
-    const user = await me(req);
+    const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { code } = (req.body ?? {}) as { code?: unknown };
     if (typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) {
@@ -226,8 +234,13 @@ export async function registerAccountRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/v1/me/totp', async (req, reply) => {
-    const user = await me(req);
+    const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    // A stolen session must not be able to defeat 2FA in one request. Bot keys
+    // already carry the `personal:write` grant and have no password to re-enter.
+    if (user.kind === 'session' && !(await requireStepUp(user.id, req.body))) {
+      return reply.code(403).send({ error: 'برای غیرفعال کردن دو مرحلهای، رمز عبور یا کد فعلی لازم است.' });
+    }
     await prisma.user.update({ where: { id: user.id }, data: { totpSecret: null, totpEnabled: false } });
     return { ok: true, enabled: false };
   });
@@ -326,7 +339,7 @@ export async function registerAccountRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/v1/me/sessions/:id', async (req, reply) => {
-    const user = await me(req);
+    const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id?: string };
     if (typeof id !== 'string' || !id) return reply.code(400).send({ error: 'session id لازم است' });

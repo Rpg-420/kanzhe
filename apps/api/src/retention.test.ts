@@ -14,10 +14,10 @@ import {
   retentionCutoff,
   buildRetentionPlan,
   currentRetentionWindows,
-  LEGACY_RETENTION_KEY,
   validateRetentionDays,
   PLAY_EVENT_RETENTION_KEY,
   SEARCH_QUERY_RETENTION_KEY,
+  DEFAULT_SEARCH_QUERY_DAYS,
   type RetentionTargetKey,
 } from './retention';
 
@@ -105,11 +105,8 @@ test('play events and search queries use distinct persisted retention keys', () 
   assert.notEqual(PLAY_EVENT_RETENTION_KEY, SEARCH_QUERY_RETENTION_KEY);
 });
 
-test('retention reads each new key before falling back to the legacy shared key', async () => {
-  const values = new Map<string, string>([
-    [PLAY_EVENT_RETENTION_KEY, '90'],
-    [LEGACY_RETENTION_KEY, '45'],
-  ]);
+test('retention reads each target key and uses its own default when absent', async () => {
+  const values = new Map<string, string>([[PLAY_EVENT_RETENTION_KEY, '90']]);
   const reads: string[] = [];
   const windows = await currentRetentionWindows(async (key, fallback) => {
     reads.push(key);
@@ -117,8 +114,8 @@ test('retention reads each new key before falling back to the legacy shared key'
     return value === undefined ? fallback : Number(value);
   });
 
-  assert.deepEqual(windows, { playEvent: 90, searchQuery: 45 });
-  assert.deepEqual(reads, [PLAY_EVENT_RETENTION_KEY, SEARCH_QUERY_RETENTION_KEY, LEGACY_RETENTION_KEY]);
+  assert.deepEqual(windows, { playEvent: 90, searchQuery: DEFAULT_SEARCH_QUERY_DAYS });
+  assert.deepEqual(reads, [PLAY_EVENT_RETENTION_KEY, SEARCH_QUERY_RETENTION_KEY]);
 });
 
 test('missing new and legacy keys keep independent target defaults', async () => {

@@ -16,13 +16,23 @@ import { safeFetch } from '../lib/safe-fetch';
  * first, then the body is consumed through a reader with a hard byte budget, and
  * only HTML media types are accepted.
  */
-const HEADERS = { 'User-Agent': USER_AGENT };
+const HEADERS = {
+  'User-Agent': USER_AGENT,
+  Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7',
+};
 const MAX_REDIRECTS = 5;
 const FETCH_TIMEOUT_MS = 20000;
 /** 5 MB is comfortably above any real listing/post page and well below a memory hazard. */
 export const MAX_HTML_BYTES = 5 * 1024 * 1024;
-/** Only markup is useful to the parsers; JSON/binary bodies are refused. */
-const HTML_MIME_TYPES = new Set(['text/html', 'application/xhtml+xml']);
+/** Markup and RSS/XML feeds are useful to the parsers; binary bodies are refused. */
+const HTML_MIME_TYPES = new Set([
+  'text/html',
+  'application/xhtml+xml',
+  'application/rss+xml',
+  'application/xml',
+  'text/xml',
+]);
 
 export type FetchLike = (
   url: string,
@@ -88,37 +98,56 @@ async function readBoundedText(res: Response, contentType: string | null): Promi
   return decoder.decode(buffer);
 }
 
-/** Fetch a page as bounded HTML text, following redirects manually and re-guarding each hop; null on any failure. */
-export async function fetchHtml(url: string, fetcher: FetchLike = (u, init) => safeFetch(u, init)): Promise<string | null> {
+export type FetchHtmlResult =
+  | { html: string }
+  | { html: null; reason: string; status?: number };
+
+/** Fetch a page as bounded HTML/XML text with a diagnostic reason on failure. */
+export async function fetchHtmlDetailed(
+  url: string,
+  fetcher: FetchLike = (u, init) => safeFetch(u, init),
+  timeoutMs = FETCH_TIMEOUT_MS,
+): Promise<FetchHtmlResult> {
   try {
     let current = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const res = await fetcher(current, {
         headers: HEADERS,
         redirect: 'manual',
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
         await res.body?.cancel().catch(() => undefined);
-        if (!location) return null;
+        if (!location) return { html: null, reason: `ریدایرکت بدون آدرس مقصد (${res.status})`, status: res.status };
         current = new URL(location, current).toString();
         continue;
       }
       if (!res.ok) {
         await res.body?.cancel().catch(() => undefined);
-        return null;
+        const hint = res.status === 403 ? ' (مسدودشده توسط ضدربات/Cloudflare)' : '';
+        return { html: null, reason: `خطای HTTP ${res.status}${hint}`, status: res.status };
       }
       const contentType = res.headers.get('content-type');
       if (!isHtmlContentType(contentType)) {
         await res.body?.cancel().catch(() => undefined);
-        return null;
+        return { html: null, reason: `نوع محتوای نامعتبر (${contentType ?? 'unknown'})` };
       }
-      return await readBoundedText(res, contentType);
+      const text = await readBoundedText(res, contentType);
+      if (text === null) return { html: null, reason: 'حجم صفحه بیش از حد مجاز است' };
+      return { html: text };
     }
-    return null; // redirect loop / too many hops
+    return { html: null, reason: 'تعداد ریدایرکت بیش از حد مجاز' };
   } catch (err) {
-    console.warn(`[sourcer] GET ${url} failed:`, (err as Error)?.message ?? err);
-    return null;
+    const msg = (err as Error)?.message ?? String(err);
+    console.warn(`[sourcer] GET ${url} failed:`, msg);
+    const reason = /timeout|abort/i.test(msg) ? 'اتمام زمان انتظار (Timeout)' : msg;
+    return { html: null, reason };
   }
+}
+
+/** Fetch a page as bounded HTML text, following redirects manually and re-guarding each hop; null on any failure. */
+export async function fetchHtml(url: string, fetcher: FetchLike = (u, init) => safeFetch(u, init)): Promise<string | null> {
+  const res = await fetchHtmlDetailed(url, fetcher);
+  return res.html;
 }

@@ -6,6 +6,9 @@ import {
   validateAttachInput,
   orderEpisodes,
   DEFAULT_PODCAST_SOURCE,
+  cleanXmlText,
+  parseDurationSeconds,
+  parsePodcastRss,
   type EpisodeForOrdering,
 } from './podcasts';
 
@@ -150,4 +153,55 @@ test('undated episodes also sort among themselves by createdAt', () => {
     ep('dated', '2020-01-01T00:00:00Z'),
   ];
   assert.deepEqual(orderEpisodes(rows).map((e) => e.id), ['dated', 'u-new', 'u-old']);
+});
+
+/* ── RSS feed parsing ───────────────────────────────────────────────────── */
+
+test('cleanXmlText unescapes entities and strips tags and CDATA', () => {
+  assert.equal(cleanXmlText('<![CDATA[Hello &amp; World]]>'), 'Hello & World');
+  assert.equal(cleanXmlText('<b>Title</b> with &quot;quotes&#39;'), 'Title with "quotes\'');
+});
+
+test('parseDurationSeconds handles seconds, MM:SS and HH:MM:SS', () => {
+  assert.equal(parseDurationSeconds('3600'), 3600);
+  assert.equal(parseDurationSeconds('45:30'), 45 * 60 + 30);
+  assert.equal(parseDurationSeconds('01:15:20'), 3600 + 15 * 60 + 20);
+  assert.equal(parseDurationSeconds('invalid'), undefined);
+});
+
+test('parsePodcastRss extracts show metadata and episode items', () => {
+  const sampleRss = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+  <channel>
+    <title><![CDATA[رادیو تراک]]></title>
+    <description>یک پادکست شنیدنی فارسی</description>
+    <itunes:image href="https://example.com/show-cover.jpg" />
+    <item>
+      <title>قسمت اول: آغاز ماجرا</title>
+      <description><![CDATA[توضیحات قسمت اول]]></description>
+      <pubDate>Wed, 15 Oct 2026 12:00:00 GMT</pubDate>
+      <enclosure url="https://example.com/audio/ep1.mp3" type="audio/mpeg" length="12345" />
+      <guid>ep-1-guid</guid>
+      <itunes:duration>45:10</itunes:duration>
+      <itunes:image href="https://example.com/ep1-cover.jpg" />
+    </item>
+  </channel>
+</rss>`;
+
+  const result = parsePodcastRss(sampleRss, 'https://example.com/feed.xml');
+  assert.equal(result.show.title, 'رادیو تراک');
+  assert.equal(result.show.description, 'یک پادکست شنیدنی فارسی');
+  assert.equal(result.show.coverUrl, 'https://example.com/show-cover.jpg');
+  assert.equal(result.show.source, 'RSS');
+  assert.equal(result.show.externalId, 'https://example.com/feed.xml');
+
+  assert.equal(result.episodes.length, 1);
+  const ep1 = result.episodes[0];
+  assert.equal(ep1.title, 'قسمت اول: آغاز ماجرا');
+  assert.equal(ep1.description, 'توضیحات قسمت اول');
+  assert.equal(ep1.externalId, 'ep-1-guid');
+  assert.equal(ep1.streamUrl, 'https://example.com/audio/ep1.mp3');
+  assert.equal(ep1.duration, 45 * 60 + 10);
+  assert.equal(ep1.coverUrl, 'https://example.com/ep1-cover.jpg');
+  assert.equal(ep1.publishedAt?.toISOString(), '2026-10-15T12:00:00.000Z');
 });

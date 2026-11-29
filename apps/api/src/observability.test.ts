@@ -115,6 +115,15 @@ test('invalid counter names are rejected', () => {
   assert.throws(() => metric('9bad'), TypeError);
 });
 
+test('maintenance counters with dots/hyphens are accepted (scheduler regression)', () => {
+  // These are emitted by maintenance.ts on every scheduler tick; a rejected
+  // name used to make retention/digest sweeps fail at runtime.
+  metric('maintenance.retention').inc({ table: 'playEvent' });
+  metric('maintenance.search-digest').inc({ queries: '3' });
+  assert.equal(snapshot().counters.find((c) => c.name === 'maintenance.retention')?.total, 1);
+  assert.equal(snapshot().counters.find((c) => c.name === 'maintenance.search-digest')?.total, 1);
+});
+
 // ── hook integration (real Fastify, no DB) ────────────────────────────────
 
 test('hooks propagate a valid incoming id, expose it, and log one safe line', async (t) => {

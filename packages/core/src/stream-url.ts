@@ -8,8 +8,12 @@ export function resolveStreamUrl(url: string, apiBase: string): string {
   if (!url) return url;
   // Any scheme (https:, data:, blob:) is already resolvable as-is.
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
-  // Protocol-relative URLs inherit the page scheme.
-  if (url.startsWith('//')) return `https:${url}`;
+  // Protocol-relative URLs inherit the scheme of the page — which here means the
+  // API base's scheme. Forcing https broke self-hosting over plain http.
+  if (url.startsWith('//')) {
+    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(apiBase)?.[1] ?? 'https';
+    return `${scheme}:${url}`;
+  }
   const base = apiBase.replace(/\/+$/, '');
   return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
 }

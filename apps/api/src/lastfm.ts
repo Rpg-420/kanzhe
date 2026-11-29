@@ -13,13 +13,19 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { hasPersonalAccess } from './acl';
+import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { backoffFor } from './retry';
 
-/** Last.fm links are personal credentials: a key needs the personal:read scope. */
+/** Last.fm links are personal credentials: reads need personal:read. */
 async function lastfmUser(req: { headers: Record<string, string | string[] | undefined> }) {
   const authed = await userFromRequest(req);
   return authed && hasPersonalAccess(authed) ? authed : null;
+}
+
+/** Mutations need the separate write grant; read keys stay GET-only. */
+async function lastfmWriteUser(req: { headers: Record<string, string | string[] | undefined> }) {
+  const authed = await userFromRequest(req);
+  return authed && hasPersonalWrite(authed) ? authed : null;
 }
 
 const API_ROOT = 'https://ws.audioscrobbler.com/2.0/';
@@ -275,7 +281,7 @@ export async function registerLastfmRoutes(app: FastifyInstance) {
 
   /** Step 1: ask Last.fm for a request token and hand back the authorise URL. */
   app.post('/api/v1/me/lastfm/start', async (req, reply) => {
-    const user = await lastfmUser(req);
+    const user = await lastfmWriteUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     if (!lastfmConfigured()) return reply.code(503).send({ error: NOT_CONFIGURED });
     try {
@@ -288,7 +294,7 @@ export async function registerLastfmRoutes(app: FastifyInstance) {
 
   /** Step 2: trade the authorised token for a session key and store it. */
   app.post('/api/v1/me/lastfm/complete', async (req, reply) => {
-    const user = await lastfmUser(req);
+    const user = await lastfmWriteUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     if (!lastfmConfigured()) return reply.code(503).send({ error: NOT_CONFIGURED });
     const body = (req.body ?? {}) as { token?: unknown };
@@ -311,7 +317,7 @@ export async function registerLastfmRoutes(app: FastifyInstance) {
 
   /** Pause/resume scrobbling without unlinking (keeps the session key). */
   app.patch('/api/v1/me/lastfm', async (req, reply) => {
-    const user = await lastfmUser(req);
+    const user = await lastfmWriteUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const body = (req.body ?? {}) as { enabled?: unknown };
     if (typeof body.enabled !== 'boolean') return reply.code(400).send({ error: 'enabled must be a boolean' });
@@ -322,7 +328,7 @@ export async function registerLastfmRoutes(app: FastifyInstance) {
 
   /** Unlink: forget the credentials AND the queue that can no longer be sent. */
   app.delete('/api/v1/me/lastfm', async (req, reply) => {
-    const user = await lastfmUser(req);
+    const user = await lastfmWriteUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const link = await prisma.lastfmLink.findUnique({ where: { userId: user.id }, select: { userId: true } });
     if (!link) return reply.code(404).send({ error: 'Last.fm account is not linked.' });

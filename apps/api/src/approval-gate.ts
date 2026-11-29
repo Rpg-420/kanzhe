@@ -118,8 +118,9 @@ export async function proposeDestructiveApproval(kind: string, plan: unknown, re
     where: { kind, resourceId: req.resourceId },
     orderBy: { createdAt: 'desc' },
   });
-  // A rejected request is closed; a re-submission must start a fresh one.
-  if (existing && existing.status !== 'REJECTED') return existing;
+  // Rejected AND consumed approvals are closed; a re-submission must start a
+  // fresh one (otherwise a consumed id would be reused forever).
+  if (existing && existing.status !== 'REJECTED' && existing.status !== 'CONSUMED') return existing;
   return prisma.approval.create({
     data: {
       kind,
@@ -149,4 +150,19 @@ export async function checkExecutionApproval(
   const decision = checkApprovalForExecution(approval, requesterId, expected);
   if (!decision.ok) return { ok: false, status: 400, error: decision.error };
   return { ok: true, approvalId: approval.id };
+}
+
+/**
+ * Atomically consume an approval before executing the plan it describes. The
+ * conditional update is the guard: two concurrent executions with the same id
+ * cannot both win, and a replay after the operation has run is refused because
+ * the row is no longer APPROVED. `status` is a plain string in the schema, so no
+ * enum migration is needed; the admin list still shows the historical row.
+ */
+export async function consumeExecutionApproval(approvalId: string): Promise<boolean> {
+  const result = await prisma.approval.updateMany({
+    where: { id: approvalId, status: 'APPROVED' },
+    data: { status: 'CONSUMED' },
+  });
+  return result.count === 1;
 }

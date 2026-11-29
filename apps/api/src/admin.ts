@@ -8,7 +8,7 @@ import { SOURCES, runSource, sourceHealth, persist, sourceRunHttpStatus } from '
 import { slugify, probeStream, asBool, publicTrack } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
 import { streamLocalFile } from './lib/media-file';
-import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
+import { fetchDeezerChart, searchItunesPodcasts, searchJioSaavn, type DiscoveredItem } from './discover';
 import { backoffFor } from './downloads';
 import { auditFromReq, paginationLimit, paginationOffset } from './audit';
 import { requirePermission } from './acl';
@@ -56,9 +56,38 @@ function quarantineFile(id: string): string | null {
   return file.startsWith(QUARANTINE_DIR + path.sep) ? file : null;
 }
 
+/** The scalar Track shape written to a quarantine snapshot. */
+export interface QuarantinedTrackData {
+  id: string;
+  slug: string;
+  title: string;
+  artistName: string;
+  artistId?: string | null;
+  albumTitle?: string | null;
+  genre?: string | null;
+  releaseYear?: number | null;
+  coverUrl?: string | null;
+  streamUrl: string;
+  duration?: number | null;
+  qualityBitrate?: number | null;
+  source?: string | null;
+  sourceId?: string | null;
+  isrc?: string | null;
+  sourceUrl?: string | null;
+  hasMeasuredStream?: boolean;
+  syncedLyrics?: string | null;
+  gainDb?: number | null;
+  peak?: number | null;
+  waveform?: number[] | null;
+  searchText?: string | null;
+  isFeatured?: boolean;
+  createdAt?: string | number | Date | null;
+  _quarantinedAt?: string;
+}
+
 /** Restore every scalar Track field, never quarantine metadata or nested relations. */
 export function restoreQuarantinedTrackData(
-  t: Record<string, any>,
+  t: QuarantinedTrackData,
   artistId: string | null,
 ): Prisma.TrackUncheckedCreateInput {
   return {
@@ -82,7 +111,7 @@ export function restoreQuarantinedTrackData(
     syncedLyrics: t.syncedLyrics ?? null,
     gainDb: t.gainDb ?? null,
     peak: t.peak ?? null,
-    waveform: t.waveform ?? null,
+    waveform: (t.waveform ?? null) as Prisma.TrackUncheckedCreateInput['waveform'],
     searchText: t.searchText ?? buildTrackSearchText(t.title, t.artistName),
     isFeatured: Boolean(t.isFeatured),
     createdAt: t.createdAt ? new Date(t.createdAt) : undefined,
@@ -145,11 +174,20 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     return { sources: defs, recentJobs };
   });
 
-  app.post('/api/v1/admin/sources/:key/run', async (req, reply) => {
+  app.post('/api/v1/admin/sources/:key/run', {
+    schema: {
+      querystring: {
+        type: 'object',
+        properties: { limit: { type: 'integer', minimum: 1, maximum: 50 } },
+      },
+    },
+  }, async (req, reply) => {
     if (!(await requirePermission(req, 'sources', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { key } = req.params as { key: string };
+    const requested = Number((req.query as { limit?: number } | undefined)?.limit ?? 30);
+    const limit = Number.isInteger(requested) ? Math.min(50, Math.max(1, requested)) : 30;
     try {
-      const res = await runSource(key, 15);
+      const res = await runSource(key, limit);
       if (res.blocked) return reply.code(sourceRunHttpStatus(res)).send(res);
       await auditFromReq(req, 'source.run', { type: 'source', id: key }, undefined, { saved: res.saved, seen: res.seen });
       return { ok: true, ...res };
@@ -257,19 +295,40 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       // whole directory. Log the loss and carry on with the remaining files.
       try {
         const full = path.join(root, path.basename(file));
-        let tags: { title?: string; artist?: string; album?: string; duration?: number; picture?: { data: Buffer; format: string } } = {};
+        let tags: {
+          title?: string;
+          artist?: string;
+          album?: string;
+          genre?: string;
+          year?: number;
+          trackNumber?: number;
+          discNumber?: number;
+          duration?: number;
+          picture?: { data: Buffer; format: string };
+          lyrics?: string;
+        } = {};
         try {
           const stat = await fs.promises.stat(full);
           if (!stat.isFile() || stat.size > MAX_IMPORT_FILE_BYTES) continue;
           const mm = await import('music-metadata');
           const parsed = await mm.parseFile(full, { duration: true });
           const picture = parsed.common.picture?.[0];
+          const rawLyrics = parsed.common.lyrics && parsed.common.lyrics.length > 0
+            ? typeof parsed.common.lyrics[0] === 'string'
+              ? parsed.common.lyrics[0]
+              : (parsed.common.lyrics[0] as { text?: string }).text
+            : undefined;
           tags = {
             title: parsed.common.title,
             artist: parsed.common.artist,
             album: parsed.common.album,
+            genre: parsed.common.genre?.[0]?.trim() || undefined,
+            year: typeof parsed.common.year === 'number' && parsed.common.year > 1900 ? parsed.common.year : undefined,
+            trackNumber: typeof parsed.common.track?.no === 'number' && parsed.common.track.no > 0 ? parsed.common.track.no : undefined,
+            discNumber: typeof parsed.common.disk?.no === 'number' && parsed.common.disk.no > 0 ? parsed.common.disk.no : undefined,
             duration: parsed.format.duration ? Math.round(parsed.format.duration) : undefined,
             picture: picture && picture.data.length <= MAX_COVER_BYTES ? { data: picture.data as Buffer, format: picture.format } : undefined,
+            lyrics: rawLyrics?.trim() || undefined,
           };
         } catch { /* tagless file — fall back to filename */ }
         const base = file.replace(AUDIO_EXT, '');
@@ -289,13 +348,28 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         const baseSlug = slugify(`${artist}-${title}`, 'local');
         const cover = tags.picture ? `data:${tags.picture.format};base64,${tags.picture.data.toString('base64')}` : undefined;
         const searchText = buildTrackSearchText(title, artist);
-        const update = { streamUrl: `/api/v1/media/${baseSlug}`, sourceUrl: full, duration: tags.duration ?? 0, hasMeasuredStream: true, searchText };
+        const update = {
+          streamUrl: `/api/v1/media/${baseSlug}`,
+          sourceUrl: full,
+          duration: tags.duration ?? 0,
+          hasMeasuredStream: true,
+          searchText,
+          ...(tags.lyrics ? { syncedLyrics: tags.lyrics } : {}),
+          ...(tags.genre ? { genre: tags.genre } : {}),
+          ...(tags.year ? { releaseYear: tags.year } : {}),
+          ...(tags.trackNumber ? { trackNumber: tags.trackNumber } : {}),
+          ...(tags.discNumber ? { discNumber: tags.discNumber } : {}),
+        };
         const create = {
           slug: baseSlug,
           title,
           artistName: artist,
           artistId: a.id,
           albumTitle: tags.album ?? null,
+          genre: tags.genre ?? null,
+          releaseYear: tags.year ?? null,
+          trackNumber: tags.trackNumber ?? null,
+          discNumber: tags.discNumber ?? null,
           coverUrl: cover ?? '/icon.svg',
           streamUrl: `/api/v1/media/${baseSlug}`,
           source: 'LOCAL_FILE',
@@ -305,6 +379,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
           duration: tags.duration ?? 0,
           hasMeasuredStream: true,
           searchText,
+          syncedLyrics: tags.lyrics ?? null,
         };
         const identity = { title, artistName: artist };
         try {
@@ -323,7 +398,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         saved += 1;
       } catch (err) {
         failed += 1;
-        console.warn(`[admin] import ${file} failed:`, (err as Error)?.message ?? err);
+        console.warn(`[admin] import ${file} failed:`, (err as { message?: string })?.message ?? err);
       }
     }
     await prisma.ingestJob.create({ data: { source: 'local-import', status: 'COMPLETED', itemsCount: saved, message: `dir=${path.relative(IMPORT_ROOT, root) || '.'} files=${files.length}${failed ? ` failed=${failed}` : ''}` } });
@@ -361,9 +436,63 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       const synced = result.syncedLyrics ?? result.plainLyrics ?? null;
       if (synced) await prisma.track.update({ where: { id }, data: { syncedLyrics: synced } });
       return { syncedLyrics: synced, found: result.found };
-    } catch (err: any) {
-      return reply.code(502).send({ error: `lrclib failed: ${err?.message}` });
+    } catch (err: unknown) {
+      return reply.code(502).send({ error: `lrclib failed: ${(err as { message?: string })?.message}` });
     }
+  });
+
+  const lyricsTranslateCache = new Map<string, string[]>();
+
+  /** Line-by-line Persian translation for non-Persian synced lyrics (cached per track). */
+  app.get('/api/v1/tracks/:id/lyrics/translate', {
+    config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const track = await prisma.track.findUnique({
+      where: { id },
+      select: { id: true, syncedLyrics: true },
+    });
+    if (!track) return reply.code(404).send({ error: 'not found' });
+    if (!track.syncedLyrics) return { translations: [], alreadyPersian: false };
+
+    const lines = track.syncedLyrics
+      .split(/\r?\n/)
+      .map((l) => l.replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '').replace(/<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>/g, '').trim());
+    const joined = lines.join(' ');
+    const persianChars = (joined.match(/[\u0600-\u06FF]/g) ?? []).length;
+    if (persianChars > joined.length * 0.25) {
+      return { translations: [], alreadyPersian: true };
+    }
+
+    const cached = lyricsTranslateCache.get(id);
+    if (cached) return { translations: cached, cached: true, alreadyPersian: false };
+
+    const nonEmptyIdx = lines.map((l, idx) => (l ? idx : -1)).filter((i) => i >= 0).slice(0, 60);
+    if (nonEmptyIdx.length === 0) return { translations: [], alreadyPersian: false };
+
+    const translations = new Array<string>(lines.length).fill('');
+    try {
+      const text = nonEmptyIdx.map((i) => lines[i]!).join('\n');
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fa&dt=t&q=${encodeURIComponent(text)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const data = (await res.json()) as unknown;
+        if (Array.isArray(data) && Array.isArray(data[0])) {
+          const translatedText = (data[0] as Array<[string]>).map((seg) => seg[0] ?? '').join('');
+          const parts = translatedText.split('\n');
+          nonEmptyIdx.forEach((origIdx, k) => {
+            translations[origIdx] = (parts[k] ?? '').trim();
+          });
+        }
+      }
+    } catch {
+      // Upstream unreachable: return empty translations gracefully instead of 500.
+    }
+    if (translations.some(Boolean)) {
+      if (lyricsTranslateCache.size > 200) lyricsTranslateCache.clear();
+      lyricsTranslateCache.set(id, translations);
+    }
+    return { translations, cached: false, alreadyPersian: false };
   });
 
   /** Admin: fix mangled rows (e.g. a write that arrived with broken encoding). */
@@ -372,10 +501,56 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const existing = await prisma.track.findUnique({ where: { id } });
     if (!existing) return reply.code(404).send({ error: 'not found' });
-    const { title, artistName, coverUrl, streamUrl, isFeatured } = (req.body ?? {}) as Record<string, unknown>;
+    const {
+      title,
+      artistName,
+      coverUrl,
+      streamUrl,
+      isFeatured,
+      albumTitle,
+      genre,
+      releaseYear,
+      syncedLyrics,
+    } = (req.body ?? {}) as Record<string, unknown>;
     const data: Record<string, unknown> = {};
     if (typeof title === 'string' && title.trim()) data.title = title.trim();
-    if (typeof artistName === 'string' && artistName.trim()) data.artistName = artistName.trim();
+    if (typeof artistName === 'string' && artistName.trim()) {
+      const cleanArtist = artistName.trim();
+      data.artistName = cleanArtist;
+      if (cleanArtist !== existing.artistName) {
+        let a = await prisma.artist.findFirst({ where: { name: cleanArtist } });
+        if (!a) {
+          try {
+            a = await prisma.artist.create({ data: { name: cleanArtist, slug: slugify(cleanArtist, 'artist') } });
+          } catch {
+            a = await prisma.artist.findFirst({ where: { name: cleanArtist } });
+          }
+        }
+        if (a) data.artistId = a.id;
+      }
+    }
+    if (typeof albumTitle === 'string') {
+      data.albumTitle = albumTitle.trim() || null;
+    } else if (albumTitle === null) {
+      data.albumTitle = null;
+    }
+    if (typeof genre === 'string') {
+      data.genre = genre.trim() || null;
+    } else if (genre === null) {
+      data.genre = null;
+    }
+    if (typeof releaseYear === 'number' && Number.isFinite(releaseYear)) {
+      data.releaseYear = Math.round(releaseYear);
+    } else if (typeof releaseYear === 'string' && releaseYear.trim() && !isNaN(Number(releaseYear))) {
+      data.releaseYear = Math.round(Number(releaseYear));
+    } else if (releaseYear === null || releaseYear === '') {
+      data.releaseYear = null;
+    }
+    if (typeof syncedLyrics === 'string') {
+      data.syncedLyrics = syncedLyrics.trim() || null;
+    } else if (syncedLyrics === null) {
+      data.syncedLyrics = null;
+    }
     // Accept only a well-formed http(s) cover URL. `startsWith('http')` alone
     // would take `httpx://…` and schemeless junk; parse so the stored value is a
     // real image origin the browser can load over the page's own scheme.
@@ -384,6 +559,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         const u = new URL(coverUrl);
         if (u.protocol === 'http:' || u.protocol === 'https:') data.coverUrl = coverUrl;
       } catch { /* not a URL — leave the existing cover untouched */ }
+    } else if (coverUrl === null) {
+      data.coverUrl = null;
     }
     if (typeof streamUrl === 'string') {
       if (!streamUrl.startsWith('/api/v1/media/') && !(await probeStream(streamUrl))) {
@@ -402,6 +579,107 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const track = await prisma.track.update({ where: { id }, data });
     await auditFromReq(req, 'track.update', { type: 'track', id }, existing, track);
     return { track };
+  });
+
+  /** Admin: update artist metadata. */
+  app.patch('/api/v1/admin/artists/:id', async (req, reply) => {
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const existing = await prisma.artist.findUnique({ where: { id } });
+    if (!existing) return reply.code(404).send({ error: 'not found' });
+
+    const { name, avatarUrl, bio, bannerUrl, verified } = (req.body ?? {}) as {
+      name?: string;
+      avatarUrl?: string | null;
+      bio?: string | null;
+      bannerUrl?: string | null;
+      verified?: boolean;
+    };
+    const data: Record<string, unknown> = {};
+
+    if (typeof name === 'string' && name.trim() && name.trim() !== existing.name) {
+      const cleanName = name.trim();
+      data.name = cleanName;
+      data.slug = slugify(cleanName, 'artist');
+    }
+
+    if (typeof avatarUrl === 'string') {
+      try {
+        const u = new URL(avatarUrl);
+        if (u.protocol === 'http:' || u.protocol === 'https:') data.avatarUrl = avatarUrl;
+      } catch { /* ignore */ }
+    } else if (avatarUrl === null) {
+      data.avatarUrl = null;
+    }
+
+    if (typeof bannerUrl === 'string') {
+      try {
+        const u = new URL(bannerUrl);
+        if (u.protocol === 'http:' || u.protocol === 'https:') data.bannerUrl = bannerUrl;
+      } catch { /* ignore */ }
+    } else if (bannerUrl === null) {
+      data.bannerUrl = null;
+    }
+
+    if (typeof bio === 'string') {
+      data.bio = bio.trim().slice(0, 1000) || null;
+    } else if (bio === null) {
+      data.bio = null;
+    }
+
+    if (typeof verified === 'boolean') {
+      data.verified = verified;
+    }
+
+    const artist = await prisma.artist.update({ where: { id }, data });
+    if (data.name) {
+      await prisma.track.updateMany({
+        where: { artistId: id },
+        data: { artistName: data.name as string },
+      });
+    }
+    await auditFromReq(req, 'artist.update', { type: 'artist', id }, existing, artist);
+    return { artist };
+  });
+
+  /** Admin: merge duplicate artists into one canonical artist. */
+  app.post('/api/v1/admin/artists/merge', async (req, reply) => {
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { sourceArtistId, targetArtistId } = (req.body ?? {}) as { sourceArtistId?: string; targetArtistId?: string };
+    if (!sourceArtistId || !targetArtistId || sourceArtistId === targetArtistId) {
+      return reply.code(400).send({ error: 'sourceArtistId and targetArtistId must be distinct valid IDs' });
+    }
+    const [source, target] = await Promise.all([
+      prisma.artist.findUnique({ where: { id: sourceArtistId } }),
+      prisma.artist.findUnique({ where: { id: targetArtistId } }),
+    ]);
+    if (!source || !target) return reply.code(404).send({ error: 'artist not found' });
+
+    await prisma.track.updateMany({
+      where: { artistId: sourceArtistId },
+      data: { artistId: targetArtistId, artistName: target.name },
+    });
+
+    const existingFollows = await prisma.artistFollow.findMany({
+      where: { artistId: targetArtistId },
+      select: { userId: true },
+    });
+    const targetUserIds = new Set(existingFollows.map((f) => f.userId));
+    const sourceFollows = await prisma.artistFollow.findMany({
+      where: { artistId: sourceArtistId },
+    });
+    for (const follow of sourceFollows) {
+      if (!targetUserIds.has(follow.userId)) {
+        await prisma.artistFollow.create({
+          data: { userId: follow.userId, artistId: targetArtistId, since: follow.since },
+        }).catch(() => {});
+      }
+    }
+    await prisma.artistFollow.deleteMany({ where: { artistId: sourceArtistId } });
+    await prisma.artist.delete({ where: { id: sourceArtistId } });
+
+    await auditFromReq(req, 'artist.merge', { type: 'artist', id: targetArtistId }, { mergedFrom: sourceArtistId }, { artist: target });
+    return { ok: true, merged: { source: source.name, target: target.name } };
   });
 
   /**
@@ -471,7 +749,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       measurement = toMeasurement(await measureLoudness(input));
     } catch (err) {
       if (err instanceof FfmpegUnavailableError) return reply.code(503).send({ error: err.message });
-      return reply.code(502).send({ error: String((err as Error)?.message ?? 'measurement failed').slice(0, 300) });
+      return reply.code(502).send({ error: String((err as { message?: string })?.message ?? 'measurement failed').slice(0, 300) });
     }
 
     const track = await prisma.track.update({
@@ -523,7 +801,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       .filter((f) => f.endsWith('.json'))
       .map((f) => {
         try {
-          const t = JSON.parse(fs.readFileSync(path.join(QUARANTINE_DIR, f), 'utf8')) as Record<string, unknown>;
+          const t = JSON.parse(fs.readFileSync(path.join(QUARANTINE_DIR, f), 'utf8')) as QuarantinedTrackData;
           return { id: t.id as string, title: t.title as string, artistName: t.artistName as string, quarantinedAt: t._quarantinedAt as string };
         } catch { return null; }
       })
@@ -537,7 +815,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const file = quarantineFile(id);
     if (!file) return reply.code(400).send({ error: 'invalid id' });
     if (!fs.existsSync(file)) return reply.code(404).send({ error: 'not found' });
-    const t = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, any>;
+    const t = JSON.parse(fs.readFileSync(file, 'utf8')) as QuarantinedTrackData;
     let artistId: string | null = (t.artistId as string) ?? null;
     if (artistId) {
       const a = await prisma.artist.findUnique({ where: { id: artistId } });
@@ -661,6 +939,148 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     });
     await auditFromReq(req, 'source.toggle', { type: 'source', id: key }, undefined, { enabled: config.enabled });
     return { config };
+  });
+
+  // ── Stream Health Patrol & Auto-Repair ──────────────────────────────────
+  app.get('/api/v1/admin/stream-health', async (req, reply) => {
+    if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+
+    const [total, measured, unmeasured, sourcesRaw, recentUnmeasured] = await Promise.all([
+      prisma.track.count(),
+      prisma.track.count({ where: { hasMeasuredStream: true } }),
+      prisma.track.count({ where: { hasMeasuredStream: false } }),
+      prisma.track.groupBy({
+        by: ['source'],
+        _count: { id: true },
+      }),
+      prisma.track.findMany({
+        where: { hasMeasuredStream: false },
+        select: {
+          id: true,
+          title: true,
+          artistName: true,
+          streamUrl: true,
+          source: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+      }),
+    ]);
+
+    const sources = sourcesRaw.map((s) => ({ source: s.source, count: s._count.id }));
+    const healthPercent = total > 0 ? Math.round((measured / total) * 100) : 100;
+
+    return {
+      total,
+      measured,
+      unmeasured,
+      healthPercent,
+      sources,
+      recentUnmeasured,
+    };
+  });
+
+  app.post('/api/v1/admin/stream-health/scan', async (req, reply) => {
+    if (!(await requirePermission(req, 'sources', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { limit, autoRepair, onlyUnmeasured } = (req.body ?? {}) as {
+      limit?: number;
+      autoRepair?: boolean;
+      onlyUnmeasured?: boolean;
+    };
+
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    const where = onlyUnmeasured ? { hasMeasuredStream: false } : {};
+    const tracks = await prisma.track.findMany({
+      where,
+      select: {
+        id: true,
+        title: true,
+        artistName: true,
+        streamUrl: true,
+        sourceUrl: true,
+        source: true,
+        duration: true,
+        qualityBitrate: true,
+      },
+      take,
+      orderBy: { createdAt: 'desc' },
+    });
+
+    let healthy = 0;
+    let dead = 0;
+    let repaired = 0;
+    const results: Array<{ id: string; title: string; artist: string; status: 'healthy' | 'dead' | 'repaired'; newStreamUrl?: string }> = [];
+
+    for (const track of tracks) {
+      let isOk = false;
+      if (track.streamUrl.startsWith('/api/v1/media/') || track.streamUrl.startsWith('/media/')) {
+        isOk = Boolean(track.sourceUrl && fs.existsSync(track.sourceUrl));
+      } else if (track.streamUrl.startsWith('http://') || track.streamUrl.startsWith('https://')) {
+        isOk = await probeStream(track.streamUrl).catch(() => false);
+      }
+
+      if (isOk) {
+        healthy++;
+        await prisma.track.update({ where: { id: track.id }, data: { hasMeasuredStream: true } });
+        results.push({ id: track.id, title: track.title, artist: track.artistName, status: 'healthy' });
+      } else {
+        // Stream failed probe
+        let didRepair = false;
+        if (autoRepair) {
+          try {
+            const matches = await searchJioSaavn(`${track.artistName} ${track.title}`, 3);
+            for (const match of matches) {
+              if (match.streamUrl && (await probeStream(match.streamUrl).catch(() => false))) {
+                const candidateSourceId = `jiosaavn-${match.id}`;
+                const conflict = await prisma.track.findUnique({
+                  where: { sourceId: candidateSourceId },
+                  select: { id: true },
+                });
+                await prisma.track.update({
+                  where: { id: track.id },
+                  data: {
+                    streamUrl: match.streamUrl,
+                    hasMeasuredStream: true,
+                    duration: match.duration || track.duration,
+                    qualityBitrate: match.bitrate || track.qualityBitrate,
+                    source: 'JIOSAAVN',
+                    ...(conflict && conflict.id !== track.id ? {} : { sourceId: candidateSourceId }),
+                  },
+                });
+                repaired++;
+                didRepair = true;
+                results.push({ id: track.id, title: track.title, artist: track.artistName, status: 'repaired', newStreamUrl: match.streamUrl });
+                break;
+              }
+            }
+          } catch {
+            // repair lookup failure is non-fatal
+          }
+        }
+
+        if (!didRepair) {
+          dead++;
+          await prisma.track.update({ where: { id: track.id }, data: { hasMeasuredStream: false } });
+          results.push({ id: track.id, title: track.title, artist: track.artistName, status: 'dead' });
+        }
+      }
+    }
+
+    await auditFromReq(req, 'stream.health_scan', { type: 'system', id: 'stream-health' }, undefined, {
+      scanned: tracks.length,
+      healthy,
+      dead,
+      repaired,
+    });
+
+    return {
+      scanned: tracks.length,
+      healthy,
+      dead,
+      repaired,
+      results,
+    };
   });
 }
 

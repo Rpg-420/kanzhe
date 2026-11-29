@@ -1,20 +1,37 @@
 import type { FastifyInstance } from 'fastify';
-import { Prisma } from '@prisma/client';
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions } from './auth';
 import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT } from './lib';
-import { normalizeFa, buildTrackSearchText, trackSearchArms } from './lib/search-core';
+import { normalizeFa, buildTrackSearchText, trackSearchArms, skeleton, latinToPersian } from './lib/search-core';
 import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
 import { asWaveform, computeWaveform } from './lib/waveform';
 import { FfmpegUnavailableError } from './lib/loudness-scan';
 import { resolveMeasurableInput } from './lib/media-input';
 import { canEditPlaylist, canManagePlaylist, isMemberRole, playlistRole } from './playlist-access';
-import { requirePermission, hasPersonalAccess, ADMIN_MODULES, can } from './acl';
+import { requirePermission, hasPersonalAccess, hasPersonalWrite, ADMIN_MODULES, can } from './acl';
 import { enqueueScrobble } from './lastfm';
 import { buildM3U, jalaliYearOfTehran, jalaliYearStartUtc } from '@jamiomusic/core';
+import { verifyTotp } from './totp';
 import { suggestCorrection } from './search-suggest';
+import { safeRequestOrigin } from './lib/origin';
+
+/**
+ * Single-flight for waveform cache misses. A public cache miss otherwise downloads
+ * up to 512 MB and runs ffmpeg, so concurrent requests for the same track must not
+ * each start their own expensive measurement. Bounded by the per-route rate limit
+ * and by the fact that an entry is removed as soon as it settles.
+ */
+const waveformInFlight = new Map<string, Promise<number[]>>();
+
+function computeWaveformOnce(trackId: string, input: string): Promise<number[]> {
+  const running = waveformInFlight.get(trackId);
+  if (running) return running;
+  const task = computeWaveform(input).finally(() => { waveformInFlight.delete(trackId); });
+  waveformInFlight.set(trackId, task);
+  return task;
+}
 
 export async function registerRoutes(app: FastifyInstance) {
   // ── source registry (public) ─────────────────────────────────────────────
@@ -22,6 +39,67 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get('/api/v1/sources', async () => ({
     sources: SOURCES.map((s) => ({ key: s.key, label: s.label, baseUrl: s.baseUrl, strategy: s.strategy })),
   }));
+
+  /** Home discovery shelves: 7-day trending tracks, latest albums, and top genres. */
+  app.get('/api/v1/discover/home', async () => {
+    const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000);
+    const [topPlays, genreGroups, albumTracks] = await Promise.all([
+      prisma.playEvent.groupBy({
+        by: ['trackId'],
+        where: { playedAt: { gte: weekAgo } },
+        _count: { trackId: true },
+        orderBy: { _count: { trackId: 'desc' } },
+        take: 10,
+      }),
+      prisma.track.groupBy({
+        by: ['genre'],
+        where: { hasMeasuredStream: true, genre: { not: null } },
+        _count: { id: true },
+        orderBy: { _count: { id: 'desc' } },
+        take: 10,
+      }),
+      prisma.track.findMany({
+        where: { hasMeasuredStream: true, albumTitle: { not: null } },
+        orderBy: { createdAt: 'desc' },
+        take: 40,
+        select: { id: true, title: true, artistName: true, albumTitle: true, coverUrl: true, streamUrl: true, duration: true },
+      }),
+    ]);
+
+    const trendingIds = topPlays.map((p) => p.trackId);
+    const trendingRows = trendingIds.length > 0
+      ? await prisma.track.findMany({
+          where: { id: { in: trendingIds }, hasMeasuredStream: true },
+          select: { id: true, slug: true, title: true, artistName: true, albumTitle: true, genre: true, releaseYear: true, coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true, source: true },
+        })
+      : await prisma.track.findMany({
+          where: { hasMeasuredStream: true },
+          orderBy: { createdAt: 'desc' },
+          take: 8,
+          select: { id: true, slug: true, title: true, artistName: true, albumTitle: true, genre: true, releaseYear: true, coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true, source: true },
+        });
+
+    const albumsMap = new Map<string, { albumTitle: string; artistName: string; coverUrl: string | null; trackCount: number }>();
+    for (const t of albumTracks) {
+      if (!t.albumTitle) continue;
+      const key = `${t.artistName}::${t.albumTitle}`;
+      const cur = albumsMap.get(key);
+      if (cur) {
+        cur.trackCount += 1;
+        if (!cur.coverUrl && t.coverUrl) cur.coverUrl = t.coverUrl;
+      } else {
+        albumsMap.set(key, { albumTitle: t.albumTitle, artistName: t.artistName, coverUrl: t.coverUrl, trackCount: 1 });
+      }
+    }
+
+    return {
+      trending: trendingRows.slice(0, 8),
+      newAlbums: [...albumsMap.values()].slice(0, 8),
+      topGenres: genreGroups
+        .filter((g) => g.genre && g.genre.trim().length > 0)
+        .map((g) => ({ genre: g.genre as string, count: g._count.id })),
+    };
+  });
 
   // ── auth ────────────────────────────────────────────────────────────────
   app.post('/api/v1/auth/register', {
@@ -41,13 +119,21 @@ export async function registerRoutes(app: FastifyInstance) {
     if (!(await getConfigFlag('registrationEnabled', true))) {
       return reply.code(403).send({ error: 'ثبتنام در حال حاضر غیرفعال است.' });
     }
-    const { email, password, displayName } = (req.body ?? {}) as Record<string, unknown>;
+    const { email, password, displayName, username } = (req.body ?? {}) as Record<string, unknown>;
     if (typeof email !== 'string' || !email.includes('@') || typeof password !== 'string' || password.length < 8 || typeof displayName !== 'string' || !displayName.trim()) {
       return reply.code(400).send({ error: 'ایمیل معتبر، رمز حداقل ۸ کاراکتر و نام نمایشی لازم است.' });
     }
-    const normalizedEmail = email.toLowerCase();
+    const normalizedEmail = email.toLowerCase().trim();
+    const rawUsername = typeof username === 'string' && username.trim() ? username.trim().toLowerCase() : null;
+    if (rawUsername && !/^[a-z0-9._-]{3,32}$/.test(rawUsername)) {
+      return reply.code(400).send({ error: 'نام کاربری باید بین ۳ تا ۳۲ کاراکتر انگلیسی، عدد، نقطه یا خط تیره باشد.' });
+    }
     const exists = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (exists) return reply.code(409).send({ error: 'این ایمیل قبلا ثبت شده.' });
+    if (rawUsername) {
+      const uExists = await prisma.user.findUnique({ where: { username: rawUsername } });
+      if (uExists) return reply.code(409).send({ error: 'این نام کاربری قبلاً انتخاب شده است.' });
+    }
     // ADMIN_BOOTSTRAP_EMAIL pins the owner account. Falling back to "first
     // registrant wins" keeps a local `docker compose up` usable, but on a public
     // host it hands superadmin to whoever finds the server first — warn loudly.
@@ -69,11 +155,12 @@ export async function registerRoutes(app: FastifyInstance) {
       return tx.user.create({
         data: {
           email: normalizedEmail,
+          username: rawUsername,
           displayName: displayName.trim(),
           passwordHash: await hashPassword(password),
           role,
         },
-        select: { id: true, email: true, displayName: true, role: true },
+        select: { id: true, email: true, username: true, displayName: true, role: true },
       });
     });
     const { token } = await createSession(user.id);
@@ -85,24 +172,47 @@ export async function registerRoutes(app: FastifyInstance) {
     schema: {
       body: {
         type: 'object',
-        required: ['email', 'password'],
+        required: ['password'],
         properties: {
-          email: { type: 'string', minLength: 3, maxLength: 320 },
+          email: { type: 'string', minLength: 2, maxLength: 320 },
+          username: { type: 'string', minLength: 2, maxLength: 80 },
+          identifier: { type: 'string', minLength: 2, maxLength: 320 },
           password: { type: 'string', minLength: 1, maxLength: 1024 },
+          totpCode: { type: 'string', minLength: 1, maxLength: 12 },
         },
       },
     },
   }, async (req, reply) => {
-    const { email, password } = (req.body ?? {}) as Record<string, unknown>;
-    if (typeof email !== 'string' || typeof password !== 'string') {
-      return reply.code(400).send({ error: 'ایمیل و رمز لازم است.' });
+    const { email, username, identifier, password, totpCode } = (req.body ?? {}) as Record<string, unknown>;
+    const rawId = typeof identifier === 'string' ? identifier.trim()
+      : typeof email === 'string' ? email.trim()
+      : typeof username === 'string' ? username.trim()
+      : '';
+    if (!rawId || typeof password !== 'string') {
+      return reply.code(400).send({ error: 'نام کاربری یا ایمیل و رمز عبور لازم است.' });
     }
-    const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+    const norm = rawId.toLowerCase();
+    const user = norm.includes('@')
+      ? await prisma.user.findUnique({ where: { email: norm } })
+      : (await prisma.user.findUnique({ where: { username: norm } }))
+        ?? (await prisma.user.findUnique({ where: { email: norm } }));
     if (!user || !(await verifyPassword(password, user.passwordHash))) {
-      return reply.code(401).send({ error: 'ایمیل یا رمز اشتباه است.' });
+      return reply.code(401).send({ error: 'نام کاربری/ایمیل یا رمز عبور اشتباه است.' });
+    }
+    // 2FA is an authentication factor, not a decoration on destructive routes:
+    // when it is enabled the password alone must never mint a session. The
+    // challenge is flagged so a client knows to ask for the second step.
+    if (user.totpEnabled) {
+      const code = typeof totpCode === 'string' ? totpCode.trim() : '';
+      if (!code) {
+        return reply.code(401).send({ error: 'کد تأیید دو مرحله‌ای لازم است.', totpRequired: true });
+      }
+      if (!user.totpSecret || !verifyTotp(code, user.totpSecret)) {
+        return reply.code(401).send({ error: 'کد تأیید دو مرحله‌ای نادرست است.', totpRequired: true });
+      }
     }
     const { token } = await createSession(user.id);
-    return { token, user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role } };
+    return { token, user: { id: user.id, email: user.email, username: user.username, displayName: user.displayName, role: user.role } };
   });
 
   /** Revoke the bearer session that made this request. */
@@ -298,7 +408,12 @@ export async function registerRoutes(app: FastifyInstance) {
    * each. A cache miss resolves a measurable input the same way the loudness
    * route does, computes once, persists, and returns.
    */
-  app.get('/api/v1/tracks/:id/waveform', async (req, reply) => {
+  app.get('/api/v1/tracks/:id/waveform', {
+    // A cache miss downloads the whole file and runs ffmpeg. Keep the public
+    // surface narrow: 10 misses/minute per client, with single-flight above
+    // collapsing concurrent requests for the same track into one measurement.
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const track = await prisma.track.findUnique({
       where: { id },
@@ -316,7 +431,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
     let bins: number[];
     try {
-      bins = await computeWaveform(source.input);
+      bins = await computeWaveformOnce(id, source.input);
     } catch (err) {
       if (err instanceof FfmpegUnavailableError) return reply.code(503).send({ error: err.message });
       return reply.code(502).send({ error: String((err as Error)?.message ?? 'waveform failed').slice(0, 300) });
@@ -343,6 +458,16 @@ export async function registerRoutes(app: FastifyInstance) {
     const ok = await probeStream(streamUrl);
     if (!ok) return reply.code(422).send({ error: 'استریم پروب نشد (۲xx/۲۰۶ لازم است) — ذخیره نشد.' });
 
+    // Same policy as the admin edit route: only a well-formed http(s) cover URL
+    // may be stored. `httpx://…` and schemeless junk used to reach the DB here.
+    let coverUrl: string | null = null;
+    if (typeof body.coverUrl === 'string' && body.coverUrl.trim()) {
+      try {
+        const parsed = new URL(body.coverUrl.trim());
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') coverUrl = body.coverUrl.trim();
+      } catch { /* ignore a malformed cover URL instead of storing it */ }
+    }
+
     let artist = await prisma.artist.findFirst({ where: { name: artistName } });
     if (!artist) {
       try {
@@ -361,13 +486,13 @@ export async function registerRoutes(app: FastifyInstance) {
     const baseSlug = slugify(`${normalizedArtist}-${normalizedTitle}`, 'rjplay');
     const identity = { title: normalizedTitle, artistName: normalizedArtist };
     const searchText = buildTrackSearchText(normalizedTitle, normalizedArtist);
-    const update = { streamUrl, coverUrl: body.coverUrl ?? null, hasMeasuredStream: true, searchText };
+    const update = { streamUrl, coverUrl, hasMeasuredStream: true, searchText };
     const create = {
       slug: baseSlug,
       title: normalizedTitle,
       artistName: normalizedArtist,
       artistId: artist.id,
-      coverUrl: body.coverUrl ?? null,
+      coverUrl,
       streamUrl,
       qualityBitrate: 320,
       source: body.source ?? 'LOCAL',
@@ -493,59 +618,130 @@ export async function registerRoutes(app: FastifyInstance) {
     };
   });
 
-  /** Artist autocomplete — the search box offers artists alongside tracks. */
+  /** Artist autocomplete & listing — the search box and admin panel browse artists. */
   app.get('/api/v1/artists', {
     schema: {
       querystring: {
         type: 'object',
         properties: {
           q: { type: 'string', maxLength: 200 },
-          limit: { type: 'integer', minimum: 1, maximum: 20 },
+          limit: { type: 'integer', minimum: 1, maximum: 100 },
+          offset: { type: 'integer', minimum: 0 },
         },
       },
     },
   }, async (req) => {
-    const { q, limit } = (req.query ?? {}) as { q?: string; limit?: string | number };
-    const take = Math.min(Math.max(Number(limit) || 5, 1), 20);
+    const { q, limit, offset } = (req.query ?? {}) as { q?: string; limit?: string | number; offset?: string | number };
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    const skip = Math.max(Number(offset) || 0, 0);
     const raw = q?.trim();
-    if (!raw) return { artists: [] };
-    // Same Persian folding as track search (ي/ك variants); artist names are
-    // short, so a contains match on the raw + folded form is enough.
-    const qNorm = normalizeFa(raw);
-    const artists = await prisma.artist.findMany({
-      where: { OR: [{ name: { contains: raw, mode: 'insensitive' } }, { name: { contains: qNorm } }] },
-      select: { id: true, name: true, slug: true, avatarUrl: true },
-      orderBy: { name: 'asc' },
-      take,
-    });
-    return { artists };
+    const where = raw
+      ? { OR: [{ name: { contains: raw, mode: 'insensitive' as const } }, { name: { contains: normalizeFa(raw) } }] }
+      : {};
+    const [artists, total] = await Promise.all([
+      prisma.artist.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          avatarUrl: true,
+          _count: { select: { tracks: true, follows: true } },
+        },
+        orderBy: { name: 'asc' },
+        take,
+        skip,
+      }),
+      prisma.artist.count({ where }),
+    ]);
+    return { artists, total, limit: take, offset: skip };
   });
+
+  async function loadSimilarArtists(artistId: string, tracks: Array<{ genre?: string | null }>) {
+    const genres = Array.from(new Set(tracks.map((t) => t.genre).filter((g): g is string => Boolean(g))));
+    if (genres.length > 0) {
+      const matched = await prisma.artist.findMany({
+        where: {
+          id: { not: artistId },
+          tracks: { some: { genre: { in: genres } } },
+        },
+        select: { id: true, name: true, slug: true, avatarUrl: true, verified: true, _count: { select: { tracks: true } } },
+        take: 6,
+      });
+      if (matched.length > 0) return matched;
+    }
+    return prisma.artist.findMany({
+      where: { id: { not: artistId }, tracks: { some: {} } },
+      select: { id: true, name: true, slug: true, avatarUrl: true, verified: true, _count: { select: { tracks: true } } },
+      take: 6,
+    });
+  }
 
   app.get('/api/v1/artists/by-slug/:slug', async (req, reply) => {
     const { slug } = req.params as { slug: string };
-    // find-my-way already percent-decodes path params; decoding a second time
-    // throws on a literal '%' and mangles names containing escape sequences.
+    const { limit, offset, sort } = (req.query ?? {}) as { limit?: string | number; offset?: string | number; sort?: string };
+    const take = Math.min(Math.max(Number(limit) || 60, 1), 100);
+    const skip = Math.max(Number(offset) || 0, 0);
+    const orderBy = sort === 'title' ? { title: 'asc' as const } : { createdAt: 'desc' as const };
     const artist = await prisma.artist.findFirst({
       where: { OR: [{ slug }, { name: { equals: slug, mode: 'insensitive' } }] },
-      include: { tracks: { orderBy: { createdAt: 'desc' }, take: 60 } },
+      include: {
+        _count: { select: { tracks: true } },
+        tracks: { orderBy, take, skip },
+      },
     });
     if (!artist) return reply.code(404).send({ error: 'not found' });
+    const similarArtists = await loadSimilarArtists(artist.id, artist.tracks);
     return {
-      artist: { id: artist.id, name: artist.name, slug: artist.slug, avatarUrl: artist.avatarUrl },
+      artist: {
+        id: artist.id,
+        name: artist.name,
+        slug: artist.slug,
+        avatarUrl: artist.avatarUrl,
+        bio: artist.bio,
+        bannerUrl: artist.bannerUrl,
+        verified: artist.verified,
+        totalTracks: artist._count.tracks,
+      },
       tracks: publicTracks(artist.tracks),
+      similarArtists,
+      total: artist._count.tracks,
+      limit: take,
+      offset: skip,
     };
   });
 
   app.get('/api/v1/artists/by-id/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
+    const { limit, offset, sort } = (req.query ?? {}) as { limit?: string | number; offset?: string | number; sort?: string };
+    const take = Math.min(Math.max(Number(limit) || 60, 1), 100);
+    const skip = Math.max(Number(offset) || 0, 0);
+    const orderBy = sort === 'title' ? { title: 'asc' as const } : { createdAt: 'desc' as const };
     const artist = await prisma.artist.findUnique({
       where: { id },
-      include: { tracks: { orderBy: { createdAt: 'desc' }, take: 60 } },
+      include: {
+        _count: { select: { tracks: true } },
+        tracks: { orderBy, take, skip },
+      },
     });
     if (!artist) return reply.code(404).send({ error: 'not found' });
+    const similarArtists = await loadSimilarArtists(artist.id, artist.tracks);
     return {
-      artist: { id: artist.id, name: artist.name, slug: artist.slug, avatarUrl: artist.avatarUrl },
+      artist: {
+        id: artist.id,
+        name: artist.name,
+        slug: artist.slug,
+        avatarUrl: artist.avatarUrl,
+        bio: artist.bio,
+        bannerUrl: artist.bannerUrl,
+        verified: artist.verified,
+        totalTracks: artist._count.tracks,
+      },
       tracks: publicTracks(artist.tracks),
+      similarArtists,
+      total: artist._count.tracks,
+      limit: take,
+      offset: skip,
     };
   });
 
@@ -553,7 +749,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/tracks/:id/like', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id } = req.params as { id: string };
     // Without this check the insert violates the FK and Fastify answers 500.
     const track = await prisma.track.findUnique({ where: { id }, select: { id: true } });
@@ -565,7 +761,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete('/api/v1/tracks/:id/like', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id } = req.params as { id: string };
     await prisma.like.deleteMany({ where: { userId: user.id, trackId: id } });
     return { ok: true };
@@ -623,7 +819,7 @@ export async function registerRoutes(app: FastifyInstance) {
   }, async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { title, description, isPublic } = (req.body ?? {}) as Record<string, unknown>;
     if (typeof title !== 'string' || title.trim().length < 2) return reply.code(400).send({ error: 'عنوان پلیلیست لازم است.' });
     const playlist = await prisma.playlist.create({
@@ -722,7 +918,7 @@ export async function registerRoutes(app: FastifyInstance) {
   }, async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -744,7 +940,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete('/api/v1/playlists/:id', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -757,7 +953,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/playlists/:id/members', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -781,7 +977,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.patch('/api/v1/playlists/:id/members/:userId', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id, userId } = req.params as { id: string; userId: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -797,7 +993,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete('/api/v1/playlists/:id/members/:userId', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id, userId } = req.params as { id: string; userId: string };
     if (userId !== user.id) {
       const found = await playlistWithRole(id, user.id);
@@ -812,7 +1008,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/playlists/:id/invite', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -836,7 +1032,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete('/api/v1/playlists/:id/invite', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found) return reply.code(404).send({ error: 'not found' });
@@ -851,7 +1047,7 @@ export async function registerRoutes(app: FastifyInstance) {
   }, async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const body = (req.body ?? {}) as { code?: unknown };
     const code = typeof body.code === 'string' ? body.code.trim().toLowerCase() : '';
     if (!code) return reply.code(400).send({ error: 'کد دعوت لازم است.' });
@@ -876,7 +1072,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/playlists/import', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const body = (req.body ?? {}) as { title?: string; text?: string; isPublic?: boolean };
     const text = typeof body.text === 'string' ? body.text : '';
     const lines = text
@@ -886,30 +1082,52 @@ export async function registerRoutes(app: FastifyInstance) {
       .slice(0, 200);
     if (lines.length === 0) return reply.code(400).send({ error: 'متنی برای ورود پیدا نشد.' });
 
+    // ONE bounded catalogue read instead of up to ~600 sequential findFirst
+    // calls (3 heuristics x 200 lines). Matching the same predicates in JS keeps
+    // the archive-first contract: a line only resolves to a real stored track.
     const order = [{ isFeatured: 'desc' as const }, { createdAt: 'desc' as const }];
-    const titleWhere = (t: string): Prisma.TrackWhereInput => ({
-      OR: [{ title: { contains: t, mode: 'insensitive' } }, { searchText: { contains: normalizeFa(t) } }],
-    });
-    const artistWhere = (a: string): Prisma.TrackWhereInput => ({
-      OR: [{ artistName: { contains: a, mode: 'insensitive' } }, { searchText: { contains: normalizeFa(a) } }],
-    });
-    const looseWhere = (q: string): Prisma.TrackWhereInput => ({ OR: trackSearchArms(q) });
+    type ImportCandidate = {
+      id: string;
+      title: string;
+      artistName: string;
+      searchText: string | null;
+      isrc: string | null;
+    };
+    const candidates = await prisma.track.findMany({
+      select: { id: true, title: true, artistName: true, searchText: true, isrc: true },
+      orderBy: order,
+    }) as ImportCandidate[];
+    const has = (haystack: string | null, needle: string): boolean =>
+      !!haystack && haystack.toLowerCase().includes(needle.toLowerCase());
+    const titleHit = (c: ImportCandidate, value: string) =>
+      has(c.title, value) || has(c.searchText, normalizeFa(value));
+    const artistHit = (c: ImportCandidate, value: string) =>
+      has(c.artistName, value) || has(c.searchText, normalizeFa(value));
     const ISRC_RE = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i;
-    const matchLine = async (cleaned: string) => {
-      // An ISRC is an exact identifier, not a fuzzy title: try it before any
-      // heuristic so a pasted export from Spotify/YouTube Music resolves right.
+
+    const matchLine = (cleaned: string): ImportCandidate | null => {
       if (ISRC_RE.test(cleaned)) {
-        const exact = await prisma.track.findFirst({ where: { isrc: cleaned.toUpperCase() }, orderBy: order });
+        const exact = candidates.find((c) => c.isrc?.toUpperCase() === cleaned.toUpperCase());
         if (exact) return exact;
       }
       const parts = cleaned.split(/\s+[–—]\s+|\s+-\s+|\t|\s*\|\s*/).map((s) => s.trim()).filter(Boolean);
-      if (parts.length >= 2) {
-        for (const [t, a] of [[parts[0], parts.slice(1).join(' ')], [parts.slice(1).join(' '), parts[0]]]) {
-          const hit = await prisma.track.findFirst({ where: { AND: [titleWhere(t), artistWhere(a)] }, orderBy: order });
-          if (hit) return hit;
+      for (const c of candidates) {
+        if (parts.length >= 2) {
+          const [first, rest] = [parts[0], parts.slice(1).join(' ')];
+          if ((titleHit(c, first) && artistHit(c, rest)) || (titleHit(c, rest) && artistHit(c, first))) return c;
         }
+        // The loose arm mirrors trackSearchArms(); the indexed SQL version of
+        // this predicate is used by GET /tracks?q=.
+        const qNorm = normalizeFa(cleaned);
+        const qSkel = skeleton(cleaned);
+        const qLatin = skeleton(latinToPersian(cleaned));
+        if (
+          has(c.searchText, qNorm) || has(c.title, cleaned) || has(c.artistName, cleaned)
+          || (qSkel.length >= 3 && has(c.searchText, qSkel))
+          || (qLatin.length >= 3 && qLatin !== qSkel && has(c.searchText, qLatin))
+        ) return c;
       }
-      return prisma.track.findFirst({ where: looseWhere(cleaned), orderBy: order });
+      return null;
     };
 
     const matched: Array<{ line: string; trackId: string; title: string; artistName: string }> = [];
@@ -917,7 +1135,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const seen = new Set<string>();
     for (const line of lines) {
       const cleaned = line.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim();
-      const track = cleaned ? await matchLine(cleaned) : null;
+      const track = cleaned ? matchLine(cleaned) : null;
       if (track && !seen.has(track.id)) {
         seen.add(track.id);
         matched.push({ line, trackId: track.id, title: track.title, artistName: track.artistName });
@@ -939,7 +1157,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/playlists/:id/items', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id } = req.params as { id: string };
     const { trackId } = (req.body ?? {}) as { trackId?: unknown };
     // A non-string (or unknown) id used to reach Prisma: an object produced a
@@ -966,7 +1184,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.delete('/api/v1/playlists/:id/items/:itemId', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id, itemId } = req.params as { id: string; itemId: string };
     const found = await playlistWithRole(id, user.id);
     if (!found || !found.role) return reply.code(404).send({ error: 'not found' });
@@ -979,7 +1197,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/playlists/:id/reorder', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
     const { id } = req.params as { id: string };
     const found = await playlistWithRole(id, user.id);
     if (!found || !found.role) return reply.code(404).send({ error: 'not found' });
@@ -1020,7 +1238,12 @@ export async function registerRoutes(app: FastifyInstance) {
 
     // Relative media URLs only resolve inside this app; make them absolute so
     // the exported file plays in any player on any device.
-    const origin = `${req.protocol}://${req.headers.host ?? 'localhost'}`;
+    const origin = safeRequestOrigin({
+      protocol: req.protocol,
+      host: req.headers.host,
+      forwardedHost: req.headers['x-forwarded-host'],
+      forwardedProto: req.headers['x-forwarded-proto'],
+    });
     const entries = playlist.items.map((item) => ({
       title: item.track.title,
       artistName: item.track.artistName,

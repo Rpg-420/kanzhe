@@ -8,9 +8,11 @@ import { getConfigNumber } from './config';
 import { pruneExpiredSessions } from './auth';
 import { pruneEmptyRooms } from './rooms';
 import { runDuePlaylistRules } from './playlist-rules';
+import { generateSmartCatalogPlaylists } from './playlists-auto';
 import { why } from './lib';
 import { pushMonthlyRecaps } from './recap-push';
 import { runRetentionSweep, runSearchDigest } from './maintenance';
+import { pruneOldKaraokeTakes } from './karaoke';
 
 /**
  * In-process maintenance scheduler. There is no external cron in this stack, so
@@ -79,6 +81,12 @@ export function startScheduler(): () => void {
   const onDigestFail = makeReporter('[scheduler] search digest failed:');
   const onLockFail = makeReporter('[scheduler] lock failed:');
   let running = false;
+  // Session/room pruning used to live inside the hourly audit-purge gate (and
+  // was skipped on its retry path), so expired rows survived for hours. Give
+  // them their own cadence instead.
+  const PRUNE_EVERY_MS = 10 * 60_000;
+  let lastSessionPruneAt = 0;
+  let lastRoomPruneAt = 0;
 
   /** Arbitrary constant shared by every replica: only one may sweep per tick. */
   const ADVISORY_LOCK_ID = 728_313_001;
@@ -128,7 +136,10 @@ export function startScheduler(): () => void {
     try {
       const rules = await runDuePlaylistRules();
       onRuleFail.ok();
-      if (rules > 0) console.log(`[scheduler] ran ${rules} playlist rule(s)`);
+      if (rules > 0) {
+        console.log(`[scheduler] ran ${rules} playlist rule(s)`);
+        await generateSmartCatalogPlaylists().catch(() => []);
+      }
     } catch (err) {
       onRuleFail.fail(err);
     }
@@ -161,6 +172,9 @@ export function startScheduler(): () => void {
       try {
         const days = await getConfigNumber(AUDIT_RETENTION_KEY, 0);
         const purged = await purgeOldAudit(days);
+        // Also prune expired karaoke takes older than 30 days
+        const prunedTakes = await pruneOldKaraokeTakes(30).catch(() => 0);
+        if (prunedTakes > 0) console.log(`[scheduler] pruned ${prunedTakes} old karaoke take(s)`);
         // Only advance the clock once the work succeeded; a failed prune used to
         // wait another full hour before retrying.
         lastPurgeAt = Date.now();
@@ -172,18 +186,26 @@ export function startScheduler(): () => void {
         lastPurgeAt = Date.now() - PURGE_EVERY_MS + 5 * 60_000; // retry in 5 min
         onPurgeFail.fail(err);
       }
+    }
+    if (Date.now() - lastSessionPruneAt >= PRUNE_EVERY_MS) {
       try {
         const sessions = await pruneExpiredSessions();
+        lastSessionPruneAt = Date.now();
         onSessionFail.ok();
         if (sessions > 0) console.log(`[scheduler] pruned ${sessions} expired session(s)`);
       } catch (err) {
+        lastSessionPruneAt = Date.now() - PRUNE_EVERY_MS + 5 * 60_000;
         onSessionFail.fail(err);
       }
+    }
+    if (Date.now() - lastRoomPruneAt >= PRUNE_EVERY_MS) {
       try {
         const rooms = await pruneEmptyRooms();
+        lastRoomPruneAt = Date.now();
         onRoomFail.ok();
         if (rooms > 0) console.log(`[scheduler] pruned ${rooms} empty room(s)`);
       } catch (err) {
+        lastRoomPruneAt = Date.now() - PRUNE_EVERY_MS + 5 * 60_000;
         onRoomFail.fail(err);
       }
     }

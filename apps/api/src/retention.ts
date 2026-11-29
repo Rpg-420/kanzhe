@@ -25,8 +25,6 @@ const DAY_MS = 86_400_000;
 
 export const PLAY_EVENT_RETENTION_KEY = 'playEventRetentionDays';
 export const SEARCH_QUERY_RETENTION_KEY = 'searchQueryRetentionDays';
-/** Legacy shared key used before the two windows were separated. */
-export const LEGACY_RETENTION_KEY = '***';
 export const DEFAULT_PLAY_EVENT_DAYS = 365;
 export const DEFAULT_SEARCH_QUERY_DAYS = 180;
 
@@ -95,14 +93,16 @@ export function buildRetentionPlan(
   });
 }
 
-/** Read every window from Config, falling back to the legacy shared key. */
+/**
+ * Read every window from Config. There was never a real shared legacy key —
+ * the old placeholder could never match a Config row — so a missing or invalid
+ * value falls straight back to this target's own default.
+ */
 type ConfigNumberReader = (key: string, fallback: number) => Promise<number>;
 
 async function retentionWindow(target: RetentionTarget, readNumber: ConfigNumberReader): Promise<number> {
   const current = await readNumber(target.configKey, Number.NaN);
-  return Number.isFinite(current)
-    ? current
-    : readNumber(LEGACY_RETENTION_KEY, target.defaultDays);
+  return Number.isFinite(current) ? current : target.defaultDays;
 }
 
 export async function currentRetentionWindows(

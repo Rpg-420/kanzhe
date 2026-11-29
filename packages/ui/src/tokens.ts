@@ -42,7 +42,7 @@ export const headerRow: CSSProperties = {
 /** The primary action. Dark label on the teal accent — WCAG-AA, unlike white. */
 export const btnSolid: CSSProperties = {
   background: 'var(--accent)',
-  color: '#04211d',
+  color: 'var(--on-accent)',
   border: 'none',
   borderRadius: 8,
   padding: '9px 16px',

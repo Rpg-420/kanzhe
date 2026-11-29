@@ -9,6 +9,7 @@ import {
   approvalRequiredNow,
   buildApprovalRequest,
   checkExecutionApproval,
+  consumeExecutionApproval,
   proposeDestructiveApproval,
 } from './approval-gate';
 
@@ -327,6 +328,9 @@ export function registerDuplicateRoutes(app: FastifyInstance) {
         hash: expected.hash,
       });
       if (!gate.ok) return reply.code(gate.status).send({ error: gate.error });
+      if (!(await consumeExecutionApproval(gate.approvalId))) {
+        return reply.code(409).send({ error: 'تأییدیه قبلاً استفاده شده است.' });
+      }
       consumedApprovalId = gate.approvalId;
     }
 

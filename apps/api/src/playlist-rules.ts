@@ -448,4 +448,26 @@ export async function registerPlaylistRuleRoutes(app: FastifyInstance) {
     await auditFromReq(req, 'playlist-rule.run', { type: 'playlist-rule', id }, undefined, result);
     return result;
   });
+
+  /** Sandbox preview: test a rule filter before saving it. */
+  app.post('/api/v1/admin/playlist-rules/preview', async (req, reply) => {
+    if (!(await requirePermission(req, ...ADMIN))) return reply.code(403).send({ error: 'unauthorized' });
+    const body = (req.body ?? {}) as { rule?: unknown };
+    const parsed = parseRule(body.rule);
+    if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
+    const query = buildRuleQuery(parsed.rule);
+    const ids = await resolveTrackIds(parsed.rule, query);
+    const previewIds = ids.slice(0, 10);
+    const rows = previewIds.length
+      ? await prisma.track.findMany({
+          where: { id: { in: previewIds } },
+          select: { id: true, title: true, artistName: true, source: true },
+        })
+      : [];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return {
+      count: ids.length,
+      tracks: previewIds.map((id) => byId.get(id)).filter((t): t is NonNullable<typeof t> => Boolean(t)),
+    };
+  });
 }

@@ -20,8 +20,12 @@ export interface SourceDef {
   label: string;
   baseUrl: string;
   listUrl: string;
+  /** Optional fast fallback URLs (e.g. RSS/feed) tried if listUrl fails/times out. */
+  fallbackListUrls?: string[];
   strategy: 'inline' | 'posts';
   postLinkFilter?: RegExp;
+  /** Whether WordPress-style `/page/N/` pagination is supported on listUrl. */
+  paginate?: boolean;
 }
 
 /** The one User-Agent every source is known to accept. */
@@ -46,12 +50,14 @@ export const SOURCES: SourceDef[] = [
     baseUrl: 'https://mytehranmusic.com',
     listUrl: 'https://mytehranmusic.com/',
     strategy: 'inline',
+    paginate: true,
   },
   {
     key: 'mifamusic',
     label: 'میفا موزیک (mifa-music.ir)',
     baseUrl: 'https://mifa-music.ir',
     listUrl: 'https://mifa-music.ir/',
+    fallbackListUrls: ['https://mifa-music.ir/feed/'],
     strategy: 'inline',
   },
   {
@@ -59,8 +65,9 @@ export const SOURCES: SourceDef[] = [
     label: 'نکس وان موزیک (nex1music.com)',
     baseUrl: 'https://nex1music.com',
     listUrl: 'https://nex1music.com/',
+    fallbackListUrls: ['https://nex1music.com/feed/'],
     strategy: 'posts',
-    postLinkFilter: /nex1music\.com\/.+\/$/,
+    postLinkFilter: /nex1music\.com\/(?!category\/|tag\/|page\/|music\/?$|album\/?$|music-video\/?$|contact\/?$|about\/?$|dmca\/?$).+\/$/,
   },
   {
     key: 'irmusic',
@@ -140,6 +147,82 @@ export const splitArtistTitle = (key: string): { artist: string; title: string }
 /** Every distinct media URL on a page, in first-seen order. */
 export const extractMp3s = (html: string): string[] => [...new Set(html.match(MP3_RE) || [])];
 
+export interface InlineTrackHint {
+  url: string;
+  coverUrl?: string;
+  artist?: string;
+  title?: string;
+}
+
+const ICON_OR_LOGO_RE = /(?:favicon|logo|icon|avatar|emoji|theme\/image|playic|arrow|banner|\.svg(?:[?#]|$)|-\d{2}x\d{2}\.)/i;
+const IMG_ATTR_RE = /(?:data-image|data-src|src)\s*=\s*(?:"(https?:\/\/[^"<>]+\.(?:jpe?g|png|webp)(?:[?#][^"<>]*)?)"|'(https?:\/\/[^'<>]+\.(?:jpe?g|png|webp)(?:[?#][^'<>]*)?)')/gi;
+
+function readAttr(attrs: string, name: string): string | undefined {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(attrs);
+  const val = (m?.[1] ?? m?.[2] ?? '').trim();
+  return val || undefined;
+}
+
+function pickNearestCover(snippet: string): string | undefined {
+  let lastGood: string | undefined;
+  let m: RegExpExecArray | null;
+  IMG_ATTR_RE.lastIndex = 0;
+  while ((m = IMG_ATTR_RE.exec(snippet))) {
+    const candidate = m[1] ?? m[2];
+    if (candidate && !ICON_OR_LOGO_RE.test(candidate)) {
+      lastGood = candidate;
+    }
+  }
+  return lastGood;
+}
+
+/**
+ * Extract inline MP3 URLs along with any cover image, artist, and track title
+ * hints present in player elements (`data-music`, `data-image`, `data-artist`,
+ * `data-track`) or nearby `<img>` tags in the surrounding HTML/RSS markup.
+ */
+export function extractInlineTracks(html: string): InlineTrackHint[] {
+  const byUrl = new Map<string, InlineTrackHint>();
+
+  // 1. Rich player elements (e.g. tehranmusic `.mcpplay`) carry structured attributes.
+  const tagRe = /<([a-z0-9]+)\b([^>]*\bdata-music\s*=[^>]*)>/gi;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = tagRe.exec(html))) {
+    const attrs = tagMatch[2];
+    const url = readAttr(attrs, 'data-music');
+    if (!url || !/\.mp3(?:[?#]|$)/i.test(url)) continue;
+    const cover = readAttr(attrs, 'data-image');
+    const artist = readAttr(attrs, 'data-artist');
+    const title = readAttr(attrs, 'data-track');
+    byUrl.set(url, {
+      url,
+      ...(cover && !ICON_OR_LOGO_RE.test(cover) ? { coverUrl: cover } : {}),
+      ...(artist ? { artist } : {}),
+      ...(title ? { title } : {}),
+    });
+  }
+
+  // 2. Fallback scan for every MP3 URL on the page, attaching nearby cover art.
+  const mp3Re = new RegExp(MP3_RE.source, 'gi');
+  let mp3Match: RegExpExecArray | null;
+  while ((mp3Match = mp3Re.exec(html))) {
+    const url = mp3Match[0];
+    const existing = byUrl.get(url);
+    if (existing?.coverUrl) continue;
+    const start = Math.max(0, mp3Match.index - 1500);
+    const windowHtml = html.slice(start, mp3Match.index);
+    const coverUrl = pickNearestCover(windowHtml);
+    if (existing) {
+      if (coverUrl) existing.coverUrl = coverUrl;
+    } else {
+      byUrl.set(url, coverUrl ? { url, coverUrl } : { url });
+    }
+  }
+
+  return [...byUrl.values()];
+}
+
 /** Same-origin, filter-matching, non-asset links from a page's `href`s. */
 export const extractPostLinks = (
   html: string,
@@ -153,10 +236,10 @@ export const extractPostLinks = (
   const statelessFilter = filter
     ? new RegExp(filter.source, filter.flags.replace(/[gy]/g, ''))
     : undefined;
-  const re = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+  const re = /(?:href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))|<link>([^<]+)<\/link>)/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(html))) {
-    const href = m[1] ?? m[2] ?? m[3];
+    const href = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? '').trim();
     if (!href) continue;
     let url: URL;
     try { url = new URL(href, baseUrl); } catch { continue; }
@@ -246,6 +329,121 @@ export const parseRadioJavanPost = (html: string, postUrl: string): RadioJavanPo
 
 /** The OpenGraph image of a page, if any. */
 export const ogImage = (html: string): string | undefined => metaContent(html, 'image');
+
+/* ── External stream aggregators (JioSaavn & Deezer) ────────────────────── */
+
+export interface ExternalStreamTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string;
+  duration: number;
+  streamUrl: string;
+  coverUrl?: string;
+  bitrate: number;
+  source: 'jiosaavn' | 'deezer';
+}
+
+/**
+ * JioSaavn API response parser (compatible with saavn.dev and standard JioSaavn schemas).
+ * Extracts high-bitrate stream URLs (up to 320kbps) and rich artwork without authentication.
+ */
+export function parseJioSaavnItem(item: unknown): ExternalStreamTrack | null {
+  if (typeof item !== 'object' || item === null) return null;
+  const obj = item as Record<string, unknown>;
+  const id = String(obj.id ?? '');
+  const title = String(obj.name ?? obj.title ?? '').trim();
+  if (!id || !title) return null;
+
+  let artist = 'Unknown Artist';
+  if (typeof obj.primaryArtists === 'string' && obj.primaryArtists.trim()) {
+    artist = obj.primaryArtists.trim();
+  } else if (typeof obj.artist === 'string' && obj.artist.trim()) {
+    artist = obj.artist.trim();
+  }
+
+  let coverUrl: string | undefined;
+  if (Array.isArray(obj.image) && obj.image.length > 0) {
+    const last = obj.image[obj.image.length - 1];
+    if (typeof last === 'object' && last !== null && 'url' in last) {
+      coverUrl = String((last as { url: unknown }).url);
+    } else if (typeof last === 'string') {
+      coverUrl = last;
+    }
+  } else if (typeof obj.image === 'string') {
+    coverUrl = obj.image;
+  }
+
+  let streamUrl = '';
+  let bitrate = 320;
+  if (Array.isArray(obj.downloadUrl) && obj.downloadUrl.length > 0) {
+    const best = obj.downloadUrl[obj.downloadUrl.length - 1];
+    if (typeof best === 'object' && best !== null && 'url' in best) {
+      streamUrl = String((best as { url: unknown }).url);
+      const qualityStr = String((best as { quality?: unknown }).quality ?? '');
+      if (qualityStr.includes('320')) bitrate = 320;
+      else if (qualityStr.includes('160')) bitrate = 160;
+    } else if (typeof best === 'string') {
+      streamUrl = best;
+    }
+  } else if (typeof obj.streamUrl === 'string') {
+    streamUrl = obj.streamUrl;
+  } else if (typeof obj.media_url === 'string') {
+    streamUrl = obj.media_url;
+  }
+
+  if (!streamUrl) return null;
+
+  const duration = Math.max(0, Math.round(Number(obj.duration) || 0));
+  const album = typeof obj.album === 'object' && obj.album !== null && 'name' in obj.album
+    ? String((obj.album as { name: unknown }).name)
+    : typeof obj.album === 'string' ? obj.album : undefined;
+
+  return {
+    id,
+    title,
+    artist,
+    album,
+    duration,
+    streamUrl,
+    coverUrl,
+    bitrate,
+    source: 'jiosaavn',
+  };
+}
+
+/**
+ * Deezer search API item parser for rapid track preview & metadata discovery.
+ */
+export function parseDeezerItem(item: unknown): ExternalStreamTrack | null {
+  if (typeof item !== 'object' || item === null) return null;
+  const obj = item as Record<string, unknown>;
+  const id = String(obj.id ?? '');
+  const title = String(obj.title ?? '').trim();
+  if (!id || !title) return null;
+
+  const artistObj = typeof obj.artist === 'object' && obj.artist !== null ? (obj.artist as Record<string, unknown>) : null;
+  const artist = String(artistObj?.name ?? 'Unknown Artist').trim();
+
+  const albumObj = typeof obj.album === 'object' && obj.album !== null ? (obj.album as Record<string, unknown>) : null;
+  const album = albumObj?.title ? String(albumObj.title).trim() : undefined;
+  const coverUrl = albumObj?.cover_xl ? String(albumObj.cover_xl) : albumObj?.cover_medium ? String(albumObj.cover_medium) : undefined;
+
+  const streamUrl = typeof obj.preview === 'string' ? obj.preview : '';
+  const duration = Math.max(0, Math.round(Number(obj.duration) || 0));
+
+  return {
+    id,
+    title,
+    artist,
+    album,
+    duration,
+    streamUrl,
+    coverUrl,
+    bitrate: 128,
+    source: 'deezer',
+  };
+}
 
 /* ── per-source circuit breaker ────────────────────────────────────────────
  * Additive re-export only: `SOURCES`, `SourceDef` and every parser above keep

@@ -9,10 +9,13 @@ import {
   bitrateOf,
   splitArtistTitle,
   extractMp3s,
+  extractInlineTracks,
   extractPostLinks,
   guessFormat,
   pickBestVariant,
   parseRadioJavanPost,
+  parseJioSaavnItem,
+  parseDeezerItem,
   ogImage,
   safeDecode,
 } from './index';
@@ -605,4 +608,101 @@ test('an outcome arriving after reset is ignored', async () => {
   await settled;
   assert.equal(cb.state(), 'closed');
   assert.equal(cb.failureCount, 0, 'the stale failure was ignored');
+});
+
+test('parseJioSaavnItem extracts 320kbps stream, high-res artwork and metadata', () => {
+  const item = {
+    id: 's-12345',
+    name: 'Gole Yakh',
+    primaryArtists: 'Kourosh Yaghmaei',
+    album: { name: 'Back From The Brink' },
+    duration: 215,
+    image: [
+      { quality: '50x50', url: 'https://cdn.test/50.jpg' },
+      { quality: '500x500', url: 'https://cdn.test/500.jpg' },
+    ],
+    downloadUrl: [
+      { quality: '160kbps', url: 'https://cdn.test/160.mp4' },
+      { quality: '320kbps', url: 'https://cdn.test/320.mp4' },
+    ],
+  };
+
+  const parsed = parseJioSaavnItem(item);
+  assert.ok(parsed);
+  assert.equal(parsed.id, 's-12345');
+  assert.equal(parsed.title, 'Gole Yakh');
+  assert.equal(parsed.artist, 'Kourosh Yaghmaei');
+  assert.equal(parsed.album, 'Back From The Brink');
+  assert.equal(parsed.duration, 215);
+  assert.equal(parsed.streamUrl, 'https://cdn.test/320.mp4');
+  assert.equal(parsed.coverUrl, 'https://cdn.test/500.jpg');
+  assert.equal(parsed.bitrate, 320);
+  assert.equal(parsed.source, 'jiosaavn');
+
+  assert.equal(parseJioSaavnItem(null), null);
+  assert.equal(parseJioSaavnItem({ id: '1' }), null); // no stream or title
+});
+
+test('parseDeezerItem parses title, artist, album and 30s preview stream', () => {
+  const item = {
+    id: 998877,
+    title: 'Instant Crush',
+    artist: { name: 'Daft Punk' },
+    album: { title: 'Random Access Memories', cover_xl: 'https://e-cdns-images.dzcdn.net/xl.jpg' },
+    duration: 337,
+    preview: 'https://cdns-preview-d.dzcdn.net/stream.mp3',
+  };
+
+  const parsed = parseDeezerItem(item);
+  assert.ok(parsed);
+  assert.equal(parsed.id, '998877');
+  assert.equal(parsed.title, 'Instant Crush');
+  assert.equal(parsed.artist, 'Daft Punk');
+  assert.equal(parsed.album, 'Random Access Memories');
+  assert.equal(parsed.duration, 337);
+  assert.equal(parsed.streamUrl, 'https://cdns-preview-d.dzcdn.net/stream.mp3');
+  assert.equal(parsed.coverUrl, 'https://e-cdns-images.dzcdn.net/xl.jpg');
+  assert.equal(parsed.source, 'deezer');
+
+  assert.equal(parseDeezerItem(null), null);
+});
+
+test('extractInlineTracks reads data-image/data-artist/data-track and nearby img fallbacks', () => {
+  const html = `
+    <div class="grid-item">
+      <div class="mcpplay"
+           data-artist="کوروش بیژنی"
+           data-track="عشق خاص"
+           data-image="https://mytehranmusic.com/wp-content/uploads/2026/11/cover.jpg"
+           data-music="https://dl.mytehranmusic.com/music/Koorosh%20-%20Eshgh%20(128).mp3">
+        <img src="https://mytehranmusic.com/theme/image/playic.svg" />
+      </div>
+    </div>
+    <article>
+      <img src="https://nex1music.com/wp-content/uploads/2026/11/artwork.jpg" />
+      <img src="https://nex1music.com/assets/img/favicon-logo.png" />
+      <a href="https://dl.nex1music.com/Siavash%20-%20Ashegh%20(320).mp3">320</a>
+    </article>`;
+  const items = extractInlineTracks(html);
+  assert.equal(items.length, 2);
+  assert.deepEqual(items[0], {
+    url: 'https://dl.mytehranmusic.com/music/Koorosh%20-%20Eshgh%20(128).mp3',
+    coverUrl: 'https://mytehranmusic.com/wp-content/uploads/2026/11/cover.jpg',
+    artist: 'کوروش بیژنی',
+    title: 'عشق خاص',
+  });
+  assert.deepEqual(items[1], {
+    url: 'https://dl.nex1music.com/Siavash%20-%20Ashegh%20(320).mp3',
+    coverUrl: 'https://nex1music.com/wp-content/uploads/2026/11/artwork.jpg',
+  });
+});
+
+test('extractPostLinks extracts RSS <link> entries alongside hrefs', () => {
+  const rss = `
+    <rss><channel>
+      <item><link>https://mifa-music.ir/song-one/</link></item>
+      <item><link>https://evil.example/phish/</link></item>
+    </channel></rss>`;
+  const links = extractPostLinks(rss, /mifa-music\.ir\/(?!feed)[^/]+\/$/, 'https://mifa-music.ir');
+  assert.deepEqual(links, ['https://mifa-music.ir/song-one/']);
 });

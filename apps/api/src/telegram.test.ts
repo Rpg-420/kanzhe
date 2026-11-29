@@ -8,6 +8,7 @@ import { createSession, hashApiKey, hashPassword } from './auth';
 import {
   appendToQueue,
   chatKey,
+  consumeChatLinkToken,
   createChatLinkToken,
   keyRejection,
   linkChat,
@@ -271,14 +272,12 @@ test('queueFromChat reports a track that is already queued instead of duplicatin
 });
 
 // ── one-time REST link tokens ──────────────────────────────────────────────
-test('a chat-scoped link token verifies once and rejects a replay or other chat', () => {
+test('a chat-scoped link token is verified by signature, expiry and chat binding', () => {
   const secret = 'unit-test-secret';
   const token = createChatLinkToken('12345', secret, 1000);
   assert.equal(verifyChatLinkToken(token, '12345', secret, 2000), true);
-  assert.equal(verifyChatLinkToken(token, '12345', secret, 2000), false, 'one use only');
-  const fresh = createChatLinkToken('12345', secret, 1000);
-  assert.equal(verifyChatLinkToken(fresh, '999', secret, 2000), false, 'bound to its chat');
-  assert.equal(verifyChatLinkToken(fresh, '12345', 'other-secret', 2000), false, 'wrong secret');
+  assert.equal(verifyChatLinkToken(token, '999', secret, 2000), false, 'bound to its chat');
+  assert.equal(verifyChatLinkToken(token, '12345', 'other-secret', 2000), false, 'wrong secret');
   const expired = createChatLinkToken('12345', secret, 1000);
   assert.equal(verifyChatLinkToken(expired, '12345', secret, 1000 + 11 * 60 * 1000), false, 'expired');
 });
@@ -355,6 +354,17 @@ const withDb = (name: string, fn: () => Promise<void>) =>
   });
 
 const auth = { get authorization() { return `Bearer ${token}`; } };
+
+withDb('a link token is single-use across restarts (DB-backed, not a local Set)', async () => {
+  const secret = 'telegram-test-secret';
+  const chat = chatFor(9);
+  const fresh = createChatLinkToken(chat, secret);
+  assert.equal(await consumeChatLinkToken(userId, fresh, chat, secret), chat);
+  // A second account (or a replay after an API restart) must not be able to use it.
+  assert.equal(await consumeChatLinkToken(userId, fresh, chat, secret), null);
+  const rows = await prisma.telegramLinkToken.count({ where: { userId } });
+  assert.equal(rows, 1);
+});
 
 withDb('linkChat stores the binding and never persists the raw key', async () => {
   const chat = chatFor(1);
