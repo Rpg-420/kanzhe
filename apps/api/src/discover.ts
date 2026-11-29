@@ -6,6 +6,7 @@
  * DownloadTask rows. A task becomes playable only after a real streamUrl is
  * attached and passes probeStream. No fake rows, ever.
  */
+import { spawn } from 'node:child_process';
 import { fetch as undiciFetch } from 'undici';
 import type { FastifyInstance } from 'fastify';
 import { extractMp3s, parseJioSaavnItem, parseDeezerItem, USER_AGENT, type ExternalStreamTrack } from '@jamiomusic/sourcer';
@@ -1480,7 +1481,109 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     else ytInflight.set(ip, current - 1);
   }
 
-  async function proxyYouTubeVideoStream(cleanId: string, req: { headers: Record<string, unknown> }, reply: { code: (c: number) => any; header: (k: string, v: string) => any; send: (b: unknown) => any }) {
+  /**
+   * Some sources only offer HLS (`application/vnd.apple.mpegurl`), which a web
+   * <audio> element cannot play at all and which the mobile build may refuse.
+   * Remux it to progressive MP3 with ffmpeg so every client receives one plain
+   * byte stream — that is the point of the zero-disk proxy.
+   */
+  function streamAudioViaFfmpeg(url: string, reply: any): Promise<boolean> {
+    const bin = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
+    return new Promise((resolve) => {
+      const child = spawn(
+        bin,
+        ['-hide_banner', '-loglevel', 'error', '-i', url, '-vn', '-f', 'mp3', '-b:a', '192k', '-'],
+        { stdio: ['ignore', 'pipe', 'ignore'] },
+      );
+      let answered = false;
+      const giveUp = () => { if (!answered) { answered = true; resolve(false); } };
+      child.once('error', giveUp);
+      child.stdout.once('data', (chunk: Buffer) => {
+        if (answered) return;
+        answered = true;
+        reply.code(200);
+        reply.header('content-type', 'audio/mpeg');
+        reply.header('accept-ranges', 'none');
+        void reply.send(child.stdout);
+        resolve(true);
+        void chunk;
+      });
+      child.once('close', giveUp);
+      // The listener went away: stop paying for the transcode.
+      reply.raw?.once?.('close', () => { try { child.kill('SIGKILL'); } catch { /* already gone */ } });
+    });
+  }
+
+  /** Copy an upstream audio response to the client, preserving range headers. */
+  async function serveUpstream(url: string, req: { headers: Record<string, unknown> }, userAgent: string, reply: any): Promise<boolean> {
+    const upstream = await undiciFetch(url, {
+      headers: {
+        ...(typeof req.headers.range === 'string' ? { Range: req.headers.range } : {}),
+        'User-Agent': userAgent,
+      },
+    }).catch(() => null);
+    if (!upstream || (!upstream.ok && upstream.status !== 206)) return false;
+    const type = upstream.headers.get('content-type') ?? '';
+    if (/mpegurl|m3u8/i.test(type)) {
+      // The manifest is useless to the client; ffmpeg re-reads it itself.
+      try { await upstream.body?.cancel(); } catch { /* ignore */ }
+      return streamAudioViaFfmpeg(url, reply);
+    }
+    reply.code(upstream.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const val = upstream.headers.get(h);
+      if (val) reply.header(h, val);
+    }
+    await reply.send(upstream.body);
+    return true;
+  }
+
+  /**
+   * Last-resort audio for a free-text query: the Persian site scrapers,
+   * SoundCloud, then JioSaavn. This is the only path that works on networks
+   * where YouTube answers a search and then refuses the audio ("confirm you're
+   * not a bot"), which is why it is tried again after a YouTube stream fails.
+   */
+  async function serveFallback(query: string, key: string, req: { headers: Record<string, unknown> }, reply: any): Promise<boolean> {
+    const [scResolved, persianHits, saavnRes] = await Promise.all([
+      resolveSearchMediaWithYtdlp(query, 'scsearch1').catch(() => null),
+      searchPersianWordpressSites(query, 2).catch(() => []),
+      undiciFetch(
+        `https://saavn.dev/api/search/songs?query=${encodeURIComponent(query)}&limit=1`,
+        { headers: { 'User-Agent': USER_AGENT } },
+      ).catch(() => null),
+    ]);
+    const saavnJson = saavnRes?.ok
+      ? ((await saavnRes.json().catch(() => null)) as { data?: { results?: Array<Record<string, unknown>> } } | null)
+      : null;
+    const saavnParsed = saavnJson?.data?.results?.[0] ? parseJioSaavnItem(saavnJson.data.results[0]) : null;
+    // Try each source, not just the first one that answered: a dead link from one
+    // scraper used to end the request with a 404 even though SoundCloud had the
+    // track. Some of these also return HLS playlists, which only the mobile
+    // players can consume — that is a client capability, not a server error.
+    const candidates = [persianHits[0]?.streamUrl, saavnParsed?.streamUrl, scResolved?.streamUrl]
+      .filter((u): u is string => typeof u === 'string' && u.startsWith('http'));
+    for (const stream of candidates) {
+      if (await serveUpstream(stream, req, USER_AGENT, reply)) {
+        // Remember it: on a YouTube-blocked host this is the URL that actually plays.
+        cacheSet(ytStreamCache, `fb:${key}`, { url: stream, exp: Date.now() + 3 * 3600 * 1000 });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Stream a resolved YouTube URL. Returns false WITHOUT replying when the audio
+   * cannot be resolved, so a caller can fall back to another source: YouTube
+   * routinely returns a video id and then refuses the audio with its bot wall,
+   * which used to surface as a hard 502 even though SoundCloud had the track.
+   */
+  async function proxyYouTubeVideoStream(
+    cleanId: string,
+    req: { headers: Record<string, unknown> },
+    reply: { code: (c: number) => any; header: (k: string, v: string) => any; send: (b: unknown) => any },
+  ): Promise<boolean> {
     const now = Date.now();
     let cached = ytStreamCache.get(cleanId);
     if (!cached || cached.exp < now) {
@@ -1489,7 +1592,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         cached = { url: resolved.streamUrl, exp: now + 3 * 3600 * 1000 };
         cacheSet(ytStreamCache, cleanId, cached);
       } catch {
-        return reply.code(502).send({ error: 'استخراج استریم زنده یوتیوب ناموفق بود' });
+        return false;
       }
     }
 
@@ -1499,10 +1602,10 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         ...(range ? { Range: range } : {}),
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
       },
-    });
-    if (!upstream.ok && upstream.status !== 206) {
+    }).catch(() => null);
+    if (!upstream || (!upstream.ok && upstream.status !== 206)) {
       ytStreamCache.delete(cleanId);
-      return reply.code(502).send({ error: `upstream ${upstream.status}` });
+      return false;
     }
 
     reply.code(upstream.status);
@@ -1510,7 +1613,8 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       const val = upstream.headers.get(h);
       if (val) reply.header(h, val);
     }
-    return reply.send(upstream.body);
+    await reply.send(upstream.body);
+    return true;
   }
 
   app.get('/api/v1/discover/yt-stream/:videoId', async (req, reply) => {
@@ -1521,7 +1625,9 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     }
     if (!claimYtSlot(req.ip)) return reply.code(429).send({ error: 'درخواست‌های استریم بیش از حد مجاز است.' });
     try {
-      return await proxyYouTubeVideoStream(cleanId, req as unknown as { headers: Record<string, unknown> }, reply);
+      const served = await proxyYouTubeVideoStream(cleanId, req as unknown as { headers: Record<string, unknown> }, reply);
+      if (!served) return reply.code(502).send({ error: 'استریم این ویدیو در دسترس نیست (محدودیت یوتیوب یا منبع).' });
+      return reply;
     } finally {
       releaseYtSlot(req.ip);
     }
@@ -1537,20 +1643,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     const key = query.toLowerCase();
     const cachedFallbackUrl = ytStreamCache.get(`fb:${key}`);
     if (cachedFallbackUrl && cachedFallbackUrl.exp >= Date.now()) {
-      const upstream = await undiciFetch(cachedFallbackUrl.url, {
-        headers: {
-          ...(typeof req.headers.range === 'string' ? { Range: req.headers.range } : {}),
-          'User-Agent': USER_AGENT,
-        },
-      }).catch(() => null);
-      if (upstream && (upstream.ok || upstream.status === 206)) {
-        reply.code(upstream.status);
-        for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
-          const val = upstream.headers.get(h);
-          if (val) reply.header(h, val);
-        }
-        return reply.send(upstream.body);
-      }
+      if (await serveUpstream(cachedFallbackUrl.url, req as unknown as { headers: Record<string, unknown> }, USER_AGENT, reply)) return reply;
       ytStreamCache.delete(`fb:${key}`);
     }
 
@@ -1562,47 +1655,17 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         videoId = ytResolved.externalId;
         cacheSet(ytSearchIdCache, key, videoId);
         cacheSet(ytStreamCache, videoId, { url: ytResolved.streamUrl, exp: Date.now() + 3 * 3600 * 1000 });
-      } else {
-        // 2. Fallback to SoundCloud (scsearch1), Persian Music Sites, and JioSaavn in parallel
-        const [scResolved, persianHits, saavnRes] = await Promise.all([
-          resolveSearchMediaWithYtdlp(query, 'scsearch1').catch(() => null),
-          searchPersianWordpressSites(query, 2).catch(() => []),
-          undiciFetch(
-            `https://saavn.dev/api/search/songs?query=${encodeURIComponent(query)}&limit=1`,
-            { headers: { 'User-Agent': USER_AGENT } },
-          ).catch(() => null),
-        ]);
-        const saavnJson = saavnRes?.ok
-          ? ((await saavnRes.json().catch(() => null)) as { data?: { results?: Array<Record<string, unknown>> } } | null)
-          : null;
-        const saavnParsed = saavnJson?.data?.results?.[0] ? parseJioSaavnItem(saavnJson.data.results[0]) : null;
-        const fallbackStream = persianHits[0]?.streamUrl || scResolved?.streamUrl || saavnParsed?.streamUrl || '';
-        if (fallbackStream) {
-          cacheSet(ytStreamCache, `fb:${key}`, { url: fallbackStream, exp: Date.now() + 3 * 3600 * 1000 });
-          // This used to rewrite the Track row that pointed at this query with
-          // the freshly resolved URL. A GET must never mutate the catalogue, and
-          // this one is unauthenticated: anyone could rewrite stream URLs for
-          // every matching track (and proxies replay GETs). The in-memory
-          // fallback cache already serves the resolved URL for this query.
-          const upstream = await undiciFetch(fallbackStream, {
-            headers: {
-              ...(typeof req.headers.range === 'string' ? { Range: req.headers.range } : {}),
-              'User-Agent': USER_AGENT,
-            },
-          }).catch(() => null);
-          if (upstream && (upstream.ok || upstream.status === 206)) {
-            reply.code(upstream.status);
-            for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
-              const val = upstream.headers.get(h);
-              if (val) reply.header(h, val);
-            }
-            return reply.send(upstream.body);
-          }
-        }
-        return reply.code(404).send({ error: 'استریم یافت نشد' });
       }
     }
-    return proxyYouTubeVideoStream(videoId, req as unknown as { headers: Record<string, unknown> }, reply);
+
+    // 2. YouTube resolves an id much more often than it hands over the audio: on
+    // a flagged network the search succeeds and the stream is refused ("confirm
+    // you're not a bot"). A failed proxy therefore falls through to the other
+    // sources instead of ending the request with a 502 — SoundCloud had this
+    // exact track while the YouTube path was blocked.
+    if (videoId && await proxyYouTubeVideoStream(videoId, req as unknown as { headers: Record<string, unknown> }, reply)) return reply;
+    if (await serveFallback(query, key, req as unknown as { headers: Record<string, unknown> }, reply)) return reply;
+    return reply.code(404).send({ error: 'استریم یافت نشد' });
     } finally {
       releaseYtSlot(req.ip);
     }
