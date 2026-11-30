@@ -851,9 +851,13 @@ export async function registerRoutes(app: FastifyInstance) {
         createdAt: true,
         updatedAt: true,
         owner: { select: { id: true, displayName: true } },
+        // A preview, not the playlist: with 12 genre rails of 250 tracks each this
+        // route was returning megabytes and the home page tried to render every
+        // item — it froze on the loading shell. `trackCount` carries the real size.
+        _count: { select: { items: true } },
         items: {
           orderBy: { position: 'asc' },
-          take: 100,
+          take: 6,
           select: { id: true, position: true, track: { select: { id: true, slug: true, title: true, artistName: true, coverUrl: true, duration: true } } },
         },
       },
