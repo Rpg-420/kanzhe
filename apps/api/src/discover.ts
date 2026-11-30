@@ -1,16 +1,19 @@
 /**
- * Discovery — charts and podcasts (docs/FEATURES.md).
+ * Discovery — charts, search and importing (docs/FEATURES.md).
  *
- * Discovery NEVER creates a Track. Deezer charts give a 30-second preview (not
- * archive-worthy) and iTunes gives podcast metadata; both only produce
- * DownloadTask rows. A task becomes playable only after a real streamUrl is
- * attached and passes probeStream. No fake rows, ever.
+ * Two hard rules:
+ *   1. Never store a demo. Deezer and Apple only publish a 30-second clip, so
+ *      their audio is never archived: the metadata is kept and the stream is
+ *      resolved by our own chain, which returns the full track.
+ *   2. Never store an unverified direct URL. A crawler/import URL is probed
+ *      before it becomes a Track; a resolver URL cannot be probed up front, so
+ *      it is stored unmeasured and the stream-health patrol verifies it later.
  */
 import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { fetch as undiciFetch } from 'undici';
 import type { FastifyInstance } from 'fastify';
-import { extractMp3s, parseJioSaavnItem, parseDeezerItem, USER_AGENT, type ExternalStreamTrack } from '@jamiomusic/sourcer';
+import { SOURCES, extractMp3s, parseJioSaavnItem, parseDeezerItem, USER_AGENT, type ExternalStreamTrack } from '@jamiomusic/sourcer';
 import { prisma } from './db';
 import { slugify, probeStream, publicTrack } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
@@ -53,10 +56,62 @@ export interface DiscoveredAlbum {
   source: 'JIOSAAVN' | 'DEEZER' | 'AUDIUS';
 }
 
-function isPreviewDemoUrl(url: string, durationSeconds?: number): boolean {
-  if (/dzcdn\.net|cdnt-preview/i.test(url)) return true;
+/**
+ * True when a URL can only ever be a short demo clip. Deezer serves its 30-second
+ * preview from `*.dzcdn.net`, Apple from `audio-ssl.itunes.com` / `mzstatic`
+ * (`...-preview.m4a`), and any provider may use a `/preview/` path segment.
+ *
+ * The duration rule is the last line of defence: a source that lies about the
+ * track length but hands back a 30-second file still gets caught by it.
+ */
+export function isPreviewDemoUrl(url: string, durationSeconds?: number): boolean {
+  let host = '';
+  let path = '';
+  try {
+    const parsed = new URL(url);
+    host = parsed.hostname.toLowerCase();
+    path = parsed.pathname.toLowerCase();
+  } catch {
+    // Not a parseable URL: the string checks below still apply.
+  }
+  if (/(^|\.)dzcdn\.net$/.test(host)) return true;
+  if (/(^|\.)audio-ssl\.itunes\.com$/.test(host) || /(^|\.)itunes\.apple\.com$/.test(host)) return true;
+  if (/(^|\.)mzstatic\.com$/.test(host) && /preview|\.m4a$/.test(path)) return true;
+  if (/cdnt-preview/i.test(url)) return true;
+  if (/\/(preview|previews|demo)\//i.test(url)) return true;
+  // The crawler sources serve whole files, so a 40-second interlude from one of
+  // them is a real track, not a demo. Only "short" from an unknown host is
+  // treated as a clip.
+  if (isFullAudioHost(host)) return false;
   if (typeof durationSeconds === 'number' && durationSeconds > 0 && durationSeconds < 45) return true;
   return false;
+}
+
+/** Hosts whose offered files are always the complete track (from SOURCES). */
+const FULL_AUDIO_HOSTS = SOURCES.map((source) => {
+  try {
+    return new URL(source.baseUrl).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}).filter(Boolean);
+
+/** Base host or any subdomain of it (the MP3s usually live on `dl.`). */
+function isFullAudioHost(host: string): boolean {
+  if (!host) return false;
+  return FULL_AUDIO_HOSTS.some((base) => host === base || host.endsWith(`.${base}`));
+}
+
+/**
+ * Providers whose catalogue is metadata + a 30-second clip. Their audio is never
+ * archived: the metadata is kept and the stream is resolved by our own chain,
+ * which returns the full track (SoundCloud/YouTube/…).
+ */
+export const PREVIEW_ONLY_SOURCES = new Set(['DEEZER', 'ITUNES']);
+
+/** The stream URL we store for a track we cannot take audio from directly. */
+export function resolverStreamUrl(artist: string, title: string): string {
+  return `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(`${artist} - ${title}`.trim())}`;
 }
 
 /**
@@ -493,8 +548,16 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     if (!title || !artist || !streamUrl || !/^https?:\/\//i.test(streamUrl)) {
       return reply.code(400).send({ error: 'title, artist و streamUrl معتبر (http/https) الزامی هستند' });
     }
-    if (isPreviewDemoUrl(streamUrl, Number(body.duration) || undefined)) {
-      return reply.code(422).send({ error: 'نسخه‌های دموی ۳۰ ثانیه‌ای در آرشیو ذخیره نمی‌شوند' });
+    const declaredDuration = Number(body.duration) || undefined;
+    const requestedSource = typeof body.source === 'string' ? body.source.trim().toUpperCase() : 'JIOSAAVN';
+    // Deezer and Apple only publish a 30-second clip. Refusing the import made
+    // their whole catalogue a dead end; storing the clip would put a demo in the
+    // archive. So keep their metadata and resolve the audio ourselves — the
+    // resolver returns the full track.
+    const previewOnly = PREVIEW_ONLY_SOURCES.has(requestedSource) || isPreviewDemoUrl(streamUrl, declaredDuration);
+    let finalStreamUrl = streamUrl;
+    if (previewOnly) {
+      finalStreamUrl = resolverStreamUrl(artist, title);
     }
 
     const existing = await prisma.track.findUnique({
@@ -504,17 +567,20 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       return { ok: true, existing: true, track: publicTrack(existing) };
     }
 
-    // Archive-first invariant: never store a track without probing the live stream
-    const isLive = await probeStream(streamUrl).catch(() => false);
-    if (!isLive) {
-      return reply.code(422).send({ error: 'استریم پروب نشد — چیزی ذخیره نشد' });
+    // Archive-first invariant: a direct URL is probed before it is stored. A
+    // resolver URL cannot be probed here (it resolves at play time), so those
+    // rows are stored unmeasured and the stream-health patrol verifies them.
+    if (!previewOnly) {
+      const isLive = await probeStream(streamUrl).catch(() => false);
+      if (!isLive) {
+        return reply.code(422).send({ error: 'استریم پروب نشد — چیزی ذخیره نشد' });
+      }
     }
 
     const a = await resolveOrCreateArtist(artist);
     if (!a) return reply.code(500).send({ error: 'خطا در ثبت آرتیست' });
 
-    const normSource = typeof body.source === 'string' ? body.source.trim().toUpperCase() : 'JIOSAAVN';
-    const isDeezer = normSource === 'DEEZER';
+    const isDeezer = requestedSource === 'DEEZER';
     const prefix = isDeezer ? 'deezer' : 'saavn';
     const baseSlug = slugify(`${artist}-${title}`, prefix);
     const coverUrl = typeof body.coverUrl === 'string' && body.coverUrl.startsWith('http') ? body.coverUrl : '/icon.svg';
@@ -539,12 +605,12 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         artistId: a.id,
         albumTitle: typeof body.album === 'string' && body.album.trim() ? body.album.trim() : null,
         coverUrl,
-        streamUrl,
+        streamUrl: finalStreamUrl,
         duration,
         qualityBitrate,
-        source: isDeezer ? 'DEEZER' : 'JIOSAAVN',
+        source: requestedSource === 'DEEZER' ? 'DEEZER' : requestedSource === 'AUDIUS' ? 'AUDIUS' : 'JIOSAAVN',
         sourceId: candidateSourceId,
-        hasMeasuredStream: true,
+        hasMeasuredStream: !previewOnly,
         syncedLyrics: lrc?.syncedLyrics ?? lrc?.plainLyrics ?? null,
         searchText,
       },
@@ -649,10 +715,15 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     for (const item of fetched.tracks) {
       const title = item.title.trim();
       const artist = item.artist.trim();
-      if (!title || !artist || !item.streamUrl || isPreviewDemoUrl(item.streamUrl, item.duration)) {
+      if (!title || !artist || !item.streamUrl) {
         failed += 1;
         continue;
       }
+      // Same rule as /discover/import: a provider that only ships clips still
+      // contributes its metadata, and we resolve full audio ourselves. Skipping
+      // these made every Deezer/Apple album import as "0 saved".
+      const previewOnly = PREVIEW_ONLY_SOURCES.has(norm) || isPreviewDemoUrl(item.streamUrl, item.duration);
+      const albumStreamUrl = previewOnly ? resolverStreamUrl(artist, title) : item.streamUrl;
 
       const artistRow = await resolveOrCreateArtist(artist);
       if (!artistRow) { failed += 1; continue; }
@@ -662,7 +733,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       });
       if (existing) { skipped += 1; savedTracks.push(publicTrack(existing)); continue; }
 
-      if (!('ytdlpVerified' in item && item.ytdlpVerified)) {
+      if (!previewOnly && !('ytdlpVerified' in item && item.ytdlpVerified)) {
         const isLive = await probeStream(item.streamUrl).catch(() => false);
         if (!isLive) { failed += 1; continue; }
       }
@@ -681,12 +752,12 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
           albumTitle: fetched.albumTitle ?? item.album ?? null,
           genre: ('genre' in item ? item.genre : undefined) ?? null,
           coverUrl: item.coverUrl || fetched.coverUrl || '/icon.svg',
-          streamUrl: item.streamUrl,
+          streamUrl: albumStreamUrl,
           duration: Math.max(0, Math.round(Number(item.duration) || 0)),
           qualityBitrate: Number(item.bitrate) || (norm === 'DEEZER' ? 128 : 320),
           source: norm,
           sourceId: candidateSourceId,
-          hasMeasuredStream: true,
+          hasMeasuredStream: !previewOnly,
           searchText: buildTrackSearchText(title, artistRow.name),
         },
       });

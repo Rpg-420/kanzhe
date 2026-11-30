@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fastify from 'fastify';
-import { registerDiscoverRoutes, searchJioSaavn, searchDeezer, pickStreamCandidates } from './discover';
+import { registerDiscoverRoutes, searchJioSaavn, searchDeezer, pickStreamCandidates, isPreviewDemoUrl, resolverStreamUrl, PREVIEW_ONLY_SOURCES } from './discover';
 
 test('registerDiscoverRoutes registers /api/v1/discover/search and requires q', async () => {
   const app = fastify();
@@ -63,4 +63,33 @@ test('pickStreamCandidates keeps absolute URLs in order and drops the rest', () 
   assert.deepEqual(pickStreamCandidates('https://a.test/1', 'https://a.test/1'), ['https://a.test/1']);
   assert.deepEqual(pickStreamCandidates(null, undefined, ''), []);
   assert.deepEqual(pickStreamCandidates('ftp://a.test/1', '//a.test/2'), []);
+});
+
+test('preview clips are recognised by host, path and duration', () => {
+  // Deezer serves its 30-second preview from this CDN.
+  assert.equal(isPreviewDemoUrl('https://cdns-preview-3.dzcdn.net/stream/abc-128.mp3'), true);
+  // Apple: both the audio host and the mzstatic preview path.
+  assert.equal(isPreviewDemoUrl('https://audio-ssl.itunes.com/itunes-assets/Audio/v4/ab/x.m4a'), true);
+  assert.equal(isPreviewDemoUrl('https://is1-ssl.mzstatic.com/image/thumb/x-preview.m4a'), true);
+  assert.equal(isPreviewDemoUrl('https://cdn.example.com/preview/track.mp3'), true);
+  // A 30-second file from anywhere is treated as a clip.
+  assert.equal(isPreviewDemoUrl('https://cdn.example.com/t.mp3', 30), true);
+});
+
+test('a full track is not mistaken for a preview', () => {
+  assert.equal(isPreviewDemoUrl('https://cdn1.soundcloud.test/audio/1.mp3', 214), false);
+  assert.equal(isPreviewDemoUrl('https://dl.mytehranmusic.com/music/1405/09/04/x.mp3', 210), false);
+  // Short, but from a crawler host that only ever serves whole files: an
+  // interlude, not a demo.
+  assert.equal(isPreviewDemoUrl('https://dl.mytehranmusic.com/music/1405/09/04/x.mp3', 40), false);
+  // Nothing to go on at all is not a reason to refuse.
+  assert.equal(isPreviewDemoUrl('not a url'), false);
+});
+
+test('preview-only providers are swapped for the resolver', () => {
+  assert.ok(PREVIEW_ONLY_SOURCES.has('DEEZER'));
+  assert.ok(PREVIEW_ONLY_SOURCES.has('ITUNES'));
+  const url = resolverStreamUrl('BTS', 'SWIM');
+  assert.match(url, /^\/api\/v1\/discover\/yt-search-stream\?q=/);
+  assert.ok(decodeURIComponent(url).includes('BTS - SWIM'));
 });
