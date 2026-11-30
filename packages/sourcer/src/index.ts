@@ -110,6 +110,12 @@ export const rjStream = (slug: string): string => {
   return `https://host2.rjmedia-content.app/media/mp3/${slug}/mp3_320.mp3`;
 };
 
+/** Podcast audio lives under the same media host, in its own namespace. */
+export const rjPodcastStream = (slug: string): string => {
+  if (!isValidSlug(slug)) throw new TypeError(`invalid RadioJavan podcast slug: ${JSON.stringify(slug)}`);
+  return `https://host2.rjmedia-content.app/media/podcast/${slug}/mp3_320.mp3`;
+};
+
 /* ── pure parsing helpers ── */
 
 /**
@@ -354,6 +360,80 @@ export const parseRadioJavanPost = (html: string, postUrl: string): RadioJavanPo
         ).trim()) || 'Unknown Artist';
   const cover = metaContent(html, 'image');
   return { slug, title: decodeEntities(title), artist: decodeEntities(artist), cover };
+};
+
+/* ── Radio Javan podcasts ─────────────────────────────────────────────────
+ * A show page lists its episodes as plain links; an episode page carries the
+ * title and artwork. Neither embeds the audio URL (the client builds it), so the
+ * stream is derived from the slug the same way a song's stream is.
+ */
+
+/** Quality tokens that look like slugs but are player options, not episodes. */
+const RJ_PODCAST_NOISE = /^(?:mp3|aac|preview|podcast-hls|hls)/i;
+
+/** Episode slugs linked from a show page, in page order. */
+export const extractRadioJavanEpisodeSlugs = (html: string): string[] => {
+  const out = new Set<string>();
+  const patterns = [
+    /href="\/podcast\/(?!show\/)([A-Za-z0-9_-]{2,80})"/g,
+    /href="\\\/podcast\\\/(?!show\\\/)([A-Za-z0-9_-]{2,80})"/g,
+  ];
+  for (const re of patterns) {
+    for (const m of html.matchAll(re)) {
+      const slug = m[1];
+      if (slug && !RJ_PODCAST_NOISE.test(slug)) out.add(slug);
+    }
+  }
+  return [...out];
+};
+
+export interface RadioJavanShow {
+  slug: string;
+  title: string;
+  cover?: string;
+  description?: string;
+  episodeSlugs: string[];
+}
+
+/** Identity + artwork of a `/podcast/show/<slug>` page. */
+export const parseRadioJavanShow = (html: string, url: string): RadioJavanShow | null => {
+  const m = /\/podcast\/show\/([A-Za-z0-9_-]+)/i.exec(url);
+  if (!m) return null;
+  const slug = m[1] as string;
+  // og:title reads "Time Lapse Podcasts on Radio Javan" — strip that tail so the
+  // catalogue shows the show, not the marketing sentence.
+  const rawTitle = decodeEntities(metaContent(html, 'title') ?? slug);
+  const title = rawTitle.replace(/\s+Podcasts? on Radio Javan\s*$/i, '').trim() || slug;
+  const description = decodeEntities(metaContent(html, 'description') ?? '').trim();
+  const cover = metaContent(html, 'image');
+  return {
+    slug,
+    title,
+    ...(cover ? { cover } : {}),
+    ...(description ? { description } : {}),
+    episodeSlugs: extractRadioJavanEpisodeSlugs(html),
+  };
+};
+
+export interface RadioJavanEpisode {
+  slug: string;
+  title: string;
+  host?: string;
+  cover?: string;
+}
+
+/** Identity + artwork of a `/podcast/<episode>` page. */
+export const parseRadioJavanEpisode = (html: string, url: string): RadioJavanEpisode | null => {
+  const m = /\/podcast\/(?!show\/)([A-Za-z0-9_-]+)/i.exec(url);
+  if (!m) return null;
+  const slug = m[1] as string;
+  const ogTitle = decodeEntities(metaContent(html, 'title') ?? slug);
+  // "Time Lapse 21 - Podcast by DJ Taahaa"
+  const by = /^(.*?)\s*-\s*Podcast by\s+(.+)$/i.exec(ogTitle);
+  const title = (by?.[1] ?? ogTitle).trim();
+  const host = by?.[2]?.trim();
+  const cover = metaContent(html, 'image');
+  return { slug, title, ...(host ? { host } : {}), ...(cover ? { cover } : {}) };
 };
 
 /** The OpenGraph image of a page, if any. */

@@ -541,11 +541,18 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
       : (inlineByKey.size === 0 && isFeedFallback);
 
     if (!usePostCrawl) {
-      for (const [k, hints] of inlineByKey.entries()) {
-        if (seen >= effectiveLimit || expired()) { timedOut = expired(); if (timedOut) failed += 1; break; }
+      // Each item costs a duration probe (up to 15s against a slow host), so a
+      // 32-track listing crawled serially took ten minutes and tripped the
+      // stale-run watchdog, which then refused the next legitimate run. Same
+      // bounded pool the post crawl uses.
+      const inlineEntries = [...inlineByKey.entries()].slice(0, Math.max(0, effectiveLimit));
+      const inlineConcurrency = Math.max(1, Math.min(4, inlineEntries.length));
+      let inlineCursor = 0;
+      const processInline = async ([k, hints]: [string, InlineTrackHint[]]) => {
+        if (seen >= effectiveLimit || expired()) { timedOut = expired(); if (timedOut) failed += 1; return; }
         seen += 1;
         const best = pickBestVariant(hints.map((h) => h.url));
-        if (!best) { failed += 1; continue; }
+        if (!best) { failed += 1; return; }
         const matchedHint = hints.find((h) => h.url === best.url) ?? hints[0];
         const coverUrl = matchedHint?.coverUrl ?? hints.find((h) => h.coverUrl)?.coverUrl;
         const fallback = splitArtistTitle(k);
@@ -560,7 +567,16 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
           failed += 1;
           console.warn(`[sourcer] item failed (${k}):`, (err as { message?: string })?.message ?? err);
         }
-      }
+      };
+      await Promise.all(
+        Array.from({ length: inlineConcurrency }, async () => {
+          while (inlineCursor < inlineEntries.length && !expired()) {
+            const next = inlineEntries[inlineCursor];
+            inlineCursor += 1;
+            if (next) await processInline(next);
+          }
+        }),
+      );
     } else {
       const feedFilter =
         site.postLinkFilter ??

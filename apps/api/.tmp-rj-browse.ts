@@ -1,0 +1,12 @@
+import 'dotenv/config';
+const COOKIE = process.env.JAMIO_IMPORT_COOKIE ?? '';
+const UA = process.env.JAMIO_IMPORT_USER_AGENT || 'Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36';
+const html = await (await fetch('https://play.radiojavan.com/browse/podcasts', { headers: { Cookie: COOKIE, 'User-Agent': UA } })).text();
+const escaped = [...new Set([...html.matchAll(/\?\/podcast\?\/show\?\/([a-z0-9-]{2,60})/gi)].map(m => m[1]))];
+console.log('show slugs (incl escaped):', escaped.length);
+console.log(escaped.slice(0, 30).join('\n'));
+const slugs = [...new Set([...html.matchAll(/"slug":"([a-z0-9-]{2,60})"/g)].map(m => m[1]))];
+console.log('\n"slug" values:', slugs.length, slugs.slice(0, 15).join(', '));
+const names = [...new Set([...html.matchAll(/"title":"([^"]{2,50})"/g)].map(m => m[1]))];
+console.log('\n"title" values:', names.slice(0, 12).join(' | '));
+process.exit(0);

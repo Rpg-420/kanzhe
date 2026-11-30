@@ -14,7 +14,11 @@ import {
   guessFormat,
   pickBestVariant,
   decodeEntities,
+  extractRadioJavanEpisodeSlugs,
+  parseRadioJavanEpisode,
   parseRadioJavanPost,
+  parseRadioJavanShow,
+  rjPodcastStream,
   parseJioSaavnItem,
   parseDeezerItem,
   ogImage,
@@ -291,6 +295,16 @@ const TEHRANMUSIC_LIST = `
   <a href="/wp-content/cover.jpg">cover</a>
 </body></html>`;
 
+const SAHAND_LIST = `
+<html><body>
+  <div class="posts-bod">
+    <h2><a href="https://sahand-music.ir/1405/09/arown-a-vaghti-rafti/">دانلود آهنگ از وقتی رفتی</a></h2>
+    <audio preload="none" src="https://xx.sahand-music.ir/Arch/A/Arown/1405/Arown%20-%20A%20Vaghti%20Rafti.mp3"></audio>
+    <a href="https://xx.sahand-music.ir/Archive/D/Dekamond/1405/Dekamond%20Ft%20Xaniar%20-%20Bi%20Khodafezi.mp3">دانلود</a>
+    <img src="https://sahand-music.ir/photos/2026/11/111118.webp"/>
+  </div>
+</body></html>`;
+
 const MIFA_LIST = `
 <html><body>
   <a href="https://cdn.mifa-music.ir/Track%20-%20Alpha%20(128).mp3">128</a>
@@ -349,6 +363,7 @@ const FIXTURES: Record<string, { listing: string; post?: string }> = {
   nex1music: { listing: NEX1_LIST, post: NEX1_POST },
   irmusic: { listing: IRMUSIC_LIST, post: IRMUSIC_POST },
   radiojavan: { listing: RJ_LIST, post: RJ_POST },
+  sahandmusic: { listing: SAHAND_LIST },
 };
 
 test('every registered source has recorded HTML and its strategy finds candidates', () => {
@@ -717,4 +732,28 @@ test('an HTML entity in an OpenGraph title does not reach the artist field', () 
   assert.equal(post?.artist, 'Navan & Leila Milki');
   assert.equal(decodeEntities('Rock &amp; Roll &#39;n&#39; Roll'), "Rock & Roll 'n' Roll");
   assert.equal(decodeEntities('&lt;live&gt;'), '<live>');
+});
+
+test('a show page yields episode slugs but not player quality tokens', () => {
+  const html = `
+    <a href="/podcast/time-lapse-21">ep</a><a href="/podcast/time-lapse-20">ep</a>
+    <a href="/podcast/show/time-lapse">show</a>
+    <script>{"urls":["/podcast/mp3-192","/podcast/aac-128","/podcast/preview","/podcast/podcast-hls"]}</script>`;
+  assert.deepEqual(extractRadioJavanEpisodeSlugs(html), ['time-lapse-21', 'time-lapse-20']);
+});
+
+test('show and episode pages expose their own artwork and titles', () => {
+  const showHtml = `<meta property="og:title" content="Time Lapse Podcasts on Radio Javan"/>
+                    <meta property="og:image" content="https://assets.rjassets.com/static/artists/600/time-lapse-637e2505a4a953d.jpg"/>`;
+  const show = parseRadioJavanShow(showHtml, 'https://play.radiojavan.com/podcast/show/time-lapse');
+  assert.equal(show?.title, 'Time Lapse');
+  assert.equal(show?.cover, 'https://assets.rjassets.com/static/artists/600/time-lapse-637e2505a4a953d.jpg');
+
+  const epHtml = `<meta property="og:title" content="Time Lapse 21 - Podcast by DJ Taahaa"/>
+                  <meta property="og:image" content="https://assets.rjassets.com/static/podcasts/time-lapse-21/x.jpg"/>`;
+  const ep = parseRadioJavanEpisode(epHtml, 'https://play.radiojavan.com/podcast/time-lapse-21');
+  assert.equal(ep?.title, 'Time Lapse 21');
+  assert.equal(ep?.host, 'DJ Taahaa');
+  assert.equal(rjPodcastStream('time-lapse-21'), 'https://host2.rjmedia-content.app/media/podcast/time-lapse-21/mp3_320.mp3');
+  assert.equal(parseRadioJavanEpisode(epHtml, 'https://play.radiojavan.com/podcast/show/time-lapse'), null);
 });
