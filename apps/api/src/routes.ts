@@ -51,15 +51,18 @@ export async function registerRoutes(app: FastifyInstance) {
         orderBy: { _count: { trackId: 'desc' } },
         take: 10,
       }),
+      // A genre count is a catalogue fact: filtering it by stream health made every
+      // genre look empty (Country read "2" while the table held 244) because the
+      // bulk import stores rows unmeasured until the patrol confirms them.
       prisma.track.groupBy({
         by: ['genre'],
-        where: { hasMeasuredStream: true, genre: { not: null } },
+        where: { genre: { not: null } },
         _count: { id: true },
         orderBy: { _count: { id: 'desc' } },
         take: 10,
       }),
       prisma.track.findMany({
-        where: { hasMeasuredStream: true, albumTitle: { not: null } },
+        where: { albumTitle: { not: null } },
         orderBy: { createdAt: 'desc' },
         take: 40,
         select: { id: true, title: true, artistName: true, albumTitle: true, coverUrl: true, streamUrl: true, duration: true },

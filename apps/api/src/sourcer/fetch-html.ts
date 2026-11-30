@@ -21,6 +21,20 @@ const HEADERS = {
   Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8',
   'Accept-Language': 'fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7',
 };
+
+/**
+ * Operator-supplied session cookie.
+ *
+ * A source behind a browser challenge answers `Cf-Mitigated: challenge` to any
+ * plain HTTP client — no user agent, header order or language hint changes that,
+ * and nothing here tries to solve or forge a challenge. The honest way through is
+ * the operator's own browser session: they pass the challenge once as a human,
+ * export the cookies, and set `JAMIO_IMPORT_COOKIE`. Used only by the crawler.
+ */
+function cookieHeaders(): Record<string, string> {
+  const raw = process.env.JAMIO_IMPORT_COOKIE?.trim();
+  return raw ? { Cookie: raw } : {};
+}
 const MAX_REDIRECTS = 5;
 const FETCH_TIMEOUT_MS = 20000;
 /** 5 MB is comfortably above any real listing/post page and well below a memory hazard. */
@@ -112,7 +126,7 @@ export async function fetchHtmlDetailed(
     let current = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const res = await fetcher(current, {
-        headers: HEADERS,
+        headers: { ...HEADERS, ...cookieHeaders() },
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       });

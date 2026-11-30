@@ -53,3 +53,28 @@ test('fetchHtml gives up after too many redirects', async () => {
   assert.equal(await fetchHtml('https://pub.test/a', f), null);
   assert.ok(n >= 6, 'should have stopped at the redirect ceiling');
 });
+
+test('the crawler sends the operator session cookie when one is configured', async () => {
+  // A Cloudflare-gated source only answers a browser session. The operator passes
+  // the challenge as a human and supplies the cookies; this test pins that the
+  // crawler actually sends them (and sends nothing when unset).
+  const seen: Array<Record<string, string>> = [];
+  const fetchOk: FetchLike = async (_url, init) => {
+    seen.push(init.headers);
+    return res(200, { text: '<html>ok</html>' });
+  };
+
+  const previous = process.env.JAMIO_IMPORT_COOKIE;
+  try {
+    delete process.env.JAMIO_IMPORT_COOKIE;
+    await fetchHtml('https://pub.test/page', fetchOk);
+    assert.equal(seen[0]?.Cookie, undefined, 'no cookie header without configuration');
+
+    process.env.JAMIO_IMPORT_COOKIE = 'cf_clearance=abc; rj_session=xyz';
+    await fetchHtml('https://pub.test/page', fetchOk);
+    assert.equal(seen[1]?.Cookie, 'cf_clearance=abc; rj_session=xyz');
+  } finally {
+    if (previous === undefined) delete process.env.JAMIO_IMPORT_COOKIE;
+    else process.env.JAMIO_IMPORT_COOKIE = previous;
+  }
+});
