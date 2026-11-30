@@ -3,6 +3,7 @@ import { resolveOrCreateArtist } from './lib/artist-match';
 import { buildTrackSearchText } from './lib/search-core';
 import { slugify } from './lib';
 import { resolverStreamUrl } from './discover';
+import { findTrackByIdentity } from './lib/track-identity';
 
 /**
  * Chart ingestion — catalogue growth that does not depend on a Persian music site.
@@ -113,10 +114,9 @@ async function importChartItem(item: ChartItem): Promise<{ id: string; created: 
   const artist = await resolveOrCreateArtist(item.artistName).catch(() => null);
   if (!artist) return null;
 
-  const existing = await prisma.track.findUnique({
-    where: { title_artistName: { title: item.title, artistName: artist.name } },
-    select: { id: true },
-  });
+  // Case-insensitive: the same song arrives as "Tame Impala" from one provider and
+  // "tame impala" from another, and the unique index compares bytes.
+  const existing = await findTrackByIdentity(prisma, item.title, artist.name);
   if (existing) return { id: existing.id, created: false };
 
   const created = await prisma.track
