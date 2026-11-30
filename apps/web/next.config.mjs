@@ -14,6 +14,18 @@ const nextConfig = {
   // Workspace packages ship TS source; let Next compile them.
   transpilePackages: ['@jamiomusic/core', '@jamiomusic/ui'],
   poweredByHeader: false,
+  /**
+   * Server-side covers and streams are stored as app-relative paths
+   * (`/api/v1/covers/<hash>.jpg`, `/api/v1/media/<slug>`) so the database is
+   * portable between hosts. Rendered as-is they resolve against the web origin and
+   * 404 — an `<img>` cannot consult NEXT_PUBLIC_API_URL. Proxying `/api/*` here
+   * makes those paths mean the API on whichever origin the page was served from,
+   * which is also what the single-origin Caddy recipe does in production.
+   */
+  async rewrites() {
+    const target = process.env.API_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:4001';
+    return [{ source: '/api/:path*', destination: `${target.replace(/\/+$/, '')}/api/:path*` }];
+  },
   webpack: (config, { dev }) => {
     if (dev) {
       // Prevent stale webpack chunk factory mismatches (`Cannot read properties of undefined (reading 'call')`).

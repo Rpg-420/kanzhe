@@ -83,3 +83,6 @@ blob-report/
 # throwaway probes and scratch scripts
 .tmp-*.ts
 .tmp-*.js
+
+# mirrored cover art (self-hosted, regenerable)
+.media/

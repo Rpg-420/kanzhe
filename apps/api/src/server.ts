@@ -19,6 +19,7 @@ import { why } from './lib';
 import { registerStreamRoutes, streamStats } from './stream';
 import { prisma } from './db';
 import { registerAdminRoutes } from './admin';
+import { registerCoverRoutes } from './covers';
 import { registerSocialRoutes } from './social';
 import { registerDiscoverRoutes } from './discover';
 import { registerFingerprintRoutes } from './fingerprint';
@@ -260,6 +261,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   await registerRoutes(app);
   await registerStreamRoutes(app);
+  await registerCoverRoutes(app);
   await registerAdminRoutes(app);
   await registerSocialRoutes(app);
   await registerDiscoverRoutes(app);

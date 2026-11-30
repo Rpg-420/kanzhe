@@ -132,20 +132,34 @@ async function importSongs(limit: number): Promise<void> {
         skipped += 1;
         continue;
       }
-      // The probe gate inside persist() is what keeps an unplayable row out of the
-      // catalogue; a 404 here is a track the network no longer hosts.
-      const ok = await persist({
-        title: post.title,
-        artist: post.artist,
-        streamUrl: rjStream(post.slug),
-        source: 'radiojavan',
-        coverUrl: post.cover,
-        bitrate: 320,
-        sourceUrl: url,
-        sourceId: `rj-${post.slug}`,
-      });
-      if (ok) saved += 1;
-      else skipped += 1;
+      // Sitemap slugs are editorial and occasionally malformed
+      // ("koorosh-khooneye-man-"); the media host only serves a clean slug, so
+      // trim the edges and skip whatever still fails validation instead of
+      // aborting a 600-item run on item 7.
+      const cleanSlug = post.slug.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+      if (!cleanSlug) {
+        skipped += 1;
+        continue;
+      }
+      try {
+        // The probe gate inside persist() is what keeps an unplayable row out of
+        // the catalogue; a 404 here is a track the network no longer hosts.
+        const ok = await persist({
+          title: post.title,
+          artist: post.artist,
+          streamUrl: rjStream(cleanSlug),
+          source: 'radiojavan',
+          coverUrl: post.cover,
+          bitrate: 320,
+          sourceUrl: url,
+          sourceId: `rj-${cleanSlug}`,
+        });
+        if (ok) saved += 1;
+        else skipped += 1;
+      } catch (err) {
+        skipped += 1;
+        console.warn(`  item failed (${cleanSlug}): ${(err as Error).message.slice(0, 70)}`);
+      }
       if ((saved + skipped) % 25 === 0) console.log(`  … ${saved} saved / ${saved + skipped} seen`);
     }
   };
@@ -223,6 +237,7 @@ async function importPodcasts(maxEpisodes: number, perShow: number): Promise<voi
       const url = episodes[cursor];
       cursor += 1;
       if (!url) continue;
+      try {
       const html = await get(url);
       await sleep(DELAY_MS);
       if (!html) {
@@ -245,7 +260,13 @@ async function importPodcasts(maxEpisodes: number, perShow: number): Promise<voi
         fails += 1;
         continue;
       }
-      const streamUrl = rjPodcastStream(ep.slug);
+      let streamUrl: string;
+      try {
+        streamUrl = rjPodcastStream(ep.slug.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, ''));
+      } catch {
+        fails += 1;
+        continue;
+      }
       const probe = await probeStreamDetails(streamUrl);
       if (!probe.ok) {
         fails += 1;
@@ -269,6 +290,10 @@ async function importPodcasts(maxEpisodes: number, perShow: number): Promise<voi
       perShowCount.set(showSlug, (perShowCount.get(showSlug) ?? 0) + 1);
       eps += 1;
       if (eps % 20 === 0) console.log(`  … ${eps} episodes, ${showCache.size} shows`);
+      } catch (err) {
+        fails += 1;
+        console.warn(`  episode failed (${url}): ${(err as Error).message.slice(0, 70)}`);
+      }
     }
   };
   await Promise.all(Array.from({ length: 3 }, worker));

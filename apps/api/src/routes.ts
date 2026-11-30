@@ -572,6 +572,33 @@ export async function registerRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /**
+   * Today's featured picks, chosen from the newest playable tracks.
+   *
+   * Deterministic for the whole day (every visitor sees the same shelf) and
+   * different tomorrow. Only rows with artwork and a measured stream are eligible:
+   * a cover-less pick is what put an empty square at the top of the home page.
+   */
+  const rotatingFeatured = async (): Promise<Array<Record<string, unknown>>> => {
+    const pool = await prisma.track.findMany({
+      where: { coverUrl: { not: null }, hasMeasuredStream: true },
+      orderBy: { createdAt: 'desc' },
+      take: 400,
+      select: TRACK_PUBLIC_SELECT,
+    });
+    if (pool.length === 0) return [];
+    // Seeded shuffle: same seed for the whole day, no random() so two pods agree.
+    let seed = Math.floor(Date.now() / 86_400_000) % 2147483647;
+    const picks: Array<Record<string, unknown>> = [];
+    const remaining = [...pool];
+    while (picks.length < Math.min(12, pool.length) && remaining.length > 0) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      const picked = remaining.splice(seed % remaining.length, 1)[0];
+      if (picked) picks.push(picked as Record<string, unknown>);
+    }
+    return picks;
+  };
+
   // ── platform rails (measured only: counts from real tables) ──────────────
   app.get('/api/v1/rails', async (req) => {
     const user = await userFromRequest(req);
@@ -596,7 +623,7 @@ export async function registerRoutes(app: FastifyInstance) {
             include: { track: { select: { artistName: true } } },
           })
         : Promise.resolve([] as never[]),
-      prisma.track.findMany({ where: { isFeatured: true }, take: 12 }),
+      prisma.track.findMany({ where: { isFeatured: true }, take: 12, orderBy: { createdAt: 'asc' } }),
     ]);
 
     // Round 2: hydrate the two rails that depend on round-1 ids, again in parallel.
@@ -619,10 +646,15 @@ export async function registerRoutes(app: FastifyInstance) {
       return row ? [row] : [];
     });
 
+    // An explicit pin wins; with nothing pinned the rail rotates once a day.
+    // `findMany({ isFeatured: true })` alone meant one flagged row — including a
+    // row a test flagged — stayed at the top of the app forever, looking stuck.
+    const featuredRows = featured.length > 0 ? featured : await rotatingFeatured();
+
     return {
       weeklyTop: publicTracks(weeklyTracks),
       dailyMix: publicTracks(dailyMix),
-      featured: publicTracks(featured),
+      featured: publicTracks(featuredRows),
       meta: { weeklyTopMeasured: topIds.length > 0 },
     };
   });

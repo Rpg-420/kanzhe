@@ -209,8 +209,29 @@ export async function persist(opts: {
       hasMeasuredStream: true,
       searchText,
     },
-  }).catch(async (err: { code?: string }) => {
+  }).catch(async (err: { code?: string; meta?: { target?: unknown } }) => {
     if (err?.code !== 'P2002') throw err;
+    const target = String(err.meta?.target ?? '');
+    // A unique violation is not always the slug. Re-importing the same upstream
+    // item (same `sourceId`) after a spelling change hits the title/artist unique
+    // index instead, and the slug retry below then collides on `sourceId` — two
+    // failures for one already-stored track. Adopt the row that owns the id.
+    if (opts.sourceId && target.includes('sourceId')) {
+      const owned = await db.track.findUnique({ where: { sourceId: opts.sourceId }, select: { id: true } });
+      if (owned) {
+        return db.track.update({
+          where: { id: owned.id },
+          data: {
+            streamUrl,
+            ...(opts.coverUrl ? { coverUrl: opts.coverUrl } : {}),
+            sourceUrl: opts.sourceUrl ?? null,
+            hasMeasuredStream: true,
+            searchText,
+            ...(duration > 0 ? { duration } : {}),
+          },
+        });
+      }
+    }
     // A different track already owns this slug — keep the identity unique and
     // give the newcomer a suffixed slug instead of losing it.
     const slug = fallbackSlug(baseSlug);
