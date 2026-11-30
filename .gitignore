@@ -79,3 +79,7 @@ blob-report/
 # the Tauri shell's bundled address screen is source, not a build artifact
 !apps/desktop/dist/
 !apps/desktop/dist/index.html
+
+# throwaway probes and scratch scripts
+.tmp-*.ts
+.tmp-*.js
