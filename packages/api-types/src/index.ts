@@ -1,7 +1,7 @@
 /**
  * GENERATED FILE — DO NOT EDIT BY HAND.
  * Produced by `node scripts/generate-api-types.mjs` from the running API's
- * /openapi.json endpoint (http://127.0.0.1:4999/docs/json).
+ * /openapi.json endpoint (http://127.0.0.1:4001/docs/json).
  * API: Jamio Music API v0.1.0
  * Regenerate with: node scripts/generate-api-types.mjs
  * A minimal fallback is checked in so typechecks pass with no server running.
@@ -112,6 +112,21 @@ export interface PostApiV1AdminPodcastsIdEpisodesPathParams {
   id: string;
 }
 
+/** GET /api/v1/admin/quarantine — 200 response */
+export interface GetApiV1AdminQuarantine200Response {
+  items: Array<{
+    id: string;
+    title: string;
+    artistName: string;
+    quarantinedAt?: string;
+  }>;
+}
+
+/** GET /api/v1/admin/quarantine — 403 response */
+export interface GetApiV1AdminQuarantine403Response {
+  error: string;
+}
+
 /** POST /api/v1/admin/quarantine/{id}/restore — path parameters */
 export interface PostApiV1AdminQuarantineIdRestorePathParams {
   id: string;
@@ -120,6 +135,20 @@ export interface PostApiV1AdminQuarantineIdRestorePathParams {
 /** DELETE /api/v1/admin/rooms/{id} — path parameters */
 export interface DeleteApiV1AdminRoomsIdPathParams {
   id: string;
+}
+
+/** GET /api/v1/admin/source-config — 200 response */
+export interface GetApiV1AdminSourceConfig200Response {
+  configs: Array<{
+    key: string;
+    enabled: boolean;
+    updatedAt: string;
+  }>;
+}
+
+/** GET /api/v1/admin/source-config — 403 response */
+export interface GetApiV1AdminSourceConfig403Response {
+  error: string;
 }
 
 /** POST /api/v1/admin/source-config/{key} — request body */
@@ -145,6 +174,50 @@ export interface PostApiV1AdminSourcesKeyRunQuery {
 /** POST /api/v1/admin/sources/{key}/run — path parameters */
 export interface PostApiV1AdminSourcesKeyRunPathParams {
   key: string;
+}
+
+/** GET /api/v1/admin/stream-health — 200 response */
+export interface GetApiV1AdminStreamHealth200Response {
+  total: number;
+  measured: number;
+  unmeasured: number;
+  healthPercent: number;
+  sources: Array<{
+    source: string;
+    count: number;
+  }>;
+  recentUnmeasured: Array<{
+    id: string;
+    title: string;
+    artistName: string;
+    streamUrl: string;
+    source: string;
+    createdAt: string;
+  }>;
+}
+
+/** GET /api/v1/admin/stream-health — 403 response */
+export interface GetApiV1AdminStreamHealth403Response {
+  error: string;
+}
+
+/** GET /api/v1/admin/stream-resolutions — 200 response */
+export interface GetApiV1AdminStreamResolutions200Response {
+  resolutions: Array<{
+    query: string;
+    streamUrl: string;
+    source: string;
+    failures: number;
+    expiresAt: string;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+  deadCount: number;
+}
+
+/** GET /api/v1/admin/stream-resolutions — 403 response */
+export interface GetApiV1AdminStreamResolutions403Response {
+  error: string;
 }
 
 /** POST /api/v1/admin/tracks/{id} — path parameters */
@@ -192,6 +265,27 @@ export interface DeleteApiV1AdminTracksIdVariantsVidPathParams {
 export interface PostApiV1AdminTracksIdVariantsVidPromotePathParams {
   id: string;
   vid: string;
+}
+
+/** GET /api/v1/admin/users — 200 response */
+export interface GetApiV1AdminUsers200Response {
+  users: Array<{
+    id: string;
+    email: string;
+    displayName: string;
+    role: string;
+    createdAt: string;
+    followers: number;
+    following: number;
+  }>;
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** GET /api/v1/admin/users — 403 response */
+export interface GetApiV1AdminUsers403Response {
+  error: string;
 }
 
 /** PATCH /api/v1/admin/users/{id} — path parameters */
@@ -302,6 +396,40 @@ export interface PostApiV1AuthRegisterRequestBody {
   displayName: string;
 }
 
+/** GET /api/v1/config — 200 response */
+export interface GetApiV1Config200Response {
+  flags: {
+    [key: string]: boolean;
+  };
+  mediaRouting: {
+    mode: string;
+    hosts: string[];
+  };
+  announcement: {
+    [key: string]: unknown;
+  } | null;
+  branding: {
+    brandName: string;
+    tagline: string;
+    description: string;
+    logoLightUrl: string;
+    logoDarkUrl: string;
+    faviconUrl: string;
+    accentColor: string;
+    secondaryColor: string;
+    heroTitle: string;
+    heroSubtitle: string;
+    footerText: string;
+    seoKeywords: string;
+    socialLinks: {
+      telegram: string;
+      instagram: string;
+      github: string;
+      website: string;
+    };
+  };
+}
+
 /** GET /api/v1/discover/albums/{source}/{id} — path parameters */
 export interface GetApiV1DiscoverAlbumsSourceIdPathParams {
   source: string;
@@ -311,6 +439,18 @@ export interface GetApiV1DiscoverAlbumsSourceIdPathParams {
 /** GET /api/v1/discover/yt-stream/{videoId} — path parameters */
 export interface GetApiV1DiscoverYtStreamVideoIdPathParams {
   videoId: string;
+}
+
+/** GET /api/v1/health — 200 response */
+export interface GetApiV1Health200Response {
+  ok: boolean;
+  version: string;
+  uptimeSeconds: number;
+  streams: {
+    active: number;
+    max: number;
+    ips: number;
+  };
 }
 
 /** GET /api/v1/karaoke/takes/{id} — path parameters */

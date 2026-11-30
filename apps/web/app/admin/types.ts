@@ -5,7 +5,7 @@
  * counts it — the panel used to declare these inside its single page, which is
  * why a second copy of a table meant a second copy of its type.
  */
-
+import type { GetApiV1AdminUsers200Response } from '@jamiomusic/api-types';
 export interface SourceRow {
   key: string;
   label: string;
@@ -42,14 +42,12 @@ export interface JobRow {
   createdAt: string;
 }
 
-export interface UserRow {
-  id: string;
-  email: string;
-  displayName: string;
-  role: string;
-  followers: number;
-  following: number;
-}
+/**
+ * Comes from the API contract, not from this file: `GET /admin/users` declares a
+ * response schema, `npm run generate:api-types` turns it into a type, and a
+ * change to the route now fails the web build instead of drifting silently.
+ */
+export type UserRow = GetApiV1AdminUsers200Response['users'][number];
 
 export interface ArtistRow {
   id: string;
