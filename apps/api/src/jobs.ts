@@ -3,7 +3,7 @@ import { prisma } from './db';
 import { runSource } from './sourcer';
 import { createBackup } from './backup';
 import { generateAutoPlaylists, generateSmartCatalogPlaylists } from './playlists-auto';
-import { syncDeezerChart } from './charts';
+import { CHART_SOURCES, syncChart } from './charts';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 
@@ -19,7 +19,7 @@ export const JOB_TYPES: JobType[] = ['source.run', 'backup', 'playlist.generate'
 type JobRow = { type: string; payload: unknown; intervalMinutes: number };
 
 async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message: string }> {
-  const payload = (job.payload ?? {}) as { key?: string; limit?: number };
+  const payload = (job.payload ?? {}) as { key?: string; limit?: number; source?: string };
   try {
     if (job.type === 'source.run') {
       if (!payload.key) return { status: 'FAILED', message: 'payload.key لازم است' };
@@ -39,8 +39,20 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
     }
     if (job.type === 'chart.sync') {
       const limit = Number(payload.limit) || 50;
-      const r = await syncDeezerChart(limit);
-      return { status: 'OK', message: `seen=${r.seen} saved=${r.saved}${r.playlist ? ` | ${r.playlist.title} (${r.playlist.trackCount})` : ''}` };
+      const which = typeof payload.source === 'string' && payload.source ? payload.source.toLowerCase() : 'all';
+      const targets = which === 'all' ? [...CHART_SOURCES] : [which];
+      const parts: string[] = [];
+      let ok = 0;
+      for (const target of targets) {
+        try {
+          const r = await syncChart(target, limit);
+          ok += 1;
+          parts.push(`${target}: +${r.saved}/${r.seen}${r.playlist ? ` (${r.playlist.trackCount})` : ''}`);
+        } catch (err) {
+          parts.push(`${target}: ${(err as Error).message}`);
+        }
+      }
+      return { status: ok > 0 ? 'OK' : 'FAILED', message: parts.join(' | ') };
     }
     if (job.type === 'playlist.generate') {
       // Two generators: the play-history charts and the catalogue-keyword moods.
@@ -142,6 +154,29 @@ export async function registerScheduleRoutes(app: FastifyInstance) {
     });
     await auditFromReq(req, 'job.run', { type: 'job', id }, undefined, outcome);
     return { job: updated, outcome };
+  });
+
+  // Charts are the day-to-day growth path, so an operator needs a one-click way to
+  // pull them without waiting for the daily tick.
+  app.post('/api/v1/admin/charts/:source/run', async (req, reply) => {
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { source } = req.params as { source: string };
+    const which = String(source).toLowerCase();
+    if (which !== 'all' && !(CHART_SOURCES as readonly string[]).includes(which)) {
+      return reply.code(400).send({ error: `source باید یکی از ${['all', ...CHART_SOURCES].join(', ')} باشد` });
+    }
+    const limit = Number((req.query as { limit?: string } | undefined)?.limit) || 50;
+    const targets = which === 'all' ? [...CHART_SOURCES] : [which];
+    const results = [];
+    for (const target of targets) {
+      try {
+        results.push(await syncChart(target, limit));
+      } catch (err) {
+        results.push({ source: target, error: (err as Error).message });
+      }
+    }
+    const failed = results.filter((r) => 'error' in r);
+    return { ok: failed.length === 0, results };
   });
 
   app.post('/api/v1/admin/jobs/:id/toggle', {

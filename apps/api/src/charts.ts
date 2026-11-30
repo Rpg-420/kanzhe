@@ -5,16 +5,17 @@ import { slugify } from './lib';
 import { resolverStreamUrl } from './discover';
 
 /**
- * Chart ingestion — the growth path that does not depend on a Persian music site.
+ * Chart ingestion — catalogue growth that does not depend on a Persian music site.
  *
- * Deezer's public chart API needs no key and returns the current global top
- * list with full metadata. Its audio is only a 30-second preview, so the audio is
- * NOT taken from it: the metadata enters the catalogue and the stream URL points
- * at our resolver, which returns the complete track (SoundCloud/YouTube/…). The
- * rows are stored unmeasured, so the stream-health patrol verifies them.
+ * Three providers, deliberately different in kind:
+ *   - Deezer / iTunes: metadata only. Their audio is a 30-second preview to any
+ *     keyless client, so the stream URL points at our resolver and nothing
+ *     demo-like is ever stored.
+ *   - Audius: the trending endpoint serves complete tracks (302 -> storage,
+ *     206 audio/mpeg), so the stream URL is the real file and nothing resolves.
  *
- * The same tracks become a public playlist, which is what a "popular playlists"
- * tab is for.
+ * Rows whose audio was not verified during ingest stay `hasMeasuredStream: false`
+ * so the stream-health patrol confirms them; the flag is never guessed.
  */
 
 export interface ChartSyncResult {
@@ -22,6 +23,13 @@ export interface ChartSyncResult {
   seen: number;
   saved: number;
   playlist: { id: string; title: string; trackCount: number } | null;
+}
+
+interface ItunesEntry {
+  'im:name'?: { label?: string };
+  'im:artist'?: { label?: string };
+  'im:image'?: Array<{ label?: string }>;
+  id?: { attributes?: { 'im:id'?: string } };
 }
 
 interface DeezerChartTrack {
@@ -32,8 +40,27 @@ interface DeezerChartTrack {
   album?: { title?: string; cover_medium?: string; cover_big?: string };
 }
 
-const DEEZER_CHART = 'https://api.deezer.com/chart/0/tracks?limit=';
+interface AudiusTrack {
+  id?: string;
+  title?: string;
+  duration?: number;
+  user?: { name?: string; handle?: string };
+  artwork?: Record<string, string>;
+}
+
+interface ChartItem {
+  title: string;
+  artistName: string;
+  duration: number;
+  coverUrl: string;
+  streamUrl: string;
+  albumTitle?: string | null;
+  source: string;
+  sourceId: string | null;
+}
+
 const USER_AGENT = 'JamioMusic/0.1 (+https://github.com/jamiomusic)';
+const AUDIUS_APP = 'jamio';
 
 /** Find-or-create the system playlist that mirrors a chart, then replace its items. */
 async function upsertChartPlaylist(
@@ -77,66 +104,200 @@ async function upsertChartPlaylist(
   return { id: playlist.id, title, trackCount: trackIds.length };
 }
 
+/**
+ * Persist one chart row. Identity is (title, artistName) — the same key the
+ * crawler and the admin import use — so a track that already exists keeps its
+ * own stream URL and is merely linked into the playlist.
+ */
+async function importChartItem(item: ChartItem): Promise<{ id: string; created: boolean } | null> {
+  const artist = await resolveOrCreateArtist(item.artistName).catch(() => null);
+  if (!artist) return null;
+
+  const existing = await prisma.track.findUnique({
+    where: { title_artistName: { title: item.title, artistName: artist.name } },
+    select: { id: true },
+  });
+  if (existing) return { id: existing.id, created: false };
+
+  const created = await prisma.track
+    .create({
+      data: {
+        slug: `${slugify(`${artist.name}-${item.title}`, item.source.slice(0, 2).toLowerCase())}-${Date.now().toString(36)}`,
+        title: item.title,
+        artistName: artist.name,
+        artistId: artist.id,
+        albumTitle: item.albumTitle ?? null,
+        coverUrl: item.coverUrl,
+        streamUrl: item.streamUrl,
+        duration: Math.max(0, Math.round(item.duration || 0)),
+        qualityBitrate: 192,
+        source: item.source,
+        sourceId: item.sourceId,
+        hasMeasuredStream: false,
+        searchText: buildTrackSearchText(item.title, artist.name),
+      },
+      select: { id: true },
+    })
+    .catch(() => null);
+  return created ? { id: created.id, created: true } : null;
+}
+
+async function persistChart(
+  autoKind: string,
+  playlistTitle: string,
+  description: string,
+  items: ChartItem[],
+): Promise<Pick<ChartSyncResult, 'seen' | 'saved' | 'playlist'>> {
+  let saved = 0;
+  const trackIds: string[] = [];
+  for (const item of items) {
+    if (!item.title || !item.artistName) continue;
+    const row = await importChartItem(item);
+    if (!row) continue;
+    trackIds.push(row.id);
+    if (row.created) saved += 1;
+  }
+  const playlist = await upsertChartPlaylist(autoKind, playlistTitle, description, trackIds).catch(() => null);
+  return { seen: items.length, saved, playlist };
+}
+
+/* ------------------------------- Deezer ---------------------------------- */
+
 export async function syncDeezerChart(limit = 50): Promise<ChartSyncResult> {
   const take = Math.min(Math.max(1, Math.floor(limit)), 100);
-  const res = await fetch(`${DEEZER_CHART}${take}`, {
+  const res = await fetch(`https://api.deezer.com/chart/0/tracks?limit=${take}`, {
     headers: { 'User-Agent': USER_AGENT, accept: 'application/json' },
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`Deezer chart answered ${res.status}`);
   const payload = (await res.json().catch(() => null)) as { data?: DeezerChartTrack[] } | null;
-  const items = Array.isArray(payload?.data) ? payload!.data! : [];
+  const rows = Array.isArray(payload?.data) ? payload!.data! : [];
 
-  let saved = 0;
-  const trackIds: string[] = [];
-  for (const item of items) {
-    const title = (item.title ?? '').trim();
-    const artistName = (item.artist?.name ?? '').trim();
+  const items: ChartItem[] = [];
+  for (const row of rows) {
+    const title = (row.title ?? '').trim();
+    const artistName = (row.artist?.name ?? '').trim();
     if (!title || !artistName) continue;
-
-    const artist = await resolveOrCreateArtist(artistName).catch(() => null);
-    if (!artist) continue;
-
-    const existing = await prisma.track.findUnique({
-      where: { title_artistName: { title, artistName: artist.name } },
-      select: { id: true },
+    items.push({
+      title,
+      artistName,
+      duration: Number(row.duration) || 0,
+      coverUrl: row.album?.cover_big ?? row.album?.cover_medium ?? '',
+      albumTitle: (row.album?.title ?? '').trim() || null,
+      // Deezer only ever exposes a 30-second preview to a keyless client.
+      streamUrl: resolverStreamUrl(artistName, title),
+      source: 'DEEZER',
+      sourceId: typeof row.id === 'number' ? `deezer-chart-${row.id}` : null,
     });
-    if (existing) {
-      trackIds.push(existing.id);
-      continue;
-    }
-
-    const created = await prisma.track
-      .create({
-        data: {
-          slug: `${slugify(`${artist.name}-${title}`, 'dz')}-${Date.now().toString(36)}`,
-          title,
-          artistName: artist.name,
-          artistId: artist.id,
-          albumTitle: (item.album?.title ?? '').trim() || null,
-          coverUrl: item.album?.cover_big ?? item.album?.cover_medium ?? '',
-          streamUrl: resolverStreamUrl(artist.name, title),
-          duration: Math.max(0, Math.round(Number(item.duration) || 0)),
-          qualityBitrate: 192,
-          source: 'DEEZER',
-          sourceId: typeof item.id === 'number' ? `deezer-chart-${item.id}` : null,
-          hasMeasuredStream: false,
-          searchText: buildTrackSearchText(title, artist.name),
-        },
-        select: { id: true },
-      })
-      .catch(() => null);
-    if (!created) continue;
-    trackIds.push(created.id);
-    saved += 1;
   }
 
-  const playlist = await upsertChartPlaylist(
+  const r = await persistChart(
     'chart_deezer',
     'برترین‌های جهانی این هفته',
     'چارت جهانی Deezer؛ متادیتا از منبع، صدا از زنجیرهٔ خودمان — بدون نسخهٔ دمو',
-    trackIds,
-  ).catch(() => null);
-
-  return { source: 'DEEZER', seen: items.length, saved, playlist };
+    items,
+  );
+  return { source: 'DEEZER', ...r };
 }
+
+/* -------------------------------- iTunes --------------------------------- */
+
+/**
+ * Apple's marketing RSS feed needs no key and carries artwork plus a store id, but
+ * no duration. The row keeps duration 0 and the crawler's size/bitrate estimate
+ * fills it on the first stream-health pass — a truthful zero beats an invented
+ * length.
+ */
+export async function syncItunesChart(limit = 50, country = 'us'): Promise<ChartSyncResult> {
+  const take = Math.min(Math.max(1, Math.floor(limit)), 100);
+  const cc = country.trim().toLowerCase().slice(0, 2) || 'us';
+  const res = await fetch(`https://itunes.apple.com/${encodeURIComponent(cc)}/rss/topsongs/limit=${take}/json`, {
+    headers: { 'User-Agent': USER_AGENT, accept: 'application/json' },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`iTunes chart answered ${res.status}`);
+  const payload = (await res.json().catch(() => null)) as { feed?: { entry?: ItunesEntry[] } } | null;
+  const rows = Array.isArray(payload?.feed?.entry) ? payload!.feed!.entry! : [];
+
+  const items: ChartItem[] = [];
+  for (const row of rows) {
+    const title = (row['im:name']?.label ?? '').trim();
+    const artistName = (row['im:artist']?.label ?? '').trim();
+    if (!title || !artistName) continue;
+    // The image array is ordered smallest -> largest; the last entry is the biggest.
+    const images = Array.isArray(row['im:image']) ? row['im:image'] : [];
+    items.push({
+      title,
+      artistName,
+      duration: 0,
+      coverUrl: (images[images.length - 1]?.label ?? '').trim(),
+      streamUrl: resolverStreamUrl(artistName, title),
+      source: 'ITUNES',
+      sourceId: row.id?.attributes?.['im:id'] ? `itunes-chart-${row.id.attributes['im:id']}` : null,
+    });
+  }
+
+  const r = await persistChart(
+    `chart_itunes_${cc}`,
+    'برترین‌های اپل موزیک',
+    'چارت Apple Music؛ متادیتا از منبع، صدا از زنجیرهٔ خودمان — بدون نسخهٔ دمو',
+    items,
+  );
+  return { source: 'ITUNES', ...r };
+}
+
+/* -------------------------------- Audius --------------------------------- */
+
+/**
+ * Audius trending. Unlike the other two providers this one serves the whole
+ * track, so the stream URL is the genuine file and nothing needs resolving.
+ */
+export async function syncAudiusTrending(limit = 25): Promise<ChartSyncResult> {
+  const take = Math.min(Math.max(1, Math.floor(limit)), 100);
+  const url = new URL('https://discoveryprovider.audius.co/v1/tracks/trending');
+  url.searchParams.set('app_name', AUDIUS_APP);
+  url.searchParams.set('limit', String(take));
+  const res = await fetch(url, {
+    headers: { 'User-Agent': USER_AGENT, accept: 'application/json' },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`Audius trending answered ${res.status}`);
+  const payload = (await res.json().catch(() => null)) as { data?: AudiusTrack[] } | null;
+  const rows = Array.isArray(payload?.data) ? payload!.data! : [];
+
+  const items: ChartItem[] = [];
+  for (const row of rows) {
+    const title = (row.title ?? '').trim();
+    const artistName = (row.user?.name ?? row.user?.handle ?? '').trim();
+    const id = (row.id ?? '').trim();
+    if (!title || !artistName || !id) continue;
+    items.push({
+      title,
+      artistName,
+      duration: Number(row.duration) || 0,
+      coverUrl: row.artwork?.['480x480'] ?? row.artwork?.['150x150'] ?? '',
+      streamUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=${AUDIUS_APP}`,
+      source: 'AUDIUS',
+      sourceId: id,
+    });
+  }
+
+  const r = await persistChart(
+    'chart_audius',
+    'ترند آدیوس (جهانی)',
+    'ترک‌های کامل از شبکهٔ Audius؛ فایل اصلی، بدون نسخهٔ دمو',
+    items,
+  );
+  return { source: 'AUDIUS', ...r };
+}
+
+/** Run one provider by name — the job type and the admin route both use this. */
+export async function syncChart(source: string, limit = 50): Promise<ChartSyncResult> {
+  const key = String(source ?? '').trim().toLowerCase();
+  if (key === 'deezer') return syncDeezerChart(limit);
+  if (key === 'itunes') return syncItunesChart(limit);
+  if (key === 'audius') return syncAudiusTrending(limit);
+  throw new Error(`unknown chart source: ${source}`);
+}
+
+export const CHART_SOURCES = ['deezer', 'itunes', 'audius'] as const;
