@@ -436,6 +436,31 @@ export function pickStreamCandidates(...urls: Array<string | null | undefined>):
   return out;
 }
 
+/**
+ * JioSaavn through saavn.dev, with a cooldown.
+ *
+ * The mirror answered `http=000` from some networks. Every resolve still waited
+ * for that socket to fail, which is pure latency on a path the user is staring at
+ * (measured: a cold resolve took ~37 s). One failure parks it for ten minutes, so
+ * the chain goes straight to the source that works.
+ */
+let saavnDownUntil = 0;
+
+async function searchJioSaavnRaw(query: string): Promise<Awaited<ReturnType<typeof undiciFetch>> | null> {
+  if (Date.now() < saavnDownUntil) return null;
+  try {
+    const res = await undiciFetch(
+      `https://saavn.dev/api/search/songs?query=${encodeURIComponent(query)}&limit=1`,
+      { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(6_000) },
+    );
+    if (res.status >= 500) saavnDownUntil = Date.now() + 10 * 60_000;
+    return res;
+  } catch {
+    saavnDownUntil = Date.now() + 10 * 60_000;
+    return null;
+  }
+}
+
 export async function registerDiscoverRoutes(app: FastifyInstance) {
   app.get('/api/v1/discover/tracks', async (req, reply) => {
     const { limit } = (req.query ?? {}) as { limit?: string };
@@ -1677,10 +1702,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     const [scFirst, persianHits, saavnRes] = await Promise.all([
       resolveSearchMediaWithYtdlp(query, 'scsearch1').catch(() => null),
       searchPersianWordpressSites(query, 2).catch(() => []),
-      undiciFetch(
-        `https://saavn.dev/api/search/songs?query=${encodeURIComponent(query)}&limit=1`,
-        { headers: { 'User-Agent': USER_AGENT } },
-      ).catch(() => null),
+      searchJioSaavnRaw(query),
     ]);
     // "artist - title" on SoundCloud often matches only DRM-protected or 30-second
     // preview uploads, which the resolver refuses. The bare title usually has a

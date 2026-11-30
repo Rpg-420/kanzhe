@@ -4,7 +4,7 @@ import { runSource } from './sourcer';
 import { createBackup } from './backup';
 import { generateAutoPlaylists, generateSmartCatalogPlaylists } from './playlists-auto';
 import { CHART_SOURCES, syncChart } from './charts';
-import { scanStreamHealth } from './stream-patrol';
+import { scanStreamHealth, warmPendingStreams } from './stream-patrol';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 
@@ -20,7 +20,7 @@ export const JOB_TYPES: JobType[] = ['source.run', 'backup', 'playlist.generate'
 type JobRow = { type: string; payload: unknown; intervalMinutes: number };
 
 async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message: string }> {
-  const payload = (job.payload ?? {}) as { key?: string; limit?: number; source?: string };
+  const payload = (job.payload ?? {}) as { key?: string; limit?: number; source?: string; warm?: number };
   try {
     if (job.type === 'source.run') {
       if (!payload.key) return { status: 'FAILED', message: 'payload.key لازم است' };
@@ -40,11 +40,14 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
     }
     if (job.type === 'stream.health') {
       // Charts arrive unmeasured by design; this is the pass that turns the flag
-      // into a verified fact instead of a promise nobody kept.
+      // into a verified fact instead of a promise nobody kept. A small warm budget
+      // runs alongside it so the first play of a freshly imported chart row is not
+      // 20-40 seconds of silence while the resolver works.
+      const warm = await warmPendingStreams(Number(payload.warm) || 10).catch(() => ({ warmed: 0, failed: 0, skipped: 0 }));
       const r = await scanStreamHealth({ limit: Number(payload.limit) || 40, onlyUnmeasured: true, autoRepair: true });
       return {
         status: 'OK',
-        message: `scanned=${r.scanned} healthy=${r.healthy} dead=${r.dead} unchecked=${r.unchecked} repaired=${r.repaired}`,
+        message: `scanned=${r.scanned} healthy=${r.healthy} dead=${r.dead} unchecked=${r.unchecked} repaired=${r.repaired} warmed=${warm.warmed}`,
       };
     }
     if (job.type === 'chart.sync') {

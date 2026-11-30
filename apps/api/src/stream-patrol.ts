@@ -182,3 +182,55 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
 
   return { scanned: tracks.length, healthy, dead, unchecked, repaired, results };
 }
+
+/**
+ * Warm the resolver cache for rows that would otherwise start cold.
+ *
+ * A chart row stores a resolver path, and the first play of a cold row waits for
+ * the whole resolve (a search, then a probe of each candidate) — measured at 20-40
+ * seconds of silence after the user pressed play. Warming a handful per day means
+ * the rail people actually tap is already resolved, and the cost stays bounded.
+ */
+export async function warmPendingStreams(limit = 5): Promise<{ warmed: number; failed: number; skipped: number }> {
+  const budget = Math.min(Math.max(Number(limit) || 0, 0), 20);
+  if (budget === 0) return { warmed: 0, failed: 0, skipped: 0 };
+  const base = process.env.JAMIO_INTERNAL_BASE ?? `http://127.0.0.1:${process.env.PORT ?? 4001}`;
+
+  const rows = await prisma.track.findMany({
+    where: { hasMeasuredStream: false, streamUrl: { startsWith: RESOLVER_PREFIX } },
+    select: { id: true, streamUrl: true },
+    orderBy: [{ lastProbedAt: { sort: 'asc', nulls: 'first' } }],
+    take: budget * 4,
+  });
+
+  let warmed = 0;
+  let failed = 0;
+  let skipped = 0;
+  for (const row of rows) {
+    if (warmed >= budget) break;
+    if (await cachedResolutionFor(row.streamUrl)) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      const res = await fetch(`${base}${row.streamUrl}`, {
+        headers: { Range: 'bytes=0-2047' },
+        signal: AbortSignal.timeout(60_000),
+      });
+      const ok = res.status === 200 || res.status === 206;
+      // The resolver writes its cache as soon as it starts serving, so the body can
+      // be dropped: this call exists for its side effect, not its bytes.
+      try {
+        await res.body?.cancel();
+      } catch {
+        /* already closed */
+      }
+      if (ok) warmed += 1;
+      else failed += 1;
+      await prisma.track.update({ where: { id: row.id }, data: { lastProbedAt: new Date() } }).catch(() => {});
+    } catch {
+      failed += 1;
+    }
+  }
+  return { warmed, failed, skipped };
+}
