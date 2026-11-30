@@ -21,6 +21,8 @@ export type LibrarySubTab = 'playlists' | 'likes' | 'offline' | 'downloads' | 'q
 
 export interface LibraryScreenProps {
   playlists: Playlist[];
+  /** Server-built public rails (charts, genres, moods). */
+  curated?: Array<{ id: string; title: string; coverUrl: string | null; trackCount: number }>;
   likedIds: string[];
   tracks: Track[];
   pins: LocalPin[];
@@ -48,6 +50,7 @@ export interface LibraryScreenProps {
 
 export function LibraryScreen({
   playlists,
+  curated,
   likedIds,
   tracks,
   pins,
@@ -210,6 +213,35 @@ export function LibraryScreen({
               </View>
               <Ionicons name="add-circle-outline" size={24} color={theme.accent} />
             </Pressable>
+          )}
+          {(curated?.length ?? 0) > 0 && (
+            <View style={{ marginBottom: 18 }}>
+              <Text style={[styles.heading, { textAlign: alignStart, marginBottom: 8 }]}>
+                {lang === 'fa' ? 'پیشنهاد جامیو' : 'Made for you'}
+              </Text>
+              {curated!.slice(0, 12).map((p) => (
+                <Pressable
+                  key={p.id}
+                  onPress={() => onPlayPlaylist({ id: p.id, name: p.title } as Playlist)}
+                  style={[styles.cardRow, { flexDirection: rowDir }]}
+                >
+                  {p.coverUrl ? (
+                    <CoverArt uri={absoluteUrl(p.coverUrl)} size={42} radius={10} />
+                  ) : (
+                    <View style={styles.playlistBadge}>
+                      <Ionicons name="sparkles" size={20} color={theme.accent} />
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={[styles.title, { textAlign: alignStart }]}>{text(p.title)}</Text>
+                    <Text style={[styles.subText, { textAlign: alignStart }]}>
+                      {p.trackCount} {lang === 'fa' ? 'قطعه' : 'tracks'}
+                    </Text>
+                  </View>
+                  <Ionicons name="play-circle-outline" size={24} color={theme.accent} />
+                </Pressable>
+              ))}
+            </View>
           )}
           {playlists.length === 0 ? (
             <Text style={[styles.empty, { textAlign: alignStart }]}>{m.emptyPlaylists}</Text>

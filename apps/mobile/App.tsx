@@ -123,6 +123,12 @@ export default function App() {
   // Offline-action UI state: locally liked track ids and playlists.
   const [likedIds, setLikedIds] = useState<string[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  /**
+   * Public rails the server builds (charts, genres, moods). The library tab used
+   * to show only the user's own playlists, so a fresh install looked empty even
+   * though the API served dozens of curated ones.
+   */
+  const [curated, setCurated] = useState<Array<{ id: string; title: string; coverUrl: string | null; trackCount: number }>>([]);
 
   // One engine per app instance. `repeat: 'all'` keeps the queue looping, which
   // is what the old modulo-based next/prev did by hand.
@@ -248,6 +254,25 @@ export default function App() {
         }
       }
     } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void fetch(apiUrl('/api/v1/playlists/discover?limit=24'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { playlists?: Array<{ id: string; title: string; coverUrl?: string | null; _count?: { items?: number }; items?: unknown[] }> } | null) => {
+        if (!alive || !d?.playlists) return;
+        setCurated(
+          d.playlists.map((p) => ({
+            id: p.id,
+            title: p.title,
+            coverUrl: p.coverUrl ?? null,
+            trackCount: p._count?.items ?? (Array.isArray(p.items) ? p.items.length : 0),
+          })),
+        );
+      })
+      .catch(() => { /* offline — the library still works */ });
+    return () => { alive = false; };
   }, []);
 
   useEffect(() => {
@@ -925,6 +950,7 @@ export default function App() {
             {activeTab === 'library' && (
               <LibraryScreen
                 playlists={playlists}
+                curated={curated}
                 likedIds={likedIds}
                 tracks={tracks}
                 pins={pins}
