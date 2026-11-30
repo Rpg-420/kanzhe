@@ -17,6 +17,7 @@ import { RouteLoading } from './components/RouteLoading';
 import { PlayerProvider } from './player';
 import { PlayerDock } from './player-dock';
 import { CommandPalette } from './command-palette';
+import { LiveUpdates } from './live-updates';
 import { BrandingProvider } from './components/BrandingProvider';
 import { SiteFooter } from './components/SiteFooter';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -116,6 +117,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <PlayerDock />
               <MobileBottomNav />
               <CommandPalette />
+              {/* Listens for the API's SSE stream so a crawl that just landed is
+                  one click away instead of invisible until the next reload. */}
+              <LiveUpdates />
             </PlayerProvider>
           </BrandingProvider>
         </LocaleProvider>

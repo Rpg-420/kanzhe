@@ -47,6 +47,7 @@ import { registerPlaylistRuleRoutes } from './playlist-rules';
 import { registerTelegramRoutes } from './telegram';
 import { startScheduler } from './scheduler';
 import { ensureAutoIngestJobs } from './auto-ingest';
+import { registerCatalogLiveRoutes } from './catalog-live';
 import { startRoomBus, closeRoomBus } from './room-bus';
 import { registerRecommendationRoutes } from './recommendations';
 import { registerSearchInsightRoutes } from './search-insights';
@@ -309,6 +310,7 @@ await registerLiveRadioRoutes(app);
   await registerAiRoutes(app);
   await registerAdminOpsRoutes(app);
   await registerArchiveRoutes(app);
+  await registerCatalogLiveRoutes(app);
 
   // Served last so every route above is in the generated document. The Swagger UI
   // publishes the whole admin surface, so it is off by default in production: keep
