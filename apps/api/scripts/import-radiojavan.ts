@@ -35,6 +35,13 @@ const UA =
   process.env.JAMIO_IMPORT_USER_AGENT ||
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const CACHE = path.join(os.tmpdir(), 'jamio-rj-sitemap.json');
+/**
+ * Songs the media host answers "Not found" for. A large part of the older
+ * catalogue has no file behind `mp3_320.mp3`, and because those rows never get a
+ * sourceId they were retried at the head of every batch — so each run re-probed
+ * the same dead slugs and advanced only by the number that happened to work.
+ */
+const DEAD = path.join(os.tmpdir(), 'jamio-rj-dead.json');
 const DELAY_MS = 350;
 
 interface SitemapIndex {
@@ -100,8 +107,23 @@ const titleCase = (slug: string) =>
     .map((part) => (part.length <= 2 && part === part.toLowerCase() ? part : part.charAt(0).toUpperCase() + part.slice(1)))
     .join(' ');
 
+async function readDead(): Promise<Set<string>> {
+  try {
+    const raw = JSON.parse(await (await import('node:fs/promises')).readFile(DEAD, 'utf8')) as string[];
+    return new Set(raw);
+  } catch {
+    return new Set();
+  }
+}
+
+async function writeDead(dead: Set<string>): Promise<void> {
+  const fs = await import('node:fs/promises');
+  await fs.writeFile(DEAD, JSON.stringify([...dead]), 'utf8');
+}
+
 async function importSongs(limit: number): Promise<void> {
   const index = await loadSitemap();
+  const dead = await readDead();
   const known = new Set(
     (
       await prisma.track.findMany({
@@ -110,8 +132,13 @@ async function importSongs(limit: number): Promise<void> {
       })
     ).map((r) => r.sourceId as string),
   );
-  const pending = index.songs.filter((u) => !known.has(`rj-${u.split('/').pop()}`)).slice(0, limit);
-  console.log(`songs in sitemap: ${index.songs.length} | already imported: ${known.size} | this run: ${pending.length}`);
+  const slugOf = (u: string) => (u.split('/').pop() ?? '').replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+  const pending = index.songs
+    .filter((u) => !known.has(`rj-${u.split('/').pop()}`) && !dead.has(slugOf(u)))
+    .slice(0, limit);
+  console.log(
+    `songs in sitemap: ${index.songs.length} | already imported: ${known.size} | known-unavailable: ${dead.size} | this run: ${pending.length}`,
+  );
 
   let saved = 0;
   let skipped = 0;
@@ -130,6 +157,7 @@ async function importSongs(limit: number): Promise<void> {
       const post = parseRadioJavanPost(html, url);
       if (!post) {
         skipped += 1;
+        dead.add(slugOf(url));
         continue;
       }
       // Sitemap slugs are editorial and occasionally malformed
@@ -155,7 +183,10 @@ async function importSongs(limit: number): Promise<void> {
           sourceId: `rj-${cleanSlug}`,
         });
         if (ok) saved += 1;
-        else skipped += 1;
+        else {
+          skipped += 1;
+          dead.add(cleanSlug);
+        }
       } catch (err) {
         skipped += 1;
         console.warn(`  item failed (${cleanSlug}): ${(err as Error).message.slice(0, 70)}`);
@@ -164,8 +195,9 @@ async function importSongs(limit: number): Promise<void> {
     }
   };
   await Promise.all(Array.from({ length: 4 }, worker));
+  await writeDead(dead);
   const total = await prisma.track.count({ where: { source: 'radiojavan' } });
-  console.log(`saved ${saved}, skipped ${skipped} | radiojavan tracks now ${total}`);
+  console.log(`saved ${saved}, skipped ${skipped} | radiojavan tracks now ${total} | unavailable recorded ${dead.size}`);
 }
 
 async function importArtists(limit: number): Promise<void> {
