@@ -131,17 +131,19 @@ export async function generateSmartCatalogPlaylists() {
   }
 
   // Top genres from catalog
+  // Eight rails of forty: with a catalogue of thousands the top four genres of
+  // twenty tracks each showed less than one percent of what is in the library.
   const byGenre = new Map<string, string[]>();
   for (const t of allTracks) {
     const g = t.genre?.trim();
     if (!g) continue;
     const list = byGenre.get(g) ?? [];
-    if (list.length < 20) {
+    if (list.length < 40) {
       list.push(t.id);
       byGenre.set(g, list);
     }
   }
-  const topGenres = [...byGenre.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 4);
+  const topGenres = [...byGenre.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 8);
   for (const [genre, ids] of topGenres) {
     if (ids.length >= 2) {
       const kind = `genre_${genre.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]+/g, '_')}`;
