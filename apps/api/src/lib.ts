@@ -137,7 +137,30 @@ function looksLikeAudio(bytes: Uint8Array): boolean {
   return false;
 }
 
-export async function probeStream(url: string): Promise<boolean> {
+export interface StreamProbe {
+  ok: boolean;
+  /** Total object size when the server reports it (Content-Range/Content-Length). */
+  totalBytes: number | null;
+}
+
+/** Total size from a 206 (`bytes 0-511/4412561`) or a 200 (`Content-Length`). */
+function totalBytesFrom(res: Response): number | null {
+  const range = res.headers.get('content-range') ?? '';
+  const fromRange = /\/(\d+)\s*$/.exec(range);
+  if (fromRange) {
+    const parsed = Number(fromRange[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const length = Number(res.headers.get('content-length'));
+  return Number.isFinite(length) && length > 0 ? length : null;
+}
+
+/**
+ * Probe plus what the probe incidentally learned. The size matters: a crawler
+ * rarely knows a track's length, and `bytes / (bitrate/8)` is an exact duration
+ * for a constant-bitrate MP3, which is what those sources serve.
+ */
+export async function probeStreamDetails(url: string): Promise<StreamProbe> {
   try {
     let current = await assertPublicUrl(url);
     for (let hop = 0; hop < 4; hop += 1) {
@@ -149,29 +172,34 @@ export async function probeStream(url: string): Promise<boolean> {
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
         await res.body?.cancel().catch(() => undefined);
-        if (!location) return false;
+        if (!location) return { ok: false, totalBytes: null };
         current = await assertPublicUrl(new URL(location, current).toString());
         continue;
       }
       if (res.status !== 200 && res.status !== 206) {
         await res.body?.cancel().catch(() => undefined);
-        return false;
+        return { ok: false, totalBytes: null };
       }
       const type = (res.headers.get('content-type') ?? '').toLowerCase();
       if (type.includes('text/html') || type.includes('application/json')) {
         await res.body?.cancel().catch(() => undefined);
-        return false; // error page / JSON API, not audio
+        return { ok: false, totalBytes: null }; // error page / JSON API, not audio
       }
+      const totalBytes = totalBytesFrom(res);
       // A content-type is client-controlled; the archive-first rule says the bytes
       // themselves must be audio. The old order accepted `audio/*` without ever
       // looking at the body, so a page served as `audio/mpeg` entered the archive.
       const head = await readHead(res);
-      return looksLikeAudio(head);
+      return { ok: looksLikeAudio(head), totalBytes };
     }
-    return false; // too many redirects
+    return { ok: false, totalBytes: null }; // too many redirects
   } catch {
-    return false;
+    return { ok: false, totalBytes: null };
   }
+}
+
+export async function probeStream(url: string): Promise<boolean> {
+  return (await probeStreamDetails(url)).ok;
 }
 
 /**

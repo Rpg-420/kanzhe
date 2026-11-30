@@ -7,7 +7,7 @@
  * admin dashboard reads — measured state, never silence.
  */
 import { prisma } from '../db';
-import { probeStream, slugify } from '../lib';
+import { probeStreamDetails, slugify } from '../lib';
 import { fetchHtml, fetchHtmlDetailed } from './fetch-html';
 import { buildTrackSearchText } from '../lib/search-core';
 import { fulfilDownloadTasks } from '../downloads';
@@ -123,7 +123,22 @@ export async function persist(opts: {
   if (!title || title.trim().length < 2) return false;
   // The probe gate runs before ANY write: an unplayable URL must never enter the
   // archive, and it is the first thing to skip when the stream cannot be measured.
-  if (!(await (deps.probe ?? probeStream)(streamUrl))) return false;
+  let probedBytes: number | null = null;
+  if (deps.probe) {
+    if (!(await deps.probe(streamUrl))) return false;
+  } else {
+    const probe = await probeStreamDetails(streamUrl);
+    if (!probe.ok) return false;
+    probedBytes = probe.totalBytes;
+  }
+
+  // A crawler usually has no length for a track. Its files are constant-bitrate
+  // MP3s, so size/bitrate is the exact duration — without it every crawled track
+  // shows no progress bar and no total time.
+  let duration = opts.duration && opts.duration > 0 ? Math.round(opts.duration) : 0;
+  if (!duration && probedBytes && opts.bitrate && opts.bitrate > 0) {
+    duration = Math.round(probedBytes / ((opts.bitrate * 1000) / 8));
+  }
 
   const db = deps.db ?? prisma;
   let a = await db.artist.findFirst({ where: { name: artist } });
@@ -171,7 +186,7 @@ export async function persist(opts: {
       ...(opts.albumTitle ? { albumTitle: opts.albumTitle } : {}),
       ...(opts.genre ? { genre: opts.genre } : {}),
       ...(opts.releaseYear ? { releaseYear: opts.releaseYear } : {}),
-      ...(opts.duration && opts.duration > 0 ? { duration: Math.round(opts.duration) } : {}),
+      ...(duration > 0 ? { duration } : {}),
     },
     create: {
       slug: baseSlug,
@@ -181,7 +196,7 @@ export async function persist(opts: {
       albumTitle: opts.albumTitle ?? null,
       genre: opts.genre ?? null,
       releaseYear: opts.releaseYear ?? null,
-      duration: opts.duration && opts.duration > 0 ? Math.round(opts.duration) : 0,
+      duration,
       coverUrl: opts.coverUrl ?? null,
       streamUrl,
       qualityBitrate: opts.bitrate ?? 320,
