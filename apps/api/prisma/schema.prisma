@@ -133,6 +133,12 @@ model Track {
   isrc              String?
   sourceUrl         String?
   hasMeasuredStream Boolean          @default(false)
+  /**
+   * When the stream-health patrol last probed this row. Null = never probed; the
+   * patrol walks nulls first so a row that keeps failing rotates to the back of the
+   * queue instead of being re-probed on every pass.
+   */
+  lastProbedAt      DateTime?
   syncedLyrics      String?
   /**
    * ReplayGain track gain in dB (loudness normalisation); null = not measured.
@@ -172,6 +178,8 @@ model Track {
    * Primary list ordering: featured tracks first, newest first.
    */
   @@index([isFeatured, createdAt])
+  /** Stream-health patrol: unmeasured rows, least-recently probed first. */
+  @@index([hasMeasuredStream, lastProbedAt])
   /**
    * Newest-first catalogue listing and incremental sync cursors.
    */

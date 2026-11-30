@@ -101,12 +101,27 @@ async function upsertChartPlaylist(
         select: { id: true },
       });
 
-  // Replace the item set: a chart rotates, and stale entries would drift.
-  await prisma.playlistItem.deleteMany({ where: { playlistId: playlist.id } });
-  await prisma.playlistItem.createMany({
-    data: trackIds.map((trackId, position) => ({ playlistId: playlist.id, trackId, position })),
-  });
-  return { id: playlist.id, title, trackCount: trackIds.length };
+  // A full run replaces the item set (a chart rotates, and stale entries would
+  // drift). A smaller run must NOT: a manual limit of 5 used to truncate the rail
+  // from 50 items to 5, which is a data loss disguised as a refresh.
+  const currentItems = await prisma.playlistItem.findMany({ where: { playlistId: playlist.id }, select: { trackId: true } });
+  const known = new Set(currentItems.map((item) => item.trackId));
+  const fresh = trackIds.filter((trackId) => !known.has(trackId));
+
+  if (trackIds.length >= currentItems.length) {
+    await prisma.playlistItem.deleteMany({ where: { playlistId: playlist.id } });
+    await prisma.playlistItem.createMany({
+      data: trackIds.map((trackId, position) => ({ playlistId: playlist.id, trackId, position })),
+    });
+  } else if (fresh.length > 0) {
+    await prisma.playlistItem.createMany({
+      data: fresh.map((trackId, index) => ({ playlistId: playlist.id, trackId, position: currentItems.length + index })),
+      skipDuplicates: true,
+    });
+  }
+
+  const total = Math.max(currentItems.length, trackIds.length);
+  return { id: playlist.id, title, trackCount: total };
 }
 
 /**

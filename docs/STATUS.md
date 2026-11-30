@@ -599,3 +599,46 @@ the English catalog must match it key-for-key.
 | `en`                   | 839  |
 
 Parity: **clean** — both catalogs hold the same 839 keys.
+
+## Catalogue growth without an operator
+
+Four scheduled job types keep the library moving on their own; all four are seeded
+by `auto-ingest.ts` at boot and are idempotent (created only when that type is
+missing).
+
+| Job | Cadence | What it does |
+| --- | --- | --- |
+| `source.run` | 30 min, staggered per source | Crawls the newest posts of each enabled source (`AUTO_INGEST_LIMIT` = 15). `posts`-strategy sources are capped by `POSTS_STRATEGY_MAX` (20) because each item costs its own page fetch. |
+| `chart.sync` | daily | Runs every provider in `CHART_SOURCES`: **Deezer** and **iTunes** (metadata → audio resolved by our chain) and **Audius** (the trending endpoint serves the whole file). Each provider's list becomes a public playlist. |
+| `playlist.generate` | daily | Builds the play-history charts *and* the catalogue rails (Persian moods, top genres, the time-of-day mix, fresh drops). |
+| `stream.health` | daily | The stream-health patrol: probes unmeasured rows, records `hasMeasuredStream`, fills a missing duration from the measured byte size, and optionally repairs a dead stream. |
+
+Manual entry points: `POST /api/v1/admin/charts/:source/run` (source = `deezer`,
+`itunes`, `audius`, `all`) and `POST /api/v1/admin/stream-health/scan`.
+
+### The demo rule
+
+A thirty-second preview is never archived. `isPreviewDemoUrl()` rejects Deezer and
+Apple preview hosts, any `/preview/` path, and a file shorter than 45 seconds from
+an unknown host — with an exception for the crawler hosts in `SOURCES`, where a
+short real track is legitimately short. Rows whose audio came from a preview-only
+provider store a resolver URL instead and keep `hasMeasuredStream: false` until the
+patrol confirms them, so the flag is never a guess.
+
+### Archive depth
+
+The routine crawl reads the newest pages only. `scripts/backfill-archive.ts` walks a
+deeper page range on demand:
+
+```bash
+npx tsx scripts/backfill-archive.ts tehranmusic 2,7,12,17,22,27
+```
+
+### Duplicate identity
+
+`Track` is unique on `(title, artistName)`, and that index compares bytes, so the
+same song arriving as "Tame Impala" and "tame impala" became two rows. Chart
+ingestion looks tracks up through `findTrackByIdentity()` (case-insensitive), and
+`scripts/dedupe-tracks.ts` merges what already slipped in — canonical row chosen by
+evidence (measured stream, then the longer duration, then the oldest), with playlist
+items, plays, likes and queue entries repointed before the duplicate is deleted.
