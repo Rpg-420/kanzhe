@@ -4,6 +4,7 @@ import { runSource } from './sourcer';
 import { createBackup } from './backup';
 import { generateAutoPlaylists, generateSmartCatalogPlaylists } from './playlists-auto';
 import { CHART_SOURCES, syncChart } from './charts';
+import { scanStreamHealth } from './stream-patrol';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 
@@ -13,8 +14,8 @@ import { requirePermission } from './acl';
  * keys map to executors here; `payload` carries executor args. A `backup` job is
  * superadmin-only to create (it can read account rows), `source.run` is not.
  */
-export type JobType = 'source.run' | 'backup' | 'playlist.generate' | 'chart.sync';
-export const JOB_TYPES: JobType[] = ['source.run', 'backup', 'playlist.generate', 'chart.sync'];
+export type JobType = 'source.run' | 'backup' | 'playlist.generate' | 'chart.sync' | 'stream.health';
+export const JOB_TYPES: JobType[] = ['source.run', 'backup', 'playlist.generate', 'chart.sync', 'stream.health'];
 
 type JobRow = { type: string; payload: unknown; intervalMinutes: number };
 
@@ -36,6 +37,12 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
     if (job.type === 'backup') {
       const r = await createBackup();
       return { status: 'OK', message: `${r.file} (${r.bytes} bytes)` };
+    }
+    if (job.type === 'stream.health') {
+      // Charts arrive unmeasured by design; this is the pass that turns the flag
+      // into a verified fact instead of a promise nobody kept.
+      const r = await scanStreamHealth({ limit: Number(payload.limit) || 40, onlyUnmeasured: true, autoRepair: true });
+      return { status: 'OK', message: `scanned=${r.scanned} healthy=${r.healthy} dead=${r.dead} repaired=${r.repaired}` };
     }
     if (job.type === 'chart.sync') {
       const limit = Number(payload.limit) || 50;

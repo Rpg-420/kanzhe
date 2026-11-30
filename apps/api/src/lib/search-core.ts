@@ -146,6 +146,37 @@ export function trackSearchArms(raw: string): Prisma.TrackWhereInput[] {
  * CAPPED at 600 chars. CACHE, NOT SOURCE: any change to this normaliser invalidates
  * every row, so rebuild with `npx tsx scripts/backfill-search-text.ts` after touching it.
  */
+const escapeRe = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Relevance for a row Postgres already matched. The trigram arms decide *whether*
+ * a row matches; they cannot say how well, so "Jack Beats" and an artist literally
+ * named BTS match the same skeleton arm and used to come back in insertion order.
+ * Ranking happens on the bounded result page, so it costs nothing extra.
+ */
+export function searchScore(row: { title: string; artistName: string }, raw: string): number {
+  const q = normalizeFa(raw ?? '').toLowerCase().trim();
+  if (!q) return 9;
+  const title = normalizeFa(row.title ?? '').toLowerCase();
+  const artist = normalizeFa(row.artistName ?? '').toLowerCase();
+  if (title === q) return 0;
+  if (artist === q) return 0.5;
+  if (title.startsWith(q)) return 1;
+  if (artist.startsWith(q)) return 1.5;
+  if (new RegExp(`(^|\\s)${escapeRe(q)}`).test(title)) return 2;
+  if (title.includes(q)) return 3;
+  if (artist.includes(q)) return 3.5;
+  return 9; // only the folded skeleton matched
+}
+
+/** Stable relevance sort: equal scores keep the caller's order. */
+export function rankSearchResults<T extends { title: string; artistName: string }>(rows: T[], raw: string): T[] {
+  return rows
+    .map((row, index) => ({ row, index, score: searchScore(row, raw) }))
+    .sort((a, b) => a.score - b.score || a.index - b.index)
+    .map((entry) => entry.row);
+}
+
 export const buildTrackSearchText = (title: string, artistName: string): string => {
   const corpus = `${cleanFragment(title)} ${cleanFragment(artistName)}`.trim();
   const parts = [normalizeFa(corpus), latinToPersian(corpus), skeleton(corpus)];

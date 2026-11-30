@@ -48,7 +48,7 @@ interface AudiusTrack {
   artwork?: Record<string, string>;
 }
 
-interface ChartItem {
+export interface ChartItem {
   title: string;
   artistName: string;
   duration: number;
@@ -161,18 +161,14 @@ async function persistChart(
   return { seen: items.length, saved, playlist };
 }
 
-/* ------------------------------- Deezer ---------------------------------- */
+/* ------------------------------ parsing ---------------------------------- */
+/*
+ * The mapping from provider JSON to a row is the part that breaks when a
+ * provider changes shape, so it is pure and unit-tested without a network.
+ */
 
-export async function syncDeezerChart(limit = 50): Promise<ChartSyncResult> {
-  const take = Math.min(Math.max(1, Math.floor(limit)), 100);
-  const res = await fetch(`https://api.deezer.com/chart/0/tracks?limit=${take}`, {
-    headers: { 'User-Agent': USER_AGENT, accept: 'application/json' },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) throw new Error(`Deezer chart answered ${res.status}`);
-  const payload = (await res.json().catch(() => null)) as { data?: DeezerChartTrack[] } | null;
+export function parseDeezerChart(payload: { data?: DeezerChartTrack[] } | null): ChartItem[] {
   const rows = Array.isArray(payload?.data) ? payload!.data! : [];
-
   const items: ChartItem[] = [];
   for (const row of rows) {
     const title = (row.title ?? '').trim();
@@ -190,6 +186,63 @@ export async function syncDeezerChart(limit = 50): Promise<ChartSyncResult> {
       sourceId: typeof row.id === 'number' ? `deezer-chart-${row.id}` : null,
     });
   }
+  return items;
+}
+
+export function parseItunesChart(payload: { feed?: { entry?: ItunesEntry[] } } | null): ChartItem[] {
+  const rows = Array.isArray(payload?.feed?.entry) ? payload!.feed!.entry! : [];
+  const items: ChartItem[] = [];
+  for (const row of rows) {
+    const title = (row['im:name']?.label ?? '').trim();
+    const artistName = (row['im:artist']?.label ?? '').trim();
+    if (!title || !artistName) continue;
+    // The image array is ordered smallest -> largest; the last entry is the biggest.
+    const images = Array.isArray(row['im:image']) ? row['im:image'] : [];
+    items.push({
+      title,
+      artistName,
+      duration: 0,
+      coverUrl: (images[images.length - 1]?.label ?? '').trim(),
+      streamUrl: resolverStreamUrl(artistName, title),
+      source: 'ITUNES',
+      sourceId: row.id?.attributes?.['im:id'] ? `itunes-chart-${row.id.attributes['im:id']}` : null,
+    });
+  }
+  return items;
+}
+
+export function parseAudiusTrending(payload: { data?: AudiusTrack[] } | null): ChartItem[] {
+  const rows = Array.isArray(payload?.data) ? payload!.data! : [];
+  const items: ChartItem[] = [];
+  for (const row of rows) {
+    const title = (row.title ?? '').trim();
+    const artistName = (row.user?.name ?? row.user?.handle ?? '').trim();
+    const id = (row.id ?? '').trim();
+    if (!title || !artistName || !id) continue;
+    items.push({
+      title,
+      artistName,
+      duration: Number(row.duration) || 0,
+      coverUrl: row.artwork?.['480x480'] ?? row.artwork?.['150x150'] ?? '',
+      streamUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=${AUDIUS_APP}`,
+      source: 'AUDIUS',
+      sourceId: id,
+    });
+  }
+  return items;
+}
+
+/* ------------------------------- Deezer ---------------------------------- */
+
+export async function syncDeezerChart(limit = 50): Promise<ChartSyncResult> {
+  const take = Math.min(Math.max(1, Math.floor(limit)), 100);
+  const res = await fetch(`https://api.deezer.com/chart/0/tracks?limit=${take}`, {
+    headers: { 'User-Agent': USER_AGENT, accept: 'application/json' },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`Deezer chart answered ${res.status}`);
+  const payload = (await res.json().catch(() => null)) as { data?: DeezerChartTrack[] } | null;
+  const items = parseDeezerChart(payload);
 
   const r = await persistChart(
     'chart_deezer',
@@ -217,25 +270,7 @@ export async function syncItunesChart(limit = 50, country = 'us'): Promise<Chart
   });
   if (!res.ok) throw new Error(`iTunes chart answered ${res.status}`);
   const payload = (await res.json().catch(() => null)) as { feed?: { entry?: ItunesEntry[] } } | null;
-  const rows = Array.isArray(payload?.feed?.entry) ? payload!.feed!.entry! : [];
-
-  const items: ChartItem[] = [];
-  for (const row of rows) {
-    const title = (row['im:name']?.label ?? '').trim();
-    const artistName = (row['im:artist']?.label ?? '').trim();
-    if (!title || !artistName) continue;
-    // The image array is ordered smallest -> largest; the last entry is the biggest.
-    const images = Array.isArray(row['im:image']) ? row['im:image'] : [];
-    items.push({
-      title,
-      artistName,
-      duration: 0,
-      coverUrl: (images[images.length - 1]?.label ?? '').trim(),
-      streamUrl: resolverStreamUrl(artistName, title),
-      source: 'ITUNES',
-      sourceId: row.id?.attributes?.['im:id'] ? `itunes-chart-${row.id.attributes['im:id']}` : null,
-    });
-  }
+  const items = parseItunesChart(payload);
 
   const r = await persistChart(
     `chart_itunes_${cc}`,
@@ -263,24 +298,7 @@ export async function syncAudiusTrending(limit = 25): Promise<ChartSyncResult> {
   });
   if (!res.ok) throw new Error(`Audius trending answered ${res.status}`);
   const payload = (await res.json().catch(() => null)) as { data?: AudiusTrack[] } | null;
-  const rows = Array.isArray(payload?.data) ? payload!.data! : [];
-
-  const items: ChartItem[] = [];
-  for (const row of rows) {
-    const title = (row.title ?? '').trim();
-    const artistName = (row.user?.name ?? row.user?.handle ?? '').trim();
-    const id = (row.id ?? '').trim();
-    if (!title || !artistName || !id) continue;
-    items.push({
-      title,
-      artistName,
-      duration: Number(row.duration) || 0,
-      coverUrl: row.artwork?.['480x480'] ?? row.artwork?.['150x150'] ?? '',
-      streamUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=${AUDIUS_APP}`,
-      source: 'AUDIUS',
-      sourceId: id,
-    });
-  }
+  const items = parseAudiusTrending(payload);
 
   const r = await persistChart(
     'chart_audius',

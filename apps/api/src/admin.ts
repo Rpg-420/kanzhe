@@ -7,8 +7,9 @@ import { prisma } from './db';
 import { SOURCES, runSource, sourceHealth, persist, sourceRunHttpStatus } from './sourcer';
 import { slugify, probeStream, asBool, publicTrack } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
+import { scanStreamHealth } from './stream-patrol';
 import { streamLocalFile } from './lib/media-file';
-import { fetchDeezerChart, searchItunesPodcasts, searchJioSaavn, type DiscoveredItem } from './discover';
+import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
 import { backoffFor } from './downloads';
 import { auditFromReq, paginationLimit, paginationOffset } from './audit';
 import { requirePermission } from './acl';
@@ -1159,99 +1160,16 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       autoRepair?: boolean;
       onlyUnmeasured?: boolean;
     };
-
-    const take = Math.min(Math.max(Number(limit) || 20, 1), 100);
-    const where = onlyUnmeasured ? { hasMeasuredStream: false } : {};
-    const tracks = await prisma.track.findMany({
-      where,
-      select: {
-        id: true,
-        title: true,
-        artistName: true,
-        streamUrl: true,
-        sourceUrl: true,
-        source: true,
-        duration: true,
-        qualityBitrate: true,
-      },
-      take,
-      orderBy: { createdAt: 'desc' },
-    });
-
-    let healthy = 0;
-    let dead = 0;
-    let repaired = 0;
-    const results: Array<{ id: string; title: string; artist: string; status: 'healthy' | 'dead' | 'repaired'; newStreamUrl?: string }> = [];
-
-    for (const track of tracks) {
-      let isOk = false;
-      if (track.streamUrl.startsWith('/api/v1/media/') || track.streamUrl.startsWith('/media/')) {
-        isOk = Boolean(track.sourceUrl && fs.existsSync(track.sourceUrl));
-      } else if (track.streamUrl.startsWith('http://') || track.streamUrl.startsWith('https://')) {
-        isOk = await probeStream(track.streamUrl).catch(() => false);
-      }
-
-      if (isOk) {
-        healthy++;
-        await prisma.track.update({ where: { id: track.id }, data: { hasMeasuredStream: true } });
-        results.push({ id: track.id, title: track.title, artist: track.artistName, status: 'healthy' });
-      } else {
-        // Stream failed probe
-        let didRepair = false;
-        if (autoRepair) {
-          try {
-            const matches = await searchJioSaavn(`${track.artistName} ${track.title}`, 3);
-            for (const match of matches) {
-              if (match.streamUrl && (await probeStream(match.streamUrl).catch(() => false))) {
-                const candidateSourceId = `jiosaavn-${match.id}`;
-                const conflict = await prisma.track.findUnique({
-                  where: { sourceId: candidateSourceId },
-                  select: { id: true },
-                });
-                await prisma.track.update({
-                  where: { id: track.id },
-                  data: {
-                    streamUrl: match.streamUrl,
-                    hasMeasuredStream: true,
-                    duration: match.duration || track.duration,
-                    qualityBitrate: match.bitrate || track.qualityBitrate,
-                    source: 'JIOSAAVN',
-                    ...(conflict && conflict.id !== track.id ? {} : { sourceId: candidateSourceId }),
-                  },
-                });
-                repaired++;
-                didRepair = true;
-                results.push({ id: track.id, title: track.title, artist: track.artistName, status: 'repaired', newStreamUrl: match.streamUrl });
-                break;
-              }
-            }
-          } catch {
-            // repair lookup failure is non-fatal
-          }
-        }
-
-        if (!didRepair) {
-          dead++;
-          await prisma.track.update({ where: { id: track.id }, data: { hasMeasuredStream: false } });
-          results.push({ id: track.id, title: track.title, artist: track.artistName, status: 'dead' });
-        }
-      }
-    }
-
+    // The loop lives in stream-patrol so the scheduled job runs exactly this code
+    // instead of a second copy that drifts.
+    const outcome = await scanStreamHealth({ limit, autoRepair, onlyUnmeasured });
     await auditFromReq(req, 'stream.health_scan', { type: 'system', id: 'stream-health' }, undefined, {
-      scanned: tracks.length,
-      healthy,
-      dead,
-      repaired,
+      scanned: outcome.scanned,
+      healthy: outcome.healthy,
+      dead: outcome.dead,
+      repaired: outcome.repaired,
     });
-
-    return {
-      scanned: tracks.length,
-      healthy,
-      dead,
-      repaired,
-      results,
-    };
+    return outcome;
   });
 }
 

@@ -388,6 +388,13 @@ export async function runSource(key: string, limit = DEFAULT_LIMIT, deps?: Crawl
 /** Injectable seams so the crawl can be exercised without network, DB or real sleeps. */
 export interface CrawlDeps {
   getHtml?: (url: string) => Promise<string | null>;
+  /**
+   * Archive walk: 'inline' sources paginate from page 2 up to 5 by default, so a
+   * run only ever sees the newest posts and an old archive can never be imported.
+   * A backfill passes a deeper range (e.g. startPage 6, maxPages 10).
+   */
+  startPage?: number;
+  maxPages?: number;
   probe?: (url: string) => Promise<boolean>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -514,7 +521,9 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
       // Paginate (`/page/2/`, `/page/3/`, ...) when requested limit needs more tracks.
       if (site.strategy === 'inline' && site.paginate && inlineByKey.size < effectiveLimit && !expired()) {
         const base = activeListUrl.replace(/\/+$/, '');
-        for (let pageNum = 2; pageNum <= 5 && inlineByKey.size < effectiveLimit && !expired(); pageNum += 1) {
+        const firstPage = Math.max(2, deps.startPage ?? 2);
+        const lastPage = Math.max(firstPage, Math.min(50, deps.maxPages ?? 5));
+        for (let pageNum = firstPage; pageNum <= lastPage && inlineByKey.size < effectiveLimit && !expired(); pageNum += 1) {
           if (crawlerTuning.fetchDelayMs > 0) await sleep(crawlerTuning.fetchDelayMs);
           const nextHtml = await page(`${base}/page/${pageNum}/`);
           if (!nextHtml) break;

@@ -113,6 +113,7 @@ export async function ensureAutoIngestJobs(now: Date = new Date()): Promise<numb
   for (const job of [
     { name: 'auto: charts', type: 'chart.sync', payload: { limit: 50 } },
     { name: 'auto: playlists', type: 'playlist.generate', payload: undefined },
+    { name: 'auto: stream health', type: 'stream.health', payload: { limit: 40 } },
   ]) {
     const exists = await prisma.scheduledJob.findFirst({ where: { type: job.type }, select: { id: true } }).catch(() => null);
     if (exists) continue;

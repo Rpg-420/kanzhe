@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { prisma } from './db';
 import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions } from './auth';
 import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT } from './lib';
-import { normalizeFa, buildTrackSearchText, trackSearchArms, skeleton, latinToPersian } from './lib/search-core';
+import { normalizeFa, buildTrackSearchText, trackSearchArms, rankSearchResults, skeleton, latinToPersian } from './lib/search-core';
 import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
 import { asWaveform, computeWaveform } from './lib/waveform';
@@ -368,13 +368,19 @@ export async function registerRoutes(app: FastifyInstance) {
     // arms come from lib/search-core so the Telegram bot folds identically.
     const or = trackSearchArms(raw);
 
-    const tracks = await prisma.track.findMany({
-      where: { OR: or },
-      select,
-      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
-      take: Math.min(take, 200),
-      skip,
-    });
+    // Postgres decides *whether* a row matches; it cannot say how well, and the
+    // skeleton arm matches loosely ("Jack Beats" answers a BTS query). Ranking the
+    // bounded page puts an exact artist/title hit first instead of insertion order.
+    const tracks = rankSearchResults(
+      await prisma.track.findMany({
+        where: { OR: or },
+        select,
+        orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+        take: Math.min(take, 200),
+        skip,
+      }),
+      raw,
+    );
     // A zero-hit query is a product signal: group them in the admin panel and
     // decide which source/artist to add next. Never block the response on it.
     if (tracks.length === 0 && skip === 0) {

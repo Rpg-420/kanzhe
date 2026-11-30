@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText, trackSearchArms } from './search-core';
+import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText, trackSearchArms, searchScore, rankSearchResults } from './search-core';
 
 test('normalizeFa folds Arabic/Persian letter variants and ZWNJ to a space', () => {
   assert.equal(normalizeFa('كتاب\u200Cها'), 'کتاب ها'); // Arabic kaf + ZWNJ → Persian kaf + space
@@ -51,4 +51,41 @@ test('trackSearchArms skips the short-vowel arms a query is too short for', () =
   const latin = trackSearchArms('tantei');
   assert.ok(latin.length >= 4);
   assert.ok(latin.some((arm) => (arm.searchText as { contains?: string } | undefined)?.contains === skeleton('tantei')));
+});
+
+test('ranking puts an exact artist above a loose skeleton hit', () => {
+  // Both rows reach the result page: the artist arm matches one, the folded
+  // consonant skeleton matches the other ("Beats" → b-t-s).
+  const rows = [
+    { title: 'AC Slater - Jack Got Jacked - Jack Beats Remix', artistName: 'raar' },
+    { title: 'SWIM', artistName: 'BTS' },
+    { title: 'BTS Live', artistName: 'someone' },
+  ];
+  assert.deepEqual(
+    rankSearchResults(rows, 'BTS').map((r) => r.artistName),
+    ['BTS', 'someone', 'raar'],
+  );
+  assert.ok(searchScore(rows[2], 'BTS') < searchScore(rows[0], 'BTS'));
+});
+
+test('ranking is stable for equal scores', () => {
+  const rows = [
+    { title: 'alpha one', artistName: 'x' },
+    { title: 'alpha two', artistName: 'y' },
+  ];
+  assert.deepEqual(rankSearchResults(rows, 'alpha').map((r) => r.title), ['alpha one', 'alpha two']);
+});
+
+test('an empty query leaves the caller order alone', () => {
+  const rows = [
+    { title: 'b', artistName: 'z' },
+    { title: 'a', artistName: 'y' },
+  ];
+  assert.deepEqual(rankSearchResults(rows, '   ').map((r) => r.title), ['b', 'a']);
+});
+
+test('ranking survives regex metacharacters in the query', () => {
+  const rows = [{ title: 'C++ (live)', artistName: 'x' }];
+  assert.doesNotThrow(() => rankSearchResults(rows, 'C++ (live)'));
+  assert.equal(rankSearchResults(rows, 'C++ (live)')[0].title, 'C++ (live)');
 });
