@@ -42,7 +42,10 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
       // Charts arrive unmeasured by design; this is the pass that turns the flag
       // into a verified fact instead of a promise nobody kept.
       const r = await scanStreamHealth({ limit: Number(payload.limit) || 40, onlyUnmeasured: true, autoRepair: true });
-      return { status: 'OK', message: `scanned=${r.scanned} healthy=${r.healthy} dead=${r.dead} repaired=${r.repaired}` };
+      return {
+        status: 'OK',
+        message: `scanned=${r.scanned} healthy=${r.healthy} dead=${r.dead} unchecked=${r.unchecked} repaired=${r.repaired}`,
+      };
     }
     if (job.type === 'chart.sync') {
       const limit = Number(payload.limit) || 50;

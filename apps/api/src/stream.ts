@@ -238,6 +238,12 @@ export function registerStreamRoutes(app: FastifyInstance) {
     }
     if (!url) return reply.code(404).send({ error: 'no stream' });
 
+    // A resolver path is our own route, not an external target: redirecting the
+    // client to it is what lets `/stream/:id` play a chart row whose audio is
+    // resolved on demand. Forwarding it through streamRemote would be a second
+    // proxy hop and the SSRF guard rightly refuses a loopback URL.
+    if (url.startsWith('/')) return reply.redirect(url, 302);
+
     if (url.startsWith(LOCAL_MEDIA_PREFIX)) {
       const file = await localFileFor(url, track.slug, track.sourceUrl);
       if (!file) return reply.code(404).send({ error: 'file missing' });
@@ -248,7 +254,16 @@ export function registerStreamRoutes(app: FastifyInstance) {
     // `Content-Disposition` from this same origin.
     if (wantsDownload) reply.header('content-disposition', `attachment; filename="${track.slug}.audio"`);
     try {
-      return await streamRemote(reply, url, req.headers.range, req.ip);
+      const served = await streamRemote(reply, url, req.headers.range, req.ip);
+      // Serving the bytes is the only honest proof a stream works: a resolver row
+      // stays unmeasured until this happens, and the flag is written here rather
+      // than guessed by an import path.
+      if (reply.statusCode < 400) {
+        void prisma.track
+          .update({ where: { id: trackId }, data: { hasMeasuredStream: true, lastProbedAt: new Date() } })
+          .catch(() => {});
+      }
+      return served;
     } catch (err) {
       if (err instanceof UnsafeUrlError) return reply.code(403).send({ error: 'untrusted stream target' });
       return reply.code(502).send({ error: 'stream unavailable' });

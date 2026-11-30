@@ -642,3 +642,18 @@ ingestion looks tracks up through `findTrackByIdentity()` (case-insensitive), an
 `scripts/dedupe-tracks.ts` merges what already slipped in — canonical row chosen by
 evidence (measured stream, then the longer duration, then the oldest), with playlist
 items, plays, likes and queue entries repointed before the duplicate is deleted.
+
+### Playing a row whose audio is resolved on demand
+
+A chart row stores `streamUrl = /api/v1/discover/yt-search-stream?q=…` (a relative
+resolver path) rather than a preview file. `/api/v1/stream/:id` answers such a row
+with a **302 to that path** instead of proxying it: forwarding it through
+`streamRemote` would be a second proxy hop against a loopback URL, which the SSRF
+guard correctly refuses. Clients follow the redirect transparently (`<audio src>`),
+so `/stream/:id` stays the one URL a player needs.
+
+`hasMeasuredStream` is only set when the API actually served bytes (an absolute
+Audius/SoundCloud URL through `/stream/:id`) or when the patrol probed a direct
+URL. A resolver row that has not been probed yet reports `unchecked`, not `dead` —
+resolving it in the patrol would cost 20-40 s per row and can fail transiently, so
+the patrol never calls such a row broken.

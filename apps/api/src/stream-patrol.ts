@@ -10,6 +10,12 @@ import { searchJioSaavn } from './discover';
  * every one of those rows is stored `hasMeasuredStream: false` on purpose — the
  * flag is a promise that somebody checked. This is that somebody: the same loop
  * the admin route runs, extracted so a scheduled job can run it daily.
+ *
+ * A third outcome exists beside healthy/dead: a resolver URL (`/discover/...`) is
+ * only meaningful at play time and resolving it here costs 20-40 s and can fail
+ * transiently, so the patrol never calls such a row dead. It probes the cached
+ * resolution when one exists and otherwise leaves the row for the stream route,
+ * which marks a track measured the moment it actually serves its audio.
  */
 
 export interface PatrolOptions {
@@ -25,7 +31,7 @@ export interface PatrolRow {
   id: string;
   title: string;
   artist: string;
-  status: 'healthy' | 'dead' | 'repaired';
+  status: 'healthy' | 'dead' | 'unchecked' | 'repaired';
   newStreamUrl?: string;
 }
 
@@ -33,8 +39,22 @@ export interface PatrolResult {
   scanned: number;
   healthy: number;
   dead: number;
+  unchecked: number;
   repaired: number;
   results: PatrolRow[];
+}
+
+const LOCAL_PREFIXES = ['/api/v1/media/', '/media/'];
+const RESOLVER_PREFIX = '/api/v1/discover/';
+
+/** The direct URL behind a resolver path, when the cache already knows one. */
+async function cachedResolutionFor(streamUrl: string): Promise<string | null> {
+  const query = new URLSearchParams(streamUrl.split('?')[1] ?? '').get('q');
+  if (!query) return null;
+  const row = await prisma.streamResolution
+    .findUnique({ where: { query: query.trim().toLowerCase() }, select: { streamUrl: true } })
+    .catch(() => null);
+  return row?.streamUrl ?? null;
 }
 
 export async function scanStreamHealth(options: PatrolOptions = {}): Promise<PatrolResult> {
@@ -65,28 +85,41 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
 
   let healthy = 0;
   let dead = 0;
+  let unchecked = 0;
   let repaired = 0;
   const results: PatrolRow[] = [];
 
   for (const track of tracks) {
+    const probedAt = new Date();
     let isOk = false;
     let totalBytes: number | null = null;
-    if (track.streamUrl.startsWith('/api/v1/media/') || track.streamUrl.startsWith('/media/')) {
+    let unknown = false;
+
+    if (LOCAL_PREFIXES.some((prefix) => track.streamUrl.startsWith(prefix))) {
       isOk = Boolean(track.sourceUrl && fs.existsSync(track.sourceUrl));
-    } else if (track.streamUrl.startsWith('/')) {
-      // Our own resolver paths are relative; probe them through the loopback so the
-      // call does not depend on how the API happens to be reachable from outside.
-      const base = process.env.JAMIO_INTERNAL_BASE ?? `http://127.0.0.1:${process.env.PORT ?? 4001}`;
-      const details = await probeStreamDetails(`${base}${track.streamUrl}`).catch(() => null);
-      isOk = Boolean(details?.ok);
-      totalBytes = details?.totalBytes ?? null;
+    } else if (track.streamUrl.startsWith(RESOLVER_PREFIX)) {
+      const direct = await cachedResolutionFor(track.streamUrl);
+      if (!direct) {
+        unknown = true;
+      } else {
+        const details = await probeStreamDetails(direct).catch(() => null);
+        isOk = Boolean(details?.ok);
+        totalBytes = details?.totalBytes ?? null;
+      }
     } else if (track.streamUrl.startsWith('http://') || track.streamUrl.startsWith('https://')) {
       const details = await probeStreamDetails(track.streamUrl).catch(() => null);
       isOk = Boolean(details?.ok);
       totalBytes = details?.totalBytes ?? null;
     }
 
-    const probedAt = new Date();
+    if (unknown) {
+      // Not a failure: nothing has resolved this yet, and the stream route will
+      // record the truth the first time somebody actually plays it.
+      unchecked += 1;
+      await prisma.track.update({ where: { id: track.id }, data: { lastProbedAt: probedAt } }).catch(() => {});
+      results.push({ id: track.id, title: track.title, artist: track.artistName, status: 'unchecked' });
+      continue;
+    }
 
     if (isOk) {
       healthy += 1;
@@ -120,6 +153,7 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
               data: {
                 streamUrl: match.streamUrl,
                 hasMeasuredStream: true,
+                lastProbedAt: probedAt,
                 duration: match.duration || track.duration,
                 qualityBitrate: match.bitrate || track.qualityBitrate,
                 source: 'JIOSAAVN',
@@ -146,5 +180,5 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
     }
   }
 
-  return { scanned: tracks.length, healthy, dead, repaired, results };
+  return { scanned: tracks.length, healthy, dead, unchecked, repaired, results };
 }
