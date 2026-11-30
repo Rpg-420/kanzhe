@@ -1674,7 +1674,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
    * not a bot"), which is why it is tried again after a YouTube stream fails.
    */
   async function serveFallback(query: string, key: string, req: { headers: Record<string, unknown> }, reply: any): Promise<boolean> {
-    const [scResolved, persianHits, saavnRes] = await Promise.all([
+    const [scFirst, persianHits, saavnRes] = await Promise.all([
       resolveSearchMediaWithYtdlp(query, 'scsearch1').catch(() => null),
       searchPersianWordpressSites(query, 2).catch(() => []),
       undiciFetch(
@@ -1682,6 +1682,17 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         { headers: { 'User-Agent': USER_AGENT } },
       ).catch(() => null),
     ]);
+    // "artist - title" on SoundCloud often matches only DRM-protected or 30-second
+    // preview uploads, which the resolver refuses. The bare title usually has a
+    // full upload, and a retry is far cheaper than a 404 the user hears as silence.
+    let scResolved = scFirst;
+    if (!scResolved) {
+      const bare = query.split(' - ').slice(1).join(' - ').trim();
+      if (bare && bare !== query) {
+        scResolved = await resolveSearchMediaWithYtdlp(bare, 'scsearch1').catch(() => null);
+      }
+    }
+
     const saavnJson = saavnRes?.ok
       ? ((await saavnRes.json().catch(() => null)) as { data?: { results?: Array<Record<string, unknown>> } } | null)
       : null;

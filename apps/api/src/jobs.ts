@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { runSource } from './sourcer';
 import { createBackup } from './backup';
-import { generateAutoPlaylists } from './playlists-auto';
+import { generateAutoPlaylists, generateSmartCatalogPlaylists } from './playlists-auto';
+import { syncDeezerChart } from './charts';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 
@@ -12,8 +13,8 @@ import { requirePermission } from './acl';
  * keys map to executors here; `payload` carries executor args. A `backup` job is
  * superadmin-only to create (it can read account rows), `source.run` is not.
  */
-export type JobType = 'source.run' | 'backup' | 'playlist.generate';
-export const JOB_TYPES: JobType[] = ['source.run', 'backup', 'playlist.generate'];
+export type JobType = 'source.run' | 'backup' | 'playlist.generate' | 'chart.sync';
+export const JOB_TYPES: JobType[] = ['source.run', 'backup', 'playlist.generate', 'chart.sync'];
 
 type JobRow = { type: string; payload: unknown; intervalMinutes: number };
 
@@ -36,9 +37,21 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
       const r = await createBackup();
       return { status: 'OK', message: `${r.file} (${r.bytes} bytes)` };
     }
+    if (job.type === 'chart.sync') {
+      const limit = Number(payload.limit) || 50;
+      const r = await syncDeezerChart(limit);
+      return { status: 'OK', message: `seen=${r.seen} saved=${r.saved}${r.playlist ? ` | ${r.playlist.title} (${r.playlist.trackCount})` : ''}` };
+    }
     if (job.type === 'playlist.generate') {
-      const made = await generateAutoPlaylists();
-      return { status: 'OK', message: made.length ? made.map((m) => `${m.title} (${m.trackCount})`).join('، ') : 'پخش کافی در بازه نبود' };
+      // Two generators: the play-history charts and the catalogue-keyword moods.
+      // Only the first used to run, so a fresh install (no history yet) produced
+      // no playlists at all even though the moods had plenty to work with.
+      const [made, moods] = await Promise.all([generateAutoPlaylists(), generateSmartCatalogPlaylists()]);
+      const all = [...made, ...moods];
+      return {
+        status: 'OK',
+        message: all.length ? all.map((m) => `${m.title} (${m.trackCount})`).join('، ') : 'کاتالوگ برای ساخت پلی‌لیست کافی نبود',
+      };
     }
     return { status: 'FAILED', message: `نوع ناشناخته: ${job.type}` };
   } catch (err) {

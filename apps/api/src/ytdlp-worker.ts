@@ -269,8 +269,9 @@ export async function resolveSearchMediaWithYtdlp(
   const clean = query.trim();
   if (!clean) throw new Error('Empty search query');
   const bin = resolveYtdlpBinary();
+  let stdout = '';
   try {
-    const { stdout } = await execFileAsync(
+    ({ stdout } = await execFileAsync(
       bin,
       [
         '--no-playlist',
@@ -279,20 +280,43 @@ export async function resolveSearchMediaWithYtdlp(
         'node',
         '--socket-timeout',
         '15',
+        // One bad hit (DRM-protected, premiere-only) must not fail the whole
+        // lookup: ask for five candidates and keep the first usable one.
+        '--ignore-errors',
         '-f',
         searchPrefix === 'scsearch1' ? 'bestaudio/best' : 'bestaudio[ext=m4a]/bestaudio',
         '--print',
         '%(id)s\t%(title)s\t%(uploader)s\t%(duration)s\t%(url)s',
-        `${searchPrefix}:${clean}`,
+        `${searchPrefix === 'scsearch1' ? 'scsearch5' : searchPrefix}:${clean}`,
       ],
       { timeout: 45_000, maxBuffer: 1024 * 1024 },
-    );
-    const firstLine = stdout.split(/\r?\n/).find((l) => l.includes('\t')) ?? '';
-    const [rawId, rawTitle, rawArtist, rawDur, ...urlParts] = firstLine.split('\t');
-    const streamUrl = urlParts.join('\t').trim();
-    if (!streamUrl.startsWith('http')) {
-      throw new Error('yt-dlp did not return a direct audio stream URL');
+    ));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') throw new YtdlpUnavailableError();
+    // --ignore-errors makes yt-dlp exit non-zero even when it printed usable
+    // results (one DRM hit among five). Keep whatever it produced.
+    const partial = String((err as { stdout?: string })?.stdout ?? '');
+    if (!partial.includes('\t')) throw err;
+    stdout = partial;
+  }
+  try {
+    // SoundCloud serves 30-second previews for some tracks and DRM-errors for
+    // others; skipping those instead of taking line one is what makes a lookup
+    // succeed. The API layer re-checks with its own preview rule.
+    const candidates = stdout
+      .split(/\r?\n/)
+      .filter((line) => line.includes('\t'))
+      .map((line) => line.split('\t'))
+      .filter((parts) => parts.length >= 5)
+      .map((parts) => ({ id: (parts[0] ?? '').trim(), title: (parts[1] ?? '').trim(), artist: (parts[2] ?? '').trim(), duration: parts[3] ?? '', url: parts.slice(4).join('\t').trim() }))
+      .filter((c) => c.url.startsWith('http') && !/\/preview\/|preview-media/i.test(c.url));
+    const best = candidates[0];
+    if (!best) {
+      throw new Error('yt-dlp did not return a playable, non-preview audio stream URL');
     }
+    const [rawId, rawTitle, rawArtist, rawDur] = [best.id, best.title, best.artist, best.duration];
+    const streamUrl = best.url;
     const externalId = (rawId ?? '').trim() || String(Date.now());
     return {
       title: (rawTitle ?? '').trim() || clean,

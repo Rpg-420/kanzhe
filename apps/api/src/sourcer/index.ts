@@ -43,6 +43,9 @@ export type { SourceDef };
  */
 export const DEFAULT_LIMIT = 20;
 export const MAX_LIMIT = 50;
+
+/** Per-run ceiling for 'posts' sources: each item costs its own page fetch. */
+export const POSTS_STRATEGY_MAX = 20;
 export const MAX_PAGE_MP3S = 500;
 export const MAX_PAGE_GROUPS = 200;
 /** Mutable so unit tests can set delays to zero without weakening production defaults. */
@@ -443,13 +446,19 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
   const site = SOURCES.find((s) => s.key === key);
   if (!site) throw new Error(`unknown source: ${key}`);
 
+  // A 'posts' source fetches each item's own page, so a big limit means dozens of
+  // sequential requests and the run dies on its deadline (nex1music and irmusic
+  // did exactly that and reported seen=0). Cap by strategy so the crawl finishes
+  // and the next tick continues from the top of the list.
+  const effectiveLimit = site.strategy === 'posts' ? Math.min(boundedLimit, POSTS_STRATEGY_MAX) : boundedLimit;
+
   const cfg = await db.sourceConfig.findUnique({ where: { key } });
   if (cfg && !cfg.enabled) throw new Error(`منبع «${key}» غیرفعال است — از پنل ادمین فعالش کن`);
 
   // Before opening a new row, close any row a crashed process left RUNNING.
   await reapStaleRuns(db, now);
 
-  const ledger = await db.ingestJob.create({ data: { source: key, status: 'RUNNING', message: `limit=${boundedLimit}` } });
+  const ledger = await db.ingestJob.create({ data: { source: key, status: 'RUNNING', message: `limit=${effectiveLimit}` } });
   let seen = 0;
   let saved = 0;
   let failed = 0;
@@ -503,9 +512,9 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
     if (site.strategy === 'inline' || isFeedFallback) {
       collectInlineGroup(listHtml, inlineByKey);
       // Paginate (`/page/2/`, `/page/3/`, ...) when requested limit needs more tracks.
-      if (site.strategy === 'inline' && site.paginate && inlineByKey.size < boundedLimit && !expired()) {
+      if (site.strategy === 'inline' && site.paginate && inlineByKey.size < effectiveLimit && !expired()) {
         const base = activeListUrl.replace(/\/+$/, '');
-        for (let pageNum = 2; pageNum <= 5 && inlineByKey.size < boundedLimit && !expired(); pageNum += 1) {
+        for (let pageNum = 2; pageNum <= 5 && inlineByKey.size < effectiveLimit && !expired(); pageNum += 1) {
           if (crawlerTuning.fetchDelayMs > 0) await sleep(crawlerTuning.fetchDelayMs);
           const nextHtml = await page(`${base}/page/${pageNum}/`);
           if (!nextHtml) break;
@@ -524,7 +533,7 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
 
     if (!usePostCrawl) {
       for (const [k, hints] of inlineByKey.entries()) {
-        if (seen >= boundedLimit || expired()) { timedOut = expired(); if (timedOut) failed += 1; break; }
+        if (seen >= effectiveLimit || expired()) { timedOut = expired(); if (timedOut) failed += 1; break; }
         seen += 1;
         const best = pickBestVariant(hints.map((h) => h.url));
         if (!best) { failed += 1; continue; }
@@ -547,7 +556,7 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
       const feedFilter =
         site.postLinkFilter ??
         new RegExp(`^${site.baseUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?!feed/?$)[^/]+/?$`, 'i');
-      const postLinks = extractPostLinks(listHtml, feedFilter, site.baseUrl).slice(0, boundedLimit);
+      const postLinks = extractPostLinks(listHtml, feedFilter, site.baseUrl).slice(0, effectiveLimit);
       const concurrency = crawlerTuning.fetchDelayMs > 0 ? 4 : 1;
       let cursor = 0;
 

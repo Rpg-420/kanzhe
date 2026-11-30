@@ -10,6 +10,7 @@ import {
   runSourceInner,
   persist,
   clampLimit,
+  POSTS_STRATEGY_MAX,
   mediaFilename,
   ingestEventForStatus,
   sourceRunHttpStatus,
@@ -304,7 +305,10 @@ test('a skipped post increments failed, yields PARTIAL and emits ingest.partial'
   assert.equal(sent[0]!.data.failed, 1);
 });
 
-test('a crawl never fetches more posts than the clamped limit', async () => {
+test('a posts crawl is capped by strategy, not by the global limit', async () => {
+  // Each item of a 'posts' source costs its own page fetch, so the global
+  // MAX_LIMIT (50) made these runs die on their deadline and save nothing. The
+  // strategy cap keeps the crawl inside its budget.
   const { db } = fakeCrawlDb();
   const listUrl = 'https://nex1music.com/';
   const listing = Array.from({ length: 60 }, (_, i) => `<a href="https://nex1music.com/p${i}/">x</a>`).join('');
@@ -318,8 +322,8 @@ test('a crawl never fetches more posts than the clamped limit', async () => {
     fulfil: async () => {},
     dispatch: async () => {},
   });
-  assert.equal(res.seen, 50, '999 is clamped to 50 posts');
-  assert.equal(fetches, 51, 'one listing fetch plus 50 post fetches');
+  assert.equal(res.seen, POSTS_STRATEGY_MAX, 'posts strategy caps the run');
+  assert.equal(fetches, POSTS_STRATEGY_MAX + 1, 'one listing fetch plus the capped post fetches');
 });
 
 /* ── bounded HTML fetch ───────────────────────────────────────────────────── */

@@ -98,9 +98,32 @@ export async function ensureAutoIngestJobs(now: Date = new Date()): Promise<numb
     now,
     intervalMinutes: Number(process.env.JAMIO_AUTO_INGEST_MINUTES) || DEFAULT_INTERVAL_MINUTES,
   });
-  if (planned.length === 0) return 0;
+  // No early return when the source jobs already exist: the surface jobs below
+  // are seeded independently, and returning here is what kept them from ever
+  // being created on a server whose sources were already scheduled.
+  if (planned.length > 0) {
+    await prisma.scheduledJob.createMany({ data: planned }).catch(() => undefined);
+    console.log(`[auto-ingest] scheduled ${planned.length} source run(s): ${planned.map((p) => p.payload.key).join(', ')}`);
+  }
 
-  await prisma.scheduledJob.createMany({ data: planned }).catch(() => undefined);
-  console.log(`[auto-ingest] scheduled ${planned.length} source run(s): ${planned.map((p) => p.payload.key).join(', ')}`);
-  return planned.length;
+  // Two "surface" jobs, seeded the same way: the charts keep an international
+  // catalogue moving, and playlist generation keeps the curated rails from going
+  // stale. Both are daily and idempotent (created only when that type is missing).
+  let createdSurface = 0;
+  for (const job of [
+    { name: 'auto: charts', type: 'chart.sync', payload: { limit: 50 } },
+    { name: 'auto: playlists', type: 'playlist.generate', payload: undefined },
+  ]) {
+    const exists = await prisma.scheduledJob.findFirst({ where: { type: job.type }, select: { id: true } }).catch(() => null);
+    if (exists) continue;
+    const made = await prisma.scheduledJob
+      .create({ data: { ...job, intervalMinutes: 24 * 60, enabled: true, nextRunAt: new Date() } })
+      .catch(() => null);
+    if (made) {
+      createdSurface += 1;
+      console.log(`[auto-ingest] seeded ${job.name}`);
+    }
+  }
+
+  return planned.length + createdSurface;
 }
