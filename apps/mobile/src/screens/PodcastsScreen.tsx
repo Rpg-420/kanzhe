@@ -19,19 +19,29 @@ import { useAppLang } from '../i18n';
 import { getAllPodcastResumeMs } from '../podcast-resume';
 import { useAppTheme, type Theme } from '../theme';
 
+/**
+ * The API (`apps/api/src/podcasts.ts`) speaks `episodeCount` / `streamUrl` /
+ * `duration` and wraps the show list in `{ shows }`. This screen used to read
+ * `_count.episodes` / `audioUrl` / `durationSeconds` and `{ podcasts }` — every
+ * one of those misses, so the tab rendered as an empty list. Both spellings are
+ * accepted here so the screen keeps working if the API grows the aliases.
+ */
 interface PodcastShow {
   id: string;
   title: string;
   author?: string | null;
   description?: string | null;
   coverUrl?: string | null;
+  episodeCount?: number;
   _count?: { episodes?: number };
 }
 
 interface PodcastEpisode {
   id: string;
   title: string;
+  streamUrl?: string | null;
   audioUrl?: string | null;
+  duration?: number | null;
   durationSeconds?: number | null;
   publishedAt?: string | null;
 }
@@ -83,7 +93,9 @@ export function PodcastsScreen({
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { podcasts?: PodcastShow[] } | PodcastShow[] | null) => {
         if (!active || !d) return;
-        const list = Array.isArray(d) ? d : (d.podcasts ?? []);
+        // `{ shows }` is what the server sends; `{ podcasts }` and a bare array
+        // are kept for older payloads.
+        const list = Array.isArray(d) ? d : (d.shows ?? d.podcasts ?? []);
         setShows(list);
       })
       .catch(() => {})
@@ -117,12 +129,14 @@ export function PodcastsScreen({
       artistName: show.author || show.title,
       albumTitle: show.title,
       coverUrl: show.coverUrl ?? '',
-      // No fabricated stream URL: the API has no per-episode audio route
-      // (/podcasts/:id/episodes/:episodeId/play returns JSON with a playable
-      // track, not audio). An episode without a direct URL is simply not
-      // playable here instead of 404-ing later.
-      streamUrl: ep.audioUrl ?? '',
-      duration: ep.durationSeconds ?? 0,
+      // The API stores the episode's real file in `streamUrl` (Radio Javan's media
+      // host). A relative path is resolved against the API base; an episode with
+      // no URL at all stays unplayable instead of 404-ing later.
+      streamUrl: (() => {
+        const raw = ep.streamUrl ?? ep.audioUrl ?? '';
+        return raw.startsWith('/') ? absoluteUrl(raw) : raw;
+      })(),
+      duration: ep.duration ?? ep.durationSeconds ?? 0,
       qualityBitrate: 128,
       source: 'LOCAL',
       hasMeasuredStream: false,
