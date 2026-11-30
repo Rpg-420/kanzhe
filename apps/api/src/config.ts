@@ -276,9 +276,67 @@ export async function resetBranding(): Promise<SiteBranding> {
   return DEFAULT_BRANDING;
 }
 
+/**
+ * The boot payload every web page loads before anything else. Declaring it makes
+ * Fastify serialise it directly and pins the shape; `flags` and `announcement`
+ * stay open on purpose (new feature flags and a future announcement body must
+ * not be silently truncated).
+ */
+const CONFIG_RESPONSE = {
+  type: 'object',
+  required: ['flags', 'mediaRouting', 'announcement', 'branding'],
+  properties: {
+    flags: { type: 'object', additionalProperties: { type: 'boolean' } },
+    mediaRouting: {
+      type: 'object',
+      required: ['mode', 'hosts'],
+      properties: {
+        mode: { type: 'string' },
+        hosts: { type: 'array', items: { type: 'string' } },
+      },
+    },
+    announcement: { type: 'object', nullable: true, additionalProperties: true },
+    branding: {
+      type: 'object',
+      required: [
+        'brandName', 'tagline', 'description', 'logoLightUrl', 'logoDarkUrl', 'faviconUrl',
+        'accentColor', 'secondaryColor', 'heroTitle', 'heroSubtitle', 'footerText',
+        'seoKeywords', 'socialLinks',
+      ],
+      properties: {
+        brandName: { type: 'string' },
+        tagline: { type: 'string' },
+        description: { type: 'string' },
+        logoLightUrl: { type: 'string' },
+        logoDarkUrl: { type: 'string' },
+        faviconUrl: { type: 'string' },
+        accentColor: { type: 'string' },
+        secondaryColor: { type: 'string' },
+        heroTitle: { type: 'string' },
+        heroSubtitle: { type: 'string' },
+        footerText: { type: 'string' },
+        seoKeywords: { type: 'string' },
+        socialLinks: {
+          type: 'object',
+          required: ['telegram', 'instagram', 'github', 'website'],
+          properties: {
+            telegram: { type: 'string' },
+            instagram: { type: 'string' },
+            github: { type: 'string' },
+            website: { type: 'string' },
+          },
+        },
+      },
+    },
+  },
+} as const;
 export async function registerConfigRoutes(app: FastifyInstance) {
   /** Public flags the client needs before it renders (no secrets here). */
-  app.get('/api/v1/config', async () => {
+
+
+  app.get('/api/v1/config', {
+    schema: { response: { 200: CONFIG_RESPONSE } },
+  }, async () => {
     const [flags, mediaRouting, announcement, branding] = await Promise.all([
       getAllConfigFlags(),
       getMediaRouting(),
