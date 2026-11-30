@@ -56,6 +56,23 @@ restart (`--clear` if the old value sticks). If bundling fails with
 was removed — it exists because npm workspaces hoists `babel-preset-expo` to the
 repo root while `expo` stays in `apps/mobile/node_modules`.
 
+### Adding a response schema without changing the response
+
+Fastify serialises only the fields a `schema.response[status]` declares, so a
+wrong or incomplete schema silently strips data. Never add one blind:
+
+```bash
+# 1. capture the real response (a superadmin session, see src/auth.createSession)
+curl -s -H "authorization: Bearer <token>" http://127.0.0.1:4001/api/v1/admin/<route> > before.json
+# 2. add the schema to the route (declare every field, including error statuses:
+#    `reply.code(403)` does not typecheck when only 200 is declared)
+# 3. restart the API, capture again, and diff SEMANTICALLY (key order may change)
+node -e "const a=require('./before.json'),b=require('./after.json');console.log(JSON.stringify(a)===JSON.stringify(b)?'identical':'DIFF')"
+```
+
+Both responses must be identical. `admin.ts` shows three worked examples
+(`/admin/source-config`, `/admin/stream-resolutions`, `/admin/stream-health`).
+
 ## Keeping docs/STATUS.md honest
 
 `docs/STATUS.md` is generated, never written by hand. After you change anything it

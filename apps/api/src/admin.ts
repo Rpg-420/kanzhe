@@ -152,6 +152,97 @@ export async function changeUserRole(
   });
 }
 
+/**
+ * Response schemas make Fastify serialise only the declared fields, which is
+ * both faster and a contract: a handler that starts returning a different shape
+ * fails loudly instead of quietly changing the API. Each one below was captured
+ * from a live response and diffed after the change — see the note in
+ * docs/CONTRIBUTING.md for the recipe.
+ */
+const SOURCE_CONFIG_RESPONSE = {
+  type: 'object',
+  required: ['configs'],
+  properties: {
+    configs: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['key', 'enabled', 'updatedAt'],
+        properties: {
+          key: { type: 'string' },
+          enabled: { type: 'boolean' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+    },
+  },
+} as const;
+
+const STREAM_RESOLUTIONS_RESPONSE = {
+  type: 'object',
+  required: ['resolutions', 'deadCount'],
+  properties: {
+    resolutions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['query', 'streamUrl', 'source', 'failures', 'expiresAt', 'createdAt', 'updatedAt'],
+        properties: {
+          query: { type: 'string' },
+          streamUrl: { type: 'string' },
+          source: { type: 'string' },
+          failures: { type: 'integer' },
+          expiresAt: { type: 'string', format: 'date-time' },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+    },
+    deadCount: { type: 'integer' },
+  },
+} as const;
+
+/** Every admin route answers this shape when the guard rejects the caller. */
+const ERROR_RESPONSE = {
+  type: 'object',
+  required: ['error'],
+  properties: { error: { type: 'string' } },
+} as const;
+
+const STREAM_HEALTH_RESPONSE = {
+  type: 'object',
+  required: ['total', 'measured', 'unmeasured', 'healthPercent', 'sources', 'recentUnmeasured'],
+  properties: {
+    total: { type: 'integer' },
+    measured: { type: 'integer' },
+    unmeasured: { type: 'integer' },
+    healthPercent: { type: 'integer' },
+    sources: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['source', 'count'],
+        properties: { source: { type: 'string' }, count: { type: 'integer' } },
+      },
+    },
+    recentUnmeasured: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'title', 'artistName', 'streamUrl', 'source', 'createdAt'],
+        properties: {
+          id: { type: 'string' },
+          title: { type: 'string' },
+          artistName: { type: 'string' },
+          streamUrl: { type: 'string' },
+          source: { type: 'string' },
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
+    },
+  },
+} as const;
+
 export async function registerAdminRoutes(app: FastifyInstance) {
   /** SourcesHealth — live ledgers, not simulated rows. */
   app.get('/api/v1/admin/sources', async (req, reply) => {
@@ -917,7 +1008,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
    * Resolved external streams. Sorted by failure count so an operator can see
    * which kept URL stopped serving bytes instead of guessing from user reports.
    */
-  app.get('/api/v1/admin/stream-resolutions', async (req, reply) => {
+  app.get('/api/v1/admin/stream-resolutions', {
+    schema: { response: { 200: STREAM_RESOLUTIONS_RESPONSE, 403: ERROR_RESPONSE } },
+  }, async (req, reply) => {
     if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const { limit } = (req.query ?? {}) as { limit?: string };
     const take = paginationLimit(limit, 50, 200);
@@ -932,7 +1025,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   // ── Source registry: enable/disable without touching code ────────────────
-  app.get('/api/v1/admin/source-config', async (req, reply) => {
+  app.get('/api/v1/admin/source-config', {
+    schema: { response: { 200: SOURCE_CONFIG_RESPONSE, 403: ERROR_RESPONSE } },
+  }, async (req, reply) => {
     if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     return { configs: await prisma.sourceConfig.findMany() };
   });
@@ -960,7 +1055,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   // ── Stream Health Patrol & Auto-Repair ──────────────────────────────────
-  app.get('/api/v1/admin/stream-health', async (req, reply) => {
+  app.get('/api/v1/admin/stream-health', {
+    schema: { response: { 200: STREAM_HEALTH_RESPONSE, 403: ERROR_RESPONSE } },
+  }, async (req, reply) => {
     if (!(await requirePermission(req, 'sources', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
 
     const [total, measured, unmeasured, sourcesRaw, recentUnmeasured] = await Promise.all([
