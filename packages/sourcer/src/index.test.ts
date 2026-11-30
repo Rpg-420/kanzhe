@@ -13,6 +13,7 @@ import {
   extractPostLinks,
   guessFormat,
   pickBestVariant,
+  decodeEntities,
   parseRadioJavanPost,
   parseJioSaavnItem,
   parseDeezerItem,
@@ -705,4 +706,15 @@ test('extractPostLinks extracts RSS <link> entries alongside hrefs', () => {
     </channel></rss>`;
   const links = extractPostLinks(rss, /mifa-music\.ir\/(?!feed)[^/]+\/$/, 'https://mifa-music.ir');
   assert.deepEqual(links, ['https://mifa-music.ir/song-one/']);
+});
+
+test('an HTML entity in an OpenGraph title does not reach the artist field', () => {
+  // Radio Javan serves "Navan &amp; Leila Milki"; storing the literal entity put a
+  // "&amp;" in the catalogue and in every artist URL built from it.
+  const html = `<meta property="og:title" content="Cetait Lamour by Navan &amp; Leila Milki"/>
+                <meta property="og:image" content="https://assets.rjassets.com/static/mp3/x/y.jpg"/>`;
+  const post = parseRadioJavanPost(html, 'https://play.radiojavan.com/song/cetait-lamour');
+  assert.equal(post?.artist, 'Navan & Leila Milki');
+  assert.equal(decodeEntities('Rock &amp; Roll &#39;n&#39; Roll'), "Rock & Roll 'n' Roll");
+  assert.equal(decodeEntities('&lt;live&gt;'), '<live>');
 });

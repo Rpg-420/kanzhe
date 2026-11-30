@@ -61,6 +61,17 @@ export const SOURCES: SourceDef[] = [
     strategy: 'inline',
   },
   {
+    // A plain WordPress listing with real <audio src> files: the mp3 name already
+    // carries "Artist - Title" (Arown - A Vaghti Rafti.mp3), which is the same
+    // shape tehranmusic uses. /page/2/ returns the first page again and the feed
+    // answers 500, so this source is one listing deep by design.
+    key: 'sahandmusic',
+    label: 'سهند موزیک (sahand-music.ir)',
+    baseUrl: 'https://sahand-music.ir',
+    listUrl: 'https://sahand-music.ir/',
+    strategy: 'inline',
+  },
+  {
     key: 'nex1music',
     label: 'نکس وان موزیک (nex1music.com)',
     baseUrl: 'https://nex1music.com',
@@ -282,6 +293,24 @@ export interface RadioJavanPost {
 }
 
 /** Read a <meta> by property/name in either order and either quote style. */
+/**
+ * Decode the handful of HTML entities that reach us through OpenGraph content and
+ * inline attributes. Radio Javan for example serves `by Navan &amp; Leila Milki`,
+ * which used to be stored as a literal "&amp;" in the artist field.
+ */
+export const decodeEntities = (input: string): string =>
+  input
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;|&#39;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+
 function metaContent(html: string, key: string): string | undefined {
   const re = /<meta\b([^>]*)>/gi;
   const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -307,7 +336,7 @@ export const parseRadioJavanPost = (html: string, postUrl: string): RadioJavanPo
   const m = /\/song\/([A-Za-z0-9_-]+)/i.exec(postUrl);
   if (!m) return null;
   const slug = m[1];
-  const ogTitle = metaContent(html, 'title') ?? slug;
+  const ogTitle = decodeEntities(metaContent(html, 'title') ?? slug);
   // Split on the LAST " by " so a title that itself contains "by" is not cut
   // in the wrong place; strip the optional "- Single|EP|Remix" suffix after.
   const by = /^(.*)\s+by\s+(.+)$/i.exec(ogTitle);
@@ -324,7 +353,7 @@ export const parseRadioJavanPost = (html: string, postUrl: string): RadioJavanPo
           ),
         ).trim()) || 'Unknown Artist';
   const cover = metaContent(html, 'image');
-  return { slug, title, artist, cover };
+  return { slug, title: decodeEntities(title), artist: decodeEntities(artist), cover };
 };
 
 /** The OpenGraph image of a page, if any. */
