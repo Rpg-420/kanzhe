@@ -81,3 +81,31 @@ test('syncChart refuses an unknown provider instead of guessing', async () => {
   await assert.rejects(() => syncChart('spotify', 5), /unknown chart source/);
   assert.deepEqual([...CHART_SOURCES], ['deezer', 'itunes', 'audius']);
 });
+
+test('provider genres are captured, and Audius podcast episodes are not tracks', () => {
+  const [itunes] = parseItunesChart({
+    feed: {
+      entry: [
+        {
+          'im:name': { label: 'Song' },
+          'im:artist': { label: 'Artist' },
+          'im:image': [{ label: 'https://img/170.jpg' }],
+          category: { attributes: { label: 'Alternative', term: 'Alternative' } },
+        },
+      ],
+    },
+  });
+  assert.equal(itunes.genre, 'Alternative');
+
+  const audius = parseAudiusTrending({
+    data: [
+      { id: 'a', title: 'Techno thing', duration: 200, genre: 'Electronic - Techno', user: { name: 'x' } },
+      { id: 'b', title: 'Episode 12', duration: 3000, genre: 'Podcasts', user: { name: 'y' } },
+    ],
+  });
+  assert.equal(audius.length, 1, 'a podcast episode in the music chart is skipped');
+  assert.equal(audius[0].genre, 'Electronic - Techno');
+
+  const [deezer] = parseDeezerChart({ data: [{ id: 7, title: 'T', artist: { name: 'A' } }] });
+  assert.equal(deezer.genre ?? null, null, 'Deezer charts carry no genre');
+});

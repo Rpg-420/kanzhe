@@ -30,6 +30,7 @@ interface ItunesEntry {
   'im:name'?: { label?: string };
   'im:artist'?: { label?: string };
   'im:image'?: Array<{ label?: string }>;
+  category?: { attributes?: { label?: string; term?: string } };
   id?: { attributes?: { 'im:id'?: string } };
 }
 
@@ -45,6 +46,7 @@ interface AudiusTrack {
   id?: string;
   title?: string;
   duration?: number;
+  genre?: string;
   user?: { name?: string; handle?: string };
   artwork?: Record<string, string>;
 }
@@ -56,6 +58,8 @@ export interface ChartItem {
   coverUrl: string;
   streamUrl: string;
   albumTitle?: string | null;
+  /** Provider genre/mood, when it has one. Drives the genre rails. */
+  genre?: string | null;
   source: string;
   sourceId: string | null;
 }
@@ -117,7 +121,16 @@ async function importChartItem(item: ChartItem): Promise<{ id: string; created: 
   // Case-insensitive: the same song arrives as "Tame Impala" from one provider and
   // "tame impala" from another, and the unique index compares bytes.
   const existing = await findTrackByIdentity(prisma, item.title, artist.name);
-  if (existing) return { id: existing.id, created: false };
+  if (existing) {
+    // A row imported before this provider carried a genre stays genre-less, which
+    // keeps the genre rails empty. Fill the gap without touching anything else.
+    if (item.genre) {
+      await prisma.track
+        .updateMany({ where: { id: existing.id, genre: null }, data: { genre: item.genre } })
+        .catch(() => {});
+    }
+    return { id: existing.id, created: false };
+  }
 
   const created = await prisma.track
     .create({
@@ -127,6 +140,7 @@ async function importChartItem(item: ChartItem): Promise<{ id: string; created: 
         artistName: artist.name,
         artistId: artist.id,
         albumTitle: item.albumTitle ?? null,
+        genre: item.genre?.trim() || null,
         coverUrl: item.coverUrl,
         streamUrl: item.streamUrl,
         duration: Math.max(0, Math.round(item.duration || 0)),
@@ -203,6 +217,7 @@ export function parseItunesChart(payload: { feed?: { entry?: ItunesEntry[] } } |
       artistName,
       duration: 0,
       coverUrl: (images[images.length - 1]?.label ?? '').trim(),
+      genre: (row.category?.attributes?.label ?? row.category?.attributes?.term ?? '').trim() || null,
       streamUrl: resolverStreamUrl(artistName, title),
       source: 'ITUNES',
       sourceId: row.id?.attributes?.['im:id'] ? `itunes-chart-${row.id.attributes['im:id']}` : null,
@@ -218,12 +233,16 @@ export function parseAudiusTrending(payload: { data?: AudiusTrack[] } | null): C
     const title = (row.title ?? '').trim();
     const artistName = (row.user?.name ?? row.user?.handle ?? '').trim();
     const id = (row.id ?? '').trim();
+    const genre = (row.genre ?? '').trim();
     if (!title || !artistName || !id) continue;
+    // Trending mixes podcast episodes into the music list; they are not tracks.
+    if (genre.toLowerCase() === 'podcasts') continue;
     items.push({
       title,
       artistName,
       duration: Number(row.duration) || 0,
       coverUrl: row.artwork?.['480x480'] ?? row.artwork?.['150x150'] ?? '',
+      genre: genre || null,
       streamUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=${AUDIUS_APP}`,
       source: 'AUDIUS',
       sourceId: id,
