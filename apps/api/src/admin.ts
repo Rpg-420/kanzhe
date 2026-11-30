@@ -209,6 +209,58 @@ const ERROR_RESPONSE = {
   properties: { error: { type: 'string' } },
 } as const;
 
+/**
+ * Quarantined tracks are read back from JSON files, so `quarantinedAt` is only
+ * optional: a hand-written file without it must not make serialisation throw.
+ */
+const QUARANTINE_RESPONSE = {
+  type: 'object',
+  required: ['items'],
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'title', 'artistName'],
+        properties: {
+          id: { type: 'string' },
+          title: { type: 'string' },
+          artistName: { type: 'string' },
+          quarantinedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+    },
+  },
+} as const;
+
+/** The paginated user list. Every field here is a non-nullable column. */
+const USERS_RESPONSE = {
+  type: 'object',
+  required: ['users', 'total', 'limit', 'offset'],
+  properties: {
+    users: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'email', 'displayName', 'role', 'createdAt', 'followers', 'following'],
+        properties: {
+          id: { type: 'string' },
+          email: { type: 'string' },
+          displayName: { type: 'string' },
+          role: { type: 'string' },
+          createdAt: { type: 'string', format: 'date-time' },
+          followers: { type: 'integer' },
+          following: { type: 'integer' },
+        },
+      },
+    },
+    total: { type: 'integer' },
+    limit: { type: 'integer' },
+    offset: { type: 'integer' },
+  },
+} as const;
+
+
 const STREAM_HEALTH_RESPONSE = {
   type: 'object',
   required: ['total', 'measured', 'unmeasured', 'healthPercent', 'sources', 'recentUnmeasured'],
@@ -288,7 +340,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     }
   });
 
-  app.get('/api/v1/admin/users', async (req, reply) => {
+  app.get('/api/v1/admin/users', {
+    schema: { response: { 200: USERS_RESPONSE, 403: ERROR_RESPONSE } },
+  }, async (req, reply) => {
     const admin = await requirePermission(req, 'users', 'read');
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     // The list ignored limit/offset and returned the whole user table on every
@@ -885,7 +939,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   });
 
   /** Quarantine listing — gated by the `tracks` ACL module. */
-  app.get('/api/v1/admin/quarantine', async (req, reply) => {
+  app.get('/api/v1/admin/quarantine', {
+    schema: { response: { 200: QUARANTINE_RESPONSE, 403: ERROR_RESPONSE } },
+  }, async (req, reply) => {
     if (!(await requirePermission(req, 'tracks', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     if (!fs.existsSync(QUARANTINE_DIR)) return { items: [] };
     const items = fs.readdirSync(QUARANTINE_DIR)
