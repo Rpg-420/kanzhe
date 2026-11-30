@@ -178,18 +178,36 @@ export async function persist(opts: {
   // Identity is `@@unique([title, artistName])`, not the slug: upserting by slug
   // let two spellings of the same song create two rows and made a slug collision
   // abort the whole run.
+  // The fields an existing row must inherit when we re-encounter the same item.
+  const refresh = {
+    streamUrl,
+    ...(opts.coverUrl ? { coverUrl: opts.coverUrl } : {}),
+    sourceUrl: opts.sourceUrl ?? null,
+    hasMeasuredStream: true,
+    searchText,
+    ...(duration > 0 ? { duration } : {}),
+  };
+  const identity = { title_artistName: { title: normalizedTitle, artistName: normalizedArtist } };
+
+  /**
+   * A P2002 is not always the slug. Re-importing the same upstream item (same
+   * `sourceId`) after a spelling change collides on `sourceId`, and the previous
+   * slug retry then collided on it a second time — two failures for one track
+   * that was already stored. Adopting the row that owns the id is the honest fix.
+   */
+  const adoptOwned = async () => {
+    if (!opts.sourceId) return null;
+    const owned = await db.track.findUnique({ where: { sourceId: opts.sourceId }, select: { id: true } });
+    return owned ? db.track.update({ where: { id: owned.id }, data: refresh }) : null;
+  };
+
   const track = await db.track.upsert({
-    where: { title_artistName: { title: normalizedTitle, artistName: normalizedArtist } },
+    where: identity,
     update: {
-      streamUrl,
-      ...(opts.coverUrl ? { coverUrl: opts.coverUrl } : {}),
-      sourceUrl: opts.sourceUrl ?? null,
-      hasMeasuredStream: true,
-      searchText,
+      ...refresh,
       ...(opts.albumTitle ? { albumTitle: opts.albumTitle } : {}),
       ...(opts.genre ? { genre: opts.genre } : {}),
       ...(opts.releaseYear ? { releaseYear: opts.releaseYear } : {}),
-      ...(duration > 0 ? { duration } : {}),
     },
     create: {
       slug: baseSlug,
@@ -209,35 +227,16 @@ export async function persist(opts: {
       hasMeasuredStream: true,
       searchText,
     },
-  }).catch(async (err: { code?: string; meta?: { target?: unknown } }) => {
+  }).catch(async (err: { code?: string }) => {
     if (err?.code !== 'P2002') throw err;
-    const target = String(err.meta?.target ?? '');
-    // A unique violation is not always the slug. Re-importing the same upstream
-    // item (same `sourceId`) after a spelling change hits the title/artist unique
-    // index instead, and the slug retry below then collides on `sourceId` — two
-    // failures for one already-stored track. Adopt the row that owns the id.
-    if (opts.sourceId && target.includes('sourceId')) {
-      const owned = await db.track.findUnique({ where: { sourceId: opts.sourceId }, select: { id: true } });
-      if (owned) {
-        return db.track.update({
-          where: { id: owned.id },
-          data: {
-            streamUrl,
-            ...(opts.coverUrl ? { coverUrl: opts.coverUrl } : {}),
-            sourceUrl: opts.sourceUrl ?? null,
-            hasMeasuredStream: true,
-            searchText,
-            ...(duration > 0 ? { duration } : {}),
-          },
-        });
-      }
-    }
+    const adopted = await adoptOwned();
+    if (adopted) return adopted;
     // A different track already owns this slug — keep the identity unique and
     // give the newcomer a suffixed slug instead of losing it.
     const slug = fallbackSlug(baseSlug);
     return db.track.upsert({
-      where: { title_artistName: { title: normalizedTitle, artistName: normalizedArtist } },
-      update: { streamUrl, coverUrl: opts.coverUrl ?? null, sourceUrl: opts.sourceUrl ?? null, hasMeasuredStream: true, searchText },
+      where: identity,
+      update: refresh,
       create: {
         slug,
         title: normalizedTitle,
@@ -252,6 +251,16 @@ export async function persist(opts: {
         hasMeasuredStream: true,
         searchText,
       },
+    }).catch(async (retryErr: { code?: string }) => {
+      if (retryErr?.code !== 'P2002') throw retryErr;
+      // Both attempts lost: the row exists under one of the three indexes. Update
+      // whichever one it is rather than reporting a track we already have as a
+      // failure.
+      const again = await adoptOwned();
+      if (again) return again;
+      const existing = await db.track.findUnique({ where: identity, select: { id: true } });
+      if (existing) return db.track.update({ where: { id: existing.id }, data: refresh });
+      throw retryErr;
     });
   });
   // Quality ladder: remember every resolved stream so a better one can be promoted later.

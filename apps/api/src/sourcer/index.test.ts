@@ -37,9 +37,10 @@ function outcome(status: string, seen = 1, saved = 1): SourceRunOutcome {
 }
 
 /** Minimal Prisma-shaped double; only the delegates the crawler touches. */
-function fakeCrawlDb(opts: { failFirstUpsert?: boolean } = {}) {
+function fakeCrawlDb(opts: { failFirstUpsert?: boolean; ownedBySourceId?: boolean } = {}) {
   const updates: Array<{ where: { id: string }; data: Record<string, unknown> }> = [];
   const upserts: Array<{ create: { slug: string; sourceId: string } }> = [];
+  const trackUpdates: Array<{ where: { id: string }; data: Record<string, unknown> }> = [];
   const db = {
     sourceConfig: { findUnique: async () => ({ enabled: true }) },
     ingestJob: {
@@ -54,10 +55,18 @@ function fakeCrawlDb(opts: { failFirstUpsert?: boolean } = {}) {
         if (opts.failFirstUpsert && upserts.length === 1) throw { code: 'P2002' };
         return { id: 'track-1' };
       },
+      // The recovery path: a P2002 on `sourceId` means the row already exists
+      // under that id, so it must be adopted rather than re-created.
+      findUnique: async (args: { where: { sourceId?: string } }) =>
+        opts.ownedBySourceId && args.where.sourceId ? { id: 'owned-track' } : null,
+      update: async (args: { where: { id: string }; data: Record<string, unknown> }) => {
+        trackUpdates.push(args);
+        return { id: args.where.id };
+      },
     },
     trackVariant: { upsert: async () => ({}) },
   } as unknown as typeof prisma;
-  return { db, updates, upserts };
+  return { db, updates, upserts, trackUpdates };
 }
 
 const clickOpts = { title: 'One', artist: 'Artist', streamUrl: 'https://cdn.test/a.mp3', source: 'nex1' };
@@ -409,4 +418,19 @@ test('breaker reset is 403 for a viewer and 200 (audited) for an editor', async 
     await app.close();
     sourceBreakers.reset(key);
   }
+});
+
+test('a P2002 on sourceId adopts the row that owns it instead of re-creating it', async () => {
+  // Re-importing the same upstream item after a spelling change hit `sourceId`
+  // twice: once on the identity upsert and again on the slug retry, so a track we
+  // already had was reported as a failure.
+  const { upserts, trackUpdates, db } = fakeCrawlDb({ failFirstUpsert: true, ownedBySourceId: true });
+  const saved = await persist(
+    { ...clickOpts, sourceId: 'rj-some-song' },
+    { probe: async () => true, db },
+  );
+  assert.equal(saved, true);
+  assert.equal(upserts.length, 1, 'no second create attempt');
+  assert.equal(trackUpdates.length, 1);
+  assert.equal(trackUpdates[0]!.where.id, 'owned-track');
 });
