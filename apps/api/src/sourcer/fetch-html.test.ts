@@ -78,3 +78,22 @@ test('the crawler sends the operator session cookie when one is configured', asy
     else process.env.JAMIO_IMPORT_COOKIE = previous;
   }
 });
+
+test('an operator session can also override the User-Agent it was issued to', async () => {
+  // cf_clearance is bound to the UA that earned it; sending the cookie with our
+  // default crawler UA would be rejected.
+  const seen: Array<Record<string, string>> = [];
+  const fetchOk: FetchLike = async (_url, init) => {
+    seen.push(init.headers);
+    return res(200, { text: '<html>ok</html>' });
+  };
+  const previous = process.env.JAMIO_IMPORT_USER_AGENT;
+  try {
+    process.env.JAMIO_IMPORT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0';
+    await fetchHtml('https://play.test/', fetchOk);
+    assert.equal(seen[0]?.['User-Agent'], 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0');
+  } finally {
+    if (previous === undefined) delete process.env.JAMIO_IMPORT_USER_AGENT;
+    else process.env.JAMIO_IMPORT_USER_AGENT = previous;
+  }
+});

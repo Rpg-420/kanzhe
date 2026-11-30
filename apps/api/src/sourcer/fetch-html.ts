@@ -16,6 +16,14 @@ import { safeFetch } from '../lib/safe-fetch';
  * first, then the body is consumed through a reader with a hard byte budget, and
  * only HTML media types are accepted.
  */
+/**
+ * `cf_clearance` is bound to the exact User-Agent (and the client IP) that earned
+ * it, so a cleared session is useless with our default crawler UA. An operator who
+ * supplies cookies from their own browser must supply that browser's UA too —
+ * `JAMIO_IMPORT_USER_AGENT` exists only for that pairing.
+ */
+const crawlerUserAgent = (): string => process.env.JAMIO_IMPORT_USER_AGENT?.trim() || USER_AGENT;
+
 const HEADERS = {
   'User-Agent': USER_AGENT,
   Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -126,7 +134,7 @@ export async function fetchHtmlDetailed(
     let current = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const res = await fetcher(current, {
-        headers: { ...HEADERS, ...cookieHeaders() },
+        headers: { ...HEADERS, 'User-Agent': crawlerUserAgent(), ...cookieHeaders() },
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       });
