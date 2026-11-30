@@ -192,8 +192,12 @@ export default function PlayerPage() {
       setOauthEnabled(r.ok && r.data?.enabled === true);
     });
     void api.get<Rails>('/rails').then((r) => { if (r.ok && r.data) setRails(r.data); });
-    void api.get<{ playlists: CuratedPlaylist[] }>('/playlists/discover').then((r) => {
-      if (r.ok) setCurated(r.data?.playlists ?? []);
+    void api.get<{ playlists: Array<CuratedPlaylist & { _count?: { items?: number } }> }>('/playlists/discover').then((r) => {
+      if (!r.ok) return;
+      // The route sends `_count.items`; the card wants one number for "N tracks".
+      setCurated(
+        (r.data?.playlists ?? []).map((p) => ({ ...p, trackCount: p._count?.items ?? p.trackCount ?? p.items.length })),
+      );
     });
   }, [loadTracks]);
 
