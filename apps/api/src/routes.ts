@@ -861,10 +861,26 @@ export async function registerRoutes(app: FastifyInstance) {
           select: { id: true, position: true, track: { select: { id: true, slug: true, title: true, artistName: true, coverUrl: true, duration: true } } },
         },
       },
+      // Fetch a wider window, then rank it: ordering purely by `updatedAt` gave the
+      // home page twenty bars of whichever rails refreshed last (after a bulk
+      // import that was twenty genre rails and no chart at all).
       orderBy: { updatedAt: 'desc' },
-      take: 20,
+      take: 60,
     });
-    return { playlists };
+    const rank = (kind: string | null): number => {
+      if (!kind) return 0; // a real person's public playlist comes first
+      if (kind.startsWith('chart_')) return 1;
+      if (kind === 'weekly_top' || kind === 'monthly_top' || kind === 'daily_mix') return 2;
+      if (kind.startsWith('persian_') || kind.startsWith('mood_')) return 3;
+      if (kind.startsWith('genre_')) return 4;
+      return 5; // audius_<genre>, fresh_drops, …
+    };
+    const ordered = playlists
+      .map((p, index) => ({ p, index, rank: rank(p.autoKind) }))
+      .sort((a, b) => a.rank - b.rank || a.index - b.index)
+      .slice(0, 20)
+      .map((entry) => entry.p);
+    return { playlists: ordered };
   });
 
   /** Resolve a playlist plus the caller's role; null when the playlist is gone. */

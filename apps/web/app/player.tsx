@@ -1150,7 +1150,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         el.removeEventListener('emptied', ready);
       }
     };
-  }, [activeEl, standbyEl]);
+    // `currentId` is the dependency that matters: the decks may not exist yet on
+    // the first run, and this is what re-attaches once a track is actually loaded.
+  }, [activeEl, standbyEl, currentId]);
 
   // A dead resolver must not leave a spinner forever: the cap is longer than the
   // slowest measured resolve (~40 s) and only clears the visual state.

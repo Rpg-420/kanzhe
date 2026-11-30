@@ -341,6 +341,24 @@ export default function PlayerPage() {
 
   const play = useCallback((track: Track) => playFrom(tracks, track), [playFrom, tracks]);
 
+  /**
+   * Play a curated rail in full. The home only receives a six-item preview for
+   * each playlist (the list route caps it), so "play all" fetches the playlist
+   * once and hands the whole thing to the queue.
+   */
+  const playPlaylist = useCallback(
+    async (playlistId: string) => {
+      const res = await api.get<{ playlist?: { items?: Array<{ track?: Track }> } }>(`/playlists/${playlistId}`);
+      const list = (res.ok ? (res.data?.playlist?.items ?? []) : []).map((it) => it.track).filter(Boolean) as Track[];
+      if (list.length === 0) {
+        setMsg(trRef.current('errLoad'));
+        return;
+      }
+      player.playQueue(list, 0);
+    },
+    [player],
+  );
+
   /** Switch the active family profile and remember it for the next visit. */
   const pickProfile = useCallback((id: string) => {
     setActiveProfile(id);
@@ -1094,10 +1112,19 @@ export default function PlayerPage() {
 
         {curated.length > 0 && curated.map((p) => (
           <section key={p.id} style={card}>
-            <h2 style={h2}>
-              {p.isAuto ? '✨ ' : ''}{p.title}{' '}
-              <span style={{ color: 'var(--muted)', fontSize: 12, fontWeight: 400 }}>— {tr('trackCount', { n: num(p.trackCount ?? p.items.length) })}</span>
-            </h2>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <h2 style={h2}>
+                {p.isAuto ? '✨ ' : ''}{p.title}{' '}
+                <span style={{ color: 'var(--muted)', fontSize: 12, fontWeight: 400 }}>— {tr('trackCount', { n: num(p.trackCount ?? p.items.length) })}</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => void playPlaylist(p.id)}
+                style={{ ...btnGhostToken, fontSize: 13, padding: '6px 12px', whiteSpace: 'nowrap' }}
+              >
+                ▶ {tr('playAll')}
+              </button>
+            </div>
             {p.description && <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>{p.description}</p>}
             <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
               {p.items.filter((it) => it.track).map((it) => <TrackCard key={it.track.id} track={it.track} onPlay={play} />)}
