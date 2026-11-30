@@ -22,6 +22,13 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
   try {
     if (job.type === 'source.run') {
       if (!payload.key) return { status: 'FAILED', message: 'payload.key لازم است' };
+      // The per-source toggle in the panel must win over a scheduled job: an
+      // auto-seeded job would otherwise keep crawling a source an operator
+      // deliberately switched off.
+      const config = await prisma.sourceConfig
+        .findUnique({ where: { key: payload.key }, select: { enabled: true } })
+        .catch(() => null);
+      if (config && config.enabled === false) return { status: 'OK', message: 'منبع غیرفعال است' };
       const res = await runSource(payload.key, Number(payload.limit) || 15);
       return { status: 'OK', message: `saved=${res.saved} seen=${res.seen}` };
     }

@@ -46,6 +46,7 @@ import { registerCommentRoutes } from './comments';
 import { registerPlaylistRuleRoutes } from './playlist-rules';
 import { registerTelegramRoutes } from './telegram';
 import { startScheduler } from './scheduler';
+import { ensureAutoIngestJobs } from './auto-ingest';
 import { startRoomBus, closeRoomBus } from './room-bus';
 import { registerRecommendationRoutes } from './recommendations';
 import { registerSearchInsightRoutes } from './search-insights';
@@ -358,6 +359,9 @@ export async function start(): Promise<FastifyInstance> {
       console.log(`[jamio-music api] listening on :${PORT} (v${VERSION})`);
       void startRoomBus();
       startScheduler();
+      // Seed one crawl job per enabled source. Idempotent, so every boot keeps a
+      // fresh install live without an operator clicking "run" in the panel.
+      void ensureAutoIngestJobs();
     })
     .catch((err: unknown) => {
       // A taken port used to surface as an unhandled rejection with no message.

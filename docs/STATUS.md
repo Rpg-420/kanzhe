@@ -10,11 +10,11 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 8     |
-| Test files         | 102   |
+| Test files         | 104   |
 | API routes         | 272   |
 | Route source files | 53    |
 | Migrations         | 20    |
-| Env var names      | 47    |
+| Env var names      | 49    |
 | i18n keys (fa)     | 837   |
 | i18n keys (en)     | 837   |
 | i18n drift         | 0     |
@@ -25,7 +25,7 @@ From the root `package.json` `workspaces` globs.
 
 | Path                 | Package                 | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                     |
 | -------------------- | ----------------------- | ------- | ---- | ------ | ---------- | ---------- | --------------------------------------------------------------------------- |
-| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 72         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`           | `@jamiomusic/api`       | 0.1.0   | yes  | yes    | yes        | 74         | `build`, `dev`, `restore`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`       | `@jamiomusic/desktop`   | 0.1.0   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                 |
 | `apps/mobile`        | `@jamiomusic/mobile`    | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                             |
 | `apps/web`           | `@jamiomusic/web`       | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                        |
@@ -37,11 +37,11 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx`, `*.test.mjs` or `*.spec.ts` outside dependency, build and
-test-output directories. Listed, not executed — `102` file(s) in total, including Playwright E2E specs.
+test-output directories. Listed, not executed — `104` file(s) in total, including Playwright E2E specs.
 
 | Workspace            | Test files |
 | -------------------- | ---------- |
-| `apps/api`           | 72         |
+| `apps/api`           | 74         |
 | `apps/desktop`       | 3          |
 | `apps/mobile`        | 0          |
 | `apps/web`           | 0          |
@@ -51,17 +51,19 @@ test-output directories. Listed, not executed — `102` file(s) in total, includ
 | `packages/ui`        | 1          |
 | _repo root / other_  | 7          |
 
-<details><summary><code>apps/api</code> — 72 file(s)</summary>
+<details><summary><code>apps/api</code> — 74 file(s)</summary>
 
 - apps/api/src/account-delete.test.ts
 - apps/api/src/account.test.ts
 - apps/api/src/acl.test.ts
 - apps/api/src/admin-ops.test.ts
+- apps/api/src/admin-route-guard.test.ts
 - apps/api/src/ai-engine.test.ts
 - apps/api/src/approval-gate.test.ts
 - apps/api/src/approvals.test.ts
 - apps/api/src/archive.test.ts
 - apps/api/src/auth.test.ts
+- apps/api/src/auto-ingest.test.ts
 - apps/api/src/backup.integration.test.ts
 - apps/api/src/backup.test.ts
 - apps/api/src/branding.test.ts
@@ -507,6 +509,8 @@ in `apps/api/prisma`.
 | `GOOGLE_CLIENT_SECRET`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                  |
 | `GOOGLE_OAUTH_REDIRECT_URI`  | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                  |
 | `JAMIO_API`                  | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                           |
+| `JAMIO_AUTO_INGEST`          | commented    | documented (optional) | `apps/api/src/auto-ingest.ts`                                                                                                                                                            |
+| `JAMIO_AUTO_INGEST_MINUTES`  | commented    | documented (optional) | `apps/api/src/auto-ingest.ts`                                                                                                                                                            |
 | `JAMIO_BACKUP_KEY`           | commented    | documented (optional) | `apps/api/src/backup.ts`, `apps/api/src/telegram.ts`                                                                                                                                     |
 | `JAMIO_EMAIL`                | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                           |
 | `JAMIO_ENABLE_DOCS`          | commented    | documented (optional) | `apps/api/src/server.ts`                                                                                                                                                                 |
@@ -544,7 +548,7 @@ in `apps/api/prisma`.
 | `WEB_BASE`                   | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                                                                                                                       |
 | `YTDLP_PATH`                 | commented    | documented (optional) | `apps/api/src/admin-ops.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                              |
 
-- documented: 25 · code-only: 20 · optional (commented in the example): 21 · example-only/unused: 2
+- documented: 27 · code-only: 20 · optional (commented in the example): 23 · example-only/unused: 2
 
 Code-only variables (referenced but missing from `.env.example`):
 
