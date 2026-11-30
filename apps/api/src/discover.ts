@@ -1751,9 +1751,11 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
   });
 
   /**
-   * User-facing Zero-Disk Playlist Importer (Spotify or YouTube playlist URL).
-   * Any signed-in listener can paste a playlist link and get a personal playlist
-   * populated with zero server-disk downloads.
+   * Zero-Disk Playlist Importer (Spotify, YouTube or SoundCloud playlist URL).
+   *
+   * Needs `sources:write`, not just a session: the matched tracks are inserted
+   * into the shared catalogue, so a plain listener must not reach this. (The old
+   * comment claimed any signed-in user could, which the guard never allowed.)
    */
   app.post('/api/v1/discover/import-user-playlist', async (req, reply) => {
     const user = await userFromRequest(req);
@@ -1841,7 +1843,11 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
             duration: it.duration,
             qualityBitrate: 192,
             source: it.source,
-            hasMeasuredStream: true,
+            // Nothing here was probed: the URL is a search query that resolves at
+            // play time. Marking it measured (as this used to) hid unplayable
+            // rows from the stream-health patrol, which is the one thing that
+            // fixes them. Unmeasured puts them in its queue.
+            hasMeasuredStream: false,
             searchText: buildTrackSearchText(it.title, artistRow?.name ?? it.artist),
           },
           select: { id: true },
