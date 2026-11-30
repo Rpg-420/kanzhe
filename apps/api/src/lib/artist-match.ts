@@ -74,6 +74,21 @@ export async function resolveOrCreateArtist(rawName: string) {
       data: { name, slug: slugify(name, 'artist') },
     });
   } catch {
-    return prisma.artist.findFirst({ where: { name } });
+    // A concurrent writer may have created this artist between the lookup and the
+    // insert — the unique indexes on (name) and (slug) reject ours. Re-read by the
+    // same rules instead of returning null: during the 3k-track Audius import this
+    // path silently dropped a track because the re-read used an exact, case-
+    // sensitive match and the winner had a different spelling.
+    const byName = await prisma.artist.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } });
+    if (byName) return byName;
+
+    const baseSlug = slugify(name, 'artist');
+    const bySlug = await prisma.artist.findUnique({ where: { slug: baseSlug } });
+    if (bySlug) return bySlug;
+
+    // Same slug, different name: keep the row, make ours unique, try once.
+    return prisma.artist
+      .create({ data: { name, slug: `${baseSlug}-${Math.random().toString(36).slice(2, 6)}` } })
+      .catch(() => null);
   }
 }
