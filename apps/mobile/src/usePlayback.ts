@@ -38,6 +38,12 @@ export interface PositionStore {
   getSnapshot(): PositionSnapshot;
 }
 
+/** The same transparent-subscription shape, for any value. */
+export interface Store<T> {
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): T;
+}
+
 export interface UsePlaybackOptions {
   engine: PlayerEngine;
   currentId: string | null;
@@ -62,6 +68,8 @@ export interface Playback {
   setVolume: (volume: number) => Promise<void>;
   resetPosition: () => void;
   unloadSound: () => Promise<void>;
+  /** expo-av reports the stream is still filling; drives the "preparing" label. */
+  buffering: Store<boolean>;
 }
 
 export function usePlayback({
@@ -100,6 +108,24 @@ export function usePlayback({
     emitPosition({ positionMs: 0, durationMs: 0 });
   }, [emitPosition]);
   const position = useMemoPositionStore(subscribe, getSnapshot);
+
+  // ── buffering store ──────────────────────────────────────────────────────
+  // A chart row resolves on demand, so the first seconds of a tap are silence with
+  // no explanation. This mirrors the position store: only the leaf that renders
+  // "preparing" subscribes, so a 500 ms status tick does not re-render the screen.
+  const bufferingRef = useRef(false);
+  const bufferingListeners = useRef(new Set<() => void>());
+  const getBuffering = useCallback(() => bufferingRef.current, []);
+  const subscribeBuffering = useCallback((listener: () => void) => {
+    bufferingListeners.current.add(listener);
+    return () => { bufferingListeners.current.delete(listener); };
+  }, []);
+  const emitBuffering = useCallback((next: boolean) => {
+    if (bufferingRef.current === next) return;
+    bufferingRef.current = next;
+    for (const listener of bufferingListeners.current) listener();
+  }, []);
+  const buffering = useMemoStore(subscribeBuffering, getBuffering);
 
   // staysActiveInBackground + playsInSilentModeIOS keep the stream alive while
   // locked / backgrounded; DoNotMix keeps headset + lock-screen buttons routed
@@ -159,6 +185,7 @@ export function usePlayback({
         sound.setOnPlaybackStatusUpdate((st) => {
           if (!st.isLoaded) return;
           const ms = st.positionMillis ?? 0;
+          emitBuffering(Boolean(st.isBuffering));
           const secs = Math.floor(ms / 1000);
           // Publish the display position at ~1 Hz even though expo-av reports
           // every 500ms; only the NowPlayingBar leaf observes this store.
@@ -238,7 +265,7 @@ export function usePlayback({
     // `playing`, `authHeaders` and `queueOrSend` are intentionally read from
     // refs: a token refresh must never unload/recreate a Sound mid-track.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentId, engine, emitPosition, tracksRef, pinsRef, profileRef]);
+  }, [currentId, engine, emitPosition, emitBuffering, tracksRef, pinsRef, profileRef]);
 
   // Mirror the engine's play/pause intent onto the expo-av sound.
   useEffect(() => {
@@ -378,14 +405,19 @@ export function usePlayback({
   const unloadSound = useCallback(async () => {
     await soundRef.current?.unloadAsync().catch(() => undefined);
     soundRef.current = null;
-  }, []);
+    emitBuffering(false);
+  }, [emitBuffering]);
 
-  return { position, seekBy, seekTo, setRate, setVolume, resetPosition, unloadSound };
+  return { position, seekBy, seekTo, setRate, setVolume, resetPosition, unloadSound, buffering };
 }
 
 /** Stable wrapper object so subscribers can take it as a single dependency. */
 function useMemoPositionStore(subscribe: PositionStore['subscribe'], getSnapshot: PositionStore['getSnapshot']): PositionStore {
-  const storeRef = useRef<PositionStore | null>(null);
+  return useMemoStore(subscribe, getSnapshot);
+}
+
+function useMemoStore<T>(subscribe: Store<T>['subscribe'], getSnapshot: Store<T>['getSnapshot']): Store<T> {
+  const storeRef = useRef<Store<T> | null>(null);
   if (!storeRef.current) storeRef.current = { subscribe, getSnapshot };
   return storeRef.current;
 }

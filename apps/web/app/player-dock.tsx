@@ -23,7 +23,7 @@ import { SpectrumVisualizer } from './components/SpectrumVisualizer';
 
 export function PlayerDock() {
   const pathname = usePathname() ?? '/';
-  const { current, state, notice, endlessRadio, setEndlessRadio, toggle, next, prev, stop } = usePlayer();
+  const { current, state, notice, endlessRadio, setEndlessRadio, toggle, next, prev, stop, preparingStream } = usePlayer();
   const { t } = useLocale();
   const [mini, setMini] = useState(false);
   // Called before the early return below: hooks cannot follow a bail-out.
@@ -57,11 +57,22 @@ export function PlayerDock() {
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center' }}>
           <div style={{ minWidth: 0 }}>
             <div style={title}>{current.title}</div>
-            {!mini && <div style={muted}>{current.artistName}</div>}
+            {!mini && (
+              <div style={muted}>
+                {preparingStream && state.playing ? `${current.artistName} — ${t('preparingStream')}` : current.artistName}
+              </div>
+            )}
           </div>
           <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
             <button onClick={prev} data-jm-action="prev" style={iconBtn} aria-label={t('previousTrack')} title={t('previousTrack')}>⏮</button>
-            <button onClick={toggle} data-jm-action="play-pause" style={playBtn} aria-label={state.playing ? t('pause') : t('play')}>{state.playing ? '⏸' : '▶'}</button>
+            <button
+              onClick={toggle}
+              data-jm-action="play-pause"
+              style={{ ...playBtn, opacity: preparingStream && state.playing ? 0.75 : 1 }}
+              aria-label={preparingStream && state.playing ? t('preparingStream') : state.playing ? t('pause') : t('play')}
+              title={preparingStream && state.playing ? t('preparingStream') : state.playing ? t('pause') : t('play')}
+              aria-busy={preparingStream && state.playing}
+            >{preparingStream && state.playing ? '◌' : state.playing ? '⏸' : '▶'}</button>
             <button onClick={next} data-jm-action="next" style={iconBtn} aria-label={t('nextTrack')} title={t('nextTrack')}>⏭</button>
             {/* The chevron toggles compact mode; transport stays in both states. */}
             <button

@@ -14,6 +14,7 @@ const LANG_KEY = 'jm_app_lang';
 const STRINGS = {
   fa: {
     brand: 'جامیو موزیک',
+    preparingStream: 'در حال آماده‌سازی…',
     morning: 'صبح بخیر',
     afternoon: 'عصر بخیر',
     evening: 'شب بخیر',
@@ -115,6 +116,7 @@ const STRINGS = {
   },
   en: {
     brand: 'Jamio Music',
+    preparingStream: 'Preparing…',
     morning: 'Good morning',
     afternoon: 'Good afternoon',
     evening: 'Good evening',

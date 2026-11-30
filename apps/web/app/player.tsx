@@ -253,6 +253,12 @@ interface PlayerApi {
   /** Transient message (e.g. resumed on another device); auto-clears. */
   notice: string | null;
   error: string | null;
+  /**
+   * The audible deck has a source but has not produced data yet — the resolver is
+   * still working. A cold chart row takes ~36 s, so the UI must say so instead of
+   * showing a play button that appears to do nothing.
+   */
+  preparingStream: boolean;
   /** Say something in the shared status line (radio results, voice errors). */
   announce(message: string): void;
   playQueue(tracks: PlayerTrack[], startIndex?: number): void;
@@ -466,6 +472,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const [state, setState] = useState<PlayerState>(() => engine.getState());
   const [error, setError] = useState<string | null>(null);
+  const [preparingStream, setPreparingStream] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [rate, setRateState] = useState(1);
@@ -1114,6 +1121,45 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     tick();
   }, [current, resolvedSource, variantReadyFor, tier, activeEl, standbyEl, cancelFade, parkDeck, promote, tick]);
 
+  // ── preparing (cold resolve) ────────────────────────────────────────────
+  // A chart row's streamUrl is a resolver path: pressing play starts a search that
+  // can take half a minute before the first byte. These events mark that window so
+  // the dock can say "preparing" instead of showing a play button that looks dead.
+  useEffect(() => {
+    const els = [activeEl(), standbyEl()].filter((el): el is HTMLAudioElement => Boolean(el));
+    if (els.length === 0) return;
+    const started = () => setPreparingStream(true);
+    const ready = () => setPreparingStream(false);
+    for (const el of els) {
+      el.addEventListener('loadstart', started);
+      el.addEventListener('waiting', started);
+      el.addEventListener('stalled', started);
+      el.addEventListener('canplay', ready);
+      el.addEventListener('playing', ready);
+      el.addEventListener('error', ready);
+      el.addEventListener('emptied', ready);
+    }
+    return () => {
+      for (const el of els) {
+        el.removeEventListener('loadstart', started);
+        el.removeEventListener('waiting', started);
+        el.removeEventListener('stalled', started);
+        el.removeEventListener('canplay', ready);
+        el.removeEventListener('playing', ready);
+        el.removeEventListener('error', ready);
+        el.removeEventListener('emptied', ready);
+      }
+    };
+  }, [activeEl, standbyEl]);
+
+  // A dead resolver must not leave a spinner forever: the cap is longer than the
+  // slowest measured resolve (~40 s) and only clears the visual state.
+  useEffect(() => {
+    if (!preparingStream) return;
+    const timer = setTimeout(() => setPreparingStream(false), 60_000);
+    return () => clearTimeout(timer);
+  }, [preparingStream]);
+
   // ── transport ← engine ──────────────────────────────────────────────────
   useEffect(() => {
     const a = activeEl();
@@ -1686,6 +1732,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       current,
       notice,
       error,
+      preparingStream,
       announce: (message) => setNotice(message),
       playQueue,
       playTrack,
@@ -1774,7 +1821,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       spatialOn,
       setSpatialOn,
     };
-  }, [state, queue, current, currentId, adaptive, tier, notice, error, prefs, gapless, pitchSemitones, endlessRadio, spatialOn, playQueue, playTrack, next, prev, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, setPitchSemitones, setEndlessRadio, setSpatialOn, engine]);
+  }, [state, queue, current, currentId, adaptive, tier, notice, error, preparingStream, prefs, gapless, pitchSemitones, endlessRadio, spatialOn, playQueue, playTrack, next, prev, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, setPitchSemitones, setEndlessRadio, setSpatialOn, engine]);
 
   /** Other surfaces (native shell, settings) can flip the flag via an event. */
   useEffect(() => {

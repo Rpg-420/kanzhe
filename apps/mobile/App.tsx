@@ -651,7 +651,7 @@ export default function App() {
   );
 
   // Audio lifecycle + MediaSession + the leaf-only position store.
-  const { position, seekBy, seekTo, setRate, setVolume, resetPosition, unloadSound } = usePlayback({
+  const { position, buffering, seekBy, seekTo, setRate, setVolume, resetPosition, unloadSound } = usePlayback({
     engine,
     currentId,
     current,
@@ -1057,6 +1057,7 @@ export default function App() {
                 liked={likedIds.includes(current.id)}
                 engine={engine}
                 position={position}
+                buffering={buffering}
                 coverUri={currentCoverUri}
                 onSeek={(seconds) => { void seekBy(seconds); }}
                 onPressBar={() => setShowNowPlayingModal(true)}

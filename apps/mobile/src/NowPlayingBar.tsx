@@ -3,7 +3,7 @@
  * Observes the 1 Hz position store directly so ticks never re-render App.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { PlayerEngine, type Track } from '@jamiomusic/core';
 import { absoluteUrl } from './config';
@@ -11,7 +11,7 @@ import { CoverArt } from './CoverArt';
 import { EqualizerBars } from './EqualizerBars';
 import { useAppLang } from './i18n';
 import { useAppTheme, type Theme } from './theme';
-import type { PositionStore } from './usePlayback';
+import type { PositionStore, Store } from './usePlayback';
 
 export interface NowPlayingBarProps {
   track: Track;
@@ -20,6 +20,8 @@ export interface NowPlayingBarProps {
   liked?: boolean;
   engine: PlayerEngine;
   position: PositionStore;
+  /** expo-av buffering store; true while a cold stream is still being resolved. */
+  buffering?: Store<boolean>;
   coverUri?: string | null;
   onSeek?: (seconds: number) => void;
   onPressBar?: () => void;
@@ -27,13 +29,21 @@ export interface NowPlayingBarProps {
 }
 
 export function NowPlayingBar({
-  track, playing, liked, engine, position, coverUri, onPressBar, onToggleLike,
+  track, playing, liked, engine, position, buffering, coverUri, onPressBar, onToggleLike,
 }: NowPlayingBarProps) {
   const { isRTL, rowDir, alignStart, m, text } = useAppLang();
   const { theme } = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [clock, setClock] = useState(() => position.getSnapshot());
   useEffect(() => position.subscribe(() => setClock(position.getSnapshot())), [position]);
+  // Only this leaf subscribes to buffering, so a cold resolve does not re-render
+  // the whole screen — but the listener sees why nothing is audible yet.
+  const [isBuffering, setIsBuffering] = useState(() => buffering?.getSnapshot() ?? false);
+  useEffect(() => {
+    if (!buffering) return;
+    setIsBuffering(buffering.getSnapshot());
+    return buffering.subscribe(() => setIsBuffering(buffering.getSnapshot()));
+  }, [buffering]);
 
   const swipeResponder = useRef(
     PanResponder.create({
@@ -66,7 +76,9 @@ export function NowPlayingBar({
               <EqualizerBars playing={playing} size={11} color={theme.accent} />
               <Text numberOfLines={1} style={[styles.title, { flexShrink: 1, textAlign: alignStart }]}>{text(track.title)}</Text>
             </View>
-            <Text numberOfLines={1} style={[styles.artist, { textAlign: alignStart }]}>{text(track.artistName)}</Text>
+            <Text numberOfLines={1} style={[styles.artist, { textAlign: alignStart }]}>
+              {playing && isBuffering ? `${text(track.artistName)} — ${m.preparingStream}` : text(track.artistName)}
+            </Text>
           </View>
         </Pressable>
         <View style={[styles.actions, { flexDirection: rowDir }]}>
@@ -81,12 +93,16 @@ export function NowPlayingBar({
             </Pressable>
           )}
           <Pressable
-            accessibilityLabel={playing ? 'Pause' : 'Play'}
+            accessibilityLabel={playing && isBuffering ? m.preparingStream : playing ? 'Pause' : 'Play'}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             onPress={() => { if (playing) engine.pause(); else engine.play(); }}
             style={styles.playBtn}
           >
-            <Ionicons name={playing ? 'pause' : 'play'} size={18} color={theme.onAccent} />
+            {playing && isBuffering ? (
+              <ActivityIndicator size="small" color={theme.onAccent} />
+            ) : (
+              <Ionicons name={playing ? 'pause' : 'play'} size={18} color={theme.onAccent} />
+            )}
           </Pressable>
           <Pressable
             accessibilityLabel="Next"
