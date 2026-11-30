@@ -43,7 +43,7 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
       // into a verified fact instead of a promise nobody kept. A small warm budget
       // runs alongside it so the first play of a freshly imported chart row is not
       // 20-40 seconds of silence while the resolver works.
-      const warm = await warmPendingStreams(Number(payload.warm) || 10).catch(() => ({ warmed: 0, failed: 0, skipped: 0 }));
+      const warm = await warmPendingStreams(Number(payload.warm) || 40).catch(() => ({ warmed: 0, failed: 0, skipped: 0 }));
       const r = await scanStreamHealth({ limit: Number(payload.limit) || 40, onlyUnmeasured: true, autoRepair: true });
       return {
         status: 'OK',

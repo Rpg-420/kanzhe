@@ -444,6 +444,30 @@ export function pickStreamCandidates(...urls: Array<string | null | undefined>):
  * (measured: a cold resolve took ~37 s). One failure parks it for ten minutes, so
  * the chain goes straight to the source that works.
  */
+/**
+ * YouTube on a flagged network answers a search and then refuses the audio
+ * ("confirm you're not a bot"). The search costs 15-20 s and its result is thrown
+ * away, so once that has happened twice in a row the resolver stops asking for a
+ * while and goes straight to the chain that actually serves. A success clears it.
+ */
+let ytDownUntil = 0;
+let ytRefusals = 0;
+const YT_COOLDOWN_MS = 15 * 60_000;
+
+function youTubeCoolingDown(): boolean {
+  return Date.now() < ytDownUntil;
+}
+
+function noteYouTubeRefusal(): void {
+  ytRefusals += 1;
+  if (ytRefusals >= 2) ytDownUntil = Date.now() + YT_COOLDOWN_MS;
+}
+
+function noteYouTubeSuccess(): void {
+  ytRefusals = 0;
+  ytDownUntil = 0;
+}
+
 let saavnDownUntil = 0;
 
 async function searchJioSaavnRaw(query: string): Promise<Awaited<ReturnType<typeof undiciFetch>> | null> {
@@ -1831,7 +1855,8 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     }
 
     let videoId = ytSearchIdCache.get(key);
-    if (!videoId) {
+    const attemptedYouTube = !videoId && !youTubeCoolingDown();
+    if (attemptedYouTube) {
       // 1. Try YouTube single-pass ytsearch1
       const ytResolved = await resolveSearchMediaWithYtdlp(`${query} official audio`, 'ytsearch1').catch(() => null);
       if (ytResolved?.externalId && ytResolved.streamUrl) {
@@ -1846,7 +1871,19 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     // you're not a bot"). A failed proxy therefore falls through to the other
     // sources instead of ending the request with a 502 — SoundCloud had this
     // exact track while the YouTube path was blocked.
-    if (videoId && await proxyYouTubeVideoStream(videoId, req as unknown as { headers: Record<string, unknown> }, reply)) return reply;
+    if (videoId) {
+      if (await proxyYouTubeVideoStream(videoId, req as unknown as { headers: Record<string, unknown> }, reply)) {
+        noteYouTubeSuccess();
+        return reply;
+      }
+      // It resolved an id and then refused the bytes: that is the bot wall, not a
+      // one-off, and the next request should not pay for it again.
+      noteYouTubeRefusal();
+    } else if (attemptedYouTube) {
+      // The search itself found nothing usable. On a flagged network that is the
+      // same wall one step earlier — the search is what costs the 10-20 s.
+      noteYouTubeRefusal();
+    }
     if (await serveFallback(query, key, req as unknown as { headers: Record<string, unknown> }, reply)) return reply;
     return reply.code(404).send({ error: 'استریم یافت نشد' });
     } finally {
