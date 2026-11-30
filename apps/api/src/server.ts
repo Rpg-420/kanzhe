@@ -214,7 +214,32 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   /** Liveness: the process is up and looping. Cheap, never touches dependencies. */
-  app.get('/api/v1/health', async () => ({
+  app.get('/api/v1/health', {
+    // This is polled by every monitor and by the image's HEALTHCHECK; a declared
+    // shape keeps it from drifting and lets Fastify serialise it directly.
+    schema: {
+      response: {
+        200: {
+          type: 'object',
+          required: ['ok', 'version', 'uptimeSeconds', 'streams'],
+          properties: {
+            ok: { type: 'boolean' },
+            version: { type: 'string' },
+            uptimeSeconds: { type: 'integer' },
+            streams: {
+              type: 'object',
+              required: ['active', 'max', 'ips'],
+              properties: {
+                active: { type: 'integer' },
+                max: { type: 'integer' },
+                ips: { type: 'integer' },
+              },
+            },
+          },
+        },
+      },
+    },
+  }, async () => ({
     ok: true,
     version: VERSION,
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
