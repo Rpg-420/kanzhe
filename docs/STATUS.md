@@ -657,3 +657,14 @@ Audius/SoundCloud URL through `/stream/:id`) or when the patrol probed a direct
 URL. A resolver row that has not been probed yet reports `unchecked`, not `dead` —
 resolving it in the patrol would cost 20-40 s per row and can fail transiently, so
 the patrol never calls such a row broken.
+
+### First-play latency
+
+A chart row resolves on demand, so the first listener of a cold row waits for the
+search: measured **36.0 s TTFB** cold vs **3.4 s** from the cache. `warmPendingStreams()`
+resolves a bounded number of cold rows ahead of time (10/day, inside the
+`stream.health` job) and drops the body — the point is the cache write. A dead
+mirror (saavn.dev answers `http=000` here) is parked for ten minutes after one
+failure instead of costing every resolve its socket timeout.
+
+A client must show a "preparing" state for the cold case rather than silence.
