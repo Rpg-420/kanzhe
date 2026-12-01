@@ -4,6 +4,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Dimensions,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -54,6 +55,9 @@ export function PodcastsScreen({
   onPlayEpisode: (track: Track, list: Track[]) => void;
 }) {
   const { lang, isRTL, rowDir, alignStart, m, num, text } = useAppLang();
+  // 47% of the content width, measured: a fixed 140 overflowed on wide phones and
+  // left a ragged right-hand column on narrow ones.
+  const showTile = Math.floor(((Dimensions.get('window').width - 32) * 0.47) / 1) - 16;
   const { theme } = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [shows, setShows] = useState<PodcastShow[]>([]);
@@ -91,7 +95,7 @@ export function PodcastsScreen({
     setLoading(true);
     void fetch(apiUrl('/api/v1/podcasts'))
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { podcasts?: PodcastShow[] } | PodcastShow[] | null) => {
+      .then((d: { shows?: PodcastShow[]; podcasts?: PodcastShow[] } | PodcastShow[] | null) => {
         if (!active || !d) return;
         // `{ shows }` is what the server sends; `{ podcasts }` and a bare array
         // are kept for older payloads.
@@ -222,11 +226,15 @@ export function PodcastsScreen({
         <View style={[styles.grid, { flexDirection: rowDir }]}>
           {shows.map((show) => (
             <Pressable key={show.id} onPress={() => void openShow(show)} style={styles.showCard}>
-              <CoverArt uri={show.coverUrl ? absoluteUrl(show.coverUrl) : undefined} size={140} radius={14} />
-              <Text numberOfLines={1} style={styles.cardTitle}>{text(show.title)}</Text>
-              <Text numberOfLines={1} style={styles.cardSub}>
-                {text(show.author || m.tabPodcasts)}
-              </Text>
+              <CoverArt uri={show.coverUrl ? absoluteUrl(show.coverUrl) : undefined} size={showTile} radius={14} />
+              <View style={{ gap: 3, paddingHorizontal: 2 }}>
+                <Text numberOfLines={1} style={[styles.cardTitle, { textAlign: alignStart }]}>
+                  {text(show.title)}
+                </Text>
+                <Text numberOfLines={1} style={[styles.cardSub, { textAlign: alignStart }]}>
+                  {show.episodeCount ? `${num(show.episodeCount)} ${m.episodesUnit}` : text(show.author || '')}
+                </Text>
+              </View>
             </Pressable>
           ))}
         </View>
@@ -237,7 +245,9 @@ export function PodcastsScreen({
 
 const createStyles = (theme: Theme) => StyleSheet.create({
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, gap: 14 },
+  // The mini player floats above the list; reserve its height so the last
+  // row is not hidden underneath it.
+  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 118, gap: 14 },
   headerRow: { alignItems: 'center' },
   heading: { color: theme.fg, fontSize: 24, fontWeight: '800' },
   backBtn: {
@@ -258,13 +268,12 @@ const createStyles = (theme: Theme) => StyleSheet.create({
   },
   showCard: {
     width: '47%',
+    gap: 8,
     backgroundColor: theme.card,
     borderWidth: 1,
     borderColor: theme.border,
     borderRadius: 14,
     padding: 10,
-    gap: 6,
-    alignItems: 'center',
   },
   cardTitle: { color: theme.fg, fontSize: 13, fontWeight: '700', textAlign: 'center' },
   cardSub: { color: theme.muted, fontSize: 11, textAlign: 'center' },

@@ -169,6 +169,15 @@ async function importSongs(limit: number): Promise<void> {
         skipped += 1;
         continue;
       }
+      // The sitemap carries ids the player rejects (trailing hyphens) and rjStream
+      // throws on them; one such id used to abort a 600-song run on item 7.
+      try {
+        rjStream(cleanSlug);
+      } catch {
+        skipped += 1;
+        dead.add(cleanSlug);
+        continue;
+      }
       try {
         // The probe gate inside persist() is what keeps an unplayable row out of
         // the catalogue; a 404 here is a track the network no longer hosts.

@@ -53,6 +53,39 @@ export interface ExploreScreenProps {
   onTrackImported?: () => void;
 }
 
+
+/** Genre names arrive in English from the API; the UI is Persian. */
+const GENRE_FA: Record<string, string> = {
+  pop: 'پاپ',
+  'hip-hop/rap': 'رپ و هیپ‌هاپ',
+  rap: 'رپ',
+  'hip hop': 'هیپ‌هاپ',
+  electronic: 'الکترونیک',
+  house: 'هاوس',
+  trap: 'ترپ',
+  dubstep: 'دابستپ',
+  rock: 'راک',
+  'r&b/soul': 'آر‌اند‌بی',
+  classical: 'کلاسیک',
+  jazz: 'جَز',
+  folk: 'فولک',
+  traditional: 'سنتی',
+  'world': 'جهانی',
+  soundtrack: 'موسیقی متن',
+  alternative: 'آلترناتیو',
+  indie: 'ایندی',
+  metal: 'متال',
+  reggae: 'رگه',
+  blues: 'بلوز',
+  country: 'کانتری',
+  latin: 'لاتین',
+  punk: 'پانک',
+  ambient: 'امبینت',
+  dance: 'دنس',
+};
+const genreLabel = (genre: string, lang: string): string =>
+  lang === 'fa' ? (GENRE_FA[genre.trim().toLowerCase()] ?? genre) : genre;
+
 export function ExploreScreen({
   query,
   onChangeQuery,
@@ -401,11 +434,21 @@ export function ExploreScreen({
                   onPress={() => void selectGenre(g.genre)}
                   style={[
                     styles.genreCard,
-                    { borderColor: active ? accent : theme.border, backgroundColor: active ? theme.accentSoft : theme.card },
+                    {
+                      borderColor: active ? accent : 'transparent',
+                      backgroundColor: `${accent}${active ? '33' : '1A'}`,
+                    },
                   ]}
                 >
-                  <View style={[styles.genreDot, { backgroundColor: accent, alignSelf: isRTL ? 'flex-end' : 'flex-start' }]} />
-                  <Text numberOfLines={1} style={[styles.genreName, { textAlign: alignStart }]}>{text(g.genre)}</Text>
+                  {/* A wash of the genre's own colour fills the card, so the tile is
+                      an object rather than a label floating in dead space. */}
+                  <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6 }}>
+                    <View style={[styles.genreDot, { backgroundColor: accent }]} />
+                    <Text numberOfLines={1} style={[styles.genreName, { flex: 1, textAlign: alignStart, color: theme.fg }]}>
+                      {genreLabel(g.genre, lang)}
+                    </Text>
+                    <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={13} color={accent} />
+                  </View>
                   <Text style={[styles.genreCount, { textAlign: alignStart }]}>{num(g.count)} {m.tracksUnit}</Text>
                 </Pressable>
               );
@@ -590,7 +633,9 @@ export function ExploreScreen({
 
 const createStyles = (theme: Theme) => StyleSheet.create({
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, gap: 14 },
+  // The mini player floats over the list, so the list has to reserve its height
+  // or the last row lives underneath it.
+  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 118, gap: 14 },
   heading: { color: theme.fg, fontSize: 24, fontWeight: '800' },
   subHeading: { color: theme.fg, fontSize: 16, fontWeight: '700' },
   modeRow: { gap: 8 },
@@ -647,6 +692,7 @@ const createStyles = (theme: Theme) => StyleSheet.create({
   },
   aiInputWrap: {
     flex: 1,
+    minHeight: 46,
     alignItems: 'center',
     gap: 6,
     backgroundColor: theme.surfaceElevated,
@@ -657,15 +703,17 @@ const createStyles = (theme: Theme) => StyleSheet.create({
   },
   aiInput: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 0,
     color: theme.fg,
     fontSize: 13,
   },
   aiBtn: {
     backgroundColor: theme.accent,
     borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
+    paddingHorizontal: 18,
+    minHeight: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   aiBtnText: { color: theme.onAccent, fontWeight: '700', fontSize: 13 },
   genreGrid: {

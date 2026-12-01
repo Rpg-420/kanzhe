@@ -20,6 +20,8 @@ import { slugify } from '../src/lib';
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const addMissing = !process.argv.includes('--no-add');
 const artistsLimit = Math.max(1, Number(args[0] ?? 300));
+/** Walk the list in windows: a second run continues where the first stopped. */
+const artistsSkip = Math.max(0, Number(args[2] ?? 0));
 const concurrency = Math.max(1, Math.min(6, Number(args[1] ?? 3)));
 
 const COOKIE = process.env.JAMIO_IMPORT_COOKIE ?? '';
@@ -60,8 +62,12 @@ const probe = async (url: string): Promise<boolean> => {
 const albumLinks = (html: string): string[] =>
   [...new Set([...html.matchAll(/\/album\/([a-z0-9-]+)/g)].map((m) => m[1]!))].filter(Boolean);
 
+/** Album pages emit trailing-hyphen slugs (`…-key-`) for ids that no longer exist. */
+const tidySlug = (slug: string): string => slug.replace(/-+$/, '').replace(/^-+/, '');
+
 const songLinks = (html: string): string[] =>
-  [...new Set([...html.matchAll(/\/song\/([a-z0-9-]+)/g)].map((m) => m[1]!))].filter(Boolean);
+  [...new Set([...html.matchAll(/\/song\/([a-z0-9-]+)/g)].map((m) => tidySlug(m[1]!)))]
+    .filter((slug) => slug.length > 2 && /[a-z]/.test(slug));
 
 async function ensureArtist(name: string): Promise<string> {
   const found = await db.artist.findFirst({ where: { name }, select: { id: true } });
@@ -112,7 +118,13 @@ async function importAlbum(albumSlug: string, counters: Counters): Promise<void>
     }
     if (!addMissing) continue;
 
-    const streamUrl = rjStream(songSlug);
+    let streamUrl: string;
+    try {
+      streamUrl = rjStream(songSlug);
+    } catch {
+      // A slug the player itself would reject is not a track.
+      continue;
+    }
     if (!(await probe(streamUrl))) continue;
     // The title lives on the song page, not the album page; the slug is a
     // readable stand-in and the next enrichment pass replaces it.
@@ -147,9 +159,10 @@ async function main(): Promise<void> {
     where: { tracks: { some: { source: 'radiojavan' } } },
     select: { name: true, slug: true, _count: { select: { tracks: true } } },
     orderBy: { tracks: { _count: 'desc' } },
+    skip: artistsSkip,
     take: artistsLimit,
   });
-  console.log(`artists to walk: ${artists.length} | add missing tracks: ${addMissing} | concurrency ${concurrency}`);
+  console.log(`artists to walk: ${artists.length} (from ${artistsSkip}) | add missing tracks: ${addMissing} | concurrency ${concurrency}`);
 
   const counters: Counters = { albums: 0, grouped: 0, added: 0 };
   let cursor = 0;
