@@ -50,14 +50,20 @@ async function main(): Promise<void> {
   // Two classes of damage: a row with no length (never probed) and a row whose
   // title is still the slug it was created from — lowercase only, artist baked in.
   // The second class only exists because album pages name the album, not the song.
-  const candidates = await db.track.findMany({
-    where: { source: 'radiojavan', sourceUrl: { not: null } },
-    select: { id: true, title: true, artistName: true, coverUrl: true, sourceUrl: true, streamUrl: true, duration: true },
-    take: limit,
-  });
-  const slugTitled = (title: string): boolean => title.length > 0 && /^[a-z0-9 '&().:-]+$/.test(title);
-  const rows = candidates.filter((row) => row.duration === 0 || row.title === '' || slugTitled(row.title));
-  console.log(`tracks to repair: ${rows.length} of ${candidates.length} scanned | concurrency ${concurrency}`);
+  // Filter in the database, not in JS: scanning the first N rows in memory meant a
+  // later slice of the catalogue was never looked at, and the same rows kept being
+  // re-scanned every run.
+  type Row = { id: string; title: string; artistName: string; coverUrl: string | null; sourceUrl: string | null; streamUrl: string | null; duration: number };
+  const rows = await db.$queryRaw<Row[]>`
+    SELECT id, title, "artistName", "coverUrl", "sourceUrl", "streamUrl", duration
+    FROM "Track"
+    WHERE source = 'radiojavan'
+      AND "sourceUrl" IS NOT NULL
+      AND (duration = 0 OR title ~ '^[a-z0-9 ''&().:-]+$')
+    ORDER BY duration ASC, "createdAt" DESC
+    LIMIT ${limit}
+  `;
+  console.log(`tracks to repair: ${rows.length} | concurrency ${concurrency}`);
 
   let retitled = 0;
   let timed = 0;
