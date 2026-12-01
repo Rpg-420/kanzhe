@@ -122,6 +122,10 @@ export default function App() {
    * rhythm. Rendering before the faces load would flash the system font and shift
    * every layout, so the app waits for them.
    */
+  // Metro resolves a font by walking the require graph, so these assets have to be
+  // static `require` calls — the one place in the app where that is the correct
+  // import style.
+  /* eslint-disable @typescript-eslint/no-require-imports */
   const [fontsLoaded, fontError] = useFonts({
     'Vazirmatn-Regular': require('./assets/fonts/Vazirmatn-Regular.ttf'),
     'Vazirmatn-Medium': require('./assets/fonts/Vazirmatn-Medium.ttf'),
@@ -129,6 +133,7 @@ export default function App() {
     'Vazirmatn-Bold': require('./assets/fonts/Vazirmatn-Bold.ttf'),
     'Vazirmatn-ExtraBold': require('./assets/fonts/Vazirmatn-ExtraBold.ttf'),
   });
+  /* eslint-enable @typescript-eslint/no-require-imports */
   const [fontFallback, setFontFallback] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setFontFallback(true), 1200);

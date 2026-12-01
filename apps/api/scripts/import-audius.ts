@@ -17,7 +17,6 @@ import { slugify } from '../src/lib';
 
 const ATTRS = 'app_name=jamio';
 const PROVIDER = 'https://discoveryprovider.audius.co';
-const MEDIA_HOST = 'https://creatornode2.audius.co';
 
 const DEFAULT_GENRES = [
   'Electronic',
