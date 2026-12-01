@@ -4,9 +4,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import type { Track } from '@jamiomusic/core';
 import { AuthScreen } from '../AuthScreen';
-import { apiUrl } from '../config';
+import { absoluteUrl, apiUrl } from '../config';
+import { CoverArt } from '../CoverArt';
 import { loadDataSaver, setDataSaverEnabled } from '../data-saver';
 import { useAppLang } from '../i18n';
+import { normalizePersian } from '../persian';
 import { loadRecentHistory, subscribeRecentHistory } from '../recent-history';
 import { RecapModal } from '../RecapModal';
 import { ListeningStatsModal } from './ListeningStatsModal';
@@ -61,6 +63,9 @@ export interface SocialProfileScreenProps {
   tracks?: Track[];
   likedIds?: string[];
   playlistCount?: number;
+  /** The listener's own playlists, so the profile can show them instead of a number. */
+  playlists?: Array<{ id: string; name: string; coverUrl?: string | null; trackCount?: number; trackIds?: string[] }>;
+  onOpenPlaylist?: (playlistId: string, playlistName: string) => void;
 }
 
 export function SocialProfileScreen({
@@ -91,6 +96,8 @@ export function SocialProfileScreen({
   tracks = [],
   likedIds = [],
   playlistCount = 0,
+  playlists = [],
+  onOpenPlaylist,
 }: SocialProfileScreenProps) {
   const { lang, setLang, rowDir, alignStart: dynAlign, m, num } = useAppLang();
   const { theme } = useAppTheme();
@@ -281,6 +288,70 @@ export function SocialProfileScreen({
               </Pressable>
             )}
           </View>
+
+          {playlists.length > 0 && (
+            <View style={{ gap: 10 }}>
+              <View style={[styles.sectionHead, { flexDirection: rowDir }]}>
+                <Ionicons name="albums-outline" size={17} color={theme.accent} />
+                <Text style={styles.sectionTitle}>{lang === 'fa' ? 'پلی‌لیست‌های من' : 'My playlists'}</Text>
+                <Text style={styles.sectionCount}>{num(playlists.length)}</Text>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: 2, flexDirection: rowDir }}>
+                {playlists.slice(0, 12).map((pl) => (
+                  <Pressable
+                    key={pl.id}
+                    onPress={() => onOpenPlaylist?.(pl.id, pl.name)}
+                    style={{ width: 118, gap: 6 }}
+                  >
+                    <CoverArt uri={pl.coverUrl ? absoluteUrl(pl.coverUrl) : undefined} size={118} radius={14} />
+                    <Text numberOfLines={1} style={[styles.plName, { textAlign: dynAlign }]}>{pl.name}</Text>
+                    <Text numberOfLines={1} style={[styles.plMeta, { textAlign: dynAlign }]}>
+                      {num(pl.trackCount ?? pl.trackIds?.length ?? 0)} {lang === 'fa' ? 'قطعه' : 'tracks'}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          {likedIds.length > 0 && (
+            <View style={styles.sectionCard}>
+              <View style={[styles.titleRow, { flexDirection: rowDir, justifyContent: 'space-between' }]}>
+                <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 8 }}>
+                  <Ionicons name="heart" size={17} color={theme.danger} />
+                  <Text style={styles.cardTitle}>{lang === 'fa' ? 'آهنگ‌های پسندیده' : 'Liked songs'}</Text>
+                </View>
+                {onPlayTrack && (
+                  <Pressable
+                    onPress={() => {
+                      const liked = tracks.filter((t) => likedIds.includes(t.id));
+                      if (liked.length > 0) onPlayTrack(liked[0]!, liked);
+                    }}
+                    style={[styles.playAll, { flexDirection: rowDir }]}
+                  >
+                    <Ionicons name="play" size={13} color={theme.bg} />
+                    <Text style={styles.playAllText}>{lang === 'fa' ? 'پخش همه' : 'Play all'}</Text>
+                  </Pressable>
+                )}
+              </View>
+              <View style={{ gap: 4 }}>
+                {tracks.filter((t) => likedIds.includes(t.id)).slice(0, 5).map((t) => (
+                  <Pressable
+                    key={t.id}
+                    onPress={() => {
+                      const liked = tracks.filter((x) => likedIds.includes(x.id));
+                      onPlayTrack?.(t, liked);
+                    }}
+                    style={[styles.likedRow, { flexDirection: rowDir }]}
+                  >
+                    <Ionicons name="heart" size={13} color={theme.danger} />
+                    <Text numberOfLines={1} style={[styles.likedTitle, { textAlign: dynAlign }]}>{normalizePersian(t.title)}</Text>
+                    <Text numberOfLines={1} style={[styles.likedArtist, { textAlign: dynAlign }]}>{normalizePersian(t.artistName)}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          )}
 
           {isAdmin && onOpenAdmin && (
             <Pressable
@@ -532,6 +603,16 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     flexDirection: rowDir,
     gap: 8,
   },
+  sectionHead: { alignItems: 'center', gap: 8 },
+  sectionTitle: { color: theme.fg, fontSize: 15, fontWeight: '800' },
+  sectionCount: { color: theme.muted, fontSize: 11.5, fontWeight: '700' },
+  plName: { color: theme.fg, fontSize: 12.5, fontWeight: '700' },
+  plMeta: { color: theme.muted, fontSize: 10.5 },
+  playAll: { alignItems: 'center', gap: 5, backgroundColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  playAllText: { color: theme.bg, fontSize: 11, fontWeight: '800' },
+  likedRow: { alignItems: 'center', gap: 8, paddingVertical: 5 },
+  likedTitle: { flex: 1, minWidth: 0, color: theme.fg, fontSize: 12.5, fontWeight: '600' },
+  likedArtist: { color: theme.muted, fontSize: 11, maxWidth: '38%' },
   actionGrid: { flexDirection: rowDir, gap: 10 },
   actionTile: {
     flex: 1,

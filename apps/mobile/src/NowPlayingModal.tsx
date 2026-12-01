@@ -592,9 +592,13 @@ export function NowPlayingModal({
                   end of the track while the fill grew underneath it. It is positioned
                   at the fill edge now, and the bar always plays left→right — a
                   right-to-left timeline reads as a bug even in a Persian UI. */}
+              {/* Flex, not a percentage width plus an absolutely placed thumb: under
+                  RTL Yoga maps `left` to the *end* of the row, which is why the thumb
+                  sat at the far right no matter the position. Two flex children can
+                  only lay out one way. */}
               <View style={[styles.scrubberTrack, { direction: 'ltr' }]}>
-                <View style={[styles.scrubberFill, { width: `${Math.round(progress * 100)}%` }]} />
-                <View style={[styles.scrubberThumb, { left: `${Math.round(progress * 100)}%` }]} />
+                <View style={[styles.scrubberFill, { flex: progress }]} />
+                <View style={{ flex: Math.max(0.0001, 1 - progress) }} />
               </View>
             </Pressable>
             <View style={styles.timeRow}>
@@ -608,6 +612,9 @@ export function NowPlayingModal({
               )}
               <Text style={styles.timeText}>{formatDuration(Math.floor(clock.durationMs / 1000), LOCALE)}</Text>
             </View>
+            <Text style={{ color: '#8a8a8a', fontSize: 10, textAlign: 'center' }}>
+              {`dbg id=${track.id} dur=${track.duration ?? 'null'} posMs=${clock.positionMs} durMs=${clock.durationMs} stream=${track.streamUrl ? track.streamUrl.slice(-24) : 'none'}`}
+            </Text>
           </View>
 
           <View style={styles.controlsRow}>

@@ -1118,6 +1118,8 @@ export default function App() {
               <SocialProfileScreen
                 token={token}
                 me={me}
+                playlists={playlists}
+                onOpenPlaylist={(playlistId, playlistName) => setDetailTarget({ kind: 'playlist', playlistId, playlistName })}
                 profiles={profiles}
                 profileId={profileId}
                 rooms={rooms}
