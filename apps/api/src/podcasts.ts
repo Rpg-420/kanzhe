@@ -320,12 +320,13 @@ function publicShow(row: {
  * reading "۰ اپیزود" with nothing behind them. The admin list passes `false` and
  * still sees them.
  */
-async function listShows(onlyPlayable = true) {
+async function listShows(onlyPlayable = true, take = 200, skip = 0) {
   const rows = await prisma.podcastShow.findMany({
     ...(onlyPlayable ? { where: { episodes: { some: {} } } } : {}),
     include: { _count: { select: { episodes: true } } },
     orderBy: { createdAt: 'desc' },
-    take: 200,
+    take,
+    skip,
   });
   return rows.map((row) => publicShow({ ...row, episodeCount: row._count.episodes }));
 }
@@ -333,8 +334,17 @@ async function listShows(onlyPlayable = true) {
 export async function registerPodcastRoutes(app: FastifyInstance) {
   /* Public catalogue — no permission needed to read the published catalogue. */
 
-  app.get('/api/v1/podcasts', async () => {
-    return { shows: await listShows() };
+  app.get('/api/v1/podcasts', async (req) => {
+    // The list used to stop silently at 200 with no paging: a catalogue with 300
+    // shows hid 100 of them and no client could tell.
+    const { limit, offset } = (req.query ?? {}) as { limit?: string | number; offset?: string | number };
+    const take = Math.min(Math.max(Number(limit) || 100, 1), 200);
+    const skip = Math.max(Number(offset) || 0, 0);
+    const [shows, total] = await Promise.all([
+      listShows(true, take, skip),
+      prisma.podcastShow.count({ where: { episodes: { some: {} } } }),
+    ]);
+    return { shows, total, limit: take, offset: skip };
   });
 
   app.get('/api/v1/podcasts/:id', async (req, reply) => {
@@ -342,7 +352,22 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
     const show = await prisma.podcastShow.findUnique({ where: { id } });
     if (!show) return reply.code(404).send({ error: 'پادکست یافت نشد.' });
     const rows = await prisma.podcastEpisode.findMany({ where: { showId: id } });
-    return { show, episodes: orderEpisodes(rows) };
+    // The upstream media URL is an implementation detail: handing it out lets a
+    // client stream straight from the source and skip the proxy (bandwidth, and
+    // the source's own referrer rules). Clients get the path they should use and a
+    // single `playable` flag instead of the probe bookkeeping.
+    const episodes = orderEpisodes(rows).map((row) => ({
+      id: row.id,
+      showId: row.showId,
+      title: row.title,
+      description: row.description,
+      publishedAt: row.publishedAt,
+      duration: row.duration,
+      coverUrl: row.coverUrl,
+      playable: Boolean(row.streamUrl && row.streamCheckedAt),
+      streamPath: row.streamUrl ? `/api/v1/podcasts/${encodeURIComponent(id)}/episodes/${encodeURIComponent(row.id)}/stream` : null,
+    }));
+    return { show, episodes };
   });
 
   /* Admin read — one guarded call for the management screen. */

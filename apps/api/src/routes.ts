@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { prisma } from './db';
 import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions } from './auth';
 import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT } from './lib';
-import { normalizeFa, buildTrackSearchText, trackSearchArms, rankSearchResults, skeleton, latinToPersian } from './lib/search-core';
+import { normalizeFa, buildTrackSearchText, trackSearchArms, rankSearchResults } from './lib/search-core';
 import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
 import { asWaveform, computeWaveform } from './lib/waveform';
@@ -352,17 +352,28 @@ export async function registerRoutes(app: FastifyInstance) {
     const wanted = ids ? [...new Set(ids.split(',').map((id) => id.trim()).filter(Boolean))] : [];
     if (wanted.length > 0) {
       if (wanted.length > 100) return reply.code(400).send({ error: 'حداکثر ۱۰۰ شناسه در هر درخواست.' });
-      const rows = await prisma.track.findMany({ where: { id: { in: wanted } }, select });
+      // Quarantined rows stay in the table but must never reach a client: this list
+      // is what the player hydrates a synced queue from.
+      const rows = await prisma.track.findMany({ where: { id: { in: wanted }, hiddenFromPublic: false }, select });
       const byId = new Map(rows.map((row) => [row.id, row]));
-      return { tracks: wanted.map((id) => byId.get(id)).filter((row) => row !== undefined) };
+      return { tracks: publicTracks(wanted.map((id) => byId.get(id)).filter((row) => row !== undefined)) };
     }
 
     const raw = q?.trim();
     if (!raw) {
-      const tracks = await prisma.track.findMany({
-        select, orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }], take, skip,
-      });
-      return { tracks };
+      const [tracks, total] = await Promise.all([
+        prisma.track.findMany({
+          where: { hiddenFromPublic: false },
+          select,
+          orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+          take,
+          skip,
+        }),
+        prisma.track.count({ where: { hiddenFromPublic: false } }),
+      ]);
+      // `total` is the catalogue size, not the page length: every other list route
+      // (archive, albums) already answers it and clients were guessing from `length`.
+      return { tracks: publicTracks(tracks), total, limit: take, offset: skip };
     }
 
     // Persian skeleton search (came from the jamio platform): the folded query and
@@ -376,7 +387,7 @@ export async function registerRoutes(app: FastifyInstance) {
     // bounded page puts an exact artist/title hit first instead of insertion order.
     const tracks = rankSearchResults(
       await prisma.track.findMany({
-        where: { OR: or },
+        where: { hiddenFromPublic: false, OR: or },
         select,
         orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
         take: Math.min(take, 200),
@@ -390,11 +401,15 @@ export async function registerRoutes(app: FastifyInstance) {
       void prisma.searchQuery.create({ data: { query: raw.slice(0, 200), resultCount: 0 } }).catch(() => {});
       // Bounded candidate set: a small install has few titles; a large one gets
       // the closest of the most recently added 500 instead of a full scan.
-      const candidates = await prisma.track.findMany({ select: { title: true }, take: 500 });
+      const candidates = await prisma.track.findMany({
+        where: { hiddenFromPublic: false },
+        select: { title: true },
+        take: 500,
+      });
       const suggestion = suggestCorrection(raw, candidates.map((row) => row.title));
-      return { tracks, ...(suggestion ? { suggestion } : {}) };
+      return { tracks: publicTracks(tracks), ...(suggestion ? { suggestion } : {}) };
     }
-    return { tracks };
+    return { tracks: publicTracks(tracks) };
   });
 
   /** One track — the detail page and share links resolve here. */
@@ -1369,10 +1384,10 @@ async function artistAlbums(artistId: string) {
       .slice(0, 200);
     if (lines.length === 0) return reply.code(400).send({ error: 'متنی برای ورود پیدا نشد.' });
 
-    // ONE bounded catalogue read instead of up to ~600 sequential findFirst
-    // calls (3 heuristics x 200 lines). Matching the same predicates in JS keeps
-    // the archive-first contract: a line only resolves to a real stored track.
-    const order = [{ isFeatured: 'desc' as const }, { createdAt: 'desc' as const }];
+    // Resolve each line through the indexed search path instead of pulling the
+    // whole catalogue into memory: `trackSearchArms` is the same predicate
+    // GET /tracks?q= uses, and the folded column is trigram-indexed. One bounded
+    // query per line (25 candidates) keeps memory flat as the archive grows.
     type ImportCandidate = {
       id: string;
       title: string;
@@ -1380,41 +1395,51 @@ async function artistAlbums(artistId: string) {
       searchText: string | null;
       isrc: string | null;
     };
-    const candidates = await prisma.track.findMany({
-      select: { id: true, title: true, artistName: true, searchText: true, isrc: true },
-      orderBy: order,
-    }) as ImportCandidate[];
-    const has = (haystack: string | null, needle: string): boolean =>
-      !!haystack && haystack.toLowerCase().includes(needle.toLowerCase());
-    const titleHit = (c: ImportCandidate, value: string) =>
-      has(c.title, value) || has(c.searchText, normalizeFa(value));
-    const artistHit = (c: ImportCandidate, value: string) =>
-      has(c.artistName, value) || has(c.searchText, normalizeFa(value));
+    const CANDIDATE_SELECT = { id: true, title: true, artistName: true, searchText: true, isrc: true };
     const ISRC_RE = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i;
 
-    const matchLine = (cleaned: string): ImportCandidate | null => {
+    const pickBest = (rows: ImportCandidate[], cleaned: string, parts: string[]): ImportCandidate | null => {
+      if (rows.length === 0) return null;
+      const lowered = cleaned.toLowerCase();
+      const norm = normalizeFa(cleaned);
+      const scored = rows.map((row) => {
+        const title = row.title.toLowerCase();
+        const artist = row.artistName.toLowerCase();
+        let score = 0;
+        if (parts.length >= 2) {
+          const first = parts[0]!.toLowerCase();
+          const rest = parts.slice(1).join(' ').toLowerCase();
+          if (title.includes(first) && artist.includes(rest)) score += 4;
+          if (title.includes(rest) && artist.includes(first)) score += 4;
+        }
+        if (title.includes(lowered)) score += 3;
+        if (artist.includes(lowered)) score += 3;
+        if (row.searchText && row.searchText.includes(norm)) score += 1;
+        return { row, score };
+      });
+      scored.sort((a, b) => b.score - a.score);
+      return scored[0] && scored[0].score > 0 ? scored[0].row : null;
+    };
+
+    const matchLine = async (cleaned: string): Promise<ImportCandidate | null> => {
       if (ISRC_RE.test(cleaned)) {
-        const exact = candidates.find((c) => c.isrc?.toUpperCase() === cleaned.toUpperCase());
+        const exact = (await prisma.track.findFirst({
+          where: { isrc: cleaned.toUpperCase(), hiddenFromPublic: false },
+          select: CANDIDATE_SELECT,
+        })) as ImportCandidate | null;
         if (exact) return exact;
       }
-      const parts = cleaned.split(/\s+[–—]\s+|\s+-\s+|\t|\s*\|\s*/).map((s) => s.trim()).filter(Boolean);
-      for (const c of candidates) {
-        if (parts.length >= 2) {
-          const [first, rest] = [parts[0], parts.slice(1).join(' ')];
-          if ((titleHit(c, first) && artistHit(c, rest)) || (titleHit(c, rest) && artistHit(c, first))) return c;
-        }
-        // The loose arm mirrors trackSearchArms(); the indexed SQL version of
-        // this predicate is used by GET /tracks?q=.
-        const qNorm = normalizeFa(cleaned);
-        const qSkel = skeleton(cleaned);
-        const qLatin = skeleton(latinToPersian(cleaned));
-        if (
-          has(c.searchText, qNorm) || has(c.title, cleaned) || has(c.artistName, cleaned)
-          || (qSkel.length >= 3 && has(c.searchText, qSkel))
-          || (qLatin.length >= 3 && qLatin !== qSkel && has(c.searchText, qLatin))
-        ) return c;
-      }
-      return null;
+      const parts = cleaned
+        .split(/\s+[–—]\s+|\s+-\s+|\t|\s*\|\s*/)
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const rows = (await prisma.track.findMany({
+        where: { hiddenFromPublic: false, OR: trackSearchArms(cleaned) },
+        select: CANDIDATE_SELECT,
+        orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+        take: 25,
+      })) as ImportCandidate[];
+      return pickBest(rows, cleaned, parts);
     };
 
     const matched: Array<{ line: string; trackId: string; title: string; artistName: string }> = [];
@@ -1422,7 +1447,7 @@ async function artistAlbums(artistId: string) {
     const seen = new Set<string>();
     for (const line of lines) {
       const cleaned = line.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim();
-      const track = cleaned ? matchLine(cleaned) : null;
+      const track = cleaned ? await matchLine(cleaned) : null;
       if (track && !seen.has(track.id)) {
         seen.add(track.id);
         matched.push({ line, trackId: track.id, title: track.title, artistName: track.artistName });
@@ -1433,10 +1458,16 @@ async function artistAlbums(artistId: string) {
 
     if (matched.length === 0) return reply.code(422).send({ error: 'هیچ تِرکی تطبیق داده نشد.', unmatched, matched: [] });
     const title = (typeof body.title === 'string' && body.title.trim() ? body.title.trim() : `ورودی ${new Date().toISOString().slice(0, 10)}`).slice(0, 80);
-    const playlist = await prisma.playlist.create({ data: { ownerId: user.id, title, description: 'واردشده از فهرست متنی', isPublic: asBool(body.isPublic) } });
-    await prisma.playlistItem.createMany({
-      data: matched.map((m, i) => ({ playlistId: playlist.id, trackId: m.trackId, position: i })),
-      skipDuplicates: true,
+    // One unit of work: a failed item insert used to leave an empty playlist behind.
+    const playlist = await prisma.$transaction(async (tx) => {
+      const created = await tx.playlist.create({
+        data: { ownerId: user.id, title, description: 'واردشده از فهرست متنی', isPublic: asBool(body.isPublic) },
+      });
+      await tx.playlistItem.createMany({
+        data: matched.map((m, index) => ({ playlistId: created.id, trackId: m.trackId, position: index })),
+        skipDuplicates: true,
+      });
+      return created;
     });
     return { playlist, matched, unmatched };
   });

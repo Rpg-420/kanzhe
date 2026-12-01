@@ -231,7 +231,9 @@ export async function registerAiRoutes(app: FastifyInstance) {
   });
 
   /** AI DJ Spoken Commentary & Audio Intro Generator. */
-  app.get('/api/v1/ai/dj-intro', async (req) => {
+  app.get('/api/v1/ai/dj-intro', {
+    config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+  }, async (req) => {
     const q = (req.query ?? {}) as {
       currentTrackTitle?: string;
       currentArtist?: string;

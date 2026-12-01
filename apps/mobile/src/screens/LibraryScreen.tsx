@@ -94,7 +94,25 @@ export function LibraryScreen({
   const [directFiles, setDirectFiles] = useState<DirectDownloadEntry[]>([]);
   const likedTracks = tracks.filter((t) => likedIds.includes(t.id));
   const pinIds = new Set(pins.map((p) => p.id));
-  const pinnedTracks = tracks.filter((t) => pinIds.has(t.id));
+  // A download exists on the device whether or not its row is on the catalogue
+  // page this screen happened to load; filtering the page hid pinned tracks that
+  // were scrolled past the window. Build the row from the pin itself.
+  const pinnedTracks = pins.map((pin) => {
+    const known = trackById.get(pin.id);
+    if (known) return { ...known, streamUrl: pin.uri };
+    return {
+      id: pin.id,
+      slug: pin.id,
+      title: pin.title,
+      artistName: '',
+      coverUrl: '',
+      streamUrl: pin.uri,
+      duration: 0,
+      qualityBitrate: 0,
+      source: 'LOCAL' as const,
+      hasMeasuredStream: true,
+    } as unknown as Track;
+  });
 
   // Loaded once on mount so the subtab can show a real count instead of "(0)"
   // until someone opens it.

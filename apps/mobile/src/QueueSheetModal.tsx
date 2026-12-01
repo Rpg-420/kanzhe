@@ -134,7 +134,7 @@ const createStyles = (theme: Theme) => StyleSheet.create({
     gap: 12,
   },
   topRow: {
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingBottom: 6,

@@ -40,8 +40,9 @@ interface PodcastShow {
 interface PodcastEpisode {
   id: string;
   title: string;
-  streamUrl?: string | null;
-  audioUrl?: string | null;
+  /** Relative proxy path handed out by the API; null when the episode failed its probe. */
+  streamPath?: string | null;
+  playable?: boolean;
   duration?: number | null;
   durationSeconds?: number | null;
   publishedAt?: string | null;
@@ -125,6 +126,11 @@ export function PodcastsScreen({
     }
   }
 
+  /** The API sends `duration` (seconds); `durationSeconds` was the old field name. */
+  function episodeSeconds(ep: PodcastEpisode): number {
+    return ep.duration ?? ep.durationSeconds ?? 0;
+  }
+
   function toTrack(ep: PodcastEpisode, show: PodcastShow): Track {
     return {
       id: `pod-${ep.id}`,
@@ -137,9 +143,12 @@ export function PodcastsScreen({
       // lives on Radio Javan's media domain, which a listener's network may not
       // reach at all (the same reason their artwork would not load). The API
       // proxies the bytes and forwards Range, so seeking still works.
-      streamUrl: ep.streamUrl || ep.audioUrl
-        ? absoluteUrl(`/api/v1/podcasts/${encodeURIComponent(show.id)}/episodes/${encodeURIComponent(ep.id)}/stream`)
-        : '',
+      // The API hands out the proxy path; the app never sees the upstream host.
+      streamUrl: ep.streamPath
+        ? absoluteUrl(ep.streamPath)
+        : ep.playable === false
+          ? ''
+          : absoluteUrl(`/api/v1/podcasts/${encodeURIComponent(show.id)}/episodes/${encodeURIComponent(ep.id)}/stream`),
       duration: ep.duration ?? ep.durationSeconds ?? 0,
       qualityBitrate: 128,
       source: 'LOCAL',
@@ -197,9 +206,9 @@ export function PodcastsScreen({
                   <Text numberOfLines={2} style={[styles.epTitle, { textAlign: alignStart }, isCurrent && { color: theme.accent }]}>
                     {text(ep.title)}
                   </Text>
-                  {(ep.durationSeconds || resumeMap[`pod-${ep.id}`]) ? (
+                  {(episodeSeconds(ep) > 0 || resumeMap[`pod-${ep.id}`]) ? (
                     <Text style={[styles.epMeta, { textAlign: alignStart }]}>
-                      {ep.durationSeconds ? `${num(Math.max(1, Math.round(ep.durationSeconds / 60)))} ${m.minutesUnit}` : ''}
+                      {episodeSeconds(ep) > 0 ? `${num(Math.max(1, Math.round(episodeSeconds(ep) / 60)))} ${m.minutesUnit}` : ''}
                       {resumeMap[`pod-${ep.id}`]
                         ? ` · ${lang === 'fa' ? 'ادامه از دقیقه' : 'Resume at'} ${num(Math.floor(resumeMap[`pod-${ep.id}`]! / 60000))}:${num(String(Math.floor((resumeMap[`pod-${ep.id}`]! % 60000) / 1000)).padStart(2, '0'))}`
                         : ''}

@@ -9,7 +9,9 @@ import { I18nManager, StyleSheet } from 'react-native';
 import { theme } from './theme';
 
 // RN 0.76's StyleSheet types (and its native text converters) only enumerate
-// the physical values, so derive them from I18nManager. The result is the same
+// the physical values, so derive them from I18nManager. Rows are NOT reversed here:
+// the platform already lays a `row` out right-to-left when isRTL is true, and doing
+// both put these screens back in LTR (login, setup, offline panel).
 // as logical start/end alignment: right-aligned reading edges in RTL, left in
 // LTR. Computed once per bundle, matching the RTL bootstrap's reload.
 const alignStart: 'left' | 'right' = I18nManager.isRTL ? 'right' : 'left';
@@ -39,7 +41,7 @@ export const s = StyleSheet.create({
   linkTiny: { color: theme.accent, fontSize: 12, textAlign: 'center' },
   logo: { color: theme.fg, fontSize: 26, fontWeight: '700', textAlign: alignStart },
   logout: { color: theme.muted, fontSize: 13 },
-  row: { flexDirection: I18nManager.isRTL ? 'row-reverse' : 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: theme.border },
+  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: theme.border },
   // marginEnd is the gap between the cover and the row text in both directions.
   cover: { width: 44, height: 44, borderRadius: 8, marginEnd: 10, backgroundColor: theme.card },
   trackMain: { flex: 1 },
@@ -62,7 +64,7 @@ export const s = StyleSheet.create({
   progressFill: { height: 4, backgroundColor: theme.accent },
   // 'end' is the physical left in LTR and the physical right in RTL.
   time: { color: theme.muted, fontSize: 11, marginTop: 6, textAlign: alignEnd },
-  controls: { flexDirection: I18nManager.isRTL ? 'row-reverse' : 'row', gap: 8, marginTop: 10, alignItems: 'center' },
+  controls: { flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' },
   btn: { flex: 1, backgroundColor: theme.accent, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
   btnText: { color: theme.onAccent, fontWeight: '700' },
   ghostBtn: { paddingHorizontal: 12, borderRadius: 10, paddingVertical: 12, borderWidth: 1, borderColor: theme.border, alignItems: 'center' },
@@ -87,7 +89,7 @@ export const s = StyleSheet.create({
   modalScrubberBar: { height: 6, backgroundColor: theme.border, borderRadius: 3, overflow: 'hidden', flexDirection: 'row' },
   modalScrubberFill: { height: 6, backgroundColor: theme.accent },
   modalTimeRow: { flexDirection: 'row-reverse', justifyContent: 'space-between', width: '100%' },
-  modalControls: { flexDirection: I18nManager.isRTL ? 'row-reverse' : 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginTop: 12 },
+  modalControls: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginTop: 12 },
   modalPlayBtn: { width: 64, height: 64, borderRadius: 32, backgroundColor: theme.accent, justifyContent: 'center', alignItems: 'center' },
   modalPlayText: { color: theme.onAccent, fontSize: 16, fontWeight: '700' },
   modalSecondaryControls: { flexDirection: 'row-reverse', justifyContent: 'center', gap: 10, marginTop: 16, flexWrap: 'wrap' },
