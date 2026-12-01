@@ -312,8 +312,17 @@ function publicShow(row: {
   };
 }
 
-async function listShows() {
+/**
+ * Shows for the listener catalogue.
+ *
+ * `onlyPlayable` hides a show whose every episode failed its stream probe — the
+ * importer creates the show row first, so two shows sat at the top of the app
+ * reading "۰ اپیزود" with nothing behind them. The admin list passes `false` and
+ * still sees them.
+ */
+async function listShows(onlyPlayable = true) {
   const rows = await prisma.podcastShow.findMany({
+    ...(onlyPlayable ? { where: { episodes: { some: {} } } } : {}),
     include: { _count: { select: { episodes: true } } },
     orderBy: { createdAt: 'desc' },
     take: 200,
@@ -339,7 +348,7 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
   /* Admin read — one guarded call for the management screen. */
   app.get('/api/v1/admin/podcasts', async (req, reply) => {
     if (!(await requirePermission(req, PODCAST_MODULE, 'read'))) return reply.code(403).send({ error: 'unauthorized' });
-    const shows = await listShows();
+    const shows = await listShows(false);
     const rows = await prisma.podcastEpisode.findMany({ take: 1000 });
     return { shows, episodes: orderEpisodes(rows) };
   });

@@ -349,15 +349,15 @@ export const parseRadioJavanPost = (html: string, postUrl: string): RadioJavanPo
   const title = (by ? by[1] : ogTitle)
     .replace(/\s*-\s*(?:Single|EP|Remix)\s*$/i, '')
     .trim();
+  // The artist link arrives as `/artist/ali+pishtaz+&amp;+samir`: the `&` is the
+  // very character the old class excluded, so the capture stopped mid-name and a
+  // literal "&amp;" plus URL plus-signs ended up in the catalogue. Capture the
+  // whole segment, then turn `+` into a space and decode the entity.
+  const artistSegment = /play\.radiojavan\.com\/artist\/(?!radio)([^"'\\/]+)/.exec(html)?.[1] ?? '';
   const artist =
     (by
       ? by[2].trim()
-      : safeDecode(
-          (/play\.radiojavan\.com\/artist\/(?!radio)([^"'&/]+)/.exec(html)?.[1] ?? '').replace(
-            /\+/g,
-            ' ',
-          ),
-        ).trim()) || 'Unknown Artist';
+      : safeDecode(decodeEntities(artistSegment.replace(/\+/g, ' '))).trim()) || 'Unknown Artist';
   const cover = metaContent(html, 'image');
   return { slug, title: decodeEntities(title), artist: decodeEntities(artist), cover };
 };

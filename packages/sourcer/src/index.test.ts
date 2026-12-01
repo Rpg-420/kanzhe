@@ -757,3 +757,12 @@ test('show and episode pages expose their own artwork and titles', () => {
   assert.equal(rjPodcastStream('time-lapse-21'), 'https://host2.rjmedia-content.app/media/podcast/time-lapse-21/mp3_320.mp3');
   assert.equal(parseRadioJavanEpisode(epHtml, 'https://play.radiojavan.com/podcast/show/time-lapse'), null);
 });
+
+test('an artist link carrying &amp; and plus signs becomes a real name', () => {
+  // The page links /artist/ali+pishtaz+&amp;+samir and has no "by" in og:title.
+  const html = `<meta property="og:title" content="Some Song"/>
+                <a href="https://play.radiojavan.com/artist/ali+pishtaz+&amp;+samir">artist</a>
+                <meta property="og:image" content="https://assets.rjassets.com/a.jpg"/>`;
+  const post = parseRadioJavanPost(html, 'https://play.radiojavan.com/song/some-song');
+  assert.equal(post?.artist, 'ali pishtaz & samir');
+});

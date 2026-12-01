@@ -23,6 +23,7 @@ import {
   guessFormat,
   pickBestVariant,
   parseRadioJavanPost,
+  decodeEntities,
   safeDecode,
   songKey,
   splitArtistTitle,
@@ -171,8 +172,10 @@ export async function persist(opts: {
   }
   if (!a) return false;
 
-  const normalizedTitle = title.trim();
-  const normalizedArtist = artist.trim();
+  // Defensive: a source that forgets to decode leaves "&amp;" in the catalogue,
+  // where it poisons artist lookups and every URL built from the name.
+  const normalizedTitle = decodeEntities(title).trim();
+  const normalizedArtist = decodeEntities(artist).trim();
   const baseSlug = slugify(`${normalizedArtist}-${normalizedTitle}`, source.slice(0, 4));
   const searchText = buildTrackSearchText(normalizedTitle, normalizedArtist);
   // Identity is `@@unique([title, artistName])`, not the slug: upserting by slug
