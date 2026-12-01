@@ -121,6 +121,39 @@ const cleanFragment = (text: string | null | undefined): string =>
  * than by walking the table. The two callers used to carry their own copy of
  * this; a bot that folded differently silently answered "nothing found".
  */
+
+/**
+ * Consonant skeleton that both scripts fold to.
+ *
+ * `searchText` pairs Latin text with a *Persian respelling*, and that respelling
+ * is a naive letter map — "Moein" became "موین", so the query "معین" matched
+ * nothing. A consonant-only form removes the vowels that differ between the two
+ * spellings (m-n is m-n for مویین, معین and Moein) and survives doubled letters,
+ * so one arm matches both scripts without a name dictionary.
+ */
+const PERSIAN_CONSONANTS: Record<string, string> = {
+  'ا': '', 'آ': '', 'أ': '', 'إ': '', 'ء': '', 'ع': '', 'و': '', 'ی': '', 'ي': '', 'ئ': '',
+  'ب': 'b', 'پ': 'p', 'ت': 't', 'ث': 's', 'ج': 'j', 'چ': 'ch', 'ح': 'h', 'خ': 'kh',
+  'د': 'd', 'ذ': 'z', 'ر': 'r', 'ز': 'z', 'ژ': 'zh', 'س': 's', 'ش': 'sh', 'ص': 's',
+  'ض': 'z', 'ط': 't', 'ظ': 'z', 'غ': 'gh', 'ف': 'f', 'ق': 'gh', 'ک': 'k', 'ك': 'k',
+  'گ': 'g', 'ل': 'l', 'م': 'm', 'ن': 'n', 'ه': 'h',
+};
+
+export function foldConsonants(text: string): string {
+  let mapped = '';
+  for (const ch of text.toLowerCase()) {
+    const persian = PERSIAN_CONSONANTS[ch];
+    if (persian !== undefined) mapped += persian;
+    else if (/[a-z]/.test(ch)) mapped += ch;
+    else mapped += ' ';
+  }
+  return mapped
+    .split(/\s+/)
+    .map((word) => word.replace(/[aeiouy]/g, '').replace(/(.)\1+/g, '$1'))
+    .filter((word) => word.length > 0)
+    .join(' ');
+}
+
 export function trackSearchArms(raw: string): Prisma.TrackWhereInput[] {
   const qNorm = normalizeFa(raw);
   const qSkel = skeleton(raw);
@@ -133,6 +166,10 @@ export function trackSearchArms(raw: string): Prisma.TrackWhereInput[] {
   // A 2-char skeleton matches half the table; the trigram index needs 3.
   if (qSkel.length >= 3) or.push({ searchText: { contains: qSkel } });
   if (qLatin.length >= 3 && qLatin !== qSkel) or.push({ searchText: { contains: qLatin } });
+  // Cross-script: "معین" and "Moein" both fold to "mn".
+  const qFold = foldConsonants(raw);
+  // "معین" folds to "mn": short, but it is the whole point of the arm.
+  if (qFold.length >= 2) or.push({ searchFold: { contains: qFold } });
   return or;
 }
 

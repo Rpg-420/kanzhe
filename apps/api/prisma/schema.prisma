@@ -189,6 +189,8 @@ model Track {
    * Folded title+artist corpus for search (Persian skeleton + latin respelling).
    */
   searchText        String?
+  /** Consonant skeleton shared by Persian and Latin spellings (see foldConsonants). */
+  searchFold        String?
   isFeatured        Boolean          @default(false)
   createdAt         DateTime         @default(now())
   playEvents        PlayEvent[]
