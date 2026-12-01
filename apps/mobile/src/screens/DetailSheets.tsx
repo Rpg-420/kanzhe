@@ -383,9 +383,17 @@ export function DetailSheetModal({
                       backgroundColor: active ? theme.accentSoft : pressed ? theme.surfaceElevated : 'transparent',
                     })}
                   >
-                    <Text style={{ width: 20, ...typeStyle(TYPE.micro), color: active ? theme.accent : theme.muted, textAlign: 'center' }}>
-                      {active ? '▶' : toPersianDigits(idx + 1)}
-                    </Text>
+                    {/* A `▶` glyph is clipped by its own advance width in the number
+                        column and reads as a smudge; a real icon sits where it should. */}
+                    {active ? (
+                      <View style={{ width: 20, alignItems: 'center' }}>
+                        <Ionicons name="volume-medium" size={15} color={theme.accent} />
+                      </View>
+                    ) : (
+                      <Text style={{ width: 20, ...typeStyle(TYPE.micro), color: theme.muted, textAlign: 'center' }}>
+                        {toPersianDigits(idx + 1)}
+                      </Text>
+                    )}
                     <CoverArt uri={absoluteUrl(item.coverUrl)} size={44} radius={RADIUS.xs} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text numberOfLines={1} style={{ ...typeStyle(TYPE.bodyStrong), color: active ? theme.accent : theme.fg, textAlign: alignStart }}>

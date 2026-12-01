@@ -81,6 +81,13 @@ export function usePlayback({
 
   // These helpers close over the token / user and therefore change identity on
   // a refresh. Reading them through refs keeps that out of the sound's deps.
+  // The already-resolved current Track (catalogue row, else the queue entry).
+  // App resolves it; the loader used to look only in `tracksRef`, so a queue that
+  // came from a playlist — rows the catalogue list does not hold — found nothing,
+  // returned early, and left the previous sound playing under a new now-playing row.
+  const currentTrackRef = useRef(current);
+  useEffect(() => { currentTrackRef.current = current; }, [current]);
+
   const authRef = useRef(authHeaders);
   const sendRef = useRef(queueOrSend);
   const announceRef = useRef(announce);
@@ -148,7 +155,7 @@ export function usePlayback({
       soundRef.current = null;
       return;
     }
-    const track = tracksRef.current.find((x) => x.id === currentId);
+    const track = currentTrackRef.current ?? tracksRef.current.find((x) => x.id === currentId);
     if (!track) return;
     let cancelled = false;
     void (async () => {

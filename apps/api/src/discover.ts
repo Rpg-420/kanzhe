@@ -15,6 +15,7 @@ import { fetch as undiciFetch } from 'undici';
 import type { FastifyInstance } from 'fastify';
 import { SOURCES, extractMp3s, parseJioSaavnItem, parseDeezerItem, USER_AGENT, type ExternalStreamTrack } from '@jamiomusic/sourcer';
 import { prisma } from './db';
+import { ensureCachedAudio, serveCachedAudio } from './audio-cache';
 import { slugify, probeStream, publicTrack } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
 import { userFromRequest } from './auth';
@@ -1629,15 +1630,19 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
    *     bytes and no re-encode, but expo-av rejects the stream on the device
    *     (no duration in the init segment), so it is opt-in.
    */
-  async function streamAudioViaFfmpeg(url: string, reply: any): Promise<boolean> {
-    const wantFmp4 = (process.env.JAMIO_STREAM_FORMAT?.trim() || 'mp3').toLowerCase() === 'fmp4';
-    if (wantFmp4 && await pipeThroughFfmpeg(url, reply, ['-c:a', 'copy', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov', '-'], 'audio/mp4')) {
-      return true;
-    }
-    // JAMIO_STREAM_BITRATE lets a small self-host trade quality for bandwidth
-    // (e.g. '128k' on a metered connection); anything malformed falls back.
+  /**
+   * Transcode to a cached file first, then serve it with byte ranges.
+   *
+   * A live ffmpeg pipe answers 200 with no length and no ranges, which Android
+   * reads as an endless stream: no duration, no progress, no seek — the file
+   * "plays" and stays at 0:00. One transcode per track buys a normal file that a
+   * player can seek in, and a replay never pays for the transcode again.
+   */
+  async function streamAudioViaFfmpeg(url: string, req: { headers: Record<string, unknown> }, reply: any): Promise<boolean> {
     const configured = process.env.JAMIO_STREAM_BITRATE?.trim() || '';
     const bitrate = /^\d{2,3}k$/.test(configured) ? configured : '192k';
+    const cached = await ensureCachedAudio(url, url, ['-c:a', 'mp3', '-b:a', bitrate, '-f', 'mp3']).catch(() => null);
+    if (cached && await serveCachedAudio(cached, req, reply)) return true;
     return pipeThroughFfmpeg(url, reply, ['-c:a', 'mp3', '-b:a', bitrate, '-f', 'mp3', '-'], 'audio/mpeg');
   }
 
@@ -1705,7 +1710,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     if (/mpegurl|m3u8/i.test(type)) {
       // The manifest is useless to the client; ffmpeg re-reads it itself.
       try { await upstream.body?.cancel(); } catch { /* ignore */ }
-      return streamAudioViaFfmpeg(url, reply);
+      return streamAudioViaFfmpeg(url, req, reply);
     }
     reply.code(upstream.status);
     for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
