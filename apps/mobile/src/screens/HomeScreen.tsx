@@ -220,7 +220,21 @@ export function HomeScreen({
       : hour < 21
         ? { key: 'evening', prompt: 'جاده و رانندگی عصرگاهی', label: lang === 'fa' ? 'میکس جاده عصر' : 'Evening Drive Mix', icon: 'car-outline' as const }
         : { key: 'night', prompt: 'آرامش و دلتنگی شبانه فارسی', label: lang === 'fa' ? 'میکس آرامش شبانه' : 'Late Night Chill Mix', icon: 'moon-outline' as const };
-  const quickPicks = tracks.slice(0, 6);
+  // Six rows of the same album used to fill this grid — six identical covers and
+  // six near-identical titles. One card per album (or per artist when the row has
+  // no album) reads like a shelf instead of a duplicate list.
+  const quickPicks = useMemo(() => {
+    const seen = new Set<string>();
+    const picks: Track[] = [];
+    for (const track of tracks) {
+      const key = (track.albumTitle || track.title || track.id).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      picks.push(track);
+      if (picks.length === 6) break;
+    }
+    return picks;
+  }, [tracks]);
   const shelfTracks = trending.length > 0 ? trending : tracks.slice(0, 10);
 
   return (

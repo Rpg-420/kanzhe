@@ -3,7 +3,6 @@
  * Separates Persian (fa, RTL) and English (en, LTR) completely with zero mixing.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { I18nManager } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { normalizePersian, toPersianDigits } from './persian';
 
@@ -251,12 +250,14 @@ export function AppLangProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<AppLangContextValue>(() => {
     const isRTL = lang === 'fa';
-    const needFlip = isRTL !== I18nManager.isRTL;
+    // Direction is owned by the containers (`direction: 'rtl'` on the root and on
+    // every modal), so a row is a row: reversing again here produced double-flips
+    // wherever a nested view already inherited the direction.
     return {
       lang,
       setLang,
       isRTL,
-      rowDir: needFlip ? 'row-reverse' : 'row',
+      rowDir: 'row' as const,
       alignStart: isRTL ? 'right' : 'left',
       m: STRINGS[lang],
       num: (v) => (isRTL ? toPersianDigits(v) : String(v)),
@@ -267,15 +268,25 @@ export function AppLangProvider({ children }: { children: React.ReactNode }) {
   return <AppLangContext.Provider value={value}>{children}</AppLangContext.Provider>;
 }
 
+
+/**
+ * Yoga direction for a container.
+ *
+ * The app is Persian-first, so the *root* — not each row — decides the reading
+ * direction: every `flexDirection: 'row'` inside then lays out right-to-left, and
+ * padding/absolute offsets follow too. Doing it per-row was the reason some
+ * panels mirrored and others did not.
+ */
+export const directionStyle = (rtl: boolean) => ({ direction: rtl ? 'rtl' : 'ltr' } as const);
+
 export function useAppLang(): AppLangContextValue {
   const ctx = useContext(AppLangContext);
   if (!ctx) {
-    const needFlip = !I18nManager.isRTL;
     return {
       lang: 'fa',
       setLang: () => {},
       isRTL: true,
-      rowDir: needFlip ? 'row-reverse' : 'row',
+      rowDir: 'row' as const,
       alignStart: 'right',
       m: STRINGS.fa,
       num: toPersianDigits,

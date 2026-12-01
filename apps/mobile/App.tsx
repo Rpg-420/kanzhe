@@ -36,7 +36,7 @@ import { PodcastsScreen } from './src/screens/PodcastsScreen';
 import { SocialProfileScreen } from './src/screens/SocialProfileScreen';
 import { DetailSheetModal, type DetailTarget } from './src/screens/DetailSheets';
 import { MobileAdminSheet } from './src/screens/MobileAdminSheet';
-import { AppLangProvider } from './src/i18n';
+import { AppLangProvider, directionStyle, useAppLang } from './src/i18n';
 import type { PartyQueueEntry } from './src/RoomPanel';
 import { bootstrapRTL } from './src/rtl';
 import { MOBILE_STRINGS, tr } from './src/strings';
@@ -1272,8 +1272,14 @@ export default function App() {
 
 function ThemedShellRoot({ children }: { children: React.ReactNode }) {
   const { theme, mode, revision } = useAppTheme();
+  const { isRTL } = useAppLang();
+  // The root owns the direction: every row inside inherits it, so the screens no
+  // longer have to mirror themselves one by one.
   return (
-    <View key={revision} style={[s.root, { backgroundColor: theme.bg, paddingHorizontal: 0, paddingTop: 40 }]}>
+    <View
+      key={revision}
+      style={[s.root, directionStyle(isRTL), { backgroundColor: theme.bg, paddingHorizontal: 0, paddingTop: 40 }]}
+    >
       <StatusBar style={mode === 'light' ? 'dark' : 'light'} />
       {children}
     </View>

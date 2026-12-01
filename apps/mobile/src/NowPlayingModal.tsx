@@ -38,7 +38,7 @@ import {
 import { CoverArt } from './CoverArt';
 import { downloadTrackDirect } from './direct-downloads';
 import { EqualizerBars } from './EqualizerBars';
-import { useAppLang } from './i18n';
+import { directionStyle, useAppLang } from './i18n';
 import { formatPersianTime, normalizePersian, toPersianDigits } from './persian';
 import { splitCreditLine } from './credits';
 import { QueueSheetModal } from './QueueSheetModal';
@@ -131,7 +131,7 @@ export function NowPlayingModal({
   playlists = [],
   authHeaders,
 }: NowPlayingModalProps) {
-  const { lang, rowDir, alignStart: dynAlign, m, num, text } = useAppLang();
+  const { lang, isRTL, rowDir, alignStart: dynAlign, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
   // One player, one accent: a per-track colour made the same screen look like a
   // different app on every song (and fought the app's own accent elsewhere).
@@ -379,7 +379,7 @@ export function NowPlayingModal({
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <LinearGradient colors={ambientPaletteFor(track.id + track.artistName, theme)} style={styles.root}>
+      <LinearGradient colors={ambientPaletteFor(track.id + track.artistName, theme)} style={[styles.root, directionStyle(isRTL)]}>
         {/* Minimal Luxury Top Bar */}
         <View style={[styles.header, { flexDirection: rowDir }]}>
           <Pressable

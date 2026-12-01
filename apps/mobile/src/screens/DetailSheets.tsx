@@ -26,7 +26,7 @@ import type { Track } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import { downloadTrackDirect } from '../direct-downloads';
-import { useAppLang } from '../i18n';
+import { directionStyle, useAppLang } from '../i18n';
 import { normalizePersian, toPersianDigits } from '../persian';
 import { splitCreditLine } from '../credits';
 import { useAppTheme } from '../theme';
@@ -75,7 +75,7 @@ export function DetailSheetModal({
   onPlayShuffle,
   onOpenTarget,
 }: DetailSheetModalProps) {
-  const { rowDir, alignStart } = useAppLang();
+  const { isRTL, rowDir, alignStart } = useAppLang();
   const { theme } = useAppTheme();
   const [loading, setLoading] = useState(false);
   const [artistInfo, setArtistInfo] = useState<ArtistInfo | null>(null);
@@ -289,7 +289,7 @@ export function DetailSheetModal({
 
   return (
     <Modal visible={Boolean(target)} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <View style={[{ flex: 1, backgroundColor: theme.bg }, directionStyle(isRTL)]}>
         <LinearGradient colors={[theme.accentSoft, theme.bg]} style={StyleSheet.absoluteFill} />
 
         {/* Header */}

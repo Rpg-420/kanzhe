@@ -18,7 +18,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { apiUrl } from '../config';
 import { authHeader } from '../api';
-import { useAppLang } from '../i18n';
+import { directionStyle, useAppLang } from '../i18n';
 import { useAppTheme, type Theme } from '../theme';
 
 interface Stats {
@@ -42,7 +42,7 @@ export interface ListeningStatsModalProps {
 const WINDOWS = [7, 30, 90] as const;
 
 export function ListeningStatsModal({ visible, onClose, token, onOpenRecap }: ListeningStatsModalProps) {
-  const { lang, rowDir, alignStart, num } = useAppLang();
+  const { lang, isRTL, rowDir, alignStart, num } = useAppLang();
   const { theme } = useAppTheme();
   const fa = lang === 'fa';
   const [days, setDays] = useState<number>(30);
@@ -69,7 +69,7 @@ export function ListeningStatsModal({ visible, onClose, token, onOpenRecap }: Li
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <View style={styles.root}>
+      <View style={[styles.root, directionStyle(isRTL)]}>
         <View style={[styles.header, { flexDirection: rowDir }]}>
           <Pressable onPress={onClose} hitSlop={12} style={styles.iconBtn}>
             <Ionicons name="chevron-down" size={22} color={theme.fg} />
