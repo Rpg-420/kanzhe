@@ -247,7 +247,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse') => StyleSheet
   scroll: { flex: 1 },
   // The mini player floats above the list; reserve its height so the last
   // row is not hidden underneath it.
-  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 118, gap: 14 },
+  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 152, gap: 14 },
   headerRow: { alignItems: 'center' },
   heading: { color: theme.fg, fontSize: 24, fontWeight: '800' },
   backBtn: {

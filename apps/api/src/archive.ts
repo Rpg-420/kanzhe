@@ -142,7 +142,7 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
     const take = Math.min(Math.max(Number(q.limit) || 30, 1), 100);
     const skip = Math.max(Number(q.offset) || 0, 0);
 
-    const where: Prisma.TrackWhereInput = { albumTitle: { not: null } };
+    const where: Prisma.TrackWhereInput = { albumTitle: { not: null }, hiddenFromPublic: false };
     if (q.search?.trim()) {
       const term = q.search.trim();
       where.OR = [
@@ -150,6 +150,15 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
         { artistName: { contains: term, mode: 'insensitive' } },
       ];
     }
+
+    // The client shows a count next to the shelf; it needs the real total, not the
+    // length of the page it happened to request.
+    const totalRows = await prisma.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*)::bigint AS n FROM (
+        SELECT DISTINCT "albumTitle", "artistName" FROM "Track"
+        WHERE "albumTitle" IS NOT NULL AND "hiddenFromPublic" = false
+      ) AS albums
+    `;
 
     const grouped = await prisma.track.groupBy({
       by: ['albumTitle', 'artistName', 'artistId'],
@@ -174,7 +183,7 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
         totalDuration: g._sum.duration ?? 0,
       }));
 
-    return { albums, limit: take, offset: skip };
+    return { albums, total: Number(totalRows[0]?.n ?? albums.length), limit: take, offset: skip };
   });
 
   /** Single Album detail view: metadata + ordered tracks. */

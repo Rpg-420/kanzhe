@@ -669,7 +669,7 @@ const createStyles = (theme: Theme) => StyleSheet.create({
   scroll: { flex: 1 },
   // The mini player floats over the list, so the list has to reserve its height
   // or the last row lives underneath it.
-  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 118, gap: 14 },
+  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 152, gap: 14 },
   heading: { color: theme.fg, fontSize: 24, fontWeight: '800' },
   subHeading: { color: theme.fg, fontSize: 16, fontWeight: '700' },
   modeRow: { gap: 8 },

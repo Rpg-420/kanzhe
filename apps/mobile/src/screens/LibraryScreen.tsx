@@ -84,6 +84,8 @@ export function LibraryScreen({
   const [sub, setSub] = useState<LibrarySubTab>('playlists');
   /** Album shelf: the API groups tracks by album title, so this is the whole archive. */
   const [albums, setAlbums] = useState<Array<{ albumTitle: string; artistName: string; coverUrl: string | null; trackCount: number }>>([]);
+  /** Server-side count: the page holds 60, the archive holds hundreds. */
+  const [albumTotal, setAlbumTotal] = useState(0);
   const [albumsLoading, setAlbumsLoading] = useState(false);
   const albumTile = Math.floor((Dimensions.get('window').width - 32 - 12) / 2);
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -99,10 +101,15 @@ export function LibraryScreen({
   useEffect(() => {
     let active = true;
     setAlbumsLoading(true);
-    void fetch(apiUrl('/api/v1/albums?limit=60'))
+    void fetch(apiUrl('/api/v1/albums?limit=100'))
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { albums?: Array<{ albumTitle: string; artistName: string; coverUrl: string | null; trackCount: number }> } | null) => {
-        if (active && Array.isArray(d?.albums)) setAlbums(d.albums);
+      .then((d: {
+        albums?: Array<{ albumTitle: string; artistName: string; coverUrl: string | null; trackCount: number }>;
+        total?: number;
+      } | null) => {
+        if (!active) return;
+        if (Array.isArray(d?.albums)) setAlbums(d.albums);
+        if (typeof d?.total === 'number') setAlbumTotal(d.total);
       })
       .catch(() => {})
       .finally(() => { if (active) setAlbumsLoading(false); });
@@ -115,7 +122,7 @@ export function LibraryScreen({
     }
     if (sub === 'albums' && albums.length === 0) {
       setAlbumsLoading(true);
-      void fetch(apiUrl('/api/v1/albums?limit=60'))
+      void fetch(apiUrl('/api/v1/albums?limit=100'))
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { albums?: Array<{ albumTitle: string; artistName: string; coverUrl: string | null; trackCount: number }> } | null) => {
           if (Array.isArray(d?.albums)) setAlbums(d.albums);
@@ -127,7 +134,7 @@ export function LibraryScreen({
 
   const tabs: Array<{ key: LibrarySubTab; label: string }> = [
     { key: 'playlists', label: `${m.subPlaylists} (${num(playlists.length)})` },
-    { key: 'albums', label: `${lang === 'fa' ? 'آلبوم‌ها' : 'Albums'} (${num(albums.length)})` },
+    { key: 'albums', label: `${lang === 'fa' ? 'آلبوم‌ها' : 'Albums'} (${num(albumTotal || albums.length)})` },
     { key: 'likes', label: `${m.subLikes} (${num(likedTracks.length)})` },
     { key: 'offline', label: `${m.subOffline} (${num(pinnedTracks.length)})` },
     { key: 'downloads', label: `${m.subDownloads} (${num(directFiles.length)})` },
