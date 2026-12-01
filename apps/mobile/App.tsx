@@ -1020,6 +1020,13 @@ export default function App() {
                   const q = list.length > 0 ? list : [];
                   const idx = Math.max(0, q.findIndex((t) => t.id === trackId));
                   if (q.length === 0) return;
+                  // Re-tapping the episode that just finished must restart it, not
+                  // re-select the same index and leave the deck parked at the end.
+                  if (currentId === trackId) {
+                    seekTo(0);
+                    engine.play();
+                    return;
+                  }
                   engine.setQueue(q, idx);
                   engine.play();
                 }}

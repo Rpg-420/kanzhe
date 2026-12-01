@@ -612,9 +612,6 @@ export function NowPlayingModal({
               )}
               <Text style={styles.timeText}>{formatDuration(Math.floor(clock.durationMs / 1000), LOCALE)}</Text>
             </View>
-            <Text style={{ color: '#8a8a8a', fontSize: 10, textAlign: 'center' }}>
-              {`dbg id=${track.id} dur=${track.duration ?? 'null'} posMs=${clock.positionMs} durMs=${clock.durationMs} stream=${track.streamUrl ? track.streamUrl.slice(-24) : 'none'}`}
-            </Text>
           </View>
 
           <View style={styles.controlsRow}>

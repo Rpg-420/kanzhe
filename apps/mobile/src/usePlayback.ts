@@ -206,9 +206,15 @@ export function usePlayback({
           // parsed — a podcast proxied from Radio Javan can stay at 0 for the whole
           // first seconds. `??` kept the 0, so the scrubber showed 0:00/0:00 and the
           // timeline never moved. Keep the duration the track already knows.
-          const reportedDuration = st.durationMillis && st.durationMillis > 0
-            ? st.durationMillis
-            : snapshotRef.current.durationMs;
+          // The engine reports sub-second placeholders (1 ms) while a proxied mp3 is
+          // still being parsed. Trusting it made the scrubber compute 0/1ms → a full
+          // bar and a 0:00 duration. When the track already knows its length, that
+          // number wins until the engine reports something comparable.
+          const knownDurationMs = Math.max(0, (track.duration ?? 0) * 1000);
+          const engineDurationMs = st.durationMillis && st.durationMillis > 1000 ? st.durationMillis : 0;
+          const reportedDuration = knownDurationMs > 0
+            ? knownDurationMs
+            : engineDurationMs || snapshotRef.current.durationMs;
           if (secs !== lastEngineSecond.current || reportedDuration !== snapshotRef.current.durationMs) {
             emitPosition({ positionMs: ms, durationMs: reportedDuration });
           }
@@ -294,6 +300,11 @@ export function usePlayback({
     void (async () => {
       const st = await sound.getStatusAsync();
       if (!st.isLoaded) return;
+      // A finished episode sits at the very end; pressing play there moved nothing
+      // because expo-av refuses to "play" a completed deck. Rewind first.
+      if (playing && !st.isPlaying && st.durationMillis && st.positionMillis >= st.durationMillis - 750) {
+        await sound.setPositionAsync(0);
+      }
       if (playing && !st.isPlaying) await sound.playAsync();
       else if (!playing && st.isPlaying) await sound.pauseAsync();
     })().catch(() => undefined);
