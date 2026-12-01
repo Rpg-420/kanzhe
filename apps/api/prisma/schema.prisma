@@ -135,6 +135,13 @@ model Track {
   artistId          String?
   artist            Artist?          @relation(fields: [artistId], references: [id], onDelete: SetNull)
   credits           TrackArtist[]
+  /**
+   * Set by scripts/quarantine-unplayable.ts when the file behind the row cannot be
+   * fetched. The row stays (a dead link is a fact about the catalogue, not a
+   * reason to lose the metadata) but it is hidden from every public list.
+   */
+  hiddenFromPublic  Boolean          @default(false)
+  hiddenReason      String?
   albumTitle        String?
   trackNumber       Int?
   discNumber        Int?

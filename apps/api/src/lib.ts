@@ -57,7 +57,16 @@ export function asBool(value: unknown, fallback = false): boolean {
  * payload, and it has its own endpoint (`GET /tracks/:id/waveform`), so the
  * public track shape is unchanged by the profile being cached.
  */
-export const TRACK_SECRET_KEYS = ['sourceUrl', 'searchText', 'sourceId', 'syncedLyrics', 'waveform'] as const;
+export const TRACK_SECRET_KEYS = [
+  'sourceUrl',
+  'searchText',
+  'sourceId',
+  'syncedLyrics',
+  'waveform',
+  // Quarantine bookkeeping: a client never needs to know a row is hidden.
+  'hiddenFromPublic',
+  'hiddenReason',
+] as const;
 
 export function publicTrack<T extends object>(track: T): T {
   const copy = { ...track } as Record<string, unknown>;
@@ -65,13 +74,22 @@ export function publicTrack<T extends object>(track: T): T {
   return copy as T;
 }
 
+/**
+ * A quarantined row is filtered, not deleted: the metadata is still true, the file
+ * behind it is not. Every public list goes through here, so one check covers the
+ * rails, search, artist pages, playlists and radio.
+ */
 export function publicTracks<T extends object>(tracks: T[]): T[] {
-  return tracks.map((track) => publicTrack(track));
+  return tracks
+    .filter((track) => (track as { hiddenFromPublic?: boolean }).hiddenFromPublic !== true)
+    .map((track) => publicTrack(track));
 }
 
 /** The subset of a Track row any client may receive (same keys publicTrack keeps). */
 export const TRACK_PUBLIC_SELECT = {
   id: true,
+  /** Fetched so publicTracks() can drop it, then stripped by publicTrack(). */
+  hiddenFromPublic: true,
   slug: true,
   title: true,
   artistName: true,
