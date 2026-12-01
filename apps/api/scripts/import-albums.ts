@@ -19,6 +19,8 @@ import { slugify } from '../src/lib';
  */
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const addMissing = !process.argv.includes('--no-add');
+/** Walk artists with no tracks yet — their albums are the point. */
+const includeEmpty = process.argv.includes('--all');
 const artistsLimit = Math.max(1, Number(args[0] ?? 300));
 /** Walk the list in windows: a second run continues where the first stopped. */
 const artistsSkip = Math.max(0, Number(args[2] ?? 0));
@@ -155,10 +157,12 @@ async function importAlbum(albumSlug: string, counters: Counters): Promise<void>
 }
 
 async function main(): Promise<void> {
+  // `--all` walks artists the catalogue has NO tracks for, which is the other half
+  // of the archive: an artist that exists but plays nothing is worse than a gap.
   const artists = await db.artist.findMany({
-    where: { tracks: { some: { source: 'radiojavan' } } },
+    where: includeEmpty ? {} : { tracks: { some: { source: 'radiojavan' } } },
     select: { name: true, slug: true, _count: { select: { tracks: true } } },
-    orderBy: { tracks: { _count: 'desc' } },
+    orderBy: includeEmpty ? { tracks: { _count: 'asc' } } : { tracks: { _count: 'desc' } },
     skip: artistsSkip,
     take: artistsLimit,
   });
