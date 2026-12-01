@@ -16,6 +16,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest, type AuthedUser } from './auth';
+import { streamRemote } from './stream';
 
 type Failure = { ok: false; error: string };
 
@@ -182,6 +183,24 @@ export async function registerPodcastPlaybackRoutes(app: FastifyInstance) {
     return { subscribed: false, showId: id };
   });
 
+  /**
+   * Stream an episode through this server.
+   *
+   * Episode audio lives on the source's media host (`host2.rjmedia-content.app`),
+   * and a listener whose network cannot reach that host hears nothing — the same
+   * reason their cover art did not load. The play route hands out this path so the
+   * bytes come from the API the app already talks to.
+   */
+  app.get('/api/v1/podcasts/:id/episodes/:episodeId/stream', async (req, reply) => {
+    const { id, episodeId } = req.params as { id: string; episodeId: string };
+    const episode = await prisma.podcastEpisode.findFirst({
+      where: { id: episodeId, showId: id },
+      select: { streamUrl: true },
+    });
+    if (!episode?.streamUrl) return reply.code(404).send({ error: 'قسمت یافت نشد.' });
+    return streamRemote(reply, episode.streamUrl, req.headers.range, req.ip);
+  });
+
   app.get('/api/v1/podcasts/:id/episodes/:episodeId/play', async (req, reply) => {
     const user = await sessionUser(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
@@ -221,7 +240,9 @@ export async function registerPodcastPlaybackRoutes(app: FastifyInstance) {
         artistId: null,
         coverUrl: episode.coverUrl ?? show?.coverUrl ?? null,
         albumTitle: show?.title ?? null,
-        streamUrl: episode.streamUrl,
+        // Through this server, not straight at the source host: the client's
+        // network is exactly what could not reach that host.
+        streamUrl: `/api/v1/podcasts/${encodeURIComponent(episode.showId)}/episodes/${encodeURIComponent(episode.id)}/stream`,
         duration: episode.duration ?? 0,
         qualityBitrate: 320,
         source: 'PODCAST',

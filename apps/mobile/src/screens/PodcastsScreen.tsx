@@ -129,13 +129,13 @@ export function PodcastsScreen({
       artistName: show.author || show.title,
       albumTitle: show.title,
       coverUrl: show.coverUrl ?? '',
-      // The API stores the episode's real file in `streamUrl` (Radio Javan's media
-      // host). A relative path is resolved against the API base; an episode with
-      // no URL at all stays unplayable instead of 404-ing later.
-      streamUrl: (() => {
-        const raw = ep.streamUrl ?? ep.audioUrl ?? '';
-        return raw.startsWith('/') ? absoluteUrl(raw) : raw;
-      })(),
+      // Play through this server, never straight at the source host: the file
+      // lives on Radio Javan's media domain, which a listener's network may not
+      // reach at all (the same reason their artwork would not load). The API
+      // proxies the bytes and forwards Range, so seeking still works.
+      streamUrl: ep.streamUrl || ep.audioUrl
+        ? absoluteUrl(`/api/v1/podcasts/${encodeURIComponent(show.id)}/episodes/${encodeURIComponent(ep.id)}/stream`)
+        : '',
       duration: ep.duration ?? ep.durationSeconds ?? 0,
       qualityBitrate: 128,
       source: 'LOCAL',

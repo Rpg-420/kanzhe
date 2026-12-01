@@ -125,7 +125,7 @@ function guarded(source: Readable, onFatal: () => void): { stream: Transform; st
   return { stream, stop: () => clearTimeout(timer) };
 }
 
-async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHeader: string | undefined, ip: string) {
+export async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHeader: string | undefined, ip: string) {
   if (activeStreams >= MAX_CONCURRENT_STREAMS) {
     return reply.code(503).header('retry-after', '5').send({ error: 'too many concurrent streams' });
   }
