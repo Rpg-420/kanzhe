@@ -981,6 +981,7 @@ export default function App() {
                 onOpenArtist={(artistName, artistId) => setDetailTarget({ kind: 'artist', artistName, artistId })}
                 onOpenPlaylist={(playlistId, playlistName) => setDetailTarget({ kind: 'playlist', playlistId, playlistName })}
                 onRefresh={reloadTracks}
+                token={token}
               />
             )}
 

@@ -12,6 +12,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import type { Track } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl } from '../config';
+import { authHeader } from '../api';
 import { CoverArt } from '../CoverArt';
 import { useAppLang } from '../i18n';
 import { loadRecentHistory, subscribeRecentHistory } from '../recent-history';
@@ -64,6 +65,8 @@ export interface HomeScreenProps {
   onOpenArtist?: (artistName: string, artistId?: string | null) => void;
   onOpenPlaylist?: (playlistId: string, playlistName: string) => void;
   onRefresh?: () => Promise<void>;
+  /** Present when signed in: the personal rails are read from the listener's history. */
+  token?: string | null;
 }
 
 export function HomeScreen({
@@ -78,16 +81,37 @@ export function HomeScreen({
   onOpenArtist,
   onOpenPlaylist,
   onRefresh,
+  token,
 }: HomeScreenProps) {
   const { lang, rowDir, alignStart: dynAlign, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
   const styles = useMemo(() => createStyles(theme, rowDir), [theme, rowDir]);
   const [trending, setTrending] = useState<Track[]>([]);
+  const [continueRails, setContinueRails] = useState<Track[]>([]);
+  const [forYou, setForYou] = useState<Track[]>([]);
   const [newAlbums, setNewAlbums] = useState<AlbumCard[]>([]);
   const [smartPlaylists, setSmartPlaylists] = useState<SmartPlaylistCard[]>([]);
   const [artists, setArtists] = useState<HomeArtistCard[]>([]);
   const [radioStations, setRadioStations] = useState<RadioStationCard[]>([]);
   const [filter, setFilter] = useState<HomeFilter>('all');
+
+  useEffect(() => {
+    if (!token) {
+      setContinueRails([]);
+      setForYou([]);
+      return;
+    }
+    let active = true;
+    void fetch(apiUrl('/api/v1/me/rails'), { headers: { ...authHeader(token) } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d: { continue?: Track[]; forYou?: Track[] } | null) => {
+        if (!active || !d) return;
+        setContinueRails(Array.isArray(d.continue) ? d.continue : []);
+        setForYou(Array.isArray(d.forYou) ? d.forYou : []);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [token]);
   const [aiBusy, setAiBusy] = useState(false);
   const [activeMood, setActiveMood] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState('');
@@ -399,6 +423,43 @@ export function HomeScreen({
                 <Text numberOfLines={1} style={[styles.artSub, { textAlign: dynAlign }]}>
                   {st.currentTrack ? text(st.currentTrack.title) : (lang === 'fa' ? st.subtitleFa : st.subtitleEn)}
                 </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      )}
+
+      {/* Personal rails — the listener's own history, before anything editorial */}
+      {continueRails.length > 0 && (
+        <View style={styles.section}>
+          <View style={[styles.sectionHeader, { flexDirection: rowDir }]}>
+            <Ionicons name="play-circle-outline" size={18} color={theme.accent} />
+            <Text style={styles.sectionTitle}>{lang === 'fa' ? 'ادامه بده' : 'Pick up where you left'}</Text>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.carousel, { flexDirection: rowDir }]}>
+            {continueRails.map((t) => (
+              <Pressable key={`cont-${t.id}`} onPress={() => onPlayTrack(t, continueRails)} style={styles.artCard}>
+                <CoverArt uri={absoluteUrl(t.coverUrl)} size={142} radius={12} />
+                <Text numberOfLines={1} style={[styles.artTitle, { textAlign: dynAlign }]}>{text(t.title)}</Text>
+                <Text numberOfLines={1} style={[styles.artSub, { textAlign: dynAlign }]}>{text(t.artistName)}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      )}
+
+      {forYou.length > 0 && (
+        <View style={styles.section}>
+          <View style={[styles.sectionHeader, { flexDirection: rowDir }]}>
+            <Ionicons name="sparkles" size={18} color={theme.accent} />
+            <Text style={styles.sectionTitle}>{lang === 'fa' ? 'برای تو' : 'For you'}</Text>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.carousel, { flexDirection: rowDir }]}>
+            {forYou.map((t) => (
+              <Pressable key={`foryou-${t.id}`} onPress={() => onPlayTrack(t, forYou)} style={styles.artCard}>
+                <CoverArt uri={absoluteUrl(t.coverUrl)} size={142} radius={12} />
+                <Text numberOfLines={1} style={[styles.artTitle, { textAlign: dynAlign }]}>{text(t.title)}</Text>
+                <Text numberOfLines={1} style={[styles.artSub, { textAlign: dynAlign }]}>{text(t.artistName)}</Text>
               </Pressable>
             ))}
           </ScrollView>
