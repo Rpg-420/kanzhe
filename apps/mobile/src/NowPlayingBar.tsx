@@ -153,9 +153,7 @@ export function NowPlayingBar({
         onPress={(event) => {
           if (!onSeek || clock.durationMs <= 0) return;
           const width = barWidth.current || 1;
-          const raw = Math.max(0, Math.min(1, event.nativeEvent.locationX / width));
-          // Same origin as the rail: RTL measures from the right edge.
-          const ratio = isRTL ? 1 - raw : raw;
+          const ratio = Math.max(0, Math.min(1, event.nativeEvent.locationX / width));
           onSeek((ratio * clock.durationMs) / 1000);
         }}
         style={styles.progressHit}

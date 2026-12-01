@@ -314,13 +314,13 @@ export function NowPlayingModal({
     : progress;
   const seekFromX = (x: number, commit: boolean) => {
     const width = barWidth || 1;
-    const raw = Math.max(0, Math.min(1, x / width));
-    // The bar follows the platform: in RTL the thumb and the fill are measured from
-    // the right edge (start), so the track begins on the right. A tap must use the
-    // same origin or it lands on the opposite end of the track.
-    const ratio = isRTL ? 1 - raw : raw;
-    if (clock.durationMs <= 0) return;
-    const ms = Math.round(ratio * clock.durationMs);
+    // The bar is laid out LTR on purpose (a media timeline that runs right-to-left
+    // reads as broken), and `direction: 'ltr'` is set on both the touch strip and
+    // the rail so `locationX` and `left` share one physical origin. No inversion.
+    const ratio = Math.max(0, Math.min(1, x / width));
+    const totalMs = clock.durationMs > 0 ? clock.durationMs : Math.max(0, (track.duration ?? 0) * 1000);
+    if (totalMs <= 0) return;
+    const ms = Math.round(ratio * totalMs);
     setDragMs(ms);
     if (commit) {
       onSeekTo(ms);
@@ -618,7 +618,7 @@ export function NowPlayingModal({
                 now: Math.round((dragMs ?? clock.positionMs) / 1000),
               }}
             >
-              <View style={styles.scrubberTrack}>
+              <View style={[styles.scrubberTrack, { direction: 'ltr' }]}>
                 <View style={[styles.scrubberFill, { width: Math.round(shownProgress * barWidth) }]} />
               </View>
               <View style={[styles.scrubberThumb, { left: Math.round(shownProgress * barWidth) - 7 }]} />
