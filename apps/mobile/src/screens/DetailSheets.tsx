@@ -1,5 +1,14 @@
 /**
- * Full-screen detail sheets for Artist, Album, and Playlist views.
+ * Full-screen sheet for an artist, an album or a playlist.
+ *
+ * One component, three data sources: an artist comes from `/artists/by-id`, an
+ * album from `/albums/detail` (the archive groups by album title — filtering the
+ * catalogue in the client showed only the handful of rows the app happened to have
+ * loaded), a playlist from `/playlists/:id`.
+ *
+ * The previous version rendered the "invite" button inside the track loop, so a
+ * playlist of forty songs showed forty invite buttons between the rows. Invite is a
+ * single action in the header now, and the list is just rows.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -19,8 +28,9 @@ import { CoverArt } from '../CoverArt';
 import { downloadTrackDirect } from '../direct-downloads';
 import { useAppLang } from '../i18n';
 import { normalizePersian, toPersianDigits } from '../persian';
-import { useAppTheme, type Theme } from '../theme';
+import { useAppTheme } from '../theme';
 import { authHeader } from '../api';
+import { FONT, RADIUS, SPACE, TYPE, typeStyle } from '../ui/tokens';
 
 export type DetailTarget =
   | { kind: 'artist'; artistName: string; artistId?: string | null }
@@ -47,6 +57,13 @@ export interface DetailSheetModalProps {
   onOpenTarget: (next: DetailTarget) => void;
 }
 
+const clock = (seconds: number): string => {
+  if (!seconds || seconds <= 0) return '';
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+};
+
 export function DetailSheetModal({
   target,
   tracks,
@@ -59,7 +76,6 @@ export function DetailSheetModal({
 }: DetailSheetModalProps) {
   const { rowDir, alignStart } = useAppLang();
   const { theme } = useAppTheme();
-  const styles = useMemo(() => createStyles(theme, rowDir, alignStart), [theme, rowDir, alignStart]);
   const [loading, setLoading] = useState(false);
   const [artistInfo, setArtistInfo] = useState<ArtistInfo | null>(null);
   const [similarArtists, setSimilarArtists] = useState<ArtistInfo[]>([]);
@@ -68,6 +84,7 @@ export function DetailSheetModal({
   const [following, setFollowing] = useState(false);
   const [dlProgress, setDlProgress] = useState<string | null>(null);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [albumMeta, setAlbumMeta] = useState<{ releaseYear?: number | null; totalDuration?: number } | null>(null);
 
   useEffect(() => {
     if (!artistInfo?.id || !token) { setFollowing(false); return; }
@@ -94,15 +111,34 @@ export function DetailSheetModal({
     }
   }
 
+  /** One invite per sheet, not one per row. */
+  async function shareInvite() {
+    if (!token || target?.kind !== 'playlist') return;
+    try {
+      const res = await fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
+        method: 'POST',
+        headers: { ...authHeader(token) },
+      });
+      const d = (res.ok ? await res.json() : null) as { code?: string; joinCode?: string } | null;
+      const code = d?.code ?? d?.joinCode ?? null;
+      if (code) setInviteCode(code);
+    } catch {
+      /* offline: the chip simply stays hidden */
+    }
+  }
+
   useEffect(() => {
     if (!target) {
       setArtistInfo(null);
       setSimilarArtists([]);
       setRemoteTracks(null);
+      setAlbumMeta(null);
+      setInviteCode(null);
       return;
     }
-
     let active = true;
+    setInviteCode(null);
+
     if (target.kind === 'artist' && target.artistId) {
       setLoading(true);
       void fetch(apiUrl(`/api/v1/artists/by-id/${encodeURIComponent(target.artistId)}`))
@@ -112,6 +148,18 @@ export function DetailSheetModal({
           setArtistInfo(d.artist ?? null);
           setRemoteTracks(Array.isArray(d.tracks) ? d.tracks : null);
           setSimilarArtists(Array.isArray(d.similarArtists) ? d.similarArtists : []);
+        })
+        .catch(() => {})
+        .finally(() => { if (active) setLoading(false); });
+    } else if (target.kind === 'album') {
+      setLoading(true);
+      const qs = new URLSearchParams({ title: target.albumTitle, artist: target.artistName });
+      void fetch(apiUrl(`/api/v1/albums/detail?${qs.toString()}`))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { album?: { releaseYear?: number | null; totalDuration?: number }; tracks?: Track[] } | null) => {
+          if (!active) return;
+          setRemoteTracks(Array.isArray(d?.tracks) ? d.tracks : []);
+          setAlbumMeta(d?.album ? { releaseYear: d.album.releaseYear, totalDuration: d.album.totalDuration } : null);
         })
         .catch(() => {})
         .finally(() => { if (active) setLoading(false); });
@@ -131,6 +179,7 @@ export function DetailSheetModal({
       setArtistInfo(null);
       setSimilarArtists([]);
       setRemoteTracks(null);
+      setAlbumMeta(null);
     }
 
     return () => { active = false; };
@@ -140,9 +189,7 @@ export function DetailSheetModal({
     if (!target) return [];
     if (remoteTracks) return remoteTracks;
     if (target.kind === 'album') {
-      return tracks.filter(
-        (t) => t.albumTitle === target.albumTitle && t.artistName === target.artistName,
-      );
+      return tracks.filter((t) => t.albumTitle === target.albumTitle && t.artistName === target.artistName);
     }
     if (target.kind === 'artist') {
       return tracks.filter((t) => t.artistName === target.artistName);
@@ -157,22 +204,21 @@ export function DetailSheetModal({
     return normalizePersian(target.playlistName);
   }, [artistInfo?.name, target]);
 
+  const kindLabel = target?.kind === 'artist' ? 'هنرمند' : target?.kind === 'album' ? 'آلبوم' : 'پلی‌لیست';
+
   const headerSubtitle = useMemo(() => {
     if (!target) return '';
-    if (target.kind === 'artist') {
-      const count = artistInfo?.totalTracks ?? list.length;
-      return `${toPersianDigits(count)} قطعه منتشرشده`;
-    }
-    if (target.kind === 'album') {
-      return `${normalizePersian(target.artistName)} · ${toPersianDigits(list.length)} قطعه`;
-    }
-    return `${toPersianDigits(list.length)} قطعه`;
-  }, [artistInfo?.totalTracks, list.length, target]);
+    const count = target.kind === 'artist' ? artistInfo?.totalTracks ?? list.length : list.length;
+    const minutes = Math.round((albumMeta?.totalDuration ?? list.reduce((sum, t) => sum + (t.duration || 0), 0)) / 60);
+    const bits = [`${toPersianDigits(count)} قطعه`];
+    if (minutes > 0) bits.push(`${toPersianDigits(minutes)} دقیقه`);
+    if (albumMeta?.releaseYear) bits.push(toPersianDigits(albumMeta.releaseYear));
+    if (target.kind === 'album') bits.push(normalizePersian(target.artistName));
+    return bits.join(' · ');
+  }, [albumMeta, artistInfo?.totalTracks, list, target]);
 
   const coverUri = useMemo(() => {
-    if (target?.kind === 'artist' && artistInfo?.avatarUrl) {
-      return absoluteUrl(artistInfo.avatarUrl);
-    }
+    if (target?.kind === 'artist' && artistInfo?.avatarUrl) return absoluteUrl(artistInfo.avatarUrl);
     const firstWithCover = list.find((t) => Boolean(t.coverUrl));
     return firstWithCover ? absoluteUrl(firstWithCover.coverUrl) : undefined;
   }, [artistInfo?.avatarUrl, list, target?.kind]);
@@ -199,379 +245,206 @@ export function DetailSheetModal({
     }
   }
 
+  async function downloadAll() {
+    if (dlProgress !== null || list.length === 0) return;
+    const headers: Record<string, string> = token ? { ...authHeader(token) } : {};
+    for (let i = 0; i < list.length; i += 1) {
+      setDlProgress(`${toPersianDigits(i + 1)}/${toPersianDigits(list.length)}`);
+      await downloadTrackDirect(list[i]!, headers).catch(() => {});
+    }
+    setDlProgress(null);
+  }
+
   return (
     <Modal visible={Boolean(target)} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <LinearGradient colors={[theme.accentSoft, theme.bg, theme.bg]} style={styles.root}>
-        {/* Top Header */}
-        <View style={styles.topBar}>
-          <Pressable
-            onPress={onClose}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            style={styles.closeBtn}
-            accessibilityLabel="بستن"
-          >
+      <View style={{ flex: 1, backgroundColor: theme.bg }}>
+        <LinearGradient colors={[theme.accentSoft, theme.bg]} style={StyleSheet.absoluteFill} />
+
+        {/* Header */}
+        <View style={{ flexDirection: rowDir, alignItems: 'center', paddingHorizontal: SPACE.sm, paddingTop: SPACE.lg, paddingBottom: SPACE.xs }}>
+          <Pressable onPress={onClose} hitSlop={12} style={styles.iconBtn} accessibilityLabel="بستن">
             <Ionicons name="chevron-down" size={22} color={theme.fg} />
           </Pressable>
-          <Text style={styles.topKind}>
-            {target?.kind === 'artist' ? 'هنرمند' : target?.kind === 'album' ? 'آلبوم' : 'پلی‌لیست'}
+          <Text style={{ flex: 1, textAlign: 'center', ...typeStyle(TYPE.micro), color: theme.muted, fontFamily: FONT.semi }}>
+            {kindLabel}
           </Text>
-          <View style={{ width: 38 }} />
+          {target?.kind === 'playlist' && token ? (
+            <Pressable onPress={() => void shareInvite()} hitSlop={12} style={styles.iconBtn} accessibilityLabel="کد دعوت">
+              <Ionicons name="person-add-outline" size={19} color={theme.fg} />
+            </Pressable>
+          ) : (
+            <View style={{ width: 38 }} />
+          )}
         </View>
 
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          <View style={styles.hero}>
-            <CoverArt
-              uri={coverUri}
-              size={180}
-              radius={target?.kind === 'artist' ? 90 : 18}
-            />
-            <View style={styles.titleRow}>
-              <Text style={styles.title}>{headerTitle}</Text>
-              {artistInfo?.verified && (
-                <Ionicons name="checkmark-circle" size={20} color={theme.accent} />
-              )}
-              {target?.kind === 'playlist' && token && (
-                <Pressable
-                  onPress={() => {
-                    void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
-                      method: 'POST',
-                      headers: { ...authHeader(token) },
-                    })
-                      .then((r) => (r.ok ? r.json() : null))
-                      .then((d: { code?: string; joinCode?: string } | null) => {
-                        const c = d?.code ?? d?.joinCode ?? null;
-                        if (c) setInviteCode(c);
-                      })
-                      .catch(() => {});
-                  }}
-                  style={styles.ghostBtn}
-                >
-                  <Ionicons name="people-outline" size={18} color={theme.accent} />
-                  <Text style={[styles.ghostText, { color: theme.accent }]}>
-                    {inviteCode ? `کد: ${inviteCode}` : 'کد دعوت'}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
-            <Text style={styles.sub}>{headerSubtitle}</Text>
+        <ScrollView contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
+          {/* Hero */}
+          <View style={{ alignItems: 'center', paddingHorizontal: SPACE.lg, paddingTop: SPACE.sm, gap: SPACE.md }}>
+            <CoverArt uri={coverUri} size={184} radius={target?.kind === 'artist' ? 92 : RADIUS.lg} />
+            <Text numberOfLines={2} style={{ ...typeStyle(TYPE.title), color: theme.fg, textAlign: 'center' }}>
+              {headerTitle}
+            </Text>
+            <Text style={{ ...typeStyle(TYPE.caption), color: theme.muted, textAlign: 'center' }}>{headerSubtitle}</Text>
             {artistInfo?.bio ? (
-              <Text style={styles.bio} numberOfLines={3}>
+              <Text numberOfLines={2} style={{ ...typeStyle(TYPE.caption), color: theme.muted, textAlign: 'center', opacity: 0.9 }}>
                 {normalizePersian(artistInfo.bio)}
               </Text>
             ) : null}
+            {inviteCode ? (
+              <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6, paddingHorizontal: SPACE.md, paddingVertical: 6, borderRadius: RADIUS.pill, backgroundColor: theme.accentSoft }}>
+                <Ionicons name="key-outline" size={13} color={theme.accent} />
+                <Text style={{ ...typeStyle(TYPE.micro), color: theme.accent, fontFamily: FONT.semi }}>
+                  کد دعوت: <Text style={{ fontFamily: FONT.bold }}>{inviteCode}</Text>
+                </Text>
+              </View>
+            ) : null}
 
-            {/* Primary Actions */}
-            <View style={styles.ctaRow}>
+            {/* Primary actions */}
+            <View style={{ flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm, marginTop: SPACE.xs }}>
               <Pressable
                 onPress={() => {
-                  if (list.length > 0) {
-                    onPlayTrack(list[0]!, list);
-                    onClose();
-                  }
+                  if (list.length > 0) { onPlayTrack(list[0]!, list); onClose(); }
                 }}
-                style={styles.playAllBtn}
+                style={{
+                  flexDirection: rowDir,
+                  alignItems: 'center',
+                  gap: 8,
+                  paddingHorizontal: SPACE.xl,
+                  paddingVertical: 12,
+                  borderRadius: RADIUS.pill,
+                  backgroundColor: theme.accent,
+                }}
               >
-                <Ionicons name="play" size={18} color={theme.onAccent} />
-                <Text style={styles.playAllText}>پخش همه</Text>
+                <Ionicons name="play" size={17} color={theme.onAccent} />
+                <Text style={{ ...typeStyle(TYPE.bodyStrong), color: theme.onAccent }}>پخش</Text>
               </Pressable>
-
               <Pressable
-                onPress={() => {
-                  if (list.length > 0) {
-                    onPlayShuffle(list);
-                    onClose();
-                  }
-                }}
-                style={styles.ghostBtn}
+                onPress={() => { if (list.length > 0) { onPlayShuffle(list); onClose(); } }}
+                style={[styles.ghostPill, { borderColor: theme.border }]}
               >
-                <Ionicons name="shuffle" size={18} color={theme.fg} />
-                <Text style={styles.ghostText}>تصادفی</Text>
+                <Ionicons name="shuffle" size={17} color={theme.fg} />
+                <Text style={{ ...typeStyle(TYPE.caption), color: theme.fg }}>تصادفی</Text>
               </Pressable>
+            </View>
 
-              {target?.kind === 'artist' && artistInfo?.id && token && (
+            {/* Secondary actions */}
+            <View style={{ flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm, flexWrap: 'wrap', justifyContent: 'center' }}>
+              {target?.kind === 'artist' && artistInfo?.id && token ? (
                 <Pressable
                   onPress={() => void toggleFollow()}
-                  style={[styles.ghostBtn, following && { borderColor: theme.accent, backgroundColor: theme.accentSoft }]}
+                  style={[styles.ghostPill, { borderColor: following ? theme.accent : theme.border }]}
                 >
-                  <Ionicons
-                    name={following ? 'person-remove-outline' : 'person-add-outline'}
-                    size={17}
-                    color={following ? theme.accent : theme.fg}
-                  />
-                  <Text style={[styles.ghostText, following && { color: theme.accent }]}>
+                  <Ionicons name={following ? 'person-remove-outline' : 'person-add-outline'} size={15} color={following ? theme.accent : theme.fg} />
+                  <Text style={{ ...typeStyle(TYPE.micro), color: following ? theme.accent : theme.fg }}>
                     {following ? 'دنبال‌شده' : 'دنبال کردن'}
                   </Text>
                 </Pressable>
-              )}
-
-              {target?.kind === 'artist' && list.length > 0 && (
-                <Pressable onPress={() => void startArtistRadio()} style={styles.ghostBtn}>
-                  {radioBusy ? (
-                    <ActivityIndicator size="small" color={theme.accent} />
-                  ) : (
-                    <>
-                      <Ionicons name="radio-outline" size={18} color={theme.accent} />
-                      <Text style={[styles.ghostText, { color: theme.accent }]}>رادیو</Text>
-                    </>
-                  )}
+              ) : null}
+              {target?.kind === 'artist' && list.length > 0 ? (
+                <Pressable onPress={() => void startArtistRadio()} style={[styles.ghostPill, { borderColor: theme.border }]}>
+                  {radioBusy ? <ActivityIndicator size="small" color={theme.accent} /> : <Ionicons name="radio-outline" size={15} color={theme.accent} />}
+                  <Text style={{ ...typeStyle(TYPE.micro), color: theme.accent }}>رادیو</Text>
                 </Pressable>
-              )}
-
-              {list.length > 1 && (
-                <Pressable
-                  onPress={() => {
-                    const shuffled = [...list].sort(() => Math.random() - 0.5);
-                    if (shuffled[0]) onPlayTrack(shuffled[0], shuffled);
-                  }}
-                  style={styles.ghostBtn}
-                >
-                  <Ionicons name="shuffle-outline" size={18} color={theme.accent} />
-                  <Text style={[styles.ghostText, { color: theme.accent }]}>پخش تصادفی</Text>
-                </Pressable>
-              )}
-
-              {list.length > 0 && (
-                <Pressable
-                  disabled={dlProgress !== null}
-                  onPress={() => {
-                    void (async () => {
-                      const headers: Record<string, string> = token ? { ...authHeader(token) } : {};
-                      for (let i = 0; i < list.length; i += 1) {
-                        setDlProgress(`${toPersianDigits(i + 1)}/${toPersianDigits(list.length)}`);
-                        await downloadTrackDirect(list[i]!, headers).catch(() => {});
-                      }
-                      setDlProgress(null);
-                    })();
-                  }}
-                  style={styles.ghostBtn}
-                >
-                  <Ionicons name="cloud-download-outline" size={18} color={theme.accent} />
-                  <Text style={[styles.ghostText, { color: theme.accent }]}>
-                    {dlProgress ? `دانلود ${dlProgress}` : 'دانلود آفلاین'}
+              ) : null}
+              {list.length > 0 ? (
+                <Pressable onPress={() => void downloadAll()} style={[styles.ghostPill, { borderColor: theme.border }]}>
+                  <Ionicons name="cloud-download-outline" size={15} color={theme.muted} />
+                  <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>
+                    {dlProgress ? `دانلود ${dlProgress}` : 'آفلاین'}
                   </Text>
                 </Pressable>
-              )}
-              {target?.kind === 'playlist' && token && (
-                <Pressable
-                  onPress={() => {
-                    void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
-                      method: 'POST',
-                      headers: { ...authHeader(token) },
-                    })
-                      .then((r) => (r.ok ? r.json() : null))
-                      .then((d: { code?: string; joinCode?: string } | null) => {
-                        const c = d?.code ?? d?.joinCode ?? null;
-                        if (c) setInviteCode(c);
-                      })
-                      .catch(() => {});
-                  }}
-                  style={styles.ghostBtn}
-                >
-                  <Ionicons name="people-outline" size={18} color={theme.accent} />
-                  <Text style={[styles.ghostText, { color: theme.accent }]}>
-                    {inviteCode ? `کد: ${inviteCode}` : 'کد دعوت'}
-                  </Text>
-                </Pressable>
-              )}
+              ) : null}
             </View>
           </View>
 
+          {/* Rows */}
           {loading ? (
-            <ActivityIndicator size="small" color={theme.accent} style={{ marginVertical: 20 }} />
+            <ActivityIndicator color={theme.accent} style={{ marginTop: SPACE.xxl }} />
           ) : list.length === 0 ? (
-            <Text style={styles.empty}>قطعه‌ای یافت نشد</Text>
+            <View style={{ alignItems: 'center', paddingTop: SPACE.xxl, gap: 6 }}>
+              <Ionicons name="disc-outline" size={30} color={theme.muted} />
+              <Text style={{ ...typeStyle(TYPE.caption), color: theme.muted }}>قطعه‌ای یافت نشد</Text>
+            </View>
           ) : (
-            <View style={styles.trackList}>
+            <View style={{ paddingHorizontal: SPACE.md, paddingTop: SPACE.lg, gap: 2 }}>
               {list.map((item, idx) => {
                 const active = item.id === currentTrackId;
                 return (
                   <Pressable
-                    key={item.id}
+                    key={`${item.id}-${idx}`}
                     onPress={() => onPlayTrack(item, list)}
-                    style={[styles.row, active && styles.rowActive]}
+                    style={({ pressed }) => ({
+                      flexDirection: rowDir,
+                      alignItems: 'center',
+                      gap: SPACE.md,
+                      paddingVertical: SPACE.sm,
+                      paddingHorizontal: SPACE.sm,
+                      borderRadius: RADIUS.md,
+                      backgroundColor: active ? theme.accentSoft : pressed ? theme.surfaceElevated : 'transparent',
+                    })}
                   >
-                    <Text style={styles.index}>{toPersianDigits(idx + 1)}</Text>
-                    <CoverArt uri={absoluteUrl(item.coverUrl)} size={46} radius={8} />
+                    <Text style={{ width: 20, ...typeStyle(TYPE.micro), color: active ? theme.accent : theme.muted, textAlign: 'center' }}>
+                      {active ? '▶' : toPersianDigits(idx + 1)}
+                    </Text>
+                    <CoverArt uri={absoluteUrl(item.coverUrl)} size={44} radius={RADIUS.xs} />
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text numberOfLines={1} style={[styles.rowTitle, active && { color: theme.accent }]}>
+                      <Text numberOfLines={1} style={{ ...typeStyle(TYPE.bodyStrong), color: active ? theme.accent : theme.fg, textAlign: alignStart }}>
                         {normalizePersian(item.title)}
                       </Text>
-                      <Text numberOfLines={1} style={styles.rowSub}>
+                      <Text numberOfLines={1} style={{ ...typeStyle(TYPE.micro), color: theme.muted, textAlign: alignStart, marginTop: 1 }}>
                         {normalizePersian(item.artistName)}
                       </Text>
-                      {target?.kind === 'playlist' && token && (
-                <Pressable
-                  onPress={() => {
-                    void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
-                      method: 'POST',
-                      headers: { ...authHeader(token) },
-                    })
-                      .then((r) => (r.ok ? r.json() : null))
-                      .then((d: { code?: string; joinCode?: string } | null) => {
-                        const c = d?.code ?? d?.joinCode ?? null;
-                        if (c) setInviteCode(c);
-                      })
-                      .catch(() => {});
-                  }}
-                  style={styles.ghostBtn}
-                >
-                  <Ionicons name="people-outline" size={18} color={theme.accent} />
-                  <Text style={[styles.ghostText, { color: theme.accent }]}>
-                    {inviteCode ? `کد: ${inviteCode}` : 'کد دعوت'}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
-                    <Ionicons
-                      name={active ? 'volume-high' : 'play-circle-outline'}
-                      size={22}
-                      color={active ? theme.accent : theme.muted}
-                    />
+                    </View>
+                    <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>{clock(item.duration)}</Text>
                   </Pressable>
                 );
               })}
-              {target?.kind === 'playlist' && token && (
-                <Pressable
-                  onPress={() => {
-                    void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
-                      method: 'POST',
-                      headers: { ...authHeader(token) },
-                    })
-                      .then((r) => (r.ok ? r.json() : null))
-                      .then((d: { code?: string; joinCode?: string } | null) => {
-                        const c = d?.code ?? d?.joinCode ?? null;
-                        if (c) setInviteCode(c);
-                      })
-                      .catch(() => {});
-                  }}
-                  style={styles.ghostBtn}
-                >
-                  <Ionicons name="people-outline" size={18} color={theme.accent} />
-                  <Text style={[styles.ghostText, { color: theme.accent }]}>
-                    {inviteCode ? `کد: ${inviteCode}` : 'کد دعوت'}
-                  </Text>
-                </Pressable>
-              )}
             </View>
           )}
 
-          {/* Similar Artists */}
-          {similarArtists.length > 0 && (
-            <View style={styles.similarSection}>
-              <Text style={styles.sectionTitle}>هنرمندان مشابه</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+          {/* Similar artists */}
+          {similarArtists.length > 0 ? (
+            <View style={{ marginTop: SPACE.xl }}>
+              <Text style={{ ...typeStyle(TYPE.heading), color: theme.fg, paddingHorizontal: SPACE.lg }}>
+                هنرمندان مشابه
+              </Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACE.md, paddingHorizontal: SPACE.lg, paddingTop: SPACE.sm }}>
                 {similarArtists.map((sim) => (
                   <Pressable
                     key={sim.id}
                     onPress={() => onOpenTarget({ kind: 'artist', artistName: sim.name, artistId: sim.id })}
-                    style={styles.similarCard}
+                    style={{ alignItems: 'center', width: 84, gap: 6 }}
                   >
                     <CoverArt uri={sim.avatarUrl ? absoluteUrl(sim.avatarUrl) : undefined} size={78} radius={39} />
-                    <Text numberOfLines={1} style={styles.similarName}>{normalizePersian(sim.name)}</Text>
+                    <Text numberOfLines={1} style={{ ...typeStyle(TYPE.micro), color: theme.fg, textAlign: 'center' }}>
+                      {normalizePersian(sim.name)}
+                    </Text>
                   </Pressable>
                 ))}
               </ScrollView>
-              {target?.kind === 'playlist' && token && (
-                <Pressable
-                  onPress={() => {
-                    void fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(target.playlistId)}/invite`), {
-                      method: 'POST',
-                      headers: { ...authHeader(token) },
-                    })
-                      .then((r) => (r.ok ? r.json() : null))
-                      .then((d: { code?: string; joinCode?: string } | null) => {
-                        const c = d?.code ?? d?.joinCode ?? null;
-                        if (c) setInviteCode(c);
-                      })
-                      .catch(() => {});
-                  }}
-                  style={styles.ghostBtn}
-                >
-                  <Ionicons name="people-outline" size={18} color={theme.accent} />
-                  <Text style={[styles.ghostText, { color: theme.accent }]}>
-                    {inviteCode ? `کد: ${inviteCode}` : 'کد دعوت'}
-                  </Text>
-                </Pressable>
-              )}
             </View>
-          )}
+          ) : null}
         </ScrollView>
-      </LinearGradient>
+      </View>
     </Modal>
   );
 }
 
-const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: 'left' | 'right') => StyleSheet.create({
-  root: { flex: 1, paddingTop: 42 },
-  topBar: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    marginBottom: 8,
-  },
-  closeBtn: {
+const styles = StyleSheet.create({
+  iconBtn: {
     width: 38,
     height: 38,
-    borderRadius: 19,
-    backgroundColor: theme.card,
+    borderRadius: RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topKind: { color: theme.muted, fontSize: 13, fontWeight: '700' },
-  scrollContent: { paddingHorizontal: 16, paddingBottom: 40, gap: 18 },
-  hero: { alignItems: 'center', gap: 10, paddingTop: 6 },
-  titleRow: { flexDirection: rowDir, alignItems: 'center', gap: 6, marginTop: 4 },
-  title: { color: theme.fg, fontSize: 22, fontWeight: '800', textAlign: 'center' },
-  sub: { color: theme.muted, fontSize: 13 },
-  bio: { color: theme.muted, fontSize: 12, textAlign: 'center', lineHeight: 19, paddingHorizontal: 12 },
-  ctaRow: {
-    flexDirection: rowDir,
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 10,
-    marginTop: 6,
-  },
-  playAllBtn: {
-    flexDirection: rowDir,
+  ghostPill: {
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: theme.accent,
-    paddingHorizontal: 20,
-    paddingVertical: 11,
-    borderRadius: 999,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: 8,
+    borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth,
   },
-  playAllText: { color: theme.onAccent, fontSize: 14, fontWeight: '800' },
-  ghostBtn: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: theme.card,
-    borderWidth: 1,
-    borderColor: theme.border,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderRadius: 999,
-  },
-  ghostText: { color: theme.fg, fontSize: 13, fontWeight: '700' },
-  trackList: { gap: 8 },
-  row: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    gap: 10,
-    padding: 10,
-    borderRadius: 12,
-    backgroundColor: theme.card,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  rowActive: { borderColor: theme.accent, backgroundColor: theme.surfaceElevated },
-  index: { color: theme.muted, width: 22, textAlign: 'center', fontSize: 12, fontWeight: '700' },
-  rowTitle: { color: theme.fg, fontSize: 14, fontWeight: '700', textAlign: alignStart },
-  rowSub: { color: theme.muted, fontSize: 12, textAlign: alignStart, marginTop: 2 },
-  empty: { color: theme.muted, textAlign: 'center', paddingVertical: 24 },
-  similarSection: { gap: 10, marginTop: 8 },
-  sectionTitle: { color: theme.fg, fontSize: 16, fontWeight: '800', textAlign: alignStart },
-  similarCard: { width: 88, alignItems: 'center', gap: 6 },
-  similarName: { color: theme.fg, fontSize: 12, fontWeight: '600', textAlign: 'center' },
 });

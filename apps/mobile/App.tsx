@@ -18,6 +18,7 @@ import {
   ActivityIndicator, AppState, Linking, Text, View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { useFonts } from 'expo-font';
 import * as FileSystem from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { PlayerEngine, type PlayerState, type Track } from '@jamiomusic/core';
@@ -40,6 +41,17 @@ import { bootstrapRTL } from './src/rtl';
 import { MOBILE_STRINGS, tr } from './src/strings';
 import { s } from './src/styles';
 import { AppThemeProvider, theme, useAppTheme } from './src/theme';
+
+/**
+ * Every screen that still sets its own sizes should still *look* like the same app,
+ * so Vazirmatn is applied to `Text` at the host-component level. Components that
+ * pick a weight explicitly (see src/ui) override it per style.
+ */
+const TextWithDefaults = Text as unknown as { defaultProps?: Record<string, unknown> };
+TextWithDefaults.defaultProps = {
+  ...(TextWithDefaults.defaultProps ?? {}),
+  style: [{ fontFamily: 'Vazirmatn-Regular' }, TextWithDefaults.defaultProps?.style],
+};
 import type { CacheEnvelope, CoverEntry, LocalPin, Playlist, Profile, RoomSummary } from './src/types';
 import { useOfflineSync } from './src/useOfflineSync';
 import { usePlayback } from './src/usePlayback';
@@ -96,6 +108,20 @@ export default function App() {
   // Side effects (RTL direction, reload) are owned by the mount effect, not by
   // module import, so HMR and tests start from a deterministic state.
   useEffect(() => { bootstrapRTL(); }, []);
+
+  /**
+   * Vazirmatn (SIL OFL) — the whole interface is set in it, including the Latin
+   * characters it carries, so a line that mixes "Remix 1405" with Persian keeps one
+   * rhythm. Rendering before the faces load would flash the system font and shift
+   * every layout, so the app waits for them.
+   */
+  const [fontsReady] = useFonts({
+    'Vazirmatn-Regular': require('./assets/fonts/Vazirmatn-Regular.ttf'),
+    'Vazirmatn-Medium': require('./assets/fonts/Vazirmatn-Medium.ttf'),
+    'Vazirmatn-SemiBold': require('./assets/fonts/Vazirmatn-SemiBold.ttf'),
+    'Vazirmatn-Bold': require('./assets/fonts/Vazirmatn-Bold.ttf'),
+    'Vazirmatn-ExtraBold': require('./assets/fonts/Vazirmatn-ExtraBold.ttf'),
+  });
 
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<Me | null>(null);
@@ -877,6 +903,12 @@ export default function App() {
     return () => sub.remove();
   }, [engine]);
 
+  if (!fontsReady) {
+    // A blank branded frame instead of the system font flashing in and every
+    // layout shifting once Vazirmatn arrives.
+    return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
+  }
+
   if (!isConfigured || showSetup) {
     return <SetupScreen />;
   }
@@ -884,7 +916,7 @@ export default function App() {
   if (restoring) {
     return (
       <View style={s.center}>
-        <StatusBar style="light" />
+        <StatusBar style={theme.mode === 'light' ? 'dark' : 'light'} />
         <ActivityIndicator color={theme.accent} />
       </View>
     );
@@ -961,6 +993,7 @@ export default function App() {
               <LibraryScreen
                 playlists={playlists}
                 curated={curated}
+                onOpenAlbum={(artistName, albumTitle) => setDetailTarget({ kind: 'album', artistName, albumTitle })}
                 likedIds={likedIds}
                 tracks={tracks}
                 pins={pins}

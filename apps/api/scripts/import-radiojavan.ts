@@ -181,6 +181,7 @@ async function importSongs(limit: number): Promise<void> {
           bitrate: 320,
           sourceUrl: url,
           sourceId: `rj-${cleanSlug}`,
+          albumTitle: post.albumTitle,
         });
         if (ok) saved += 1;
         else {

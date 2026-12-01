@@ -1,0 +1,111 @@
+/**
+ * Design tokens for the Jamio mobile app.
+ *
+ * One place for type, rhythm and depth so a screen never invents its own scale.
+ * Colours live in `theme.ts` (they change with mode + palette); everything here is
+ * mode-independent geometry and typography.
+ *
+ * Type is Vazirmatn (SIL OFL) — a Persian UI face with a matching Latin set, so a
+ * mixed line like "Remix 1405 — ریمیکس" keeps one rhythm instead of two.
+ */
+
+/** Registered family names (see App.tsx `useFonts`). */
+export const FONT = {
+  regular: 'Vazirmatn-Regular',
+  medium: 'Vazirmatn-Medium',
+  semi: 'Vazirmatn-SemiBold',
+  bold: 'Vazirmatn-Bold',
+  black: 'Vazirmatn-ExtraBold',
+} as const;
+
+/**
+ * Persian needs more leading than Latin: the ascenders and the dots sit above the
+ * x-height. 1.55 for body text is the floor where a two-line sentence still reads
+ * as one block.
+ */
+export const LINE = {
+  tight: 1.22,
+  snug: 1.38,
+  normal: 1.62,
+} as const;
+
+/** A 4pt rhythm; every layout gap is a multiple of it. */
+export const SPACE = {
+  xxs: 2,
+  xs: 4,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  xxl: 24,
+  xxxl: 32,
+  huge: 44,
+} as const;
+
+export const RADIUS = {
+  xs: 8,
+  sm: 12,
+  md: 16,
+  lg: 20,
+  xl: 26,
+  pill: 999,
+} as const;
+
+export interface TypeStyle {
+  fontFamily: string;
+  fontSize: number;
+  lineHeight: number;
+  fontWeight?: '400' | '500' | '600' | '700' | '800';
+  letterSpacing?: number;
+}
+
+/**
+ * Type scale. Persian text never gets `letterSpacing` — it breaks the joins —
+ * so nothing here sets one.
+ */
+export const TYPE = {
+  /** App name, hero numbers. */
+  display: { fontFamily: FONT.black, fontSize: 30, lineHeight: 30 * LINE.tight } as TypeStyle,
+  /** Screen title. */
+  title: { fontFamily: FONT.bold, fontSize: 24, lineHeight: 24 * LINE.tight } as TypeStyle,
+  /** Section header. */
+  heading: { fontFamily: FONT.bold, fontSize: 17, lineHeight: 17 * LINE.snug } as TypeStyle,
+  /** Card title, list row. */
+  bodyStrong: { fontFamily: FONT.semi, fontSize: 15, lineHeight: 15 * LINE.snug } as TypeStyle,
+  body: { fontFamily: FONT.regular, fontSize: 14, lineHeight: 14 * LINE.normal } as TypeStyle,
+  /** Secondary line under a title. */
+  caption: { fontFamily: FONT.regular, fontSize: 12.5, lineHeight: 12.5 * LINE.snug } as TypeStyle,
+  /** Chips, badges, timestamps. */
+  micro: { fontFamily: FONT.medium, fontSize: 11, lineHeight: 11 * LINE.snug } as TypeStyle,
+  /** Equal-width digits for timers and counters. */
+  mono: { fontFamily: FONT.medium, fontSize: 12, lineHeight: 12 * LINE.snug } as TypeStyle,
+};
+
+/** Depth. Android reads elevation; iOS reads the shadow pair. */
+export const ELEVATION = {
+  none: {},
+  raised: {
+    shadowColor: '#000',
+    shadowOpacity: 0.22,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
+  },
+  floating: {
+    shadowColor: '#000',
+    shadowOpacity: 0.34,
+    shadowRadius: 26,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 14,
+  },
+} as const;
+
+/** Interaction timings — short enough to feel immediate, long enough to read. */
+export const MOTION = {
+  press: 110,
+  fade: 180,
+  sheet: 260,
+} as const;
+
+/** Horizontal page padding used by every screen. */
+export const GUTTER = SPACE.lg;

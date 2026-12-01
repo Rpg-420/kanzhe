@@ -631,7 +631,17 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
           const post = parseRadioJavanPost(html, postUrl);
           if (!post) { failed += 1; return; }
           try {
-            if (await persistOne({ title: post.title, artist: post.artist, streamUrl: rjStream(post.slug), source: site.key, coverUrl: post.cover, bitrate: 320, sourceUrl: postUrl, sourceId: `rj-${post.slug}` })) saved += 1;
+            if (await persistOne({
+              title: post.title,
+              artist: post.artist,
+              streamUrl: rjStream(post.slug),
+              source: site.key,
+              coverUrl: post.cover,
+              bitrate: 320,
+              sourceUrl: postUrl,
+              sourceId: `rj-${post.slug}`,
+              albumTitle: post.albumTitle,
+            })) saved += 1;
             else failed += 1;
           } catch (err) {
             failed += 1;

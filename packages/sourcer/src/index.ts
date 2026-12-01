@@ -296,6 +296,10 @@ export interface RadioJavanPost {
   title: string;
   artist: string;
   cover?: string;
+  /** The album the song belongs to, when the page publishes one. */
+  albumTitle?: string;
+  albumArtist?: string;
+  albumCover?: string;
 }
 
 /** Read a <meta> by property/name in either order and either quote style. */
@@ -334,6 +338,32 @@ function metaContent(html: string, key: string): string | undefined {
   return undefined;
 }
 
+/** The schema.org MusicAlbum block of a song page, when present. */
+export function parseRadioJavanAlbum(html: string): { title?: string; artist?: string; cover?: string } {
+  for (const block of html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)) {
+    const body = block[1];
+    if (!body || !body.includes('MusicAlbum')) continue;
+    try {
+      const parsed = JSON.parse(body) as {
+        '@type'?: string;
+        name?: string;
+        image?: string;
+        byArtist?: { name?: string };
+      };
+      if (parsed['@type'] !== 'MusicAlbum') continue;
+      const title = parsed.name ? decodeEntities(parsed.name) : '';
+      return {
+        ...(title ? { title } : {}),
+        ...(parsed.byArtist?.name ? { artist: decodeEntities(parsed.byArtist.name) } : {}),
+        ...(parsed.image ? { cover: parsed.image } : {}),
+      };
+    } catch {
+      /* a malformed block must not cost us the song */
+    }
+  }
+  return {};
+}
+
 /**
  * Pull a RadioJavan song page's identity from its URL + OpenGraph tags. Returns
  * `null` when the URL is not a song page (the caller skips it).
@@ -359,7 +389,20 @@ export const parseRadioJavanPost = (html: string, postUrl: string): RadioJavanPo
       ? by[2].trim()
       : safeDecode(decodeEntities(artistSegment.replace(/\+/g, ' '))).trim()) || 'Unknown Artist';
   const cover = metaContent(html, 'image');
-  return { slug, title: decodeEntities(title), artist: decodeEntities(artist), cover };
+  // The page also publishes a schema.org MusicAlbum block. It is the only place
+  // the album *title* appears (the URL only carries a slug), and without it every
+  // imported song was an album-less orphan — which is why the album archive looked
+  // empty while the tracks were all there.
+  const album = parseRadioJavanAlbum(html);
+  return {
+    slug,
+    title: decodeEntities(title),
+    artist: decodeEntities(artist),
+    cover,
+    ...(album.title ? { albumTitle: album.title } : {}),
+    ...(album.artist ? { albumArtist: album.artist } : {}),
+    ...(album.cover ? { albumCover: album.cover } : {}),
+  };
 };
 
 /* ── Radio Javan podcasts ─────────────────────────────────────────────────

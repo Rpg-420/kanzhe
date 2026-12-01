@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Dimensions, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { EngineTrack, Track } from '@jamiomusic/core';
-import { absoluteUrl } from '../config';
+import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import {
   deleteDirectDownload,
@@ -17,7 +17,7 @@ import { useAppTheme, type Theme } from '../theme';
 import type { LocalPin, Playlist } from '../types';
 import type { QueuedAction, ReplayConflict } from '../../offline-actions';
 
-export type LibrarySubTab = 'playlists' | 'likes' | 'offline' | 'downloads' | 'queue';
+export type LibrarySubTab = 'playlists' | 'albums' | 'likes' | 'offline' | 'downloads' | 'queue';
 
 export interface LibraryScreenProps {
   playlists: Playlist[];
@@ -42,6 +42,8 @@ export interface LibraryScreenProps {
   onLocalWins: (id: string) => void;
   onDismissConflict: (id: string) => void;
   onDismissAll: () => void;
+  /** Opens the album sheet; the archive groups by album title. */
+  onOpenAlbum?: (artistName: string, albumTitle: string) => void;
   onCreateBlend?: () => void;
   onCreatePlaylist?: (name: string) => Promise<void>;
   onImportPlaylistUrl?: (url: string) => Promise<void>;
@@ -51,6 +53,7 @@ export interface LibraryScreenProps {
 export function LibraryScreen({
   playlists,
   curated,
+  onOpenAlbum,
   likedIds,
   tracks,
   pins,
@@ -79,6 +82,10 @@ export function LibraryScreen({
   const { theme } = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [sub, setSub] = useState<LibrarySubTab>('playlists');
+  /** Album shelf: the API groups tracks by album title, so this is the whole archive. */
+  const [albums, setAlbums] = useState<Array<{ albumTitle: string; artistName: string; coverUrl: string | null; trackCount: number }>>([]);
+  const [albumsLoading, setAlbumsLoading] = useState(false);
+  const albumTile = Math.floor((Dimensions.get('window').width - 32 - 12) / 2);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [importUrl, setImportUrl] = useState('');
   const [importingUrl, setImportingUrl] = useState(false);
@@ -91,10 +98,21 @@ export function LibraryScreen({
     if (sub === 'downloads') {
       void listDirectDownloads().then(setDirectFiles);
     }
-  }, [sub]);
+    if (sub === 'albums' && albums.length === 0) {
+      setAlbumsLoading(true);
+      void fetch(apiUrl('/api/v1/albums?limit=60'))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { albums?: Array<{ albumTitle: string; artistName: string; coverUrl: string | null; trackCount: number }> } | null) => {
+          if (Array.isArray(d?.albums)) setAlbums(d.albums);
+        })
+        .catch(() => {})
+        .finally(() => setAlbumsLoading(false));
+    }
+  }, [sub, albums.length]);
 
   const tabs: Array<{ key: LibrarySubTab; label: string }> = [
     { key: 'playlists', label: `${m.subPlaylists} (${num(playlists.length)})` },
+    { key: 'albums', label: `${lang === 'fa' ? 'آلبوم‌ها' : 'Albums'} (${num(albums.length)})` },
     { key: 'likes', label: `${m.subLikes} (${num(likedTracks.length)})` },
     { key: 'offline', label: `${m.subOffline} (${num(pinnedTracks.length)})` },
     { key: 'downloads', label: `${m.subDownloads} (${num(directFiles.length)})` },
@@ -128,6 +146,37 @@ export function LibraryScreen({
           );
         })}
       </ScrollView>
+
+      {sub === 'albums' && (
+        albumsLoading ? (
+          <ActivityIndicator color={theme.accent} style={{ marginTop: 20 }} />
+        ) : albums.length === 0 ? (
+          <View style={{ alignItems: 'center', paddingVertical: 28, gap: 6 }}>
+            <Ionicons name="albums-outline" size={28} color={theme.muted} />
+            <Text style={{ color: theme.muted, fontSize: 12.5 }}>
+              {lang === 'fa' ? 'آلبومی ثبت نشده است' : 'No albums yet'}
+            </Text>
+          </View>
+        ) : (
+          <View style={{ flexDirection: rowDir, flexWrap: 'wrap', gap: 12 }}>
+            {albums.map((a) => (
+              <Pressable
+                key={`${a.artistName}|${a.albumTitle}`}
+                onPress={() => onOpenAlbum?.(a.artistName, a.albumTitle)}
+                style={{ width: albumTile, gap: 6 }}
+              >
+                <CoverArt uri={a.coverUrl ? absoluteUrl(a.coverUrl) : undefined} size={albumTile} radius={14} />
+                <Text numberOfLines={1} style={{ color: theme.fg, fontSize: 13, fontWeight: '700', textAlign: alignStart }}>
+                  {text(a.albumTitle)}
+                </Text>
+                <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 11, textAlign: alignStart }}>
+                  {text(a.artistName)} · {num(a.trackCount)}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )
+      )}
 
       {sub === 'playlists' && (
         <View style={{ gap: 8 }}>
