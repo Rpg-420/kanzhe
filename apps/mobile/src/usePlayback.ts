@@ -183,7 +183,13 @@ export function usePlayback({
         soundRef.current = sound;
         lastEngineSecond.current = -1;
         const resumeMs = await getPodcastResumeMs(track.id);
-        if (resumeMs > 5000 && (track.duration === 0 || resumeMs < track.duration * 1000 - 10_000)) {
+        // A resume point inside the last quarter-minute is the tail of a finished
+        // episode, not a place to start: it parked the scrubber at the end and the
+        // timeline looked frozen. Treat it as "start over".
+        const knownDurationMs = Math.max(0, (track.duration ?? 0) * 1000);
+        const nearEnd = knownDurationMs > 0 && resumeMs > knownDurationMs - 15_000;
+        if (nearEnd) await savePodcastResumeMs(track.id, 0);
+        if (!nearEnd && resumeMs > 5000 && (track.duration === 0 || resumeMs < knownDurationMs - 10_000)) {
           await sound.setPositionAsync(resumeMs).catch(() => undefined);
           emitPosition({ positionMs: resumeMs, durationMs: Math.max(0, (track.duration ?? 0) * 1000) });
         } else {
