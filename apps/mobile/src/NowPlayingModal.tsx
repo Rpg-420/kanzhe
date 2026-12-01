@@ -96,17 +96,6 @@ const AMBIENT_PALETTES: Array<[string, string, string]> = [
   ['#112e24', '#0a120f', '#07090b'],
 ];
 
-const DYNAMIC_ACCENTS = ['#1db9a3', '#8b5cf6', '#f97316', '#ec4899', '#3b82f6', '#10b981'] as const;
-
-function dynamicAccentFor(seed: string, theme: Theme): string {
-  if (theme.mode === 'light') return theme.accent;
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
-  }
-  return DYNAMIC_ACCENTS[Math.abs(hash) % DYNAMIC_ACCENTS.length] ?? theme.accent;
-}
-
 function ambientPaletteFor(seed: string, theme: Theme): [string, string, string] {
   if (theme.mode === 'light') {
     return [theme.accentSoft, theme.bg, theme.bg];
@@ -142,7 +131,9 @@ export function NowPlayingModal({
 }: NowPlayingModalProps) {
   const { lang, rowDir, alignStart: dynAlign, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
-  const trackAccent = useMemo(() => dynamicAccentFor(track.id + track.artistName, theme), [track.id, track.artistName, theme]);
+  // One player, one accent: a per-track colour made the same screen look like a
+  // different app on every song (and fought the app's own accent elsewhere).
+  const trackAccent = theme.accent;
   const styles = useMemo(() => createStyles({ ...theme, accent: trackAccent }, rowDir, dynAlign), [theme, trackAccent, rowDir, dynAlign]);
   const [clock, setClock] = useState(() => position.getSnapshot());
   useEffect(() => position.subscribe(() => setClock(position.getSnapshot())), [position]);
@@ -228,7 +219,6 @@ export function NowPlayingModal({
       reverb: nextReverb,
     });
   };
-  const [waveform, setWaveform] = useState<number[]>([]);
   const [comments, setComments] = useState<TimedComment[]>([]);
   const [commentInput, setCommentInput] = useState('');
   const [lyricsText, setLyricsText] = useState<string | null>(null);
@@ -283,7 +273,6 @@ export function NowPlayingModal({
     setTranslatedLines(null);
     setShowTranslation(false);
     setDownloadDone(false);
-    setWaveform([]);
     setComments([]);
 
     fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(track.id)}/lyrics`), { headers: authHeaders() })
@@ -291,13 +280,6 @@ export function NowPlayingModal({
       .then((data) => { if (active) setLyricsText(data?.syncedLyrics ?? null); })
       .catch(() => { })
       .finally(() => { if (active) setLoadingLyrics(false); });
-
-    fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(track.id)}/waveform`))
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { bins?: number[] } | null) => {
-        if (active && Array.isArray(data?.bins)) setWaveform(data.bins.slice(0, 44));
-      })
-      .catch(() => { });
 
     fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(track.id)}/comments`))
       .then((res) => (res.ok ? res.json() : null))
@@ -588,27 +570,13 @@ export function NowPlayingModal({
                 onSeekTo(Math.floor(ratio * clock.durationMs));
               }}
             >
-              {waveform.length > 8 ? (
-                <View style={[styles.waveRow, { flexDirection: rowDir }]}>
-                  {waveform.map((amp, i) => {
-                    const active = (i + 1) / waveform.length <= progress;
-                    return (
-                      <View
-                        key={i}
-                        style={[
-                          styles.waveBar,
-                          { height: Math.max(4, Math.min(24, Math.round(amp * 24))), backgroundColor: active ? theme.accent : theme.border },
-                        ]}
-                      />
-                    );
-                  })}
-                </View>
-              ) : (
-                <View style={[styles.scrubberTrack, { flexDirection: rowDir }]}>
-                  <View style={[styles.scrubberFill, { width: `${Math.round(progress * 100)}%` }]} />
-                  <View style={styles.scrubberThumb} />
-                </View>
-              )}
+              {/* One scrubber, always. The waveform arrives a few seconds after the
+                  track starts, and swapping a thin line for a segmented bar mid-play
+                  reads as the player changing its mind rather than as a feature. */}
+              <View style={[styles.scrubberTrack, { flexDirection: rowDir }]}>
+                <View style={[styles.scrubberFill, { width: `${Math.round(progress * 100)}%` }]} />
+                <View style={styles.scrubberThumb} />
+              </View>
             </Pressable>
             <View style={styles.timeRow}>
               <Text style={styles.timeText}>{formatDuration(Math.floor(clock.positionMs / 1000), LOCALE)}</Text>
@@ -975,8 +943,6 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   scrubberTrack: { height: 5, borderRadius: 3, backgroundColor: theme.border, alignItems: 'center', overflow: 'visible' },
   scrubberFill: { height: 5, borderRadius: 3, backgroundColor: theme.accent },
   scrubberThumb: { width: 13, height: 13, borderRadius: 7, backgroundColor: theme.fg, marginHorizontal: -4 },
-  waveRow: { alignItems: 'center', justifyContent: 'space-between', height: 26, gap: 2 },
-  waveBar: { flex: 1, borderRadius: 2 },
   timeRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   timeText: { color: theme.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
   sleepBadge: { color: theme.accent, fontSize: 11, fontWeight: '700' },
