@@ -145,7 +145,11 @@ export async function persist(opts: {
   }
 
   const db = deps.db ?? prisma;
-  let a = await db.artist.findFirst({ where: { name: artist } });
+  // Case-insensitive: the artist directory import title-cases a slug ("Mehdi
+  // Darabi") while the song page spells it its own way ("Mehdi darabi"), and
+  // `findFirst({ name })` on the unique index is byte-exact — every such track
+  // created a second artist row and the first one stayed empty forever.
+  let a = await db.artist.findFirst({ where: { name: { equals: artist, mode: 'insensitive' } } });
   if (!a) {
     const baseSlug = slugify(artist, 'artist');
     try {
