@@ -28,6 +28,7 @@ import { CoverArt } from '../CoverArt';
 import { downloadTrackDirect } from '../direct-downloads';
 import { useAppLang } from '../i18n';
 import { normalizePersian, toPersianDigits } from '../persian';
+import { splitCreditLine } from '../credits';
 import { useAppTheme } from '../theme';
 import { authHeader } from '../api';
 import { FONT, RADIUS, SPACE, TYPE, typeStyle } from '../ui/tokens';
@@ -139,7 +140,21 @@ export function DetailSheetModal({
     let active = true;
     setInviteCode(null);
 
-    if (target.kind === 'artist' && target.artistId) {
+    if (target.kind === 'artist' && !target.artistId) {
+      // A credit line tapped from a track row has a name but no id; the server
+      // resolves a name to its own artist row, so each name lands on its page.
+      setLoading(true);
+      void fetch(apiUrl(`/api/v1/artists/by-slug/${encodeURIComponent(target.artistName)}?limit=60`))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d: { artist?: ArtistInfo; tracks?: Track[]; similarArtists?: ArtistInfo[] } | null) => {
+          if (!active || !d?.artist) return;
+          setArtistInfo(d.artist);
+          setRemoteTracks(Array.isArray(d.tracks) ? d.tracks : null);
+          setSimilarArtists(Array.isArray(d.similarArtists) ? d.similarArtists : []);
+        })
+        .catch(() => {})
+        .finally(() => { if (active) setLoading(false); });
+    } else if (target.kind === 'artist' && target.artistId) {
       setLoading(true);
       void fetch(apiUrl(`/api/v1/artists/by-id/${encodeURIComponent(target.artistId)}`))
         .then((r) => (r.ok ? r.json() : null))
@@ -340,7 +355,9 @@ export function DetailSheetModal({
                   </Text>
                 </Pressable>
               ) : null}
-              {target?.kind === 'artist' && list.length > 0 ? (
+              {/* A station is not just for artists: an album is a mood too, and the
+                  radio engine seeds from any track. */}
+              {list.length > 0 ? (
                 <Pressable onPress={() => void startArtistRadio()} style={[styles.ghostPill, { borderColor: theme.border }]}>
                   {radioBusy ? <ActivityIndicator size="small" color={theme.accent} /> : <Ionicons name="radio-outline" size={15} color={theme.accent} />}
                   <Text style={{ ...typeStyle(TYPE.micro), color: theme.accent }}>رادیو</Text>
@@ -399,9 +416,20 @@ export function DetailSheetModal({
                       <Text numberOfLines={1} style={{ ...typeStyle(TYPE.bodyStrong), color: active ? theme.accent : theme.fg, textAlign: alignStart }}>
                         {normalizePersian(item.title)}
                       </Text>
-                      <Text numberOfLines={1} style={{ ...typeStyle(TYPE.micro), color: theme.muted, textAlign: alignStart, marginTop: 1 }}>
-                        {normalizePersian(item.artistName)}
-                      </Text>
+                      <View style={{ flexDirection: rowDir, flexWrap: 'wrap', alignItems: 'center', marginTop: 1 }}>
+                        {splitCreditLine(item.artistName).map((name, creditIndex, all) => (
+                          <React.Fragment key={`${item.id}-credit-${creditIndex}`}>
+                            <Pressable hitSlop={8} onPress={() => onOpenTarget({ kind: 'artist', artistName: name })}>
+                              <Text numberOfLines={1} style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>
+                                {normalizePersian(name)}
+                              </Text>
+                            </Pressable>
+                            {creditIndex < all.length - 1 ? (
+                              <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>، </Text>
+                            ) : null}
+                          </React.Fragment>
+                        ))}
+                      </View>
                     </View>
                     <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>{clock(item.duration)}</Text>
                   </Pressable>

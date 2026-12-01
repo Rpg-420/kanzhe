@@ -725,6 +725,26 @@ export async function registerRoutes(app: FastifyInstance) {
     });
   }
 
+
+/**
+ * An artist's tracks are the ones they are credited on — as the primary artist or
+ * as a feature. Reading only `Track.artistId` hid every collaboration from the
+ * featured artist's own page.
+ */
+async function artistCreditTracks(
+  artistId: string,
+  orderBy: { title: 'asc' } | { createdAt: 'desc' },
+  take: number,
+  skip: number,
+) {
+  const where = { OR: [{ artistId }, { credits: { some: { artistId } } }] };
+  const [tracks, total] = await Promise.all([
+    prisma.track.findMany({ where, orderBy, take, skip }),
+    prisma.track.count({ where }),
+  ]);
+  return { tracks, total };
+}
+
   app.get('/api/v1/artists/by-slug/:slug', async (req, reply) => {
     const { slug } = req.params as { slug: string };
     const { limit, offset, sort } = (req.query ?? {}) as { limit?: string | number; offset?: string | number; sort?: string };
@@ -733,13 +753,11 @@ export async function registerRoutes(app: FastifyInstance) {
     const orderBy = sort === 'title' ? { title: 'asc' as const } : { createdAt: 'desc' as const };
     const artist = await prisma.artist.findFirst({
       where: { OR: [{ slug }, { name: { equals: slug, mode: 'insensitive' } }] },
-      include: {
-        _count: { select: { tracks: true } },
-        tracks: { orderBy, take, skip },
-      },
+      select: { id: true, name: true, slug: true, avatarUrl: true, bio: true, bannerUrl: true, verified: true },
     });
     if (!artist) return reply.code(404).send({ error: 'not found' });
-    const similarArtists = await loadSimilarArtists(artist.id, artist.tracks);
+    const { tracks, total } = await artistCreditTracks(artist.id, orderBy, take, skip);
+    const similarArtists = await loadSimilarArtists(artist.id, tracks);
     return {
       artist: {
         id: artist.id,
@@ -749,11 +767,11 @@ export async function registerRoutes(app: FastifyInstance) {
         bio: artist.bio,
         bannerUrl: artist.bannerUrl,
         verified: artist.verified,
-        totalTracks: artist._count.tracks,
+        totalTracks: total,
       },
-      tracks: publicTracks(artist.tracks),
+      tracks: publicTracks(tracks),
       similarArtists,
-      total: artist._count.tracks,
+      total,
       limit: take,
       offset: skip,
     };
@@ -767,13 +785,15 @@ export async function registerRoutes(app: FastifyInstance) {
     const orderBy = sort === 'title' ? { title: 'asc' as const } : { createdAt: 'desc' as const };
     const artist = await prisma.artist.findUnique({
       where: { id },
-      include: {
-        _count: { select: { tracks: true } },
-        tracks: { orderBy, take, skip },
-      },
+      select: { id: true, name: true, slug: true, avatarUrl: true, bio: true, bannerUrl: true, verified: true },
     });
     if (!artist) return reply.code(404).send({ error: 'not found' });
-    const similarArtists = await loadSimilarArtists(artist.id, artist.tracks);
+
+    // Credits, not the single artistId: an artist's page has to show the tracks
+    // they were *on*, including features, and a collaboration row must never be
+    // the page for the people on it.
+    const { tracks, total } = await artistCreditTracks(artist.id, orderBy, take, skip);
+    const similarArtists = await loadSimilarArtists(artist.id, tracks);
     return {
       artist: {
         id: artist.id,
@@ -783,13 +803,99 @@ export async function registerRoutes(app: FastifyInstance) {
         bio: artist.bio,
         bannerUrl: artist.bannerUrl,
         verified: artist.verified,
-        totalTracks: artist._count.tracks,
+        totalTracks: total,
       },
-      tracks: publicTracks(artist.tracks),
+      tracks: publicTracks(tracks),
       similarArtists,
-      total: artist._count.tracks,
+      total,
       limit: take,
       offset: skip,
+    };
+  });
+
+  /**
+   * Personal listening dashboard.
+   *
+   * `PlayEvent` already carries one row per play with a timestamp, but nothing
+   * reads it back to the person who made the rows — the profile showed three
+   * counters and a share card. This aggregates the window so the app can draw it.
+   */
+  app.get('/api/v1/me/stats', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+
+    const days = Math.min(Math.max(Number((req.query as { days?: string })?.days) || 30, 1), 365);
+    const since = new Date(Date.now() - days * 24 * 3600 * 1000);
+    const where = { userId: user.id, playedAt: { gte: since } };
+
+    const [plays, events, hourRows, dayRows] = await Promise.all([
+      prisma.playEvent.count({ where }),
+      prisma.playEvent.findMany({
+        where,
+        select: { trackId: true, track: { select: { id: true, title: true, artistName: true, coverUrl: true, duration: true } } },
+        orderBy: { playedAt: 'desc' },
+        take: 5000,
+      }),
+      prisma.$queryRaw<Array<{ hour: number; n: bigint }>>`
+        SELECT EXTRACT(HOUR FROM "playedAt")::int AS hour, count(*)::bigint AS n
+        FROM "PlayEvent" WHERE "userId" = ${user.id} AND "playedAt" >= ${since}
+        GROUP BY 1 ORDER BY 1
+      `,
+      prisma.$queryRaw<Array<{ day: Date; n: bigint }>>`
+        SELECT date_trunc('day', "playedAt") AS day, count(*)::bigint AS n
+        FROM "PlayEvent" WHERE "userId" = ${user.id} AND "playedAt" >= ${since}
+        GROUP BY 1 ORDER BY 1
+      `,
+    ]);
+
+    const byArtist = new Map<string, { name: string; plays: number; seconds: number }>();
+    const byTrack = new Map<string, { id: string; title: string; artistName: string; coverUrl: string | null; plays: number }>();
+    let seconds = 0;
+    for (const event of events) {
+      const track = event.track;
+      seconds += track.duration || 0;
+      const artist = byArtist.get(track.artistName) ?? { name: track.artistName, plays: 0, seconds: 0 };
+      artist.plays += 1;
+      artist.seconds += track.duration || 0;
+      byArtist.set(track.artistName, artist);
+
+      const row = byTrack.get(track.id) ?? {
+        id: track.id,
+        title: track.title,
+        artistName: track.artistName,
+        coverUrl: track.coverUrl,
+        plays: 0,
+      };
+      row.plays += 1;
+      byTrack.set(track.id, row);
+    }
+
+    const byHour = Array.from({ length: 24 }, () => 0);
+    for (const row of hourRows) byHour[row.hour] = Number(row.n);
+
+    return {
+      windowDays: days,
+      plays,
+      minutes: Math.round(seconds / 60),
+      uniqueTracks: byTrack.size,
+      uniqueArtists: byArtist.size,
+      topArtists: [...byArtist.values()]
+        .sort((a, b) => b.plays - a.plays)
+        .slice(0, 8)
+        .map((row) => ({ name: row.name, plays: row.plays, minutes: Math.round(row.seconds / 60) })),
+      topTracks: [...byTrack.values()].sort((a, b) => b.plays - a.plays).slice(0, 8),
+      byHour,
+      // Every day in the window, including the quiet ones: a chart that only draws
+      // the days with plays collapses into one wide bar when the week is uneven.
+      byDay: (() => {
+        const counts = new Map(dayRows.map((row) => [row.day.toISOString().slice(0, 10), Number(row.n)]));
+        const span = Math.min(days, 30);
+        return Array.from({ length: span }, (_, index) => {
+          const date = new Date(Date.now() - (span - 1 - index) * 24 * 3600 * 1000).toISOString().slice(0, 10);
+          return { date, plays: counts.get(date) ?? 0 };
+        });
+      })(),
     };
   });
 

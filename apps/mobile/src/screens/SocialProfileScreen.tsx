@@ -9,6 +9,7 @@ import { loadDataSaver, setDataSaverEnabled } from '../data-saver';
 import { useAppLang } from '../i18n';
 import { loadRecentHistory, subscribeRecentHistory } from '../recent-history';
 import { RecapModal } from '../RecapModal';
+import { ListeningStatsModal } from './ListeningStatsModal';
 import { RoomPanel, type PartyQueueEntry } from '../RoomPanel';
 import { SettingsModal } from './SettingsModal';
 import { useAppTheme, type Theme } from '../theme';
@@ -97,6 +98,7 @@ export function SocialProfileScreen({
   const [badges, setBadges] = useState<Badge[]>([]);
   const [followedArtists, setFollowedArtists] = useState<Array<{ id: string; name: string }>>([]);
   const [showRecap, setShowRecap] = useState(false);
+  const [showStats, setShowStats] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [recentTracks, setRecentTracks] = useState<Track[]>([]);
   const [dataSaver, setDataSaver] = useState(false);
@@ -255,7 +257,7 @@ export function SocialProfileScreen({
           )}
 
           <Pressable
-            onPress={() => setShowRecap(true)}
+            onPress={() => setShowStats(true)}
             style={[styles.sectionCard, { flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between' }]}
           >
             <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 10 }}>
@@ -264,6 +266,13 @@ export function SocialProfileScreen({
             </View>
             <Ionicons name={lang === 'fa' ? 'chevron-back' : 'chevron-forward'} size={18} color={theme.muted} />
           </Pressable>
+
+          <ListeningStatsModal
+            visible={showStats}
+            onClose={() => setShowStats(false)}
+            token={token}
+            onOpenRecap={() => { setShowStats(false); setShowRecap(true); }}
+          />
 
           <RecapModal
             visible={showRecap}

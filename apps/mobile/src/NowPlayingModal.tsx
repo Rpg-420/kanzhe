@@ -2,6 +2,7 @@
  * Full-screen Now Playing Player — clean, uncluttered Spotify / Apple Music layout
  * with an expandable Tools Bottom Sheet so primary controls stay calm and spacious.
  */
+import React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DeviceEventEmitter,
@@ -39,6 +40,7 @@ import { downloadTrackDirect } from './direct-downloads';
 import { EqualizerBars } from './EqualizerBars';
 import { useAppLang } from './i18n';
 import { formatPersianTime, normalizePersian, toPersianDigits } from './persian';
+import { splitCreditLine } from './credits';
 import { QueueSheetModal } from './QueueSheetModal';
 import { getAppSettings } from './settings-store';
 import { ShareCardModal } from './ShareCardModal';
@@ -540,9 +542,22 @@ export function NowPlayingModal({
             <View style={styles.metaRow}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.trackTitle} numberOfLines={1}>{normalizePersian(track.title)}</Text>
-                <Pressable onPress={() => { onOpenArtist?.(track.artistName, track.artistId); onClose(); }}>
-                  <Text style={styles.artistName} numberOfLines={1}>{normalizePersian(track.artistName)}</Text>
-                </Pressable>
+                {/* Each name on the credit line opens that artist, not the first one:
+                    "Sina Alam, Homayoun Nasiri & Afshin Babaei" is three pages.
+                    Nested <Text> keeps the line as one paragraph — separate views
+                    wrapped and swallowed the spaces between names. */}
+                <View style={styles.creditRow}>
+                  {splitCreditLine(track.artistName).map((name, index, all) => (
+                    <React.Fragment key={`credit-${index}`}>
+                      <Pressable hitSlop={8} onPress={() => { onOpenArtist?.(name, null); onClose(); }}>
+                        <Text style={styles.artistName} numberOfLines={1}>
+                          {normalizePersian(name)}
+                        </Text>
+                      </Pressable>
+                      {index < all.length - 1 ? <Text style={styles.artistName}>، </Text> : null}
+                    </React.Fragment>
+                  ))}
+                </View>
               </View>
               {onToggleLike && (
                 <Pressable
@@ -907,6 +922,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     shadowOffset: { width: 0, height: 14 },
     elevation: 14,
   },
+  creditRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
   metaRow: { width: '100%', flexDirection: rowDir, alignItems: 'center', gap: 12 },
   trackTitle: { color: theme.fg, fontSize: 21, fontWeight: '800', textAlign: alignStart },
   artistName: { color: theme.accent, fontSize: 15, fontWeight: '600', textAlign: alignStart, marginTop: 4 },

@@ -100,7 +100,31 @@ model Artist {
   bannerUrl String?
   verified  Boolean        @default(false)
   tracks    Track[]
+  /** Every credit, not just the one Track.artistId points at. */
+  credits   TrackArtist[]
   follows   ArtistFollow[]
+}
+
+/**
+ * A track's credits, one row per artist.
+ *
+ * `Track.artistName` is the credit line exactly as the source printed it
+ * ("Sina Alam, Homayoun Nasiri & Afshin Babaei"). Treating that string as a single
+ * artist gave three people a shared page with none of their own work on it, so the
+ * individual artists live here and each one gets a real page.
+ */
+model TrackArtist {
+  trackId  String
+  track    Track  @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  artistId String
+  artist   Artist @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  /** Where the name came from: the credit line or a featured (…) marker. */
+  role     String @default("primary")
+  /** Order in the credit line, so the primary artist sorts first. */
+  position Int    @default(0)
+
+  @@id([trackId, artistId])
+  @@index([artistId])
 }
 
 model Track {
@@ -110,6 +134,7 @@ model Track {
   artistName        String
   artistId          String?
   artist            Artist?          @relation(fields: [artistId], references: [id], onDelete: SetNull)
+  credits           TrackArtist[]
   albumTitle        String?
   trackNumber       Int?
   discNumber        Int?
