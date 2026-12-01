@@ -20,7 +20,7 @@ import type { FastifyInstance } from 'fastify';
 
 export const COVER_DIR = process.env.JAMIO_COVER_DIR?.trim() || path.join(process.cwd(), '.media', 'covers');
 const MAX_COVER_BYTES = 4 * 1024 * 1024;
-const COVER_PATH_RE = /^\/api\/v1\/covers\/([a-z0-9]+\.(?:jpg|png|webp|gif|svg))$/i;
+const COVER_PATH_RE = /^\/api\/v1\/covers\/([a-z0-9-]+\.(?:jpg|png|webp|gif|svg))$/i;
 
 const MIME_BY_EXT: Record<string, string> = {
   '.jpg': 'image/jpeg',

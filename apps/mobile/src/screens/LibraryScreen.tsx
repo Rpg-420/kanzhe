@@ -94,6 +94,21 @@ export function LibraryScreen({
   const pinIds = new Set(pins.map((p) => p.id));
   const pinnedTracks = tracks.filter((t) => pinIds.has(t.id));
 
+  // Loaded once on mount so the subtab can show a real count instead of "(0)"
+  // until someone opens it.
+  useEffect(() => {
+    let active = true;
+    setAlbumsLoading(true);
+    void fetch(apiUrl('/api/v1/albums?limit=60'))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { albums?: Array<{ albumTitle: string; artistName: string; coverUrl: string | null; trackCount: number }> } | null) => {
+        if (active && Array.isArray(d?.albums)) setAlbums(d.albums);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setAlbumsLoading(false); });
+    return () => { active = false; };
+  }, []);
+
   useEffect(() => {
     if (sub === 'downloads') {
       void listDirectDownloads().then(setDirectFiles);

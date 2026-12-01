@@ -16,19 +16,12 @@ import {
   Text,
   View,
   type StyleProp,
-  type TextStyle,
   type ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppLang } from '../i18n';
 import { useAppTheme, type Theme } from '../theme';
-import { ELEVATION, FONT, GUTTER, MOTION, RADIUS, SPACE, TYPE, type TypeStyle } from './tokens';
-
-const typeStyle = (style: TypeStyle): TextStyle => ({
-  fontFamily: style.fontFamily,
-  fontSize: style.fontSize,
-  lineHeight: style.lineHeight,
-});
+import { ELEVATION, FONT, GUTTER, MOTION, RADIUS, SPACE, TYPE, typeStyle } from './tokens';
 
 /** A screen body: vertical scroll, consistent gutters, optional header slot. */
 export function Screen({

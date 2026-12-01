@@ -18,6 +18,7 @@ import {
   ActivityIndicator, AppState, Linking, Text, View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
 import * as FileSystem from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
@@ -41,17 +42,23 @@ import { bootstrapRTL } from './src/rtl';
 import { MOBILE_STRINGS, tr } from './src/strings';
 import { s } from './src/styles';
 import { AppThemeProvider, theme, useAppTheme } from './src/theme';
+import { AppErrorBoundary } from './src/AppErrorBoundary';
 
 /**
  * Every screen that still sets its own sizes should still *look* like the same app,
  * so Vazirmatn is applied to `Text` at the host-component level. Components that
  * pick a weight explicitly (see src/ui) override it per style.
  */
-const TextWithDefaults = Text as unknown as { defaultProps?: Record<string, unknown> };
-TextWithDefaults.defaultProps = {
-  ...(TextWithDefaults.defaultProps ?? {}),
-  style: [{ fontFamily: 'Vazirmatn-Regular' }, TextWithDefaults.defaultProps?.style],
-};
+try {
+  const TextWithDefaults = Text as unknown as { defaultProps?: Record<string, unknown> };
+  TextWithDefaults.defaultProps = {
+    ...(TextWithDefaults.defaultProps ?? {}),
+    style: [{ fontFamily: 'Vazirmatn-Regular' }, TextWithDefaults.defaultProps?.style],
+  };
+} catch {
+  // A host component that rejects defaultProps must not take the app down with
+  // it — the screens set their own family through src/ui anyway.
+}
 import type { CacheEnvelope, CoverEntry, LocalPin, Playlist, Profile, RoomSummary } from './src/types';
 import { useOfflineSync } from './src/useOfflineSync';
 import { usePlayback } from './src/usePlayback';
@@ -115,13 +122,18 @@ export default function App() {
    * rhythm. Rendering before the faces load would flash the system font and shift
    * every layout, so the app waits for them.
    */
-  const [fontsReady] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     'Vazirmatn-Regular': require('./assets/fonts/Vazirmatn-Regular.ttf'),
     'Vazirmatn-Medium': require('./assets/fonts/Vazirmatn-Medium.ttf'),
     'Vazirmatn-SemiBold': require('./assets/fonts/Vazirmatn-SemiBold.ttf'),
     'Vazirmatn-Bold': require('./assets/fonts/Vazirmatn-Bold.ttf'),
     'Vazirmatn-ExtraBold': require('./assets/fonts/Vazirmatn-ExtraBold.ttf'),
   });
+  const [fontFallback, setFontFallback] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setFontFallback(true), 1200);
+    return () => clearTimeout(timer);
+  }, []);
 
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<Me | null>(null);
@@ -131,6 +143,13 @@ export default function App() {
   const [restoring, setRestoring] = useState(true);
   const [tracks, setTracks] = useState<Track[]>([]);
   const [msg, setMsg] = useState('');
+  // Toasts are transient: a playback hiccup should explain itself and get out of
+  // the way, not sit above the player until the next one overwrites it.
+  useEffect(() => {
+    if (!msg) return;
+    const timer = setTimeout(() => setMsg(''), 4200);
+    return () => clearTimeout(timer);
+  }, [msg]);
   const [busy, setBusy] = useState(false);
   /** Password verified but the account has 2FA on: step two is the code. */
   const [totpPending, setTotpPending] = useState<{ email: string; password: string } | null>(null);
@@ -903,9 +922,10 @@ export default function App() {
     return () => sub.remove();
   }, [engine]);
 
+  // A failed or slow font load must never leave the app blank: Vazirmatn is a
+  // refinement, not a prerequisite. Render immediately and let the faces swap in.
+  const fontsReady = Boolean(fontsLoaded) || Boolean(fontError) || fontFallback;
   if (!fontsReady) {
-    // A blank branded frame instead of the system font flashing in and every
-    // layout shifting once Vazirmatn arrives.
     return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
   }
 
@@ -923,6 +943,7 @@ export default function App() {
   }
 
   return (
+    <AppErrorBoundary>
     <AppThemeProvider>
       <ThemedShellRoot>
         <AppLangProvider>
@@ -1115,7 +1136,28 @@ export default function App() {
             )}
           </View>
 
-          {msg ? <Text style={[s.msg, { paddingHorizontal: 16, marginBottom: 4 }]}>{msg}</Text> : null}
+          {msg ? (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                marginHorizontal: 14,
+                marginBottom: 6,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: 14,
+                backgroundColor: theme.surfaceElevated,
+                borderWidth: 1,
+                borderColor: theme.border,
+              }}
+            >
+              <Ionicons name="information-circle-outline" size={15} color={theme.muted} />
+              <Text numberOfLines={2} style={{ flex: 1, color: theme.muted, fontSize: 11.5 }}>
+                {msg}
+              </Text>
+            </View>
+          ) : null}
 
           {current && (
             <>
@@ -1213,6 +1255,7 @@ export default function App() {
         </AppLangProvider>
       </ThemedShellRoot>
     </AppThemeProvider>
+    </AppErrorBoundary>
   );
 }
 

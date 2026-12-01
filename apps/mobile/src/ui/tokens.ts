@@ -109,3 +109,14 @@ export const MOTION = {
 
 /** Horizontal page padding used by every screen. */
 export const GUTTER = SPACE.lg;
+
+/**
+ * Apply a token set to a Text style. Lives here (not in the component barrel) so a
+ * screen can import the design tokens without pulling in every primitive — the
+ * detail sheet imported it from the barrel, got `undefined`, and crashed the app.
+ */
+export const typeStyle = (style: TypeStyle) => ({
+  fontFamily: style.fontFamily,
+  fontSize: style.fontSize,
+  lineHeight: style.lineHeight,
+});
