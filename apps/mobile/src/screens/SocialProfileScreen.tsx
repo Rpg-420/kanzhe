@@ -243,6 +243,45 @@ export function SocialProfileScreen({
             </View>
           </LinearGradient>
 
+          {/* Quick actions: the profile used to be a stack of identical grey cards,
+              so the things a listener actually does here were invisible. Four tiles,
+              one row, right under the identity card. */}
+          <View style={styles.actionGrid}>
+            <Pressable style={styles.actionTile} onPress={() => setShowStats(true)}>
+              <View style={[styles.actionIcon, { backgroundColor: theme.accentSoft }]}>
+                <Ionicons name="stats-chart" size={19} color={theme.accent} />
+              </View>
+              <Text style={styles.actionLabel}>{lang === 'fa' ? 'آمار شنیداری' : 'Listening stats'}</Text>
+            </Pressable>
+            <Pressable style={styles.actionTile} onPress={() => setShowRecap(true)}>
+              <View style={[styles.actionIcon, { backgroundColor: theme.accentSoft }]}>
+                <Ionicons name="sparkles" size={19} color={theme.accent} />
+              </View>
+              <Text style={styles.actionLabel}>{lang === 'fa' ? 'بازپخش سالانه' : 'Your recap'}</Text>
+            </Pressable>
+            <Pressable style={styles.actionTile} onPress={() => setShowSettings(true)}>
+              <View style={[styles.actionIcon, { backgroundColor: theme.accentSoft }]}>
+                <Ionicons name="options" size={19} color={theme.accent} />
+              </View>
+              <Text style={styles.actionLabel}>{lang === 'fa' ? 'تنظیمات' : 'Settings'}</Text>
+            </Pressable>
+            {isAdmin && onOpenAdmin ? (
+              <Pressable style={styles.actionTile} onPress={onOpenAdmin}>
+                <View style={[styles.actionIcon, { backgroundColor: theme.accentSoft }]}>
+                  <Ionicons name="shield-checkmark" size={19} color={theme.accent} />
+                </View>
+                <Text style={styles.actionLabel}>{lang === 'fa' ? 'مدیریت' : 'Admin'}</Text>
+              </Pressable>
+            ) : (
+              <Pressable style={styles.actionTile} onPress={() => setShowSettings(true)}>
+                <View style={[styles.actionIcon, { backgroundColor: theme.accentSoft }]}>
+                  <Ionicons name="download-outline" size={19} color={theme.accent} />
+                </View>
+                <Text style={styles.actionLabel}>{lang === 'fa' ? 'آفلاین' : 'Offline'}</Text>
+              </Pressable>
+            )}
+          </View>
+
           {isAdmin && onOpenAdmin && (
             <Pressable
               onPress={onOpenAdmin}
@@ -493,6 +532,19 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     flexDirection: rowDir,
     gap: 8,
   },
+  actionGrid: { flexDirection: rowDir, gap: 10 },
+  actionTile: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 7,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: theme.card,
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  actionIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  actionLabel: { color: theme.fg, fontSize: 11.5, fontWeight: '700', textAlign: 'center' },
   kpiBox: {
     flex: 1,
     backgroundColor: theme.surfaceElevated,
@@ -504,10 +556,12 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   kpiVal: { color: theme.fg, fontSize: 17, fontWeight: '800' },
   kpiLabel: { color: theme.muted, fontSize: 11 },
   avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: theme.accent,
+    borderWidth: 2,
+    borderColor: theme.card,
     alignItems: 'center',
     justifyContent: 'center',
   },

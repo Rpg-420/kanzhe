@@ -196,8 +196,15 @@ export function usePlayback({
           const secs = Math.floor(ms / 1000);
           // Publish the display position at ~1 Hz even though expo-av reports
           // every 500ms; only the NowPlayingBar leaf observes this store.
-          if (secs !== lastEngineSecond.current || st.durationMillis !== snapshotRef.current.durationMs) {
-            emitPosition({ positionMs: ms, durationMs: st.durationMillis ?? snapshotRef.current.durationMs });
+          // expo-av reports `durationMillis: 0` (not null) until the stream is fully
+          // parsed — a podcast proxied from Radio Javan can stay at 0 for the whole
+          // first seconds. `??` kept the 0, so the scrubber showed 0:00/0:00 and the
+          // timeline never moved. Keep the duration the track already knows.
+          const reportedDuration = st.durationMillis && st.durationMillis > 0
+            ? st.durationMillis
+            : snapshotRef.current.durationMs;
+          if (secs !== lastEngineSecond.current || reportedDuration !== snapshotRef.current.durationMs) {
+            emitPosition({ positionMs: ms, durationMs: reportedDuration });
           }
           // Keep the engine's position honest at 1 Hz — emitting on every 500ms
           // tick would re-render the screen twice as often for no gain.
@@ -206,9 +213,9 @@ export function usePlayback({
             engine.setPosition(secs);
             if (track.id.startsWith('pod-')) void savePodcastResumeMs(track.id, ms);
             const jm = (NativeModules as { JamioMedia?: { updateProgress?: (pos: number, dur: number) => void } }).JamioMedia;
-            jm?.updateProgress?.(ms, st.durationMillis ?? snapshotRef.current.durationMs);
+            jm?.updateProgress?.(ms, reportedDuration);
             const cfMs = getAppSettings().crossfadeSec * 1000;
-            const durMs = st.durationMillis ?? 0;
+            const durMs = reportedDuration;
             if (cfMs > 0 && durMs > cfMs + 2000 && ms >= durMs - cfMs) {
               const ratio = Math.max(0.15, Math.min(1, (durMs - ms) / cfMs));
               void sound.setVolumeAsync(ratio).catch(() => {});

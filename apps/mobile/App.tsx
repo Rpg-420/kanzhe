@@ -1014,8 +1014,13 @@ export default function App() {
               <PodcastsScreen
                 currentTrackId={current?.id}
                 onPlayEpisode={(ep, list) => {
-                  const idx = Math.max(0, list.findIndex((t) => t.id === ep.id));
-                  engine.setQueue(list, idx);
+                  // Episode ids are `pod-<id>` once they become tracks; matching on the
+                  // raw episode id never hit, so the queue always started at index 0.
+                  const trackId = `pod-${ep.id}`;
+                  const q = list.length > 0 ? list : [];
+                  const idx = Math.max(0, q.findIndex((t) => t.id === trackId));
+                  if (q.length === 0) return;
+                  engine.setQueue(q, idx);
                   engine.play();
                 }}
               />

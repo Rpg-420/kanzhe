@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.res.Configuration
 
 import com.facebook.react.PackageList
+import com.facebook.react.modules.i18nmanager.I18nUtil
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactNativeHost
 import com.facebook.react.ReactPackage
@@ -41,6 +42,13 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    // Jamio is Persian-first: the native RTL flag must be on *before* the React
+    // instance is built, otherwise `I18nManager.isRTL` is false for the whole
+    // session and every Text falls back to left alignment while Yoga still
+    // mirrors the layout. Doing it here — not from JS — removes the reload dance.
+    val i18n = I18nUtil.getInstance()
+    i18n.allowRTL(this, true)
+    i18n.forceRTL(this, true)
     SoLoader.init(this, OpenSourceMergedSoMapping)
     if (BuildConfig.IS_NEW_ARCHITECTURE_ENABLED) {
       // If you opted-in for the New Architecture, we load the native entry point for this app.

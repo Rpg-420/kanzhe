@@ -541,7 +541,7 @@ export function NowPlayingModal({
             <EqualizerBars playing={playing} bars={5} size={22} color={trackAccent} />
             <View style={styles.metaRow}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.trackTitle} numberOfLines={1}>{normalizePersian(track.title)}</Text>
+                <Text style={[styles.trackTitle, { textAlign: dynAlign }]} numberOfLines={1}>{normalizePersian(track.title)}</Text>
                 {/* Each name on the credit line opens that artist, not the first one:
                     "Sina Alam, Homayoun Nasiri & Afshin Babaei" is three pages.
                     Nested <Text> keeps the line as one paragraph — separate views
@@ -550,7 +550,7 @@ export function NowPlayingModal({
                   {splitCreditLine(track.artistName).map((name, index, all) => (
                     <React.Fragment key={`credit-${index}`}>
                       <Pressable hitSlop={8} onPress={() => { onOpenArtist?.(name, null); onClose(); }}>
-                        <Text style={styles.artistName} numberOfLines={1}>
+                        <Text style={[styles.artistName, { textAlign: dynAlign }]} numberOfLines={1}>
                           {normalizePersian(name)}
                         </Text>
                       </Pressable>
@@ -581,16 +581,20 @@ export function NowPlayingModal({
               onPress={(e) => {
                 const w = scrubberWidthRef.current;
                 const x = Math.max(0, Math.min(e.nativeEvent.locationX, w));
-                const ratio = lang === 'fa' ? 1 - x / w : x / w;
+                const ratio = Math.max(0, Math.min(1, x / w));
                 onSeekTo(Math.floor(ratio * clock.durationMs));
               }}
             >
               {/* One scrubber, always. The waveform arrives a few seconds after the
                   track starts, and swapping a thin line for a segmented bar mid-play
                   reads as the player changing its mind rather than as a feature. */}
-              <View style={[styles.scrubberTrack, { flexDirection: rowDir }]}>
+              {/* The thumb used to be the row's last child, so it parked at the far
+                  end of the track while the fill grew underneath it. It is positioned
+                  at the fill edge now, and the bar always plays left→right — a
+                  right-to-left timeline reads as a bug even in a Persian UI. */}
+              <View style={[styles.scrubberTrack, { direction: 'ltr' }]}>
                 <View style={[styles.scrubberFill, { width: `${Math.round(progress * 100)}%` }]} />
-                <View style={styles.scrubberThumb} />
+                <View style={[styles.scrubberThumb, { left: `${Math.round(progress * 100)}%` }]} />
               </View>
             </Pressable>
             <View style={styles.timeRow}>
@@ -956,9 +960,9 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   bottomBlock: { gap: 16 },
   scrubberBlock: { gap: 6 },
   scrubberHit: { paddingVertical: 8 },
-  scrubberTrack: { height: 5, borderRadius: 3, backgroundColor: theme.border, alignItems: 'center', overflow: 'visible' },
+  scrubberTrack: { height: 5, borderRadius: 3, backgroundColor: theme.border, overflow: 'visible', justifyContent: 'center' },
   scrubberFill: { height: 5, borderRadius: 3, backgroundColor: theme.accent },
-  scrubberThumb: { width: 13, height: 13, borderRadius: 7, backgroundColor: theme.fg, marginHorizontal: -4 },
+  scrubberThumb: { position: 'absolute', top: -4, width: 13, height: 13, borderRadius: 7, backgroundColor: theme.fg, marginLeft: -6.5 },
   timeRow: { flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' },
   timeText: { color: theme.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
   sleepBadge: { color: theme.accent, fontSize: 11, fontWeight: '700' },
