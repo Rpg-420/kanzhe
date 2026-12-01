@@ -18,15 +18,17 @@ import type { FastifyInstance } from 'fastify';
  * artwork share the file.
  */
 
-const COVER_DIR = process.env.JAMIO_COVER_DIR?.trim() || path.join(process.cwd(), '.media', 'covers');
+export const COVER_DIR = process.env.JAMIO_COVER_DIR?.trim() || path.join(process.cwd(), '.media', 'covers');
 const MAX_COVER_BYTES = 4 * 1024 * 1024;
-const COVER_PATH_RE = /^\/api\/v1\/covers\/([a-z0-9]+\.(?:jpg|png|webp|gif))$/i;
+const COVER_PATH_RE = /^\/api\/v1\/covers\/([a-z0-9]+\.(?:jpg|png|webp|gif|svg))$/i;
 
 const MIME_BY_EXT: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
+  // Generated tiles for rows whose artwork host is gone (fill-missing-covers.ts).
+  '.svg': 'image/svg+xml',
 };
 
 export interface MirroredCover {

@@ -676,9 +676,16 @@ export async function registerRoutes(app: FastifyInstance) {
     const take = Math.min(Math.max(Number(limit) || 20, 1), 100);
     const skip = Math.max(Number(offset) || 0, 0);
     const raw = q?.trim();
-    const where = raw
-      ? { OR: [{ name: { contains: raw, mode: 'insensitive' as const } }, { name: { contains: normalizeFa(raw) } }] }
-      : {};
+    // Only artists that actually have something to play. Importing a source's
+    // artist directory created ~950 rows with no track behind them, and a shelf
+    // of empty profiles is worse than a shorter list — enrichment turns them up
+    // here automatically once a track lands.
+    const where = {
+      tracks: { some: {} },
+      ...(raw
+        ? { OR: [{ name: { contains: raw, mode: 'insensitive' as const } }, { name: { contains: normalizeFa(raw) } }] }
+        : {}),
+    };
     const [artists, total] = await Promise.all([
       prisma.artist.findMany({
         where,

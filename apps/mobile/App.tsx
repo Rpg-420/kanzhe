@@ -663,7 +663,13 @@ export default function App() {
     [tracks],
   );
   const currentId = player.index >= 0 ? player.queue[player.index]?.id ?? null : null;
-  const current = trackById.get(currentId ?? '') ?? null;
+  // The queue entry is a full Track; `trackById` only holds the catalogue that
+  // was loaded into the app. A podcast episode (`pod-<uuid>`) never appears in
+  // that map, so resolving through the map alone left `current` null: audio
+  // played while the player bar and the Now Playing sheet had nothing to render.
+  const current = (player.index >= 0 ? player.queue[player.index] ?? null : null)
+    ?? trackById.get(currentId ?? '')
+    ?? null;
   const visibleTracks = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return tracks;
@@ -1088,6 +1094,9 @@ export default function App() {
                 onSeek={(seconds) => { void seekBy(seconds); }}
                 onPressBar={() => setShowNowPlayingModal(true)}
                 onToggleLike={() => {
+                  // A podcast episode (`pod-<uuid>`) is not a catalogue track, so the
+                  // likes route would only 404; nothing to like.
+                  if (current.id.startsWith('pod-')) return;
                   const isLiked = likedIds.includes(current.id);
                   setLikedIds((prev) => (isLiked ? prev.filter((id) => id !== current.id) : [...prev, current.id]));
                   void queueOrSend({
@@ -1114,6 +1123,9 @@ export default function App() {
                 onSetRate={(rate) => { void setRate(rate); }}
                 onSetVolume={(vol) => { void setVolume(vol); }}
                 onToggleLike={() => {
+                  // A podcast episode (`pod-<uuid>`) is not a catalogue track, so the
+                  // likes route would only 404; nothing to like.
+                  if (current.id.startsWith('pod-')) return;
                   const isLiked = likedIds.includes(current.id);
                   setLikedIds((prev) => (isLiked ? prev.filter((id) => id !== current.id) : [...prev, current.id]));
                   void queueOrSend({

@@ -175,7 +175,9 @@ export default function PodcastsPage() {
                 {/* Arbitrary cover hosts; `unoptimized` keeps the original URL. */}
                 <Image src={show.coverUrl ?? '/icon.svg'} alt="" width={56} height={56} unoptimized loading="lazy" style={cover} />
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 600 }}>{show.title}</div>
+                  <Link href={`/podcasts/${encodeURIComponent(show.id)}`} style={{ fontWeight: 600, color: 'inherit' }}>
+                    {show.title}
+                  </Link>
                   {show.description && <div style={{ ...muted, fontSize: 13, marginTop: 2 }}>{show.description}</div>}
                   <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>
                     {num(show.episodeCount)} {tr('podEpisodeUnit')} · {show.source}

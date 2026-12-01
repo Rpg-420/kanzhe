@@ -404,7 +404,10 @@ export const parseRadioJavanShow = (html: string, url: string): RadioJavanShow |
   // catalogue shows the show, not the marketing sentence.
   const rawTitle = decodeEntities(metaContent(html, 'title') ?? slug);
   const title = rawTitle.replace(/\s+Podcasts? on Radio Javan\s*$/i, '').trim() || slug;
-  const description = decodeEntities(metaContent(html, 'description') ?? '').trim();
+  // OG description reads "Listen to ViewPoint podcasts on Radio Javan. Show · 1
+  // episodes." — marketing boilerplate and a stale count, not a description.
+  const rawDescription = decodeEntities(metaContent(html, 'description') ?? '').trim();
+  const description = /^Listen to .* on Radio Javan\b/i.test(rawDescription) ? '' : rawDescription;
   const cover = metaContent(html, 'image');
   return {
     slug,
