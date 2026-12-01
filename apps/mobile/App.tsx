@@ -1195,7 +1195,7 @@ export default function App() {
                 position={position}
                 buffering={buffering}
                 coverUri={currentCoverUri}
-                onSeek={(seconds) => { void seekBy(seconds); }}
+                onSeek={(seconds) => { void seekTo(Math.round(seconds * 1000)); }}
                 onPressBar={() => setShowNowPlayingModal(true)}
                 onToggleLike={() => {
                   // A podcast episode (`pod-<uuid>`) is not a catalogue track, so the

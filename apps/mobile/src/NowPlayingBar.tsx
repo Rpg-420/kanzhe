@@ -32,7 +32,7 @@ export interface NowPlayingBarProps {
 }
 
 export function NowPlayingBar({
-  track, playing, liked, engine, position, buffering, coverUri, onPressBar, onToggleLike,
+  track, playing, liked, engine, position, buffering, coverUri, onSeek, onPressBar, onToggleLike,
 }: NowPlayingBarProps) {
   const { isRTL, rowDir, alignStart, m, text } = useAppLang();
   const { theme } = useAppTheme();
@@ -67,6 +67,7 @@ export function NowPlayingBar({
 
   const progress = clock.durationMs > 0 ? Math.min(1, clock.positionMs / clock.durationMs) : 0;
   const src = coverUri || absoluteUrl(track.coverUrl);
+  const barWidth = useRef(0);
 
   return (
     <View style={{ marginHorizontal: SPACE.md, marginBottom: SPACE.sm }} {...swipeResponder.panHandlers}>
@@ -140,9 +141,27 @@ export function NowPlayingBar({
         </View>
       </Pressable>
 
-      <View style={[styles.progressTrack, { backgroundColor: theme.border }]}>
-        <View style={[styles.progressFill, { backgroundColor: theme.accent, width: `${Math.round(progress * 100)}%` }]} />
-      </View>
+      {/* The hairline is the only seek affordance the mini player has: `onSeek` was
+          passed in and never used, so a listener had to open the full player to
+          move the playhead. Tapping the bar now seeks. */}
+      <Pressable
+        accessibilityRole="adjustable"
+        accessibilityLabel={m.nowPlaying}
+        accessibilityValue={{ min: 0, max: Math.round(clock.durationMs / 1000), now: Math.round(clock.positionMs / 1000) }}
+        hitSlop={{ top: 8, bottom: 8 }}
+        onLayout={({ nativeEvent }) => { barWidth.current = nativeEvent.layout.width; }}
+        onPress={(event) => {
+          if (!onSeek || clock.durationMs <= 0) return;
+          const width = barWidth.current || 1;
+          const ratio = Math.max(0, Math.min(1, event.nativeEvent.locationX / width));
+          onSeek((ratio * clock.durationMs) / 1000);
+        }}
+        style={styles.progressHit}
+      >
+        <View style={[styles.progressTrack, { backgroundColor: theme.border }]}>
+          <View style={[styles.progressFill, { backgroundColor: theme.accent, width: `${Math.round(progress * 100)}%` }]} />
+        </View>
+      </Pressable>
     </View>
   );
 }
@@ -194,6 +213,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  progressHit: { paddingVertical: 4 },
   progressTrack: {
     height: 3,
     marginTop: 6,

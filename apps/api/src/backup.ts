@@ -40,6 +40,9 @@ export const BACKUP_VERSION = 3;
 export const BACKUP_TABLES = [
   ['User', 'users'],
   ['Artist', 'artists'],
+  // Credits live in their own table: without it a restore resurrects tracks whose
+  // artist pages are empty (the audit's backup test caught exactly this).
+  ['TrackArtist', 'trackArtists'],
   ['Track', 'tracks'],
   ['Playlist', 'playlists'],
   ['PlaylistItem', 'playlistItems'],
@@ -112,6 +115,7 @@ function tableDelegates(client: DelegateSource): Record<string, TableDelegate> {
   return {
     users: client.user as unknown as TableDelegate,
     artists: client.artist as unknown as TableDelegate,
+    trackArtists: client.trackArtist as unknown as TableDelegate,
     tracks: client.track as unknown as TableDelegate,
     playlists: client.playlist as unknown as TableDelegate,
     playlistItems: client.playlistItem as unknown as TableDelegate,
@@ -180,10 +184,11 @@ export function decryptBackup(body: string, key: Buffer): string {
 
 export async function createBackup(): Promise<{ file: string; bytes: number; counts: Record<string, number>; encrypted: boolean; restorable: boolean }> {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  const [users, artists, tracks, playlists, playlistItems, playlistReactions, podcastShows, podcastEpisodes, podcastSubscriptions, trackComments, playlistRules, artistFollows, likes, playEvents, sourceConfigs, configs, downloadTasks, deviceSyncs, scheduledJobs, profiles, profileLikes, profilePlays, playlistMembers, userFollows, trackVariants, webhooks, webhookDeliveries, auditLogs, ingestJobs] =
+  const [users, artists, trackArtists, tracks, playlists, playlistItems, playlistReactions, podcastShows, podcastEpisodes, podcastSubscriptions, trackComments, playlistRules, artistFollows, likes, playEvents, sourceConfigs, configs, downloadTasks, deviceSyncs, scheduledJobs, profiles, profileLikes, profilePlays, playlistMembers, userFollows, trackVariants, webhooks, webhookDeliveries, auditLogs, ingestJobs] =
     await Promise.all([
       prisma.user.findMany(),
       prisma.artist.findMany(),
+      prisma.trackArtist.findMany(),
       prisma.track.findMany(),
       prisma.playlist.findMany(),
       prisma.playlistItem.findMany(),
@@ -220,7 +225,7 @@ export async function createBackup(): Promise<{ file: string; bytes: number; cou
   // A webhook secret is a credential: never snapshot it, even encrypted.
   const safeWebhooks = webhooks.map(({ secret: _secret, ...hook }) => hook);
 
-  const data = { users: safeUsers, artists, tracks, playlists, playlistItems, playlistReactions, podcastShows, podcastEpisodes, podcastSubscriptions, trackComments, playlistRules, artistFollows, likes, playEvents, sourceConfigs, configs, downloadTasks, deviceSyncs, scheduledJobs, profiles, profileLikes, profilePlays, playlistMembers, userFollows, trackVariants, webhooks: safeWebhooks, webhookDeliveries, auditLogs, ingestJobs };
+  const data = { users: safeUsers, artists, trackArtists, tracks, playlists, playlistItems, playlistReactions, podcastShows, podcastEpisodes, podcastSubscriptions, trackComments, playlistRules, artistFollows, likes, playEvents, sourceConfigs, configs, downloadTasks, deviceSyncs, scheduledJobs, profiles, profileLikes, profilePlays, playlistMembers, userFollows, trackVariants, webhooks: safeWebhooks, webhookDeliveries, auditLogs, ingestJobs };
   const counts = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, (v as unknown[]).length]));
   const name = `jamio-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
   const file = path.join(BACKUP_DIR, name);
