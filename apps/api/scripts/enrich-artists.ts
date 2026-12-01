@@ -54,6 +54,7 @@ async function main() {
   let noAudio = 0;
 
   for (const artist of artists) {
+    try {
     let meta: { albums: Array<{ title: string; coverUrl?: string }>; tracks: Array<{ title: string; album?: string; coverUrl?: string; duration: number }> };
     try {
       meta = await searchDiscographyMetadata(artist.name, 12);
@@ -65,6 +66,8 @@ async function main() {
       noMetadata += 1;
       continue;
     }
+    // A single lost connection must not end the run: one P1001 during a 220-artist
+    // batch killed the whole job and every artist after it went untouched.
     const albumsByTitle = new Map(meta.albums.map((a) => [norm(a.title), a]));
 
     let addedHere = 0;
@@ -107,6 +110,10 @@ async function main() {
     if (addedHere > 0) enrichedArtists += 1;
     else noAudio += 1;
     console.log(`  ${artist.name.padEnd(28)} metadata=${meta.tracks.length} saved=${addedHere}`);
+    } catch (err) {
+      noAudio += 1;
+      console.warn(`  ${artist.name}: ${(err as Error).message.slice(0, 80)}`);
+    }
   }
 
   const withTracks = await prisma.artist.count({ where: { tracks: { some: {} } } });
