@@ -717,9 +717,14 @@ export default function App() {
   // was loaded into the app. A podcast episode (`pod-<uuid>`) never appears in
   // that map, so resolving through the map alone left `current` null: audio
   // played while the player bar and the Now Playing sheet had nothing to render.
-  const current = (player.index >= 0 ? player.queue[player.index] ?? null : null)
-    ?? trackById.get(currentId ?? '')
-    ?? null;
+  // `PlayerEngine` is deliberately minimal — it knows id/streamUrl/duration and
+  // nothing about covers or titles — but its queue is only ever filled from the
+  // app's own Track list (and the synthetic podcast Track), so the queue entry is
+  // a Track at runtime. Look the catalogue up first to get the fresh row, and fall
+  // back to the queue entry for ids the catalogue does not hold (`pod-<uuid>`).
+  const queued = player.index >= 0 ? player.queue[player.index] : undefined;
+  const current: Track | null =
+    trackById.get(currentId ?? '') ?? (queued as unknown as Track | undefined) ?? null;
   const visibleTracks = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return tracks;
