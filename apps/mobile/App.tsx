@@ -705,6 +705,10 @@ export default function App() {
   useEffect(() => {
     if (!isConfigured || !player.playing || !current?.id || player.queue.length === 0) return;
     if (player.index < player.queue.length - 1) return;
+    // A podcast episode is not in the catalogue (`pod-<uuid>`), so the radio
+    // endpoint can only answer 404 — and an episode queue is episodes, not a
+    // station.
+    if (current.id.startsWith('pod-')) return;
     if (autoDjFetchedRef.current.has(current.id)) return;
     autoDjFetchedRef.current.add(current.id);
     void fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(current.id)}/radio?limit=6`))
