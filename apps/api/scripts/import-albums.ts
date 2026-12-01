@@ -160,7 +160,11 @@ async function main(): Promise<void> {
   // `--all` walks artists the catalogue has NO tracks for, which is the other half
   // of the archive: an artist that exists but plays nothing is worse than a gap.
   const artists = await db.artist.findMany({
-    where: includeEmpty ? {} : { tracks: { some: { source: 'radiojavan' } } },
+    // With --all, skip artists that already have credits: after the credit split a
+  // featured artist owns rows through TrackArtist and would be walked every window.
+  where: includeEmpty
+    ? { tracks: { none: {} }, credits: { none: {} } }
+    : { tracks: { some: { source: 'radiojavan' } } },
     select: { name: true, slug: true, _count: { select: { tracks: true } } },
     orderBy: includeEmpty ? { tracks: { _count: 'asc' } } : { tracks: { _count: 'desc' } },
     skip: artistsSkip,

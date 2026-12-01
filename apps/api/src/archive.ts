@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { publicTracks } from './lib';
-import { trackSearchArms } from './lib/search-core';
+import { foldConsonants, trackSearchArms } from './lib/search-core';
 
 export async function registerArchiveRoutes(app: FastifyInstance) {
   /** Faceted archive catalog browser with genre, year, source, and text filters. */
@@ -47,8 +47,50 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
       ? [{ title: 'asc' }, { createdAt: 'desc' }]
       : [{ createdAt: 'desc' }];
 
+    /**
+     * Relevance for one row against the typed term.
+     *
+     * The consonant-fold arm is deliberately permissive ("mn" matches 2k rows), so
+     * newest-first would bury "Moein" under unrelated tracks. Exact and prefix hits
+     * on the artist or the title score highest, plain substrings lower.
+     */
+    const scoreRow = (row: { title: string; artistName: string }): number => {
+      const term = (q.search ?? '').trim().toLowerCase();
+      if (!term) return 0;
+      const title = row.title.toLowerCase();
+      const artist = row.artistName.toLowerCase();
+      let score = 0;
+
+      // Literal hits first — they are the ones a listener meant.
+      if (artist === term) score += 60;
+      else if (artist.startsWith(term)) score += 45;
+      else if (artist.includes(term)) score += 30;
+      if (title === term) score += 55;
+      else if (title.startsWith(term)) score += 35;
+      else if (title.includes(term)) score += 20;
+
+      // Then the cross-script fold: a Persian query never matches the Latin
+      // spelling literally, but "معین" and "Moein" fold to the same "mn".
+      const termFold = foldConsonants(term);
+      if (termFold.length >= 2) {
+        const artistFold = foldConsonants(row.artistName);
+        const titleFold = foldConsonants(row.title);
+        if (artistFold === termFold) score += 50;
+        else if (artistFold.startsWith(termFold)) score += 35;
+        else if (artistFold.includes(termFold)) score += 25;
+        if (titleFold === termFold) score += 45;
+        else if (titleFold.startsWith(termFold)) score += 28;
+      }
+      return score;
+    };
+
+    // A search ranks a *candidate window*, not just the five rows the page needs:
+    // the fold arm is broad, so the relevant rows are scattered through the result
+    // set and would never reach page one if we only ranked what we fetched.
+    const candidateTake = q.search?.trim() ? Math.min(400, Math.max(take * 8, 120)) : take;
+
     const [tracks, total, genreGroups, yearGroups, sourceGroups] = await Promise.all([
-      prisma.track.findMany({ where, orderBy, take, skip }),
+      prisma.track.findMany({ where, orderBy, take: candidateTake, skip }),
       prisma.track.count({ where }),
       prisma.track.groupBy({
         by: ['genre'],
@@ -71,8 +113,14 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
       }),
     ]);
 
+    // Rank the page (not the whole result set — that stays a count): relevance
+    // first, then the order the query already produced.
+    const ranked = q.search?.trim()
+      ? [...tracks].sort((a, b) => scoreRow(b) - scoreRow(a)).slice(0, take)
+      : tracks;
+
     return {
-      tracks: publicTracks(tracks),
+      tracks: publicTracks(ranked),
       total,
       limit: take,
       offset: skip,
