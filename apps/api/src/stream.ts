@@ -87,9 +87,13 @@ function relayHeaders(upstream: Response, contentType: string): Record<string, s
     // Upstreams that send no cache policy make every seek a fresh origin fetch.
     'Cache-Control': upstream.headers.get('cache-control') ?? 'public, max-age=3600',
   };
-  // `content-length` is deliberately NOT relayed: the guard can cut the body
-  // short (size cap / idle / error), and a client promised N bytes waits forever
-  // for the missing tail. `content-range` still carries the total.
+  // `content-length` matters for progressive audio: ExoPlayer needs the segment
+  // length to compute a position, and without it a podcast reported position 0
+  // forever while the duration came from our own track row. The guard can still cut
+  // the body on idle/error, so the promise is best-effort — but a client that never
+  // learns the length never advances the timeline.
+  const length = upstream.headers.get('content-length');
+  if (length) headers['Content-Length'] = length;
   const range = upstream.headers.get('content-range');
   if (range) headers['content-range'] = range;
   return headers;
