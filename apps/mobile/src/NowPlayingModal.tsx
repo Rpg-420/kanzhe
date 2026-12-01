@@ -314,7 +314,11 @@ export function NowPlayingModal({
     : progress;
   const seekFromX = (x: number, commit: boolean) => {
     const width = barWidth || 1;
-    const ratio = Math.max(0, Math.min(1, x / width));
+    const raw = Math.max(0, Math.min(1, x / width));
+    // The bar follows the platform: in RTL the thumb and the fill are measured from
+    // the right edge (start), so the track begins on the right. A tap must use the
+    // same origin or it lands on the opposite end of the track.
+    const ratio = isRTL ? 1 - raw : raw;
     if (clock.durationMs <= 0) return;
     const ms = Math.round(ratio * clock.durationMs);
     setDragMs(ms);
@@ -983,8 +987,8 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   scrubberBlock: { gap: 6 },
   scrubberHit: { height: 32, justifyContent: 'center' },
   scrubberTrack: { height: 6, borderRadius: 3, backgroundColor: theme.border, overflow: 'hidden' },
-  // Absolute from the physical left: a plain child of the rail inherits the RTL
-  // direction and grows from the right edge instead.
+  // `left` resolves to the node's start edge, so in RTL the fill grows from the
+  // right — the same origin the thumb uses. Both agree with the tap mapping above.
   scrubberFill: { position: 'absolute', left: 0, top: 0, height: 6, borderRadius: 3, backgroundColor: theme.accent },
   scrubberThumb: { position: 'absolute', top: 9, width: 14, height: 14, borderRadius: 7, backgroundColor: theme.fg, borderWidth: 3, borderColor: theme.accent },
   timeRow: { flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' },
