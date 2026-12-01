@@ -227,7 +227,6 @@ export function NowPlayingModal({
   const [translatedLines, setTranslatedLines] = useState<string[] | null>(null);
   const [showTranslation, setShowTranslation] = useState(false);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
-  const scrubberWidthRef = useRef(300);
   const showLyrics = panelMode === 'lyrics';
 
   useEffect(() => {
@@ -306,6 +305,25 @@ export function NowPlayingModal({
   }, [showLyrics, activeIndex, cues.length]);
 
   const progress = clock.durationMs > 0 ? Math.min(1, clock.positionMs / clock.durationMs) : 0;
+  const [barWidth, setBarWidth] = useState(300);
+  // While a finger is down the bar follows the finger; the engine is only told on
+  // release, otherwise every pixel of travel would be a seek round-trip.
+  const [dragMs, setDragMs] = useState<number | null>(null);
+  const shownProgress = dragMs !== null && clock.durationMs > 0
+    ? Math.min(1, dragMs / clock.durationMs)
+    : progress;
+  const seekFromX = (x: number, commit: boolean) => {
+    const width = barWidth || 1;
+    const ratio = Math.max(0, Math.min(1, x / width));
+    if (clock.durationMs <= 0) return;
+    const ms = Math.round(ratio * clock.durationMs);
+    setDragMs(ms);
+    if (commit) {
+      onSeekTo(ms);
+      // Let the store catch up before releasing the preview.
+      setTimeout(() => setDragMs(null), 350);
+    }
+  };
 
   const nextRepeatMode = (current: RepeatMode): RepeatMode => {
     if (current === 'off') return 'all';
@@ -575,32 +593,32 @@ export function NowPlayingModal({
         {/* Scrubber + Primary Controls + Clean 3-Item Dock */}
         <View style={styles.bottomBlock}>
           <View style={styles.scrubberBlock}>
-            <Pressable
-              style={styles.scrubberHit}
-              onLayout={({ nativeEvent }) => { scrubberWidthRef.current = nativeEvent.layout.width; }}
-              onPress={(e) => {
-                const w = scrubberWidthRef.current;
-                const x = Math.max(0, Math.min(e.nativeEvent.locationX, w));
-                const ratio = Math.max(0, Math.min(1, x / w));
-                onSeekTo(Math.floor(ratio * clock.durationMs));
+            {/* One rail, a real thumb, and a 32px touch strip: the previous 5px line
+                had no grab target, so in practice the timeline could not be moved —
+                and a thin green line with invisible ends told nothing about where
+                the track starts or finishes. */}
+            <View
+              style={[styles.scrubberHit, { direction: 'ltr' }]}
+              onLayout={({ nativeEvent }) => setBarWidth(nativeEvent.layout.width)}
+              onStartShouldSetResponder={() => true}
+              onMoveShouldSetResponder={() => true}
+              onResponderTerminationRequest={() => false}
+              onResponderGrant={(event) => seekFromX(event.nativeEvent.locationX, false)}
+              onResponderMove={(event) => seekFromX(event.nativeEvent.locationX, true)}
+              onResponderRelease={(event) => seekFromX(event.nativeEvent.locationX, true)}
+              accessibilityRole="adjustable"
+              accessibilityLabel={lang === 'fa' ? 'نوار پخش' : 'Playback position'}
+              accessibilityValue={{
+                min: 0,
+                max: Math.round(clock.durationMs / 1000),
+                now: Math.round((dragMs ?? clock.positionMs) / 1000),
               }}
             >
-              {/* One scrubber, always. The waveform arrives a few seconds after the
-                  track starts, and swapping a thin line for a segmented bar mid-play
-                  reads as the player changing its mind rather than as a feature. */}
-              {/* The thumb used to be the row's last child, so it parked at the far
-                  end of the track while the fill grew underneath it. It is positioned
-                  at the fill edge now, and the bar always plays left→right — a
-                  right-to-left timeline reads as a bug even in a Persian UI. */}
-              {/* Flex, not a percentage width plus an absolutely placed thumb: under
-                  RTL Yoga maps `left` to the *end* of the row, which is why the thumb
-                  sat at the far right no matter the position. Two flex children can
-                  only lay out one way. */}
-              <View style={[styles.scrubberTrack, { direction: 'ltr' }]}>
-                <View style={[styles.scrubberFill, { flex: progress }]} />
-                <View style={{ flex: Math.max(0.0001, 1 - progress) }} />
+              <View style={styles.scrubberTrack}>
+                <View style={[styles.scrubberFill, { width: Math.round(shownProgress * barWidth) }]} />
               </View>
-            </Pressable>
+              <View style={[styles.scrubberThumb, { left: Math.round(shownProgress * barWidth) - 7 }]} />
+            </View>
             <View style={styles.timeRow}>
               <Text style={styles.timeText}>{formatDuration(Math.floor(clock.positionMs / 1000), LOCALE)}</Text>
               {(sleepMinutes > 0 || stopAfterTrack) && (
@@ -963,10 +981,12 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   emptyText: { color: theme.muted, textAlign: 'center', marginTop: 32 },
   bottomBlock: { gap: 16 },
   scrubberBlock: { gap: 6 },
-  scrubberHit: { paddingVertical: 8 },
-  scrubberTrack: { height: 5, borderRadius: 3, backgroundColor: theme.border, overflow: 'visible', justifyContent: 'center' },
-  scrubberFill: { height: 5, borderRadius: 3, backgroundColor: theme.accent },
-  scrubberThumb: { position: 'absolute', top: -4, width: 13, height: 13, borderRadius: 7, backgroundColor: theme.fg, marginLeft: -6.5 },
+  scrubberHit: { height: 32, justifyContent: 'center' },
+  scrubberTrack: { height: 6, borderRadius: 3, backgroundColor: theme.border, overflow: 'hidden' },
+  // Absolute from the physical left: a plain child of the rail inherits the RTL
+  // direction and grows from the right edge instead.
+  scrubberFill: { position: 'absolute', left: 0, top: 0, height: 6, borderRadius: 3, backgroundColor: theme.accent },
+  scrubberThumb: { position: 'absolute', top: 9, width: 14, height: 14, borderRadius: 7, backgroundColor: theme.fg, borderWidth: 3, borderColor: theme.accent },
   timeRow: { flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' },
   timeText: { color: theme.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
   sleepBadge: { color: theme.accent, fontSize: 11, fontWeight: '700' },

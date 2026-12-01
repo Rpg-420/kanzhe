@@ -402,7 +402,11 @@ export function usePlayback({
     if (!sound) return;
     const st = await sound.getStatusAsync();
     if (!st.isLoaded) return;
-    const next = Math.min(Math.max(0, (st.positionMillis ?? 0) + seconds * 1000), st.durationMillis ?? 0);
+    // Same trap as seekTo: a 0/1 ms engine duration clamps every relative jump.
+    const engineDur = st.durationMillis && st.durationMillis > 1000 ? st.durationMillis : 0;
+    const limit = Math.max(engineDur, snapshotRef.current.durationMs);
+    const target = (st.positionMillis ?? 0) + seconds * 1000;
+    const next = limit > 0 ? Math.min(Math.max(0, target), limit) : Math.max(0, target);
     await sound.setPositionAsync(next);
     lastEngineSecond.current = Math.floor(next / 1000);
     engine.setPosition(next / 1000);
@@ -414,7 +418,13 @@ export function usePlayback({
     if (!sound) return;
     const st = await sound.getStatusAsync();
     if (!st.isLoaded) return;
-    const next = Math.min(Math.max(0, positionMs), st.durationMillis ?? 0);
+    // expo-av reports `durationMillis` as 0/1 while a proxied stream is still being
+    // parsed; clamping to that pulled every seek back to 0:00, which reads as "the
+    // timeline does nothing". Use the duration the track already knows.
+    const engineDur = st.durationMillis && st.durationMillis > 1000 ? st.durationMillis : 0;
+    const knownDur = snapshotRef.current.durationMs;
+    const limit = Math.max(engineDur, knownDur);
+    const next = limit > 0 ? Math.min(Math.max(0, positionMs), limit) : Math.max(0, positionMs);
     await sound.setPositionAsync(next);
     lastEngineSecond.current = Math.floor(next / 1000);
     engine.setPosition(next / 1000);
