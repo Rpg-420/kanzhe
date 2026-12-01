@@ -47,16 +47,17 @@ async function durationOf(url: string): Promise<number | null> {
 async function main(): Promise<void> {
   // Slug-shaped titles are lowercase single words with hyphens turned into spaces;
   // a real title keeps some capital or a character the slug cannot carry.
-  const rows = await db.track.findMany({
-    where: {
-      source: 'radiojavan',
-      sourceUrl: { not: null },
-      OR: [{ duration: 0 }, { title: { equals: '' } }],
-    },
-    select: { id: true, title: true, artistName: true, coverUrl: true, sourceUrl: true, streamUrl: true },
+  // Two classes of damage: a row with no length (never probed) and a row whose
+  // title is still the slug it was created from — lowercase only, artist baked in.
+  // The second class only exists because album pages name the album, not the song.
+  const candidates = await db.track.findMany({
+    where: { source: 'radiojavan', sourceUrl: { not: null } },
+    select: { id: true, title: true, artistName: true, coverUrl: true, sourceUrl: true, streamUrl: true, duration: true },
     take: limit,
   });
-  console.log(`tracks to repair: ${rows.length} | concurrency ${concurrency}`);
+  const slugTitled = (title: string): boolean => title.length > 0 && /^[a-z0-9 '&().:-]+$/.test(title);
+  const rows = candidates.filter((row) => row.duration === 0 || row.title === '' || slugTitled(row.title));
+  console.log(`tracks to repair: ${rows.length} of ${candidates.length} scanned | concurrency ${concurrency}`);
 
   let retitled = 0;
   let timed = 0;
@@ -87,7 +88,7 @@ async function main(): Promise<void> {
         /* keep the slug rather than lose the row */
       }
 
-      if (row.streamUrl) {
+      if (row.streamUrl && row.duration === 0) {
         const seconds = await durationOf(row.streamUrl);
         if (seconds) {
           patch.duration = seconds;
