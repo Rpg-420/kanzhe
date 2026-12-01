@@ -8,6 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { publicTracks } from './lib';
+import { trackSearchArms } from './lib/search-core';
 
 export async function registerArchiveRoutes(app: FastifyInstance) {
   /** Faceted archive catalog browser with genre, year, source, and text filters. */
@@ -25,7 +26,9 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
     const take = Math.min(Math.max(Number(q.limit) || 30, 1), 100);
     const skip = Math.max(Number(q.offset) || 0, 0);
 
-    const where: Prisma.TrackWhereInput = {};
+    // Never surface a quarantined row, and search with the same folded arms the
+    // catalogue search uses — a plain `contains` misses Persian/Latin spellings.
+    const where: Prisma.TrackWhereInput = { hiddenFromPublic: false };
     if (q.genre?.trim()) where.genre = { equals: q.genre.trim(), mode: 'insensitive' };
     if (q.source?.trim()) where.source = { equals: q.source.trim(), mode: 'insensitive' };
     if (q.year?.trim()) {
@@ -35,8 +38,7 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
     if (q.search?.trim()) {
       const term = q.search.trim();
       where.OR = [
-        { title: { contains: term, mode: 'insensitive' } },
-        { artistName: { contains: term, mode: 'insensitive' } },
+        ...trackSearchArms(term),
         { albumTitle: { contains: term, mode: 'insensitive' } },
       ];
     }

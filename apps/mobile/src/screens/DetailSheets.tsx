@@ -86,6 +86,10 @@ export function DetailSheetModal({
   const [dlProgress, setDlProgress] = useState<string | null>(null);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [albumMeta, setAlbumMeta] = useState<{ releaseYear?: number | null; totalDuration?: number } | null>(null);
+  /** The artist's own albums — a discography shelf, not a filter over loaded tracks. */
+  const [artistAlbums, setArtistAlbums] = useState<
+    Array<{ title: string; trackCount: number; coverUrl: string | null; artistName: string }>
+  >([]);
 
   useEffect(() => {
     if (!artistInfo?.id || !token) { setFollowing(false); return; }
@@ -134,6 +138,7 @@ export function DetailSheetModal({
       setSimilarArtists([]);
       setRemoteTracks(null);
       setAlbumMeta(null);
+      setArtistAlbums([]);
       setInviteCode(null);
       return;
     }
@@ -146,11 +151,17 @@ export function DetailSheetModal({
       setLoading(true);
       void fetch(apiUrl(`/api/v1/artists/by-slug/${encodeURIComponent(target.artistName)}?limit=60`))
         .then((r) => (r.ok ? r.json() : null))
-        .then((d: { artist?: ArtistInfo; tracks?: Track[]; similarArtists?: ArtistInfo[] } | null) => {
+        .then((d: {
+          artist?: ArtistInfo;
+          tracks?: Track[];
+          similarArtists?: ArtistInfo[];
+          albums?: Array<{ title: string; trackCount: number; coverUrl: string | null; artistName: string }>;
+        } | null) => {
           if (!active || !d?.artist) return;
           setArtistInfo(d.artist);
           setRemoteTracks(Array.isArray(d.tracks) ? d.tracks : null);
           setSimilarArtists(Array.isArray(d.similarArtists) ? d.similarArtists : []);
+          setArtistAlbums(Array.isArray(d.albums) ? d.albums : []);
         })
         .catch(() => {})
         .finally(() => { if (active) setLoading(false); });
@@ -158,11 +169,17 @@ export function DetailSheetModal({
       setLoading(true);
       void fetch(apiUrl(`/api/v1/artists/by-id/${encodeURIComponent(target.artistId)}`))
         .then((r) => (r.ok ? r.json() : null))
-        .then((d: { artist?: ArtistInfo; tracks?: Track[]; similarArtists?: ArtistInfo[] } | null) => {
+        .then((d: {
+          artist?: ArtistInfo;
+          tracks?: Track[];
+          similarArtists?: ArtistInfo[];
+          albums?: Array<{ title: string; trackCount: number; coverUrl: string | null; artistName: string }>;
+        } | null) => {
           if (!active || !d) return;
           setArtistInfo(d.artist ?? null);
           setRemoteTracks(Array.isArray(d.tracks) ? d.tracks : null);
           setSimilarArtists(Array.isArray(d.similarArtists) ? d.similarArtists : []);
+          setArtistAlbums(Array.isArray(d.albums) ? d.albums : []);
         })
         .catch(() => {})
         .finally(() => { if (active) setLoading(false); });
@@ -292,7 +309,7 @@ export function DetailSheetModal({
           )}
         </View>
 
-        <ScrollView contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
           {/* Hero */}
           <View style={{ alignItems: 'center', paddingHorizontal: SPACE.lg, paddingTop: SPACE.sm, gap: SPACE.md }}>
             <CoverArt uri={coverUri} size={184} radius={target?.kind === 'artist' ? 92 : RADIUS.lg} />
@@ -373,6 +390,36 @@ export function DetailSheetModal({
               ) : null}
             </View>
           </View>
+
+          {/* Discography — the shelf that makes an artist look like an artist */}
+          {artistAlbums.length > 0 ? (
+            <View style={{ marginBottom: SPACE.md }}>
+              <Text style={{ ...typeStyle(TYPE.heading), color: theme.fg, paddingHorizontal: SPACE.lg, textAlign: alignStart }}>
+                آلبوم‌ها
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: SPACE.md, paddingHorizontal: SPACE.lg, paddingTop: SPACE.sm }}
+              >
+                {artistAlbums.map((album) => (
+                  <Pressable
+                    key={album.title}
+                    onPress={() => onOpenTarget({ kind: 'album', artistName: album.artistName, albumTitle: album.title })}
+                    style={{ width: 112, gap: 6 }}
+                  >
+                    <CoverArt uri={album.coverUrl ? absoluteUrl(album.coverUrl) : undefined} size={112} radius={RADIUS.md} />
+                    <Text numberOfLines={1} style={{ ...typeStyle(TYPE.caption), color: theme.fg, textAlign: alignStart }}>
+                      {normalizePersian(album.title)}
+                    </Text>
+                    <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted, textAlign: alignStart }}>
+                      {toPersianDigits(album.trackCount)} قطعه
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          ) : null}
 
           {/* Rows */}
           {loading ? (

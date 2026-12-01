@@ -81,7 +81,7 @@ export function HomeScreen({
 }: HomeScreenProps) {
   const { lang, rowDir, alignStart: dynAlign, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
+  const styles = useMemo(() => createStyles(theme, rowDir), [theme, rowDir]);
   const [trending, setTrending] = useState<Track[]>([]);
   const [newAlbums, setNewAlbums] = useState<AlbumCard[]>([]);
   const [smartPlaylists, setSmartPlaylists] = useState<SmartPlaylistCard[]>([]);
@@ -543,7 +543,7 @@ export function HomeScreen({
   );
 }
 
-const createStyles = (theme: Theme) => StyleSheet.create({
+const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse') => StyleSheet.create({
   scroll: { flex: 1 },
   content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, gap: 18 },
   topBar: {
@@ -565,10 +565,10 @@ const createStyles = (theme: Theme) => StyleSheet.create({
   filterText: { color: theme.muted, fontSize: 12, fontWeight: '700' },
   filterTextActive: { color: theme.onAccent },
   artistCard: { width: 98, alignItems: 'center', gap: 7 },
-  artistNameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: 96 },
+  artistNameRow: { flexDirection: rowDir, alignItems: 'center', gap: 4, maxWidth: 96 },
   artistName: { color: theme.fg, fontSize: 12, fontWeight: '700', textAlign: 'center', flexShrink: 1 },
   offlinePill: {
-    flexDirection: 'row',
+    flexDirection: rowDir,
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 12,

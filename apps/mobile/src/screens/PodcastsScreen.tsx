@@ -59,7 +59,7 @@ export function PodcastsScreen({
   // left a ragged right-hand column on narrow ones.
   const showTile = Math.floor(((Dimensions.get('window').width - 32) * 0.47) / 1) - 16;
   const { theme } = useAppTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
+  const styles = useMemo(() => createStyles(theme, rowDir), [theme, rowDir]);
   const [shows, setShows] = useState<PodcastShow[]>([]);
   const [selectedShow, setSelectedShow] = useState<PodcastShow | null>(null);
   const [episodes, setEpisodes] = useState<PodcastEpisode[]>([]);
@@ -243,7 +243,7 @@ export function PodcastsScreen({
   );
 }
 
-const createStyles = (theme: Theme) => StyleSheet.create({
+const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse') => StyleSheet.create({
   scroll: { flex: 1 },
   // The mini player floats above the list; reserve its height so the last
   // row is not hidden underneath it.
@@ -251,7 +251,7 @@ const createStyles = (theme: Theme) => StyleSheet.create({
   headerRow: { alignItems: 'center' },
   heading: { color: theme.fg, fontSize: 24, fontWeight: '800' },
   backBtn: {
-    flexDirection: 'row',
+    flexDirection: rowDir,
     alignItems: 'center',
     gap: 6,
     backgroundColor: theme.card,

@@ -745,6 +745,47 @@ async function artistCreditTracks(
   return { tracks, total };
 }
 
+/**
+ * The albums behind an artist's tracks.
+ *
+ * An artist page that lists 92 tracks and no albums reads as an artist with no
+ * albums, even when every track carries its `albumTitle`. Grouping happens here so
+ * the client does not have to load the whole discography to draw a shelf.
+ */
+async function artistAlbums(artistId: string) {
+  const rows = await prisma.track.findMany({
+    where: {
+      OR: [{ artistId }, { credits: { some: { artistId } } }],
+      albumTitle: { not: null },
+      hiddenFromPublic: false,
+    },
+    select: { albumTitle: true, coverUrl: true, releaseYear: true, artistName: true },
+  });
+
+  const groups = new Map<
+    string,
+    { title: string; trackCount: number; coverUrl: string | null; releaseYear: number | null; artistName: string }
+  >();
+  for (const row of rows) {
+    const title = (row.albumTitle ?? '').trim();
+    if (!title) continue;
+    const group = groups.get(title) ?? {
+      title,
+      trackCount: 0,
+      coverUrl: null,
+      releaseYear: null,
+      artistName: row.artistName,
+    };
+    group.trackCount += 1;
+    if (!group.coverUrl && row.coverUrl) group.coverUrl = row.coverUrl;
+    if (!group.releaseYear && row.releaseYear) group.releaseYear = row.releaseYear;
+    groups.set(title, group);
+  }
+  return [...groups.values()]
+    .filter((album) => album.trackCount > 0)
+    .sort((a, b) => b.trackCount - a.trackCount || a.title.localeCompare(b.title));
+}
+
   app.get('/api/v1/artists/by-slug/:slug', async (req, reply) => {
     const { slug } = req.params as { slug: string };
     const { limit, offset, sort } = (req.query ?? {}) as { limit?: string | number; offset?: string | number; sort?: string };
@@ -757,7 +798,10 @@ async function artistCreditTracks(
     });
     if (!artist) return reply.code(404).send({ error: 'not found' });
     const { tracks, total } = await artistCreditTracks(artist.id, orderBy, take, skip);
-    const similarArtists = await loadSimilarArtists(artist.id, tracks);
+    const [similarArtists, albums] = await Promise.all([
+      loadSimilarArtists(artist.id, tracks),
+      artistAlbums(artist.id),
+    ]);
     return {
       artist: {
         id: artist.id,
@@ -769,6 +813,7 @@ async function artistCreditTracks(
         verified: artist.verified,
         totalTracks: total,
       },
+      albums,
       tracks: publicTracks(tracks),
       similarArtists,
       total,
@@ -793,7 +838,10 @@ async function artistCreditTracks(
     // they were *on*, including features, and a collaboration row must never be
     // the page for the people on it.
     const { tracks, total } = await artistCreditTracks(artist.id, orderBy, take, skip);
-    const similarArtists = await loadSimilarArtists(artist.id, tracks);
+    const [similarArtists, albums] = await Promise.all([
+      loadSimilarArtists(artist.id, tracks),
+      artistAlbums(artist.id),
+    ]);
     return {
       artist: {
         id: artist.id,
@@ -805,6 +853,7 @@ async function artistCreditTracks(
         verified: artist.verified,
         totalTracks: total,
       },
+      albums,
       tracks: publicTracks(tracks),
       similarArtists,
       total,
@@ -896,6 +945,70 @@ async function artistCreditTracks(
           return { date, plays: counts.get(date) ?? 0 };
         });
       })(),
+    };
+  });
+
+  /**
+   * Personal rails for the home screen.
+   *
+   * "Continue" is the tail of the listener's own history; "for you" leans on the
+   * artists they actually play and offers tracks they have not played yet. Both
+   * come from PlayEvent, which until now was only written to.
+   */
+  app.get('/api/v1/me/rails', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
+
+    const recent = await prisma.playEvent.findMany({
+      where: { userId: user.id },
+      orderBy: { playedAt: 'desc' },
+      take: 40,
+      select: { trackId: true, playedAt: true },
+    });
+
+    const seen: string[] = [];
+    const playedIds = new Set<string>();
+    for (const event of recent) {
+      playedIds.add(event.trackId);
+      if (!seen.includes(event.trackId)) seen.push(event.trackId);
+    }
+
+    const continueTracks = seen.length > 0
+      ? await prisma.track.findMany({
+          where: { id: { in: seen.slice(0, 10) }, hiddenFromPublic: false },
+          take: 10,
+        })
+      : [];
+
+    // The artists behind those plays, in the order they were played.
+    const creditRows = continueTracks.length > 0
+      ? await prisma.trackArtist.findMany({
+          where: { trackId: { in: continueTracks.map((track) => track.id) } },
+          select: { artistId: true, position: true },
+        })
+      : [];
+    const topArtists = [...new Set(creditRows.filter((row) => row.position === 0).map((row) => row.artistId))].slice(0, 4);
+
+    const forYou = topArtists.length > 0
+      ? await prisma.track.findMany({
+          where: {
+            hiddenFromPublic: false,
+            id: { notIn: [...playedIds] },
+            OR: [{ artistId: { in: topArtists } }, { credits: { some: { artistId: { in: topArtists } } } }],
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 12,
+        })
+      : await prisma.track.findMany({
+          where: { hiddenFromPublic: false },
+          orderBy: { createdAt: 'desc' },
+          take: 12,
+        });
+
+    return {
+      continue: publicTracks(continueTracks),
+      forYou: publicTracks(forYou),
     };
   });
 

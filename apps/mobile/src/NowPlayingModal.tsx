@@ -904,7 +904,7 @@ export function NowPlayingModal({
 const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: 'left' | 'right') => StyleSheet.create({
   root: { flex: 1, paddingHorizontal: 22, paddingTop: 42, paddingBottom: 24, justifyContent: 'space-between' },
   header: { flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' },
-  headerCenter: { flexDirection: 'row', alignItems: 'center', gap: 8, maxWidth: '65%' },
+  headerCenter: { flexDirection: rowDir, alignItems: 'center', gap: 8, maxWidth: '65%' },
   headerTitle: { color: theme.muted, fontSize: 13, fontWeight: '700' },
   iconPill: {
     width: 38,
@@ -922,7 +922,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     shadowOffset: { width: 0, height: 14 },
     elevation: 14,
   },
-  creditRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
+  creditRow: { flexDirection: rowDir, flexWrap: 'wrap', alignItems: 'center' },
   metaRow: { width: '100%', flexDirection: rowDir, alignItems: 'center', gap: 12 },
   trackTitle: { color: theme.fg, fontSize: 21, fontWeight: '800', textAlign: alignStart },
   artistName: { color: theme.accent, fontSize: 15, fontWeight: '600', textAlign: alignStart, marginTop: 4 },
@@ -939,7 +939,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   cardHeaderRow: { flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   cardHeading: { color: theme.fg, fontSize: 14, fontWeight: '800' },
   miniPill: {
-    flexDirection: 'row',
+    flexDirection: rowDir,
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 12,
@@ -959,10 +959,10 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   scrubberTrack: { height: 5, borderRadius: 3, backgroundColor: theme.border, alignItems: 'center', overflow: 'visible' },
   scrubberFill: { height: 5, borderRadius: 3, backgroundColor: theme.accent },
   scrubberThumb: { width: 13, height: 13, borderRadius: 7, backgroundColor: theme.fg, marginHorizontal: -4 },
-  timeRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  timeRow: { flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' },
   timeText: { color: theme.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
   sleepBadge: { color: theme.accent, fontSize: 11, fontWeight: '700' },
-  controlsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
+  controlsRow: { flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
   secondaryIcon: { padding: 10 },
   transportBtn: { padding: 10 },
   playBtn: {
@@ -1013,7 +1013,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   carWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16 },
   carTitle: { color: theme.fg, fontSize: 28, fontWeight: '800', textAlign: 'center' },
   carArtist: { color: theme.accent, fontSize: 18, fontWeight: '700', textAlign: 'center' },
-  carControls: { flexDirection: 'row', alignItems: 'center', gap: 28, marginTop: 18 },
+  carControls: { flexDirection: rowDir, alignItems: 'center', gap: 28, marginTop: 18 },
   carBtn: {
     width: 72, height: 72, borderRadius: 36, backgroundColor: theme.card,
     borderWidth: 1, borderColor: theme.border, alignItems: 'center', justifyContent: 'center',

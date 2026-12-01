@@ -113,6 +113,13 @@ export function ExploreScreen({
   const [autoOnlineResults, setAutoOnlineResults] = useState<DiscoverItem[]>([]);
   const [autoSearching, setAutoSearching] = useState(false);
   const [history, setHistory] = useState<string[]>([]);
+  /**
+   * Server-side hits for the current query. The screen used to filter only the
+   * tracks the app had already loaded, so a 13k catalogue searched like a 300-row
+   * list: anything past that window came back empty.
+   */
+  const [archiveResults, setArchiveResults] = useState<Track[] | null>(null);
+  const [archiveSearching, setArchiveSearching] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [importingId, setImportingId] = useState<string | null>(null);
 
@@ -261,7 +268,34 @@ export function ExploreScreen({
     }
   }
 
-  const displayed = selectedGenre ? genreTracks : tracks;
+  const trimmedQuery = query.trim();
+  const displayed = selectedGenre
+    ? genreTracks
+    : trimmedQuery.length >= 2 && archiveResults
+      ? archiveResults
+      : tracks;
+
+  // Ask the archive, not the loaded list.
+  useEffect(() => {
+    const term = query.trim();
+    if (mode !== 'local' || selectedGenre || term.length < 2) {
+      setArchiveResults(null);
+      setArchiveSearching(false);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      setArchiveSearching(true);
+      void fetch(apiUrl(`/api/v1/archive?search=${encodeURIComponent(term)}&limit=60`))
+        .then((res) => (res.ok ? res.json() : null))
+        .then((d: { tracks?: Track[] } | null) => {
+          if (active) setArchiveResults(Array.isArray(d?.tracks) ? d.tracks : []);
+        })
+        .catch(() => { if (active) setArchiveResults(null); })
+        .finally(() => { if (active) setArchiveSearching(false); });
+    }, 320);
+    return () => { active = false; clearTimeout(timer); };
+  }, [query, mode, selectedGenre]);
 
   // Smart Search Fallback: if local catalog has 0 matches for a query, search crawlers in background
   useEffect(() => {
@@ -457,7 +491,7 @@ export function ExploreScreen({
         </View>
       )}
 
-      {loading && <ActivityIndicator size="small" color={theme.accent} />}
+      {(loading || archiveSearching) && <ActivityIndicator size="small" color={theme.accent} />}
 
       {/* Track Results (Local vs Online Discover) */}
       {mode === 'online' ? (

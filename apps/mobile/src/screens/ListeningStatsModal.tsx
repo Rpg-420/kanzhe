@@ -82,7 +82,7 @@ export function ListeningStatsModal({ visible, onClose, token, onOpenRecap }: Li
           </Pressable>
         </View>
 
-        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
           <View style={[styles.chipRow, { flexDirection: rowDir }]}>
             {WINDOWS.map((w) => (
               <Pressable
