@@ -318,6 +318,13 @@ model PodcastEpisode {
   duration    Int?
   coverUrl    String?
   streamUrl   String?
+  /**
+   * When the episode's own `streamUrl` was last proven to serve audio. The play
+   * route prefers an attached Track, but an episode imported from a source whose
+   * file was probed (Radio Javan) is playable on its own — otherwise every
+   * imported episode sits in the library with a disabled play button.
+   */
+  streamCheckedAt DateTime?
   trackId     String?
   track       Track?      @relation(fields: [trackId], references: [id], onDelete: SetNull)
   // NULL externalId means the upstream feed did not give us a stable id.

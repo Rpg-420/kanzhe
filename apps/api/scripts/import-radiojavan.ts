@@ -315,9 +315,17 @@ async function importPodcasts(maxEpisodes: number, perShow: number): Promise<voi
           coverUrl: ep.cover ?? show?.coverUrl ?? null,
           streamUrl,
           duration,
+          // The probe above is the proof the play route requires.
+          streamCheckedAt: new Date(),
           externalId: `rj-ep-${ep.slug}`,
         },
-        update: { title: ep.title, coverUrl: ep.cover ?? show?.coverUrl ?? null, streamUrl, duration },
+        update: {
+          title: ep.title,
+          coverUrl: ep.cover ?? show?.coverUrl ?? null,
+          streamUrl,
+          duration,
+          streamCheckedAt: new Date(),
+        },
       });
       perShowCount.set(showSlug, (perShowCount.get(showSlug) ?? 0) + 1);
       eps += 1;

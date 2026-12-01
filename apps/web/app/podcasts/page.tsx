@@ -219,8 +219,10 @@ export default function PodcastsPage() {
                 <button
                   type="button"
                   onClick={() => void play(episode)}
-                  disabled={!episode.trackId || busy === episode.id}
-                  title={episode.trackId ? tr('podLinkedTrack') : tr('podNoLinkedTrack')}
+                  // A probed source stream is playable on its own; the API stamps
+                  // streamCheckedAt for exactly that case.
+                  disabled={(!episode.trackId && !episode.streamUrl) || busy === episode.id}
+                  title={episode.trackId || episode.streamUrl ? tr('podLinkedTrack') : tr('podNoLinkedTrack')}
                   style={playBtn}
                   data-jm-action="podcast-play"
                 >

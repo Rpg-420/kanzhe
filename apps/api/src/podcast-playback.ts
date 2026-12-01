@@ -196,14 +196,39 @@ export async function registerPodcastPlaybackRoutes(app: FastifyInstance) {
     });
     if (!episode) return reply.code(404).send({ error: 'قسمت یافت نشد.' });
     // A raw episode.streamUrl is operator-supplied metadata, not a promise that
-    // audio is playable. The attached Track row is the only honest source.
-    if (!episode.track) {
+    // audio is playable — which is why an importer stamps `streamCheckedAt` only
+    // after the file answered a probe. An attached Track always wins; a probed
+    // stream of the episode's own is the second honest source. Anything else is
+    // still refused rather than 404-ing in the player.
+    if (episode.track) {
+      return {
+        episode: { id: episode.id, showId: episode.showId, title: episode.title },
+        track: toPlayableTrack(episode.track),
+        playbackRate: rate.value,
+      };
+    }
+    if (!episode.streamUrl || !episode.streamCheckedAt) {
       return reply.code(409).send({ error: 'این قسمت هنوز آهنگ قابل پخش ندارد.' });
     }
-
+    const show = await prisma.podcastShow.findUnique({ where: { id: episode.showId }, select: { title: true, coverUrl: true } });
     return {
       episode: { id: episode.id, showId: episode.showId, title: episode.title },
-      track: toPlayableTrack(episode.track),
+      track: {
+        id: `pod-${episode.id}`,
+        slug: `pod-${episode.id}`,
+        title: episode.title,
+        artistName: show?.title ?? 'Podcast',
+        artistId: null,
+        coverUrl: episode.coverUrl ?? show?.coverUrl ?? null,
+        albumTitle: show?.title ?? null,
+        streamUrl: episode.streamUrl,
+        duration: episode.duration ?? 0,
+        qualityBitrate: 320,
+        source: 'PODCAST',
+        hasMeasuredStream: true,
+        gainDb: null,
+        peak: null,
+      },
       playbackRate: rate.value,
     };
   });
