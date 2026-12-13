@@ -138,10 +138,13 @@ model Track {
   slug              String           @unique
   title             String
   artistName        String
-  /// Last time a backfill pass (cover/lyrics/warm) looked at this row. Ordering by
-  /// `createdAt desc` meant the newest window was re-scanned forever and older rows
-  /// were never reached; the jobs now walk this column ascending, nulls first.
-  backfillAt        DateTime?
+  /// Rotation cursors, one per backfill pass. A single shared column was
+  /// rewritten by every pass, so each run destroyed the other two's position and
+  /// a large catalogue rotated in circles. Each pass now walks its own column
+  /// ascending, nulls first.
+  coverCheckedAt    DateTime?
+  lyricsCheckedAt   DateTime?
+  warmCheckedAt     DateTime?
   artistId          String?
   artist            Artist?          @relation(fields: [artistId], references: [id], onDelete: SetNull)
   credits           TrackArtist[]
@@ -238,7 +241,9 @@ model Track {
   @@index([artistId])
   @@index([artistId, createdAt])
 
-  @@index([backfillAt])
+  @@index([coverCheckedAt])
+  @@index([lyricsCheckedAt])
+  @@index([warmCheckedAt])
 }
 
 /**

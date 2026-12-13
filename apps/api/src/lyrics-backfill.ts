@@ -75,14 +75,14 @@ export async function backfillLyrics(opts: { limit?: number; concurrency?: numbe
     select: { id: true, title: true, artistName: true },
     // Least recently attempted first: a row that LRCLIB will never have must not
     // occupy the head of every run (that starved the older catalogue forever).
-    orderBy: [{ backfillAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
+    orderBy: [{ lyricsCheckedAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
     take: limit * 4,
   });
 
   // Mark the rows this pass looked at, so the next run starts further down.
   if (rows.length > 0) {
     await prisma.track
-      .updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { backfillAt: new Date() } })
+      .updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { lyricsCheckedAt: new Date() } })
       .catch(() => undefined);
   }
 

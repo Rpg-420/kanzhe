@@ -85,14 +85,14 @@ export async function backfillCovers(opts: { limit?: number } = {}): Promise<{ s
   const rows = await prisma.track.findMany({
     where: { hiddenFromPublic: false, OR: [{ coverUrl: null }, { coverUrl: '/icon.svg' }] },
     select: { id: true, title: true, artistName: true, streamUrl: true, sourceUrl: true },
-    orderBy: [{ backfillAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
+    orderBy: [{ coverCheckedAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
     take: limit,
   });
   // Advance the cursor even when nothing was found: an unfixable row retried every
   // run blocks every older row behind it.
   if (rows.length > 0) {
     await prisma.track
-      .updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { backfillAt: new Date() } })
+      .updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { coverCheckedAt: new Date() } })
       .catch(() => undefined);
   }
 
@@ -163,12 +163,12 @@ export async function warmResolverTracks(opts: { limit?: number } = {}): Promise
   const rows = await prisma.track.findMany({
     where: { hiddenFromPublic: false, hasMeasuredStream: false, streamUrl: { startsWith: RESOLVER_PREFIX } },
     select: { id: true, streamUrl: true },
-    orderBy: [{ backfillAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
+    orderBy: [{ warmCheckedAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
     take: limit,
   });
   if (rows.length > 0) {
     await prisma.track
-      .updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { backfillAt: new Date() } })
+      .updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { warmCheckedAt: new Date() } })
       .catch(() => undefined);
   }
   for (const row of rows) enqueueWarm(row.streamUrl);

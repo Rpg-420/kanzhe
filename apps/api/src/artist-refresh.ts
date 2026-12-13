@@ -47,7 +47,10 @@ function looksLikeJunk(title: string, artist: string): boolean {
 /** Watched artists, most-followed first, with a play-count fallback. */
 async function pickArtists(limit: number): Promise<Array<{ id: string; name: string }>> {
   const followed = await prisma.artistFollow
-    .groupBy({ by: ['artistId'], _count: { artistId: true }, orderBy: { _count: { artistId: 'desc' } }, take: limit })
+    // No `take: limit` here: cutting the FOLLOW list to the per-run limit first
+    // meant the rotation below could only ever reorder the same handful of
+    // artists, and a large follow list never got past its most-followed head.
+    .groupBy({ by: ['artistId'], _count: { artistId: true }, orderBy: { _count: { artistId: 'desc' } }, take: 2000 })
     .catch(() => [] as Array<{ artistId: string; _count: { artistId: number } }>);
   if (followed.length > 0) {
     const rows = await prisma.artist.findMany({
