@@ -953,4 +953,23 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
   fun audioCurrentTrackId(promise: Promise) {
     mainHandler.post { promise.resolve(KanzhePlaybackService.currentTrackId()) }
   }
+
+  /* The real equaliser lives on the service's audio session; these only read
+   * and set it. `eqInfo` answers the device's own band layout (5 bands on most
+   * phones) so the UI never invents frequencies or ranges. */
+
+  @ReactMethod
+  fun eqInfo(promise: Promise) {
+    mainHandler.post { promise.resolve(KanzhePlaybackService.eqInfo()) }
+  }
+
+  @ReactMethod
+  fun eqSetEnabled(enabled: Boolean, promise: Promise) {
+    mainHandler.post { promise.resolve(KanzhePlaybackService.eqSetEnabled(enabled)) }
+  }
+
+  @ReactMethod
+  fun eqSetBand(index: Int, levelMb: Int, promise: Promise) {
+    mainHandler.post { promise.resolve(KanzhePlaybackService.eqSetBand(index, levelMb)) }
+  }
 }

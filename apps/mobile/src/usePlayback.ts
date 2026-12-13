@@ -25,6 +25,7 @@ import { audioStop, createNativeDeck, nativeAudioAvailable } from './nativeAudio
 import { getPodcastResumeMs, savePodcastResumeMs } from './podcast-resume';
 import { recordRecentTrack } from './recent-history';
 import { getAppSettings, loadAppSettings } from './settings-store';
+import { applyEqualizerSettings } from './equalizer';
 import { tr } from './strings';
 import type { LocalPin } from './types';
 import type { QueueSendResult } from './useOfflineSync';
@@ -520,6 +521,9 @@ export function usePlayback({
         soundRef.current = sound;
         loadingRef.current = false;
         emitBuffering(false);
+        // The service may only exist once a track has been handed to it, so this
+        // is the first moment the equaliser (and its saved levels) can be applied.
+        void applyEqualizerSettings();
         if (engine.getState().playing) {
           const st0 = await sound.getStatusAsync().catch(() => null);
           if (!st0 || !('isLoaded' in st0) || !st0.isLoaded || !st0.isPlaying) {

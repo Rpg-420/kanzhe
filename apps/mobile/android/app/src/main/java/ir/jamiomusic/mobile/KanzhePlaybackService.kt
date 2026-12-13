@@ -2,6 +2,7 @@ package ir.jamiomusic.mobile
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.audiofx.Equalizer
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -39,6 +40,37 @@ class KanzhePlaybackService : MediaSessionService() {
 
   private var player: ExoPlayer? = null
   private var session: MediaSession? = null
+  private var equalizer: Equalizer? = null
+  private var equalizerSessionId = 0
+
+  /**
+   * The player's own audio session, created on demand.
+   *
+   * The session id is only known once the player has an AudioTrack (0 before
+   * the first play), and an effect bound to session 0 is global -- it would
+   * equalise every app's audio, not just ours. So the effect is created the
+   * first time it is needed after playback started, and re-created if the
+   * player ever changes session.
+   */
+  private fun ensureEqualizer(): Equalizer? {
+    val exo = player ?: return null
+    val sessionId = exo.audioSessionId
+    if (sessionId == 0) return null
+    equalizer?.let { eq ->
+      if (equalizerSessionId == sessionId) return eq
+      runCatching { eq.release() }
+      equalizer = null
+    }
+    return try {
+      Equalizer(0, sessionId).apply { enabled = false }.also {
+        equalizer = it
+        equalizerSessionId = sessionId
+      }
+    } catch (t: Throwable) {
+      Log.w(TAG, "equalizer unavailable: ${t.message}")
+      null
+    }
+  }
 
   override fun onCreate() {
     super.onCreate()
@@ -195,6 +227,8 @@ class KanzhePlaybackService : MediaSessionService() {
 
   override fun onDestroy() {
     if (instance === this) instance = null
+    equalizer?.release()
+    equalizer = null
     val s = session
     if (s != null) {
       try { if (isSessionAdded(s)) removeSession(s) } catch (_: Throwable) {}
@@ -251,5 +285,38 @@ class KanzhePlaybackService : MediaSessionService() {
       val p = instance?.player ?: return false
       return p.mediaItemCount > 0 && p.playWhenReady
     }
+
+    /**
+     * The equaliser as `enabled|bands|minMb|maxMb|freqHz:levelMb;…`, or null when
+     * the device has no effect on this session. Millibels are the platform's own
+     * unit (100 mb = 1 dB); the UI converts.
+     *
+     * Every call can throw after an audio-server restart (the effect handle goes
+     * stale), so a failure reads as "unavailable" instead of crashing the app.
+     */
+    fun eqInfo(): String? {
+      val eq = instance?.ensureEqualizer() ?: return null
+      return runCatching {
+        val range = eq.bandLevelRange
+        val bands = (0 until eq.numberOfBands).map { i ->
+          val band = i.toShort()
+          "${eq.getCenterFreq(band) / 1000}:${eq.getBandLevel(band)}"
+        }
+        "${if (eq.enabled) 1 else 0}|${eq.numberOfBands}|${range[0]}|${range[1]}|${bands.joinToString(";")}"
+      }.getOrNull()
+    }
+
+    fun eqSetEnabled(on: Boolean): Boolean = runCatching {
+      val eq = instance?.ensureEqualizer() ?: return false
+      eq.enabled = on
+      true
+    }.getOrDefault(false)
+
+    fun eqSetBand(index: Int, levelMb: Int): Boolean = runCatching {
+      val eq = instance?.ensureEqualizer() ?: return false
+      if (index < 0 || index >= eq.numberOfBands) return false
+      eq.setBandLevel(index.toShort(), levelMb.toShort())
+      true
+    }.getOrDefault(false)
   }
 }

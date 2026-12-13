@@ -10,6 +10,8 @@ import { Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextIn
 import { Ionicons } from '@expo/vector-icons';
 import { apiUrl } from '../config';
 import { listDirectDownloads } from '../direct-downloads';
+import { EQ_PRESETS, MB_PER_DB, applyPreset, bandLabel, setBandLevel, type EqualizerInfo } from '../equalizer';
+import { eqInfo } from '../nativeAudio';
 import { directionStyle, useAppLang } from '../i18n';
 import { clearRecentHistory } from '../recent-history';
 import {
@@ -151,8 +153,9 @@ export function SettingsModal({
   const { theme, mode, paletteId, setMode, setPaletteId } = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [settings, setSettings] = useState<AppSettings>(() => getAppSettings());
-  const [downloadBytes, setDownloadBytes] = useState(0);
   const [downloadCount, setDownloadCount] = useState(0);
+  const [downloadBytes, setDownloadBytes] = useState(0);
+  const [eq, setEq] = useState<EqualizerInfo | null>(null);
   const [statusNotice, setStatusNotice] = useState('');
   const [kidPinInput, setKidPinInput] = useState('');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -197,6 +200,7 @@ export function SettingsModal({
   useEffect(() => {
     if (!visible) return;
     setStatusNotice('');
+    void eqInfo().then(setEq);
     void listDirectDownloads().then((list) => {
       setDownloadCount(list.length);
       setDownloadBytes(list.reduce((sum, f) => sum + f.sizeBytes, 0));
@@ -341,6 +345,93 @@ export function SettingsModal({
                   </Pressable>
                 ))}
               </View>
+            </View>
+
+            <View style={styles.divider} />
+
+            <View style={styles.rowCol}>
+              <View style={[styles.row, { flexDirection: rowDir }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.rowTitle, { textAlign: alignStart }]}>
+                    {fa ? 'اکولایزر' : 'Equalizer'}
+                  </Text>
+                  <Text style={[styles.rowSub, { textAlign: alignStart }]}>
+                    {eq
+                      ? (fa ? `${num(eq.bands.length)} باند روی خروجی صدا` : `${eq.bands.length} bands on the audio output`)
+                      : (fa ? 'روی این دستگاه در دسترس نیست' : 'Not available on this device')}
+                  </Text>
+                </View>
+                <Switch
+                  value={settings.eqEnabled}
+                  disabled={!eq}
+                  onValueChange={(v) => void updateAppSettings({ eqEnabled: v })}
+                  trackColor={{ false: theme.border, true: theme.accent }}
+                  ios_backgroundColor={theme.border}
+                />
+              </View>
+              {eq ? (
+                <>
+                  <View style={[styles.chipRow, { flexDirection: rowDir }]}>
+                    {EQ_PRESETS.map((preset) => (
+                      <Pressable
+                        key={preset.id}
+                        onPress={() => void applyPreset(eq, preset)}
+                        accessibilityRole="button"
+                        accessibilityLabel={preset.label}
+                        style={{
+                          minHeight: 40,
+                          justifyContent: 'center',
+                          paddingHorizontal: SPACE.md,
+                          paddingVertical: SPACE.xs,
+                          borderRadius: RADIUS.pill,
+                          borderWidth: 1,
+                          borderColor: theme.border,
+                          backgroundColor: theme.bg,
+                        }}
+                      >
+                        <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>{preset.label}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  {eq.bands.map((band, i) => {
+                    const level = settings.eqLevels?.[i] ?? band.levelMb;
+                    const db = (level / MB_PER_DB).toFixed(1);
+                    const freq = band.freqHz >= 1000
+                      ? `${num(Math.round(band.freqHz / 100) / 10)} kHz`
+                      : `${num(band.freqHz)} Hz`;
+                    return (
+                      <View key={`${band.freqHz}-${i}`} style={[styles.row, { flexDirection: rowDir }]}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.rowTitle, { textAlign: alignStart }]}>
+                            {bandLabel(band.freqHz)} · {freq}
+                          </Text>
+                        </View>
+                        <Pressable
+                          onPress={() => void setBandLevel(eq, i, level - MB_PER_DB)}
+                          accessibilityRole="button"
+                          accessibilityLabel={fa ? 'کمتر' : 'Less'}
+                          hitSlop={8}
+                          style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
+                        >
+                          <Ionicons name="remove-circle-outline" size={22} color={theme.muted} />
+                        </Pressable>
+                        <Text style={[typeStyle(TYPE.micro), { color: theme.fg, minWidth: 52, textAlign: 'center' }]}>
+                          {num(db)} dB
+                        </Text>
+                        <Pressable
+                          onPress={() => void setBandLevel(eq, i, level + MB_PER_DB)}
+                          accessibilityRole="button"
+                          accessibilityLabel={fa ? 'بیشتر' : 'More'}
+                          hitSlop={8}
+                          style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
+                        >
+                          <Ionicons name="add-circle-outline" size={22} color={theme.muted} />
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </>
+              ) : null}
             </View>
 
             <View style={styles.divider} />

@@ -23,6 +23,7 @@ import { PlayerEngine, type PlayerState, type Track } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl, isApiConfigured, loadRuntimeApiUrl, setStreamCdnUrl } from './src/config';
 import { audioCurrentTrackId, audioPlaying, audioPosition, nativeAudioAvailable } from './src/nativeAudio';
 import { foldSearch } from './src/persian';
+import { initEqualizer } from './src/equalizer';
 import { initNetworkType } from './src/network';
 import { clearOfflineActions } from './offline-actions';
 import { NowPlayingBar } from './src/NowPlayingBar';
@@ -97,7 +98,7 @@ export default function App() {
   // module import, so HMR and tests start from a deterministic state.
   // Direction and the initial network read are both cheap one-shot bootstraps:
   // the transport type has to be known before the first stream URL is built.
-  useEffect(() => { bootstrapRTL(); void initNetworkType(); }, []);
+  useEffect(() => { bootstrapRTL(); void initNetworkType(); initEqualizer(); }, []);
 
   /**
    * Vazirmatn (SIL OFL) — the whole interface is set in it, including the Latin

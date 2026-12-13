@@ -22,6 +22,10 @@ export interface AppSettings {
   themeMode: ThemeMode;
   paletteId: PaletteId;
   kidPin: string | null;
+  /** Real equaliser (the service's audio-session effect); off = untouched audio. */
+  eqEnabled: boolean;
+  /** Per-band levels in millibels for the device's own bands; null = flat. */
+  eqLevels: number[] | null;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -35,6 +39,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   themeMode: 'dark',
   paletteId: 'teal',
   kidPin: null,
+  eqEnabled: false,
+  eqLevels: null,
 };
 
 let cached: AppSettings = { ...DEFAULT_APP_SETTINGS };

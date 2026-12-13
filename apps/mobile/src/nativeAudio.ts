@@ -40,6 +40,9 @@ interface JamioMediaAudio {
   audioEnded?: () => Promise<boolean>;
   audioError?: () => Promise<string | null>;
   audioCurrentTrackId?: () => Promise<string | null>;
+  eqInfo?: () => Promise<string | null>;
+  eqSetEnabled?: (enabled: boolean) => Promise<boolean>;
+  eqSetBand?: (index: number, levelMb: number) => Promise<boolean>;
 }
 
 const media = (NativeModules as { JamioMedia?: JamioMediaAudio }).JamioMedia;
@@ -73,6 +76,45 @@ export function audioVolume(volume: number): Promise<boolean> {
 export function audioRate(rate: number): Promise<boolean> {
   const fn = media?.audioRate;
   return fn ? fn(rate).catch(() => false) : Promise.resolve(false);
+}
+
+/** The device's own equaliser, as the service reports it. */
+export interface EqualizerInfo {
+  enabled: boolean;
+  /** Millibels (100 mb = 1 dB). */
+  minMb: number;
+  maxMb: number;
+  bands: Array<{ freqHz: number; levelMb: number }>;
+}
+
+/** `enabled|bands|minMb|maxMb|freqHz:levelMb;…` → the parsed layout. */
+function parseEqInfo(raw: string | null | undefined): EqualizerInfo | null {
+  if (!raw) return null;
+  const [enabled, , min, max, rest] = raw.split('|');
+  const bands = (rest ?? '')
+    .split(';')
+    .filter(Boolean)
+    .map((entry) => {
+      const [freqHz, levelMb] = entry.split(':').map(Number);
+      return { freqHz, levelMb };
+    })
+    .filter((b) => Number.isFinite(b.freqHz) && Number.isFinite(b.levelMb));
+  if (bands.length === 0) return null;
+  return { enabled: enabled === '1', minMb: Number(min), maxMb: Number(max), bands };
+}
+
+export async function eqInfo(): Promise<EqualizerInfo | null> {
+  return parseEqInfo(await call(media?.eqInfo, null));
+}
+
+export function eqSetEnabled(enabled: boolean): Promise<boolean> {
+  const fn = media?.eqSetEnabled;
+  return fn ? fn(enabled).catch(() => false) : Promise.resolve(false);
+}
+
+export function eqSetBand(index: number, levelMb: number): Promise<boolean> {
+  const fn = media?.eqSetBand;
+  return fn ? fn(index, levelMb).catch(() => false) : Promise.resolve(false);
 }
 
 /** The subset of expo-av's `AVPlaybackStatus` the player reads. */
