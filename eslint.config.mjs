@@ -86,6 +86,11 @@ export default tseslint.config(
   {
     files: ['**/*.{mjs,cjs}', 'eslint.config.mjs'],
     languageOptions: { globals: { ...globals.node } },
+    rules: {
+      // A .cjs file IS CommonJS: `require()` is the only module system it has,
+      // so the ES-module rule is noise there (the TS sources stay gated).
+      '@typescript-eslint/no-require-imports': 'off',
+    },
   },
 
   // ── the service worker: SW/DOM globals, plain JS ───────────────────────

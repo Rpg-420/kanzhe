@@ -10,9 +10,12 @@
  * thread and cannot stutter during the first render of the real screens.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Image, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { useAppTheme } from './theme';
 
+// Metro resolves image assets at build time and only understands `require`:
+// an `import` here would ship a broken bundle, not a lint fix.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const LOGO = require('../assets/icon.png');
 
 const HOLD_MS = 1500;

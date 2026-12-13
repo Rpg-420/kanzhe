@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 /* global document, localStorage, getComputedStyle, MouseEvent */
-/* eslint-disable @typescript-eslint/no-require-imports -- this is a plain Node CLI script, not app code */
 /**
  * End-to-end smoke test for the Jamio web app.
  *
