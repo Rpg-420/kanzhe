@@ -27,7 +27,7 @@ const UA =
 const db = new PrismaClient();
 
 /** A short range request: the file exists and serves bytes, or it does not. */
-async function probe(url: string): Promise<{ ok: boolean; reason?: string }> {
+async function probeOnce(url: string): Promise<{ ok: boolean; reason?: string }> {
   try {
     const res = await fetch(url, {
       method: 'GET',
@@ -45,6 +45,18 @@ async function probe(url: string): Promise<{ ok: boolean; reason?: string }> {
     const message = (error as Error)?.name === 'TimeoutError' ? 'timeout' : 'network';
     return { ok: false, reason: message };
   }
+}
+
+/**
+ * A timeout or a dropped connection is the network's mood, not a fact about the
+ * file: retried once before a row is called dead. A 4xx/5xx answer is a fact and
+ * is never retried.
+ */
+async function probe(url: string): Promise<{ ok: boolean; reason?: string }> {
+  const first = await probeOnce(url);
+  if (first.ok || (first.reason !== 'timeout' && first.reason !== 'network')) return first;
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  return probeOnce(url);
 }
 
 async function main(): Promise<void> {
