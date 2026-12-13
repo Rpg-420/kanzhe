@@ -13,6 +13,10 @@ import { PrismaClient } from '@prisma/client';
  * this API on demand (and a YouTube resolve costs ~10s), so probing those here
  * would measure our resolver, not the file.
  *
+ * A 403/503 that is a Cloudflare challenge says the PROBER's address is
+ * blocked, not that the file is gone (Audius answers 403 to the server but
+ * serves a phone), so those rows are counted apart and never hidden.
+ *
  *   npx tsx scripts/quarantine-unplayable.ts [--apply] [--restore] [limit]
  */
 const apply = process.argv.includes('--apply');
@@ -39,6 +43,16 @@ async function probeOnce(url: string): Promise<{ ok: boolean; reason?: string }>
       await res.body?.cancel().catch(() => undefined);
       if (buf.byteLength > 0) return { ok: true };
       return { ok: false, reason: 'empty-body' };
+    }
+    if (res.status === 403 || res.status === 503) {
+      // A Cloudflare challenge is about the PROBER's address, not the file:
+      // Audius answers 302 from a phone while the Iranian server gets 403.
+      // Such a row must never be hidden on this evidence.
+      const body = await res.text().catch(() => '');
+      if (/cloudflare|cf-error|Just a moment|Attention Required/i.test(body)) {
+        return { ok: false, reason: 'blocked' };
+      }
+      return { ok: false, reason: `http-${res.status}` };
     }
     return { ok: false, reason: `http-${res.status}` };
   } catch (error) {
@@ -81,6 +95,7 @@ async function main(): Promise<void> {
 
   let cursor = 0;
   let ok = 0;
+  let blocked = 0;
   const dead: Array<{ id: string; reason: string; title: string; artist: string }> = [];
 
   const worker = async () => {
@@ -91,6 +106,8 @@ async function main(): Promise<void> {
       const result = await probe(row.streamUrl);
       if (result.ok) {
         ok += 1;
+      } else if (result.reason === 'blocked') {
+        blocked += 1;
       } else {
         dead.push({ id: row.id, reason: result.reason ?? 'unknown', title: row.title, artist: row.artistName });
       }
@@ -106,7 +123,7 @@ async function main(): Promise<void> {
     acc[row.reason] = (acc[row.reason] ?? 0) + 1;
     return acc;
   }, {});
-  console.log(`playable ${ok}, dead ${dead.length}`, byReason);
+  console.log(`playable ${ok}, dead ${dead.length}, blocked by the prober's address ${blocked} (kept)`, byReason);
   for (const row of dead.slice(0, 5)) console.log(`  · ${row.artist} — ${row.title} (${row.reason})`);
 
   if (apply && dead.length > 0) {
