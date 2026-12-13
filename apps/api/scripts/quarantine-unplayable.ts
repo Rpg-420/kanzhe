@@ -75,8 +75,10 @@ async function probe(url: string): Promise<{ ok: boolean; reason?: string }> {
 
 async function main(): Promise<void> {
   if (restore) {
+    // Only rows this script hid: the reason carries its own prefix, so a row the
+    // crawler hid on purpose (import-junk-title) is never made public again.
     const restored = await db.track.updateMany({
-      where: { hiddenFromPublic: true },
+      where: { hiddenFromPublic: true, hiddenReason: { startsWith: 'quarantine:' } },
       data: { hiddenFromPublic: false, hiddenReason: null },
     });
     console.log(`restored ${restored.count} quarantined tracks`);
@@ -135,7 +137,7 @@ async function main(): Promise<void> {
     let failedHide = 0;
     for (const row of dead) {
       try {
-        await db.track.update({ where: { id: row.id }, data: { hiddenFromPublic: true, hiddenReason: row.reason } });
+        await db.track.update({ where: { id: row.id }, data: { hiddenFromPublic: true, hiddenReason: `quarantine:${row.reason}` } });
         hiddenNow += 1;
       } catch (err) {
         failedHide += 1;

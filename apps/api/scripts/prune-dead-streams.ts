@@ -8,15 +8,27 @@ import { prisma } from '../src/db';
  * so it is not a transient network failure, it is gone. Keeping it inflates genre
  * counts and puts an unplayable row in front of a listener.
  *
- * Only rows that the probe actually touched are considered: `lastProbedAt` set AND
- * `hasMeasuredStream: false`. A row that was never probed is left alone.
+ * Candidates are only rows the QUARANTINE pass already judged unplayable
+ * (`hiddenFromPublic` with a `quarantine:` reason) AND that a probe touched
+ * (`lastProbedAt` set, `hasMeasuredStream: false`). A failed probe on its own is
+ * never a reason to delete: a 403 from a Cloudflare-fronted host, a timeout or a
+ * rate limit all look like failure to the prober while the file is fine.
  *
- *   npx tsx scripts/prune-dead-streams.ts [--dry-run]
+ * Dry run by default. Pass --apply to delete.
+ *
+ *   npx tsx scripts/prune-dead-streams.ts [--apply]
  */
-const dryRun = process.argv.includes('--dry-run');
+const apply = process.argv.includes('--apply');
+const dryRun = !apply;
 
 const dead = await prisma.track.findMany({
-  where: { hasMeasuredStream: false, lastProbedAt: { not: null }, streamUrl: { startsWith: 'http' } },
+  where: {
+    hiddenFromPublic: true,
+    hiddenReason: { startsWith: 'quarantine:' },
+    hasMeasuredStream: false,
+    lastProbedAt: { not: null },
+    streamUrl: { startsWith: 'http' },
+  },
   select: { id: true, title: true, artistName: true, source: true, streamUrl: true },
 });
 
