@@ -74,6 +74,18 @@ export function dayKey(value: Date | number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** Local midnight that starts the month containing `now`. */
+export function startOfMonth(now: Date | number = new Date()): Date {
+  const d = asDate(now);
+  return new Date(d.getFullYear(), d.getMonth(), 1);
+}
+
+/** Stable local-calendar month key (`YYYY-MM`) — the monthly recap's dedupe key. */
+export function monthKey(value: Date | number): string {
+  const d = asDate(value);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
 /**
  * Group raw PlayEvent timestamps into local-calendar day buckets.
  *
@@ -182,9 +194,9 @@ export const prismaMetricsDb: MetricsDb = {
     // Bucket in SQL instead of loading every play event into Node. The app's
     // resolved IANA zone is passed explicitly so the day key matches dayKey()
     // (which uses the same Node timezone) instead of the server's default zone.
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const tz = await dbTimeZone();
     const rows = await prisma.$queryRaw<Array<{ day: string; plays: bigint }>>`
-      SELECT to_char(("playedAt" AT TIME ZONE ${tz})::date, 'YYYY-MM-DD') AS day,
+      SELECT to_char((("playedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tz})::date, 'YYYY-MM-DD') AS day,
              COUNT(*)::bigint AS plays
       FROM "PlayEvent"
       WHERE "playedAt" >= ${since}
@@ -194,6 +206,46 @@ export const prismaMetricsDb: MetricsDb = {
     return rows.map((row) => ({ day: row.day, plays: Number(row.plays) }));
   },
 };
+
+/**
+ * The app's own IANA zone, but only if Postgres will accept the name.
+ *
+ * `Intl` reports `Etc/Unknown` whenever the `TZ` env var is unresolvable — and
+ * `process.env.TZ = undefined` *writes the string "undefined"*, which is exactly
+ * how a test that restores a saved TZ can poison the whole process. Feeding
+ * that name to `AT TIME ZONE` makes Postgres raise 22023 and turns the entire
+ * metrics dashboard into a 500, so anything ICU cannot map falls back to UTC.
+ */
+export function appTimeZone(fallback = 'UTC'): string {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (typeof zone !== 'string' || zone.length === 0) return fallback;
+  try {
+    // Constructing the formatter is the validity check: `Etc/Unknown`,
+    // `undefined` and `Europe/Nowhere` all throw here.
+    return new Intl.DateTimeFormat('en-US', { timeZone: zone }).resolvedOptions().timeZone || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** The zone name this database itself knows; resolved once, then cached. */
+let cachedDbTimeZone: string | null = null;
+async function dbTimeZone(): Promise<string> {
+  if (cachedDbTimeZone) return cachedDbTimeZone;
+  const preferred = appTimeZone();
+  try {
+    // ICU and Postgres ship different tzdata, so ask the server what it accepts
+    // rather than trusting the runtime. On failure, keep the preferred zone:
+    // the fallback exists for unresolvable names, not for a flaky lookup.
+    const rows = await prisma.$queryRaw<Array<{ name: string }>>`
+      SELECT name FROM pg_timezone_names WHERE name = ${preferred}
+    `;
+    cachedDbTimeZone = rows.length > 0 ? preferred : 'UTC';
+  } catch {
+    cachedDbTimeZone = preferred;
+  }
+  return cachedDbTimeZone;
+}
 
 /** Run all six cheap reads concurrently, then normalise the sparse series. */
 export async function loadDbFacts(

@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { useLocale } from '../../i18n';
+import { IconSparkles } from '../../components/Icons';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
@@ -154,7 +155,7 @@ export default function AdminArtistsPage() {
           <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
             {canEdit && (
               <button type="button" style={btnGhost} disabled={enriching} onClick={() => void runBatchEnrich()}>
-                {enriching ? tr('loading') : '✨ تکمیل خودکار متادیتای خالی'}
+                {enriching ? tr('loading') : (<><IconSparkles size={16} /> تکمیل خودکار متادیتای خالی</>)}
               </button>
             )}
             {total !== null && <span style={muted}>{num(total)}</span>}
@@ -222,29 +223,7 @@ export default function AdminArtistsPage() {
               <button style={btnGhost} onClick={cancelEdit}>
                 {tr('cancel')}
               </button>
-              <input
-                value={editBanner}
-                onChange={(e) => setEditBanner(e.target.value)}
-                placeholder="آدرس بنر عریض هنرمند (https://...)"
-                dir="ltr"
-                style={input}
-              />
             </div>
-            <textarea
-              value={editBio}
-              onChange={(e) => setEditBio(e.target.value)}
-              placeholder="بیوگرافی کوتاه هنرمند..."
-              rows={2}
-              style={{ ...input, width: '100%', marginBottom: 10 }}
-            />
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, marginBottom: 12 }}>
-              <input
-                type="checkbox"
-                checked={editVerified}
-                onChange={(e) => setEditVerified(e.target.checked)}
-              />
-              نشان هنرمند تاییدشده (Verified Badge)
-            </label>
           </div>
         )}
 

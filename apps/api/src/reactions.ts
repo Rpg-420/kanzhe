@@ -6,7 +6,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { hasPersonalAccess } from './acl';
+import { hasPersonalAccess, hasPersonalWrite } from './acl';
 
 export const REACTION_KINDS = ['heart', 'fire', 'star', 'clap'] as const;
 export type ReactionKind = (typeof REACTION_KINDS)[number];
@@ -26,6 +26,12 @@ export async function registerReactionRoutes(app: FastifyInstance) {
   const viewer = async (req: { headers: Record<string, string | string[] | undefined> }) => {
     const user = await userFromRequest(req);
     return user && hasPersonalAccess(user) ? user : null;
+  };
+  const writer = async (req: { headers: Record<string, string | string[] | undefined> }) => {
+    const user = await userFromRequest(req);
+    if (!user) return { status: 401 as const, user: null };
+    if (!hasPersonalWrite(user)) return { status: 403 as const, user: null };
+    return { status: 200 as const, user };
   };
 
   async function visiblePlaylist(id: string, userId: string | null) {
@@ -47,8 +53,9 @@ export async function registerReactionRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/v1/playlists/:id/reactions', async (req, reply) => {
-    const user = await viewer(req);
-    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const auth = await writer(req);
+    if (!auth.user) return reply.code(auth.status).send({ error: auth.status === 401 ? 'unauthenticated' : 'personal:write scope required' });
+    const user = auth.user;
     const { id } = req.params as { id: string };
     const playlist = await visiblePlaylist(id, user.id);
     if (!playlist) return reply.code(404).send({ error: 'not found' });
@@ -64,8 +71,9 @@ export async function registerReactionRoutes(app: FastifyInstance) {
   });
 
   app.delete('/api/v1/playlists/:id/reactions', async (req, reply) => {
-    const user = await viewer(req);
-    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const auth = await writer(req);
+    if (!auth.user) return reply.code(auth.status).send({ error: auth.status === 401 ? 'unauthenticated' : 'personal:write scope required' });
+    const user = auth.user;
     const { id } = req.params as { id: string };
     await prisma.playlistReaction.deleteMany({ where: { playlistId: id, userId: user.id } });
     const rows = await prisma.playlistReaction.findMany({ where: { playlistId: id }, select: { kind: true } });

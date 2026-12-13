@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Transform } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -92,6 +93,9 @@ export const BACKUP_EXCLUDED_MODELS = [
   // A cache of resolved external stream URLs. Restoring it would resurrect
   // signed URLs that have long expired, so it is rebuilt on demand instead.
   'StreamResolution',
+  // A hash of a live password-reset code. A snapshot is a replayable credential
+  // and would outlive the 15-minute expiry the code is supposed to have.
+  'PasswordResetToken',
 ] as const;
 
 /** The subset of Prisma's delegate surface a restore needs, so one map can cover every table. */
@@ -160,17 +164,6 @@ export function backupKey(): Buffer | null {
   return crypto.createHash('sha256').update(raw).digest();
 }
 
-function encrypt(body: string, key: Buffer): string {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
-  const data = Buffer.concat([cipher.update(body, 'utf8'), cipher.final()]);
-  return JSON.stringify({
-    format: ENVELOPE_FORMAT,
-    iv: iv.toString('base64'),
-    tag: cipher.getAuthTag().toString('base64'),
-    data: data.toString('base64'),
-  });
-}
 
 export function decryptBackup(body: string, key: Buffer): string {
   const envelope = JSON.parse(body) as { format?: string; iv?: string; tag?: string; data?: string };
@@ -182,64 +175,172 @@ export function decryptBackup(body: string, key: Buffer): string {
   return Buffer.concat([decipher.update(Buffer.from(envelope.data, 'base64')), decipher.final()]).toString('utf8');
 }
 
+/** Rows read per page. Big enough to keep the dump fast, small enough to stay flat. */
+const BACKUP_PAGE = 1_000;
+/** How many snapshots to keep; the oldest beyond this are deleted after a good write. */
+const BACKUP_KEEP = Math.max(1, Number(process.env.BACKUP_KEEP) || 7);
+
+/** Append to a stream, waiting for the buffer to drain so memory stays bounded. */
+function writeChunk(stream: fs.WriteStream, chunk: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (stream.write(chunk)) resolve();
+    else stream.once('drain', resolve);
+    stream.once('error', reject);
+  });
+}
+
+/**
+ * Base64 encode a byte stream correctly.
+ *
+ * `chunk.toString('base64')` per chunk is wrong: base64 encodes three bytes at a
+ * time, so a chunk boundary that is not a multiple of three injects padding in the
+ * middle of the string and the envelope fails to authenticate on restore. This keeps
+ * the leftover bytes until the next chunk.
+ */
+class Base64Encoder extends Transform {
+  private rest: Buffer = Buffer.alloc(0);
+
+  override _transform(chunk: Buffer, _enc: BufferEncoding, done: (err?: Error | null, data?: Buffer | string) => void): void {
+    const buf = this.rest.length ? Buffer.concat([this.rest, chunk]) : chunk;
+    const usable = buf.length - (buf.length % 3);
+    this.rest = buf.subarray(usable);
+    done(null, usable > 0 ? buf.subarray(0, usable).toString('base64') : '');
+  }
+
+  override _flush(done: (err?: Error | null, data?: Buffer | string) => void): void {
+    done(null, this.rest.length ? this.rest.toString('base64') : '');
+  }
+}
+
+/** Strip the columns a snapshot must never carry. */
+function scrub(table: string, row: Record<string, unknown>, key: Buffer | null): Record<string, unknown> {
+  if (table === 'users' && !key) {
+    const { passwordHash: _passwordHash, ...rest } = row;
+    return rest;
+  }
+  if (table === 'webhooks') {
+    // A webhook secret is a credential: never snapshot it, even encrypted.
+    const { secret: _secret, ...rest } = row;
+    return rest;
+  }
+  return row;
+}
+
+/**
+ * Iterate a table in id order, one page at a time.
+ *
+ * The previous implementation ran `findMany()` with no bound on thirty tables at
+ * once and then `JSON.stringify`ed the whole thing: a real catalogue would OOM the
+ * API inside the scheduled job. Keyset paging keeps peak memory at one page while
+ * producing exactly the same file shape, so restore is untouched.
+ */
+async function* tablePages(
+  delegate: TableDelegate & { findMany?: (args: Record<string, unknown>) => Promise<Array<Record<string, unknown>>> },
+): AsyncGenerator<Array<Record<string, unknown>>> {
+  if (!delegate.findMany) return;
+  // Join tables (TrackArtist, Like, …) have a composite key and no `id`, so keyset
+  // paging cannot address them. Those fall back to offset paging, which is slower
+  // but only runs for the handful of small tables that need it.
+  let cursor: string | null = null;
+  let offset = 0;
+  let mode: 'cursor' | 'offset' = 'cursor';
+  for (;;) {
+    let rows: Array<Record<string, unknown>>;
+    if (mode === 'cursor') {
+      try {
+        rows = await delegate.findMany({
+          take: BACKUP_PAGE,
+          orderBy: { id: 'asc' },
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+      } catch {
+        mode = 'offset';
+        rows = await delegate.findMany({ take: BACKUP_PAGE, skip: offset });
+      }
+    } else {
+      rows = await delegate.findMany({ take: BACKUP_PAGE, skip: offset });
+    }
+    if (rows.length === 0) return;
+    yield rows;
+    if (rows.length < BACKUP_PAGE) return;
+    offset += rows.length;
+    const last = rows[rows.length - 1]?.id;
+    if (mode === 'cursor' && typeof last === 'string' && last !== cursor) cursor = last;
+  }
+}
+
 export async function createBackup(): Promise<{ file: string; bytes: number; counts: Record<string, number>; encrypted: boolean; restorable: boolean }> {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  const [users, artists, trackArtists, tracks, playlists, playlistItems, playlistReactions, podcastShows, podcastEpisodes, podcastSubscriptions, trackComments, playlistRules, artistFollows, likes, playEvents, sourceConfigs, configs, downloadTasks, deviceSyncs, scheduledJobs, profiles, profileLikes, profilePlays, playlistMembers, userFollows, trackVariants, webhooks, webhookDeliveries, auditLogs, ingestJobs] =
-    await Promise.all([
-      prisma.user.findMany(),
-      prisma.artist.findMany(),
-      prisma.trackArtist.findMany(),
-      prisma.track.findMany(),
-      prisma.playlist.findMany(),
-      prisma.playlistItem.findMany(),
-      prisma.playlistReaction.findMany(),
-      prisma.podcastShow.findMany(),
-      prisma.podcastEpisode.findMany(),
-      prisma.podcastSubscription.findMany(),
-      prisma.trackComment.findMany(),
-      prisma.playlistRule.findMany(),
-      prisma.artistFollow.findMany(),
-      prisma.like.findMany(),
-      prisma.playEvent.findMany(),
-      prisma.sourceConfig.findMany(),
-      prisma.config.findMany(),
-      prisma.downloadTask.findMany(),
-      prisma.deviceSync.findMany(),
-      prisma.scheduledJob.findMany(),
-      prisma.profile.findMany(),
-      prisma.profileLike.findMany(),
-      prisma.profilePlay.findMany(),
-      prisma.playlistMember.findMany(),
-      prisma.userFollow.findMany(),
-      prisma.trackVariant.findMany(),
-      prisma.webhook.findMany(),
-      prisma.webhookDelivery.findMany(),
-      prisma.auditLog.findMany(),
-      prisma.ingestJob.findMany(),
-    ]);
-
   const key = backupKey();
-  const safeUsers = key
-    ? users
-    : users.map(({ passwordHash: _passwordHash, ...user }) => user);
-  // A webhook secret is a credential: never snapshot it, even encrypted.
-  const safeWebhooks = webhooks.map(({ secret: _secret, ...hook }) => hook);
-
-  const data = { users: safeUsers, artists, trackArtists, tracks, playlists, playlistItems, playlistReactions, podcastShows, podcastEpisodes, podcastSubscriptions, trackComments, playlistRules, artistFollows, likes, playEvents, sourceConfigs, configs, downloadTasks, deviceSyncs, scheduledJobs, profiles, profileLikes, profilePlays, playlistMembers, userFollows, trackVariants, webhooks: safeWebhooks, webhookDeliveries, auditLogs, ingestJobs };
-  const counts = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, (v as unknown[]).length]));
-  const name = `jamio-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+  const createdAt = new Date().toISOString();
+  const name = `jamio-${createdAt.replace(/[:.]/g, '-')}.json`;
   const file = path.join(BACKUP_DIR, name);
-  const plaintext = JSON.stringify({
-    version: BACKUP_VERSION,
-    createdAt: new Date().toISOString(),
-    encrypted: Boolean(key),
-    restorable: Boolean(key),
-    counts,
-    data,
-  }, null, 0);
-  const body = key ? encrypt(plaintext, key) : plaintext;
-  await fs.promises.writeFile(file, body);
-  return { file: name, bytes: Buffer.byteLength(body), counts, encrypted: Boolean(key), restorable: Boolean(key) };
+  const plainPath = `${file}.tmp`;
+  const restorable = Boolean(key);
+  const counts: Record<string, number> = {};
+
+  for (const [, table] of BACKUP_TABLES) {
+    const delegate = DELEGATES[table] as TableDelegate | undefined;
+    counts[table] = delegate ? await delegate.count() : 0;
+  }
+
+  // ── plaintext pass: one table at a time, straight to disk ────────────────
+  const plain = fs.createWriteStream(plainPath, { encoding: 'utf8' });
+  try {
+    await writeChunk(
+      plain,
+      `{"version":${BACKUP_VERSION},"createdAt":${JSON.stringify(createdAt)},"encrypted":${Boolean(key)},"restorable":${restorable},"counts":${JSON.stringify(counts)},"data":{`,
+    );
+    let firstTable = true;
+    for (const [, table] of BACKUP_TABLES) {
+      const delegate = DELEGATES[table] as TableDelegate | undefined;
+      const findMany = delegate && (delegate as unknown as { findMany?: unknown }).findMany;
+      if (!delegate || typeof findMany !== 'function') continue;
+      await writeChunk(plain, `${firstTable ? '' : ','}${JSON.stringify(table)}:[`);
+      firstTable = false;
+      let firstRow = true;
+      for await (const rows of tablePages(delegate as never)) {
+        for (const row of rows) {
+          const safe = scrub(table, row, key);
+          await writeChunk(plain, `${firstRow ? '' : ','}${JSON.stringify(safe)}`);
+          firstRow = false;
+        }
+      }
+      await writeChunk(plain, ']');
+    }
+    await writeChunk(plain, '}}');
+  } finally {
+    await new Promise<void>((resolve) => plain.end(resolve));
+  }
+
+  // ── envelope pass: encrypt while streaming, base64 as we go ──────────────
+  if (key) {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
+    const out = fs.createWriteStream(file, { encoding: 'utf8' });
+    try {
+      await writeChunk(out, `{"format":${JSON.stringify(ENVELOPE_FORMAT)},"iv":${JSON.stringify(iv.toString('base64'))},"data":"`);
+      const encoder = new Base64Encoder();
+      fs.createReadStream(plainPath).pipe(cipher).pipe(encoder);
+      for await (const chunk of encoder) {
+        if (chunk) await writeChunk(out, String(chunk));
+      }
+      await writeChunk(out, `","tag":${JSON.stringify(cipher.getAuthTag().toString('base64'))}}`);
+    } finally {
+      await new Promise<void>((resolve) => out.end(resolve));
+    }
+  } else {
+    await fs.promises.copyFile(plainPath, file);
+  }
+  await fs.promises.rm(plainPath, { force: true });
+
+  const bytes = fs.statSync(file).size;
+
+  // ── retention: the disk must not fill with snapshots ─────────────────────
+  const old = listBackups().filter((b) => b.name !== name).slice(BACKUP_KEEP - 1);
+  for (const b of old) fs.rmSync(path.join(BACKUP_DIR, b.name), { force: true });
+
+  return { file: name, bytes, counts, encrypted: Boolean(key), restorable };
 }
 
 function listBackups(): Array<{ name: string; bytes: number; createdAt: string }> {
@@ -374,6 +475,10 @@ export async function restoreBackup(
       // Never clear a table the backup did not explicitly include — otherwise a
       // partial snapshot would erase unrelated live rows. `key in data` also
       // counts an empty array, i.e. "this table should be empty after restore".
+      // Known and accepted: the deletes still cascade through foreign keys, so a
+      // replace of `users` removes every row whose owner is not in the snapshot
+      // (sessions, likes, rooms, api keys) even though those tables are not
+      // snapshotted. Restoring into an empty database is the safe path.
       const included = new Set(BACKUP_TABLES.filter(([, key]) => key in backup.data).map(([, key]) => key));
       for (const [, key] of [...BACKUP_TABLES].reverse()) {
         const delegate = delegates[key];

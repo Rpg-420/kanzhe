@@ -1,3 +1,4 @@
+import { parseLrc } from '@jamiomusic/core';
 import type { Prisma } from '@prisma/client';
 import { fetchLyrics } from './metadata-enrichment';
 import type { FastifyInstance } from 'fastify';
@@ -17,6 +18,9 @@ import { isAssignableRole, roleChangeError, type AssignableRole } from './user-a
 import { revokeApiKeys } from './auth';
 import { IMPORT_ROOT, resolveMeasurableInput } from './lib/media-input';
 import { measureLoudness, toMeasurement, FfmpegUnavailableError } from './lib/loudness-scan';
+import {
+  approvalRequiredNow, buildApprovalRequest, checkExecutionApproval, consumeExecutionApproval, proposeDestructiveApproval,
+} from './approval-gate';
 
 /** Rank used only to decide "is this a demotion" (and therefore a key revocation). */
 const ROLE_RANK: Record<string, number> = { user: 0, moderator: 1, editor: 2, superadmin: 3 };
@@ -494,52 +498,62 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         const baseSlug = slugify(`${artist}-${title}`, 'local');
         const cover = tags.picture ? `data:${tags.picture.format};base64,${tags.picture.data.toString('base64')}` : undefined;
         const searchText = buildTrackSearchText(title, artist);
-        const update = {
-          streamUrl: `/api/v1/media/${baseSlug}`,
-          sourceUrl: full,
-          duration: tags.duration ?? 0,
-          hasMeasuredStream: true,
-          searchText,
-          ...(tags.lyrics ? { syncedLyrics: tags.lyrics } : {}),
-          ...(tags.genre ? { genre: tags.genre } : {}),
-          ...(tags.year ? { releaseYear: tags.year } : {}),
-          ...(tags.trackNumber ? { trackNumber: tags.trackNumber } : {}),
-          ...(tags.discNumber ? { discNumber: tags.discNumber } : {}),
-        };
-        const create = {
-          slug: baseSlug,
-          title,
-          artistName: artist,
-          artistId: a.id,
-          albumTitle: tags.album ?? null,
-          genre: tags.genre ?? null,
-          releaseYear: tags.year ?? null,
-          trackNumber: tags.trackNumber ?? null,
-          discNumber: tags.discNumber ?? null,
-          coverUrl: cover ?? '/icon.svg',
-          streamUrl: `/api/v1/media/${baseSlug}`,
-          source: 'LOCAL_FILE',
-          qualityBitrate: 320,
-          sourceId: `local-${baseSlug}`,
-          sourceUrl: full,
-          duration: tags.duration ?? 0,
-          hasMeasuredStream: true,
-          searchText,
-          syncedLyrics: tags.lyrics ?? null,
+        // The media route resolves a track BY SLUG, so `streamUrl` must name the
+        // slug the row really has. Both are built from one value here: a row whose
+        // streamUrl pointed at another row's slug served the wrong file (or 404).
+        const shape = (rowSlug: string) => {
+          const streamUrl = `/api/v1/media/${rowSlug}`;
+          return {
+            update: {
+              streamUrl,
+              sourceUrl: full,
+              duration: tags.duration ?? 0,
+              hasMeasuredStream: true,
+              searchText,
+              ...(tags.lyrics && parseLrc(tags.lyrics).length > 0 ? { syncedLyrics: tags.lyrics } : {}),
+              ...(tags.genre ? { genre: tags.genre } : {}),
+              ...(tags.year ? { releaseYear: tags.year } : {}),
+              ...(tags.trackNumber ? { trackNumber: tags.trackNumber } : {}),
+              ...(tags.discNumber ? { discNumber: tags.discNumber } : {}),
+            },
+            create: {
+              slug: rowSlug,
+              title,
+              artistName: artist,
+              artistId: a.id,
+              albumTitle: tags.album ?? null,
+              genre: tags.genre ?? null,
+              releaseYear: tags.year ?? null,
+              trackNumber: tags.trackNumber ?? null,
+              discNumber: tags.discNumber ?? null,
+              coverUrl: cover ?? '/icon.svg',
+              streamUrl,
+              source: 'LOCAL_FILE',
+              qualityBitrate: 320,
+              sourceId: `local-${rowSlug}`,
+              sourceUrl: full,
+              duration: tags.duration ?? 0,
+              hasMeasuredStream: true,
+              searchText,
+              syncedLyrics: tags.lyrics && parseLrc(tags.lyrics).length > 0 ? tags.lyrics : null,
+            },
+          };
         };
         const identity = { title, artistName: artist };
+        // A row that already owns this identity keeps its own slug (and therefore
+        // its own streamUrl); only a brand-new row starts life at `baseSlug`.
+        const existing = await prisma.track.findUnique({ where: { title_artistName: identity }, select: { slug: true } });
+        let row = shape(existing?.slug ?? baseSlug);
         try {
-          await prisma.track.upsert({ where: { title_artistName: identity }, update, create });
+          await prisma.track.upsert({ where: { title_artistName: identity }, update: row.update, create: row.create });
         } catch (err) {
           if ((err as { code?: string })?.code !== 'P2002') throw err;
           // Another track owns the slug (or sourceId); keep the identity unique
-          // and retry with fresh unique keys instead of dropping the file.
-          const slug = `${baseSlug}-${Date.now().toString(36)}`;
-          await prisma.track.upsert({
-            where: { title_artistName: identity },
-            update,
-            create: { ...create, slug, sourceId: `local-${slug}` },
-          });
+          // and retry with fresh unique keys instead of dropping the file. The
+          // fresh keys go to `create` only — an existing row must not be told to
+          // stream from a slug nobody owns.
+          row = shape(existing ? existing.slug : `${baseSlug}-${Date.now().toString(36)}`);
+          await prisma.track.upsert({ where: { title_artistName: identity }, update: row.update, create: row.create });
         }
         saved += 1;
       } catch (err) {
@@ -579,9 +593,16 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         trackName: track.title,
         duration: track.duration > 0 ? track.duration : undefined,
       });
-      const synced = result.syncedLyrics ?? result.plainLyrics ?? null;
+      // `syncedLyrics` means TIMED lyrics. The provider's plain text is still
+      // returned (older clients read that field and render it as plain lines),
+      // but it is never memoised: caching plain text made every later request
+      // answer `cached: true` from the truthy column, so a track that had only
+      // untimed lyrics never picked up its timed version once the provider had
+      // one. `plainLyrics` is returned so a client can tell the two apart.
+      const synced = result.syncedLyrics ?? null;
+      const plain = result.plainLyrics ?? null;
       if (synced) await prisma.track.update({ where: { id }, data: { syncedLyrics: synced } });
-      return { syncedLyrics: synced, found: result.found };
+      return { syncedLyrics: synced ?? plain, plainLyrics: plain, timed: Boolean(synced), found: result.found };
     } catch (err: unknown) {
       return reply.code(502).send({ error: `lrclib failed: ${(err as { message?: string })?.message}` });
     }
@@ -601,9 +622,12 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!track) return reply.code(404).send({ error: 'not found' });
     if (!track.syncedLyrics) return { translations: [], alreadyPersian: false };
 
-    const lines = track.syncedLyrics
-      .split(/\r?\n/)
-      .map((l) => l.replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '').replace(/<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>/g, '').trim());
+    const parsedCues = parseLrc(track.syncedLyrics);
+    const lines = parsedCues.length > 0
+      ? parsedCues.map((c) => c.text.trim())
+      : track.syncedLyrics
+          .split(/\r?\n/)
+          .map((l) => l.replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/g, '').replace(/<\d{1,2}:\d{2}(?:[.:]\d{1,3})?>/g, '').trim());
     const joined = lines.join(' ');
     const persianChars = (joined.match(/[\u0600-\u06FF]/g) ?? []).length;
     if (persianChars > joined.length * 0.25) {
@@ -801,28 +825,41 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     ]);
     if (!source || !target) return reply.code(404).send({ error: 'artist not found' });
 
-    await prisma.track.updateMany({
-      where: { artistId: sourceArtistId },
-      data: { artistId: targetArtistId, artistName: target.name },
-    });
+    await prisma.$transaction(async (tx) => {
+      await tx.track.updateMany({
+        where: { artistId: sourceArtistId },
+        data: { artistId: targetArtistId, artistName: target.name },
+      });
 
-    const existingFollows = await prisma.artistFollow.findMany({
-      where: { artistId: targetArtistId },
-      select: { userId: true },
-    });
-    const targetUserIds = new Set(existingFollows.map((f) => f.userId));
-    const sourceFollows = await prisma.artistFollow.findMany({
-      where: { artistId: sourceArtistId },
-    });
-    for (const follow of sourceFollows) {
-      if (!targetUserIds.has(follow.userId)) {
-        await prisma.artistFollow.create({
-          data: { userId: follow.userId, artistId: targetArtistId, since: follow.since },
-        }).catch(() => {});
+      const sourceCredits = await tx.trackArtist.findMany({ where: { artistId: sourceArtistId } });
+      if (sourceCredits.length > 0) {
+        await tx.trackArtist.createMany({
+          data: sourceCredits.map((c) => ({
+            trackId: c.trackId,
+            artistId: targetArtistId,
+            role: c.role,
+            position: c.position,
+          })),
+          skipDuplicates: true,
+        });
+        await tx.trackArtist.deleteMany({ where: { artistId: sourceArtistId } });
       }
-    }
-    await prisma.artistFollow.deleteMany({ where: { artistId: sourceArtistId } });
-    await prisma.artist.delete({ where: { id: sourceArtistId } });
+
+      const sourceFollows = await tx.artistFollow.findMany({ where: { artistId: sourceArtistId } });
+      if (sourceFollows.length > 0) {
+        await tx.artistFollow.createMany({
+          data: sourceFollows.map((f) => ({
+            userId: f.userId,
+            artistId: targetArtistId,
+            since: f.since,
+          })),
+          skipDuplicates: true,
+        });
+        await tx.artistFollow.deleteMany({ where: { artistId: sourceArtistId } });
+      }
+
+      await tx.artist.delete({ where: { id: sourceArtistId } });
+    });
 
     await auditFromReq(req, 'artist.merge', { type: 'artist', id: targetArtistId }, { mergedFrom: sourceArtistId }, { artist: target });
     return { ok: true, merged: { source: source.name, target: target.name } };
@@ -926,14 +963,32 @@ export async function registerAdminRoutes(app: FastifyInstance) {
    * The full row is written to `.quarantine/<id>.json` first, then removed.
    */
   app.post('/api/v1/admin/tracks/:id/delete', async (req, reply) => {
-    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const admin = await requirePermission(req, 'tracks', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track) return reply.code(404).send({ error: 'not found' });
     const file = quarantineFile(id);
     if (!file) return reply.code(400).send({ error: 'invalid id' });
-    fs.mkdirSync(QUARANTINE_DIR, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ ...track, _quarantinedAt: new Date().toISOString() }, null, 2));
+
+    if (await approvalRequiredNow()) {
+      const body = (req.body ?? {}) as { approvalId?: unknown };
+      const plan = { action: 'track.delete', id };
+      const expected = buildApprovalRequest('track.delete', plan);
+      if (!body.approvalId) {
+        const approval = await proposeDestructiveApproval('track.delete', plan, admin.id);
+        await auditFromReq(req, 'track.delete.proposal', { type: 'track', id }, undefined, { approvalId: approval.id });
+        return reply.code(202).send({ requiresApproval: true, approvalId: approval.id, status: approval.status, kind: 'track.delete', id });
+      }
+      const gate = await checkExecutionApproval(body.approvalId, admin.id, { kind: 'track.delete', hash: expected.hash });
+      if (!gate.ok) return reply.code(gate.status).send({ error: gate.error });
+      if (!(await consumeExecutionApproval(gate.approvalId))) {
+        return reply.code(409).send({ error: 'تأییدیه قبلاً استفاده شده است.' });
+      }
+    }
+
+    await fs.promises.mkdir(QUARANTINE_DIR, { recursive: true });
+    await fs.promises.writeFile(file, JSON.stringify({ ...track, _quarantinedAt: new Date().toISOString() }, null, 2));
     await prisma.track.delete({ where: { id } });
     await auditFromReq(req, 'track.delete', { type: 'track', id }, track, undefined);
     return { ok: true, quarantined: true };
@@ -962,8 +1017,14 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const file = quarantineFile(id);
     if (!file) return reply.code(400).send({ error: 'invalid id' });
-    if (!fs.existsSync(file)) return reply.code(404).send({ error: 'not found' });
-    const t = JSON.parse(fs.readFileSync(file, 'utf8')) as QuarantinedTrackData;
+    let t: QuarantinedTrackData;
+    try {
+      const raw = await fs.promises.readFile(file, 'utf8');
+      t = JSON.parse(raw) as QuarantinedTrackData;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return reply.code(404).send({ error: 'not found' });
+      return reply.code(422).send({ error: 'corrupted quarantine snapshot' });
+    }
     let artistId: string | null = (t.artistId as string) ?? null;
     if (artistId) {
       const a = await prisma.artist.findUnique({ where: { id: artistId } });
@@ -975,7 +1036,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       console.warn('[admin] quarantine restore failed:', err);
       return reply.code(409).send({ error: 'internal error' });
     }
-    fs.unlinkSync(file);
+    await fs.promises.unlink(file).catch(() => undefined);
     await auditFromReq(req, 'track.restore', { type: 'track', id: t.id }, undefined, { title: t.title, artistName: t.artistName });
     return { ok: true };
   });
@@ -1170,6 +1231,54 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       repaired: outcome.repaired,
     });
     return outcome;
+  });
+
+  app.post('/api/v1/admin/tracks/auto-fix-metadata', async (req, reply) => {
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const tracks = await prisma.track.findMany({
+      take: 500,
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, title: true, artistName: true },
+    });
+
+    const cleanNoise = (raw: string) => raw
+      .replace(/^rj[-\s]+/i, '')
+      .replace(/\s*[([]\s*(official\s*(music\s*)?(video|audio|lyric\s*video)|lyrics?|320|128|hd|4k)\s*[)\]]/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+    let fixed = 0;
+    for (const t of tracks) {
+      let nextTitle = cleanNoise(t.title);
+      let nextArtist = cleanNoise(t.artistName);
+      const isGenericArtist = !nextArtist || /^(unknown|ناشناس|various|youtube|jamio)$/i.test(nextArtist);
+      if (isGenericArtist && nextTitle.includes(' - ')) {
+        const idx = nextTitle.indexOf(' - ');
+        const left = nextTitle.slice(0, idx).trim();
+        const right = nextTitle.slice(idx + 3).trim();
+        if (left && right) {
+          nextArtist = left;
+          nextTitle = right;
+        }
+      }
+      if (nextTitle !== t.title || nextArtist !== t.artistName) {
+        await prisma.track.update({
+          where: { id: t.id },
+          data: {
+            title: nextTitle,
+            artistName: nextArtist,
+            searchText: buildTrackSearchText(nextTitle, nextArtist),
+          },
+        });
+        fixed += 1;
+      }
+    }
+
+    await auditFromReq(req, 'tracks.auto_fix_metadata', { type: 'system', id: 'tracks' }, undefined, {
+      scanned: tracks.length,
+      fixed,
+    });
+    return { ok: true, scanned: tracks.length, fixed };
   });
 }
 

@@ -1,0 +1,80 @@
+name: Release mobile
+
+# Publishing an Android build is the one thing this repository cannot do from a
+# developer machine only: the artifacts, the hashes and the version metadata must
+# agree, or the app announces a download that does not install. This workflow runs
+# the same script the workstation uses (`scripts/release-mobile.mjs`) so there is
+# exactly one release path.
+#
+# Required repository secrets:
+#   JAMIO_RELEASE_STORE_B64   base64 of the .jks keystore
+#   JAMIO_RELEASE_STORE_PASSWORD
+#   JAMIO_RELEASE_KEY_ALIAS
+#   JAMIO_RELEASE_KEY_PASSWORD
+#   DEPLOY_SSH_KEY            private key allowed to write /music/downloads
+#   DEPLOY_HOST               e.g. root@203.0.113.10
+#   DEPLOY_DIR                e.g. /music/downloads
+#   CDN_BASE                  e.g. https://edge14.example.cdn.ir/downloads
+on:
+  push:
+    tags: ['mobile-v*']
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: 'یادداشت انتشار (در اپ نمایش داده می‌شود)'
+        required: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Restore keystore
+        run: |
+          echo "${{ secrets.JAMIO_RELEASE_STORE_B64 }}" | base64 -d > apps/mobile/android/app/release-ci.jks
+
+      - name: SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
+
+      - name: Trust deploy host
+        run: ssh-keyscan -H "${DEPLOY_HOST#*@}" >> ~/.ssh/known_hosts
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+
+      - name: Build, verify, upload, publish metadata
+        env:
+          JAMIO_RELEASE_STORE_FILE: ${{ github.workspace }}/apps/mobile/android/app/release-ci.jks
+          JAMIO_RELEASE_STORE_PASSWORD: ${{ secrets.JAMIO_RELEASE_STORE_PASSWORD }}
+          JAMIO_RELEASE_KEY_ALIAS: ${{ secrets.JAMIO_RELEASE_KEY_ALIAS }}
+          JAMIO_RELEASE_KEY_PASSWORD: ${{ secrets.JAMIO_RELEASE_KEY_PASSWORD }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
+          CDN_BASE: ${{ secrets.CDN_BASE }}
+          ANDROID_BUILD_TOOLS: '35.0.0'
+        run: |
+          node scripts/release-mobile.mjs --notes "${{ github.event.inputs.notes || github.ref_name }}"
+
+      - name: Keep artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: jamio-apks
+          path: |
+            apps/mobile/android/app/build/outputs/apk/release/*.apk
+            release.json

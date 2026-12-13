@@ -5,16 +5,22 @@
 import React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   DeviceEventEmitter,
   FlatList,
   Modal,
   NativeModules,
+  PanResponder,
+  Platform,
   Pressable,
+  ScrollView,
   Share,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -42,11 +48,12 @@ import { directionStyle, useAppLang } from './i18n';
 import { formatPersianTime, normalizePersian, toPersianDigits } from './persian';
 import { splitCreditLine } from './credits';
 import { QueueSheetModal } from './QueueSheetModal';
-import { getAppSettings } from './settings-store';
+import { getAppSettings, subscribeAppSettings } from './settings-store';
 import { ShareCardModal } from './ShareCardModal';
 import { LOCALE, MOBILE_STRINGS, tr } from './strings';
-import { useAppTheme, type Theme } from './theme';
-import type { PositionStore } from './usePlayback';
+import { TOUCH_TARGET, useAppTheme, type Theme } from './theme';
+import { ELEVATION, FONT, RADIUS, SPACE, TYPE, typeStyle } from './ui/tokens';
+import type { PositionStore, Store } from './usePlayback';
 
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
 const SKIP_SECONDS = 15;
@@ -70,17 +77,28 @@ export interface NowPlayingModalProps {
   liked?: boolean;
   engine: PlayerEngine;
   position: PositionStore;
+  buffering?: Store<boolean>;
   coverUri?: string | null;
   onSeekBy: (seconds: number) => void;
   onSeekTo: (positionMs: number) => void;
+  onNext?: () => void;
+  onPrev?: () => void;
   onSetRate?: (rate: number) => void;
   onSetVolume?: (vol: number) => void;
+  /** Sleep-timer fade: duck the deck only, never the stored base volume. */
+  onSleepDuck?: (vol: number) => void;
+  onSleepRestore?: () => void;
   onToggleLike?: () => void;
+  /** Seeds a queue before playing (see NowPlayingBar.onResume). */
+  onResume?: () => void;
   onOpenArtist?: (artistName: string, artistId?: string | null) => void;
   onOpenAlbum?: (artistName: string, albumTitle: string) => void;
   trackById?: Map<string, Track>;
   playlists?: Array<{ id: string; name: string }>;
   authHeaders: () => Record<string, string>;
+  stopAfterTrack?: boolean;
+  onToggleStopAfterTrack?: () => void;
+  onAnnounce?: (msg: string) => void;
 }
 
 interface TimedComment {
@@ -119,17 +137,26 @@ export function NowPlayingModal({
   liked = false,
   engine,
   position,
+  buffering,
   coverUri,
   onSeekBy,
   onSeekTo,
+  onNext,
+  onPrev,
   onSetRate,
   onSetVolume,
+  onSleepDuck,
+  onSleepRestore,
   onToggleLike,
+  onResume,
   onOpenArtist,
   onOpenAlbum,
   trackById,
   playlists = [],
   authHeaders,
+  stopAfterTrack = false,
+  onToggleStopAfterTrack,
+  onAnnounce,
 }: NowPlayingModalProps) {
   const { lang, isRTL, rowDir, alignStart: dynAlign, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
@@ -139,6 +166,15 @@ export function NowPlayingModal({
   const styles = useMemo(() => createStyles({ ...theme, accent: trackAccent }, rowDir, dynAlign), [theme, trackAccent, rowDir, dynAlign]);
   const [clock, setClock] = useState(() => position.getSnapshot());
   useEffect(() => position.subscribe(() => setClock(position.getSnapshot())), [position]);
+  const [isBuffering, setIsBuffering] = useState(() => buffering?.getSnapshot() ?? false);
+  useEffect(() => {
+    if (!buffering) return;
+    setIsBuffering(buffering.getSnapshot());
+    return buffering.subscribe(() => setIsBuffering(buffering.getSnapshot()));
+  }, [buffering]);
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const artSize = Math.min(308, Math.max(186, Math.min(winWidth - 52, Math.round(winHeight * 0.36))));
+  const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) + 8 : 52;
 
   const [rateIndex, setRateIndex] = useState(0);
   const [panelMode, setPanelMode] = useState<'art' | 'lyrics' | 'comments'>('art');
@@ -151,8 +187,31 @@ export function NowPlayingModal({
   const [downloadingDirect, setDownloadingDirect] = useState(false);
   const [downloadDone, setDownloadDone] = useState(false);
   const [sleepMinutes, setSleepMinutes] = useState<number>(0);
-  const [stopAfterTrack, setStopAfterTrack] = useState(false);
-  const stopAfterTrackIdRef = useRef<string | null>(null);
+  const hadSleepRef = useRef(false);
+  const trackIdRef = useRef(track.id);
+  trackIdRef.current = track.id;
+  const dragTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playlistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onNextRef = useRef(onNext);
+  const onPrevRef = useRef(onPrev);
+  onNextRef.current = onNext;
+  onPrevRef.current = onPrev;
+  const artPanResponder = useMemo(
+    () => PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 18 && Math.abs(g.dx) > Math.abs(g.dy) * 1.3,
+      onPanResponderRelease: (_, g) => {
+        if (g.dx < -55) onNextRef.current?.();
+        else if (g.dx > 55) onPrevRef.current?.();
+      },
+    }),
+    [],
+  );
+  useEffect(() => () => {
+    if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
+    if (playlistTimerRef.current) clearTimeout(playlistTimerRef.current);
+  }, []);
+  const isCatalogTrack = !track.id.startsWith('pod-') && !track.id.startsWith('dl-') && !track.id.startsWith('preview-');
+  const canDirectDownload = !track.id.startsWith('dl-') && !track.streamUrl.startsWith('file://');
   const [eqPreset, setEqPreset] = useState<'flat' | 'bass' | 'pop' | 'vocal' | 'classic'>('flat');
   const [eqBands, setEqBands] = useState<number[]>([0, 0, 0, 0, 0]);
   const [bassBoost, setBassBoost] = useState(false);
@@ -230,51 +289,55 @@ export function NowPlayingModal({
   const showLyrics = panelMode === 'lyrics';
 
   useEffect(() => {
-    if (!stopAfterTrack) {
-      stopAfterTrackIdRef.current = null;
-      return;
-    }
-    if (stopAfterTrackIdRef.current && stopAfterTrackIdRef.current !== track.id) {
-      engine.pause();
-      setStopAfterTrack(false);
-      stopAfterTrackIdRef.current = null;
-      return;
-    }
-    stopAfterTrackIdRef.current = track.id;
-  }, [stopAfterTrack, track.id, engine]);
-
-  useEffect(() => {
     if (sleepMinutes <= 0) {
-      onSetVolume?.(1);
+      if (hadSleepRef.current) {
+        hadSleepRef.current = false;
+        // Restore the level the listener had before the timer; forcing 1 permanently
+        // raised their volume after any sleep-timer use.
+        if (onSleepRestore) onSleepRestore();
+        else onSetVolume?.(1);
+      }
       return;
     }
+    hadSleepRef.current = true;
     const totalMs = sleepMinutes * 60 * 1000;
     const fadeStartMs = Math.max(0, totalMs - 15_000);
     const fadeTimers: ReturnType<typeof setTimeout>[] = [];
     const steps = [0.75, 0.5, 0.28, 0.12, 0.04];
     steps.forEach((vol, i) => {
-      fadeTimers.push(setTimeout(() => { onSetVolume?.(vol); }, fadeStartMs + i * 3000));
+      fadeTimers.push(setTimeout(() => {
+        if (onSleepDuck) onSleepDuck(vol);
+        else onSetVolume?.(vol);
+      }, fadeStartMs + i * 3000));
     });
     const endTimer = setTimeout(() => {
       engine.pause();
-      onSetVolume?.(1);
+      hadSleepRef.current = false;
+      if (onSleepRestore) onSleepRestore();
+      else onSetVolume?.(1);
       setSleepMinutes(0);
     }, totalMs);
     return () => {
       fadeTimers.forEach(clearTimeout);
       clearTimeout(endTimer);
     };
-  }, [sleepMinutes, engine, onSetVolume]);
+  }, [sleepMinutes, engine, onSetVolume, onSleepDuck, onSleepRestore]);
 
   useEffect(() => {
     if (!visible || !track.id) return;
     let active = true;
-    setLoadingLyrics(true);
     setLyricsText(null);
     setTranslatedLines(null);
     setShowTranslation(false);
     setDownloadDone(false);
+    setDragMs(null);
     setComments([]);
+    if (!isCatalogTrack) {
+      setLoadingLyrics(false);
+      setPanelMode('art');
+      return () => { active = false; };
+    }
+    setLoadingLyrics(true);
 
     fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(track.id)}/lyrics`), { headers: authHeaders() })
       .then((res) => (res.ok ? res.json() : null))
@@ -290,10 +353,22 @@ export function NowPlayingModal({
       .catch(() => { });
 
     return () => { active = false; };
-  }, [visible, track.id, authHeaders]);
+  }, [visible, track.id, isCatalogTrack, authHeaders]);
 
   const cues = useMemo<LrcLine[]>(() => (lyricsText ? parseLrc(lyricsText) : []), [lyricsText]);
   const activeIndex = useMemo(() => activeLrcIndex(cues, clock.positionMs / 1000), [cues, clock.positionMs]);
+
+  // "Lyrics on cover art": the current synced line floats over the artwork while
+  // the art panel is the one on screen. The setting is read through a
+  // subscription so flipping it in Settings lands here without a reopen.
+  const [lyricsOnCover, setLyricsOnCover] = useState(getAppSettings().showLyricsOnCover);
+  useEffect(
+    () => subscribeAppSettings(() => setLyricsOnCover(getAppSettings().showLyricsOnCover)),
+    [],
+  );
+  const coverLyricLine = lyricsOnCover && panelMode === 'art' && activeIndex >= 0
+    ? cues[activeIndex]?.text?.trim() ?? ''
+    : '';
   const flatListRef = useRef<FlatList<LrcLine>>(null);
 
   useEffect(() => {
@@ -304,29 +379,67 @@ export function NowPlayingModal({
     }
   }, [showLyrics, activeIndex, cues.length]);
 
-  const progress = clock.durationMs > 0 ? Math.min(1, clock.positionMs / clock.durationMs) : 0;
-  const [barWidth, setBarWidth] = useState(300);
+  const totalMs = clock.durationMs > 0 ? clock.durationMs : Math.max(0, (track.duration ?? 0) * 1000);
+  const progress = totalMs > 0 ? Math.max(0, Math.min(1, clock.positionMs / totalMs)) : 0;
+  const barMetricsRef = useRef<{ left: number | null; width: number }>({ left: null, width: 300 });
+  const barRef = useRef<View>(null);
+  const measureBar = () => {
+    barRef.current?.measureInWindow((x, _y, w) => {
+      if (w > 0) {
+        barMetricsRef.current = { left: x, width: w };
+      }
+    });
+  };
+  useEffect(() => {
+    if (!visible) return;
+    const t1 = setTimeout(measureBar, 60);
+    const t2 = setTimeout(measureBar, 380);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [visible, carMode, panelMode]);
   // While a finger is down the bar follows the finger; the engine is only told on
   // release, otherwise every pixel of travel would be a seek round-trip.
   const [dragMs, setDragMs] = useState<number | null>(null);
-  const shownProgress = dragMs !== null && clock.durationMs > 0
-    ? Math.min(1, dragMs / clock.durationMs)
+  const shownProgress = dragMs !== null && totalMs > 0
+    ? Math.max(0, Math.min(1, dragMs / totalMs))
     : progress;
-  const seekFromX = (x: number, commit: boolean) => {
-    const width = barWidth || 1;
-    // The bar is laid out LTR on purpose (a media timeline that runs right-to-left
-    // reads as broken), and `direction: 'ltr'` is set on both the touch strip and
-    // the rail so `locationX` and `left` share one physical origin. No inversion.
-    const ratio = Math.max(0, Math.min(1, x / width));
-    const totalMs = clock.durationMs > 0 ? clock.durationMs : Math.max(0, (track.duration ?? 0) * 1000);
+  const shownMs = dragMs ?? clock.positionMs;
+  const handleNext = () => {
+    setDragMs(null);
+    if (onNext) onNext();
+    else { engine.next(); engine.play(); }
+  };
+  const handlePrev = () => {
+    setDragMs(null);
+    if (onPrev) onPrev();
+    else { engine.prev(); engine.play(); }
+  };
+  /**
+   * Maps window `pageX` onto the track in the active reading direction (`isRTL`
+   * fills and scrubs right-to-left; LTR left-to-right), previewing locally on
+   * drag and committing once on release.
+   */
+  const seekFromPageX = (pageX: number, locationX: number, commit: boolean) => {
+    const { left, width } = barMetricsRef.current;
+    const trackPad = 8;
+    const trackW = Math.max(1, width - trackPad * 2);
+    const rawRatio = left !== null && width > 0
+      ? Math.max(0, Math.min(1, (pageX - (left + trackPad)) / trackW))
+      : Math.max(0, Math.min(1, (locationX - trackPad) / trackW));
+    const ratio = isRTL ? 1 - rawRatio : rawRatio;
     if (totalMs <= 0) return;
     const ms = Math.round(ratio * totalMs);
-    setDragMs(ms);
-    if (commit) {
-      onSeekTo(ms);
-      // Let the store catch up before releasing the preview.
-      setTimeout(() => setDragMs(null), 350);
+    if (!commit) {
+      setDragMs(ms);
+      return;
     }
+    setDragMs(ms);
+    onSeekTo(ms);
+    // Let the engine report the new position before the preview is released.
+    if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
+    dragTimerRef.current = setTimeout(() => setDragMs(null), 500);
   };
 
   const nextRepeatMode = (current: RepeatMode): RepeatMode => {
@@ -348,6 +461,7 @@ export function NowPlayingModal({
   };
 
   async function postTimedComment() {
+    if (!isCatalogTrack) return;
     const body = commentInput.trim();
     if (!body) return;
     const atSeconds = Math.max(0, Math.floor(clock.positionMs / 1000));
@@ -361,26 +475,43 @@ export function NowPlayingModal({
         const d = (await res.json()) as { comment?: TimedComment };
         if (d.comment) setComments((prev) => [d.comment!, ...prev]);
         setCommentInput('');
+      } else {
+        onAnnounce?.(lang === 'fa' ? 'ارسال نظر ناموفق بود' : 'Failed to post comment');
       }
-    } catch { /* ignore */ }
+    } catch {
+      onAnnounce?.(lang === 'fa' ? 'خطا در اتصال به سرور' : 'Network error');
+    }
   }
 
   async function toggleTranslateLyrics() {
+    if (!isCatalogTrack) return;
     if (showTranslation) { setShowTranslation(false); return; }
     if (translatedLines) { setShowTranslation(true); return; }
+    const requestedId = track.id;
     try {
-      const res = await fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(track.id)}/lyrics/translate`), {
+      const res = await fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(requestedId)}/lyrics/translate`), {
         headers: authHeaders(),
       });
+      if (trackIdRef.current !== requestedId) return;
       if (res.ok) {
         const d = (await res.json()) as { lines?: string[]; translations?: string[] };
         const arr = d.lines ?? d.translations;
-        if (Array.isArray(arr)) { setTranslatedLines(arr); setShowTranslation(true); }
+        if (Array.isArray(arr) && arr.some(Boolean)) {
+          setTranslatedLines(arr);
+          setShowTranslation(true);
+        } else {
+          onAnnounce?.(lang === 'fa' ? 'ترجمه‌ای برای این متن یافت نشد' : 'No translation available');
+        }
+      } else {
+        onAnnounce?.(lang === 'fa' ? 'ترجمه متن ناموفق بود' : 'Translation failed');
       }
-    } catch { /* ignore */ }
+    } catch {
+      onAnnounce?.(lang === 'fa' ? 'خطا در دریافت ترجمه' : 'Translation error');
+    }
   }
 
   async function addCurrentToPlaylist(playlistId: string, playlistName: string) {
+    if (!isCatalogTrack) return;
     try {
       const res = await fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(playlistId)}/items`), {
         method: 'POST',
@@ -388,7 +519,10 @@ export function NowPlayingModal({
         body: JSON.stringify({ trackId: track.id }),
       });
       setPlaylistStatus(res.ok ? `به «${playlistName}» اضافه شد` : 'افزودن ناموفق بود');
-      if (res.ok) setTimeout(() => { setShowPlaylistPicker(false); setPlaylistStatus(''); }, 900);
+      if (res.ok) {
+        if (playlistTimerRef.current) clearTimeout(playlistTimerRef.current);
+        playlistTimerRef.current = setTimeout(() => { setShowPlaylistPicker(false); setPlaylistStatus(''); }, 900);
+      }
     } catch {
       setPlaylistStatus('خطا در اتصال');
     }
@@ -401,7 +535,10 @@ export function NowPlayingModal({
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <LinearGradient colors={ambientPaletteFor(track.id + track.artistName, theme)} style={[styles.root, directionStyle(isRTL)]}>
+      <LinearGradient
+        colors={ambientPaletteFor(track.id + track.artistName, theme)}
+        style={[styles.root, { paddingTop: topInset }, directionStyle(isRTL)]}
+      >
         {/* Minimal Luxury Top Bar */}
         <View style={[styles.header, { flexDirection: rowDir }]}>
           <Pressable
@@ -422,7 +559,7 @@ export function NowPlayingModal({
             }}
             style={styles.headerCenter}
           >
-            <EqualizerBars playing={playing} bars={5} size={15} color={theme.accent} />
+            <EqualizerBars playing={playing && visible} bars={5} size={15} color={theme.accent} />
             <Text style={styles.headerTitle} numberOfLines={1}>
               {carMode ? m.carMode : track.albumTitle ? text(track.albumTitle) : m.nowPlaying}
             </Text>
@@ -449,25 +586,34 @@ export function NowPlayingModal({
               if (startX === null) return;
               const dx = e.nativeEvent.pageX - startX;
               if (Math.abs(dx) > 65) {
-                if (dx < 0) engine.next();
-                else engine.prev();
+                const goNext = isRTL ? dx > 0 : dx < 0;
+                if (goNext) handleNext();
+                else handlePrev();
               }
             }}
           >
             <Ionicons name="car-sport" size={44} color={theme.accent} />
             <Text style={styles.carTitle} numberOfLines={2}>{normalizePersian(track.title)}</Text>
             <Text style={styles.carArtist} numberOfLines={1}>{normalizePersian(track.artistName)}</Text>
-            <Text style={{ color: theme.muted, fontSize: 12 }}>
+            <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: 'center' }]}>
               {lang === 'fa' ? 'برای تعویض آهنگ به چپ یا راست بکشید' : 'Swipe left or right to skip'}
             </Text>
-            <View style={styles.carControls}>
-              <Pressable onPress={() => { engine.prev(); }} style={styles.carBtn}>
+            <View style={[styles.carControls, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
+              <Pressable onPress={(lang === 'fa') ? handleNext : handlePrev} style={styles.carBtn}>
                 <Ionicons name="play-skip-back" size={38} color={theme.fg} />
               </Pressable>
-              <Pressable onPress={() => { if (playing) engine.pause(); else engine.play(); }} style={styles.carPlayBtn}>
-                <Ionicons name={playing ? 'pause' : 'play'} size={44} color={theme.onAccent} />
+              <Pressable onPress={() => {
+                if (playing) { engine.pause(); return; }
+                if (onResume) { onResume(); return; }
+                engine.play();
+              }} style={styles.carPlayBtn}>
+                {playing && isBuffering ? (
+                  <ActivityIndicator size="large" color={theme.onAccent} />
+                ) : (
+                  <Ionicons name={playing ? 'pause' : 'play'} size={44} color={theme.onAccent} />
+                )}
               </Pressable>
-              <Pressable onPress={() => { engine.next(); }} style={styles.carBtn}>
+              <Pressable onPress={(lang === 'fa') ? handlePrev : handleNext} style={styles.carBtn}>
                 <Ionicons name="play-skip-forward" size={38} color={theme.fg} />
               </Pressable>
             </View>
@@ -557,13 +703,32 @@ export function NowPlayingModal({
           </View>
         ) : (
           <View style={styles.artworkWrap}>
-            <View style={styles.artworkShadow}>
-              <CoverArt uri={coverUri} size={292} radius={22} />
+            <View style={styles.artworkShadow} {...artPanResponder.panHandlers}>
+              <CoverArt uri={coverUri} size={artSize} radius={24} />
+              {coverLyricLine ? (
+                <View pointerEvents="none" style={styles.coverLyricWrap}>
+                  <Text style={styles.coverLyricText} numberOfLines={2}>{coverLyricLine}</Text>
+                </View>
+              ) : null}
             </View>
-            <EqualizerBars playing={playing} bars={5} size={22} color={trackAccent} />
+            {(playing && isBuffering) || PLAYBACK_RATES[rateIndex] !== 1 ? (
+              <View style={[styles.statusPillsRow, { flexDirection: rowDir }]}>
+                {playing && isBuffering && (
+                  <View style={styles.statusChip}>
+                    <ActivityIndicator size={11} color={theme.accent} />
+                    <Text style={styles.statusChipText}>{m.preparingStream}</Text>
+                  </View>
+                )}
+                {PLAYBACK_RATES[rateIndex] !== 1 && (
+                  <Pressable onPress={toggleRate} style={styles.statusChip}>
+                    <Text style={styles.statusChipText}>{num(PLAYBACK_RATES[rateIndex])}x</Text>
+                  </Pressable>
+                )}
+              </View>
+            ) : null}
             <View style={styles.metaRow}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={[styles.trackTitle, { textAlign: dynAlign }]} numberOfLines={1}>{normalizePersian(track.title)}</Text>
+              <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start' }}>
+                <Text style={[styles.trackTitle, { textAlign: dynAlign }]} numberOfLines={2}>{normalizePersian(track.title)}</Text>
                 {/* Each name on the credit line opens that artist, not the first one:
                     "Sina Alam, Homayoun Nasiri & Afshin Babaei" is three pages.
                     Nested <Text> keeps the line as one paragraph — separate views
@@ -594,37 +759,62 @@ export function NowPlayingModal({
           </View>
         )}
 
-        {/* Scrubber + Primary Controls + Clean 3-Item Dock */}
+        {/* Scrubber + Primary Controls + Bottom Dock */}
         <View style={styles.bottomBlock}>
           <View style={styles.scrubberBlock}>
-            {/* One rail, a real thumb, and a 32px touch strip: the previous 5px line
-                had no grab target, so in practice the timeline could not be moved —
-                and a thin green line with invisible ends told nothing about where
-                the track starts or finishes. */}
+            {dragMs !== null && (
+              <View style={styles.dragPillWrap}>
+                <View style={styles.dragPill}>
+                  <Text style={styles.dragPillText}>{formatDuration(Math.floor(dragMs / 1000), LOCALE)}</Text>
+                </View>
+              </View>
+            )}
             <View
-              style={[styles.scrubberHit, { direction: 'ltr' }]}
-              onLayout={({ nativeEvent }) => setBarWidth(nativeEvent.layout.width)}
+              ref={barRef}
+              style={styles.scrubberHit}
+              onLayout={({ nativeEvent }) => {
+                barMetricsRef.current.width = nativeEvent.layout.width;
+                measureBar();
+              }}
               onStartShouldSetResponder={() => true}
               onMoveShouldSetResponder={() => true}
               onResponderTerminationRequest={() => false}
-              onResponderGrant={(event) => seekFromX(event.nativeEvent.locationX, false)}
-              onResponderMove={(event) => seekFromX(event.nativeEvent.locationX, true)}
-              onResponderRelease={(event) => seekFromX(event.nativeEvent.locationX, true)}
+              onResponderGrant={(event) => {
+                measureBar();
+                seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, false);
+              }}
+              onResponderMove={(event) => seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, false)}
+              onResponderRelease={(event) => seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, true)}
               accessibilityRole="adjustable"
               accessibilityLabel={lang === 'fa' ? 'نوار پخش' : 'Playback position'}
               accessibilityValue={{
                 min: 0,
-                max: Math.round(clock.durationMs / 1000),
-                now: Math.round((dragMs ?? clock.positionMs) / 1000),
+                max: Math.round(totalMs / 1000),
+                now: Math.round(shownMs / 1000),
               }}
             >
-              <View style={[styles.scrubberTrack, { direction: 'ltr' }]}>
-                <View style={[styles.scrubberFill, { width: Math.round(shownProgress * barWidth) }]} />
+              {/* Pure-flex track and thumb overlay: `row` on forceRTL lays out right-to-left,
+                  `row-reverse` lays out left-to-right, matching seekFromPageX identically. */}
+              <View
+                pointerEvents="none"
+                style={[styles.scrubberTrack, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}
+              >
+                <View style={[styles.scrubberFill, { flex: shownProgress }]} />
+                <View style={{ flex: Math.max(0, 1 - shownProgress) }} />
               </View>
-              <View style={[styles.scrubberThumb, { left: Math.round(shownProgress * barWidth) - 7 }]} />
+              <View
+                pointerEvents="none"
+                style={[styles.scrubberThumbRow, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}
+              >
+                <View style={{ flex: shownProgress }} />
+                <View style={[styles.scrubberThumb, dragMs !== null && styles.scrubberThumbActive]} />
+                <View style={{ flex: Math.max(0, 1 - shownProgress) }} />
+              </View>
             </View>
-            <View style={styles.timeRow}>
-              <Text style={styles.timeText}>{formatDuration(Math.floor(clock.positionMs / 1000), LOCALE)}</Text>
+            <View style={[styles.timeRow, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}>
+              <Text style={[styles.timeText, dragMs !== null && { color: theme.accent, fontFamily: FONT.black }]}>
+                {formatDuration(Math.floor(shownMs / 1000), LOCALE)}
+              </Text>
               {(sleepMinutes > 0 || stopAfterTrack) && (
                 <Text style={styles.sleepBadge}>
                   {stopAfterTrack
@@ -632,38 +822,46 @@ export function NowPlayingModal({
                     : `${lang === 'fa' ? 'خواب:' : 'Sleep:'} ${toPersianDigits(sleepMinutes)}${lang === 'fa' ? 'د' : 'm'}`}
                 </Text>
               )}
-              <Text style={styles.timeText}>{formatDuration(Math.floor(clock.durationMs / 1000), LOCALE)}</Text>
+              <Text style={styles.timeText}>{formatDuration(Math.floor(totalMs / 1000), LOCALE)}</Text>
             </View>
           </View>
 
-          <View style={styles.controlsRow}>
+          <View style={[styles.controlsRow, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
             {track.id.startsWith('pod-') ? (
               <Pressable accessibilityLabel="-15s" onPress={() => onSeekTo(Math.max(0, clock.positionMs - 15_000))} style={styles.secondaryIcon}>
                 <Ionicons name="play-back-outline" size={20} color={theme.accent} />
-                <Text style={{ color: theme.accent, fontSize: 10, fontWeight: '700' }}>-15s</Text>
+                <Text style={[typeStyle(TYPE.micro), { color: theme.accent }]}>-15s</Text>
               </Pressable>
             ) : (
               <Pressable accessibilityLabel={tr('shuffle')} onPress={() => engine.toggleShuffle()} style={styles.secondaryIcon}>
                 <Ionicons name="shuffle" size={22} color={shuffle ? theme.accent : theme.muted} />
               </Pressable>
             )}
-            <Pressable accessibilityLabel={tr('previous')} onPress={() => { engine.prev(); }} style={styles.transportBtn}>
+            <Pressable accessibilityLabel={lang === 'fa' ? tr('next') : tr('previous')} onPress={(lang === 'fa') ? handleNext : handlePrev} style={styles.transportBtn}>
               <Ionicons name="play-skip-back" size={30} color={theme.fg} />
             </Pressable>
             <Pressable
               accessibilityLabel={playing ? tr('pause') : tr('play')}
-              onPress={() => { if (playing) engine.pause(); else engine.play(); }}
+              onPress={() => {
+                if (playing) { engine.pause(); return; }
+                if (onResume) { onResume(); return; }
+                engine.play();
+              }}
               style={styles.playBtn}
             >
-              <Ionicons name={playing ? 'pause' : 'play'} size={32} color={theme.onAccent} />
+              {playing && isBuffering ? (
+                <ActivityIndicator size="large" color={theme.onAccent} />
+              ) : (
+                <Ionicons name={playing ? 'pause' : 'play'} size={32} color={theme.onAccent} />
+              )}
             </Pressable>
-            <Pressable accessibilityLabel={tr('next')} onPress={() => { engine.next(); }} style={styles.transportBtn}>
+            <Pressable accessibilityLabel={lang === 'fa' ? tr('previous') : tr('next')} onPress={(lang === 'fa') ? handlePrev : handleNext} style={styles.transportBtn}>
               <Ionicons name="play-skip-forward" size={30} color={theme.fg} />
             </Pressable>
             {track.id.startsWith('pod-') ? (
-              <Pressable accessibilityLabel="+30s" onPress={() => onSeekTo(Math.min(clock.durationMs, clock.positionMs + 30_000))} style={styles.secondaryIcon}>
+              <Pressable accessibilityLabel="+30s" onPress={() => onSeekTo(Math.min(totalMs, clock.positionMs + 30_000))} style={styles.secondaryIcon}>
                 <Ionicons name="play-forward-outline" size={20} color={theme.accent} />
-                <Text style={{ color: theme.accent, fontSize: 10, fontWeight: '700' }}>+30s</Text>
+                <Text style={[typeStyle(TYPE.micro), { color: theme.accent }]}>+30s</Text>
               </Pressable>
             ) : (
               <Pressable accessibilityLabel={repeatLabel(repeat)} onPress={() => engine.setRepeat(nextRepeatMode(repeat))} style={styles.secondaryIcon}>
@@ -672,19 +870,51 @@ export function NowPlayingModal({
             )}
           </View>
 
-          {/* Clean 3-Action Bottom Dock */}
+          {/* Clean 4-Action Bottom Dock */}
           <View style={[styles.dockRow, { flexDirection: rowDir }]}>
-            <Pressable
-              onPress={() => setPanelMode((mMode) => (mMode === 'lyrics' ? 'art' : 'lyrics'))}
-              style={styles.dockItem}
-            >
-              <Ionicons name="musical-notes-outline" size={18} color={showLyrics ? theme.accent : theme.muted} />
-              <Text style={[styles.dockLabel, showLyrics && { color: theme.accent }]}>{m.lyricsTab}</Text>
-            </Pressable>
+            {isCatalogTrack && (
+              <Pressable
+                onPress={() => setPanelMode((mMode) => (mMode === 'lyrics' ? 'art' : 'lyrics'))}
+                style={styles.dockItem}
+              >
+                <Ionicons name="musical-notes-outline" size={18} color={showLyrics ? theme.accent : theme.muted} />
+                <Text style={[styles.dockLabel, showLyrics && { color: theme.accent }]}>{m.lyricsTab}</Text>
+              </Pressable>
+            )}
             <Pressable onPress={() => setShowQueueSheet(true)} style={styles.dockItem}>
               <Ionicons name="list-outline" size={18} color={theme.muted} />
               <Text style={styles.dockLabel}>{m.queueTab}</Text>
             </Pressable>
+            {canDirectDownload && (
+              <Pressable
+                disabled={downloadingDirect}
+                onPress={() => {
+                  setDownloadingDirect(true);
+                  void downloadTrackDirect(track, authHeaders())
+                    .then((uri) => {
+                      setDownloadDone(true);
+                      // Name the saved file: a silent "downloaded" was
+                      // indistinguishable from "nothing happened".
+                      onAnnounce?.(`${m.downloaded} · ${uri.split('/').pop() ?? ''}`);
+                    })
+                    .catch((e: unknown) => {
+                      console.info('[download] failed', String(e));
+                      onAnnounce?.(`${lang === 'fa' ? 'دانلود ناموفق بود' : 'Download failed'}: ${String((e as Error)?.message ?? e).slice(0, 60)}`);
+                    })
+                    .finally(() => setDownloadingDirect(false));
+                }}
+                style={styles.dockItem}
+              >
+                {downloadingDirect ? (
+                  <ActivityIndicator size={16} color={theme.accent} />
+                ) : (
+                  <Ionicons name={downloadDone ? 'checkmark-done' : 'download-outline'} size={18} color={downloadDone ? theme.accent : theme.muted} />
+                )}
+                <Text style={[styles.dockLabel, downloadDone && { color: theme.accent }]}>
+                  {downloadDone ? m.downloaded : m.directDownload}
+                </Text>
+              </Pressable>
+            )}
             <Pressable onPress={() => setShowToolsSheet(true)} style={styles.dockItem}>
               <Ionicons name="options-outline" size={18} color={theme.muted} />
               <Text style={styles.dockLabel}>{m.toolsTab}</Text>
@@ -696,22 +926,25 @@ export function NowPlayingModal({
       {/* Clean Tools Bottom Sheet */}
       <Modal visible={showToolsSheet} animationType="slide" transparent onRequestClose={() => setShowToolsSheet(false)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setShowToolsSheet(false)}>
-          <View style={styles.toolsSheet}>
+          <Pressable onPress={() => {}} style={[styles.toolsSheet, directionStyle(isRTL)]}>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
             <Text style={styles.toolsTitle}>{m.toolsTitle}</Text>
             <View style={[styles.toolsGrid, { flexDirection: rowDir }]}>
               <Pressable onPress={() => { setCarMode((c) => !c); setShowToolsSheet(false); }} style={styles.toolTile}>
                 <Ionicons name="car-sport-outline" size={20} color={carMode ? theme.accent : theme.fg} />
                 <Text style={styles.toolText}>{m.carMode}</Text>
               </Pressable>
-              <Pressable onPress={() => { setPanelMode('comments'); setShowToolsSheet(false); }} style={styles.toolTile}>
-                <Ionicons name="chatbubble-ellipses-outline" size={20} color={theme.fg} />
-                <Text style={styles.toolText}>{m.commentsTitle} ({num(comments.length)})</Text>
-              </Pressable>
+              {isCatalogTrack && (
+                <Pressable onPress={() => { setPanelMode('comments'); setShowToolsSheet(false); }} style={styles.toolTile}>
+                  <Ionicons name="chatbubble-ellipses-outline" size={20} color={theme.fg} />
+                  <Text style={styles.toolText}>{m.commentsTitle} ({num(comments.length)})</Text>
+                </Pressable>
+              )}
               <Pressable onPress={cycleSleepTimer} style={styles.toolTile}>
                 <Ionicons name="moon-outline" size={20} color={sleepMinutes > 0 ? theme.accent : theme.fg} />
                 <Text style={styles.toolText}>{sleepMinutes > 0 ? `${num(sleepMinutes)}m` : m.sleepTimer}</Text>
               </Pressable>
-              <Pressable onPress={() => { setStopAfterTrack((v) => !v); setShowToolsSheet(false); }} style={styles.toolTile}>
+              <Pressable onPress={() => { onToggleStopAfterTrack?.(); setShowToolsSheet(false); }} style={styles.toolTile}>
                 <Ionicons name="stop-circle-outline" size={20} color={stopAfterTrack ? theme.accent : theme.fg} />
                 <Text style={styles.toolText}>{lang === 'fa' ? 'توقف بعد این ترک' : 'Stop After Track'}</Text>
               </Pressable>
@@ -727,7 +960,7 @@ export function NowPlayingModal({
                 onPress={() => {
                   setShowToolsSheet(false);
                   void Share.share({
-                    message: `🎵 ${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}\njamiomusic://track/${track.id}`,
+                    message: `${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}\nkanzhe://track/${track.id}`,
                   }).catch(() => {});
                 }}
                 style={styles.toolTile}
@@ -735,21 +968,31 @@ export function NowPlayingModal({
                 <Ionicons name="link-outline" size={20} color={theme.accent} />
                 <Text style={styles.toolText}>{lang === 'fa' ? 'لینک آهنگ' : 'Share Link'}</Text>
               </Pressable>
-              <Pressable
-                disabled={downloadingDirect}
-                onPress={() => {
-                  setDownloadingDirect(true);
-                  void downloadTrackDirect(track, authHeaders())
-                    .then(() => setDownloadDone(true))
-                    .catch(() => { })
-                    .finally(() => setDownloadingDirect(false));
-                }}
-                style={styles.toolTile}
-              >
-                <Ionicons name={downloadDone ? 'checkmark-done' : 'download-outline'} size={20} color={downloadDone ? theme.accent : theme.fg} />
-                <Text style={styles.toolText}>{downloadDone ? m.downloaded : m.directDownload}</Text>
-              </Pressable>
-              {playlists.length > 0 && (
+              {canDirectDownload && (
+                <Pressable
+                  disabled={downloadingDirect}
+                  onPress={() => {
+                    setDownloadingDirect(true);
+                    void downloadTrackDirect(track, authHeaders())
+                      .then((uri) => {
+                      setDownloadDone(true);
+                      // Name the saved file: a silent "downloaded" was
+                      // indistinguishable from "nothing happened".
+                      onAnnounce?.(`${m.downloaded} · ${uri.split('/').pop() ?? ''}`);
+                    })
+                      .catch((e: unknown) => {
+                      console.info('[download] failed', String(e));
+                      onAnnounce?.(`${lang === 'fa' ? 'دانلود ناموفق بود' : 'Download failed'}: ${String((e as Error)?.message ?? e).slice(0, 60)}`);
+                    })
+                      .finally(() => setDownloadingDirect(false));
+                  }}
+                  style={styles.toolTile}
+                >
+                  <Ionicons name={downloadDone ? 'checkmark-done' : 'download-outline'} size={20} color={downloadDone ? theme.accent : theme.fg} />
+                  <Text style={styles.toolText}>{downloadDone ? m.downloaded : m.directDownload}</Text>
+                </Pressable>
+              )}
+              {isCatalogTrack && playlists.length > 0 && (
                 <Pressable onPress={() => { setShowToolsSheet(false); setShowPlaylistPicker(true); }} style={styles.toolTile}>
                   <Ionicons name="add-circle-outline" size={20} color={theme.accent} />
                   <Text style={styles.toolText}>{m.addToPlaylist}</Text>
@@ -761,26 +1004,30 @@ export function NowPlayingModal({
                   <Text style={styles.toolText}>{m.albumPage}</Text>
                 </Pressable>
               )}
-              <Pressable
-                onPress={() => {
-                  setShowToolsSheet(false);
-                  void fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(track.id)}/radio?limit=20`))
-                    .then((r) => (r.ok ? r.json() : null))
-                    .then((d: { tracks?: Track[] } | null) => {
-                      if (d?.tracks?.length) {
-                        engine.setQueue([track, ...d.tracks], 0);
-                        engine.play();
-                      }
-                    })
-                    .catch(() => { });
-                }}
-                style={styles.toolTile}
-              >
-                <Ionicons name="radio-outline" size={20} color={theme.accent} />
-                <Text style={styles.toolText}>{lang === 'fa' ? 'رادیو این آهنگ' : 'Track Radio'}</Text>
-              </Pressable>
+              {isCatalogTrack && (
+                <Pressable
+                  onPress={() => {
+                    setShowToolsSheet(false);
+                    void fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(track.id)}/radio?limit=20`))
+                      .then((r) => (r.ok ? r.json() : null))
+                      .then((d: { tracks?: Track[] } | null) => {
+                        if (d?.tracks?.length) {
+                          engine.setQueue([track, ...d.tracks], 0);
+                          engine.play();
+                        } else {
+                          onAnnounce?.(lang === 'fa' ? 'قطعه مشابهی یافت نشد' : 'No similar tracks found');
+                        }
+                      })
+                      .catch(() => onAnnounce?.(lang === 'fa' ? 'خطا در دریافت رادیو' : 'Radio load failed'));
+                  }}
+                  style={styles.toolTile}
+                >
+                  <Ionicons name="radio-outline" size={20} color={theme.accent} />
+                  <Text style={styles.toolText}>{lang === 'fa' ? 'رادیو این آهنگ' : 'Track Radio'}</Text>
+                </Pressable>
+              )}
             </View>
-            <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 16 }}>
+            <View style={{ flexDirection: 'row', direction: 'ltr', justifyContent: 'center', gap: 16 }}>
               <Pressable onPress={() => onSeekBy(-SKIP_SECONDS)} style={styles.miniPill}>
                 <Ionicons name="play-back-outline" size={14} color={theme.fg} />
                 <Text style={styles.miniPillText}>-{num(SKIP_SECONDS)} {m.secondsUnit}</Text>
@@ -792,7 +1039,9 @@ export function NowPlayingModal({
             </View>
             <View style={{ gap: 8 }}>
               <View style={{ flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text style={{ color: theme.muted, fontSize: 12 }}>پروفایل اکولایزر</Text>
+                <Text style={[typeStyle(TYPE.caption), { color: theme.muted }]}>
+                  {lang === 'fa' ? 'پروفایل اکولایزر' : 'Equalizer Profile'}
+                </Text>
                 <Pressable
                   onPress={() => {
                     const next = !bassBoost;
@@ -807,6 +1056,13 @@ export function NowPlayingModal({
                   <Text style={[styles.miniPillText, bassBoost && { color: theme.onAccent }]}>Bass Boost</Text>
                 </Pressable>
               </View>
+              {!(NativeModules as { JamioMedia?: { setEqualizerBands?: unknown } }).JamioMedia?.setEqualizerBands ? (
+                <Text style={[typeStyle(TYPE.micro), { color: theme.muted, textAlign: dynAlign }]}>
+                  {lang === 'fa'
+                    ? 'اکولایزر سخت‌افزاری فقط در اپلیکیشن نیتیو اندروید فعال است.'
+                    : 'Hardware EQ is only active in the native Android app.'}
+                </Text>
+              ) : null}
               <View style={{ flexDirection: rowDir, justifyContent: 'center', flexWrap: 'wrap', gap: 6 }}>
                 {(
                   [
@@ -850,13 +1106,13 @@ export function NowPlayingModal({
                       <Pressable onPress={() => stepBand(0.25)} style={[styles.miniPill, { paddingHorizontal: 8, paddingVertical: 3 }]}>
                         <Text style={styles.miniPillText}>+</Text>
                       </Pressable>
-                      <Text style={{ color: theme.accent, fontSize: 11, fontWeight: '700' }}>
+                      <Text style={[typeStyle(TYPE.micro), { color: theme.accent }]}>
                         {val > 0 ? `+${Math.round(val * 10)}` : Math.round(val * 10)}
                       </Text>
                       <Pressable onPress={() => stepBand(-0.25)} style={[styles.miniPill, { paddingHorizontal: 8, paddingVertical: 3 }]}>
                         <Text style={styles.miniPillText}>-</Text>
                       </Pressable>
-                      <Text style={{ color: theme.muted, fontSize: 10 }}>{label}</Text>
+                      <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>{label}</Text>
                     </View>
                   );
                 })}
@@ -888,14 +1144,20 @@ export function NowPlayingModal({
               </View>
             </View>
             <View style={{ flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' }}>
-              <Text style={{ color: theme.muted, fontSize: 11 }}>
-                {audioRoute.route === 'bluetooth' ? '🎧' : audioRoute.route === 'wired' ? '🔌' : '🔊'} {audioRoute.name}
-              </Text>
-              <Text style={{ color: theme.muted, fontSize: 11 }}>
+              <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 5 }}>
+                <Ionicons
+                  name={audioRoute.route === 'bluetooth' ? 'bluetooth' : audioRoute.route === 'wired' ? 'headset-outline' : 'volume-high-outline'}
+                  size={14}
+                  color={theme.accent}
+                />
+                <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>{audioRoute.name}</Text>
+              </View>
+              <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>
                 {lang === 'fa' ? 'کیفیت' : 'Quality'}: {num(track.qualityBitrate || 128)} kbps
               </Text>
             </View>
-          </View>
+            </ScrollView>
+          </Pressable>
         </Pressable>
       </Modal>
 
@@ -910,7 +1172,7 @@ export function NowPlayingModal({
 
       <Modal visible={showPlaylistPicker} animationType="fade" transparent onRequestClose={() => setShowPlaylistPicker(false)}>
         <View style={styles.pickerBackdrop}>
-          <View style={styles.pickerCard}>
+          <View style={[styles.pickerCard, directionStyle(isRTL)]}>
             <View style={styles.cardHeaderRow}>
               <Text style={styles.cardHeading}>افزودن به پلی‌لیست</Text>
               <Pressable onPress={() => setShowPlaylistPicker(false)}>
@@ -932,145 +1194,283 @@ export function NowPlayingModal({
 }
 
 const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: 'left' | 'right') => StyleSheet.create({
-  root: { flex: 1, paddingHorizontal: 22, paddingTop: 42, paddingBottom: 24, justifyContent: 'space-between' },
+  // Cinematic Dark: the ambient gradient carries the mood, the type and rhythm
+  // come from the shared tokens, and depth is expressed with ELEVATION instead of
+  // ad-hoc shadows.
+  root: {
+    flex: 1,
+    paddingHorizontal: SPACE.xl,
+    paddingTop: SPACE.xl,
+    paddingBottom: SPACE.lg,
+    justifyContent: 'space-between',
+  },
   header: { flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' },
-  headerCenter: { flexDirection: rowDir, alignItems: 'center', gap: 8, maxWidth: '65%' },
-  headerTitle: { color: theme.muted, fontSize: 13, fontWeight: '700' },
+  headerCenter: { flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm, maxWidth: '65%' },
+  headerTitle: { ...typeStyle(TYPE.caption), color: theme.muted },
   iconPill: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    borderRadius: RADIUS.pill,
     backgroundColor: theme.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  artworkWrap: { alignItems: 'center', gap: 22 },
-  artworkShadow: {
-    shadowColor: '#000',
-    shadowOpacity: 0.6,
-    shadowRadius: 28,
-    shadowOffset: { width: 0, height: 14 },
-    elevation: 14,
+  artworkWrap: { alignItems: 'center', gap: SPACE.lg },
+  artworkShadow: { ...(ELEVATION.floating as object) },
+  statusPillsRow: { flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: SPACE.sm },
+  statusChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.xs,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    minHeight: 32,
   },
+  statusChipText: { ...typeStyle(TYPE.micro), color: theme.muted },
   creditRow: { flexDirection: rowDir, flexWrap: 'wrap', alignItems: 'center' },
-  metaRow: { width: '100%', flexDirection: rowDir, alignItems: 'center', gap: 12 },
-  trackTitle: { color: theme.fg, fontSize: 21, fontWeight: '800', textAlign: alignStart },
-  artistName: { color: theme.accent, fontSize: 15, fontWeight: '600', textAlign: alignStart, marginTop: 4 },
-  heartBtn: { padding: 6 },
+  metaRow: { width: '100%', flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm },
+  trackTitle: { ...typeStyle(TYPE.title), fontSize: 22, lineHeight: 28, color: theme.fg, textAlign: alignStart },
+  artistName: { ...typeStyle(TYPE.bodyStrong), color: theme.accent, textAlign: alignStart, marginTop: SPACE.xxs },
+  heartBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   glassCard: {
     flex: 1,
-    marginVertical: 14,
-    padding: 16,
-    borderRadius: 20,
+    marginVertical: SPACE.md,
+    padding: SPACE.lg,
+    borderRadius: RADIUS.lg,
     backgroundColor: theme.card,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border,
   },
-  cardHeaderRow: { flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  cardHeading: { color: theme.fg, fontSize: 14, fontWeight: '800' },
+  cardHeaderRow: {
+    flexDirection: rowDir,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: SPACE.sm,
+  },
+  cardHeading: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
   miniPill: {
     flexDirection: rowDir,
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.sm,
+    borderRadius: RADIUS.pill,
     backgroundColor: theme.surfaceElevated,
+    minHeight: 40,
   },
   miniPillOn: { backgroundColor: theme.accent },
-  miniPillText: { color: theme.fg, fontSize: 12, fontWeight: '700' },
-  lyricsLine: { color: theme.muted, fontSize: 15, textAlign: 'center', paddingVertical: 4 },
-  lyricsActiveLine: { color: theme.fg, fontSize: 17, fontWeight: '800' },
-  translatedLine: { color: theme.accent, fontSize: 12, textAlign: 'center' },
-  emptyText: { color: theme.muted, textAlign: 'center', marginTop: 32 },
-  bottomBlock: { gap: 16 },
-  scrubberBlock: { gap: 6 },
-  scrubberHit: { height: 32, justifyContent: 'center' },
-  scrubberTrack: { height: 6, borderRadius: 3, backgroundColor: theme.border, overflow: 'hidden' },
-  // `left` resolves to the node's start edge, so in RTL the fill grows from the
-  // right — the same origin the thumb uses. Both agree with the tap mapping above.
-  scrubberFill: { position: 'absolute', left: 0, top: 0, height: 6, borderRadius: 3, backgroundColor: theme.accent },
-  scrubberThumb: { position: 'absolute', top: 9, width: 14, height: 14, borderRadius: 7, backgroundColor: theme.fg, borderWidth: 3, borderColor: theme.accent },
-  timeRow: { flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' },
-  timeText: { color: theme.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
-  sleepBadge: { color: theme.accent, fontSize: 11, fontWeight: '700' },
-  controlsRow: { flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 },
-  secondaryIcon: { padding: 10 },
-  transportBtn: { padding: 10 },
+  miniPillText: { ...typeStyle(TYPE.micro), color: theme.fg },
+  lyricsLine: { ...typeStyle(TYPE.body), color: theme.muted, textAlign: 'center', paddingVertical: SPACE.xs },
+  // The floating line over the artwork: a dark pill so it stays readable on a
+  // bright cover, and pointerEvents="none" so tapping the art still toggles.
+  coverLyricWrap: {
+    position: 'absolute',
+    left: SPACE.md,
+    right: SPACE.md,
+    bottom: SPACE.md,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.sm,
+    backgroundColor: 'rgba(0,0,0,0.58)',
+  },
+  coverLyricText: { ...typeStyle(TYPE.bodyStrong), color: '#FFFFFF', textAlign: 'center' },
+  lyricsActiveLine: { ...typeStyle(TYPE.heading), color: theme.fg, textAlign: 'center' },
+  translatedLine: { ...typeStyle(TYPE.caption), color: theme.accent, textAlign: 'center' },
+  emptyText: { ...typeStyle(TYPE.body), color: theme.muted, textAlign: 'center', marginTop: SPACE.xxxl },
+  bottomBlock: { gap: SPACE.lg },
+  scrubberBlock: { gap: SPACE.xs },
+  dragPillWrap: { alignItems: 'center' },
+  dragPill: {
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.xxs,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.accentSoft,
+    borderWidth: 1,
+    borderColor: theme.accent,
+  },
+  dragPillText: { ...typeStyle(TYPE.micro), color: theme.accent, fontVariant: ['tabular-nums'] },
+  scrubberHit: { height: TOUCH_TARGET, justifyContent: 'center' },
+  scrubberTrack: {
+    height: 6,
+    marginHorizontal: SPACE.sm,
+    borderRadius: 3,
+    backgroundColor: theme.border,
+    overflow: 'hidden',
+  },
+  scrubberFill: { height: 6, borderRadius: 3, backgroundColor: theme.accent },
+  scrubberThumbRow: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+  },
+  scrubberThumb: {
+    width: 18,
+    height: 18,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.fg,
+    borderWidth: 3,
+    borderColor: theme.accent,
+  },
+  scrubberThumbActive: { transform: [{ scale: 1.2 }] },
+  timeRow: { justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: SPACE.xs },
+  timeText: { ...typeStyle(TYPE.mono), color: theme.muted, fontVariant: ['tabular-nums'] },
+  sleepBadge: { ...typeStyle(TYPE.micro), color: theme.accent },
+  controlsRow: { alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: SPACE.sm },
+  secondaryIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  transportBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   playBtn: {
-    width: 70,
-    height: 70,
-    borderRadius: 35,
+    width: 74,
+    height: 74,
+    borderRadius: RADIUS.pill,
     backgroundColor: theme.accent,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: theme.accent,
-    shadowOpacity: 0.45,
-    shadowRadius: 16,
-    elevation: 10,
+    ...(ELEVATION.raised as object),
   },
   dockRow: {
     flexDirection: rowDir,
     justifyContent: 'space-around',
-    paddingTop: 6,
-    borderTopWidth: 1,
+    paddingTop: SPACE.xs,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.border,
   },
-  dockItem: { alignItems: 'center', gap: 4, paddingVertical: 6, paddingHorizontal: 14 },
-  dockLabel: { color: theme.muted, fontSize: 11, fontWeight: '700' },
+  dockItem: {
+    alignItems: 'center',
+    gap: SPACE.xxs,
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingVertical: SPACE.xs,
+    paddingHorizontal: SPACE.md,
+  },
+  dockLabel: { ...typeStyle(TYPE.micro), color: theme.muted },
   sheetBackdrop: { flex: 1, backgroundColor: theme.overlay, justifyContent: 'flex-end' },
   toolsSheet: {
     backgroundColor: theme.card,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderTopWidth: 1,
+    borderTopLeftRadius: RADIUS.xl,
+    borderTopRightRadius: RADIUS.xl,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border,
-    padding: 20,
-    gap: 16,
+    padding: SPACE.xl,
+    maxHeight: '82%',
   },
-  toolsTitle: { color: theme.fg, fontSize: 15, fontWeight: '800', textAlign: 'center' },
-  toolsGrid: { flexDirection: rowDir, flexWrap: 'wrap', gap: 10 },
+  toolsTitle: { ...typeStyle(TYPE.heading), color: theme.fg, textAlign: 'center' },
+  toolsGrid: { flexDirection: rowDir, flexWrap: 'wrap', gap: SPACE.sm },
   toolTile: {
     width: '31%',
     backgroundColor: theme.surfaceElevated,
-    borderRadius: 14,
-    paddingVertical: 14,
-    paddingHorizontal: 8,
+    borderRadius: RADIUS.md,
+    paddingVertical: SPACE.md,
+    paddingHorizontal: SPACE.sm,
+    minHeight: TOUCH_TARGET,
     alignItems: 'center',
-    gap: 6,
-    borderWidth: 1,
+    justifyContent: 'center',
+    gap: SPACE.xs,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border,
   },
-  toolText: { color: theme.fg, fontSize: 11, fontWeight: '700', textAlign: 'center' },
-  carWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16 },
-  carTitle: { color: theme.fg, fontSize: 28, fontWeight: '800', textAlign: 'center' },
-  carArtist: { color: theme.accent, fontSize: 18, fontWeight: '700', textAlign: 'center' },
-  carControls: { flexDirection: rowDir, alignItems: 'center', gap: 28, marginTop: 18 },
+  toolText: { ...typeStyle(TYPE.micro), color: theme.fg, textAlign: 'center' },
+  carWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: SPACE.lg },
+  carTitle: { ...typeStyle(TYPE.display), color: theme.fg, textAlign: 'center' },
+  carArtist: { ...typeStyle(TYPE.heading), color: theme.accent, textAlign: 'center' },
+  carControls: { flexDirection: rowDir, alignItems: 'center', gap: SPACE.xxl, marginTop: SPACE.lg },
   carBtn: {
-    width: 72, height: 72, borderRadius: 36, backgroundColor: theme.card,
-    borderWidth: 1, borderColor: theme.border, alignItems: 'center', justifyContent: 'center',
+    width: 72,
+    height: 72,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   carPlayBtn: {
-    width: 92, height: 92, borderRadius: 46, backgroundColor: theme.accent, alignItems: 'center', justifyContent: 'center',
+    width: 92,
+    height: 92,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(ELEVATION.raised as object),
   },
-  commentInputRow: { flexDirection: rowDir, gap: 8, marginBottom: 12 },
+  commentInputRow: { flexDirection: rowDir, gap: SPACE.sm, marginBottom: SPACE.sm },
   commentInput: {
-    flex: 1, backgroundColor: theme.bg, borderWidth: 1, borderColor: theme.border, borderRadius: 10,
-    paddingHorizontal: 12, paddingVertical: 8, color: theme.fg, fontSize: 13, textAlign: alignStart,
+    flex: 1,
+    backgroundColor: theme.bg,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.sm,
+    minHeight: 44,
+    color: theme.fg,
+    ...typeStyle(TYPE.body),
+    textAlign: alignStart,
   },
   commentSendBtn: {
-    width: 40, height: 40, borderRadius: 10, backgroundColor: theme.accent, alignItems: 'center', justifyContent: 'center',
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    borderRadius: RADIUS.sm,
+    backgroundColor: theme.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  commentRow: { flexDirection: rowDir, alignItems: 'flex-start', gap: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: theme.border },
-  commentTime: { color: theme.accent, fontSize: 12, fontWeight: '800', minWidth: 42, textAlign: 'center' },
-  commentAuthor: { color: theme.muted, fontSize: 11, textAlign: alignStart },
-  commentBody: { color: theme.fg, fontSize: 13, textAlign: alignStart, marginTop: 2 },
-  pickerBackdrop: { flex: 1, backgroundColor: theme.overlay, justifyContent: 'center', padding: 22 },
-  pickerCard: { backgroundColor: theme.card, borderRadius: 18, borderWidth: 1, borderColor: theme.border, padding: 16, gap: 10 },
-  pickerStatus: { color: theme.accent, fontSize: 12, textAlign: alignStart },
+  commentRow: {
+    flexDirection: rowDir,
+    alignItems: 'flex-start',
+    gap: SPACE.sm,
+    paddingVertical: SPACE.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.border,
+  },
+  commentTime: { ...typeStyle(TYPE.mono), color: theme.accent, minWidth: 42, textAlign: 'center' },
+  commentAuthor: { ...typeStyle(TYPE.micro), color: theme.muted, textAlign: alignStart },
+  commentBody: { ...typeStyle(TYPE.body), color: theme.fg, textAlign: alignStart, marginTop: SPACE.xxs },
+  pickerBackdrop: { flex: 1, backgroundColor: theme.overlay, justifyContent: 'center', padding: SPACE.xl },
+  pickerCard: {
+    backgroundColor: theme.card,
+    borderRadius: RADIUS.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    padding: SPACE.lg,
+    gap: SPACE.sm,
+  },
+  pickerStatus: { ...typeStyle(TYPE.caption), color: theme.accent, textAlign: alignStart },
   pickerRow: {
-    paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, backgroundColor: theme.surfaceElevated,
-    flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center',
+    paddingVertical: SPACE.sm,
+    paddingHorizontal: SPACE.md,
+    minHeight: TOUCH_TARGET,
+    borderRadius: RADIUS.sm,
+    backgroundColor: theme.surfaceElevated,
+    flexDirection: rowDir,
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
-  pickerName: { color: theme.fg, fontSize: 13, fontWeight: '700' },
+  pickerName: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
 });

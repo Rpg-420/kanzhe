@@ -1,0 +1,112 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: jamiomusic
+      POSTGRES_USER: jamio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U jamio -d jamiomusic']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ['npx', 'tsx', 'apps/api/scripts/migrate.ts']
+    environment:
+      DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD}@postgres:5432/jamiomusic?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD}@postgres:5432/jamiomusic?schema=public
+      PORT: '4001'
+      CORS_ORIGINS: https://m.jamio.ir,http://127.0.0.1:3100
+      PUBLIC_ORIGIN: https://m.jamio.ir
+      STREAM_CDN_URL: ${STREAM_CDN_URL:-}
+      YTDLP_PROXY: ${YTDLP_PROXY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      EU_RELAY_URL: 
+      EU_RELAY_SECRET: 
+      NEXT_PUBLIC_WEB_URL: https://m.jamio.ir
+      TRUST_PROXY: '1'
+      ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:-}
+      JAMIO_IMPORT_DIR: /media
+      JAMIO_BACKUP_KEY: ${JAMIO_BACKUP_KEY:-}
+      # Persist the warm audio cache inside the media_cache volume instead of the
+      # container's /tmp: a redeploy used to wipe every warmed track, so listeners
+      # paid a cold remote fetch again after each release.
+      JAMIO_AUDIO_CACHE: /app/apps/api/.media/audio-cache
+      JAMIO_AUDIO_CACHE_MAX_MB: ${JAMIO_AUDIO_CACHE_MAX_MB:-6144}
+      # The published Android build metadata (written by scripts/release-mobile.mjs)
+      # lives in the host's media dir, which this container already mounts read-only:
+      # the app reads it to know a newer APK exists.
+      APP_RELEASE_FILE: /media/release.json
+    ports:
+      - '127.0.0.1:4001:4001'
+    volumes:
+      - quarantine:/app/apps/api/.quarantine
+      - backups:/app/apps/api/backups
+      - media_cache:/app/apps/api/.media
+      - karaoke_takes:/app/apps/api/.karaoke
+      - ./media:/media:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # /readyz also checks the database; /health only proves the process is up, so a
+      # container with a dead connection pool still reported healthy.
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4001/api/v1/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        # Same-origin API: the bundle talks to whatever host served it, so the site
+        # works on kanzhe.ir, on the legacy m.jamio.ir and on any future mirror
+        # without a rebuild and without a CORS allowlist entry per domain.
+        NEXT_PUBLIC_API_URL: ""
+    restart: unless-stopped
+    init: true
+    environment:
+      PORT: '3000'
+      API_INTERNAL_URL: http://api:4001
+    ports:
+      - '127.0.0.1:3100:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+volumes:
+  pgdata:
+  quarantine:
+  backups:
+  media_cache:
+  karaoke_takes:

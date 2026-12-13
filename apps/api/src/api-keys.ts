@@ -31,8 +31,12 @@ export function apiKeyCreateError(
 
 export async function registerApiKeyRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/api-keys', async (req, reply) => {
-    if (!(await requirePermission(req, 'keys', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    const caller = await requirePermission(req, 'keys', 'read');
+    if (!caller) return reply.code(403).send({ error: 'unauthorized' });
+    // A key list is account data: only a superadmin enumerates other accounts'
+    // keys; everyone else sees their own.
     const keys = await prisma.apiKey.findMany({
+      where: caller.role === 'superadmin' ? {} : { userId: caller.id },
       select: { id: true, name: true, prefix: true, scopes: true, lastUsedAt: true, revokedAt: true, expiresAt: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
     });
@@ -76,14 +80,20 @@ export async function registerApiKeyRoutes(app: FastifyInstance) {
     });
     // `key` (plaintext) is shown exactly once and is unrecoverable afterwards.
     await auditFromReq(req, 'apikey.create', { type: 'apikey', id: key.id }, undefined, { name: key.name, scopes: key.scopes });
-    return { key, apiKey: raw };
+    return reply.code(201).send({ key, apiKey: raw });
   });
 
   app.delete('/api/v1/admin/api-keys/:id', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const caller = await requireAdmin(req);
+    if (!caller) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const key = await prisma.apiKey.findUnique({ where: { id } });
     if (!key) return reply.code(404).send({ error: 'not found' });
+    // Revoking is not a read-only action: without this any admin (or bot with
+    // keys:write) could kill another account's keys.
+    if (key.userId !== caller.id && caller.role !== 'superadmin') {
+      return reply.code(403).send({ error: 'forbidden' });
+    }
     await prisma.apiKey.update({ where: { id }, data: { revokedAt: new Date() } });
     await auditFromReq(req, 'apikey.revoke', { type: 'apikey', id }, undefined, { name: key.name });
     return { ok: true };

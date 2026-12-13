@@ -17,6 +17,7 @@ import { resolveStreamUrl } from '@jamiomusic/core';
 import { API, api } from '../../api';
 import { storageGet, storageJson, storageSet } from '../../storage';
 import { LocaleToggle, useLocale } from '../../i18n';
+import { IconPin } from '../../components/Icons';
 
 interface OfflinePin {
   id: string;
@@ -62,6 +63,9 @@ export default function PodcastOfflinePage() {
   const { locale, t: tr, num } = useLocale();
   const s = text[locale];
   const [showId, setShowId] = useState('');
+  // Without ?id this page is still useful: it is where the nav's «دانلودهای آفلاین»
+  // points, so list what is already saved instead of dead-ending on an error.
+  const [savedPins] = useState<OfflinePin[]>(() => readPins());
   const [token, setToken] = useState<string | null>(null);
   const [pins, setPins] = useState<OfflinePin[]>([]);
   const [pinnedUrls, setPinnedUrls] = useState<Set<string>>(new Set());
@@ -123,57 +127,85 @@ export default function PodcastOfflinePage() {
   };
 
   return (
-    <main id="main" style={wrap}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-        <Link href="/podcasts" style={{ color: 'var(--accent)' }}>{s.back}</Link>
-        <LocaleToggle />
-      </div>
-      <h1 style={{ fontSize: 24, margin: '18px 0 6px' }}>{s.title}</h1>
-      <p style={{ ...muted, margin: '0 0 16px' }}>{s.intro}</p>
+    <main id="main" className="jm-page">
+      <header className="jm-page-head">
+        <div>
+          <h1 className="jm-page-title">{s.title}</h1>
+          <p className="jm-page-sub">{s.intro}</p>
+        </div>
+        <span className="jm-page-actions">
+          <Link href="/podcasts" className="jm-ctl">{s.back}</Link>
+          <LocaleToggle />
+        </span>
+      </header>
 
-      {!token && <p style={{ ...muted, fontSize: 13 }}>{tr('errUnauthorized')}</p>}
+      <div className="jm-tbar">
+        {!token && <span className="jm-tbar-label">{tr('errUnauthorized')}</span>}
+        <span className="jm-tbar-spacer" />
+        {!loading && pins.length > 0 && (
+          <button type="button" onClick={pinAll} className="jm-ctl" style={{ background: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--on-accent)' }} data-jm-action="podcast-offline-pin-all">
+            <IconPin size={15} /> {s.pinAll(num(pins.length))}
+          </button>
+        )}
+      </div>
+
+      {!showId.trim() && savedPins.length > 0 && (
+        <section style={{ marginBlock: 16 }}>
+          <h2 style={{ fontSize: 15, marginBlock: 8 }}>
+            {s.saved} ({num(savedPins.length)})
+          </h2>
+          <ul className="jm-list">
+            {savedPins.map((entry) => (
+              <li key={entry.id} className="jm-row">
+                <span className="jm-lib-art jm-lib-offline"><IconPin size={18} /></span>
+                <div className="jm-row-main">
+                  <span className="jm-row-title">{entry.title}</span>
+                  <span className="jm-row-sub">{entry.url.split('/').pop()?.slice(0, 30) ?? ''}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p style={muted}>{s.intro}</p>
+        </section>
+      )}
+
       {msg && <p style={note} role="status">{msg}</p>}
       {loading && <p style={muted}>{tr('loading')}</p>}
 
       {!loading && pins.length > 0 && (
-        <>
-          <button type="button" onClick={pinAll} style={primaryBtn} data-jm-action="podcast-offline-pin-all">
-            {s.pinAll(num(pins.length))}
-          </button>
-          <ul style={{ listStyle: 'none', padding: 0, margin: '14px 0 0', display: 'grid', gap: 8 }}>
-            {pins.map((entry) => {
-              const url = resolveStreamUrl(entry.url, API);
-              const isPinned = pinnedUrls.has(url);
-              return (
-                <li key={entry.id} style={{ ...card, display: 'flex', gap: 12, alignItems: 'center' }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 600 }}>{entry.title}</div>
-                    <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>{s.attachedTrack} {entry.id}</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => pin(entry)}
-                    disabled={isPinned}
-                    style={isPinned ? doneBtn : ghostBtn}
-                    data-jm-action="podcast-offline-pin"
-                  >
-                    {isPinned ? s.saved : tr('pinOfflineTitle')}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </>
+        <ul className="jm-list">
+          {pins.map((entry) => {
+            const url = resolveStreamUrl(entry.url, API);
+            const isPinned = pinnedUrls.has(url);
+            return (
+              <li key={entry.id} className="jm-row" data-active={isPinned ? 'true' : undefined}>
+                <span className="jm-lib-art jm-lib-offline"><IconPin size={18} /></span>
+                <div className="jm-row-main">
+                  <span className="jm-row-title">{entry.title}</span>
+                  <span className="jm-row-sub">{s.attachedTrack} {entry.id}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => pin(entry)}
+                  disabled={isPinned}
+                  aria-pressed={isPinned}
+                  aria-label={isPinned ? s.saved : `${tr('pinOfflineTitle')}: ${entry.title}`}
+                  className="jm-ctl"
+                  style={isPinned ? { color: 'var(--muted)', cursor: 'default' } : undefined}
+                  data-jm-action="podcast-offline-pin"
+                >
+                  {isPinned ? s.saved : tr('pinOfflineTitle')}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       )}
       {!loading && !msg && pins.length === 0 && <p style={muted}>{tr('noResults')}</p>}
     </main>
   );
 }
 
-const wrap: CSSProperties = { maxWidth: 720, marginInline: 'auto', padding: '36px 20px 140px' };
-const card: CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '12px 16px' };
 const muted: CSSProperties = { color: 'var(--muted)' };
 const note: CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', fontSize: 13, margin: '0 0 14px' };
-const primaryBtn: CSSProperties = { background: 'var(--accent)', border: 'none', borderRadius: 8, color: 'var(--on-accent)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '9px 16px' };
-const ghostBtn: CSSProperties = { background: 'transparent', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '8px 12px' };
-const doneBtn: CSSProperties = { ...ghostBtn, color: 'var(--muted)', cursor: 'default' };
+

@@ -1,14 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { formatDuration, type Track } from '@jamiomusic/core';
-import { btnSolid, btnGhost as btnGhostToken, chip as chipToken, field, headerRow, pageWrap, sectionTitle, surface } from '@jamiomusic/ui';
+import { chip as chipToken, field, sectionTitle, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { usePlayer } from '../player';
 import { useResource } from '../use-resource';
 import { ResourceMessage } from '../resource-state';
+import { EqualizerBars, IconList, IconPlay } from '../components/Icons';
 
 interface ArchiveResponse {
   tracks: Track[];
@@ -29,62 +30,82 @@ export default function ArchivePage() {
   const [year, setYear] = useState('');
   const [source, setSource] = useState('');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [sort, setSort] = useState<'recent' | 'title'>('recent');
+  // The page used to render exactly the first 40 rows of a catalogue with thousands,
+  // so most of the archive was unreachable from the UI. Paged, not endless: the list
+  // is stable and the URL can carry the page later.
+  const PAGE_SIZE = 40;
+  const [page, setPage] = useState(0);
 
-  const params = new URLSearchParams({ sort, limit: '40' });
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const g = q.get('genre');
+    const y = q.get('year');
+    const s = q.get('source');
+    const term = q.get('search');
+    if (g) setGenre(g);
+    if (y) setYear(y);
+    if (s) setSource(s);
+    if (term) { setSearch(term); setDebouncedSearch(term); }
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Any filter change starts from the first page again.
+  useEffect(() => { setPage(0); }, [genre, year, source, debouncedSearch, sort]);
+
+  const params = new URLSearchParams({ sort, limit: String(PAGE_SIZE), offset: String(page * PAGE_SIZE) });
   if (genre) params.set('genre', genre);
   if (year) params.set('year', year);
   if (source) params.set('source', source);
-  if (search.trim()) params.set('search', search.trim());
+  if (debouncedSearch) params.set('search', debouncedSearch);
 
   const { data, status, error, retry } = useResource<ArchiveResponse>(`/archive?${params.toString()}`);
   const tracks = data?.tracks ?? [];
   const facets = data?.facets;
 
   return (
-    <main id="main" style={wrap}>
-      <header style={headerRow}>
+    <main id="main" className="jm-page">
+      <header className="jm-page-head">
         <div>
-          <h1 style={{ fontSize: 26, margin: 0 }}>آرشیو جامع موسیقی</h1>
-          <div style={{ color: 'var(--muted)', fontSize: 13, marginTop: 4 }}>
-            مرور و فیلتر آثار بر اساس سبک، سال انتشار و منبع
-          </div>
+          <h1 className="jm-page-title">آرشیو جامع موسیقی</h1>
+          <p className="jm-page-sub">مرور و فیلتر آثار بر اساس سبک، سال انتشار و منبع</p>
         </div>
-        <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <Link href="/albums" style={{ color: 'var(--accent)' }}>آلبوم‌ها</Link>
-          <LocaleToggle style={btnGhost} />
-          <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
+        <span className="jm-page-actions">
+          <Link href="/albums" className="jm-ctl">آلبوم‌ها</Link>
+          <LocaleToggle style={ghost} />
+          <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
         </span>
       </header>
 
       <section style={card}>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+        <div className="jm-tbar">
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="جست‌وجو در عنوان، خواننده یا آلبوم..."
-            style={{ ...input, flex: 1, minWidth: 200 }}
+            aria-label="جست‌وجو در آرشیو"
+            className="jm-tbar-field"
+            style={input}
           />
-          <button
-            type="button"
-            onClick={() => setSort('recent')}
-            style={sort === 'recent' ? { ...btnGhost, borderColor: 'var(--accent)', color: 'var(--accent)' } : btnGhost}
-          >
+          <span className="jm-tbar-label">ترتیب:</span>
+          <button type="button" onClick={() => setSort('recent')} aria-pressed={sort === 'recent'} className="jm-ctl">
             {tr('sortRecent')}
           </button>
-          <button
-            type="button"
-            onClick={() => setSort('title')}
-            style={sort === 'title' ? { ...btnGhost, borderColor: 'var(--accent)', color: 'var(--accent)' } : btnGhost}
-          >
+          <button type="button" onClick={() => setSort('title')} aria-pressed={sort === 'title'} className="jm-ctl">
             {tr('sortTitle')}
           </button>
+          <span className="jm-tbar-spacer" />
           {(genre || year || source || search) && (
             <button
               type="button"
               onClick={() => { setGenre(''); setYear(''); setSource(''); setSearch(''); }}
-              style={btnGhost}
+              className="jm-ctl"
             >
               پاک کردن فیلترها
             </button>
@@ -100,7 +121,8 @@ export default function ArchivePage() {
                   key={g.name}
                   type="button"
                   onClick={() => setGenre(genre === g.name ? '' : g.name)}
-                  style={genre === g.name ? { ...chip, borderColor: 'var(--accent)', color: 'var(--accent)' } : chip}
+                  aria-pressed={genre === g.name}
+                  style={genre === g.name ? { ...chip, borderColor: 'var(--accent)', color: 'var(--accent-text)', cursor: 'pointer', fontFamily: 'inherit' } : chipClickable}
                 >
                   {g.name} ({num(g.count)})
                 </button>
@@ -118,7 +140,8 @@ export default function ArchivePage() {
                   key={y.year}
                   type="button"
                   onClick={() => setYear(year === String(y.year) ? '' : String(y.year))}
-                  style={year === String(y.year) ? { ...chip, borderColor: 'var(--accent)', color: 'var(--accent)' } : chip}
+                  aria-pressed={year === String(y.year)}
+                  style={year === String(y.year) ? { ...chip, borderColor: 'var(--accent)', color: 'var(--accent-text)', cursor: 'pointer', fontFamily: 'inherit' } : chipClickable}
                 >
                   {num(y.year)} ({num(y.count)})
                 </button>
@@ -131,14 +154,15 @@ export default function ArchivePage() {
           <div>
             <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>منابع:</div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {facets.sources.map((s) => (
+              {facets.sources.map((src) => (
                 <button
-                  key={s.source}
+                  key={src.source}
                   type="button"
-                  onClick={() => setSource(source === s.source ? '' : s.source)}
-                  style={source === s.source ? { ...chip, borderColor: 'var(--accent)', color: 'var(--accent)' } : chip}
+                  onClick={() => setSource(source === src.source ? '' : src.source)}
+                  aria-pressed={source === src.source}
+                  style={source === src.source ? { ...chip, borderColor: 'var(--accent)', color: 'var(--accent-text)', cursor: 'pointer', fontFamily: 'inherit' } : chipClickable}
                 >
-                  {s.source} ({num(s.count)})
+                  {src.source} ({num(src.count)})
                 </button>
               ))}
             </div>
@@ -151,11 +175,12 @@ export default function ArchivePage() {
 
       {status === 'ok' && data && (
         <section style={card}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <h2 style={{ ...h2, margin: 0 }}>نتایج آرشیو ({num(data.total)})</h2>
+          <div className="jm-tbar">
+            <h2 style={{ ...h2, margin: 0, fontSize: 18 }}>نتایج آرشیو ({num(data.total)})</h2>
+            <span className="jm-tbar-spacer" />
             {tracks.length > 0 && (
-              <button type="button" style={btn} onClick={() => player.playTrack(tracks[0]!, tracks)}>
-                ▶ {tr('playAll')}
+              <button type="button" className="jm-ctl" onClick={() => player.playTrack(tracks[0]!, tracks)}>
+                <IconPlay size={15} /> {tr('playAll')}
               </button>
             )}
           </div>
@@ -163,54 +188,81 @@ export default function ArchivePage() {
           {tracks.length === 0 ? (
             <p style={{ color: 'var(--muted)', margin: 0 }}>ترکی با این فیلترها یافت نشد.</p>
           ) : (
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 6 }}>
-              {tracks.map((track) => (
-                <li
-                  key={track.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '8px 10px',
-                    borderRadius: 10,
-                    background: currentId === track.id ? 'var(--bg)' : 'transparent',
-                    borderBottom: '1px solid var(--border)',
-                  }}
-                >
+            <>
+            <ul className="jm-list">
+              {tracks.map((track) => {
+                const active = currentId === track.id;
+                return (
+                <li key={track.id} className="jm-row" data-active={active ? 'true' : undefined}>
                   <Image
                     src={track.coverUrl ?? '/icon.svg'}
                     alt=""
-                    width={42}
-                    height={42}
+                    width={44}
+                    height={44}
                     unoptimized
-                    style={{ borderRadius: 8, objectFit: 'cover', background: 'var(--border)' }}
+                    className="jm-row-art"
                   />
-                  <button
-                    type="button"
-                    onClick={() => player.playTrack(track, tracks)}
-                    style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit' }}
-                  >
-                    <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {track.title}
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  <div className="jm-row-main">
+                    <span className="jm-row-title">
+                      <span>{track.title}</span>
+                      {active && <EqualizerBars active={player.state.playing} />}
+                    </span>
+                    <span className="jm-row-sub">
                       {track.artistName}
                       {track.albumTitle ? ` · ${track.albumTitle}` : ''}
                       {track.genre ? ` · ${track.genre}` : ''}
                       {track.releaseYear ? ` · ${num(track.releaseYear)}` : ''}
-                    </div>
-                  </button>
-                  {track.duration ? (
-                    <span style={{ fontSize: 12, color: 'var(--muted)' }} dir="ltr">
-                      {formatDuration(track.duration, locale)}
                     </span>
+                  </div>
+                  {track.duration ? (
+                    <span className="jm-row-dur" dir="ltr">{formatDuration(track.duration, locale)}</span>
                   ) : null}
-                  <Link href={`/track/${encodeURIComponent(track.id)}`} style={{ ...btnGhost, fontSize: 12 }}>
-                    جزئیات
-                  </Link>
+                  <span className="jm-row-actions">
+                    <button
+                      type="button"
+                      className="jm-ctl jm-ctl-icon jm-desktop-only"
+                      aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${track.title}`}
+                      onClick={() => player.playTrack(track, tracks)}
+                    >
+                      <IconPlay size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      className="jm-ctl jm-ctl-icon jm-desktop-only"
+                      aria-label={`${tr('queueAddAction')}: ${track.title}`}
+                      onClick={() => player.enqueue(track)}
+                    >
+                      <IconList size={16} />
+                    </button>
+                    <Link href={`/track/${encodeURIComponent(track.id)}`} className="jm-ctl">جزئیات</Link>
+                  </span>
                 </li>
-              ))}
+              );})}
             </ul>
+            {(page > 0 || tracks.length + page * PAGE_SIZE < data.total) && (
+              <div className="jm-tbar" style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  className="jm-ctl"
+                  disabled={page === 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                >
+                  قبلی
+                </button>
+                <span className="jm-tbar-label">
+                  صفحهٔ {num(page + 1)} از {num(Math.max(1, Math.ceil(data.total / PAGE_SIZE)))}
+                </span>
+                <button
+                  type="button"
+                  className="jm-ctl"
+                  disabled={tracks.length + page * PAGE_SIZE >= data.total}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  بعدی
+                </button>
+              </div>
+            )}
+            </>
           )}
         </section>
       )}
@@ -218,10 +270,9 @@ export default function ArchivePage() {
   );
 }
 
-const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 920 };
 const card: React.CSSProperties = surface;
 const h2: React.CSSProperties = sectionTitle;
-const btn: React.CSSProperties = { ...btnSolid, padding: '7px 16px', fontSize: 13 };
-const btnGhost: React.CSSProperties = { ...btnGhostToken, padding: '6px 12px', fontSize: 13 };
+const ghost: React.CSSProperties = { minHeight: 40, padding: '7px 14px', fontSize: 13 };
 const chip: React.CSSProperties = { ...chipToken, cursor: 'pointer', color: 'var(--fg)', fontSize: 12, fontFamily: 'inherit' };
-const input: React.CSSProperties = field;
+const chipClickable: React.CSSProperties = chip;
+const input: React.CSSProperties = { ...field, padding: '8px 12px', fontSize: 13 };

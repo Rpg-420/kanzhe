@@ -8,13 +8,15 @@
  */
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { btnGhost as btnGhostToken, btnSolid, pageWrap, sectionTitle, surface } from '@jamiomusic/ui';
+import { btnGhost as btnGhostToken, btnSolid, sectionTitle, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { toPlayerTrack, usePlayer } from '../../player';
 import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { api } from '../../api';
 import { storageGet } from '../../storage';
+import { EqualizerBars, IconList, IconMedal, IconPlay, IconRadio, IconSparkles } from '../../components/Icons';
+import Image from 'next/image';
 
 interface PublicUser {
   id: string;
@@ -150,7 +152,7 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
   );
 
   return (
-    <main id="main" style={wrap}>
+    <main id="main" className="jm-page">
       {header}
       {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
       {status !== 'ok' && status !== 'loading' && (
@@ -158,7 +160,10 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
       )}
       {status === 'ok' && data && (
         <>
-          <header style={hero}>
+          <header className="jm-detail" style={{ alignItems: 'center' }}>
+            <div style={{ width: 96, height: 96, borderRadius: 999, background: 'var(--accent)', color: 'var(--on-accent)', display: 'grid', placeItems: 'center', fontSize: 34, fontWeight: 900, flexShrink: 0 }}>
+              {(data.user.displayName || 'U').slice(0, 1).toUpperCase()}
+            </div>
             <div>
               <h1 style={{ margin: 0, fontSize: 30 }}>{data.user.displayName}</h1>
               <p style={{ color: 'var(--muted)', margin: '6px 0' }}>{tr('userJoined')}</p>
@@ -181,18 +186,18 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
                       style={btnGhost}
                       title="ایجاد پلی‌لیست مشترک ۵۰-۵۰ با این کاربر"
                     >
-                      {blending ? tr('loading') : '✨ میکس مشترک (Blend)'}
+                      {blending ? tr('loading') : (<><IconSparkles size={16} /> میکس مشترک (Blend)</>)}
                     </button>
                   )}
                   <Link href={`/radio/${encodeURIComponent(data.user.id)}`} style={btnGhost}>
-                    📻 رادیوی شخصی
+                    <IconRadio size={16} /> رادیوی شخصی
                   </Link>
                 </div>
               ) : (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <Link href="/" style={{ ...btnGhost, textAlign: 'center' }}>{tr('followNeedsLogin')}</Link>
                   <Link href={`/radio/${encodeURIComponent(data.user.id)}`} style={btnGhost}>
-                    📻 رادیوی شخصی
+                    <IconRadio size={16} /> رادیوی شخصی
                   </Link>
                 </div>
               )}
@@ -216,7 +221,7 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
 
           {data.badges && data.badges.length > 0 && (
             <section style={card}>
-              <h2 style={h2}>🏅 نشان‌ها و دستاوردهای شنیداری</h2>
+              <h2 style={h2}><IconMedal size={18} /> نشان‌ها و دستاوردهای شنیداری</h2>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10 }}>
                 {data.badges.map((b) => (
                   <div
@@ -244,13 +249,21 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
           {data.playlists.length > 0 ? (
             <section style={card}>
               <h2 style={h2}>{tr('playlists')}</h2>
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 6 }}>
+              <ul className="jm-list">
                 {data.playlists.map((p) => (
-                  <li key={p.id} style={{ ...row, background: 'var(--card)' }}>
-                    <button onClick={() => void playPlaylist(p)} disabled={p.items.length === 0} style={{ ...inlineBtn, flex: 1, justifyContent: 'flex-start', opacity: p.items.length ? 1 : 0.5 }}>
-                      <span style={{ fontWeight: 600 }}>{p.title}</span>
-                      <span style={{ color: 'var(--muted)', fontSize: 13 }}>{num(p._count?.items ?? p.items.length)} {tr('analyticsTracks')}</span>
+                  <li key={p.id} className="jm-row">
+                    <span className="jm-lib-art"><IconList size={20} /></span>
+                    <button
+                      type="button"
+                      onClick={() => void playPlaylist(p)}
+                      disabled={p.items.length === 0}
+                      aria-label={`${tr('playAll')}: ${p.title}`}
+                      style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}
+                    >
+                      <span className="jm-row-title">{p.title}</span>
+                      <span className="jm-row-sub">{num(p._count?.items ?? p.items.length)} {tr('analyticsTracks')}</span>
                     </button>
+                    <Link href={`/playlist/${p.id}`} className="jm-ctl">مشاهده</Link>
                   </li>
                 ))}
               </ul>
@@ -262,16 +275,36 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
           {data.user.showActivity && data.activity ? (
             <section style={card}>
               <h2 style={h2}>{tr('topTracks')}</h2>
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 6 }}>
-                {data.activity.topTracks.map((t) => (
-                  <li key={t.track.id} style={row}>
-                    <button onClick={() => void playTrack(t.track)} style={{ ...inlineBtn, flex: 1, justifyContent: 'flex-start' }}>
-                      <span style={{ fontWeight: 600 }}>{t.track.title}</span>
-                      <span style={{ color: 'var(--muted)', fontSize: 13 }}>{t.track.artistName}</span>
-                    </button>
-                    <span style={{ color: 'var(--muted)', fontSize: 13 }}>{num(t.plays)}</span>
-                  </li>
-                ))}
+              <ul className="jm-list">
+                {data.activity.topTracks.map((t) => {
+                  const active = player.current?.id === t.track.id;
+                  return (
+                    <li key={t.track.id} className="jm-row" data-active={active ? 'true' : undefined}>
+                      <Image src={t.track.coverUrl ?? '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
+                      <button
+                        type="button"
+                        onClick={() => void playTrack(t.track)}
+                        aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${t.track.title}`}
+                        style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}
+                      >
+                        <span className="jm-row-title">
+                          <span>{t.track.title}</span>
+                          {active && <EqualizerBars active={player.state.playing} />}
+                        </span>
+                        <span className="jm-row-sub">{t.track.artistName}</span>
+                      </button>
+                      <span className="jm-row-plays">{num(t.plays)} پخش</span>
+                      <button
+                        type="button"
+                        className="jm-ctl jm-ctl-icon"
+                        aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${t.track.title}`}
+                        onClick={() => void playTrack(t.track)}
+                      >
+                        <IconPlay size={16} />
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ) : (
@@ -283,12 +316,8 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
   );
 }
 
-const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 760, padding: '36px 20px 120px' };
-const hero: React.CSSProperties = { display: 'flex', gap: 18, alignItems: 'center', margin: '18px 0 24px' };
 const card: React.CSSProperties = { ...surface, marginBottom: 16 };
 const h2: React.CSSProperties = { ...sectionTitle, fontSize: 17 };
 const btn: React.CSSProperties = { ...btnSolid, padding: '8px 18px' };
 const btnGhost: React.CSSProperties = { ...btnGhostToken, padding: '7px 14px' };
-const row: React.CSSProperties = { display: 'flex', gap: 10, alignItems: 'center', padding: '8px 10px', borderRadius: 10 };
-const inlineBtn: React.CSSProperties = { background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, fontFamily: 'inherit' };
-const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
+const msgStyle: React.CSSProperties = { color: 'var(--accent-text)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };

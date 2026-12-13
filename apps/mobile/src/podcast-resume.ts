@@ -38,10 +38,11 @@ export async function getAllPodcastResumeMs(): Promise<Record<string, number>> {
 export async function savePodcastResumeMs(trackId: string, positionMs: number): Promise<void> {
   if (!trackId.startsWith('pod-')) return;
   const map = await loadMap();
-  if (positionMs < 5000) delete map[trackId];
+  const isReset = positionMs < 5000;
+  if (isReset) delete map[trackId];
   else map[trackId] = Math.floor(positionMs);
   const now = Date.now();
-  if (now - lastWriteAt < 4000) return;
+  if (!isReset && now - lastWriteAt < 4000) return;
   lastWriteAt = now;
   try {
     await FileSystem.writeAsStringAsync(RESUME_FILE, JSON.stringify(map));

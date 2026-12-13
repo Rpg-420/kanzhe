@@ -134,6 +134,11 @@ export async function registerAccountDeleteRoutes(app: FastifyInstance) {
     // Explicit (non-cascading) purges and the User deletion are one atomic
     // unit: either everything for this account is gone, or nothing is.
     const removed = await prisma.$transaction(async (tx) => {
+      const row = await tx.user.findUnique({ where: { id: plan.userId }, select: { role: true } });
+      if (row?.role === 'superadmin') {
+        const superadmins = await tx.user.count({ where: { role: 'superadmin' } });
+        if (superadmins <= 1) return null;
+      }
       const linkTokens = await tx.telegramLinkToken.deleteMany({ where: { userId: plan.userId } });
       const plays = await tx.playEvent.deleteMany({ where: { userId: plan.userId } });
       // Deleting the User cascades sessions, API keys, links, playlists, rooms…
@@ -144,6 +149,9 @@ export async function registerAccountDeleteRoutes(app: FastifyInstance) {
       };
     });
 
+    if (!removed) {
+      return reply.code(409).send({ error: 'آخرین سوپرادمین را نمی‌توان حذف کرد.' });
+    }
     return { ok: true, removed };
   });
 }

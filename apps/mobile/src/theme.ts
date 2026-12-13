@@ -1,6 +1,16 @@
 /**
  * Canonical mobile design tokens + Dynamic Theme & Color Palette Provider
  * supporting Dark, Pure OLED Black, and Light modes with 6 curated accent palettes.
+ *
+ * SINGLE SOURCE: every colour / numeric value comes from
+ * `@jamiomusic/design-tokens` (packages/design-tokens). This file no longer
+ * redeclares theme or palette literals — it only adapts the canonical tokens to
+ * the mobile `Theme` shape its consumers read, keeps the palette picker labels,
+ * and owns the theme-persistence plumbing (SecureStore via settings-store).
+ *
+ * PRESERVED: native RTL (handled by RN / MainApplication.kt), native font
+ * scaling (sizes are base logical px and are NOT multiplied by
+ * PixelRatio.getFontScale() — the OS already applies it), and theme persistence.
  */
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
@@ -11,6 +21,17 @@ import {
   type PaletteId,
   type ThemeMode,
 } from './settings-store';
+import {
+  accentFor,
+  accentPalettes,
+  themes as tokenThemes,
+  TOUCH_TARGET,
+  rn,
+} from '@jamiomusic/design-tokens';
+
+/** Numeric design tokens (space / radius / fontSize / fontWeight / motionMs / zIndex)
+ *  and the 48px minimum touch target, straight from the RN adapter. */
+export { rn, TOUCH_TARGET };
 
 export interface Theme {
   mode: ThemeMode;
@@ -40,114 +61,97 @@ export interface PalettePreset {
   warning: string;
 }
 
-export const COLOR_PALETTES: PalettePreset[] = [
-  {
-    id: 'teal',
-    labelFa: 'فیروزه‌ای',
-    labelEn: 'Jamio Teal',
-    accent: '#1db9a3',
-    onAccent: '#04211d',
-    accentSoft: 'rgba(29, 185, 163, 0.14)',
-    warning: '#e8a33d',
-  },
-  {
-    id: 'violet',
-    labelFa: 'بنفش نئون',
-    labelEn: 'Neon Violet',
-    accent: '#8b5cf6',
-    onAccent: '#ffffff',
-    accentSoft: 'rgba(139, 92, 246, 0.16)',
-    warning: '#f59e0b',
-  },
-  {
-    id: 'sunset',
-    labelFa: 'طلایی غروب',
-    labelEn: 'Sunset Gold',
-    accent: '#f97316',
-    onAccent: '#ffffff',
-    accentSoft: 'rgba(249, 115, 22, 0.16)',
-    warning: '#eab308',
-  },
-  {
-    id: 'rose',
-    labelFa: 'رز یاقوتی',
-    labelEn: 'Ruby Rose',
-    accent: '#ec4899',
-    onAccent: '#ffffff',
-    accentSoft: 'rgba(236, 72, 153, 0.15)',
-    warning: '#f59e0b',
-  },
-  {
-    id: 'ocean',
-    labelFa: 'آبی اقیانوس',
-    labelEn: 'Ocean Blue',
-    accent: '#3b82f6',
-    onAccent: '#ffffff',
-    accentSoft: 'rgba(59, 130, 246, 0.15)',
-    warning: '#eab308',
-  },
-  {
-    id: 'emerald',
-    labelFa: 'سبز زمردی',
-    labelEn: 'Emerald',
-    accent: '#10b981',
-    onAccent: '#032219',
-    accentSoft: 'rgba(16, 185, 129, 0.15)',
-    warning: '#f59e0b',
-  },
-];
-
-const MODE_SURFACES: Record<ThemeMode, Omit<Theme, 'accent' | 'onAccent' | 'accentSoft' | 'warning'>> = {
+/** Mobile-only per-mode surfaces (glass / overlay / placeholder / warning).
+ *  `bg / fg / muted / card / border / danger / surfaceElevated` come from the
+ *  canonical `themes` in design-tokens; these are the RN-only extras. */
+const MODE_EXTRAS: Record<ThemeMode, {
+  placeholder: string;
+  glass: string;
+  overlay: string;
+  warning: string;
+}> = {
   dark: {
-    mode: 'dark',
-    bg: '#0b0d10',
-    fg: '#f2f4f8',
-    muted: '#9aa3ad',
-    card: '#14171c',
-    border: '#23282f',
     placeholder: '#6b7280',
-    danger: '#e05565',
-    surfaceElevated: '#1b2028',
     glass: 'rgba(14, 17, 22, 0.94)',
     overlay: 'rgba(0, 0, 0, 0.72)',
+    warning: '#e8a33d',
   },
   oled: {
-    mode: 'oled',
-    bg: '#000000',
-    fg: '#ffffff',
-    muted: '#9aa3ad',
-    card: '#0a0b0e',
-    border: '#1c1f26',
     placeholder: '#6b7280',
-    danger: '#ff4d5a',
-    surfaceElevated: '#111318',
     glass: 'rgba(0, 0, 0, 0.96)',
     overlay: 'rgba(0, 0, 0, 0.84)',
+    warning: '#e8a33d',
   },
   light: {
-    mode: 'light',
-    bg: '#f4f6f9',
-    fg: '#111827',
-    muted: '#4b5563',
-    card: '#ffffff',
-    border: '#e5e7eb',
     placeholder: '#9ca3af',
-    danger: '#dc2626',
-    surfaceElevated: '#ffffff',
     glass: 'rgba(255, 255, 255, 0.95)',
     overlay: 'rgba(17, 24, 39, 0.45)',
+    warning: '#b26a00',
   },
 };
 
-export function resolveTheme(mode: ThemeMode, paletteId: PaletteId): Theme {
-  const surface = MODE_SURFACES[mode] ?? MODE_SURFACES.dark;
-  const pal = COLOR_PALETTES.find((p) => p.id === paletteId) ?? COLOR_PALETTES[0]!;
+/** Mobile-only per-palette warning colour. Not a canonical token (the canonical
+ *  `themes[].warning` is a theme-level value), so it stays here unchanged. */
+const PALETTE_WARNINGS: Record<PaletteId, string> = {
+  teal: '#e8a33d',
+  violet: '#f59e0b',
+  sunset: '#eab308',
+  rose: '#f59e0b',
+  ocean: '#eab308',
+  emerald: '#f59e0b',
+};
+
+/** Palette-picker labels; accent/onAccent/accentSoft are read from the canonical
+ *  palettes, never duplicated here. The canonical palette keys are the same six
+ *  names as the settings-store `PaletteId`. */
+const PALETTE_KEYS = Object.keys(accentPalettes) as PaletteId[];
+
+const PALETTE_LABELS: Record<PaletteId, { labelFa: string; labelEn: string }> = {
+  teal: { labelFa: 'فیروزه‌ای', labelEn: 'Kanzhe Teal' },
+  violet: { labelFa: 'بنفش نئون', labelEn: 'Neon Violet' },
+  sunset: { labelFa: 'طلایی غروب', labelEn: 'Sunset Gold' },
+  rose: { labelFa: 'رز یاقوتی', labelEn: 'Ruby Rose' },
+  ocean: { labelFa: 'آبی اقیانوس', labelEn: 'Ocean Blue' },
+  emerald: { labelFa: 'سبز زمردی', labelEn: 'Emerald' },
+};
+
+export const COLOR_PALETTES: PalettePreset[] = PALETTE_KEYS.map((id) => {
+  const pal = accentPalettes[id]!;
+  const labels = PALETTE_LABELS[id] ?? { labelFa: id, labelEn: id };
   return {
-    ...surface,
+    id,
+    labelFa: labels.labelFa,
+    labelEn: labels.labelEn,
     accent: pal.accent,
     onAccent: pal.onAccent,
     accentSoft: pal.accentSoft,
-    warning: pal.warning,
+    warning: PALETTE_WARNINGS[id],
+  };
+});
+
+export function resolveTheme(mode: ThemeMode, paletteId: PaletteId): Theme {
+  const t = tokenThemes[mode] ?? tokenThemes.dark;
+  const extras = MODE_EXTRAS[mode] ?? MODE_EXTRAS.dark;
+  const pal = COLOR_PALETTES.find((p) => p.id === paletteId) ?? COLOR_PALETTES[0]!;
+  // accentFor() is the canonical resolver: on light it swaps in the darker
+  // `lightAccent` fill (measured) so pale accents still read on near-white.
+  const resolved = accentFor(mode, paletteId);
+  return {
+    mode,
+    bg: t.bg,
+    fg: t.fg,
+    muted: t.muted,
+    card: t.card,
+    border: t.border,
+    danger: t.danger,
+    surfaceElevated: t.surfaceElevated,
+    placeholder: extras.placeholder,
+    glass: extras.glass,
+    overlay: extras.overlay,
+    warning: extras.warning,
+    accent: resolved.accent,
+    accentSoft: resolved.accentSoft,
+    onAccent: pal.onAccent,
   };
 }
 

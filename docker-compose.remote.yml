@@ -72,6 +72,8 @@ services:
     volumes:
       - quarantine:/app/apps/api/.quarantine
       - backups:/app/apps/api/backups
+      - media_cache:/app/apps/api/.media
+      - karaoke_takes:/app/apps/api/.karaoke
       # Local archive files survive redeploys; point admin "import-dir" at /media.
       - ./media:/media:ro
     depends_on:
@@ -101,6 +103,7 @@ services:
     init: true
     environment:
       PORT: '3000'
+      API_INTERNAL_URL: http://api:4001
     depends_on:
       api:
         condition: service_healthy
@@ -135,5 +138,7 @@ volumes:
   pgdata:
   quarantine:
   backups:
+  media_cache:
+  karaoke_takes:
   caddy_data:
   caddy_config:

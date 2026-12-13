@@ -65,6 +65,46 @@ apps/desktop/
     icons/              # png + generated ico/icns
 ```
 
+## Window and shell behaviour
+
+The single `main` window opens centred at 1200×800 with a 900×640 minimum, and
+it is decorated, resizable, maximizable, minimizable and closable (these flags
+are declared explicitly in `tauri.conf.json` rather than left to defaults). The
+sidebar, player dock and top navigation are all web chrome — the desktop shell
+adds no layout of its own, so the approved Jamio design system applies to the
+whole window and there is no second, divergent desktop look to keep in sync.
+The web app renders `dir`/`lang` from its locale cookie and restores the theme
+from `localStorage` before first paint (`apps/web/app/layout.tsx`), so the
+desktop window follows the same RTL/LTR and palette choices as the browser with
+no shell-side theme store to drift out of sync. The bundled address screen is
+hardcoded `lang="fa" dir="rtl"` and dark, matching the brand default.
+
+Closing the window hides it to the tray (`WindowEvent::CloseRequested` →
+`prevent_close` + `hide`), so the web audio engine in the hidden webview keeps
+playing; the tray's «نمایش پنجره» item shows and focuses it again. «خروج» is
+the only real exit. Playback continuity is therefore a property of the shell
+(never tearing down the webview) plus the web player — no shell audio code.
+
+## Keyboard shortcuts
+
+Three layers, all driving the same `dispatch` handler:
+
+| Action | OS media key | Global combo | Menubar |
+|---|---|---|---|
+| Play / pause | MediaPlayPause | `Ctrl`/`Cmd`+`Alt`+`Space` | پخش / توقف |
+| Next track | MediaTrackNext | `Ctrl`/`Cmd`+`Alt`+`→` | آهنگ بعدی |
+| Previous track | MediaTrackPrevious | `Ctrl`/`Cmd`+`Alt`+`←` | آهنگ قبلی |
+| Show window (from tray) | — | `Ctrl`/`Cmd`+`Alt`+`J` | نمایش پنجره |
+
+Media keys and the `Ctrl`/`Cmd`+`Alt` combos are registered as OS-level global
+shortcuts (`tauri-plugin-global-shortcut`), so they work while the window is
+minimised to the tray or unfocused; an unavailable binding is logged and skipped
+rather than failing startup. The same combos are also printed as menu
+accelerators so they are discoverable in the menubar. In-window transport keys
+(Space, ←/→, Shift+N/P, M, L, Ctrl+K) belong to the web player and are listed in
+the command palette; `Ctrl`/`Cmd`+`Alt` was chosen for the shell so it never
+collides with them.
+
 ## Capabilities and local-folder import
 
 `capabilities/default.json` applies only to bundled/local content in `main`; it
@@ -123,3 +163,22 @@ stay restricted to `'self'` (plus `ipc:` for Tauri's IPC bridge).
 
 The env contract is identical to the web app (`NEXT_PUBLIC_API_URL` for the web
 build, API on `:4001`).
+
+## Build status (this working copy)
+
+The Rust toolchain is **not installed on this machine**, so `npm run
+tauri:dev` / `npm run tauri:build` (and therefore `cargo check` on
+`src-tauri/Cargo.toml`) cannot be executed here — no toolchain was installed to
+work around that, per the phase rules. What is verified on this host:
+
+- `npm run test --workspace apps/desktop` — 14/14 pass (audio-extensions,
+  config/CSP/capabilities, menu-contract).
+- `npm run typecheck --workspace apps/web` — pass (the desktop window loads this
+  app, so its types are the content contract).
+- `npm run lint` — pass.
+
+Rust changes were reviewed by hand against the Tauri v2 APIs already in use in
+this file (`MenuItem::with_id` with an `accelerator` argument, `format!`-built
+accelerator strings, the generated `gen/schemas` config schema) and must still
+be compiled by `cargo check` in CI, which is the gate the repo already relies on
+for Rust.

@@ -38,7 +38,9 @@ before(async () => {
   sinkBase = `http://127.0.0.1:${(sink.address() as AddressInfo).port}`;
 
   app = fastify();
-  await registerDiscoverRoutes(app);
+  await registerDiscoverRoutes(app, {
+    streamFetch: (url, headers) => fetch(url, { headers }).catch(() => null),
+  });
   await app.ready();
 });
 

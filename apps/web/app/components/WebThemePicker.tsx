@@ -25,6 +25,9 @@ function applyWebTheme(mode: WebThemeMode, palette: WebPaletteId) {
   if (mode === 'dark') el.removeAttribute('data-theme');
   else el.setAttribute('data-theme', mode);
   el.setAttribute('data-palette', palette);
+  // Drop the brand-colour inline override so the palette CSS actually wins.
+  el.style.removeProperty('--accent');
+  el.style.removeProperty('--on-accent');
 }
 
 export function WebThemePicker() {
@@ -54,46 +57,32 @@ export function WebThemePicker() {
   };
 
   return (
-    <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'grid', gap: 8 }}>
-      <div style={{ display: 'flex', gap: 4 }}>
+    <div className="jm-theme-picker">
+      <div className="jm-theme-modes" role="group" aria-label="حالت نمایش">
         {MODES.map((m) => (
           <button
             key={m.id}
             type="button"
             onClick={() => chooseMode(m.id)}
-            style={{
-              flex: 1,
-              fontSize: 11,
-              fontWeight: 700,
-              padding: '5px 6px',
-              borderRadius: 8,
-              cursor: 'pointer',
-              border: `1px solid ${mode === m.id ? 'var(--accent)' : 'var(--border)'}`,
-              background: mode === m.id ? 'var(--accent)' : 'transparent',
-              color: mode === m.id ? 'var(--on-accent)' : 'var(--muted)',
-            }}
+            data-active={mode === m.id ? 'true' : undefined}
+            className="jm-theme-mode"
           >
             {m.label}
           </button>
         ))}
       </div>
-      <div style={{ display: 'flex', gap: 6, justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="jm-theme-swatches" role="group" aria-label="رنگ اصلی">
         {PALETTES.map((p) => (
           <button
             key={p.id}
             type="button"
             title={p.label}
             aria-label={p.label}
+            aria-pressed={palette === p.id}
             onClick={() => choosePalette(p.id)}
-            style={{
-              width: 20,
-              height: 20,
-              borderRadius: '50%',
-              background: p.color,
-              cursor: 'pointer',
-              border: palette === p.id ? '2px solid var(--fg)' : '2px solid transparent',
-              boxShadow: palette === p.id ? '0 0 0 2px var(--accent)' : 'none',
-            }}
+            data-active={palette === p.id ? 'true' : undefined}
+            className="jm-theme-swatch"
+            style={{ background: p.color }}
           />
         ))}
       </div>

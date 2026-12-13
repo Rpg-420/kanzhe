@@ -21,6 +21,14 @@ export const API = api.baseUrl;
  * cross-origin link, so a plain proxy URL just opens the audio in a tab; the
  * API's `?download=1` answers with `Content-Disposition: attachment` instead.
  */
+/**
+ * A URL that really saves the file.
+ *
+ * `cachedStreamCdn()` is deliberately NOT used here: the CDN edge answers the
+ * same request with plain `audio/mp4` and drops the `Content-Disposition`
+ * header, so the browser plays the song in a tab instead of saving it. The
+ * origin API is the only hop that returns `attachment`.
+ */
 export const downloadUrl = (trackId: string, variantId?: string | null): string => {
   const base = streamProxyUrl(trackId, api.baseUrl, variantId);
   return `${base}${base.includes('?') ? '&' : '?'}download=1`;

@@ -1,86 +1,124 @@
 'use client';
 
 /**
- * Admin shell — the chrome around every /admin route: the grouped sidebar, the
- * panel heading, the shared status line, and the session gate that keeps a
- * module from mounting before the caller's permissions are known.
+ * Admin shell — the chrome around every /admin route.
  *
- * Navigation items are real routes; an item is only shown when the caller can
- * read that module. The API still authorizes every request, so hiding here is
- * about not offering a dead end.
+ * Structure: a sticky rail (grouped destinations, one icon per module), a sticky
+ * top bar (breadcrumb + command palette + locale + a way back to the player), and
+ * one content column capped at 1240px. The rail scrolls on its own so a long menu
+ * can never push its footer off-screen, and below 1000px it becomes a drawer.
+ *
+ * The API still authorizes every request; hiding an item here is presentation only
+ * (see modules.ts).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { LocaleToggle, useLocale } from '../i18n';
 import { ResourceMessage } from '../resource-state';
 import { ADMIN_NAV_GROUPS, type AdminNavGroup, type AdminNavItem } from './modules';
 import { useAdmin } from './admin-context';
-import { btnGhost, headerRow, input, msgStyle, wrap } from './admin-ui';
+import {
+  IconArchive, IconChart, IconChat, IconCheck, IconClock, IconDisc, IconDownload,
+  IconFile, IconGlobe, IconGrid, IconHeadphones, IconKey, IconLayers, IconMenu, IconMic,
+  IconMusic, IconPalette, IconRadio, IconSearch, IconShield, IconSliders, IconSparkles,
+  IconStethoscope, IconUser, IconWebhook,
+} from '../components/Icons';
 
-const shellStyle: React.CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '220px minmax(0, 1fr)',
-  gap: 24,
-  maxWidth: 1120,
-  marginInline: 'auto',
-  padding: '28px 20px 90px',
-  alignItems: 'start',
+/** One icon per module — the rail has to be scanable by shape, not by reading. */
+const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = {
+  dashboard: IconGrid,
+  analytics: IconChart,
+  edits: IconMusic,
+  artists: IconUser,
+  dups: IconLayers,
+  health: IconStethoscope,
+  rules: IconSparkles,
+  podcasts: IconMic,
+  comments: IconChat,
+  sources: IconGlobe,
+  downloads: IconDownload,
+  jobs: IconClock,
+  users: IconUser,
+  rooms: IconRadio,
+  config: IconSliders,
+  branding: IconPalette,
+  approvals: IconCheck,
+  keys: IconKey,
+  webhooks: IconWebhook,
+  backups: IconArchive,
+  audit: IconFile,
 };
-const navStyle: React.CSSProperties = { position: 'sticky', top: 16, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: 12 };
-const navGroupTitle: React.CSSProperties = { fontSize: 11, color: 'var(--muted)', margin: '10px 0 6px', textTransform: 'uppercase' as const };
-const navItem: React.CSSProperties = { display: 'block', padding: '7px 10px', borderRadius: 8, color: 'var(--fg)', textDecoration: 'none', fontSize: 14 };
-const contentStyle: React.CSSProperties = { minWidth: 0 };
-const twoFaBannerStyle: React.CSSProperties = {
-  display: 'flex',
-  justifyContent: 'space-between',
-  alignItems: 'center',
-  gap: 12,
-  flexWrap: 'wrap',
-  padding: '10px 12px',
-  marginBottom: 14,
-  border: '1px solid var(--danger)',
-  borderRadius: 10,
-  background: 'rgba(229, 72, 77, 0.08)',
-  fontSize: 13,
+
+/**
+ * One sentence per screen. A workspace should say what a page is for before it
+ * shows a table, and this keeps the copy in one place instead of 22 pages.
+ */
+const PAGE_DESCRIPTIONS: Record<string, string> = {
+  '/admin': 'آنچه باز مانده، و سلامت وابستگی‌ها در یک نگاه.',
+  '/admin/analytics': 'آمار پخش، شنونده‌ها و روند کاتالوگ.',
+  '/admin/tracks': 'ویرایش، قرنطینه، حذف گروهی و ساخت ترک یا پلی‌لیست.',
+  '/admin/artists': 'دیسکوگرافی هنرمندان، ادغام تکراری‌ها و غنی‌سازی متادیتا.',
+  '/admin/duplicates': 'خوشه‌های ترک و پلی‌لیست تکراری و ادغام ایمن.',
+  '/admin/health': 'آنچه کاتالوگ کم دارد، با ترمیم یک‌کلیکی برای هر شکاف.',
+  '/admin/rules': 'پلی‌لیست‌هایی که با قانون ساخته می‌شوند و زمان‌بندی اجرایشان.',
+  '/admin/podcasts': 'شوها، قسمت‌ها و اتصال یک قسمت به فایل قابل پخش.',
+  '/admin/comments': 'نظرات کاربران و بازبینی آن‌ها.',
+  '/admin/sources': 'سلامت منابع جذب، قطع‌کننده‌ها و اجرای دستی هر منبع.',
+  '/admin/downloads': 'کشف از منابع بیرونی، صف دانلود و پیوند فایل به ترک.',
+  '/admin/jobs': 'کارهای زمان‌بندی‌شده: آخرین اجرا، وضعیت و اجرای فوری.',
+  '/admin/users': 'کاربران، نقش‌ها و نشست‌های فعال.',
+  '/admin/rooms': 'اتاق‌های پخش هم‌زمان و اعضای آن‌ها.',
+  '/admin/settings': 'هویت سایت، نسخهٔ اپ، اطلاعیه و مسیر رسانه — همه از یک صفحه.',
+  '/admin/config': 'پرچم‌های تنظیمات که بدون ری‌استارت اثر می‌کنند.',
+  '/admin/branding': 'نام، رنگ و لوگوی نسخهٔ سفیدبرچسب.',
+  '/admin/approvals': 'تغییرهایی که منتظر تأیید یک اپراتور دیگر هستند.',
+  '/admin/keys': 'کلیدهای API برای ربات‌ها و یکپارچه‌سازی‌ها.',
+  '/admin/webhooks': 'اشتراک رویدادها، تحویل‌های مرده و تلاش مجدد.',
+  '/admin/backups': 'ساخت، دانلود و بازگردانی نسخهٔ پشتیبان.',
+  '/admin/audit': 'دفتر رویدادهای مدیریتی و سیاست نگهداری.',
+  '/admin/metrics': 'متریک‌های سیستم و اجرای عملیات نگهداری.',
 };
 
 /** Privileged roles are asked to enrol in 2FA; the banner never blocks a route. */
 const TWO_FA_ROLES = ['editor', 'moderator', 'superadmin'];
 
+function NavIcon({ id, size = 16 }: { id: string; size?: number }) {
+  const Cmp = NAV_ICONS[id] ?? IconDisc;
+  return <Cmp size={size} />;
+}
+
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const { t: tr } = useLocale();
-  const pathname = usePathname();
+  const pathname = usePathname() ?? '/admin';
   const router = useRouter();
-  const { canRead, canWrite, session, msg, role, totpEnabled } = useAdmin();
+  const { canRead, canWrite, session, msg, setMsg, role, totpEnabled, readableModules } = useAdmin();
   const needTwoFactor = TWO_FA_ROLES.includes(role) && totpEnabled !== true;
-  const twoFaText = tr('adminTwoFaWarning');
-  const twoFaLink = tr('adminTwoFaLink');
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
+  const [navOpen, setNavOpen] = useState(false);
+  const railRef = useRef<HTMLElement | null>(null);
 
-  const allowedNavItems = useMemo(() => {
-    const out: AdminNavItem[] = [];
-    for (const group of ADMIN_NAV_GROUPS) {
-      for (const item of group.items) {
-        const gated = !item.module || (item.write ? canWrite(item.module) : canRead(item.module));
-        const ok = gated || (item.anyOf?.some((cap) =>
-          cap.access === 'write' ? canWrite(cap.module) : canRead(cap.module)) ?? false);
-        if (ok) out.push(item);
-      }
-    }
-    return out;
-  }, [canRead, canWrite]);
+  // A drawer that survives navigation covers the page you just opened.
+  useEffect(() => { setNavOpen(false); }, [pathname]);
 
-  const filteredItems = useMemo(() => {
-    const q = paletteQuery.trim().toLowerCase();
-    if (!q) return allowedNavItems;
-    return allowedNavItems.filter((item) => {
-      const label = tr(item.labelKey, item.params).toLowerCase();
-      return label.includes(q) || item.href.toLowerCase().includes(q) || item.id.toLowerCase().includes(q);
-    });
-  }, [allowedNavItems, paletteQuery, tr]);
+  // A message is an acknowledgement, not a log line: clear it so the panel does
+  // not carry a stale "saved" from three screens ago.
+  useEffect(() => {
+    if (!msg) return;
+    const timer = setTimeout(() => setMsg(''), 6000);
+    return () => clearTimeout(timer);
+  }, [msg, setMsg]);
+
+  useEffect(() => {
+    if (!paletteOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPaletteOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [paletteOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -88,161 +126,253 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         e.preventDefault();
         setPaletteOpen((v) => !v);
         setPaletteQuery('');
-      } else if (e.key === 'Escape') {
-        setPaletteOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  /** Items the caller may read, each tagged with the group it came from. */
+  const allowed = useMemo(() => {
+    const out: Array<{ item: AdminNavItem; group: AdminNavGroup }> = [];
+    for (const group of ADMIN_NAV_GROUPS) {
+      for (const item of group.items) {
+        if (item.hidden) continue;
+        const gated = !item.module || (item.write ? canWrite(item.module) : canRead(item.module));
+        const ok = gated || (item.anyOf?.some((cap) =>
+          cap.access === 'write' ? canWrite(cap.module) : canRead(cap.module)) ?? false);
+        if (ok) out.push({ item, group });
+      }
+    }
+    return out;
+  }, [canRead, canWrite]);
+
+  const filteredItems = useMemo(() => {
+    const q = paletteQuery.trim().toLowerCase();
+    if (!q) return allowed;
+    return allowed.filter(({ item }) => {
+      const label = tr(item.labelKey, item.params).toLowerCase();
+      return label.includes(q) || item.href.toLowerCase().includes(q) || item.id.toLowerCase().includes(q);
+    });
+  }, [allowed, paletteQuery, tr]);
+
+  const current = allowed.find(({ item }) => item.href === pathname);
+  const currentTitle = current ? tr(current.item.labelKey, current.item.params) : tr('adminTitle');
+  const currentGroup = current ? tr(current.group.titleKey) : tr('adminNavOverview');
+
   return (
-    <div className="jm-admin-shell" style={shellStyle}>
-      <nav aria-label={tr('adminNavLabel')} style={navStyle}>
-        {ADMIN_NAV_GROUPS.map((group: AdminNavGroup) => {
-          const items = group.items.filter((item) => {
-            const gated = !item.module || (item.write ? canWrite(item.module) : canRead(item.module));
-            return gated || (item.anyOf?.some((cap) =>
-              cap.access === 'write' ? canWrite(cap.module) : canRead(cap.module)) ?? false);
-          });
-          if (items.length === 0) return null;
-          return (
-            <div key={group.id}>
-              <div style={navGroupTitle}>{tr(group.titleKey)}</div>
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 2 }}>
-                {items.map((item) => {
-                  const active = pathname === item.href;
-                  return (
-                    <li key={item.id}>
-                      <Link
-                        href={item.href}
-                        aria-current={active ? 'page' : undefined}
-                        style={{
-                          ...navItem,
-                          background: active ? 'var(--bg)' : 'transparent',
-                          fontWeight: active ? 700 : 400,
-                          color: active ? 'var(--accent)' : 'var(--fg)',
-                        }}
-                      >
-                        {tr(item.labelKey, item.params)}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          );
-        })}
-      </nav>
-      <div style={contentStyle}>
-        <main id="main" style={wrap}>
-          <header style={headerRow}>
-            <h1 style={{ fontSize: 26, margin: 0 }}>{tr('adminTitle')}</h1>
-            <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <button
-                type="button"
-                onClick={() => { setPaletteOpen(true); setPaletteQuery(''); }}
-                style={{ ...btnGhost, fontSize: 12 }}
-                title="پالت دستورات سریع (Ctrl+K)"
-              >
-                ⌘K {tr('search')}
-              </button>
-              <LocaleToggle style={btnGhost} />
-              <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
-            </span>
-          </header>
-          {paletteOpen && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="پالت دستورات ادمین"
-              onClick={() => setPaletteOpen(false)}
-              style={{
-                position: 'fixed',
-                inset: 0,
-                zIndex: 100,
-                background: 'rgba(0,0,0,0.7)',
-                display: 'flex',
-                alignItems: 'flex-start',
-                justifyContent: 'center',
-                paddingTop: '12vh',
-              }}
-            >
-              <div
-                onClick={(e) => e.stopPropagation()}
-                style={{
-                  background: 'var(--card)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 12,
-                  padding: 14,
-                  width: 'min(480px, 92vw)',
-                  boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
-                }}
-              >
-                <input
-                  autoFocus
-                  type="text"
-                  value={paletteQuery}
-                  onChange={(e) => setPaletteQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && filteredItems[0]) {
-                      setPaletteOpen(false);
-                      router.push(filteredItems[0].href);
-                    }
-                  }}
-                  placeholder="پالت دستورات ادمین (Esc برای بستن)..."
-                  style={{ ...input, width: '100%', marginBottom: 10 }}
-                />
-                <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 280, overflowY: 'auto', display: 'grid', gap: 4 }}>
-                  {filteredItems.map((item) => (
-                    <li key={item.id}>
-                      <Link
-                        href={item.href}
-                        onClick={() => setPaletteOpen(false)}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          padding: '8px 10px',
-                          borderRadius: 8,
-                          background: pathname === item.href ? 'var(--bg)' : 'transparent',
-                          color: pathname === item.href ? 'var(--accent)' : 'var(--fg)',
-                          textDecoration: 'none',
-                          fontSize: 14,
-                        }}
-                      >
-                        <span>{tr(item.labelKey, item.params)}</span>
-                        <span style={{ color: 'var(--muted)', fontSize: 12 }} dir="ltr">{item.href}</span>
-                      </Link>
-                    </li>
-                  ))}
-                  {filteredItems.length === 0 && (
-                    <li style={{ color: 'var(--muted)', fontSize: 13, padding: '8px 10px' }}>موردی یافت نشد.</li>
-                  )}
+    <div className="admin-app" data-nav-open={navOpen ? 'true' : 'false'}>
+      <button
+        type="button"
+        className="adm-backdrop"
+        aria-label="بستن منو"
+        tabIndex={-1}
+        onClick={() => setNavOpen(false)}
+      />
+
+      <nav aria-label={tr('adminNavLabel')} className="adm-rail" id="jm-admin-nav" ref={railRef}>
+        <Link href="/admin" className="adm-brand">
+          <span className="adm-brand-mark">ج</span>
+          <span className="adm-brand-text">
+            <span className="adm-brand-title">{tr('adminTitle')}</span>
+            <span className="adm-brand-sub">کانژه</span>
+          </span>
+        </Link>
+
+        <div className="adm-rail-scroll">
+          {ADMIN_NAV_GROUPS.map((group) => {
+            const items = allowed.filter((entry) => entry.group.id === group.id).map((e) => e.item);
+            if (items.length === 0) return null;
+            return (
+              <div key={group.id} className="adm-group">
+                <p className="adm-group-label">{tr(group.titleKey)}</p>
+                <ul className="adm-nav">
+                  {items.map((item) => {
+                    const active = pathname === item.href;
+                    return (
+                      <li key={item.id}>
+                        <Link
+                          href={item.href}
+                          className="adm-nav-link"
+                          aria-current={active ? 'page' : undefined}
+                          title={tr(item.labelKey, item.params)}
+                        >
+                          <span className="adm-nav-icon"><NavIcon id={item.id} /></span>
+                          <span className="adm-nav-text">{tr(item.labelKey, item.params)}</span>
+                        </Link>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
+            );
+          })}
+        </div>
+
+        <div className="adm-rail-foot">
+          <div
+            className="adm-status"
+            title={session.ready ? readableModules.join(' · ') : undefined}
+          >
+            <span className="adm-dot" data-tone={session.ready ? 'ok' : session.anonymous ? 'bad' : 'warn'} />
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {session.ready ? (role || tr('dash')) : session.anonymous ? tr('adminNeedsLogin') : tr('loading')}
+            </span>
+            {session.ready && readableModules.length > 0 && (
+              <span className="adm-badge" style={{ marginInlineStart: 'auto' }}>{readableModules.length}</span>
+            )}
+          </div>
+          <Link href="/" className="adm-btn" data-variant="ghost" data-size="sm" style={{ justifyContent: 'flex-start' }}>
+            <IconHeadphones size={14} />
+            {tr('backToPlayer')}
+          </Link>
+        </div>
+      </nav>
+
+      <div className="adm-main">
+        <header className="adm-topbar">
+          <button
+            type="button"
+            className="adm-btn adm-menubtn"
+            data-size="sm"
+            aria-controls="jm-admin-nav"
+            aria-expanded={navOpen}
+            onClick={() => setNavOpen((v) => !v)}
+          >
+            <IconMenu size={16} />
+          </button>
+          <div className="adm-crumbs">
+            <Link href="/admin">{tr('adminTitle')}</Link>
+            {pathname !== '/admin' && (
+              <>
+                <span aria-hidden="true">/</span>
+                <span>{currentGroup}</span>
+              </>
+            )}
+          </div>
+          <div className="adm-topbar-actions">
+            <button
+              type="button"
+              className="adm-btn adm-search-btn"
+              data-size="sm"
+              data-variant="ghost"
+              onClick={() => { setPaletteOpen(true); setPaletteQuery(''); }}
+              title="پالت دستورات (Ctrl+K)"
+            >
+              <IconSearch size={14} />
+              <span className="adm-search-label">جست‌وجو در بخش‌ها</span>
+              <kbd className="adm-kbd">⌘K</kbd>
+            </button>
+            <span className="adm-locale"><LocaleToggle /></span>
+            {needTwoFactor && (
+              <Link href="/profile/security" className="adm-btn" data-size="sm" data-variant="ghost" title={tr('adminTwoFaWarning')}>
+                <IconShield size={14} />
+              </Link>
+            )}
+          </div>
+        </header>
+
+        <main id="main" className="adm-content">
+          {session.ready && (
+            <header className="adm-page-head">
+              <div style={{ minWidth: 0 }}>
+                <h1 className="adm-page-title">{currentTitle}</h1>
+                {PAGE_DESCRIPTIONS[pathname] && <p className="adm-page-desc">{PAGE_DESCRIPTIONS[pathname]}</p>}
+              </div>
+            </header>
+          )}
+          {msg && (
+            <div className="adm-toast" role="status" aria-live="polite">
+              <span className="adm-dot" data-tone="ok" />
+              <span style={{ flex: 1 }}>{msg}</span>
+              <button type="button" className="adm-btn" data-size="sm" data-variant="ghost" onClick={() => setMsg('')} aria-label="بستن">
+                ✕
+              </button>
             </div>
           )}
-          {msg && <p style={msgStyle} role="status" aria-live="polite">{msg}</p>}
           {needTwoFactor && (
-            <div style={twoFaBannerStyle} role="status" aria-live="polite">
-              <span>{twoFaText}</span>
-              <Link href="/profile/security" style={{ color: 'var(--accent)', fontWeight: 700 }}>
-                {twoFaLink}
-              </Link>
+            <div className="adm-alert" data-tone="warn" role="status">
+              <IconShield size={16} />
+              <span style={{ flex: 1 }}>{tr('adminTwoFaWarning')}</span>
+              <Link href="/profile/security" className="adm-btn" data-size="sm">{tr('adminTwoFaLink')}</Link>
             </div>
           )}
           {session.anonymous ? (
-            <p style={{ color: 'var(--muted)' }}>{tr('adminNeedsLogin')}</p>
+            <div className="adm-empty">
+              <strong>{tr('adminNeedsLogin')}</strong>
+            </div>
           ) : session.checking ? (
-            <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
+            <div style={{ display: 'grid', gap: 10 }}>
+              <div className="adm-skeleton" style={{ height: 22, width: '35%' }} />
+              <div className="adm-skeleton" style={{ height: 120 }} />
+              <div className="adm-skeleton" style={{ height: 120 }} />
+            </div>
           ) : session.ready ? (
             children
           ) : (
             <ResourceMessage status={session.status} error={session.error} retry={session.retry} />
           )}
-          <p style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminFooter')}</p>
         </main>
       </div>
+
+      {paletteOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="پالت دستورات ادمین"
+          onClick={() => setPaletteOpen(false)}
+          style={{
+            position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(0,0,0,0.66)',
+            display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: '12vh',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14,
+              padding: 12, width: 'min(520px, 92vw)', boxShadow: '0 24px 70px rgba(0,0,0,0.6)',
+            }}
+          >
+            <div className="adm-inline" style={{ marginBottom: 8 }}>
+              <IconSearch size={15} />
+              <input
+                autoFocus
+                type="text"
+                value={paletteQuery}
+                onChange={(e) => setPaletteQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && filteredItems[0]) {
+                    setPaletteOpen(false);
+                    router.push(filteredItems[0].item.href);
+                  }
+                }}
+                placeholder="رفتن به بخش… (Esc برای بستن)"
+                className="adm-input"
+                style={{ flex: 1 }}
+              />
+            </div>
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 300, overflowY: 'auto', display: 'grid', gap: 2 }}>
+              {filteredItems.map(({ item, group }) => (
+                <li key={item.id}>
+                  <Link
+                    href={item.href}
+                    onClick={() => setPaletteOpen(false)}
+                    className="adm-list-item"
+                    style={{ border: 0, background: pathname === item.href ? 'var(--accent-soft)' : 'transparent' }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      <span className="adm-nav-icon"><NavIcon id={item.id} /></span>
+                      {tr(item.labelKey, item.params)}
+                    </span>
+                    <span style={{ color: 'var(--muted)', fontSize: 11.5 }}>{tr(group.titleKey)}</span>
+                  </Link>
+                </li>
+              ))}
+              {filteredItems.length === 0 && <li className="adm-hint" style={{ padding: '10px 12px' }}>موردی یافت نشد.</li>}
+            </ul>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

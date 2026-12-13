@@ -3,13 +3,14 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { btnGhost as btnGhostToken, btnSolid, pageWrap, sectionTitle, surface } from '@jamiomusic/ui';
+import { btnSolid, sectionTitle, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { toPlayerTrack, usePlayer } from '../../player';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
+import { EqualizerBars, IconPlay, IconRadio } from '../../components/Icons';
 import { relativeTime } from '../../relative-time';
-import { localeTag } from '@jamiomusic/core';
+import { formatDuration, localeTag } from '@jamiomusic/core';
 
 interface RadioTrack {
   id: string;
@@ -57,9 +58,9 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
   }
 
   return (
-    <main id="main" style={wrap}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <Link href={id ? `/u/${encodeURIComponent(id)}` : '/'} style={btnGhost}>
+    <main id="main" className="jm-page">
+      <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
+        <Link href={id ? `/u/${encodeURIComponent(id)}` : '/'} className="jm-ctl">
           ← بازگشت به پروفایل
         </Link>
         <LocaleToggle />
@@ -72,19 +73,19 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
 
       {status === 'ok' && data && (
         <>
-          <header style={hero}>
+          <header className="jm-detail" style={{ alignItems: 'center' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
               <Image
                 src={data.nowPlaying?.coverUrl || '/icon.svg'}
                 alt=""
-                width={96}
-                height={96}
+                width={120}
+                height={120}
                 unoptimized
-                style={{ borderRadius: 12, objectFit: 'cover', background: 'var(--border)' }}
+                style={{ borderRadius: 14, objectFit: 'cover', background: 'var(--border)', flexShrink: 0, boxShadow: '0 12px 28px rgba(0,0,0,0.4)' }}
               />
               <div style={{ flex: 1, minWidth: 200 }}>
                 <div style={{ fontSize: 12, color: data.nowPlaying?.isLive ? 'var(--accent)' : 'var(--muted)', fontWeight: 700 }}>
-                  {data.nowPlaying?.isLive ? '● در حال پخش زنده' : '📻 ایستگاه رادیوی شخصی'}
+                  {data.nowPlaying?.isLive ? '● در حال پخش زنده' : (<><IconRadio size={16} /> ایستگاه رادیوی شخصی</>)}
                 </div>
                 <h1 style={{ margin: '4px 0', fontSize: 26 }}>رادیو {data.user.displayName}</h1>
                 {data.nowPlaying ? (
@@ -100,8 +101,8 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
                   </p>
                 )}
                 {data.recentTracks.length > 0 && (
-                  <button type="button" style={btn} onClick={tuneIn}>
-                    ▶ هم‌شنوایی و پخش ایستگاه ({data.recentTracks.length})
+                  <button type="button" style={{ ...btn, borderRadius: 999 }} onClick={tuneIn}>
+                    <IconPlay size={16} /> هم‌شنوایی و پخش ایستگاه ({data.recentTracks.length})
                   </button>
                 )}
               </div>
@@ -111,44 +112,55 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
           {data.recentTracks.length > 0 && (
             <section style={card}>
               <h2 style={h2}>قطعات اخیر ایستگاه</h2>
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
-                {data.recentTracks.map((track, idx) => (
-                  <li key={track.id} style={row}>
-                    <Image
-                      src={track.coverUrl || '/icon.svg'}
-                      alt=""
-                      width={40}
-                      height={40}
-                      unoptimized
-                      style={{ borderRadius: 6, objectFit: 'cover', background: 'var(--border)' }}
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {track.title}
+              <ul className="jm-list">
+                {data.recentTracks.map((track, idx) => {
+                  const active = player.current?.id === track.id;
+                  return (
+                    <li key={track.id} className="jm-row" data-active={active ? 'true' : undefined}>
+                      <Image
+                        src={track.coverUrl || '/icon.svg'}
+                        alt=""
+                        width={44}
+                        height={44}
+                        unoptimized
+                        className="jm-row-art"
+                      />
+                      <div className="jm-row-main">
+                        <span className="jm-row-title">
+                          <span>{track.title}</span>
+                          {active && <EqualizerBars active={player.state.playing} />}
+                        </span>
+                        <span className="jm-row-sub">
+                          {track.artistName}
+                          {track.genre ? ` · ${track.genre}` : ''}
+                          {' · '}
+                          {relativeTime(track.playedAt, localeTag(locale))}
+                        </span>
                       </div>
-                      <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                        {track.artistName} · {relativeTime(track.playedAt, localeTag(locale))}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      style={btnGhost}
-                      onClick={() => {
-                        const queue = data.recentTracks.map((t) => toPlayerTrack({
-                          id: t.id,
-                          title: t.title,
-                          artistName: t.artistName,
-                          coverUrl: t.coverUrl,
-                          streamUrl: t.streamUrl,
-                          duration: t.duration,
-                        }));
-                        player.playQueue(queue, idx);
-                      }}
-                    >
-                      ▶ پخش
-                    </button>
-                  </li>
-                ))}
+                      {track.duration ? (
+                        <span className="jm-row-dur" dir="ltr">{formatDuration(track.duration, locale)}</span>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="jm-ctl jm-ctl-icon"
+                        aria-label={`${tr('play')}: ${track.title}`}
+                        onClick={() => {
+                          const queue = data.recentTracks.map((t) => toPlayerTrack({
+                            id: t.id,
+                            title: t.title,
+                            artistName: t.artistName,
+                            coverUrl: t.coverUrl,
+                            streamUrl: t.streamUrl,
+                            duration: t.duration,
+                          }));
+                          player.playQueue(queue, idx);
+                        }}
+                      >
+                        <IconPlay size={16} />
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
@@ -158,17 +170,6 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
   );
 }
 
-const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 820 };
 const card: React.CSSProperties = { ...surface, padding: 16, marginBottom: 14 };
-const hero: React.CSSProperties = { ...surface, padding: 20, marginBottom: 14 };
 const h2 = sectionTitle;
 const btn = btnSolid;
-const btnGhost = btnGhostToken;
-const row: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 12,
-  padding: '8px 10px',
-  borderRadius: 10,
-  border: '1px solid var(--border)',
-};

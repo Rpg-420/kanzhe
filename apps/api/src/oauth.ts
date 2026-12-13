@@ -22,6 +22,17 @@ import { prisma } from './db';
 import { createSession, hashPassword } from './auth';
 import { requirePermission } from './acl';
 import { safeRequestOrigin } from './lib/origin';
+import { getConfigFlag } from './config';
+import { openSecretSafe, sealSecret, secretsAtRestEnabled } from './lib/secrets';
+
+/**
+ * Config rows that hold credentials rather than display strings: they are sealed
+ * before they reach the database and opened again on read (see lib/secrets.ts).
+ * Keeping the list in one place means a new provider is one line here instead of
+ * a search for every `auth.` read. Ids, usernames and redirect URIs are not
+ * secrets and stay readable.
+ */
+const SECRET_CONFIG_KEYS = new Set(['auth.googleClientSecret', 'auth.telegramBotToken', 'auth.githubClientSecret']);
 
 export const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 /** Fixed token endpoint — never taken from a query parameter or a redirect. */
@@ -59,12 +70,14 @@ export interface OAuthStatePayload {
   exp: number;
   nonce: string;
   cid: string;
+  redirect?: string;
 }
 
 export interface CreateStateOptions {
   now?: number;
   nonce?: string;
   clientId?: string;
+  redirect?: string;
 }
 
 export interface VerifyStateOptions {
@@ -86,6 +99,7 @@ export function createOAuthState(secret: string, options: CreateStateOptions = {
     exp: now + OAUTH_STATE_TTL_MS,
     nonce: options.nonce ?? crypto.randomBytes(16).toString('hex'),
     cid: options.clientId ?? '',
+    ...(options.redirect ? { redirect: options.redirect } : {}),
   };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return `${body}.${sign(body, secret)}`;
@@ -153,11 +167,11 @@ export function buildGithubAuthorizeUrl(input: {
 
 /** When no explicit redirect URI is configured, derive it from the request. */
 export function deriveRedirectUri(
-  input: { protocol?: string; host?: string | string[] },
+  input: { protocol?: string; host?: string | string[]; forwardedHost?: string | string[]; forwardedProto?: string | string[] },
   configured?: string | null,
 ): string {
   if (configured) return configured;
-  return `${safeRequestOrigin({ protocol: input.protocol, host: input.host })}${GITHUB_CALLBACK_PATH}`;
+  return `${safeRequestOrigin(input)}${GITHUB_CALLBACK_PATH}`;
 }
 
 interface GithubEmailRecord {
@@ -254,34 +268,87 @@ export async function fetchGithubIdentity(
 // ── routes ─────────────────────────────────────────────────────────────────
 
 export async function registerOAuthRoutes(app: FastifyInstance) {
+  const seenTelegramAuths = new Map<string, number>();
+
+  function safeClientRedirect(raw: unknown): string | undefined {
+    if (typeof raw !== 'string') return undefined;
+    const val = raw.trim();
+    if (!val) return undefined;
+    if (/^jamiomusic:\/\/[a-z0-9._-]+$/i.test(val)) return val;
+    if (val.startsWith('/') && !val.startsWith('//')) return val;
+    try {
+      const parsed = new URL(val);
+      const allowed = (process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3100,http://127.0.0.1:3000,http://127.0.0.1:3100')
+        .split(',')
+        .map((o) => o.trim().replace(/\/$/, ''))
+        .filter(Boolean);
+      const publicOrigin = process.env.PUBLIC_ORIGIN?.trim().replace(/\/$/, '');
+      const webOrigin = process.env.NEXT_PUBLIC_WEB_URL?.trim().replace(/\/$/, '');
+      if (publicOrigin) allowed.push(publicOrigin);
+      if (webOrigin) allowed.push(webOrigin);
+      if (allowed.includes(parsed.origin)) return parsed.toString();
+    } catch { /* ignore */ }
+    return undefined;
+  }
+
+  function appendToken(target: string, token: string): string {
+    const sep = target.includes('?') ? '&' : '?';
+    return `${target}${sep}token=${encodeURIComponent(token)}`;
+  }
+
   /** Public capability probe so the client can hide the sign-in button. */
-  app.get('/api/v1/auth/oauth/status', async () => oauthStatus());
+  app.get('/api/v1/auth/oauth/status', async () => {
+    const s = await loadAuthSettings();
+    const enabled = Boolean(s.githubClientId && s.githubClientSecret);
+    return { enabled, provider: enabled ? ('github' as const) : null };
+  });
 
   app.get('/api/v1/auth/oauth/github', async (req, reply) => {
-    const config = oauthConfig();
-    if (!config) return reply.code(503).send({ error: OAUTH_DISABLED_ERROR });
-    const state = createOAuthState(config.clientSecret, { clientId: config.clientId });
-    const redirectUri = deriveRedirectUri({ protocol: req.protocol, host: req.headers.host }, config.redirectUri);
-    const url = buildGithubAuthorizeUrl({ clientId: config.clientId, state, redirectUri });
+    const s = await loadAuthSettings();
+    if (!s.githubClientId || !s.githubClientSecret) return reply.code(503).send({ error: OAUTH_DISABLED_ERROR });
+    const q = (req.query ?? {}) as { redirect?: unknown };
+    const redirect = safeClientRedirect(q.redirect);
+    const state = createOAuthState(s.githubClientSecret, { clientId: s.githubClientId, redirect });
+    const redirectUri = deriveRedirectUri(
+      {
+        protocol: req.protocol,
+        host: req.headers.host,
+        forwardedHost: req.headers['x-forwarded-host'],
+        forwardedProto: req.headers['x-forwarded-proto'],
+      },
+      s.githubRedirectUri,
+    );
+    const url = buildGithubAuthorizeUrl({ clientId: s.githubClientId, state, redirectUri });
     return reply.redirect(url, 302);
   });
 
   app.get('/api/v1/auth/oauth/github/callback', async (req, reply) => {
-    const config = oauthConfig();
-    if (!config) return reply.code(503).send({ error: OAUTH_DISABLED_ERROR });
+    const s = await loadAuthSettings();
+    if (!s.githubClientId || !s.githubClientSecret) return reply.code(503).send({ error: OAUTH_DISABLED_ERROR });
 
     const { code, state } = (req.query ?? {}) as { code?: unknown; state?: unknown };
-    const verified = verifyOAuthState(state, config.clientSecret, { clientId: config.clientId });
+    const verified = verifyOAuthState(state, s.githubClientSecret, { clientId: s.githubClientId });
     if (!verified.ok) return reply.code(400).send({ error: verified.error });
     if (typeof code !== 'string' || !code) return reply.code(400).send({ error: 'missing oauth code' });
 
-    const redirectUri = deriveRedirectUri({ protocol: req.protocol, host: req.headers.host }, config.redirectUri);
-    const identity = await fetchGithubIdentity({ ...config, redirectUri }, code);
+    const redirectUri = deriveRedirectUri(
+      {
+        protocol: req.protocol,
+        host: req.headers.host,
+        forwardedHost: req.headers['x-forwarded-host'],
+        forwardedProto: req.headers['x-forwarded-proto'],
+      },
+      s.githubRedirectUri,
+    );
+    const identity = await fetchGithubIdentity({ clientId: s.githubClientId, clientSecret: s.githubClientSecret, redirectUri }, code);
     if (!identity.ok) return reply.code(identity.status).send({ error: identity.error });
 
     const email = identity.email.toLowerCase();
     let user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
     if (!user) {
+      if (!(await getConfigFlag('registrationEnabled', true))) {
+        return reply.code(403).send({ error: 'ثبت‌نام در حال حاضر غیرفعال است.' });
+      }
       // Two first-time callbacks for the same email can race. The unique
       // constraint is the arbiter: if another request won, read that row
       // instead of answering 500 with a raw Prisma error.
@@ -304,6 +371,9 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       }
     }
     const { token, expiresAt } = await createSession(user.id);
+    if (verified.payload.redirect) {
+      return reply.redirect(appendToken(verified.payload.redirect, token), 302);
+    }
     return { token, expiresAt: expiresAt.toISOString(), user: { id: user.id, email } };
   });
 
@@ -319,18 +389,38 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       'auth.githubClientSecret',
     ];
     const rows = await prisma.config.findMany({ where: { key: { in: keys } } }).catch(() => []);
-    const map = new Map(rows.map((r) => [r.key, r.value]));
+    // A sealed row that will not open (key missing or rotated) must not take the
+    // public login screen down: it degrades to "not set" here, and the admin
+    // surface reports which row is unreadable instead of quietly hiding a
+    // provider that the operator believes is enabled.
+    const unreadableSecretKeys: string[] = [];
+    const map = new Map(
+      rows.map((r) => {
+        if (!SECRET_CONFIG_KEYS.has(r.key)) return [r.key, r.value] as const;
+        const opened = openSecretSafe(r.value);
+        if (opened === null) unreadableSecretKeys.push(r.key);
+        return [r.key, opened ?? ''] as const;
+      }),
+    );
     const googleClientId = (map.get('auth.googleClientId') || process.env.GOOGLE_CLIENT_ID || '').trim();
     const googleClientSecret = (map.get('auth.googleClientSecret') || process.env.GOOGLE_CLIENT_SECRET || '').trim();
     const googleRedirectUri = (map.get('auth.googleRedirectUri') || process.env.GOOGLE_OAUTH_REDIRECT_URI || '').trim();
     const telegramBotToken = (map.get('auth.telegramBotToken') || process.env.TELEGRAM_BOT_TOKEN || '').trim();
     const telegramBotUsername = (map.get('auth.telegramBotUsername') || process.env.TELEGRAM_BOT_USERNAME || '').trim();
+    const envGithub = oauthConfig();
+    const githubClientId = (map.get('auth.githubClientId') || envGithub?.clientId || '').trim();
+    const githubClientSecret = (map.get('auth.githubClientSecret') || envGithub?.clientSecret || '').trim();
+    const githubRedirectUri = envGithub?.redirectUri ?? null;
     return {
       googleClientId,
       googleClientSecret,
       googleRedirectUri,
       telegramBotToken,
       telegramBotUsername,
+      githubClientId,
+      githubClientSecret,
+      githubRedirectUri,
+      unreadableSecretKeys,
     };
   }
 
@@ -339,7 +429,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     const s = await loadAuthSettings();
     return {
       google: Boolean(s.googleClientId && s.googleClientSecret),
-      github: oauthConfig() !== null,
+      github: Boolean(s.githubClientId && s.githubClientSecret),
       telegram: Boolean(s.telegramBotToken && s.telegramBotUsername),
       telegramBotUsername: s.telegramBotUsername || null,
     };
@@ -349,15 +439,18 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/auth-settings', async (req, reply) => {
     if (!(await requirePermission(req, 'config', 'read'))) return reply.code(403).send({ error: 'forbidden' });
     const s = await loadAuthSettings();
-    const gh = oauthConfig();
     return {
       googleClientId: s.googleClientId,
       googleClientSecretSet: Boolean(s.googleClientSecret),
       googleRedirectUri: s.googleRedirectUri,
       telegramBotUsername: s.telegramBotUsername,
       telegramBotTokenSet: Boolean(s.telegramBotToken),
-      githubClientId: gh?.clientId ?? '',
-      githubClientSecretSet: Boolean(gh?.clientSecret),
+      githubClientId: s.githubClientId,
+      githubClientSecretSet: Boolean(s.githubClientSecret),
+      // Visible so an install can tell whether new secrets land encrypted
+      // (JAMIO_SECRET_KEY set) and whether an old one stopped opening.
+      secretsEncryptedAtRest: secretsAtRestEnabled(),
+      unreadableSecretKeys: s.unreadableSecretKeys,
     };
   });
 
@@ -378,7 +471,11 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       if (typeof body[prop] === 'string') {
         const val = body[prop] as string;
         // Skip masked secret placeholders if untouched
-        if (val.trim() !== '••••••••') updates.push([dbKey, val.trim()]);
+        if (val.trim() === '••••••••') continue;
+        const clean = val.trim();
+        // Credentials are sealed at rest; ids and redirect URIs stay readable so
+        // an operator can still diff them in the admin UI.
+        updates.push([dbKey, SECRET_CONFIG_KEYS.has(dbKey) ? sealSecret(clean) : clean]);
       }
     }
     await Promise.all(
@@ -399,8 +496,15 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     if (!s.googleClientId || !s.googleClientSecret) {
       return reply.code(503).send({ error: 'ورود با گوگل در تنظیمات ادمین پیکربندی نشده است.' });
     }
-    const state = createOAuthState(s.googleClientSecret, { clientId: s.googleClientId });
-    const origin = safeRequestOrigin({ protocol: req.protocol, host: req.headers.host });
+    const q = (req.query ?? {}) as { redirect?: unknown };
+    const redirect = safeClientRedirect(q.redirect);
+    const state = createOAuthState(s.googleClientSecret, { clientId: s.googleClientId, redirect });
+    const origin = safeRequestOrigin({
+      protocol: req.protocol,
+      host: req.headers.host,
+      forwardedHost: req.headers['x-forwarded-host'],
+      forwardedProto: req.headers['x-forwarded-proto'],
+    });
     const redirectUri = s.googleRedirectUri || `${origin}/api/v1/auth/oauth/google/callback`;
     const params = new URLSearchParams({
       client_id: s.googleClientId,
@@ -424,7 +528,12 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     if (!verified.ok) return reply.code(400).send({ error: verified.error });
     if (typeof code !== 'string' || !code) return reply.code(400).send({ error: 'کد تایید گوگل ارسال نشده است.' });
 
-    const origin = safeRequestOrigin({ protocol: req.protocol, host: req.headers.host });
+    const origin = safeRequestOrigin({
+      protocol: req.protocol,
+      host: req.headers.host,
+      forwardedHost: req.headers['x-forwarded-host'],
+      forwardedProto: req.headers['x-forwarded-proto'],
+    });
     const redirectUri = s.googleRedirectUri || `${origin}/api/v1/auth/oauth/google/callback`;
 
     const tokenRes = await undiciFetch('https://oauth2.googleapis.com/token', {
@@ -448,36 +557,165 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     if (!userRes.ok) return reply.code(502).send({ error: 'دریافت پروفایل گوگل ناموفق بود.' });
     const profile = (await userRes.json()) as { id?: string; email?: string; name?: string; verified_email?: boolean };
     if (!profile.email || !profile.id) return reply.code(400).send({ error: 'ایمیل گوگل در دسترس نیست.' });
+    if (profile.verified_email !== true) {
+      return reply.code(400).send({ error: 'ایمیل حساب گوگل تأیید شده نیست.' });
+    }
 
     const email = profile.email.toLowerCase();
+    // Match the provider id first. Matching a pre-existing account by *email* and
+    // then attaching `googleId` lets anyone pre-register a victim's address with a
+    // password they know; the victim's next Google sign-in would land inside the
+    // attacker's account (pre-hijack). Linking by email is therefore refused.
     let user = await prisma.user.findFirst({
-      where: { OR: [{ googleId: profile.id }, { email }] },
-      select: { id: true, email: true, username: true, displayName: true, role: true },
+      where: { googleId: profile.id },
+      select: { id: true, email: true, username: true, displayName: true, role: true, googleId: true },
     });
     if (!user) {
+      const byEmail = await prisma.user.findUnique({
+        where: { email },
+        select: { id: true, googleId: true, email: true, username: true, displayName: true, role: true },
+      });
+      if (byEmail && !byEmail.googleId) {
+        return reply.code(409).send({
+          error: 'این ایمیل قبلاً با رمز عبور ثبت شده است. ابتدا با رمز وارد شوید و از تنظیمات، ورود گوگل را وصل کنید.',
+        });
+      }
+      if (byEmail) user = byEmail;
+    }
+    if (!user) {
+      if (!(await getConfigFlag('registrationEnabled', true))) {
+        return reply.code(403).send({ error: 'ثبت‌نام در حال حاضر غیرفعال است.' });
+      }
       const baseUsername = email.split('@')[0]!.replace(/[^a-z0-9._-]/g, '').slice(0, 20) || 'user';
       const candidateUsername = `${baseUsername}_${crypto.randomBytes(2).toString('hex')}`;
-      user = await prisma.user.create({
-        data: {
-          email,
-          username: candidateUsername,
-          googleId: profile.id,
-          displayName: (profile.name ?? baseUsername).slice(0, 80),
-          passwordHash: await hashPassword(randomUnusablePassword()),
-          role: 'user',
-        },
-        select: { id: true, email: true, username: true, displayName: true, role: true },
-      });
-    } else {
+      try {
+        user = await prisma.user.create({
+          data: {
+            email,
+            username: candidateUsername,
+            googleId: profile.id,
+            displayName: (profile.name ?? baseUsername).slice(0, 80),
+            passwordHash: await hashPassword(randomUnusablePassword()),
+            role: 'user',
+          },
+          select: { id: true, email: true, username: true, displayName: true, role: true, googleId: true },
+        });
+      } catch (err) {
+        if ((err as { code?: string }).code !== 'P2002') throw err;
+        user = await prisma.user.findFirst({
+          where: { googleId: profile.id },
+          select: { id: true, email: true, username: true, displayName: true, role: true, googleId: true },
+        });
+        if (!user) throw err;
+      }
+    } else if (!user.googleId) {
+      // Unreachable with the guard above unless the row was created between the two
+      // queries; keep it explicit rather than silently attaching.
       await prisma.user.update({ where: { id: user.id }, data: { googleId: profile.id } }).catch(() => undefined);
     }
 
+    if (!user) return reply.code(500).send({ error: 'ورود گوگل ناتمام ماند.' });
     const { token } = await createSession(user.id);
-    const { redirect } = (req.query ?? {}) as { redirect?: string };
-    if (redirect && /^jamiomusic:\/\//i.test(redirect)) {
-      return reply.redirect(`${redirect}?token=${encodeURIComponent(token)}`, 302);
+    const redirect = verified.payload.redirect ?? safeClientRedirect((req.query as { redirect?: unknown })?.redirect);
+    if (redirect) {
+      return reply.redirect(appendToken(redirect, token), 302);
     }
     return { token, user };
+  });
+
+  // ── Telegram Login Widget Page (for Web & Mobile deep-link flow) ───────────
+  app.get('/api/v1/auth/telegram/widget', async (req, reply) => {
+    const s = await loadAuthSettings();
+    if (!s.telegramBotToken || !s.telegramBotUsername) {
+      return reply.code(503).type('text/html; charset=utf-8').send(
+        '<!doctype html><html dir="rtl" lang="fa"><body style="font-family:sans-serif;background:#0a0f12;color:#eef2f3;display:grid;place-items:center;min-height:100vh"><p>ورود با تلگرام در تنظیمات ادمین پیکربندی نشده است.</p></body></html>',
+      );
+    }
+    const { redirect } = (req.query ?? {}) as { redirect?: string };
+    const rawRedirect = typeof redirect === 'string' ? redirect.trim() : '';
+    const isMobile = rawRedirect === 'mobile';
+    let safeWebRedirect = '/';
+    if (!isMobile && rawRedirect) {
+      if (rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
+        safeWebRedirect = rawRedirect;
+      } else {
+        try {
+          const parsedRedir = new URL(rawRedirect);
+          const allowedOrigin = new URL(process.env.PUBLIC_ORIGIN || 'https://kanzhe.ir').origin;
+          if (parsedRedir.origin === allowedOrigin) safeWebRedirect = parsedRedir.toString();
+        } catch { /* ignore invalid redirect */ }
+      }
+    }
+    const bot = s.telegramBotUsername.replace(/[^a-zA-Z0-9_]/g, '');
+
+    const html = `<!doctype html>
+<html dir="rtl" lang="fa">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ورود با تلگرام — Kanzhe Radio</title>
+  <style>
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#081012;color:#f1f5f4;font-family:system-ui,-apple-system,sans-serif;padding:20px}
+    .card{max-width:380px;width:100%;background:#101b1e;border:1px solid #1f3338;border-radius:18px;padding:28px 22px;text-align:center}
+    h1{font-size:19px;margin:0 0 8px}
+    p{font-size:13px;color:#93aba8;line-height:1.7;margin:0 0 20px}
+    #status{font-size:13px;color:#1db9a3;margin-top:14px;min-height:20px}
+    #fallback{display:none;margin-top:16px;font-size:12px;color:#f59e0b;line-height:1.7;background:rgba(245,158,11,.1);padding:10px;border-radius:10px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>ورود با تلگرام</h1>
+    <p>برای ورود به حساب Kanzhe Radio روی دکمه‌ی زیر بزنید و درخواست را در تلگرام تأیید کنید.</p>
+    <div id="widget-wrap">
+      <script async src="https://telegram.org/js/telegram-widget.js?22"
+        data-telegram-login="${bot}"
+        data-size="large"
+        data-radius="12"
+        data-request-access="write"
+        data-onauth="onTelegramAuth(user)"></script>
+    </div>
+    <div id="status"></div>
+    <div id="fallback">اگر دکمه‌ی تلگرام نمایش داده نشد: ۱) در ایران برای لود شدن اسکریپت <code>telegram.org</code> فیلترشکن را روشن کنید، ۲) در <code>@BotFather</code> با دستور <code>/setdomain</code> دامنه‌ی <code>kanzhe.ir</code> را برای ربات <code>@${bot}</code> ثبت کنید.</div>
+  </div>
+  <script>
+    var isMobile = ${JSON.stringify(isMobile)};
+    var webRedirect = ${JSON.stringify(safeWebRedirect)};
+    setTimeout(function(){
+      var iframe = document.querySelector('#widget-wrap iframe');
+      if (!iframe) document.getElementById('fallback').style.display = 'block';
+    }, 4500);
+    window.onTelegramAuth = function(user) {
+      var st = document.getElementById('status');
+      st.textContent = 'در حال ورود…';
+      fetch('/api/v1/auth/telegram', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(user)
+      }).then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
+        .then(function(res){
+          if (!res.ok || !res.d || !res.d.token) {
+            st.style.color = '#ef4444';
+            st.textContent = (res.d && res.d.error) ? res.d.error : 'ورود ناموفق بود.';
+            return;
+          }
+          var tok = encodeURIComponent(res.d.token);
+          if (isMobile) {
+            window.location.href = 'kanzhe://auth?token=' + tok;
+          } else {
+            var sep = webRedirect.indexOf('?') === -1 ? '?' : '&';
+            window.location.href = webRedirect + sep + 'token=' + tok;
+          }
+        })
+        .catch(function(){
+          st.style.color = '#ef4444';
+          st.textContent = 'خطا در ارتباط با سرور.';
+        });
+    };
+  </script>
+</body>
+</html>`;
+    return reply.type('text/html; charset=utf-8').send(html);
   });
 
   // ── Telegram Login Widget Auth ──────────────────────────────────────────────
@@ -493,7 +731,8 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     if (!hash || !tgId || !authDate) {
       return reply.code(400).send({ error: 'اطلاعات ورود تلگرام ناقص است.' });
     }
-    if (Math.abs(Date.now() / 1000 - authDate) > 86_400) {
+    const nowSec = Date.now() / 1000;
+    if (Math.abs(nowSec - authDate) > 86_400) {
       return reply.code(401).send({ error: 'نشست تلگرام منقضی شده است.' });
     }
 
@@ -508,6 +747,20 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       return reply.code(401).send({ error: 'امضای امنیتی تلگرام نامعتبر است.' });
     }
 
+    const nowMs = Date.now();
+    for (const [seenKey, exp] of seenTelegramAuths) {
+      if (exp <= nowMs) seenTelegramAuths.delete(seenKey);
+    }
+    const replayKey = `${tgId}:${hash}`;
+    if (seenTelegramAuths.has(replayKey)) {
+      return reply.code(401).send({ error: 'این نشست تلگرام قبلاً استفاده شده است.' });
+    }
+    if (seenTelegramAuths.size >= 5000) {
+      const oldest = seenTelegramAuths.keys().next().value;
+      if (oldest !== undefined) seenTelegramAuths.delete(oldest);
+    }
+    seenTelegramAuths.set(replayKey, nowMs + 86_400_000);
+
     const tgUsername = typeof data.username === 'string' ? data.username.trim().toLowerCase() : null;
     const displayName = [data.first_name, data.last_name].filter((v) => typeof v === 'string' && v.trim()).join(' ').trim()
       || tgUsername
@@ -518,21 +771,35 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       select: { id: true, email: true, username: true, displayName: true, role: true },
     });
     if (!user) {
+      if (!(await getConfigFlag('registrationEnabled', true))) {
+        return reply.code(403).send({ error: 'ثبت‌نام در حال حاضر غیرفعال است.' });
+      }
       const syntheticEmail = `tg_${tgId}@telegram.jamiomusic.local`;
-      const candidateUsername = tgUsername && /^[a-z0-9._-]{3,32}$/.test(tgUsername)
+      const baseUsername = tgUsername && /^[a-z0-9._-]{3,32}$/.test(tgUsername)
         ? tgUsername
         : `tg_${tgId}`;
-      user = await prisma.user.create({
-        data: {
-          email: syntheticEmail,
-          username: candidateUsername,
-          telegramId: tgId,
-          displayName: displayName.slice(0, 80),
-          passwordHash: await hashPassword(randomUnusablePassword()),
-          role: 'user',
-        },
-        select: { id: true, email: true, username: true, displayName: true, role: true },
-      });
+      const existingUsername = await prisma.user.findUnique({ where: { username: baseUsername }, select: { id: true } });
+      const candidateUsername = existingUsername ? `tg_${tgId}_${crypto.randomBytes(2).toString('hex')}` : baseUsername;
+      try {
+        user = await prisma.user.create({
+          data: {
+            email: syntheticEmail,
+            username: candidateUsername,
+            telegramId: tgId,
+            displayName: displayName.slice(0, 80),
+            passwordHash: await hashPassword(randomUnusablePassword()),
+            role: 'user',
+          },
+          select: { id: true, email: true, username: true, displayName: true, role: true },
+        });
+      } catch (err) {
+        if ((err as { code?: string }).code !== 'P2002') throw err;
+        user = await prisma.user.findUnique({
+          where: { telegramId: tgId },
+          select: { id: true, email: true, username: true, displayName: true, role: true },
+        });
+        if (!user) throw err;
+      }
     }
     const { token } = await createSession(user.id);
     return { token, user };

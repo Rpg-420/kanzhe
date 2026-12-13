@@ -4,10 +4,13 @@ import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
 import {
   SERIES_DAYS,
+  appTimeZone,
   assembleDashboard,
   dayKey,
   fillDays,
   groupPlayEventsByDay,
+  monthKey,
+  startOfMonth,
   loadDbFacts,
   registerMetricsDetailRoutes,
   startOfToday,
@@ -20,6 +23,22 @@ import { WEBHOOK_DLQ_WHERE } from './webhooks';
 import { MAX_DELIVERY_ATTEMPTS } from './retry';
 
 const NOW = new Date(2026, 10, 21, 15, 45, 30); // 2026-11-21, local time
+
+/**
+ * Pin the process timezone for one test and hand back the undo.
+ *
+ * Restoring with `process.env.TZ = saved` is a trap: when the variable was
+ * never set, that writes the literal string "undefined", which Intl reports as
+ * `Etc/Unknown` and Postgres rejects with `22023` — poisoning every later test
+ * in the file (and the SQL bucket check with it).
+ */
+function pinTimeZone(): () => void {
+  const saved = process.env.TZ;
+  return () => {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  };
+}
 
 /** A DB seam that fails loudly; only the methods an override supplies answer. */
 function makeDb(overrides: Partial<MetricsDb> = {}): MetricsDb {
@@ -73,9 +92,8 @@ test('fillDays crosses month and year boundaries without shifting a bucket', () 
 });
 
 test('groupPlayEventsByDay buckets raw instants into local days, agreeing with fillDays (non-UTC TZ)', (t) => {
-  const originalTz = process.env.TZ;
-  t.after(() => { process.env.TZ = originalTz; });
-  process.env.TZ = 'Asia/Tehran'; // UTC+03:30, no DST
+  const restoreTz = pinTimeZone(); // UTC+03:30, no DST
+  t.after(restoreTz);
 
   // All three instants are 2026-05-01 in UTC; the last two cross Iranian
   // midnight. A UTC SQL date_trunc would report one bucket of three here.
@@ -218,4 +236,107 @@ test('GET /api/v1/admin/metrics/dashboard answers 503 when a DB read fails', asy
   const res = await app.inject({ method: 'GET', url: '/api/v1/admin/metrics/dashboard' });
   assert.equal(res.statusCode, 503);
   assert.deepEqual(res.json(), { error: 'سرویس موقتاً در دسترس نیست؛ دوباره تلاش کن.' });
+});
+
+test('the SQL day buckets agree with the local calendar days dayKey() produces', async (t) => {
+  if (!process.env.DATABASE_URL) return t.skip('needs DATABASE_URL');
+  const [{ prisma }, { prismaMetricsDb }] = await Promise.all([import('./db'), import('./metrics-detail')]);
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+  } catch {
+    return t.skip('database unreachable');
+  }
+  // `AT TIME ZONE ${tz}` alone treated the stored instant as local wall time and
+  // shifted every bucket by the zone offset, so the dashboard series disagreed
+  // with `playsToday`. Both sides must name the same days.
+  //
+  // node:test runs files in parallel processes and the other suites keep writing
+  // PlayEvents, so the two reads below can straddle an insert. Re-read the row
+  // count afterwards and start over if the snapshot moved; the assertion is
+  // about the two *computations* agreeing on one snapshot.
+  // The comparison below is only about *earlier* days, and the fixture database
+  // is schema-only — an assertion on the seed would be vacuous, and waiting for
+  // some other suite to leave a track behind makes this check optional. Plant a
+  // throwaway track with three plays from three days ago instead: the fixture is
+  // ours, and deleting the track takes its plays with it.
+  const track = await prisma.track.create({
+    data: {
+      slug: `metrics-day-plant-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+      title: 'Day bucket fixture',
+      artistName: 'Day bucket fixture',
+      streamUrl: 'https://example.invalid/day-bucket-fixture.mp3',
+    },
+    select: { id: true },
+  });
+  t.after(async () => {
+    await prisma.track.deleteMany({ where: { id: track.id } });
+  });
+  const plantedAt = startOfToday();
+  plantedAt.setDate(plantedAt.getDate() - 3);
+  plantedAt.setHours(21, 15, 0, 0);
+  for (let n = 0; n < 3; n += 1) {
+    await prisma.playEvent.create({ data: { trackId: track.id, playedAt: plantedAt } });
+  }
+
+  let rows: Array<{ playedAt: Date }> = [];
+  let buckets: Array<{ day: string; plays: number }> = [];
+  for (let attempt = 1; ; attempt += 1) {
+    [rows, buckets] = await Promise.all([
+      prisma.playEvent.findMany({ select: { playedAt: true } }),
+      prismaMetricsDb.playEventByDaySince(new Date(0)),
+    ]);
+    const settledCount = await prisma.playEvent.count();
+    if (settledCount === rows.length) break;
+    if (attempt >= 5) break; // a permanently busy database: assert on the last pair
+  }
+  // Other suites insert plays while this runs and node:test runs files in
+  // parallel, so today's bucket is racy by construction; every earlier day is
+  // stable and is what the old zone handling shifted.
+  const today = dayKey(new Date());
+  const settled = (points: readonly { day: string; plays: number }[]) =>
+    new Map(points.filter((point) => point.day < today).map((point) => [point.day, point.plays]));
+  const expected = settled(groupPlayEventsByDay(rows));
+  assert.equal(settled(buckets).size, expected.size, 'every settled day has a SQL bucket');
+  assert.ok(expected.size > 0, 'the planted earlier-day plays must survive into the comparison');
+  assert.deepEqual(settled(buckets), expected);
+});
+
+test('monthKey and startOfMonth follow the local calendar, not UTC', () => {
+  // The monthly recap bucketed by `getUTCMonth()`, whose boundary lands at 03:30
+  // Tehran time — so a listener's August plays after midnight on the 1st of
+  // Shahrivar were counted in the previous recap, or missed entirely.
+  const tehranAug31 = new Date(2026, 7, 31, 23, 30); // local 2026-08-31 23:30
+  assert.equal(monthKey(tehranAug31), '2026-08');
+  assert.equal(monthKey(new Date(2026, 8, 1, 0, 30)), '2026-09');
+  assert.equal(dayKey(startOfMonth(tehranAug31)), '2026-08-01');
+  const start = startOfMonth(tehranAug31);
+  assert.equal(start.getHours(), 0);
+  assert.equal(start.getMinutes(), 0);
+  // The clearest divergence: local Sept 1st, 00:30 in Tehran is still Aug 31st in
+  // UTC, and the UTC month key would have filed this play under 2026-08.
+  const justPastLocalMidnight = new Date(2026, 8, 1, 0, 30);
+  assert.equal(monthKey(justPastLocalMidnight), '2026-09');
+  const utcMonthKey = `${justPastLocalMidnight.getUTCFullYear()}-${String(
+    justPastLocalMidnight.getUTCMonth() + 1,
+  ).padStart(2, '0')}`;
+  // Only zones east of UTC put these two keys in different months; the point is
+  // that `monthKey` follows the local calendar either way.
+  if (justPastLocalMidnight.getTimezoneOffset() < 0) assert.equal(utcMonthKey, '2026-08');
+  else assert.equal(utcMonthKey, monthKey(justPastLocalMidnight));
+});
+
+test('appTimeZone refuses a zone name the database cannot resolve', () => {
+  const restore = pinTimeZone();
+  try {
+    process.env.TZ = 'Asia/Tehran';
+    assert.equal(appTimeZone(), 'Asia/Tehran');
+    // `process.env.TZ = undefined` is how a sloppy restore poisons the process.
+    process.env.TZ = String(undefined);
+    assert.equal(Intl.DateTimeFormat().resolvedOptions().timeZone, 'Etc/Unknown');
+    assert.equal(appTimeZone(), 'UTC');
+    process.env.TZ = 'Europe/Nowhere';
+    assert.equal(appTimeZone(), 'UTC');
+  } finally {
+    restore();
+  }
 });

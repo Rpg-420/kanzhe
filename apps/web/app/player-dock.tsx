@@ -3,15 +3,15 @@
 /**
  * Persistent transport bar — shown on every page that does not own a full player.
  *
- * The progress slider is a child component on purpose: the playhead ticks four
- * times a second and must not re-render the bar (or its buttons) with it.
+ * It is the same three-zone player as the home bar: what is playing, the
+ * transport with its seek and clocks, and the few actions worth a permanent
+ * seat. The chevron collapses it to a compact bar (cover + transport), and the
+ * queue drawer and the fullscreen player stay one click away.
  *
- * A small chevron toggles a compact "mini" mode: the dock shrinks to a narrow
- * bar with the cover, title and transport controls, while the seek bar and
- * secondary controls hide. Play/pause, previous and next are never lost, and
- * the expanded view stays the default.
+ * The clocks and the seek bar are separate components on purpose: the playhead
+ * ticks four times a second and must not re-render the bar or its buttons.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { usePlayer } from './player';
@@ -19,13 +19,52 @@ import { WaveformSeekBar } from './waveform-seek';
 import { useLocale } from './i18n';
 import { RadioButton } from './radio-button';
 import { accentVars, useCoverAccent } from './cover-color';
-import { SpectrumVisualizer } from './components/SpectrumVisualizer';
+import { SeekClock } from './components/SeekClock';
+import {
+  IconChevronDown,
+  IconChevronUp,
+  IconClose,
+  IconInfinity,
+  IconList,
+  IconMaximize,
+  IconNext,
+  IconPause,
+  IconPlay,
+  IconPrev,
+  IconRepeat,
+  IconShuffle,
+} from './components/Icons';
 
 export function PlayerDock() {
   const pathname = usePathname() ?? '/';
-  const { current, state, notice, endlessRadio, setEndlessRadio, toggle, next, prev, stop, preparingStream } = usePlayer();
-  const { t } = useLocale();
+  const {
+    current,
+    queue,
+    state,
+    notice,
+    endlessRadio,
+    setEndlessRadio,
+    toggle,
+    pause,
+    next,
+    prev,
+    playAt,
+    removeFromQueue,
+    setShuffle,
+    setRepeat,
+    preparingStream,
+  } = usePlayer();
+  const { t, locale } = useLocale();
+  // In an RTL page the row is mirrored, so the arrows must mirror with it: the
+  // button on the left advances (left-pointing glyph), the one on the right goes
+  // back (right-pointing glyph) — the same pairing the mobile player uses.
+  const rtl = locale === 'fa';
   const [mini, setMini] = useState(false);
+  // Dismissible: a transport bar that cannot be closed is a permanent banner.
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => { setHidden(false); }, [current?.id]);
+  const [showQueue, setShowQueue] = useState(false);
+  const [showFullscreen, setShowFullscreen] = useState(false);
   // Called before the early return below: hooks cannot follow a bail-out.
   const accent = useCoverAccent(current?.coverUrl ?? null);
 
@@ -33,116 +72,307 @@ export function PlayerDock() {
   const expandLabel = t('dockExpand');
 
   // Home already renders the full player; the room page renders its own transport.
-  if (!current || pathname === '/' || pathname.startsWith('/room')) return null;
+  // The admin panel is a workspace, not a listening surface: the dock stole a
+  // strip of every screen, and its waveform fetch was rate-limited (429) while
+  // an operator was reading a table.
+  if (!current || hidden || pathname === '/' || pathname.startsWith('/room') || pathname.startsWith('/admin')) return null;
+
+  const busy = preparingStream && state.playing;
+  const playLabel = busy ? t('preparingStream') : state.playing ? t('pause') : t('play');
+  const repeatLabel = `${t('repeatAction')}: ${state.repeat}`;
 
   return (
-    <div
-      className={mini ? 'jm-dock jm-dock-mini jm-liquid-glass' : 'jm-dock jm-liquid-glass'}
-      style={{ ...dock, ...(mini ? dockMini : null), ...accentVars(accent) }}
-      role="region"
-      aria-label={t('dockLabel')}
-    >
-      {/* Cover hosts are arbitrary (API media table); `unoptimized` keeps the
-          original URL instead of routing it through Next's host allow-list. */}
-      <Image
-        src={current.coverUrl ?? '/icon.svg'}
-        alt=""
-        width={mini ? 34 : 44}
-        height={mini ? 34 : 44}
-        unoptimized
-        loading="lazy"
-        style={mini ? { ...cover, ...coverMini } : cover}
-      />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center' }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={title}>{current.title}</div>
-            {!mini && (
-              <div style={muted}>
-                {preparingStream && state.playing ? `${current.artistName} — ${t('preparingStream')}` : current.artistName}
-              </div>
-            )}
+    <>
+      {showQueue && (
+        <div className="jm-glass-card" style={queueDrawerStyle} role="dialog" aria-label="صف پخش">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <strong style={{ fontSize: 14 }}>صف پخش ({queue.length})</strong>
+            <button type="button" onClick={() => setShowQueue(false)} className="jm-tbtn" aria-label="بستن صف">
+              <IconClose size={15} />
+            </button>
           </div>
-          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-            <button onClick={prev} data-jm-action="prev" style={iconBtn} aria-label={t('previousTrack')} title={t('previousTrack')}>⏮</button>
+          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
+            {queue.map((item, idx) => {
+              const active = item.id === current.id;
+              return (
+                <li
+                  key={`${item.id}-${idx}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 10,
+                    background: active ? 'color-mix(in srgb, var(--accent) 16%, transparent)' : 'transparent',
+                    border: active ? '1px solid var(--accent)' : '1px solid transparent',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => playAt(idx)}
+                    style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'none', border: 0, color: 'inherit', cursor: 'pointer', padding: 0 }}
+                  >
+                    <div style={{ fontSize: 13, fontWeight: active ? 700 : 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {item.title}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>{item.artistName}</div>
+                  </button>
+                  {!active && (
+                    <button
+                      type="button"
+                      onClick={() => removeFromQueue(item.id)}
+                      className="jm-tbtn"
+                      aria-label="حذف از صف"
+                      style={{ width: 28, height: 28 }}
+                    >
+                      <IconClose size={13} />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {showFullscreen && (
+        <div
+          className="jm-fs"
+          style={{ ...accentVars(accent), accentColor: 'var(--jm-cover-accent, var(--accent))' }}
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('nowPlaying')}
+        >
+          <div className="jm-fs-bg" style={{ backgroundImage: `url(${current.coverUrl ?? '/icon.svg'})` }} aria-hidden="true" />
+
+          <header className="jm-fs-top">
+            <span className="jm-badge">{t('nowPlaying')}</span>
+            <button type="button" onClick={() => setShowFullscreen(false)} className="jm-tbtn" autoFocus aria-label={t('close')} title={t('close')}>
+              <IconChevronDown size={20} />
+            </button>
+          </header>
+
+          <div className="jm-fs-body">
+            <section className="jm-fs-stage">
+              <div className="jm-fs-art-wrap">
+                <span className="jm-fs-art-glow" aria-hidden="true" />
+                {/* Cover hosts are arbitrary; `unoptimized` keeps the original URL. */}
+                <Image src={current.coverUrl ?? '/icon.svg'} alt="" width={380} height={380} unoptimized className="jm-fs-art" />
+              </div>
+              <div className="jm-fs-meta">
+                <h2 className="jm-fs-title">{current.title || '—'}</h2>
+                <p className="jm-fs-artist">{current.artistName || '—'}</p>
+              </div>
+            </section>
+
+            <aside className="jm-fs-side">
+              <div className="jm-fs-tabs">
+                <button type="button" className="jm-fs-tab" aria-selected="true">صف پخش ({queue.length})</button>
+              </div>
+              <div className="jm-fs-side-body">
+                <ul className="jm-exp-queue-list">
+                  {queue.map((item, idx) => (
+                    <li key={`${item.id}-${idx}`} className="jm-exp-queue-row" data-active={item.id === current.id ? 'true' : undefined}>
+                      <span className="jm-exp-queue-idx">{idx + 1}</span>
+                      <div className="jm-exp-queue-main">
+                        <button type="button" onClick={() => playAt(idx)} className="jm-exp-queue-title-text">{item.title}</button>
+                        <div className="jm-exp-queue-sub">{item.artistName}</div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </aside>
+          </div>
+
+          <footer className="jm-fs-bottom">
+            <div className="jm-fs-seek">
+              <SeekClock max={current.duration || 100} which="elapsed" className="jm-fs-time" />
+              <WaveformSeekBar
+                trackId={current.id}
+                max={current.duration || 100}
+                label={t('seekPosition')}
+                height={26}
+                style={{ flex: 1, minWidth: 0, accentColor: 'var(--jm-cover-accent, var(--accent))' }}
+              />
+              <SeekClock max={current.duration || 100} which="total" className="jm-fs-time" />
+            </div>
+            <div className="jm-fs-transport">
+              <button onClick={() => setShuffle(!state.shuffle)} aria-pressed={state.shuffle} className="jm-tbtn" aria-label={t('shuffleAction')} title={t('shuffleAction')}>
+                <IconShuffle size={19} />
+              </button>
+              <button onClick={prev} className="jm-tbtn" aria-label={t('previousTrack')} title={t('previousTrack')}>
+                {rtl ? <IconNext size={22} /> : <IconPrev size={22} />}
+              </button>
+              <button onClick={toggle} className="jm-tbtn jm-tbtn-play" aria-label={playLabel} title={playLabel} aria-busy={busy}>
+                {state.playing ? <IconPause size={26} /> : <IconPlay size={26} />}
+              </button>
+              <button onClick={next} className="jm-tbtn" aria-label={t('nextTrack')} title={t('nextTrack')}>
+                {rtl ? <IconPrev size={22} /> : <IconNext size={22} />}
+              </button>
+              <button
+                onClick={() => setRepeat(state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off')}
+                aria-pressed={state.repeat !== 'off'}
+                className="jm-tbtn"
+                aria-label={repeatLabel}
+                title={repeatLabel}
+              >
+                <IconRepeat size={19} />
+              </button>
+            </div>
+          </footer>
+        </div>
+      )}
+
+      <div
+        className={mini ? 'jm-player jm-player-mini' : 'jm-player'}
+        style={accentVars(accent)}
+        role="region"
+        aria-label={t('dockLabel')}
+      >
+        {/* ── What is playing ─────────────────────────────────────────────── */}
+        <div className="jm-player-info">
+          <button
+            type="button"
+            onClick={() => setShowFullscreen(true)}
+            className="jm-player-open"
+            title={t('fullscreen')}
+            aria-label={t('fullscreen')}
+          >
+            {/* Cover hosts are arbitrary (API media table); `unoptimized` keeps the
+                original URL instead of routing it through Next's host allow-list. */}
+            <Image
+              src={current.coverUrl ?? '/icon.svg'}
+              alt=""
+              width={mini ? 40 : 52}
+              height={mini ? 40 : 52}
+              unoptimized
+              loading="lazy"
+              className="jm-player-cover"
+            />
+            <span className="jm-player-text">
+              <span className="jm-player-title">{current.title || '—'}</span>
+              <span className="jm-player-artist">
+                {busy ? `${current.artistName} — ${t('preparingStream')}` : current.artistName}
+              </span>
+            </span>
+          </button>
+        </div>
+
+        {/* ── Transport, with the seek directly under it ──────────────────── */}
+        <div className="jm-player-center">
+          <div className="jm-player-transport">
+            <button
+              onClick={() => setShuffle(!state.shuffle)}
+              aria-pressed={state.shuffle}
+              data-jm-action="shuffle"
+              className="jm-tbtn jm-tbtn-alt"
+              aria-label={t('shuffleAction')}
+              title={t('shuffleAction')}
+            >
+              <IconShuffle size={17} />
+            </button>
+            <button onClick={prev} data-jm-action="prev" className="jm-tbtn" aria-label={t('previousTrack')} title={t('previousTrack')}>
+              {rtl ? <IconNext size={19} /> : <IconPrev size={19} />}
+            </button>
             <button
               onClick={toggle}
               data-jm-action="play-pause"
-              style={{ ...playBtn, opacity: preparingStream && state.playing ? 0.75 : 1 }}
-              aria-label={preparingStream && state.playing ? t('preparingStream') : state.playing ? t('pause') : t('play')}
-              title={preparingStream && state.playing ? t('preparingStream') : state.playing ? t('pause') : t('play')}
-              aria-busy={preparingStream && state.playing}
-            >{preparingStream && state.playing ? '◌' : state.playing ? '⏸' : '▶'}</button>
-            <button onClick={next} data-jm-action="next" style={iconBtn} aria-label={t('nextTrack')} title={t('nextTrack')}>⏭</button>
-            {/* The chevron toggles compact mode; transport stays in both states. */}
+              className="jm-tbtn jm-tbtn-play"
+              aria-label={playLabel}
+              title={playLabel}
+              aria-busy={busy}
+              style={busy ? { opacity: 0.75 } : undefined}
+            >
+              {state.playing ? <IconPause size={22} /> : <IconPlay size={22} />}
+            </button>
+            <button onClick={next} data-jm-action="next" className="jm-tbtn" aria-label={t('nextTrack')} title={t('nextTrack')}>
+              {rtl ? <IconPrev size={19} /> : <IconNext size={19} />}
+            </button>
             <button
-              onClick={() => setMini((v) => !v)}
-              style={iconBtn}
-              aria-label={mini ? expandLabel : collapseLabel}
-              title={mini ? expandLabel : collapseLabel}
-              aria-expanded={!mini}
-            >{mini ? '▴' : '▾'}</button>
-            {!mini && <RadioButton track={current} style={{ ...iconBtn, padding: '4px 8px' }} />}
-            {!mini && (
-              <button
-                type="button"
-                onClick={() => setEndlessRadio(!endlessRadio)}
-                style={{
-                  ...iconBtn,
-                  borderColor: endlessRadio ? 'var(--accent)' : 'var(--border)',
-                  color: endlessRadio ? 'var(--accent)' : 'var(--muted)',
-                }}
-                aria-pressed={endlessRadio}
-                title="رادیو هوشمند بی‌پایان"
-              >∞</button>
-            )}
-            <button onClick={stop} style={iconBtn} aria-label={t('closePlayer')} title={t('closePlayer')}>✕</button>
+              onClick={() => setRepeat(state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off')}
+              aria-pressed={state.repeat !== 'off'}
+              className="jm-tbtn jm-tbtn-alt"
+              aria-label={repeatLabel}
+              title={repeatLabel}
+            >
+              <IconRepeat size={17} />
+            </button>
           </div>
-        </div>
-        {!mini && (
-          <>
-            <div style={{ marginTop: 4 }}>
-              <SpectrumVisualizer barCount={24} height={20} color="var(--jm-cover-accent, var(--accent))" />
-            </div>
+          <div className="jm-player-seek">
+            <SeekClock max={current.duration || 100} which="elapsed" />
             <WaveformSeekBar
               trackId={current.id}
               max={current.duration || 100}
               label={t('seekPosition')}
-              height={24}
-              style={{ ...range, marginTop: 4 }}
+              height={22}
+              style={{ flex: 1, minWidth: 0, accentColor: 'var(--jm-cover-accent, var(--accent))' }}
             />
-            {notice && <div style={noticeStyle} role="status">{notice}</div>}
-          </>
-        )}
+            <SeekClock max={current.duration || 100} which="total" />
+          </div>
+        </div>
+
+        {/* ── The few actions worth a permanent seat ─────────────────────── */}
+        <div className="jm-player-side">
+          <button
+            type="button"
+            onClick={() => setShowQueue((v) => !v)}
+            aria-expanded={showQueue}
+            className="jm-tbtn"
+            aria-label="صف پخش"
+            title={`صف پخش (${queue.length})`}
+          >
+            <IconList size={17} />
+          </button>
+          <RadioButton track={current} style={{ padding: '6px 10px', fontSize: 13, width: 'auto' }} />
+          <button
+            type="button"
+            onClick={() => setEndlessRadio(!endlessRadio)}
+            aria-pressed={endlessRadio}
+            className="jm-tbtn"
+            aria-label="رادیو هوشمند بی‌پایان"
+            title="رادیو هوشمند بی‌پایان"
+          >
+            <IconInfinity size={18} />
+          </button>
+          <button onClick={() => setShowFullscreen(true)} className="jm-tbtn" aria-label={t('fullscreen')} title={t('fullscreen')}>
+            <IconMaximize size={17} />
+          </button>
+          <button
+            type="button"
+            onClick={() => { pause(); setHidden(true); }}
+            className="jm-tbtn"
+            aria-label={t('close')}
+            title={t('close')}
+          >
+            <IconClose size={16} />
+          </button>
+          {/* The chevron toggles compact mode; transport stays in both states. */}
+          <button
+            onClick={() => setMini((v) => !v)}
+            className="jm-tbtn"
+            aria-label={mini ? expandLabel : collapseLabel}
+            title={mini ? expandLabel : collapseLabel}
+            aria-expanded={!mini}
+          >
+            {mini ? <IconChevronUp size={17} /> : <IconChevronDown size={17} />}
+          </button>
+        </div>
+
+        {notice && <div style={noticeStyle} role="status">{notice}</div>}
       </div>
-    </div>
+    </>
   );
 }
 
-const dock: React.CSSProperties = {
-  position: 'fixed', insetInline: 12, bottom: 12, zIndex: 30,
-  background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14,
-  padding: '10px 14px', display: 'flex', gap: 12, alignItems: 'center',
-  boxShadow: '0 10px 34px rgba(0,0,0,.45)',
+const noticeStyle: React.CSSProperties = { gridColumn: '1 / -1', color: 'var(--accent)', fontSize: 12 };
+const queueDrawerStyle: React.CSSProperties = {
+  position: 'fixed',
+  insetInlineEnd: 16,
+  bottom: 102,
+  width: 'min(360px, calc(100vw - 32px))',
+  zIndex: 45,
+  padding: 14,
+  borderRadius: 16,
+  boxShadow: '0 20px 50px rgba(0, 0, 0, 0.5)',
 };
-/** Compact bar: narrower, tighter padding; transport buttons remain. */
-/** Logical anchoring: the far edge stays unset so RTL and LTR both hug the
- *  reading start. `.jm-dock-mini` keeps the mobile override from re-adding it. */
-const dockMini: React.CSSProperties = {
-  insetInlineStart: 12, insetInlineEnd: 'auto', width: 320,
-  padding: '6px 10px', gap: 9,
-};
-const cover: React.CSSProperties = { borderRadius: 8, objectFit: 'cover', background: 'var(--border)' };
-const coverMini: React.CSSProperties = { borderRadius: 6 };
-const title: React.CSSProperties = { fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
-const muted: React.CSSProperties = { color: 'var(--muted)', fontSize: 12 };
-const range: React.CSSProperties = { width: '100%', marginTop: 4, accentColor: 'var(--jm-cover-accent, var(--accent))' };
-const iconBtn: React.CSSProperties = {
-  background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)',
-  borderRadius: 8, padding: '4px 9px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13,
-};
-const playBtn: React.CSSProperties = {
-  background: 'var(--accent)', color: 'var(--on-accent)', border: 'none', borderRadius: 999,
-  width: 34, height: 34, cursor: 'pointer', fontFamily: 'inherit', fontSize: 14,
-};
-const noticeStyle: React.CSSProperties = { color: 'var(--accent)', fontSize: 12, marginTop: 2 };

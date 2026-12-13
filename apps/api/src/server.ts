@@ -1,5 +1,5 @@
 /**
- * Jamio Music API — bootstrap and application factory.
+ * Kanzhe Radio API — bootstrap and application factory.
  * Honest contract: /tracks returns what Postgres actually holds. Discovery
  * sources never fabricate playable rows; they only create DownloadTasks until
  * an operator attaches a real, probed stream.
@@ -34,6 +34,8 @@ import { registerAuditRoutes } from './audit';
 import { registerAclRoutes } from './acl';
 import { registerBackupRoutes } from './backup';
 import { registerScheduleRoutes } from './jobs';
+import { registerAppReleaseRoutes } from './app-release';
+import { registerCatalogueRoutes } from './catalogue-health';
 import { registerDuplicateRoutes } from './duplicates';
 import { registerVariantRoutes } from './variants';
 import { registerProfileRoutes } from './profiles';
@@ -46,6 +48,7 @@ import { registerSourceHealthRoutes } from './source-health';
 import { registerCommentRoutes } from './comments';
 import { registerPlaylistRuleRoutes } from './playlist-rules';
 import { registerTelegramRoutes } from './telegram';
+import { registerPasswordResetRoutes } from './password-reset';
 import { startScheduler } from './scheduler';
 import { ensureAutoIngestJobs } from './auto-ingest';
 import { registerCatalogLiveRoutes } from './catalog-live';
@@ -207,7 +210,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(swagger, {
     openapi: {
       info: {
-        title: 'Jamio Music API',
+        title: 'Kanzhe Radio API',
         description: 'Persian-first, self-hostable music API. Archive-first: tracks exist only after a live stream probe.',
         version: VERSION,
       },
@@ -259,6 +262,42 @@ export async function buildApp(): Promise<FastifyInstance> {
     }
   });
 
+  /**
+   * Mobile in-app update metadata.
+   *
+   * The phone already knew how to download and install an APK in place
+   * (`useAppUpdate` + the JamioMedia native module), but this endpoint answered
+   * from a DB row and an app.json that stopped matching reality — so the updater
+   * kept announcing a build that was not the one published. The published
+   * `release.json` (written by `scripts/release-mobile.mjs`) is now the source of
+   * truth, with the DB row and env kept as overrides for pinning a rollout.
+   */
+  app.get('/api/v1/app/version', async () => {
+    const { getMobileAppConfig } = await import('./config');
+    const { readPublishedRelease } = await import('./app-release');
+    const [dbCfg, published] = await Promise.all([
+      getMobileAppConfig().catch(() => null),
+      readPublishedRelease(),
+    ]);
+    const downloadUrlFallback = 'https://edge14.425015.ir.cdn.ir/downloads/jamio-mobile.apk';
+    return {
+      ok: true,
+      android: {
+        versionCode: published?.versionCode || dbCfg?.versionCode || Number(process.env.MOBILE_ANDROID_VERSION_CODE || 0),
+        versionName: published?.versionName || dbCfg?.versionName || process.env.MOBILE_ANDROID_VERSION_NAME || '',
+        minSupportedVersionCode: dbCfg?.minSupportedVersionCode ?? Number(process.env.MOBILE_ANDROID_MIN_VERSION_CODE || 1),
+        // The published file wins for every field: a DB row left over from an old
+        // rollout was announcing a stale build while the version came from the
+        // file — mixed sources are worse than one slightly stale source.
+        downloadUrl: published?.apkUrl || dbCfg?.downloadUrl || process.env.MOBILE_ANDROID_DOWNLOAD_URL || downloadUrlFallback,
+        releaseNotes: published?.notes || dbCfg?.releaseNotes || '',
+        sizeBytes: published?.sizeBytes ?? null,
+        sha256: published?.sha256 ?? null,
+        publishedAt: published?.publishedAt ?? null,
+      },
+    };
+  });
+
   await registerRoutes(app);
   await registerStreamRoutes(app);
   await registerCoverRoutes(app);
@@ -277,6 +316,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerAclRoutes(app);
   await registerBackupRoutes(app);
   await registerScheduleRoutes(app);
+  await registerAppReleaseRoutes(app);
+  await registerCatalogueRoutes(app);
   await registerDuplicateRoutes(app);
   await registerVariantRoutes(app);
   await registerProfileRoutes(app);
@@ -308,6 +349,7 @@ await registerLiveRadioRoutes(app);
   await registerCommentRoutes(app);
   await registerPlaylistRuleRoutes(app);
   await registerTelegramRoutes(app);
+  await registerPasswordResetRoutes(app);
   await registerBlendRoutes(app);
   await registerAiRoutes(app);
   await registerAdminOpsRoutes(app);

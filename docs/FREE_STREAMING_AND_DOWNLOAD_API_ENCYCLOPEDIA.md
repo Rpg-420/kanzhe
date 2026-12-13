@@ -1,6 +1,6 @@
 # دانشنامه جامع APIها و منابع رایگان استریم و دانلود (Free Streaming & Media Ingestion Encyclopedia)
 >
-> ⚠️ **تحقیقاتی / تأییدنشده:** این سند مرجعی تحقیقاتی است و بخشی از پیادهسازی جامیو موزیک نیست. اندپوینتها و وضعیت سرویسها (از جمله Piped که طبق `docs/ARCHITECTURE.md` از کار افتاده) پیش از استفاده باید دوباره بررسی شوند. یوتیوب، ساندکلاد و Piped صرفاً **اکتشافی/تحقیقاتی**اند و در جامیو موزیک بهعنوان منبع کشف وصل نشدهاند (ر.ک. `docs/ARCHITECTURE.md` و `docs/FEATURES.md`).
+> ⚠️ **تحقیقاتی / تأییدنشده:** این سند مرجعی تحقیقاتی است و بخشی از پیادهسازی کانژه نیست. اندپوینتها و وضعیت سرویسها (از جمله Piped که طبق `docs/ARCHITECTURE.md` از کار افتاده) پیش از استفاده باید دوباره بررسی شوند. یوتیوب، ساندکلاد و Piped صرفاً **اکتشافی/تحقیقاتی**اند و در کانژه بهعنوان منبع کشف وصل نشدهاند (ر.ک. `docs/ARCHITECTURE.md` و `docs/FEATURES.md`).
 
 این سند، مرجع جامع فنی، مهندسی معکوس و معماری وب‌سرویس‌های رایگان برای راه‌اندازی پلتفرم استریم و دانلود فیلم، سریال، انیمه، انیمیشن، موسیقی، پادکست، رادیو و تلویزیون اینترنتی (IPTV) است. تمامی اندپوینت‌ها، ساختار داده‌ها، نحوه استخراج لینک‌های مستقیم مدیا و معماری هدایت ترافیک به CDNهای اختصاصی جهت کسب درآمد ترافیکی با جزئیات کامل در این سند گردآوری شده‌اند.
 
@@ -465,11 +465,11 @@ proxy_cache_path /var/cache/nginx/media levels=1:2 keys_zone=MEDIA_CACHE:200m ma
 server {
     listen 80;
     listen 443 ssl http2;
-    server_name cdn.688018.ir.cdn.ir cdn.jamio.ir;
+    server_name cdn.688018.ir.cdn.ir cdn.kanzhe.ir;
 
     # گواهی‌نامه SSL
-    ssl_certificate /etc/letsencrypt/live/jamio.ir/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/jamio.ir/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/kanzhe.ir/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/kanzhe.ir/privkey.pem;
 
     # پروکسی فایل‌های صوتی و استریم ویدیویی
     location /proxy-stream/ {

@@ -15,6 +15,7 @@ import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { requireStepUp } from './step-up';
+import { openSecretSafe, sealSecret } from './lib/secrets';
 import {
   TOTP_DIGITS,
   TOTP_PERIOD_SECONDS,
@@ -24,7 +25,7 @@ import {
 } from './totp';
 
 export const ACCOUNT_EXPORT_VERSION = 1;
-const ISSUER = 'Jamio Music';
+const ISSUER = 'Kanzhe Radio';
 
 // Export is a bounded snapshot of one account, not a stream of the whole DB.
 const LIMIT = 5000;
@@ -203,7 +204,9 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     const secret = generateTotpSecret();
     await prisma.user.update({
       where: { id: user.id },
-      data: { totpSecret: secret, totpEnabled: false },
+      // Stored sealed, returned in the clear below: the response is the one and
+      // only time the user needs the raw secret, the column does not.
+      data: { totpSecret: sealSecret(secret), totpEnabled: false },
     });
     return {
       otpauthUri: buildOtpauthUri(secret, { issuer: ISSUER, accountName: user.email }),
@@ -228,7 +231,7 @@ export async function registerAccountRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'ابتدا تنظیم رمز دو مرحله‌ای را آغاز کنید' });
     }
     // A wrong code never mutates state — retries are allowed for clock drift.
-    if (!verifyTotp(code, record.totpSecret)) return reply.code(400).send({ error: 'کد نامعتبر است' });
+    if (!verifyTotp(code, openSecretSafe(record.totpSecret) ?? '')) return reply.code(400).send({ error: 'کد نامعتبر است' });
     await prisma.user.update({ where: { id: user.id }, data: { totpEnabled: true } });
     return { ok: true, enabled: true };
   });

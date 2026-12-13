@@ -9,8 +9,10 @@
  */
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { createReadStream } from 'node:fs';
-import { mkdir, rename, stat, unlink } from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -18,8 +20,8 @@ const CACHE_DIR = process.env.JAMIO_AUDIO_CACHE?.trim() || join(tmpdir(), 'jamio
 /** Anything smaller than this is a failed or truncated transcode. */
 const MIN_BYTES = 64 * 1024;
 
-export const audioCachePath = (key: string): string =>
-  join(CACHE_DIR, `${createHash('sha1').update(key).digest('hex')}.mp3`);
+export const audioCachePath = (key: string, ext = 'mp3'): string =>
+  join(CACHE_DIR, `${createHash('sha1').update(key).digest('hex')}.${ext}`);
 
 const exists = async (path: string): Promise<number> => {
   try {
@@ -29,6 +31,41 @@ const exists = async (path: string): Promise<number> => {
     return 0;
   }
 };
+
+/** Cap for the whole cache directory; oldest files go first. */
+const MAX_CACHE_BYTES = (() => {
+  const raw = Number(process.env.JAMIO_AUDIO_CACHE_MAX_MB ?? '');
+  return (Number.isFinite(raw) && raw > 0 ? raw : 4096) * 1024 * 1024;
+})();
+
+/**
+ * Keep the cache inside its budget. Every warm-up adds a whole track file, and
+ * on a long-lived server an unbounded cache quietly fills the disk until the
+ * database write that needs the space fails. One pass per warm-up is enough:
+ * files are added far slower than they are listed.
+ */
+async function pruneCache(): Promise<void> {
+  try {
+    const names = (await readdir(CACHE_DIR)).filter((n) => !n.endsWith('.part'));
+    const entries = await Promise.all(
+      names.map(async (n) => {
+        const path = join(CACHE_DIR, n);
+        const info = await stat(path).catch(() => null);
+        return info?.isFile() ? { path, size: info.size, at: info.mtimeMs } : null;
+      }),
+    );
+    let total = entries.reduce((sum, e) => sum + (e?.size ?? 0), 0);
+    if (total <= MAX_CACHE_BYTES) return;
+    entries
+      .filter((e): e is { path: string; size: number; at: number } => e !== null)
+      .sort((a, b) => a.at - b.at)
+      .forEach((e) => {
+        if (total <= MAX_CACHE_BYTES) return;
+        total -= e.size;
+        void unlink(e.path).catch(() => undefined);
+      });
+  } catch { /* cache is best-effort */ }
+}
 
 /**
  * Transcode `source` to `outArgs`'s format and return the finished file, or null
@@ -45,7 +82,7 @@ export async function ensureCachedAudio(
   if ((await exists(target)) >= MIN_BYTES) return target;
 
   await mkdir(CACHE_DIR, { recursive: true }).catch(() => undefined);
-  const part = `${target}.part`;
+  const part = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.part`;
   const bin = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
 
   const ok = await new Promise<boolean>((resolve) => {
@@ -95,6 +132,12 @@ export async function serveCachedAudio(
 
   const startRaw = range[1] ?? '';
   const endRaw = range[2] ?? '';
+  if (startRaw === '' && endRaw === '') {
+    reply.code(416);
+    reply.header('content-range', `bytes */${size}`);
+    await reply.send();
+    return true;
+  }
   let start = startRaw === '' ? Math.max(0, size - Number(endRaw || 0)) : Number(startRaw);
   let end = startRaw === '' ? size - 1 : endRaw === '' ? size - 1 : Number(endRaw);
   if (!Number.isFinite(start) || start < 0) start = 0;
@@ -111,4 +154,54 @@ export async function serveCachedAudio(
   reply.header('content-length', String(end - start + 1));
   await reply.send(createReadStream(path, { start, end }));
   return true;
+}
+
+const warmingKeys = new Set<string>();
+
+/**
+ * Download an upstream audio file directly to disk cache (no transcoding) so
+ * repeat plays are served locally at full CDN speed with Range support.
+ */
+export async function warmDirectAudioCache(
+  key: string,
+  fetchUrl: string,
+  headers: Record<string, string>,
+  ext = 'm4a',
+  maxBytes = 40 * 1024 * 1024,
+): Promise<string | null> {
+  const target = audioCachePath(key, ext);
+  if ((await exists(target)) >= MIN_BYTES) return target;
+  if (warmingKeys.has(key)) return null;
+  warmingKeys.add(key);
+  const part = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.part`;
+  try {
+    await mkdir(CACHE_DIR, { recursive: true }).catch(() => undefined);
+    const res = await fetch(fetchUrl, { headers, signal: AbortSignal.timeout(45_000) });
+    if (!res.ok || !res.body) return null;
+    const len = Number(res.headers.get('content-length') ?? 0);
+    if (len > maxBytes) {
+      await res.body.cancel().catch(() => undefined);
+      return null;
+    }
+    await pipeline(Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream), createWriteStream(part));
+    if ((await exists(part)) < MIN_BYTES) {
+      await unlink(part).catch(() => undefined);
+      return null;
+    }
+    // A short file is worse than no file: it gets served as the whole track and
+    // the player stalls at the cut (or the download dies with a protocol error).
+    // Compare against the upstream's Content-Length when it gave one.
+    if (len > 0 && (await exists(part)) !== len) {
+      await unlink(part).catch(() => undefined);
+      return null;
+    }
+    await rename(part, target);
+    void pruneCache();
+    return target;
+  } catch {
+    await unlink(part).catch(() => undefined);
+    return null;
+  } finally {
+    warmingKeys.delete(key);
+  }
 }

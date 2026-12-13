@@ -41,7 +41,10 @@ export async function registerRecapRoutes(app: FastifyInstance) {
       durationSeconds: row.track.duration,
     }));
     const recap = buildMonthlyRecap(events, { month: window.start });
-    if (!recap) return reply.code(500).send({ error: 'recap failed' });
+    // A month with zero plays is a normal state, not a server fault: the builder
+    // answers null when there is nothing to summarise. Answering 500 made the
+    // caller show an error card for a quiet month.
+    if (!recap) return { recap: null, message: null, empty: true };
     return { recap, message: formatRecapMessage(recap) };
   });
 }

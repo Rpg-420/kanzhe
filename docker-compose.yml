@@ -45,6 +45,8 @@ services:
     volumes:
       - quarantine:/app/apps/api/.quarantine
       - backups:/app/apps/api/backups
+      - media_cache:/app/apps/api/.media
+      - karaoke_takes:/app/apps/api/.karaoke
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,6 +75,7 @@ services:
     init: true
     environment:
       PORT: '3000'
+      API_INTERNAL_URL: http://api:4001
     ports:
       - '3000:3000'
     depends_on:
@@ -93,3 +96,5 @@ volumes:
   pgdata:
   quarantine:
   backups:
+  media_cache:
+  karaoke_takes:

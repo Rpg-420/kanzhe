@@ -31,6 +31,9 @@ const TIME_TAG = /\[(\d+):(\d+(?:\.\d+)?)\]/g;
 const WORD_TAG = /<(\d{1,2}):(\d{1,2}(?:\.\d+)?)>/g;
 const ANY_BRACKET = /\[[^\]]*\]/g;
 
+/** At least one letter or digit — what makes a cue an actual lyric. */
+const LYRIC_TEXT = /[\p{L}\p{N}]/u;
+
 function tagSeconds(match: RegExpMatchArray): number {
   return Number(match[1]) * 60 + Number(match[2]);
 }
@@ -76,6 +79,9 @@ export function parseLrc(raw: string | null | undefined): LrcLine[] {
       .replace(WORD_TAG, '')
       .replace(ANY_BRACKET, '')
       .trim();
+    // A cue with no letter or digit in it is a file artefact (a stray "}" or a
+    // lone dash), not a lyric: there is nothing to sing and nothing to show.
+    if (!LYRIC_TEXT.test(text)) continue;
     for (const match of times) {
       out.push(words.length
         ? { at: tagSeconds(match), text, words }

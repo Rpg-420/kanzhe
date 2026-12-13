@@ -13,6 +13,11 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
+function ytdlpProxyArgs(): string[] {
+  const proxy = process.env.YTDLP_PROXY?.trim();
+  return proxy ? ['--proxy', proxy] : [];
+}
+
 function resolveYtdlpBinary(): string {
   const envBin = process.env.YTDLP_PATH?.trim();
   if (envBin) return envBin;
@@ -119,7 +124,7 @@ export async function resolveMediaWithYtdlp(rawUrl: string): Promise<ResolvedExt
   try {
     const { stdout } = await execFileAsync(
       bin,
-      ['--dump-json', '--no-playlist', '--no-warnings', '--js-runtimes', 'node', '--socket-timeout', '15', '-f', 'bestaudio[ext=m4a]/bestaudio', url.toString()],
+      [...ytdlpProxyArgs(), '--dump-json', '--no-playlist', '--no-warnings', '--js-runtimes', 'node', '--socket-timeout', '15', '-f', 'bestaudio[ext=m4a]/bestaudio', url.toString()],
       { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
     );
     return parseYtdlpJson(stdout, url);
@@ -165,6 +170,7 @@ export async function listChannelOrPlaylistWithYtdlp(
     const { stdout } = await execFileAsync(
       bin,
       [
+        ...ytdlpProxyArgs(),
         '--flat-playlist',
         '--no-warnings',
         '--socket-timeout',
@@ -172,31 +178,34 @@ export async function listChannelOrPlaylistWithYtdlp(
         '--playlist-end',
         String(maxItems),
         '--print',
-        '%(id)s\t%(title)s\t%(duration)s\t%(uploader)s',
+        '%(id)s\t%(title)s\t%(duration)s\t%(uploader)s\t%(webpage_url)s\t%(thumbnail)s',
         url.toString(),
       ],
       { timeout: 45_000, maxBuffer: 4 * 1024 * 1024 },
     );
+    const isSoundCloud = url.hostname.includes('soundcloud.com');
     const entries: ChannelCrawlEntry[] = stdout
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean)
       .map((line) => {
-        const [rawId, rawTitle, rawDur, ...rest] = line.split('\t');
+        const [rawId, rawTitle, rawDur, rawUploader, rawWebUrl, rawThumb] = line.split('\t');
         const id = (rawId ?? '').trim();
         const title = (rawTitle ?? '').trim() || undefined;
         const duration = Math.max(0, Math.round(Number(rawDur) || 0));
-        const artist = rest.join('\t').trim() || undefined;
+        const artist = (rawUploader ?? '').trim() || undefined;
+        const webUrl = rawWebUrl && /^https?:\/\//i.test(rawWebUrl.trim()) ? rawWebUrl.trim() : '';
+        const thumb = rawThumb && /^https?:\/\//i.test(rawThumb.trim()) ? rawThumb.trim() : '';
         return {
           id,
-          url: `https://www.youtube.com/watch?v=${id}`,
+          url: webUrl || (isSoundCloud ? rawUrl : `https://www.youtube.com/watch?v=${id}`),
           title,
           artist,
           duration,
-          coverUrl: id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : undefined,
+          coverUrl: thumb || (!isSoundCloud && id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : undefined),
         };
       })
-      .filter((e) => Boolean(e.id) && !e.id.startsWith('UC'));
+      .filter((e) => Boolean(e.id) && (isSoundCloud || !e.id.startsWith('UC')));
     return {
       channelTitle: entries[0]?.artist,
       entries,
@@ -221,6 +230,7 @@ export async function searchYtdlp(query: string, limit = 15): Promise<ChannelCra
     const { stdout } = await execFileAsync(
       bin,
       [
+        ...ytdlpProxyArgs(),
         '--flat-playlist',
         '--no-warnings',
         '--socket-timeout',
@@ -274,6 +284,7 @@ export async function resolveSearchMediaWithYtdlp(
     ({ stdout } = await execFileAsync(
       bin,
       [
+        ...ytdlpProxyArgs(),
         '--no-playlist',
         '--no-warnings',
         '--js-runtimes',

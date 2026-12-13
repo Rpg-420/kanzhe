@@ -1,11 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
 import { prisma } from './db';
-import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions } from './auth';
-import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT } from './lib';
-import { normalizeFa, buildTrackSearchText, trackSearchArms, rankSearchResults } from './lib/search-core';
+import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions, revokeApiKeys } from './auth';
+import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT , why } from './lib';
+import { normalizeFa, buildTrackSearchText, foldConsonants, trackSearchArms, rankSearchResults } from './lib/search-core';
 import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
+import { warmDirectAudioCache } from './audio-cache';
+import { enqueueWarm } from './warm-queue';
 import { asWaveform, computeWaveform } from './lib/waveform';
 import { FfmpegUnavailableError } from './lib/loudness-scan';
 import { resolveMeasurableInput } from './lib/media-input';
@@ -16,6 +18,7 @@ import { buildM3U, jalaliYearOfTehran, jalaliYearStartUtc } from '@jamiomusic/co
 import { verifyTotp } from './totp';
 import { suggestCorrection } from './search-suggest';
 import { safeRequestOrigin } from './lib/origin';
+import { openSecretSafe } from './lib/secrets';
 
 /**
  * Single-flight for waveform cache misses. A public cache miss otherwise downloads
@@ -24,6 +27,16 @@ import { safeRequestOrigin } from './lib/origin';
  * and by the fact that an entry is removed as soon as it settles.
  */
 const waveformInFlight = new Map<string, Promise<number[]>>();
+let lastDiscoverWarmAt = 0;
+
+interface HandoffEntry {
+  trackId: string;
+  positionSec: number;
+  deviceName: string;
+  updatedAt: number;
+}
+const handoffStateMap = new Map<string, HandoffEntry>();
+const HANDOFF_TTL_MS = 24 * 3600 * 1000;
 
 function computeWaveformOnce(trackId: string, input: string): Promise<number[]> {
   const running = waveformInFlight.get(trackId);
@@ -56,13 +69,13 @@ export async function registerRoutes(app: FastifyInstance) {
       // bulk import stores rows unmeasured until the patrol confirms them.
       prisma.track.groupBy({
         by: ['genre'],
-        where: { genre: { not: null } },
+        where: { genre: { not: null }, hiddenFromPublic: false },
         _count: { id: true },
         orderBy: { _count: { id: 'desc' } },
         take: 10,
       }),
       prisma.track.findMany({
-        where: { albumTitle: { not: null } },
+        where: { albumTitle: { not: null }, hiddenFromPublic: false },
         orderBy: { createdAt: 'desc' },
         take: 40,
         select: { id: true, title: true, artistName: true, albumTitle: true, coverUrl: true, streamUrl: true, duration: true },
@@ -72,11 +85,11 @@ export async function registerRoutes(app: FastifyInstance) {
     const trendingIds = topPlays.map((p) => p.trackId);
     const trendingRows = trendingIds.length > 0
       ? await prisma.track.findMany({
-          where: { id: { in: trendingIds }, hasMeasuredStream: true },
+          where: { id: { in: trendingIds }, hasMeasuredStream: true, hiddenFromPublic: false },
           select: { id: true, slug: true, title: true, artistName: true, albumTitle: true, genre: true, releaseYear: true, coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true, source: true },
         })
       : await prisma.track.findMany({
-          where: { hasMeasuredStream: true },
+          where: { hasMeasuredStream: true, hiddenFromPublic: false },
           orderBy: { createdAt: 'desc' },
           take: 8,
           select: { id: true, slug: true, title: true, artistName: true, albumTitle: true, genre: true, releaseYear: true, coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true, source: true },
@@ -93,6 +106,15 @@ export async function registerRoutes(app: FastifyInstance) {
       } else {
         albumsMap.set(key, { albumTitle: t.albumTitle, artistName: t.artistName, coverUrl: t.coverUrl, trackCount: 1 });
       }
+    }
+
+    // Warm what the rails are about to show. The old version only nudged the
+    // relay socket, so the listener still paid the full resolve on tap; the queue
+    // persists the resolution AND the file, and is throttled by its own worker.
+    const now = Date.now();
+    if (now - lastDiscoverWarmAt > 60_000) {
+      lastDiscoverWarmAt = now;
+      for (const t of trendingRows.slice(0, 3)) enqueueWarm(t.streamUrl);
     }
 
     return {
@@ -113,6 +135,7 @@ export async function registerRoutes(app: FastifyInstance) {
         required: ['email', 'password', 'displayName'],
         properties: {
           email: { type: 'string', minLength: 3, maxLength: 320 },
+          username: { type: 'string', minLength: 3, maxLength: 32 },
           password: { type: 'string', minLength: 8, maxLength: 1024 },
           displayName: { type: 'string', minLength: 1, maxLength: 80 },
         },
@@ -210,7 +233,7 @@ export async function registerRoutes(app: FastifyInstance) {
       if (!code) {
         return reply.code(401).send({ error: 'کد تأیید دو مرحله‌ای لازم است.', totpRequired: true });
       }
-      if (!user.totpSecret || !verifyTotp(code, user.totpSecret)) {
+      if (!user.totpSecret || !verifyTotp(code, openSecretSafe(user.totpSecret) ?? '')) {
         return reply.code(401).send({ error: 'کد تأیید دو مرحله‌ای نادرست است.', totpRequired: true });
       }
     }
@@ -279,9 +302,11 @@ export async function registerRoutes(app: FastifyInstance) {
       return reply.code(401).send({ error: 'رمز فعلی درست نیست.' });
     }
     await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(newPassword) } });
-    // Keep the session that asked for the change, kill the rest.
+    // Keep the session that asked for the change, kill the rest — and every API key,
+    // which is the same credential class as a session for anyone holding one.
     const revoked = await revokeAllSessions(user.id, bearerToken(req.headers));
-    return { ok: true, revokedSessions: revoked };
+    const revokedKeys = await revokeApiKeys(user.id);
+    return { ok: true, revokedSessions: revoked, revokedKeys };
   });
 
   /** Sign out on every device (sessions only — API keys are separate, revocable in the panel). */
@@ -373,6 +398,17 @@ export async function registerRoutes(app: FastifyInstance) {
       ]);
       // `total` is the catalogue size, not the page length: every other list route
       // (archive, albums) already answers it and clients were guessing from `length`.
+      // Warm the resolver-backed rows of this page in the background: the app
+      // renders them as tappable cards, and a 7–15 s cold resolve on tap is what
+      // users read as "this track does not play".
+      // Take the first resolver-backed rows of the page, not the first rows: the
+      // newest imports are usually direct links, so slicing by index warmed
+      // nothing at all.
+      const resolverRows = tracks
+        .map((row) => (row as { streamUrl?: string }).streamUrl)
+        .filter((url): url is string => typeof url === 'string' && url.startsWith('/api/v1/discover/'))
+        .slice(0, 4);
+      for (const url of resolverRows) enqueueWarm(url);
       return { tracks: publicTracks(tracks), total, limit: take, offset: skip };
     }
 
@@ -385,16 +421,27 @@ export async function registerRoutes(app: FastifyInstance) {
     // Postgres decides *whether* a row matches; it cannot say how well, and the
     // skeleton arm matches loosely ("Jack Beats" answers a BTS query). Ranking the
     // bounded page puts an exact artist/title hit first instead of insertion order.
-    const tracks = rankSearchResults(
-      await prisma.track.findMany({
+    const strictArms = trackSearchArms(raw, 'strict');
+    let rows = await prisma.track.findMany({
+      where: { hiddenFromPublic: false, OR: strictArms },
+      select,
+      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
+      take: Math.min(take, 200),
+      skip,
+    });
+    // Only when the literal arms found nothing do we widen to the phonetic arms.
+    // Wide-first was the bug: one skeleton hit dragged in rows that merely
+    // rhymed in consonants and pushed the real matches down the page.
+    if (rows.length === 0 && skip === 0) {
+      rows = await prisma.track.findMany({
         where: { hiddenFromPublic: false, OR: or },
         select,
         orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
         take: Math.min(take, 200),
         skip,
-      }),
-      raw,
-    );
+      });
+    }
+    const tracks = rankSearchResults(rows, raw);
     // A zero-hit query is a product signal: group them in the admin panel and
     // decide which source/artist to add next. Never block the response on it.
     if (tracks.length === 0 && skip === 0) {
@@ -413,6 +460,20 @@ export async function registerRoutes(app: FastifyInstance) {
   });
 
   /** One track — the detail page and share links resolve here. */
+  /**
+   * Public track by slug — the address the download/SEO pages use. A slug is stable
+   * and readable (`/track/<slug>`), where the UUID route is not linkable.
+   */
+  app.get('/api/v1/tracks/by-slug/:slug', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const track = await prisma.track.findFirst({
+      where: { slug, hiddenFromPublic: false },
+      include: { artist: { select: { id: true, name: true, slug: true, avatarUrl: true } } },
+    });
+    if (!track) return reply.code(404).send({ error: 'not found' });
+    return { track: publicTrack(track) };
+  });
+
   app.get('/api/v1/tracks/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
     const track = await prisma.track.findUnique({
@@ -458,7 +519,10 @@ export async function registerRoutes(app: FastifyInstance) {
       bins = await computeWaveformOnce(id, source.input);
     } catch (err) {
       if (err instanceof FfmpegUnavailableError) return reply.code(503).send({ error: err.message });
-      return reply.code(502).send({ error: String((err as Error)?.message ?? 'waveform failed').slice(0, 300) });
+      // Public route: the raw ffmpeg/stderr reason (paths, command shape) stays in
+      // the log; the client only learns that measuring failed.
+      console.warn(`[waveform] ${id} measurement failed: ${why(err)}`);
+      return reply.code(502).send({ error: 'اندازه‌گیری waveform برای این ترک ممکن نشد' });
     }
 
     // Cache it so the next read is a plain row fetch. A failed write must not
@@ -510,7 +574,8 @@ export async function registerRoutes(app: FastifyInstance) {
     const baseSlug = slugify(`${normalizedArtist}-${normalizedTitle}`, 'rjplay');
     const identity = { title: normalizedTitle, artistName: normalizedArtist };
     const searchText = buildTrackSearchText(normalizedTitle, normalizedArtist);
-    const update = { streamUrl, coverUrl, hasMeasuredStream: true, searchText };
+    const searchFold = foldConsonants(`${normalizedTitle} ${normalizedArtist}`);
+    const update = { streamUrl, coverUrl, hasMeasuredStream: true, searchText, searchFold };
     const create = {
       slug: baseSlug,
       title: normalizedTitle,
@@ -524,6 +589,7 @@ export async function registerRoutes(app: FastifyInstance) {
       hasMeasuredStream: true,
       albumTitle: body.albumTitle ?? null,
       searchText,
+      searchFold,
     };
     let track: { id: string; qualityBitrate: number };
     try {
@@ -752,7 +818,7 @@ async function artistCreditTracks(
   take: number,
   skip: number,
 ) {
-  const where = { OR: [{ artistId }, { credits: { some: { artistId } } }] };
+  const where = { OR: [{ artistId }, { credits: { some: { artistId } } }], hiddenFromPublic: false };
   const [tracks, total] = await Promise.all([
     prisma.track.findMany({ where, orderBy, take, skip }),
     prisma.track.count({ where }),
@@ -1111,6 +1177,22 @@ async function artistAlbums(artistId: string) {
   });
 
   /** Public curated playlists — auto-generated tops + any public list (no auth). */
+  /**
+   * Minimal public playlist index for the sitemap.
+   *
+   * The web sitemap has always called this path; it simply was never registered, so
+   * public playlists never appeared in `sitemap.xml` (the fetch failed silently).
+   */
+  app.get('/api/v1/playlists/public', async () => {
+    const playlists = await prisma.playlist.findMany({
+      where: { isPublic: true },
+      select: { id: true, updatedAt: true },
+      orderBy: { updatedAt: 'desc' },
+      take: 2000,
+    });
+    return { playlists };
+  });
+
   app.get('/api/v1/playlists/discover', async () => {
     const playlists = await prisma.playlist.findMany({
       where: { isPublic: true, items: { some: {} } },
@@ -1675,5 +1757,97 @@ async function artistAlbums(artistId: string) {
       byHour,
       peakHour: events.length ? byHour.indexOf(Math.max(...byHour)) : null,
     };
+  });
+
+  /** Save active playback state for Cross-Device Handoff (Spotify-Connect style). */
+  app.put('/api/v1/handoff', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthorized' });
+    const body = (req.body ?? {}) as { trackId?: unknown; positionSec?: unknown; deviceName?: unknown };
+    const trackId = typeof body.trackId === 'string' ? body.trackId.trim().slice(0, 100) : '';
+    if (!trackId) return reply.code(400).send({ error: 'trackId required' });
+    const positionSec = typeof body.positionSec === 'number' && Number.isFinite(body.positionSec)
+      ? Math.max(0, Math.round(body.positionSec))
+      : 0;
+    const deviceName = typeof body.deviceName === 'string' && body.deviceName.trim()
+      ? body.deviceName.trim().slice(0, 60)
+      : 'Kanzhe Device';
+
+    if (handoffStateMap.size >= 5000) {
+      const oldestKey = handoffStateMap.keys().next().value;
+      if (oldestKey) handoffStateMap.delete(oldestKey);
+    }
+    handoffStateMap.set(user.id, { trackId, positionSec, deviceName, updatedAt: Date.now() });
+    return { ok: true };
+  });
+
+  /** Read the user's latest Cross-Device Handoff state with full track payload. */
+  app.get('/api/v1/handoff', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'unauthorized' });
+    const entry = handoffStateMap.get(user.id);
+    if (!entry || Date.now() - entry.updatedAt > HANDOFF_TTL_MS) {
+      if (entry) handoffStateMap.delete(user.id);
+      return { handoff: null };
+    }
+    const track = await prisma.track.findUnique({
+      where: { id: entry.trackId },
+      select: TRACK_PUBLIC_SELECT,
+    });
+    if (!track) return { handoff: null };
+    return {
+      handoff: {
+        track: publicTrack(track),
+        positionSec: entry.positionSec,
+        deviceName: entry.deviceName,
+        updatedAt: entry.updatedAt,
+      },
+    };
+  });
+
+  /** Background stream pre-warm for the next track in queue. */
+  app.post('/api/v1/stream/:id/prefetch', async (req) => {
+    // Warming downloads a whole upstream file. Anonymous callers could loop over
+    // track ids and fill the disk, so the warm is reserved for signed-in listeners;
+    // the first real play still warms the cache on demand.
+    if (!(await userFromRequest(req))) return { ok: false, warmed: false, reason: 'anonymous' };
+    const { id } = req.params as { id: string };
+    const { quality = '' } = (req.query ?? {}) as { quality?: string };
+    const track = await prisma.track.findUnique({
+      where: { id },
+      select: { id: true, streamUrl: true },
+    });
+    if (!track?.streamUrl) return { ok: false, warmed: false };
+    // A resolver row (Spotify / YouTube / Deezer / iTunes imports) has no file to
+    // download: its audio only exists after the resolver runs. Hitting the
+    // resolver here — on our own origin, for 64 KB — makes it persist the
+    // resolved URL and warm the disk copy, so the tap that follows is instant
+    // instead of racing Android's 8s read timeout.
+    if (track.streamUrl.startsWith('/api/v1/discover/')) {
+      const self = `http://127.0.0.1:${process.env.PORT ?? '4001'}${track.streamUrl}`;
+      void fetch(self, { headers: { Range: 'bytes=0-65535' }, signal: AbortSignal.timeout(30_000) })
+        .then((res) => res.body?.cancel())
+        .catch(() => undefined);
+      return { ok: true, warmed: true };
+    }
+    const target = track.streamUrl.startsWith('http://') || track.streamUrl.startsWith('https://')
+      ? track.streamUrl
+      : null;
+    if (!target) return { ok: true, warmed: false };
+
+    // Warm the DISK cache under the same key `/stream/:id` reads, not just the
+    // upstream socket: a throwaway 32 KB fetch only warmed the edge, so the next
+    // play still paid the full remote round-trip and could still fail.
+    const key = `stream:${track.id}:${quality || 'default'}`;
+    const primary = await warmDirectAudioCache(key, target, { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }, 'mp3');
+    if (!primary) {
+      // Best effort: leave the upstream warm even when the file is too large or
+      // the host refuses a full download.
+      void fetch(target, {
+        headers: { Range: 'bytes=0-32767' },
+        signal: AbortSignal.timeout(4000),
+      }).catch(() => undefined);
+    }
+    return { ok: true, warmed: Boolean(primary) };
   });
 }

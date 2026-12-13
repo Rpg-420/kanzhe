@@ -44,6 +44,19 @@ export function SiteFooter() {
         <Link href="/archive" style={{ color: 'var(--muted)' }}>آرشیو</Link>
         <Link href="/albums" style={{ color: 'var(--muted)' }}>آلبوم‌ها</Link>
         <Link href="/karaoke" style={{ color: 'var(--muted)' }}>کارائوکه</Link>
+        <a
+          href="https://kanzhe.ir/downloads/jamio-mobile.apk"
+          style={{
+            color: 'var(--on-accent)',
+            background: 'var(--accent)',
+            padding: '4px 12px',
+            borderRadius: 999,
+            fontWeight: 700,
+            fontSize: 11.5,
+          }}
+        >
+          دانلود اپلیکیشن اندروید
+        </a>
         {socials.map((s) => (
           <a key={s.key} href={s.href} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>
             {s.label}

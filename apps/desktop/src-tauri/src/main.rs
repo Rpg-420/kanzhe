@@ -34,8 +34,8 @@ const QUIT: &str = "quit";
  * dispatch byte-for-byte the same script.
  */
 const PLAY_PAUSE_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="play-pause"]');if(b){b.click();return;}window.dispatchEvent(new CustomEvent('jm-native-transport',{detail:'play-pause'}));})();"#;
-const NEXT_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="next"]');if(b)b.click();})();"#;
-const PREV_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="prev"]');if(b)b.click();})();"#;
+const NEXT_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="next"]');if(b){b.click();return;}window.dispatchEvent(new CustomEvent('jm-native-transport',{detail:'next'}));})();"#;
+const PREV_JS: &str = r#"(function(){var b=document.querySelector('[data-jm-action="prev"]');if(b){b.click();return;}window.dispatchEvent(new CustomEvent('jm-native-transport',{detail:'prev'}));})();"#;
 /// The web player listens for this event and cycles its real quality tiers.
 const QUALITY_JS: &str = r#"window.dispatchEvent(new CustomEvent('jm-cycle-quality'));"#;
 
@@ -58,16 +58,34 @@ const ADDRESS_SCREEN_URL: &str = "http://tauri.localhost/index.html?change=1";
 #[cfg(not(target_os = "windows"))]
 const ADDRESS_SCREEN_URL: &str = "tauri://localhost/index.html?change=1";
 
+/// The native app-menu accelerator modifier: `Command` on macOS, `Ctrl` elsewhere.
+#[cfg(target_os = "macos")]
+const MENU_MODIFIER: &str = "Cmd";
+#[cfg(not(target_os = "macos"))]
+const MENU_MODIFIER: &str = "Ctrl";
+
+/// Menubar accelerators, printed next to the items so the global shortcuts are
+/// discoverable. Built from `MENU_MODIFIER` so the printed binding matches the
+/// OS (Cmd on macOS, Ctrl on Windows/Linux). These are the *same* bindings the
+/// global-shortcut plugin registers below; `Ctrl/Cmd+Alt` was chosen so they
+/// never collide with the web player's in-window keys (Space, arrows, Shift+N/P,
+/// M, L, Ctrl+K).
+const ACC_SHOW: &str = concat!(env!("MENU_MODIFIER"), "+Alt+J");
+const ACC_PLAY: &str = concat!(env!("MENU_MODIFIER"), "+Alt+Space");
+const ACC_NEXT: &str = concat!(env!("MENU_MODIFIER"), "+Alt+Right");
+const ACC_PREV: &str = concat!(env!("MENU_MODIFIER"), "+Alt+Left");
 /// One menu shared by the native menubar and the system tray, so a control
 /// behaves the same regardless of where the listener clicks it.
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let change_server = MenuItem::with_id(app, CHANGE_SERVER, "تغییر آدرس سرور…", true, None::<&str>)?;
     // Minimize-to-tray needs a way back: this is the tray item that restores the
     // window (and also available in the menubar, where it is equally harmless).
-    let show_window = MenuItem::with_id(app, SHOW_WINDOW, "نمایش پنجره", true, None::<&str>)?;
-    let play_pause = MenuItem::with_id(app, PLAY_PAUSE, "پخش / توقف", true, None::<&str>)?;
-    let next = MenuItem::with_id(app, NEXT_TRACK, "آهنگ بعدی", true, None::<&str>)?;
-    let prev = MenuItem::with_id(app, PREV_TRACK, "آهنگ قبلی", true, None::<&str>)?;
+    // Accelerators mirror the global media/shortcut set below, so the menubar
+    // documents the same bindings the OS-level shortcuts already provide.
+    let show_window = MenuItem::with_id(app, SHOW_WINDOW, "نمایش پنجره", true, Some(ACC_SHOW))?;
+    let play_pause = MenuItem::with_id(app, PLAY_PAUSE, "پخش / توقف", true, Some(ACC_PLAY))?;
+    let next = MenuItem::with_id(app, NEXT_TRACK, "آهنگ بعدی", true, Some(ACC_NEXT))?;
+    let prev = MenuItem::with_id(app, PREV_TRACK, "آهنگ قبلی", true, Some(ACC_PREV))?;
     let quality = MenuItem::with_id(app, CYCLE_QUALITY, "تغییر کیفیت پخش", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "خروج", true, None::<&str>)?;
     let player_menu = Submenu::with_items(app, "پخش", true, &[&play_pause, &next, &prev, &quality])?;
@@ -274,6 +292,10 @@ fn get_audio_capabilities() -> AudioEngineCapabilities {
 /// Runs best-effort in a background thread so playback never stalls if Discord is closed.
 #[tauri::command]
 fn set_discord_presence(title: String, artist: String, playing: bool) -> bool {
+    let client_id = match std::env::var("JAMIO_DISCORD_CLIENT_ID") {
+        Ok(val) if !val.trim().is_empty() => val,
+        _ => return false,
+    };
     std::thread::spawn(move || {
         use std::io::Write;
         let state_text = if playing {
@@ -298,7 +320,7 @@ fn set_discord_presence(title: String, artist: String, playing: bool) -> bool {
         });
         let handshake = serde_json::json!({
             "v": 1,
-            "client_id": "1300000000000000000"
+            "client_id": client_id
         });
 
         let write_frame = |stream: &mut dyn Write, opcode: u32, payload: &str| -> std::io::Result<()> {

@@ -310,8 +310,14 @@ export interface RadioJavanPost {
  */
 export const decodeEntities = (input: string): string =>
   input
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&#x([0-9a-f]+);/gi, (full, hex: string) => {
+      const cp = parseInt(hex, 16);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+    })
+    .replace(/&#(\d+);/g, (full, dec: string) => {
+      const cp = Number(dec);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+    })
     .replace(/&nbsp;/gi, ' ')
     .replace(/&quot;/gi, '"')
     .replace(/&apos;|&#39;/gi, "'")
@@ -536,8 +542,8 @@ export function parseJioSaavnItem(item: unknown): ExternalStreamTrack | null {
     if (typeof best === 'object' && best !== null && 'url' in best) {
       streamUrl = String((best as { url: unknown }).url);
       const qualityStr = String((best as { quality?: unknown }).quality ?? '');
-      if (qualityStr.includes('320')) bitrate = 320;
-      else if (qualityStr.includes('160')) bitrate = 160;
+      const qMatch = /(\d{2,3})/.exec(qualityStr);
+      if (qMatch) bitrate = Number(qMatch[1]);
     } else if (typeof best === 'string') {
       streamUrl = best;
     }

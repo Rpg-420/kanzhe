@@ -7,25 +7,83 @@
  * engine position ticks) out of the App render tree.
  */
 import {
-  useCallback, useEffect, useRef,
+  useCallback, useEffect, useRef, useState,
   type MutableRefObject,
 } from 'react';
-import { DeviceEventEmitter, NativeModules } from 'react-native';
+import { AppState, DeviceEventEmitter, NativeModules } from 'react-native';
 import { Audio } from 'expo-av';
 import { PlayerEngine, type Track } from '@jamiomusic/core';
-import { absoluteUrl, isConfigured } from './config';
+import { absoluteUrl, apiUrl, getStreamCdnUrl, isApiConfigured, syncStreamRouting, trackStreamUrl } from './config';
 import {
   avRemoteEmitter, BACKGROUND_AUDIO_MODE, mediaMetadataFor, mediaPlaybackState,
   mediaSession, NATIVE_REMOTE_EVENTS,
 } from './media-session';
 import { playActionKey, type NewQueuedAction } from '../offline-actions';
 import { isDataSaverEnabled } from './data-saver';
+import { initNetworkType, isCellularConnection } from './network';
+import { audioStop, createNativeDeck, nativeAudioAvailable } from './nativeAudio';
 import { getPodcastResumeMs, savePodcastResumeMs } from './podcast-resume';
 import { recordRecentTrack } from './recent-history';
 import { getAppSettings, loadAppSettings } from './settings-store';
 import { tr } from './strings';
 import type { LocalPin } from './types';
 import type { QueueSendResult } from './useOfflineSync';
+
+/** Bitrates the catalogue can serve; anything else falls back to the full file. */
+const ALLOWED_STREAM_QUALITIES = ['128', '192', '320'];
+
+/**
+ * Streaming bitrate for the network we are on right now.
+ *
+ * Data Saver is the ceiling — it pins every transport to 128 kbps. Otherwise the
+ * per-network setting decides: mobile data uses `cellularQuality`, Wi-Fi (and an
+ * unknown transport, which we can only treat as unmetered) uses `wifiQuality`.
+ * Before this existed the Wi-Fi setting was stored and shown in Settings but
+ * never reached a request, so Wi-Fi always played the full 320 kbps file.
+ */
+export function desiredStreamQuality(): string {
+  const settings = getAppSettings();
+  const chosen = isDataSaverEnabled()
+    ? '128'
+    : (isCellularConnection() ? settings.cellularQuality : settings.wifiQuality);
+  return ALLOWED_STREAM_QUALITIES.includes(chosen) ? chosen : '320';
+}
+
+/**
+ * Tags a catalogue stream URL with `?quality=`. A downloaded file, a URL that
+ * already carries the parameter, and the full-quality variant (the server's
+ * default) are all returned untouched.
+ */
+/**
+ * True only for our own hosts (the API base and the configured stream CDN).
+ * A third-party stream URL must never be handed the session token: the header
+ * leaks the account to a stranger, and some CDNs reject or stall on an
+ * unexpected Authorization header — which looks exactly like "play does nothing".
+ */
+function isOwnOrigin(uri: string): boolean {
+  let host: string;
+  try { host = new URL(uri).origin; } catch { return false; }
+  for (const base of [apiUrl(''), getStreamCdnUrl()]) {
+    if (!base) continue;
+    try { if (new URL(base).origin === host) return true; } catch { /* ignore */ }
+  }
+  return false;
+}
+
+/**
+ * The first attempt gets a short deadline. External CDNs can hang silently for
+ * the whole socket timeout; waiting 25 s before trying our own proxy reads as a
+ * dead play button. Six seconds is enough for a healthy host and short enough
+ * that the fallback still feels like a hiccup.
+ */
+const PRIMARY_LOAD_TIMEOUT_MS = 6_000;
+
+export function withQuality(uri: string, isLocal = false): string {
+  const quality = desiredStreamQuality();
+  if (isLocal || uri.startsWith('file://') || quality === '320' || uri.includes('quality=')) return uri;
+  if (!uri.includes('/api/v1/stream/') && !uri.includes('/api/v1/tracks/')) return uri;
+  return `${uri}${uri.includes('?') ? '&' : '?'}quality=${quality}`;
+}
 
 export interface PositionSnapshot {
   positionMs: number;
@@ -58,6 +116,13 @@ export interface UsePlaybackOptions {
   authHeaders: () => Record<string, string>;
   queueOrSend: (spec: NewQueuedAction & { announce?: boolean }) => Promise<QueueSendResult>;
   announce: (message: string) => void;
+  stopAfterTrack?: boolean;
+  onStopAfterTrackTriggered?: () => void;
+  onRemoteNext?: () => void;
+  /** Resume from a lock-screen / notification button. App seeds an empty queue. */
+  onRemotePlay?: () => void;
+  onRemotePrev?: () => void;
+  onRemoteLike?: () => void;
 }
 
 export interface Playback {
@@ -66,18 +131,126 @@ export interface Playback {
   seekTo: (positionMs: number) => Promise<void>;
   setRate: (rate: number) => Promise<void>;
   setVolume: (volume: number) => Promise<void>;
+  /** Fade only the live deck (sleep timer); leaves the stored base volume alone. */
+  duckVolume: (volume: number) => Promise<void>;
+  /** Re-apply the stored base volume to the live deck. */
+  restoreVolume: () => Promise<void>;
   resetPosition: () => void;
   unloadSound: () => Promise<void>;
+  /** Re-run the loader for the row that is already current (see the note at the return). */
+  reloadSound: () => void;
   /** expo-av reports the stream is still filling; drives the "preparing" label. */
   buffering: Store<boolean>;
+}
+
+/**
+ * Resolve (and cache) a YouTube-backed row before the player asks for it.
+ *
+ * `Range: bytes=0-1` keeps the transfer at two bytes while still forcing the server
+ * to run the resolver, so the expensive part happens on a fetch that may legally
+ * take 20 s instead of inside ExoPlayer's 8 s read timeout.
+ */
+async function warmResolverRow(url: string): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const res = await fetch(url, { headers: { Range: 'bytes=0-1' }, signal: controller.signal });
+    // Drain the body so the connection is released rather than left hanging.
+    await res.arrayBuffer().catch(() => undefined);
+  } catch {
+    /* the player still gets its own attempt below */
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function createSoundWithTimeout(
+  source: { uri: string; headers?: Record<string, string> },
+  initialStatus: {
+    shouldPlay: boolean;
+    progressUpdateIntervalMillis: number;
+    volume: number;
+    rate: number;
+    shouldCorrectPitch: boolean;
+  },
+  timeoutMs = 25_000,
+): Promise<Audio.Sound> {
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const createPromise = Audio.Sound.createAsync(source, initialStatus).then(({ sound }) => {
+      if (timedOut) {
+        try { sound.setOnPlaybackStatusUpdate(null); } catch { /* ignore */ }
+        void sound.unloadAsync().catch(() => {});
+        throw new Error('Audio load timeout');
+      }
+      return sound;
+    });
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        reject(new Error('Audio load timeout'));
+      }, timeoutMs);
+    });
+    return await Promise.race([createPromise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export function usePlayback({
   engine, currentId, current, currentCoverUri, playing,
   tracksRef, pinsRef, profileRef, authHeaders, queueOrSend, announce,
+  stopAfterTrack = false, onStopAfterTrackTriggered, onRemoteNext, onRemotePrev, onRemoteLike, onRemotePlay,
 }: UsePlaybackOptions): Playback {
   const soundRef = useRef<Audio.Sound | null>(null);
+  const nextSoundRef = useRef<{ id: string; sound: Audio.Sound } | null>(null);
+  const preloadingDeckIdRef = useRef<string | null>(null);
+  const loadGenRef = useRef(0);
+  // BEACON: a release build writes nothing to logcat, but the lock-screen title is
+  // readable via `dumpsys notification`. Temporary, removed after the play path is
+  // proven on the device.
+  // Every expo-av call is funnelled through ONE native module queue
+  // (expo.modules.AsyncFunctionQueue). Freeing a deck whose JS status listener is
+  // still attached, or unloading deck A while deck B is being created, aborts the
+  // process on that queue's thread instead of raising a JS error — the field
+  // tombstones from the phone are all SIGABRT on "ncFunctionQueue" (that thread's
+  // truncated name) with a libc++_shared frame. So: detach the listener first,
+  // then unload, and serialize unloads so a create never overlaps one.
+  const unloadChainRef = useRef<Promise<void>>(Promise.resolve());
+  const disposeSound = useCallback((sound: Audio.Sound | null | undefined): Promise<void> => {
+    if (!sound) return unloadChainRef.current;
+    try { sound.setOnPlaybackStatusUpdate(null); } catch { /* already torn down */ }
+    const queued = unloadChainRef.current.then(async () => {
+      try { await sound.unloadAsync(); } catch { /* already unloaded */ }
+    });
+    unloadChainRef.current = queued;
+    return queued;
+  }, []);
+  /** Bumped by the watchdog to force the loader to rebuild a dead sound. */
+  const [reloadToken, setReloadToken] = useState(0);
+  /** Consecutive failed stream loads; three in a row means the catalogue is bad. */
+  const failedSkipsRef = useRef(0);
+  /** Last track id a native-deck load was retried for (one retry, then skip). */
+  const nativeRetryIdRef = useRef<string | null>(null);
+  /** True while the loader is between `enter` and a created sound. */
+  const loadingRef = useRef(false);
   const lastEngineSecond = useRef(-1);
+  const rateRef = useRef(1);
+  const baseVolumeRef = useRef(1);
+  const crossfadeDuckedRef = useRef(false);
+  const stopAfterRef = useRef(stopAfterTrack);
+  const stopAfterCbRef = useRef(onStopAfterTrackTriggered);
+  const remoteNextRef = useRef(onRemoteNext);
+  const remotePrevRef = useRef(onRemotePrev);
+  const remoteLikeRef = useRef(onRemoteLike);
+  const remotePlayRef = useRef(onRemotePlay);
+  useEffect(() => { stopAfterRef.current = stopAfterTrack; }, [stopAfterTrack]);
+  useEffect(() => { stopAfterCbRef.current = onStopAfterTrackTriggered; }, [onStopAfterTrackTriggered]);
+  useEffect(() => { remoteNextRef.current = onRemoteNext; }, [onRemoteNext]);
+  useEffect(() => { remotePrevRef.current = onRemotePrev; }, [onRemotePrev]);
+  useEffect(() => { remoteLikeRef.current = onRemoteLike; }, [onRemoteLike]);
+  useEffect(() => { remotePlayRef.current = onRemotePlay; }, [onRemotePlay]);
 
   // These helpers close over the token / user and therefore change identity on
   // a refresh. Reading them through refs keeps that out of the sound's deps.
@@ -139,66 +312,276 @@ export function usePlayback({
   // to this player instead of letting another app duck us.
   useEffect(() => {
     Audio.setAudioModeAsync(BACKGROUND_AUDIO_MODE).catch(() => {});
-    return () => { soundRef.current?.unloadAsync().catch(() => {}); };
+    // Re-assert audio focus & full volume when the phone locks or goes background
+    // so car Bluetooth / lock-screen system clicks never leave the volume ducked.
+    // One pending "re-assert volume" timer at a time, cleared on teardown: it used
+    // to fire 700 ms after unmount and touch `soundRef` of a disposed deck.
+    let volumeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background' || state === 'inactive') {
+        void Audio.setAudioModeAsync(BACKGROUND_AUDIO_MODE).catch(() => {});
+        // Locking the phone used to leave the track quiet: the app only restored
+        // volume when no crossfade ramp was in flight, so a ramp frozen by the
+        // screen going off kept its 0.15–0.25 multiplier forever. On this
+        // transition the only correct value is the user's own volume.
+        crossfadeDuckedRef.current = false;
+        if (soundRef.current) {
+          void soundRef.current.setVolumeAsync(baseVolumeRef.current).catch(() => {});
+        }
+      } else if (state === 'active' && soundRef.current) {
+        if (playingRef.current) {
+          void soundRef.current.getStatusAsync().then((st) => {
+            if ('isLoaded' in st && st.isLoaded && !st.isPlaying) {
+              console.info('[play] resume on foreground');
+              void soundRef.current?.playAsync().catch(() => {});
+            }
+          }).catch(() => {});
+        }
+        // Some devices keep the ducked level after unlock; re-assert on the way
+        // back in as well, with one delayed retry for slow focus hand-backs.
+        void soundRef.current.setVolumeAsync(baseVolumeRef.current).catch(() => {});
+        if (volumeRetryTimer) clearTimeout(volumeRetryTimer);
+        volumeRetryTimer = setTimeout(() => {
+          volumeRetryTimer = null;
+          if (soundRef.current) void soundRef.current.setVolumeAsync(baseVolumeRef.current).catch(() => {});
+        }, 700);
+      }
+    });
+    return () => {
+      sub.remove();
+      if (volumeRetryTimer) clearTimeout(volumeRetryTimer);
+      void disposeSound(soundRef.current);
+      void disposeSound(nextSoundRef.current?.sound);
+      nextSoundRef.current = null;
+    };
+    // disposeSound is a stable useCallback([]): this teardown must run exactly once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     void loadAppSettings();
+    void initNetworkType();
+    // Pick up the operator's audio CDN before the first tap.
+    void syncStreamRouting();
   }, []);
 
   // Load the source whenever the engine's current track changes. Playback intent
   // comes from the engine (see the playing effect below), so a paused listener
   // who advances the queue does not get audio started behind their back.
   useEffect(() => {
-    if (!isConfigured || !currentId) {
-      void soundRef.current?.unloadAsync().catch(() => {});
+    if (!isApiConfigured() || !currentId) {
+        console.info('[play] no current id', String(currentId));
+      void disposeSound(soundRef.current);
+      // Never stop the service from here. This branch also runs on boot while
+      // the queue is restored, and it stopped the audio the listener still
+      // heard (STOP landed with the player in state=3). Stopping is a user
+      // action: logout goes through unloadSound, which still calls audioStop.
       soundRef.current = null;
+      emitBuffering(false);
       return;
     }
     const track = currentTrackRef.current ?? tracksRef.current.find((x) => x.id === currentId);
-    if (!track) return;
+    if (!track) {
+      // Silent here is why an auto-advanced row could leave the deck dead with no
+      // log and no error: the id reached the engine but no row described it.
+      console.info('[play] no row for', currentId);
+      return;
+    }
     let cancelled = false;
+    const myGen = ++loadGenRef.current;
+    loadingRef.current = true;
+    const knownTrackDurationMs = Math.max(0, (track.duration ?? 0) * 1000);
+    lastEngineSecond.current = -1;
+    emitPosition({ positionMs: 0, durationMs: knownTrackDurationMs });
+    emitBuffering(true);
     void (async () => {
       try {
         const previous = soundRef.current;
         soundRef.current = null;
-        if (previous) await previous.unloadAsync().catch(() => {});
-        if (cancelled) return;
+        console.info('[play] load entry', track.id, Boolean(previous));
+        // Await the teardown: the next create must not overlap this unload on the
+        // shared native queue (see disposeSound). But an unload issued while the
+        // screen is off can hang on a dead socket, and an unbounded await here
+        // stalled the whole loader — no sound, no error, no log, for the next
+        // track. Bound it: a deck that has not unloaded in 3 s is already gone.
+        if (previous) {
+          await Promise.race([
+            disposeSound(previous),
+            new Promise((r) => setTimeout(r, 3000)),
+          ]);
+          console.info('[play] teardown released');
+        }
+        // No timer debounce here. `setTimeout` is throttled once the screen is off,
+        // which stalled the loader for minutes after an auto-advance — the track
+        // only started when the phone was unlocked. The generation check below
+        // already discards superseded loads, and it is synchronous.
+        if (cancelled || loadGenRef.current !== myGen) {
+          console.info('[play] load cancelled', track.id, cancelled, myGen, loadGenRef.current);
+          return;
+        }
         const local = pinsRef.current.find((p) => p.id === track.id)?.uri;
         const appSettings = getAppSettings();
         if (appSettings.offlineOnly && !local && !track.streamUrl.startsWith('file://')) {
+          emitBuffering(false);
           engine.pause();
           announceRef.current('حالت فقط آفلاین فعال است — فقط فایل‌های ذخیره‌شده قابل پخش هستند');
           return;
         }
-        let resolvedUri = local ?? (track.streamUrl.startsWith('file://') ? track.streamUrl : absoluteUrl(track.streamUrl));
-        if (!local && isDataSaverEnabled() && resolvedUri.includes('/api/v1/tracks/') && !resolvedUri.includes('quality=')) {
-          resolvedUri += (resolvedUri.includes('?') ? '&' : '?') + 'quality=128';
-        }
-        const { sound } = await Audio.Sound.createAsync(
-          { uri: resolvedUri },
-          { shouldPlay: false, progressUpdateIntervalMillis: 500, volume: appSettings.crossfadeSec > 0 ? 0.25 : 1.0 },
+        const resolvedUri = withQuality(local ?? trackStreamUrl(track), Boolean(local));
+        console.info('[play] load start', track.id, resolvedUri.slice(0, 70));
+        crossfadeDuckedRef.current = false;
+        const initialVolume = appSettings.crossfadeSec > 0 ? Math.min(0.25, baseVolumeRef.current) : baseVolumeRef.current;
+        const loadOpts = {
+          shouldPlay: playingRef.current,
+          progressUpdateIntervalMillis: 500,
+          volume: initialVolume,
+          rate: rateRef.current,
+          shouldCorrectPitch: true,
+        };
+        const buildSource = (uri: string) => (
+          local || uri.startsWith('file://') || !isOwnOrigin(uri)
+            ? { uri }
+            : { uri, headers: authRef.current() }
         );
-        if (cancelled) { await sound.unloadAsync().catch(() => {}); return; }
-        soundRef.current = sound;
-        lastEngineSecond.current = -1;
-        const resumeMs = await getPodcastResumeMs(track.id);
-        // A resume point inside the last quarter-minute is the tail of a finished
-        // episode, not a place to start: it parked the scrubber at the end and the
-        // timeline looked frozen. Treat it as "start over".
-        const knownDurationMs = Math.max(0, (track.duration ?? 0) * 1000);
-        const nearEnd = knownDurationMs > 0 && resumeMs > knownDurationMs - 15_000;
-        if (nearEnd) await savePodcastResumeMs(track.id, 0);
-        if (!nearEnd && resumeMs > 5000 && (track.duration === 0 || resumeMs < knownDurationMs - 10_000)) {
-          await sound.setPositionAsync(resumeMs).catch(() => undefined);
-          emitPosition({ positionMs: resumeMs, durationMs: Math.max(0, (track.duration ?? 0) * 1000) });
+        let sound: Audio.Sound;
+        // With the native service there is no second deck to preload into: the
+        // service holds exactly one media item.
+        const preloaded = nativeAudioAvailable ? null : nextSoundRef.current;
+        if (preloaded && preloaded.id === track.id) {
+          nextSoundRef.current = null;
+          preloadingDeckIdRef.current = null;
+          sound = preloaded.sound;
+          await sound.setRateAsync(rateRef.current, true).catch(() => {});
+          await sound.setVolumeAsync(initialVolume).catch(() => {});
+          if (playingRef.current) await sound.playAsync().catch(() => {});
         } else {
-          emitPosition({ positionMs: 0, durationMs: Math.max(0, (track.duration ?? 0) * 1000) });
+          if (preloaded) {
+            nextSoundRef.current = null;
+            preloadingDeckIdRef.current = null;
+            void disposeSound(preloaded.sound);
+          }
+          // On Android the service owns the player: hand it the track and let
+          // its ExoPlayer survive the Activity. A null deck (bridge missing,
+          // service refused) falls through to expo-av so a listener never gets
+          // a silent "playing" row.
+          //
+          // Resolver rows (YouTube/Spotify/Deezer) have no file until the relay
+          // runs yt-dlp; a cold resolve over the EU hop takes 7-15 s, longer than
+          // ExoPlayer's 8 s read timeout, so the service would fail with a source
+          // error on exactly the rows the crawler just imported. Warm it first:
+          // the ranged GET forces the resolver (fetch has no read timeout) and
+          // the player's own request then hits the server's byte cache.
+          const isResolverRow = track.streamUrl.startsWith('/api/v1/discover/');
+          if (nativeAudioAvailable && isResolverRow && !local) {
+            await warmResolverRow(apiUrl(track.streamUrl));
+          }
+          const nativeDeck = nativeAudioAvailable
+            ? await createNativeDeck({
+              uri: resolvedUri,
+              title: track.title,
+              artist: track.artistName,
+              artwork: track.coverUrl ? absoluteUrl(track.coverUrl) : null,
+              positionMs: 0,
+              shouldPlay: playingRef.current,
+              trackId: track.id,
+            })
+            : null;
+          if (nativeDeck) {
+            sound = nativeDeck as unknown as Audio.Sound;
+          } else {
+            try {
+              // Resolver rows (YouTube/Spotify/Deezer) have no file until the relay
+              // runs yt-dlp; a cold resolve over the EU hop legitimately takes
+              // 7–15 s, well past the 6 s used for direct files.
+              if (isResolverRow && !local) {
+                // Warm the resolution with a tiny ranged GET first. The player cannot
+                // do this itself: ExoPlayer's read timeout is 8 s and a cold resolve
+                // answers later than that, which is the `HttpDataSourceException`
+                // measured on the device. Fetch has no such ceiling, and the second
+                // request the player makes then hits the server's byte cache.
+                await warmResolverRow(apiUrl(track.streamUrl));
+              }
+              const loadTimeoutMs = isResolverRow ? 25_000 : PRIMARY_LOAD_TIMEOUT_MS;
+              sound = await createSoundWithTimeout(buildSource(resolvedUri), loadOpts, loadTimeoutMs);
+            } catch (primaryErr) {
+              if (cancelled || loadGenRef.current !== myGen) return;
+              const fallbackPath = track.streamUrl.startsWith('/api/v1/discover/')
+                ? track.streamUrl
+                : `/api/v1/stream/${encodeURIComponent(track.id)}`;
+              const originUri = !local && !resolvedUri.startsWith('file://')
+                ? withQuality(apiUrl(fallbackPath))
+                : null;
+              if (!originUri || originUri === resolvedUri) throw primaryErr;
+              sound = await createSoundWithTimeout(buildSource(originUri), loadOpts);
+            }
+          }
+        }
+        if (cancelled || loadGenRef.current !== myGen) { await disposeSound(sound); return; }
+        soundRef.current = sound;
+        loadingRef.current = false;
+        emitBuffering(false);
+        if (engine.getState().playing) {
+          const st0 = await sound.getStatusAsync().catch(() => null);
+          if (!st0 || !('isLoaded' in st0) || !st0.isLoaded || !st0.isPlaying) {
+            await sound.playAsync().catch((e: unknown) => console.info('[play] start refused', String(e)));
+          }
+        }
+        lastEngineSecond.current = -1;
+        const knownDurationMs = Math.max(0, (track.duration ?? 0) * 1000);
+        if (track.id.startsWith('pod-')) {
+          const resumeMs = await getPodcastResumeMs(track.id);
+          const nearEnd = knownDurationMs > 0 && resumeMs > knownDurationMs - 15_000;
+          if (nearEnd) await savePodcastResumeMs(track.id, 0);
+          if (!nearEnd && resumeMs > 5000 && (track.duration === 0 || resumeMs < knownDurationMs - 10_000)) {
+            await sound.setPositionAsync(resumeMs).catch(() => undefined);
+            emitPosition({ positionMs: resumeMs, durationMs: knownDurationMs });
+          } else {
+            emitPosition({ positionMs: 0, durationMs: knownDurationMs });
+          }
+        } else {
+          emitPosition({ positionMs: 0, durationMs: knownDurationMs });
         }
         sound.setOnPlaybackStatusUpdate((st) => {
-          if (!st.isLoaded) return;
+          if (!st.isLoaded) {
+            if ('error' in st && st.error) {
+              emitBuffering(false);
+              console.info('[play] load error', track.id, String(st.error));
+              // Native deck: retry the same row once before skipping. The relay's
+              // yt-stream slot limiter answers 429 under load and a cold resolve
+              // can outlast one read timeout; skipping would silently drop the
+              // track the listener actually tapped.
+              if (nativeAudioAvailable && nativeRetryIdRef.current !== track.id && failedSkipsRef.current < 3) {
+                nativeRetryIdRef.current = track.id;
+                setTimeout(() => setReloadToken((t) => t + 1), 1500);
+                return;
+              }
+              // One dead stream must not stop the music. Skip forward instead of
+              // pausing into a silent "playing" session (which is what left the
+              // lock screen showing play while nothing came out).
+              if (failedSkipsRef.current < 3) {
+                failedSkipsRef.current += 1;
+                setTimeout(() => {
+                  const st2 = engine.getState();
+                  if (st2.queue.length > 1) {
+                    engine.next(true);
+                  } else if (tracksRef.current.length > 1) {
+                    const pool = tracksRef.current.slice(0, 30);
+                    const at = Math.max(0, pool.findIndex((t) => t.id === track.id));
+                    engine.setQueue(pool, (at + 1) % pool.length);
+                    engine.play();
+                  }
+                }, 1200);
+              } else {
+                failedSkipsRef.current = 0;
+                engine.pause();
+                announceRef.current(tr('streamPlayFailed'));
+              }
+            }
+            return;
+          }
+          failedSkipsRef.current = 0;
           const ms = st.positionMillis ?? 0;
-          emitBuffering(Boolean(st.isBuffering));
+          emitBuffering(Boolean(st.isBuffering && !st.isPlaying));
           const secs = Math.floor(ms / 1000);
           // Publish the display position at ~1 Hz even though expo-av reports
           // every 500ms; only the NowPlayingBar leaf observes this store.
@@ -212,9 +595,9 @@ export function usePlayback({
           // number wins until the engine reports something comparable.
           const knownDurationMs = Math.max(0, (track.duration ?? 0) * 1000);
           const engineDurationMs = st.durationMillis && st.durationMillis > 1000 ? st.durationMillis : 0;
-          const reportedDuration = knownDurationMs > 0
-            ? knownDurationMs
-            : engineDurationMs || snapshotRef.current.durationMs;
+          const reportedDuration = engineDurationMs > 0
+            ? engineDurationMs
+            : knownDurationMs || snapshotRef.current.durationMs;
           if (secs !== lastEngineSecond.current || reportedDuration !== snapshotRef.current.durationMs) {
             emitPosition({ positionMs: ms, durationMs: reportedDuration });
           }
@@ -224,17 +607,75 @@ export function usePlayback({
             lastEngineSecond.current = secs;
             engine.setPosition(secs);
             if (track.id.startsWith('pod-')) void savePodcastResumeMs(track.id, ms);
+            if (secs >= 2 && !nativeAudioAvailable) {
+              const stNow = engine.getState();
+              const nextDeckTrack = stNow.queue[stNow.index + 1];
+              if (
+                nextDeckTrack
+                && nextDeckTrack.id !== track.id
+                && nextSoundRef.current?.id !== nextDeckTrack.id
+                && preloadingDeckIdRef.current !== nextDeckTrack.id
+              ) {
+                preloadingDeckIdRef.current = nextDeckTrack.id;
+                // Ask the API to pull the next file into its disk cache while this
+                // one plays. Without this the server only warmed upstream sockets,
+                // so the following track still paid a cold remote round-trip (and
+                // could still fail) exactly when the listener pressed Next.
+                if (!nextDeckTrack.streamUrl.startsWith('file://')) {
+                  void fetch(apiUrl(`/api/v1/stream/${encodeURIComponent(nextDeckTrack.id)}/prefetch?quality=${desiredStreamQuality()}`), {
+                    method: 'POST',
+                    headers: { ...authRef.current() },
+                  }).catch(() => undefined);
+                }
+                const oldDeck = nextSoundRef.current;
+                nextSoundRef.current = null;
+                if (oldDeck) void disposeSound(oldDeck.sound);
+                const localDeck = pinsRef.current.find((p) => p.id === nextDeckTrack.id)?.uri;
+                const deckUri = withQuality(localDeck ?? trackStreamUrl(nextDeckTrack), Boolean(localDeck));
+                void createSoundWithTimeout(
+                  localDeck || deckUri.startsWith('file://') || !isOwnOrigin(deckUri) ? { uri: deckUri } : { uri: deckUri, headers: authRef.current() },
+                  {
+                    shouldPlay: false,
+                    progressUpdateIntervalMillis: 500,
+                    volume: baseVolumeRef.current,
+                    rate: rateRef.current,
+                    shouldCorrectPitch: true,
+                  },
+                  20_000,
+                ).then((preSound) => {
+                  if (preloadingDeckIdRef.current !== nextDeckTrack.id || loadGenRef.current !== myGen) {
+                    void disposeSound(preSound);
+                    return;
+                  }
+                  nextSoundRef.current = { id: nextDeckTrack.id, sound: preSound };
+                }).catch(() => {
+                  if (preloadingDeckIdRef.current === nextDeckTrack.id) preloadingDeckIdRef.current = null;
+                });
+              }
+            }
             const jm = (NativeModules as { JamioMedia?: { updateProgress?: (pos: number, dur: number) => void } }).JamioMedia;
             jm?.updateProgress?.(ms, reportedDuration);
             const cfMs = getAppSettings().crossfadeSec * 1000;
             const durMs = reportedDuration;
-            if (cfMs > 0 && durMs > cfMs + 2000 && ms >= durMs - cfMs) {
+            const appActive = AppState.currentState === 'active';
+            if (cfMs > 0 && appActive && durMs > cfMs + 2000 && ms >= durMs - cfMs) {
+              crossfadeDuckedRef.current = true;
               const ratio = Math.max(0.15, Math.min(1, (durMs - ms) / cfMs));
-              void sound.setVolumeAsync(ratio).catch(() => {});
+              void sound.setVolumeAsync(ratio * baseVolumeRef.current).catch(() => {});
+            } else if (crossfadeDuckedRef.current) {
+              crossfadeDuckedRef.current = false;
+              void sound.setVolumeAsync(baseVolumeRef.current).catch(() => {});
             }
           }
           if (st.didJustFinish) {
+            console.info('[play] didJustFinish', track.id);
             if (track.id.startsWith('pod-')) void savePodcastResumeMs(track.id, 0);
+            if (stopAfterRef.current) {
+              stopAfterRef.current = false;
+              stopAfterCbRef.current?.();
+              engine.pause();
+              return;
+            }
             const wasId = engine.current()?.id ?? null;
             const stBefore = engine.getState();
             if (getAppSettings().autoPlayEndless && stBefore.repeat === 'off' && stBefore.index >= stBefore.queue.length - 1) {
@@ -243,10 +684,50 @@ export function usePlayback({
               for (const c of candidates) engine.enqueue(c);
             }
             engine.next(true);
+            // A queue that cannot advance is what actually stranded playback: a
+            // track started from a single-row tap leaves a one-item queue, so
+            // `next()` returns the same id and the deck was simply restarted. If
+            // that restart is refused (the stream's socket was dropped while the
+            // screen was off) nothing played and no state changed. Seed a real
+            // queue from the catalogue instead of trusting a dead one.
+            // What actually strands playback is an engine that "advanced" onto the
+            // row it was already on: with repeat off at the end of a queue, or a
+            // one-item queue, `next()` hands back the same id (sometimes null), the
+            // loader is keyed on that id so it never runs, and the deck sits silent
+            // under a "playing" session. Detect it and hand the engine a fresh row.
+            const nextId = engine.current()?.id ?? null;
+            const afterQueue = engine.getState().queue;
+            if ((nextId === null || nextId === wasId) && tracksRef.current.length > 0) {
+              const pool = tracksRef.current.slice(0, 30);
+              const at = Math.max(0, pool.findIndex((t) => t.id === wasId));
+              const pick = pool[(at + 1) % pool.length];
+              const fresh = pool.filter((t) => t.id !== wasId);
+              if (pick && pick.id !== wasId) {
+                engine.setQueue([pick, ...fresh.slice(0, 29)], 0);
+              } else if (fresh.length) {
+                engine.setQueue(fresh.slice(0, 30), 0);
+              }
+              engine.play();
+              console.info('[play] seeded queue after finish', afterQueue.length, '->', engine.current()?.id ?? null);
+            }
             // A one-track queue (or repeat: 'one') hands back the same id, so the
             // load effect — keyed on the id — would not run: restart the deck.
             if ((engine.current()?.id ?? null) === wasId) {
+              lastEngineSecond.current = -1;
+              void sound.setVolumeAsync(baseVolumeRef.current).catch(() => {});
               void sound.setPositionAsync(0).then(() => sound.playAsync()).catch(() => undefined);
+              void recordRecentTrack(track);
+              void sendRef.current({
+                key: playActionKey(track.id),
+                method: 'POST',
+                path: `/api/v1/tracks/${encodeURIComponent(track.id)}/plays`,
+                headers: {
+                  ...authRef.current(),
+                  ...(profileRef.current ? { 'x-profile-id': profileRef.current } : {}),
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ profileId: profileRef.current }),
+              });
             }
           }
         });
@@ -255,13 +736,15 @@ export function usePlayback({
         if (playingRef.current) {
           await sound.playAsync();
           void recordRecentTrack(track);
-          // Smooth crossfade-style volume ramp-in (0.25 -> 1.0)
+          // Smooth crossfade-style volume ramp-in (0.25 -> baseVolume)
           const stepDelay = Math.max(80, Math.round((getAppSettings().crossfadeSec * 1000) / 4));
           if (getAppSettings().crossfadeSec > 0) {
             void (async () => {
               for (const v of [0.5, 0.75, 1.0]) {
                 await new Promise((r) => setTimeout(r, stepDelay));
-                if (soundRef.current === sound) await sound.setVolumeAsync(v).catch(() => {});
+                if (soundRef.current === sound && !crossfadeDuckedRef.current) {
+                  await sound.setVolumeAsync(v * baseVolumeRef.current).catch(() => {});
+                }
               }
             })();
           }
@@ -282,16 +765,43 @@ export function usePlayback({
             body: JSON.stringify({ profileId: profileRef.current }),
           });
         }
-      } catch {
-        engine.pause();
-        announceRef.current(tr('streamPlayFailed'));
+      } catch (err) {
+        if (cancelled) return;
+        emitBuffering(false);
+        // The loader gave up (both the direct URL and the origin fallback timed
+        // out). Silently pausing here is what left the lock screen showing "play"
+        // over a dead deck, so log it and step over the bad stream instead.
+        // Measured on the device (v0.6.11, release): a YouTube-resolver row fails
+        // here with `com.google.android.exoplayer2.upstream.HttpDataSourceException`
+        // because the cold resolve over the EU hop takes longer than ExoPlayer's
+        // 8 s read timeout — the JS 25 s budget never gets a chance to matter.
+        // The fix is to resolve BEFORE handing the URL to the player.
+        console.info('[play] load failed', track.id, String(err));
+        if (failedSkipsRef.current < 3) {
+          failedSkipsRef.current += 1;
+          setTimeout(() => {
+            const st2 = engine.getState();
+            if (st2.queue.length > 1) {
+              engine.next(true);
+            } else if (tracksRef.current.length > 1) {
+              const pool = tracksRef.current.slice(0, 30);
+              const at = Math.max(0, pool.findIndex((t) => t.id === track.id));
+              engine.setQueue(pool, (at + 1) % pool.length);
+              engine.play();
+            }
+          }, 800);
+        } else {
+          failedSkipsRef.current = 0;
+          engine.pause();
+          announceRef.current(tr('streamPlayFailed'));
+        }
       }
     })();
     return () => { cancelled = true; };
     // `playing`, `authHeaders` and `queueOrSend` are intentionally read from
     // refs: a token refresh must never unload/recreate a Sound mid-track.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentId, engine, emitPosition, emitBuffering, tracksRef, pinsRef, profileRef]);
+  }, [currentId, reloadToken, engine, emitPosition, emitBuffering, tracksRef, pinsRef, profileRef, disposeSound]);
 
   // Mirror the engine's play/pause intent onto the expo-av sound.
   useEffect(() => {
@@ -317,7 +827,19 @@ export function usePlayback({
     const emitter = avRemoteEmitter();
     if (!emitter) return;
     const subscriptions = NATIVE_REMOTE_EVENTS.map(([event, action]) => (
-      emitter.addListener(event, () => action(engine))
+      emitter.addListener(event, () => {
+        if (event === 'remoteNextTrack' || event === 'nextTrack') {
+          if (remoteNextRef.current) remoteNextRef.current();
+          else { engine.next(); engine.play(); }
+          return;
+        }
+        if (event === 'remotePreviousTrack' || event === 'previousTrack') {
+          if (remotePrevRef.current) remotePrevRef.current();
+          else { engine.prev(); engine.play(); }
+          return;
+        }
+        action(engine);
+      })
     ));
     return () => { for (const sub of subscriptions) sub.remove(); };
   }, [engine]);
@@ -329,8 +851,14 @@ export function usePlayback({
     const bindings: ReadonlyArray<readonly [string, () => void]> = [
       ['play', () => engine.play()],
       ['pause', () => engine.pause()],
-      ['previoustrack', () => engine.prev()],
-      ['nexttrack', () => engine.next()],
+      ['previoustrack', () => {
+        if (remotePrevRef.current) remotePrevRef.current();
+        else { engine.prev(); engine.play(); }
+      }],
+      ['nexttrack', () => {
+        if (remoteNextRef.current) remoteNextRef.current();
+        else { engine.next(); engine.play(); }
+      }],
     ];
     for (const [action, handler] of bindings) session.setActionHandler(action, handler);
     return () => {
@@ -340,13 +868,45 @@ export function usePlayback({
 
   useEffect(() => {
     const sub = DeviceEventEmitter.addListener('jamioRemoteCommand', (cmd: string) => {
-      if (cmd === 'next') engine.next();
-      else if (cmd === 'prev') engine.prev();
-      else if (cmd === 'play') engine.play();
+      console.info('[remote]', cmd);
+      if (cmd === 'next') {
+        if (remoteNextRef.current) remoteNextRef.current();
+        else { engine.next(); engine.play(); }
+      } else if (cmd === 'prev') {
+        if (remotePrevRef.current) remotePrevRef.current();
+        else { engine.prev(); engine.play(); }
+      }
+      else if (cmd === 'screenOff' || cmd === 'screenOn' || cmd === 'focusGain') {
+        // Re-assert audio mode + the user's volume when the OS or another app has
+        // taken (and released) media focus, or the display toggled.
+        void Audio.setAudioModeAsync(BACKGROUND_AUDIO_MODE).catch(() => {});
+        crossfadeDuckedRef.current = false;
+        if (soundRef.current) {
+          void soundRef.current.setVolumeAsync(baseVolumeRef.current).catch(() => {});
+        }
+      } else if (cmd === 'focusDuck') {
+        if (soundRef.current) {
+          void soundRef.current.setVolumeAsync(baseVolumeRef.current * 0.4).catch(() => {});
+        }
+      } else if (cmd === 'focusLoss' || cmd === 'focusLossTransient') {
+        // expo-av owns focus and pauses the deck itself on a real loss; pausing a
+        // second time here turned our own focus re-request into an immediate stop.
+        void 0;
+      }
+      else if (cmd === 'play') {
+        // `engine.play()` alone is a no-op when the queue is empty (the state a
+        // process restart leaves behind) — that was the lock-screen play button
+        // that "did nothing until I opened the app".
+        if (remotePlayRef.current) remotePlayRef.current();
+        else engine.play();
+      }
       else if (cmd === 'pause') engine.pause();
       else if (cmd === 'toggle') {
         if (playingRef.current) engine.pause();
+        else if (remotePlayRef.current) remotePlayRef.current();
         else engine.play();
+      } else if (cmd === 'like') {
+        remoteLikeRef.current?.();
       } else if (cmd.startsWith('seek:')) {
         const posMs = Number(cmd.slice(5));
         if (Number.isFinite(posMs) && posMs >= 0 && soundRef.current) {
@@ -397,6 +957,63 @@ export function usePlayback({
     session.playbackState = mediaPlaybackState(playing, true);
   }, [current, currentCoverUri, playing]);
 
+  /**
+   * Stall watchdog.
+   *
+   * When the screen is off, the OS can drop the audio socket (observed on this
+   * device as `SocketException: Socket closed` inside ExoPlayer) while the engine
+   * still believes it is playing. Nothing advanced the UI, so the bar looked
+   * frozen and the next remote command landed on a dead deck. If the position has
+   * not moved for ~20 s while we are supposed to be playing, reload the current
+   * track once — a reload is cheap and restores the session.
+   */
+  useEffect(() => {
+    let lastPos = -1;
+    let lastMovedAt = Date.now();
+    let recovering = false;
+    const timer = setInterval(() => {
+      if (!playingRef.current) {
+        lastMovedAt = Date.now();
+        return;
+      }
+      const pos = snapshotRef.current.positionMs;
+      if (pos !== lastPos) {
+        lastPos = pos;
+        lastMovedAt = Date.now();
+        return;
+      }
+      if (bufferingRef.current || loadingRef.current) {
+        lastMovedAt = Date.now();
+        return;
+      }
+      if (recovering || Date.now() - lastMovedAt < 20_000) return;
+      recovering = true;
+      console.info('[play] stall detected, reloading', currentId);
+      lastMovedAt = Date.now();
+      const sound = soundRef.current;
+      void (async () => {
+        try {
+          const status = sound ? await sound.getStatusAsync().catch(() => null) : null;
+          if (status && 'isLoaded' in status && status.isLoaded && !status.isPlaying) {
+            // A loaded-but-silent deck usually means the stream socket died while
+            // the screen was off; nudging play is enough.
+            await sound!.playAsync().catch(() => {});
+          } else {
+            // Not loaded (or errored): rebuild the sound from the same track. The
+            // loader is keyed on the token, so this is the only way back.
+            console.info('[play] reloading dead deck', currentId);
+            setReloadToken((n) => n + 1);
+          }
+        } finally {
+          setTimeout(() => { recovering = false; }, 30_000);
+        }
+      })();
+    }, 5000);
+    return () => clearInterval(timer);
+    // currentId is read through the loader; the watchdog only needs the refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine]);
+
   const seekBy = useCallback(async (seconds: number) => {
     const sound = soundRef.current;
     if (!sound) return;
@@ -432,24 +1049,63 @@ export function usePlayback({
   }, [engine, emitPosition]);
 
   const setRate = useCallback(async (rate: number) => {
+    rateRef.current = rate;
     const sound = soundRef.current;
     if (!sound) return;
-    await sound.setRateAsync(rate, true);
+    await sound.setRateAsync(rate, true).catch(() => undefined);
   }, []);
 
   const setVolume = useCallback(async (volume: number) => {
+    const clamped = Math.max(0, Math.min(1, volume));
+    baseVolumeRef.current = clamped;
+    const sound = soundRef.current;
+    if (!sound) return;
+    await sound.setVolumeAsync(clamped).catch(() => undefined);
+  }, []);
+
+  /**
+   * Duck the current deck without touching the listener's chosen volume.
+   *
+   * The sleep timer used to call `setVolume`, which writes `baseVolumeRef` — so a
+   * 15-second fade permanently replaced the user's volume with 0.04 (then "restored"
+   * it to 1). These two helpers only ever touch the live Sound object.
+   */
+  const duckVolume = useCallback(async (volume: number) => {
     const sound = soundRef.current;
     if (!sound) return;
     await sound.setVolumeAsync(Math.max(0, Math.min(1, volume))).catch(() => undefined);
   }, []);
 
-  const unloadSound = useCallback(async () => {
-    await soundRef.current?.unloadAsync().catch(() => undefined);
-    soundRef.current = null;
-    emitBuffering(false);
-  }, [emitBuffering]);
+  const restoreVolume = useCallback(async () => {
+    const sound = soundRef.current;
+    if (!sound) return;
+    await sound.setVolumeAsync(baseVolumeRef.current).catch(() => undefined);
+  }, []);
 
-  return { position, seekBy, seekTo, setRate, setVolume, resetPosition, unloadSound, buffering };
+  const unloadSound = useCallback(async () => {
+    const had = soundRef.current;
+    await disposeSound(had);
+    soundRef.current = null;
+    // Logout / explicit release: the service owns the audio now, so it has to be
+    // told to stop (unload alone no longer pauses it).
+    if (had && nativeAudioAvailable) await audioStop();
+    emitBuffering(false);
+  }, [emitBuffering, disposeSound]);
+
+  /**
+   * Force the loader to run again for the row that is already current.
+   *
+   * The loader is keyed on `currentId`, so replaying a restored row (the queue was
+   * empty, nothing was ever loaded) does not retrigger it: `play()` flips the UI and
+   * the media session to "playing" while no Sound exists — silence with a pause
+   * button. Callers that seed a queue for the already-current row bump this.
+   */
+  const reloadSound = useCallback(() => setReloadToken((n) => n + 1), []);
+
+  return {
+    position, seekBy, seekTo, setRate, setVolume, duckVolume, restoreVolume, resetPosition, unloadSound, buffering,
+    reloadSound,
+  };
 }
 
 /** Stable wrapper object so subscribers can take it as a single dependency. */

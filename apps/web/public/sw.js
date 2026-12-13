@@ -209,7 +209,15 @@ async function networkFirstApi(request) {
   const cache = await caches.open(API_CACHE);
   try {
     const res = await fetch(request);
-    if (res.ok) {
+    // Defence in depth: a response that sets a cookie carries session state
+    // even with no `Authorization` header (the browser attaches cookies to a
+    // same-origin fetch on its own), so it is network-only as well. The API
+    // sets no cookies today; this keeps a future one from leaking into the
+    // shared snapshot cache. The `Set-Cookie` header is unobservable from a
+    // Response in a service worker, so the guarantee is written on the
+    // request's credentials mode instead — `include` means the caller asked
+    // for credentials and must not get a cached copy.
+    if (res.ok && request.credentials !== 'include') {
       await cache.put(request, stamp(res.clone()));
       // The API cache is keyed by the full URL (search terms included) and had
       // no ceiling: weeks of use left hundreds of stale JSON entries on disk.

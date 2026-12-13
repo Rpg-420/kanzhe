@@ -3,20 +3,21 @@
 /** Public profile & insights — family profiles, follows, release radar, all from real tables. */
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import type { Track } from '@jamiomusic/core';
+import { formatDuration, type Track } from '@jamiomusic/core';
 import {
   Button,
   Card,
-  MutedText,
   PageHeader,
   SectionTitle,
   chip,
   field,
   listRow,
   mutedText,
-  pageWrap,
 } from '@jamiomusic/ui';
+import Image from 'next/image';
 import { LocaleToggle, useLocale } from '../i18n';
+import { EqualizerBars, IconBell, IconDownload, IconMedal, IconPin, IconPlay, IconStar } from '../components/Icons';
+import { usePlayer } from '../player';
 import { api } from '../api';
 import { storageGet, storageRemove, storageSet } from '../storage';
 import { ExportCard } from './export-card';
@@ -29,6 +30,9 @@ type Profile = {
   kidMode: boolean;
   _count?: { likes: number; plays: number };
 };
+
+/** A track the service worker cached for offline playback (`jm_pins`). */
+type OfflinePin = { id: string; title: string; url: string };
 
 type PlaylistRole = 'owner' | 'editor' | 'viewer';
 
@@ -69,7 +73,7 @@ const codeChip: React.CSSProperties = {
 };
 
 export default function ProfilePage() {
-  const { t: tr, num, date } = useLocale();
+  const { locale, t: tr, num, date } = useLocale();
   const [token, setToken] = useState<string | null>(null);
   const [me, setMe] = useState<{ id: string; displayName: string; email: string; role: string } | null>(null);
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
@@ -93,6 +97,7 @@ export default function ProfilePage() {
   const [tgMsg, setTgMsg] = useState('');
   const [tgBusy, setTgBusy] = useState(false);
   const [badges, setBadges] = useState<Array<{ id: string; icon: string; title: string; description: string; unlocked: boolean; progress: number; target: number }>>([]);
+  const [pins, setPins] = useState<OfflinePin[]>([]);
 
   useEffect(() => {
     if (!me?.id) return;
@@ -137,6 +142,37 @@ export default function ProfilePage() {
     setToken(saved);
     load();
   }, [load]);
+
+  /** Offline pins live in localStorage and the service-worker cache, so they
+   *  need no network call — read them on mount and after the tab regains focus
+   *  (another surface may have pinned something while we were away). */
+  useEffect(() => {
+    const readPins = () => {
+      try {
+        const raw = storageGet('jm_pins');
+        const parsed: unknown = raw ? JSON.parse(raw) : [];
+        setPins(Array.isArray(parsed) ? (parsed as OfflinePin[]) : []);
+      } catch {
+        setPins([]);
+      }
+    };
+    readPins();
+    window.addEventListener('focus', readPins);
+    return () => window.removeEventListener('focus', readPins);
+  }, []);
+
+  /** Drop a pin from the cache and the list. The player page keeps its own copy
+   *  of `jm_pins`, so tell it to refresh when the tab is revisited. */
+  const unpinOffline = (url: string) => {
+    const next = pins.filter((p) => p.url !== url);
+    setPins(next);
+    try {
+      storageSet('jm_pins', JSON.stringify(next));
+    } catch {
+      /* storage blocked — the cache entry is still dropped below */
+    }
+    navigator.serviceWorker?.controller?.postMessage({ type: 'jm-unpin', url });
+  };
 
   const unfollow = async (id: string) => {
     const res = await api.del(`/artists/${id}/follow`);
@@ -278,24 +314,31 @@ export default function ProfilePage() {
     setImpTitle('');
   };
 
+  const player = usePlayer();
+  const playFrom = (list: Track[], index: number) => {
+    const start = list[index];
+    if (start) player.playTrack(start, list);
+  };
+  const libraryLinks = (
+    <span className="jm-page-actions">
+      <LocaleToggle />
+      <Link href="/podcasts/offline" className="jm-ctl">پادکست‌های آفلاین</Link>
+      <Link href="/feed" className="jm-ctl">{tr('feedTitle')}</Link>
+      {me && <Link href={`/u/${me.id}`} className="jm-ctl">{tr('myPublicProfile')}</Link>}
+      {me && <Link href={`/radio/${me.id}`} className="jm-ctl">رادیوی من</Link>}
+      <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
+    </span>
+  );
   const header = (title: string) => (
     <PageHeader
       title={title}
-      right={(
-        <span style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <LocaleToggle />
-          <Link href="/feed" style={{ color: 'var(--accent)' }}>{tr('feedTitle')}</Link>
-          {me && <Link href={`/u/${me.id}`} style={{ color: 'var(--accent)' }}>{tr('myPublicProfile')}</Link>}
-          {me && <Link href={`/radio/${me.id}`} style={{ color: 'var(--accent)' }}>📻 رادیوی من</Link>}
-          <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
-        </span>
-      )}
+      right={libraryLinks}
     />
   );
 
   if (!token) {
     return (
-      <main id="main" style={pageWrap}>
+      <main id="main" className="jm-page">
         {header(tr('profileTitle'))}
         <p style={mutedText}>{tr('profileLoginRequired')}</p>
         {/* The account cards still render signed out — their own copy says what
@@ -313,12 +356,72 @@ export default function ProfilePage() {
   const activeName = profiles.find((p) => p.id === activeProfile)?.name;
 
   return (
-    <main id="main" style={pageWrap}>
+    <main id="main" className="jm-page">
       {header(`${tr('profileTitle')}${me ? `: ${me.displayName}` : ''}`)}
+
+      {/* Library toolbar: the personal collection is spread across several
+          sections of this page; this bar is the map, using the shared
+          Editorial Utility toolbar vocabulary. */}
+      <div className="jm-tbar" role="navigation" aria-label="بخش‌های کتابخانه من">
+        <span className="jm-tbar-label">کتابخانه من</span>
+        <a className="jm-ctl" href="#jm-lib-pins">آفلاین</a>
+        <a className="jm-ctl" href="#jm-lib-liked">پس‌ندیده‌ها</a>
+        <a className="jm-ctl" href="#jm-lib-recent">تازه‌شنیده‌ها</a>
+        <a className="jm-ctl" href="#jm-lib-playlists">پلی‌لیست‌ها</a>
+        <a className="jm-ctl" href="#jm-lib-follows">خوانندگان</a>
+        <Link className="jm-ctl" href="/podcasts/offline">مدیریت آفلاین</Link>
+      </div>
+
+      {me && (
+        <section className="jm-liquid-glass" style={{ borderRadius: 20, padding: '20px 22px', marginBottom: 20 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 18 }}>
+            <div style={{
+              width: 60,
+              height: 60,
+              borderRadius: 18,
+              background: 'var(--accent)',
+              color: 'var(--on-accent)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 24,
+              fontWeight: 800,
+              flexShrink: 0,
+            }}>
+              {(me.displayName || 'J').slice(0, 1).toUpperCase()}
+            </div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>{me.displayName}</h2>
+                <span className="jm-hero-badge">{me.role}</span>
+              </div>
+              <div style={{ color: 'var(--muted)', fontSize: 13, marginTop: 4 }} dir="ltr">{me.email}</div>
+            </div>
+          </div>
+          <div className="jm-bento-grid">
+            <div className="jm-stat-bento">
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('likes')}</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: 'var(--accent)' }}>{num(likes.length)}</div>
+            </div>
+            <div className="jm-stat-bento">
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>پخش‌های اخیر</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{num(recent.length)}</div>
+            </div>
+            <div className="jm-stat-bento">
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('following')}</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{num(follows.length)}</div>
+            </div>
+            <div className="jm-stat-bento">
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>نشان‌های بازشده</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{num(badges.filter((b) => b.unlocked).length)}</div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {badges.length > 0 && (
         <Card>
-          <SectionTitle>🏅 نشان‌ها و دستاوردهای شنیداری</SectionTitle>
+          <SectionTitle><IconMedal size={18} /> نشان‌ها و دستاوردهای شنیداری</SectionTitle>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 10 }}>
             {badges.map((b) => (
               <div
@@ -366,9 +469,12 @@ export default function ProfilePage() {
             required
             style={field}
           />
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <Button type="submit" disabled={secBusy}>{tr('save')}</Button>
             <Button variant="ghost" onClick={() => void logoutEverywhere()}>{tr('logoutAll')}</Button>
+            <Link href="/profile/security" style={{ color: 'var(--accent)', fontSize: 13 }}>
+              {locale === 'en' ? '2FA, Passkeys & Active Sessions ↗' : 'احراز دو مرحله‌ای، Passkey و نشست‌ها ↗'}
+            </Link>
           </div>
         </form>
         {secMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{secMsg}</p>}
@@ -425,7 +531,7 @@ export default function ProfilePage() {
                 {p.name}{p.isDefault ? ` ${tr('defaultTag')}` : ''}{p.kidMode ? ` · ${tr('kidTag')}` : ''}
               </button>
               {!p.isDefault && (
-                <button onClick={() => makeDefault(p.id)} title={tr('makeDefault')} aria-label={tr('makeDefault')} style={iconBtn}>☆</button>
+                <button onClick={() => makeDefault(p.id)} title={tr('makeDefault')} aria-label={tr('makeDefault')} style={iconBtn}><IconStar size={16} /></button>
               )}
               {!p.isDefault && (
                 <button onClick={() => deleteProfile(p.id)} title={tr('deleteAction')} aria-label={`${tr('deleteAction')} ${p.name}`} style={iconBtn}>×</button>
@@ -448,7 +554,7 @@ export default function ProfilePage() {
       </Card>
 
       <Card>
-        <SectionTitle>{tr('collabTitle')}</SectionTitle>
+        <SectionTitle id="jm-lib-playlists">{tr('collabTitle')}</SectionTitle>
         <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('collabDesc')}</p>
         <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 8, margin: 0 }}>
           {playlists.map((p) => (
@@ -501,7 +607,7 @@ export default function ProfilePage() {
       </Card>
 
       <Card>
-        <SectionTitle>{tr('releasesTitle')}</SectionTitle>
+        <SectionTitle><IconBell size={18} /> {tr('releasesTitle')}</SectionTitle>
         <ul style={{ listStyle: 'none', padding: 0 }}>
           {notifs.map((n) => (
             <li key={n.trackId} style={listRow}>
@@ -514,7 +620,7 @@ export default function ProfilePage() {
       </Card>
 
       <Card>
-        <SectionTitle>{tr('followedArtistsTitle', { n: num(follows.length) })}</SectionTitle>
+        <SectionTitle id="jm-lib-follows">{tr('followedArtistsTitle', { n: num(follows.length) })}</SectionTitle>
         <ul style={{ listStyle: 'none', padding: 0, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {follows.map((a) => (
             <li key={a.id} style={{ ...chip, display: 'flex', alignItems: 'center' }}>
@@ -541,22 +647,107 @@ export default function ProfilePage() {
       </Card>
 
       <Card>
-        <SectionTitle>{tr('likedTitle', { n: num(likes.length) })}</SectionTitle>
-        <ul style={{ listStyle: 'none', padding: 0 }}>
-          {likes.map((track) => <li key={track.id} style={listRow}>♪ {track.title} — <MutedText>{track.artistName}</MutedText></li>)}
-          {likes.length === 0 && <li style={mutedText}>{tr('nothingLiked')}</li>}
+        <SectionTitle id="jm-lib-pins"><IconPin size={18} /> دانلودهای آفلاین ({num(pins.length)})</SectionTitle>
+        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>
+          قطعه‌هایی که برای شنیدن بدون اینترنت روی این دستگاه ذخیره شده‌اند. مدیریت کامل پادکست‌های آفلاین در{' '}
+          <Link href="/podcasts/offline" style={{ color: 'var(--accent-text)' }}>صفحه آفلاین</Link>.
+        </p>
+        <ul className="jm-list">
+          {pins.map((p) => (
+            <li key={p.url} className="jm-row">
+              <span className="jm-ctl jm-ctl-icon jm-lib-offline" aria-hidden="true">
+                <IconPin size={16} />
+              </span>
+              <div className="jm-row-main">
+                <span className="jm-row-title">{p.title || p.url}</span>
+                <span className="jm-row-sub">روی این دستگاه ذخیره شده</span>
+              </div>
+              <button
+                type="button"
+                className="jm-ctl jm-ctl-icon"
+                aria-label={`حذف دانلود آفلاین ${p.title || p.url}`}
+                title="حذف از حافظه دستگاه"
+                onClick={() => unpinOffline(p.url)}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+          {pins.length === 0 && (
+            <li className="jm-row" style={mutedText}>
+              هنوز چیزی برای شنیدن آفلاین ذخیره نشده است.
+            </li>
+          )}
         </ul>
       </Card>
 
       <Card>
-        <SectionTitle>{tr('recentPlays')}</SectionTitle>
-        <ul style={{ listStyle: 'none', padding: 0 }}>
-          {recent.map((track) => <li key={track.id} style={listRow}>{track.title} — <MutedText>{track.artistName}</MutedText></li>)}
-          {recent.length === 0 && <li style={mutedText}>{tr('noHistory')}</li>}
+        <SectionTitle id="jm-lib-liked">{tr('likedTitle', { n: num(likes.length) })}</SectionTitle>
+        <ul className="jm-list">
+          {likes.map((track) => {
+            const active = player.current?.id === track.id;
+            return (
+              <li key={track.id} className="jm-row" data-active={active ? 'true' : undefined}>
+                <Image src={track.coverUrl ?? '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
+                <div className="jm-row-main">
+                  <span className="jm-row-title">
+                    <span>{track.title}</span>
+                    {active && <EqualizerBars active={player.state.playing} />}
+                  </span>
+                  <span className="jm-row-sub">{track.artistName}</span>
+                </div>
+                {track.duration ? (
+                  <span className="jm-row-dur" dir="ltr">{formatDuration(track.duration, locale)}</span>
+                ) : null}
+                <button
+                  type="button"
+                  className="jm-ctl jm-ctl-icon"
+                  aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${track.title}`}
+                  onClick={() => playFrom(likes, likes.indexOf(track))}
+                >
+                  <IconPlay size={16} />
+                </button>
+              </li>
+            );
+          })}
+          {likes.length === 0 && <li className="jm-row" style={mutedText}>{tr('nothingLiked')}</li>}
+        </ul>
+      </Card>
+
+      <Card>
+        <SectionTitle id="jm-lib-recent">{tr('recentPlays')}</SectionTitle>
+        <ul className="jm-list">
+          {recent.map((track) => {
+            const active = player.current?.id === track.id;
+            return (
+              <li key={track.id} className="jm-row" data-active={active ? 'true' : undefined}>
+                <Image src={track.coverUrl ?? '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
+                <div className="jm-row-main">
+                  <span className="jm-row-title">
+                    <span>{track.title}</span>
+                    {active && <EqualizerBars active={player.state.playing} />}
+                  </span>
+                  <span className="jm-row-sub">{track.artistName}</span>
+                </div>
+                {track.duration ? (
+                  <span className="jm-row-dur" dir="ltr">{formatDuration(track.duration, locale)}</span>
+                ) : null}
+                <button
+                  type="button"
+                  className="jm-ctl jm-ctl-icon"
+                  aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${track.title}`}
+                  onClick={() => playFrom(recent, recent.indexOf(track))}
+                >
+                  <IconPlay size={16} />
+                </button>
+              </li>
+            );
+          })}
+          {recent.length === 0 && <li className="jm-row" style={mutedText}>{tr('noHistory')}</li>}
         </ul>
       </Card>
       <Card>
-        <SectionTitle>{tr('importTitle')}</SectionTitle>
+        <SectionTitle><IconDownload size={18} /> {tr('importTitle')}</SectionTitle>
         <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('importDesc')}</p>
         <input
           value={impTitle}

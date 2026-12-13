@@ -11,17 +11,49 @@ import { prisma } from './db';
 import { requirePermission } from './acl';
 import { auditFromReq, paginationLimit, paginationOffset } from './audit';
 import { IMPORT_ROOT } from './lib/media-input';
-import { clearRoomMutes, isMemberOnline } from './rooms-ws';
+import { clearRoomMutes, closeSocketsForRoom, isMemberOnline } from './rooms-ws';
+import { resolveAndMirrorCover } from './covers';
 
 const execFileAsync = promisify(execFile);
 
-async function checkBinary(bin: string, args: string[]): Promise<boolean> {
-  try {
-    await execFileAsync(bin, args, { timeout: 2500 });
-    return true;
-  } catch {
-    return false;
+/**
+ * `system-health` is polled by the admin panel, and each poll spawned `ffmpeg
+ * -version` plus `yt-dlp --version` for every visitor. A binary cannot appear or
+ * vanish mid-minute, so the answer is memoized for a short window.
+ */
+const BIN_PROBE_OK_TTL_MS = 5 * 60_000;
+/**
+ * A failed probe is remembered for seconds, not minutes. `ffmpeg -version` can take
+ * longer than the timeout on a box that is mid-remux or under load, and caching
+ * that single hiccup for a minute turned the admin strip red for no reason.
+ */
+const BIN_PROBE_FAIL_TTL_MS = 15_000;
+const BIN_PROBE_TIMEOUT_MS = 8_000;
+const binProbeCache = new Map<string, { ok: boolean; at: number; reason?: string }>();
+
+interface Probe {
+  ok: boolean;
+  reason?: string;
+}
+
+async function probeBinary(bin: string, args: string[]): Promise<Probe> {
+  const cacheKey = `${bin} ${args.join(' ')}`;
+  const hit = binProbeCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < (hit.ok ? BIN_PROBE_OK_TTL_MS : BIN_PROBE_FAIL_TTL_MS)) {
+    return { ok: hit.ok, reason: hit.reason };
   }
+  let result: Probe = { ok: true };
+  try {
+    await execFileAsync(bin, args, { timeout: BIN_PROBE_TIMEOUT_MS });
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException & { killed?: boolean };
+    result = {
+      ok: false,
+      reason: e?.killed ? `probe timed out after ${BIN_PROBE_TIMEOUT_MS}ms` : e?.code === 'ENOENT' ? 'binary not found' : String(e?.message ?? 'probe failed'),
+    };
+  }
+  binProbeCache.set(cacheKey, { ok: result.ok, at: Date.now(), reason: result.reason });
+  return result;
 }
 
 function dirStats(dirPath: string): { exists: boolean; files: number; bytes: number } {
@@ -44,6 +76,48 @@ function dirStats(dirPath: string): { exists: boolean; files: number; bytes: num
 }
 
 export async function registerAdminOpsRoutes(app: FastifyInstance) {
+  /**
+   * Pre-resolve resolver-backed rows (Spotify/YouTube/Deezer/iTunes imports).
+   * Their audio only exists after yt-dlp runs, which costs 7-60s cold; doing it
+   * on demand is what made those tracks look broken in the app. This endpoint
+   * walks a batch in the background so the listener's tap hits a warm cache.
+   */
+  app.post('/api/v1/admin/streams/warm', async (req, reply) => {
+    if (!(await requirePermission(req, 'ingest', 'write'))) {
+      return reply.code(403).send({ error: 'unauthorized' });
+    }
+    const { limit = 10 } = (req.body ?? {}) as { limit?: number };
+    const take = Math.min(Math.max(Number(limit) || 10, 1), 40);
+    const rows = await prisma.track.findMany({
+      where: { streamUrl: { startsWith: '/api/v1/discover/' } },
+      orderBy: [{ createdAt: 'desc' }],
+      take,
+      select: { id: true, title: true, streamUrl: true },
+    });
+    const self = `http://127.0.0.1:${process.env.PORT ?? '4001'}`;
+    let warmed = 0;
+    const failed: string[] = [];
+    // Sequential on purpose: YouTube bot-checks a burst of resolves, and the
+    // whole point is to fill the cache quietly between plays.
+    for (const row of rows) {
+      try {
+        const res = await fetch(`${self}${row.streamUrl}`, {
+          headers: { Range: 'bytes=0-65535' },
+          signal: AbortSignal.timeout(75_000),
+        });
+        await res.body?.cancel().catch(() => undefined);
+        if (res.ok || res.status === 206) warmed += 1;
+        else failed.push(row.id);
+      } catch {
+        failed.push(row.id);
+      }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    await auditFromReq(req, 'streams.warm', { type: 'track' }, undefined, { requested: take, warmed });
+    return { ok: true, requested: take, warmed, failed };
+  });
+
+
   /** Dependency & Storage Health for the Admin Overview Strip. */
   app.get('/api/v1/admin/system-health', async (req, reply) => {
     if (!(await requirePermission(req, 'analytics', 'read'))) {
@@ -62,9 +136,9 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
 
     const ffmpegBin = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
     const ytdlpBin = process.env.YTDLP_PATH?.trim() || 'yt-dlp';
-    const [ffmpegOk, ytdlpOk] = await Promise.all([
-      checkBinary(ffmpegBin, ['-version']),
-      checkBinary(ytdlpBin, ['--version']),
+    const [ffmpegProbe, ytdlpProbe] = await Promise.all([
+      probeBinary(ffmpegBin, ['-version']),
+      probeBinary(ytdlpBin, ['--version']),
     ]);
 
     const quarantineDir = path.resolve(process.cwd(), '.quarantine');
@@ -72,7 +146,12 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
 
     return {
       db: { ok: dbOk, latencyMs: dbLatencyMs },
-      binaries: { ffmpeg: ffmpegOk, ytdlp: ytdlpOk },
+      binaries: { ffmpeg: ffmpegProbe.ok, ytdlp: ytdlpProbe.ok },
+      // Why a probe failed, so the strip can explain itself instead of a bare ✕.
+      binaryIssues: {
+        ffmpeg: ffmpegProbe.reason ?? null,
+        ytdlp: ytdlpProbe.reason ?? null,
+      },
       process: {
         nodeVersion: process.version,
         uptimeSeconds: Math.round(process.uptime()),
@@ -174,6 +253,7 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
     });
     if (!room) return reply.code(404).send({ error: 'اتاق یافت نشد' });
 
+    closeSocketsForRoom(id, 4404, 'room closed by admin');
     await prisma.room.delete({ where: { id } });
     clearRoomMutes(id);
     await auditFromReq(req, 'room.close', { type: 'room', id }, room);
@@ -187,9 +267,9 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
     }
     const candidates = await prisma.track.findMany({
       where: {
-        OR: [{ albumTitle: null }, { coverUrl: '/icon.svg' }, { coverUrl: null }],
+        OR: [{ albumTitle: null }, { coverUrl: '/icon.svg' }, { coverUrl: null }, { coverUrl: { startsWith: 'http' } }],
       },
-      take: 20,
+      take: 40,
       orderBy: { createdAt: 'desc' },
       select: { id: true, title: true, artistName: true, albumTitle: true, coverUrl: true, duration: true },
     });
@@ -197,25 +277,30 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
     let updated = 0;
     for (const track of candidates) {
       try {
-        const q = encodeURIComponent(`${track.artistName} ${track.title}`);
-        const res = await fetch(`https://api.deezer.com/search?q=${q}&limit=1`, { signal: AbortSignal.timeout(5000) });
-        if (!res.ok) continue;
-        const json = (await res.json()) as {
-          data?: Array<{
-            duration?: number;
-            album?: { title?: string; cover_medium?: string; cover_big?: string };
-          }>;
-        };
-        const hit = json.data?.[0];
-        if (!hit) continue;
-
         const patch: Record<string, unknown> = {};
-        if (!track.albumTitle && hit.album?.title) patch.albumTitle = hit.album.title;
-        if ((!track.coverUrl || track.coverUrl === '/icon.svg') && (hit.album?.cover_big || hit.album?.cover_medium)) {
-          patch.coverUrl = hit.album.cover_big || hit.album.cover_medium;
+        const needsCover = !track.coverUrl || track.coverUrl === '/icon.svg' || track.coverUrl.startsWith('http');
+        if (needsCover) {
+          const mirrored = await resolveAndMirrorCover(
+            track.coverUrl && track.coverUrl.startsWith('http') ? track.coverUrl : null,
+            track.artistName,
+            track.title,
+            6000,
+          );
+          if (mirrored) patch.coverUrl = mirrored;
         }
-        if ((!track.duration || track.duration === 0) && hit.duration) {
-          patch.duration = Math.round(hit.duration);
+        if (!track.albumTitle || !track.duration || track.duration === 0) {
+          const q = encodeURIComponent(`${track.artistName} ${track.title}`);
+          const res = await fetch(`https://api.deezer.com/search?q=${q}&limit=1`, { signal: AbortSignal.timeout(5000) });
+          if (res.ok) {
+            const json = (await res.json()) as {
+              data?: Array<{ duration?: number; album?: { title?: string } }>;
+            };
+            const hit = json.data?.[0];
+            if (!track.albumTitle && hit?.album?.title) patch.albumTitle = hit.album.title;
+            if ((!track.duration || track.duration === 0) && hit?.duration) {
+              patch.duration = Math.round(hit.duration);
+            }
+          }
         }
 
         if (Object.keys(patch).length > 0) {

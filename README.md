@@ -1,4 +1,4 @@
-# Jamio Music 🎵  /  جامیو موزیک
+# Kanzhe Radio 🎵  /  کانژه
 
 <div dir="rtl">
 
@@ -22,10 +22,11 @@ A professional, self-hostable, multi-source music player — **web, mobile & des
 > adaptive bitrate, OLED theme and Telegram queue-from-chat. There is a
 > production compose + Caddy recipe.
 >
-> **Honest caveats:** the mobile client can browse/search/queue and play pinned
-> tracks offline but is still a thin shell next to the web player; the desktop
-> shell wraps the web player with a native menubar/tray transport; chart → file
-> fulfilment is manual by design. See
+> **Honest caveats:** the mobile client is a full player in its own right (shared
+> `PlayerEngine`, lock-screen media session, adaptive stream quality, data-saver,
+> offline actions, podcast resume) and streams verified end-to-end on a real
+> device; the desktop shell wraps the web player with a native menubar/tray
+> transport; chart → file fulfilment is manual by design. See
 > [docs/ROADMAP.md](docs/ROADMAP.md) for the audited phase status,
 > [docs/API-VERSIONING.md](docs/API-VERSIONING.md) for the v1 compatibility
 > contract and deprecation policy,
@@ -34,7 +35,7 @@ A professional, self-hostable, multi-source music player — **web, mobile & des
 > [CHANGELOG.md](CHANGELOG.md) for the dated verification record, and
 > [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the technical plan.
 >
-> **Brand:** Jamio Music / جامیو موزیک · **Primary language:** Persian, RTL-first · **License:** AGPL-3.0
+> **Brand:** Kanzhe Radio / کانژه · **Primary language:** Persian, RTL-first · **License:** AGPL-3.0
 
 ---
 
@@ -71,14 +72,14 @@ docker compose up -d --build
 
 <div dir="rtl">
 
-اکثر پلیرها دو انتهای ماجرا را خراب میکنند: یا **کتابخانهشان وابسته به یک سرور مرکزی است** (وقتی رفت، همهچیز رفت) یا **متادیتا بدون فایل واقعی** (دنباله از پیشنمایشهای ۳۰ ثانیهای و لینکهای مرده). Jamio Music از روز اول با دو اصل ساخته میشود:
+اکثر پلیرها دو انتهای ماجرا را خراب میکنند: یا **کتابخانهشان وابسته به یک سرور مرکزی است** (وقتی رفت، همهچیز رفت) یا **متادیتا بدون فایل واقعی** (دنباله از پیشنمایشهای ۳۰ ثانیهای و لینکهای مرده). Kanzhe Radio از روز اول با دو اصل ساخته میشود:
 
 1. **آرشیو-اول (Archive-first)** — پخش فقط از فایلهایی که واقعاً در دسترس هستند؛ کشف منابع (چارتها، پلیلیستها، خوانندهها) فقط بهعنوان لایهی کشف عمل میکند و در صورت نبود فایل، درخواست دانلود/تیمار میشود.
 2. **Self-host + multi-device** — سرور را خودت روی VPS/Docker بالا میآوری؛ کلاینتها (وب، موبایل، دسکتاپ) به آن وصل میشوند و وضعیت پخش، پلیلیستها و کتابخانه بین آنها همگام میشود.
 
 </div>
 
-Most players fail at one of two ends: either your library is locked to a central service that dies (taking everything with it), or you get metadata without real files (trail of 30-second previews and dead links). Jamio Music is built on two principles from day one:
+Most players fail at one of two ends: either your library is locked to a central service that dies (taking everything with it), or you get metadata without real files (trail of 30-second previews and dead links). Kanzhe Radio is built on two principles from day one:
 
 1. **Archive-first** — playback only from files that actually exist; discovery sources (charts, playlists, artists) are a *discovery layer* and fall back to a download-request pipeline instead of dead rows.
 2. **Self-host + multi-device** — the server is yours (VPS/Docker); web, mobile and desktop clients sync playback state, playlists, and library across devices.

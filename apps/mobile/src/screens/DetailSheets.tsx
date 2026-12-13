@@ -31,7 +31,8 @@ import { normalizePersian, toPersianDigits } from '../persian';
 import { splitCreditLine } from '../credits';
 import { useAppTheme } from '../theme';
 import { authHeader } from '../api';
-import { FONT, RADIUS, SPACE, TYPE, typeStyle } from '../ui/tokens';
+import { IconButton, SectionHeader } from '../ui';
+import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeTopInset, safeBottomInset, typeStyle } from '../ui/tokens';
 
 export type DetailTarget =
   | { kind: 'artist'; artistName: string; artistId?: string | null }
@@ -293,25 +294,21 @@ export function DetailSheetModal({
         <LinearGradient colors={[theme.accentSoft, theme.bg]} style={StyleSheet.absoluteFill} />
 
         {/* Header */}
-        <View style={{ flexDirection: rowDir, alignItems: 'center', paddingHorizontal: SPACE.sm, paddingTop: SPACE.lg, paddingBottom: SPACE.xs }}>
-          <Pressable onPress={onClose} hitSlop={12} style={styles.iconBtn} accessibilityLabel="بستن">
-            <Ionicons name="chevron-down" size={22} color={theme.fg} />
-          </Pressable>
+        <View style={{ flexDirection: rowDir, alignItems: 'center', paddingHorizontal: SPACE.sm, paddingTop: safeTopInset(6), paddingBottom: SPACE.xs }}>
+          <IconButton name="chevron-down" size={48} iconSize={22} tone="ghost" onPress={onClose} accessibilityLabel="بستن" />
           <Text style={{ flex: 1, textAlign: 'center', ...typeStyle(TYPE.micro), color: theme.muted, fontFamily: FONT.semi }}>
             {kindLabel}
           </Text>
           {target?.kind === 'playlist' && token ? (
-            <Pressable onPress={() => void shareInvite()} hitSlop={12} style={styles.iconBtn} accessibilityLabel="کد دعوت">
-              <Ionicons name="person-add-outline" size={19} color={theme.fg} />
-            </Pressable>
+            <IconButton name="person-add-outline" size={48} iconSize={19} tone="ghost" onPress={() => void shareInvite()} accessibilityLabel="کد دعوت" />
           ) : (
-            <View style={{ width: 38 }} />
+            <View style={{ width: 48 }} />
           )}
         </View>
 
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: safeBottomInset(24) }} showsVerticalScrollIndicator={false}>
           {/* Hero */}
-          <View style={{ alignItems: 'center', paddingHorizontal: SPACE.lg, paddingTop: SPACE.sm, gap: SPACE.md }}>
+          <View style={{ alignItems: 'center', paddingHorizontal: GUTTER, paddingTop: SPACE.sm, gap: SPACE.md }}>
             <CoverArt uri={coverUri} size={184} radius={target?.kind === 'artist' ? 92 : RADIUS.lg} />
             <Text numberOfLines={2} style={{ ...typeStyle(TYPE.title), color: theme.fg, textAlign: 'center' }}>
               {headerTitle}
@@ -394,9 +391,7 @@ export function DetailSheetModal({
           {/* Discography — the shelf that makes an artist look like an artist */}
           {artistAlbums.length > 0 ? (
             <View style={{ marginBottom: SPACE.md }}>
-              <Text style={{ ...typeStyle(TYPE.heading), color: theme.fg, paddingHorizontal: SPACE.lg, textAlign: alignStart }}>
-                آلبوم‌ها
-              </Text>
+              <SectionHeader title="آلبوم‌ها" icon="disc-outline" />
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -406,7 +401,8 @@ export function DetailSheetModal({
                   <Pressable
                     key={album.title}
                     onPress={() => onOpenTarget({ kind: 'album', artistName: album.artistName, albumTitle: album.title })}
-                    style={{ width: 112, gap: 6 }}
+                    style={styles.discItem}
+                    accessibilityLabel={normalizePersian(album.title)}
                   >
                     <CoverArt uri={album.coverUrl ? absoluteUrl(album.coverUrl) : undefined} size={112} radius={RADIUS.md} />
                     <Text numberOfLines={1} style={{ ...typeStyle(TYPE.caption), color: theme.fg, textAlign: alignStart }}>
@@ -430,22 +426,19 @@ export function DetailSheetModal({
               <Text style={{ ...typeStyle(TYPE.caption), color: theme.muted }}>قطعه‌ای یافت نشد</Text>
             </View>
           ) : (
-            <View style={{ paddingHorizontal: SPACE.md, paddingTop: SPACE.lg, gap: 2 }}>
+            <View style={styles.rowList}>
               {list.map((item, idx) => {
                 const active = item.id === currentTrackId;
                 return (
                   <Pressable
                     key={`${item.id}-${idx}`}
                     onPress={() => onPlayTrack(item, list)}
-                    style={({ pressed }) => ({
-                      flexDirection: rowDir,
-                      alignItems: 'center',
-                      gap: SPACE.md,
-                      paddingVertical: SPACE.sm,
-                      paddingHorizontal: SPACE.sm,
-                      borderRadius: RADIUS.md,
-                      backgroundColor: active ? theme.accentSoft : pressed ? theme.surfaceElevated : 'transparent',
-                    })}
+                    style={({ pressed }) => [
+                      styles.trackRow,
+                      { flexDirection: rowDir },
+                      active && styles.trackRowActive,
+                      pressed && !active && styles.trackRowPressed,
+                    ]}
                   >
                     {/* A `▶` glyph is clipped by its own advance width in the number
                         column and reads as a smudge; a real icon sits where it should. */}
@@ -488,15 +481,14 @@ export function DetailSheetModal({
           {/* Similar artists */}
           {similarArtists.length > 0 ? (
             <View style={{ marginTop: SPACE.xl }}>
-              <Text style={{ ...typeStyle(TYPE.heading), color: theme.fg, paddingHorizontal: SPACE.lg }}>
-                هنرمندان مشابه
-              </Text>
+              <SectionHeader title="هنرمندان مشابه" icon="people-outline" />
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACE.md, paddingHorizontal: SPACE.lg, paddingTop: SPACE.sm }}>
                 {similarArtists.map((sim) => (
                   <Pressable
                     key={sim.id}
                     onPress={() => onOpenTarget({ kind: 'artist', artistName: sim.name, artistId: sim.id })}
-                    style={{ alignItems: 'center', width: 84, gap: 6 }}
+                    style={styles.simItem}
+                    accessibilityLabel={normalizePersian(sim.name)}
                   >
                     <CoverArt uri={sim.avatarUrl ? absoluteUrl(sim.avatarUrl) : undefined} size={78} radius={39} />
                     <Text numberOfLines={1} style={{ ...typeStyle(TYPE.micro), color: theme.fg, textAlign: 'center' }}>
@@ -514,12 +506,26 @@ export function DetailSheetModal({
 }
 
 const styles = StyleSheet.create({
-  iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: RADIUS.pill,
+  discItem: { width: 112, gap: SPACE.xs },
+  simItem: { alignItems: 'center', width: 84, gap: SPACE.xs },
+  rowList: {
+    paddingHorizontal: SPACE.sm,
+    paddingTop: SPACE.lg,
+    gap: 0,
+  },
+  trackRow: {
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: SPACE.md,
+    paddingVertical: SPACE.sm,
+    paddingHorizontal: SPACE.sm,
+    borderRadius: RADIUS.sm,
+    minHeight: 52,
+  },
+  trackRowActive: {
+    backgroundColor: '#ffffff22',
+  },
+  trackRowPressed: {
+    backgroundColor: '#ffffff11',
   },
   ghostPill: {
     flexDirection: 'row',

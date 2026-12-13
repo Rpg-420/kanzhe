@@ -1,10 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { formatDuration } from '@jamiomusic/core';
-import { btnGhost as btnGhostToken, field, headerRow, pageWrap, surface } from '@jamiomusic/ui';
+import { btnGhost as btnGhostToken, field, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { useResource } from '../use-resource';
 import { ResourceMessage } from '../resource-state';
@@ -22,35 +22,43 @@ interface AlbumSummary {
 export default function AlbumsDirectoryPage() {
   const { locale, t: tr, num } = useLocale();
   const [search, setSearch] = useState('');
+  // One request per pause, not per keystroke: typing "پاپ" used to fire three.
+  const [term, setTerm] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setTerm(search), 250);
+    return () => clearTimeout(id);
+  }, [search]);
 
-  const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}&limit=48` : '?limit=48';
+  const qs = term.trim() ? `?search=${encodeURIComponent(term.trim())}&limit=48` : '?limit=48';
   const { data, status, error, retry } = useResource<{ albums: AlbumSummary[] }>(`/albums${qs}`);
   const albums = data?.albums ?? [];
 
   return (
-    <main id="main" style={wrap}>
-      <header style={headerRow}>
+    <main id="main" className="jm-page">
+      <header className="jm-page-head">
         <div>
-          <h1 style={{ fontSize: 26, margin: 0 }}>آلبوم‌ها</h1>
-          <div style={{ color: 'var(--muted)', fontSize: 13, marginTop: 4 }}>
-            مجموعه آلبوم‌های گردآوری‌شده بر اساس هنرمند
-          </div>
+          <h1 className="jm-page-title">آلبوم‌ها</h1>
+          <p className="jm-page-sub">مجموعه آلبوم‌های گردآوری‌شده بر اساس هنرمند</p>
         </div>
-        <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <Link href="/archive" style={{ color: 'var(--accent)' }}>آرشیو</Link>
+        <span className="jm-page-actions">
+          <Link href="/archive" className="jm-ctl">آرشیو</Link>
           <LocaleToggle style={btnGhost} />
-          <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
+          <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
         </span>
       </header>
 
-      <div style={{ marginBottom: 18 }}>
+      <div className="jm-tbar">
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="جست‌وجوی نام آلبوم یا هنرمند..."
+          aria-label="جست‌وجوی آلبوم"
+          className="jm-tbar-field"
           style={{ ...field, width: '100%' }}
         />
+        <span className="jm-tbar-spacer" />
+        <span className="jm-tbar-label">نمایش همه آلبوم‌ها (بر اساس تعداد قطعات)</span>
       </div>
 
       {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
@@ -65,6 +73,7 @@ export default function AlbumsDirectoryPage() {
               <Link
                 key={`${album.albumTitle}-${album.artistName}`}
                 href={`/album?title=${encodeURIComponent(album.albumTitle)}&artist=${encodeURIComponent(album.artistName)}`}
+                className="jm-magic-card"
                 style={{ ...surface, marginBottom: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 8, textDecoration: 'none' }}
               >
                 <div style={{ position: 'relative', width: '100%', aspectRatio: '1/1', borderRadius: 10, overflow: 'hidden', background: 'var(--border)' }}>
@@ -96,5 +105,4 @@ export default function AlbumsDirectoryPage() {
   );
 }
 
-const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 960 };
-const btnGhost: React.CSSProperties = { ...btnGhostToken, padding: '6px 12px', fontSize: 13 };
+const btnGhost: React.CSSProperties = { ...btnGhostToken, minHeight: 40, padding: '7px 13px', fontSize: 13 };

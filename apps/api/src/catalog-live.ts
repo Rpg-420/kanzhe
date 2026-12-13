@@ -22,6 +22,44 @@ const HEARTBEAT_EVERY_TICKS = 6;
 const MAX_LIVE_CLIENTS = 50;
 const MAX_WINDOW_DAYS = 90;
 
+/**
+ * Mirror of `allowedOrigins()` in server.ts: CORS_ORIGINS is the operator's
+ * allowlist, falling back to the two local web ports. Kept local so registering
+ * the SSE routes never has to import the server module.
+ */
+const DEV_ORIGINS = [
+  'http://localhost:3000', 'http://localhost:3100',
+  'http://127.0.0.1:3000', 'http://127.0.0.1:3100',
+];
+
+export function allowedOrigins(): string[] {
+  return (process.env.CORS_ORIGINS ?? DEV_ORIGINS.join(','))
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+}
+
+/**
+ * An event stream used to echo any Origin back as `access-control-allow-origin`,
+ * handing every site the catalogue feed of this server. Only allowlisted origins
+ * get the header; a disallowed (or absent) Origin gets none, so the browser
+ * blocks the cross-origin read. Exported for unit tests.
+ */
+export function sseResponseHeaders(rawOrigin: unknown): Record<string, string> {
+  const headers: Record<string, string> = {
+    'content-type': 'text/event-stream; charset=utf-8',
+    'cache-control': 'no-cache, no-transform',
+    connection: 'keep-alive',
+    'x-accel-buffering': 'no',
+    vary: 'Origin',
+  };
+  if (typeof rawOrigin === 'string') {
+    const origin = rawOrigin.replace(/\/$/, '');
+    if (allowedOrigins().includes(origin)) headers['access-control-allow-origin'] = origin;
+  }
+  return headers;
+}
+
 /** Accept an ISO string or epoch milliseconds; null when unusable. */
 export function parseSince(raw: unknown, now: Date = new Date()): Date | null {
   if (typeof raw !== 'string' || !raw.trim()) return null;
@@ -87,12 +125,12 @@ export async function registerCatalogLiveRoutes(app: FastifyInstance) {
     const take = clampLimit(query.limit);
     const [items, total] = await Promise.all([
       prisma.track.findMany({
-        where: { createdAt: { gt: since } },
+        where: { createdAt: { gt: since }, hiddenFromPublic: false },
         orderBy: { createdAt: 'desc' },
         take,
         select: SELECT,
       }),
-      prisma.track.count({ where: { createdAt: { gt: since } } }),
+      prisma.track.count({ where: { createdAt: { gt: since }, hiddenFromPublic: false } }),
     ]);
     return { serverTime: now.toISOString(), since: since.toISOString(), total, items };
   });
@@ -109,15 +147,7 @@ export async function registerCatalogLiveRoutes(app: FastifyInstance) {
 
     reply.hijack();
     const res = reply.raw;
-    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '*';
-    res.writeHead(200, {
-      'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-      'access-control-allow-origin': origin,
-      vary: 'Origin',
-    });
+    res.writeHead(200, sseResponseHeaders(req.headers.origin));
     res.write('retry: 15000\n\n');
 
     let closed = false;
@@ -144,7 +174,7 @@ export async function registerCatalogLiveRoutes(app: FastifyInstance) {
     const tick = async () => {
       ticks += 1;
       try {
-        const newest = await prisma.track.findFirst({ orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+        const newest = await prisma.track.findFirst({ where: { hiddenFromPublic: false }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
         const at = newest?.createdAt ?? null;
         if (at && cursor === null) {
           // First tick only establishes the cursor; nothing is "new" to a client
@@ -154,7 +184,7 @@ export async function registerCatalogLiveRoutes(app: FastifyInstance) {
         } else if (at && cursor && at.getTime() > cursor.getTime()) {
           const previous = cursor;
           cursor = at;
-          const added = await prisma.track.count({ where: { createdAt: { gt: previous } } });
+          const added = await prisma.track.count({ where: { createdAt: { gt: previous }, hiddenFromPublic: false } });
           if (added > 0) send('tracks', { added, cursor: at.toISOString() });
         }
         if (ticks % HEARTBEAT_EVERY_TICKS === 0) send('ping', { t: Date.now() });

@@ -45,6 +45,24 @@ class MainActivity : ReactActivity() {
     * where moving root activities to background instead of finishing activities.
     * @see <a href="https://developer.android.com/reference/android/app/Activity#onBackPressed()">onBackPressed</a>
     */
+  /**
+   * Swiping the app out of recents destroys this Activity, and `ReactActivity`'s
+   * default teardown destroys the React host with it — which takes expo-av's
+   * player down, so the stream died while the foreground service and the
+   * notification happily reported "playing".
+   *
+   * While audio is playing we deliberately skip that teardown: the process, the
+   * JS context and the player stay alive behind the media notification. A paused
+   * (or stopped) player takes the normal path, so nothing is kept alive for no
+   * reason. The React host is re-attached to the next Activity in `onCreate`.
+   */
+  override fun onDestroy() {
+    if (JamioPlaybackService.isPlaying()) {
+      return
+    }
+    super.onDestroy()
+  }
+
   override fun invokeDefaultOnBackPressed() {
       if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
           if (!moveTaskToBack(false)) {

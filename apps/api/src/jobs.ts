@@ -5,6 +5,10 @@ import { createBackup } from './backup';
 import { generateAutoPlaylists, generateSmartCatalogPlaylists } from './playlists-auto';
 import { CHART_SOURCES, syncChart } from './charts';
 import { scanStreamHealth, warmPendingStreams } from './stream-patrol';
+import { refreshGenres } from './genre-refresh';
+import { refreshArtists } from './artist-refresh';
+import { runMonitor } from './monitor';
+import { backfillLyrics } from './lyrics-backfill';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 
@@ -14,13 +18,22 @@ import { requirePermission } from './acl';
  * keys map to executors here; `payload` carries executor args. A `backup` job is
  * superadmin-only to create (it can read account rows), `source.run` is not.
  */
-export type JobType = 'source.run' | 'backup' | 'playlist.generate' | 'chart.sync' | 'stream.health';
-export const JOB_TYPES: JobType[] = ['source.run', 'backup', 'playlist.generate', 'chart.sync', 'stream.health'];
+export type JobType =
+  | 'source.run' | 'backup' | 'playlist.generate' | 'chart.sync'
+  | 'stream.health' | 'genre.refresh' | 'artist.refresh' | 'monitor.alert' | 'lyrics.backfill';
+export const JOB_TYPES: JobType[] = [
+  'source.run', 'backup', 'playlist.generate', 'chart.sync',
+  'stream.health', 'genre.refresh', 'artist.refresh', 'monitor.alert', 'lyrics.backfill',
+];
 
 type JobRow = { type: string; payload: unknown; intervalMinutes: number };
 
 async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message: string }> {
-  const payload = (job.payload ?? {}) as { key?: string; limit?: number; source?: string; warm?: number };
+  const payload = (job.payload ?? {}) as {
+    key?: string; limit?: number; source?: string; warm?: number;
+    genresPerRun?: number; langs?: Array<'fa' | 'en' | 'finglish'>; runIndex?: number;
+    artistsPerRun?: number; perArtist?: number; always?: boolean; skipSources?: string[];
+  };
   try {
     if (job.type === 'source.run') {
       if (!payload.key) return { status: 'FAILED', message: 'payload.key لازم است' };
@@ -32,7 +45,17 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
         .catch(() => null);
       if (config && config.enabled === false) return { status: 'OK', message: 'منبع غیرفعال است' };
       const res = await runSource(payload.key, Number(payload.limit) || 15);
-      return { status: 'OK', message: `saved=${res.saved} seen=${res.seen}` };
+      // The crawler's own verdict used to be thrown away, so CIRCUIT_OPEN / PARTIAL /
+      // zero-seen runs were all recorded as OK and monitor could never see a dead
+      // source. Mirror the classification runSource already makes.
+      const blocked = Boolean((res as { blocked?: boolean }).blocked);
+      const runStatus = String((res as { status?: string }).status ?? '');
+      const failed =
+        !blocked && runStatus !== 'COMPLETED' && runStatus !== 'OK' && (res.seen ?? 0) === 0;
+      return {
+        status: failed ? 'FAILED' : 'OK',
+        message: `${blocked ? 'BLOCKED ' : ''}saved=${res.saved} seen=${res.seen}${runStatus ? ` status=${runStatus}` : ''}`,
+      };
     }
     if (job.type === 'backup') {
       const r = await createBackup();
@@ -50,10 +73,68 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
         message: `scanned=${r.scanned} healthy=${r.healthy} dead=${r.dead} unchecked=${r.unchecked} repaired=${r.repaired} warmed=${warm.warmed}`,
       };
     }
+    if (job.type === 'genre.refresh') {
+      // Unattended catalogue growth: rotates through the taxonomy and three
+      // search languages, importing only rows the catalogue does not hold.
+      const r = await refreshGenres({
+        genresPerRun: Number(payload.genresPerRun) || 4,
+        langs: Array.isArray(payload.langs) && payload.langs.length > 0 ? payload.langs : undefined,
+        runIndex: Number.isFinite(payload.runIndex) ? Number(payload.runIndex) : undefined,
+        budgetSeconds: Math.max(60, Math.min(Math.round(job.intervalMinutes * 60 * 0.8), 1800)),
+      });
+      const detail = r.perGenre
+        .filter((g) => g.imported > 0 || g.failed > 0)
+        .map((g) => `${g.genre}/${g.lang}:+${g.imported}${g.errors && g.errors.length > 0 ? ` (${g.errors[0]})` : ''}`)
+        .join('، ');
+      const noop = r.imported === 0 && r.failed === 0;
+      return {
+        status: 'OK',
+        // A run that imported nothing and failed nothing is not a success story: the
+        // dashboard used to show green for a job that had been a no-op for days.
+        message: `${noop ? 'NOOP ' : ''}imported=${r.imported} skipped=${r.skipped} failed=${r.failed}${detail ? ` | ${detail}` : ''}`,
+      };
+    }
+    if (job.type === 'artist.refresh') {
+      // Turns «دنبال کردن هنرمند» — ArtistFollow rows nothing consumed — into
+      // imports of that artist's recent uploads.
+      const r = await refreshArtists({
+        artistsPerRun: Number(payload.artistsPerRun) || 6,
+        perArtist: Number(payload.perArtist) || 4,
+        budgetSeconds: Math.max(60, Math.min(Math.round(job.intervalMinutes * 60 * 0.8), 1800)),
+      });
+      const detail = r.perArtist.filter((a) => a.imported > 0)
+        .map((a) => `${a.artist}:+${a.imported}`)
+        .slice(0, 8)
+        .join('، ');
+      const noop = r.imported === 0 && r.failed === 0;
+      return {
+        status: 'OK',
+        message: `${noop ? 'NOOP ' : ''}imported=${r.imported} skipped=${r.skipped} failed=${r.failed}${detail ? ` | ${detail}` : ''}`,
+      };
+    }
+    if (job.type === 'lyrics.backfill') {
+      const r = await backfillLyrics({ limit: Number(payload.limit) || 60 });
+      return { status: 'OK', message: `scanned=${r.scanned} filled=${r.filled} missed=${r.missed} finished=${r.finished}` };
+    }
+    if (job.type === 'monitor.alert') {
+      const r = await runMonitor({ always: payload.always === true });
+      return {
+        status: 'OK',
+        message: r.problems.length > 0
+          ? `${r.problems.length} هشدار، ${r.sent} پیام ارسال شد`
+          : r.skipped
+            ? 'همه‌چیز سالم است (پیامی ارسال نشد)'
+            : 'همه‌چیز سالم است',
+      };
+    }
     if (job.type === 'chart.sync') {
       const limit = Number(payload.limit) || 50;
       const which = typeof payload.source === 'string' && payload.source ? payload.source.toLowerCase() : 'all';
-      const targets = which === 'all' ? [...CHART_SOURCES] : [which];
+      // Providers that are permanently unreachable from this host (Deezer's API
+      // refuses both datacentres) are skipped rather than reported as a failure
+      // every single day — a permanent red line trains people to ignore the board.
+      const skip = new Set((payload.skipSources ?? []).map((s) => String(s).toLowerCase()));
+      const targets = (which === 'all' ? [...CHART_SOURCES] : [which]).filter((t) => !skip.has(t));
       const parts: string[] = [];
       let ok = 0;
       for (const target of targets) {

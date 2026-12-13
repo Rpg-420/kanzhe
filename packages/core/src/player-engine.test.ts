@@ -77,6 +77,17 @@ test('select jumps to a queue index', () => {
   assert.equal(e.current()?.id, 'c');
 });
 
+test('adopt takes the service track without resetting its position', () => {
+  const e = new PlayerEngine();
+  e.setQueue(THREE);
+  e.select(0);
+  e.adopt(2, 42.5, true);
+  const st = e.getState();
+  assert.equal(e.current()?.id, 'c');
+  assert.equal(st.position, 42.5);
+  assert.equal(st.playing, true);
+});
+
 test('shuffle keeps the selected track and next() never repeats within one pass', () => {
   const e = new PlayerEngine();
   e.setQueue(THREE);

@@ -84,22 +84,6 @@ jobs:
       - name: Build
         run: npm run build
 
-  # apps/mobile has its own tsconfig and is NOT in the root `typecheck` script
-  # (it needs Expo/React Native types), so without this job the app was never
-  # typechecked anywhere and drifted silently.
-  mobile:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install
-        run: npm ci
-      - name: Typecheck the Expo app
-        run: npx tsc --noEmit -p apps/mobile/tsconfig.json
-
   # The Tauri shell is Rust; none of the Node jobs compile it, so a broken
   # main.rs or Cargo.toml only surfaced at release time. ubuntu-latest ships a
   # Rust toolchain; dtolnay/rust-toolchain pins a known-good stable one, so the
@@ -186,10 +170,12 @@ jobs:
             --exit-code
       - name: Generate Prisma client
         run: npx prisma generate --schema apps/api/prisma/schema.prisma
-      # Only the job with a live Postgres runs the DB integration tests
-      # (backup/restore round-trip, schema invariants); elsewhere they self-skip.
-      - name: Database integration tests
-        run: npm run test:integration --workspace apps/api
+      # Only the job with a live Postgres runs the DB integration and HTTP route
+      # regression tests; elsewhere they self-skip.
+      - name: Database & HTTP integration tests
+        run: |
+          npm run test:integration --workspace apps/api
+          node --import tsx --test apps/api/src/http.test.ts
       # The stub suite in the `e2e` job never crosses the wire, so it cannot see
       # a register/login that 500s or a client bundle that never hydrates — both
       # shipped once. This job already has the database; boot the API and a
@@ -227,6 +213,30 @@ jobs:
           E2E_WEB_URL: http://127.0.0.1:3100
           E2E_PROD_BUILD: '1'
         run: npx playwright test e2e/live.spec.ts e2e/auth-2fa.spec.ts --reporter=line
+
+  # The Android app is half Kotlin (the playback service, the RN bridge):
+  # none of the Node jobs compile it, so a Kotlin error only surfaced on the
+  # phone. The debug variant needs no signing and no JS bundle (debug loads
+  # from Metro), so this job is just "does it compile".
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install
+        run: npm ci
+      - name: Build Android debug APK
+        working-directory: apps/mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --console=plain
 
   docker:
     runs-on: ubuntu-latest

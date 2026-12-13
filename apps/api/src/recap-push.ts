@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { prisma } from './db';
 import { getConfigFlag } from './config';
 import { buildMonthlyRecap, formatRecapMessage, type RecapEvent } from './telegram-recap';
+import { monthKey, startOfMonth } from './metrics-detail';
 
 export const RECAP_FLAG = 'monthlyRecapEnabled';
 export const TELEGRAM_SEND_URL = 'https://api.telegram.org';
@@ -20,6 +21,25 @@ export function truncateMessage(text: string, max = 4000): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
+export interface RecapWindow {
+  /** Local-calendar month key, `YYYY-MM`. */
+  month: string;
+  /** Local midnight on the 1st of that month. */
+  start: Date;
+  /** Local midnight on the 1st of the next month (exclusive). */
+  end: Date;
+}
+
+/**
+ * The month a recap covers, on the listeners' calendar. The builder used to derive
+ * it from `getUTC*`, whose boundary falls at 03:30 Tehran time: a play after local
+ * midnight on the 1st was counted in the previous month's recap, or dropped.
+ */
+export function recapMonthWindow(now: Date = new Date()): RecapWindow {
+  const start = startOfMonth(now);
+  return { month: monthKey(now), start, end: new Date(start.getFullYear(), start.getMonth() + 1, 1) };
+}
+
 export interface RecapPushResult {
   sent: number;
   skipped: boolean;
@@ -31,14 +51,12 @@ export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPu
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return { sent: 0, skipped: true }; // no credentials, no fake sends
 
-  const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+  const { month, start, end } = recapMonthWindow(now);
   const key = recapSentKey(month);
 
   const links = await prisma.telegramLink.findMany({ select: { chatId: true }, take: 500 });
   if (links.length === 0) return { sent: 0, skipped: true, month };
 
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
   const rows = await prisma.playEvent.findMany({
     where: { playedAt: { gte: start, lt: end } },
     select: {

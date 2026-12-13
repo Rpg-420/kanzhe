@@ -16,7 +16,8 @@ import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { downloadUrl } from '../../api';
 import { TrackComments } from './comments';
-import { btnSolid, btnGhost as btnGhostToken, pageWrap, surface } from '@jamiomusic/ui';
+import { btnSolid, btnGhost as btnGhostToken, surface } from '@jamiomusic/ui';
+import { EqualizerBars, IconDownload, IconList, IconPlay } from '../../components/Icons';
 
 interface TrackDetail extends Track {
   artist?: { id: string; name: string; slug: string; avatarUrl: string | null } | null;
@@ -42,7 +43,12 @@ export default function TrackPage() {
 
   // 404/403/offline each get their own sentence and a retry button instead of
   // the old permanent "loading…".
-  const { data, status, error, retry } = useResource<{ track: TrackDetail }>(id ? `/tracks/${encodeURIComponent(id)}` : null);
+  // The route serves both forms: a UUID resolves by id, a slug by slug. Sitemap and
+  // shared links use slugs, which are stable and readable.
+  const isUuid = Boolean(id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id));
+  const { data, status, error, retry } = useResource<{ track: TrackDetail }>(
+    id ? (isUuid ? `/tracks/${encodeURIComponent(id)}` : `/tracks/by-slug/${encodeURIComponent(id)}`) : null,
+  );
   const track = data?.track ?? null;
 
   // More tracks from the same artist
@@ -65,8 +71,8 @@ export default function TrackPage() {
 
   if (!track) {
     return (
-      <main id="main" style={wrap}>
-        <Link href="/" style={link}>{tr('backToPlayer')}</Link>
+      <main id="main" className="jm-page">
+        <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
         {status === 'loading'
           ? <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
           : <ResourceMessage status={status} error={error} retry={retry} />}
@@ -75,10 +81,40 @@ export default function TrackPage() {
   }
 
   return (
-    <main id="main" style={wrap}>
-      <Link href="/" style={link}>{tr('backToPlayer')}</Link>
-      <section style={card}>
-        <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'center' }}>
+    <main id="main" className="jm-page">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify({
+            '@context': 'https://schema.org',
+            '@type': 'MusicRecording',
+            name: track.title,
+            byArtist: {
+              '@type': 'MusicGroup',
+              name: track.artistName,
+            },
+            ...(track.albumTitle ? { inAlbum: { '@type': 'MusicAlbum', name: track.albumTitle } } : {}),
+            ...(track.coverUrl ? { image: track.coverUrl } : {}),
+            ...(track.duration ? { duration: `PT${Math.max(1, Math.round(track.duration))}S` } : {}),
+          }),
+        }}
+      />
+      <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+        <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
+        <button
+          type="button"
+          className="jm-ctl"
+          onClick={() => player.enqueue(track)}
+          aria-label={`${tr('queueAddAction')}: ${track.title}`}
+        >
+          <IconList size={15} /> {tr('queueAddAction')}
+        </button>
+      </div>
+      <section className="jm-hero jm-liquid-glass" style={{ ...card, marginTop: 14 }}>
+        {track.coverUrl && (
+          <div className="jm-hero-blur-bg" style={{ backgroundImage: `url("${track.coverUrl}")` }} />
+        )}
+        <div style={{ position: 'relative', zIndex: 1, display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center', width: '100%' }}>
           {/* Arbitrary cover hosts; `unoptimized` keeps the original URL. */}
           <Image
             src={track.coverUrl ?? '/icon.svg'}
@@ -86,7 +122,7 @@ export default function TrackPage() {
             width={180}
             height={180}
             unoptimized
-            style={{ borderRadius: 14, objectFit: 'cover', background: 'var(--border)' }}
+            style={{ borderRadius: 16, objectFit: 'cover', background: 'var(--border)', boxShadow: '0 16px 40px rgba(0,0,0,0.45)' }}
           />
           <div style={{ flex: 1, minWidth: 220 }}>
             <h1 style={{ margin: '0 0 6px', fontSize: 26 }}>{track.title}</h1>
@@ -111,21 +147,23 @@ export default function TrackPage() {
               {track.genre && (
                 <Link
                   href={`/archive?genre=${encodeURIComponent(track.genre)}`}
-                  style={{ background: 'var(--border)', color: 'var(--fg)', textDecoration: 'none', padding: '2px 8px', borderRadius: 4, fontSize: 11, marginInlineStart: 6 }}
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent-text)', textDecoration: 'none', padding: '3px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700, marginInlineStart: 6 }}
                 >
                   {track.genre}
                 </Link>
               )}
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button style={btn} onClick={() => player.playTrack(track)}>{tr('play')}</button>
+              <button style={{ ...btn, borderRadius: 999 }} onClick={() => player.playTrack(track)}>
+                <IconPlay size={16} /> {tr('play')}
+              </button>
               <button style={btnGhost} onClick={() => void copyLink()}>{copied ? tr('copiedLink') : tr('copyLink')}</button>
               {/* `download` is ignored on a cross-origin link; `?download=1`
                   makes the API send Content-Disposition: attachment. */}
               <a
                 href={downloadUrl(track.id)}
                 style={{ ...btnGhost, textDecoration: 'none' }}
-              >{tr('download')}</a>
+              ><IconDownload size={15} /> {tr('download')}</a>
               {canShare && (
                 <button
                   style={btnGhost}
@@ -151,22 +189,37 @@ export default function TrackPage() {
       {relatedTracks.length > 0 && (
         <section style={{ ...card, marginTop: 16 }}>
           <h2 style={{ fontSize: 17, margin: '0 0 12px' }}>سایر آثار {track.artistName}</h2>
-          <div style={{ display: 'grid', gap: 6 }}>
-            {relatedTracks.map((rel) => (
-              <div key={rel.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                  <Image src={rel.coverUrl || '/icon.svg'} alt="" width={40} height={40} unoptimized style={{ borderRadius: 6, objectFit: 'cover' }} />
-                  <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    <Link href={`/track/${rel.id}`} style={{ color: 'inherit', textDecoration: 'none', fontWeight: 600, fontSize: '0.95rem' }}>{rel.title}</Link>
-                    <div style={{ color: 'var(--muted)', fontSize: 12 }}>{rel.albumTitle || rel.artistName}</div>
+          <ul className="jm-list">
+            {relatedTracks.map((rel) => {
+              const active = player.current?.id === rel.id;
+              return (
+                <li key={rel.id} className="jm-row" data-active={active ? 'true' : undefined}>
+                  <Image src={rel.coverUrl || '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
+                  <div className="jm-row-main">
+                    <span className="jm-row-title">
+                      <span>{rel.title}</span>
+                      {active && <EqualizerBars active={player.state.playing} />}
+                    </span>
+                    <span className="jm-row-sub">{rel.albumTitle || rel.artistName}</span>
                   </div>
-                </div>
-                <button style={{ ...btnGhost, fontSize: '0.82rem', padding: '3px 10px' }} onClick={() => player.playTrack(rel)}>
-                  {tr('play')}
-                </button>
-              </div>
-            ))}
-          </div>
+                  {rel.duration ? (
+                    <span className="jm-row-dur" dir="ltr">{formatDuration(rel.duration, locale)}</span>
+                  ) : null}
+                  <span className="jm-row-actions">
+                    <button
+                      type="button"
+                      className="jm-ctl jm-ctl-icon"
+                      aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${rel.title}`}
+                      onClick={() => player.playTrack(rel)}
+                    >
+                      <IconPlay size={16} />
+                    </button>
+                    <Link href={`/track/${rel.id}`} className="jm-ctl">جزئیات</Link>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
         </section>
       )}
 
@@ -177,8 +230,7 @@ export default function TrackPage() {
   );
 }
 
-const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 760, padding: '36px 20px 120px' };
 const card: React.CSSProperties = { ...surface, borderRadius: 14, padding: 20, marginTop: 16 };
-const link: React.CSSProperties = { color: 'var(--accent)' };
+const link: React.CSSProperties = { color: 'var(--accent-text)' };
 const btn: React.CSSProperties = btnSolid;
 const btnGhost: React.CSSProperties = { ...btnGhostToken, padding: '8px 14px' };

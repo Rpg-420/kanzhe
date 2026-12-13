@@ -3,6 +3,8 @@ import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
+import { safeFetch } from './lib/safe-fetch';
+import { assertPublicRedirect, assertPublicUrl } from './lib/url-guard';
 
 /**
  * Cover mirroring.
@@ -48,27 +50,153 @@ const extFor = (contentType: string, url: string): string => {
 /** True when the URL already points at this server's cover store. */
 export const isLocalCover = (url: string | null | undefined): boolean => Boolean(url && COVER_PATH_RE.test(url));
 
+const COVER_PROXY_HOSTS = ['.ytimg.com', '.ggpht.com', '.scdn.co', '.spotifycdn.com'];
+const coverProxyCache = new Map<string, string>();
+
+function needsCoverRelay(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return COVER_PROXY_HOSTS.some((s) => h.endsWith(s) || h === s.slice(1));
+}
+
+async function fetchCoverViaRelay(remoteUrl: string, timeoutMs: number): Promise<Response | null> {
+  const relay = process.env.EU_RELAY_URL?.trim();
+  const secret = process.env.EU_RELAY_SECRET?.trim();
+  if (!relay || !secret) return null;
+  try {
+    return await fetch(`${relay}?url=${encodeURIComponent(remoteUrl)}`, {
+      headers: {
+        'x-relay-secret': secret,
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JamioCoverMirror/1.0',
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Download one remote cover into the store. Returns the local path to store in
  * the row, or null when the host does not serve an image (that row keeps its
  * remote URL so a later run can retry it).
  */
 export async function mirrorCover(remoteUrl: string, timeoutMs = 20_000): Promise<MirroredCover | null> {
-  const res = await fetch(remoteUrl, {
-    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JamioCoverMirror/1.0' },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) return null;
+  let parsedInitial: URL | null = null;
+  try {
+    parsedInitial = new URL(remoteUrl);
+  } catch {
+    return null;
+  }
+  if (parsedInitial.protocol !== 'https:' && parsedInitial.protocol !== 'http:') return null;
+
+  let res: Response | null = null;
+  let finalUrl = parsedInitial.toString();
+  if (needsCoverRelay(parsedInitial.hostname)) {
+    res = await fetchCoverViaRelay(finalUrl, timeoutMs);
+  }
+  if (!res || !res.ok) {
+    await res?.body?.cancel().catch(() => undefined);
+    res = null;
+    let current = await assertPublicUrl(remoteUrl).catch(() => null);
+    if (!current) return null;
+    for (let hop = 0; hop <= 3; hop += 1) {
+      try {
+        res = await safeFetch(current, {
+          redirect: 'manual',
+          maxResponseBytes: MAX_COVER_BYTES,
+          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JamioCoverMirror/1.0' },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch {
+        res = null;
+        break;
+      }
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        await res.body?.cancel().catch(() => undefined);
+        if (!location) { res = null; break; }
+        current = await assertPublicRedirect(current, location).catch(() => null);
+        if (!current) { res = null; break; }
+        continue;
+      }
+      break;
+    }
+    if (current) finalUrl = current.toString();
+    if ((!res || !res.ok) && !needsCoverRelay(parsedInitial.hostname)) {
+      await res?.body?.cancel().catch(() => undefined);
+      res = await fetchCoverViaRelay(finalUrl, timeoutMs);
+    }
+  }
+  if (!res || !res.ok) {
+    await res?.body?.cancel().catch(() => undefined);
+    return null;
+  }
   const contentType = res.headers.get('content-type') ?? '';
-  if (!/^image\//i.test(contentType)) return null;
-  const buffer = Buffer.from(await res.arrayBuffer());
+  if (!/^image\/(?!svg\+xml)/i.test(contentType)) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  let buffer: Buffer;
+  try {
+    buffer = Buffer.from(await res.arrayBuffer());
+  } catch {
+    return null;
+  }
   if (buffer.byteLength === 0 || buffer.byteLength > MAX_COVER_BYTES) return null;
-  const ext = extFor(contentType, remoteUrl);
+  const ext = extFor(contentType, finalUrl);
   const name = `${createHash('sha1').update(buffer).digest('hex').slice(0, 32)}${ext}`;
   await mkdir(COVER_DIR, { recursive: true });
   const file = path.join(COVER_DIR, name);
   if (!existsSync(file)) await writeFile(file, buffer);
   return { url: `/api/v1/covers/${name}`, bytes: buffer.byteLength };
+}
+
+/**
+ * Resolve and mirror a cover image for a track/album:
+ * 1. Try mirroring `rawCoverUrl` if provided.
+ * 2. Otherwise (or if mirroring failed) look up artwork on Deezer and iTunes,
+ *    then mirror it locally so broken/blocked external URLs never enter the DB.
+ */
+export async function resolveAndMirrorCover(
+  rawCoverUrl: string | null | undefined,
+  artist: string,
+  title: string,
+  timeoutMs = 6000,
+): Promise<string | null> {
+  if (rawCoverUrl && isLocalCover(rawCoverUrl)) return rawCoverUrl;
+  if (rawCoverUrl && /^https?:\/\//i.test(rawCoverUrl.trim())) {
+    const direct = await mirrorCover(rawCoverUrl.trim(), timeoutMs).catch(() => null);
+    if (direct) return direct.url;
+  }
+  const cleanArtist = artist.replace(/\u00A0/g, ' ').trim();
+  const cleanTitle = title.replace(/\u00A0/g, ' ').replace(/\s*[-–—([]\s*(?:128|192|256|320)\s*(?:kbps)?\s*[)\]]?\s*$/i, '').trim();
+  if (!cleanTitle) return null;
+  const q = encodeURIComponent(`${cleanArtist} ${cleanTitle}`.trim());
+  // 1. Deezer
+  try {
+    const res = await fetch(`https://api.deezer.com/search?q=${q}&limit=1`, { signal: AbortSignal.timeout(4000) });
+    if (res.ok) {
+      const json = (await res.json()) as { data?: Array<{ album?: { cover_big?: string; cover_medium?: string } }> };
+      const img = json.data?.[0]?.album?.cover_big || json.data?.[0]?.album?.cover_medium;
+      if (img) {
+        const m = await mirrorCover(img, timeoutMs).catch(() => null);
+        if (m) return m.url;
+      }
+    }
+  } catch { /* ignore */ }
+  // 2. iTunes
+  try {
+    const res = await fetch(`https://itunes.apple.com/search?term=${q}&entity=song&limit=1`, { signal: AbortSignal.timeout(4000) });
+    if (res.ok) {
+      const json = (await res.json()) as { results?: Array<{ artworkUrl100?: string }> };
+      const img = json.results?.[0]?.artworkUrl100?.replace('100x100bb', '600x600bb');
+      if (img) {
+        const m = await mirrorCover(img, timeoutMs).catch(() => null);
+        if (m) return m.url;
+      }
+    }
+  } catch { /* ignore */ }
+  return null;
 }
 
 /** How many covers are on disk, and how much they weigh. */
@@ -96,13 +224,44 @@ export function coverStoreStats(): { files: number; bytes: number } {
  * traversal attempt must not be able to reach the database or a media file.
  */
 export async function registerCoverRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/v1/covers/proxy', async (req, reply) => {
+    const { url } = (req.query ?? {}) as { url?: string };
+    const raw = typeof url === 'string' ? url.trim() : '';
+    if (!raw) return reply.code(400).send({ error: 'missing url' });
+    let localPath = coverProxyCache.get(raw);
+    if (!localPath) {
+      const mirrored = await mirrorCover(raw, 10_000);
+      if (!mirrored) return reply.code(404).send({ error: 'cover unavailable' });
+      localPath = mirrored.url;
+      if (coverProxyCache.size >= 1000) {
+        const oldest = coverProxyCache.keys().next().value;
+        if (oldest !== undefined) coverProxyCache.delete(oldest);
+      }
+      coverProxyCache.set(raw, localPath);
+    }
+    const file = localPath.split('/').pop() ?? '';
+    const full = path.resolve(path.resolve(COVER_DIR), file);
+    try {
+      const stat = statSync(full);
+      return reply
+        .code(200)
+        .header('Content-Type', MIME_BY_EXT[path.extname(file).toLowerCase()] ?? 'image/jpeg')
+        .header('Content-Length', stat.size)
+        .header('Cache-Control', 'public, max-age=31536000, immutable')
+        .send(createReadStream(full));
+    } catch {
+      return reply.code(404).send({ error: 'not found' });
+    }
+  });
+
   app.get('/api/v1/covers/:file', async (req, reply) => {
     const { file } = req.params as { file: string };
     const match = COVER_PATH_RE.exec(`/api/v1/covers/${file}`);
     if (!match || !match[1]) return reply.code(404).send({ error: 'not found' });
     const name = match[1];
-    const full = path.join(COVER_DIR, name);
-    if (!full.startsWith(COVER_DIR)) return reply.code(404).send({ error: 'not found' });
+    const root = path.resolve(COVER_DIR);
+    const full = path.resolve(root, name);
+    if (!full.startsWith(root + path.sep)) return reply.code(404).send({ error: 'not found' });
     try {
       const stat = statSync(full);
       const etag = `"${name.slice(0, 32)}"`;

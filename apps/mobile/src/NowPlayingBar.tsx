@@ -1,11 +1,17 @@
 /**
- * Floating mini player, docked above the tab bar.
+ * Compact persistent player, docked above the tab bar.
  *
  * It subscribes to the 1 Hz position store itself, so a ticking position never
  * re-renders the whole app — only this bar repaints.
+ *
+ * Cinematic Dark: artwork-forward row, an accent hairline seek bar fused to the
+ * bottom edge, and its own elevation layer so it reads as a separate surface from
+ * the tab bar beneath it. Playback logic (expo-av engine calls, swipe to change
+ * track, tap-to-seek) is untouched.
  */
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { PlayerEngine, type Track } from '@jamiomusic/core';
 import { absoluteUrl } from './config';
@@ -13,7 +19,7 @@ import { CoverArt } from './CoverArt';
 import { EqualizerBars } from './EqualizerBars';
 import { useAppLang } from './i18n';
 import { useAppTheme } from './theme';
-import { FONT, RADIUS, SPACE, TYPE } from './ui/tokens';
+import { ELEVATION, FONT, RADIUS, SPACE, TYPE, typeStyle } from './ui/tokens';
 import type { PositionStore, Store } from './usePlayback';
 
 export interface NowPlayingBarProps {
@@ -27,14 +33,23 @@ export interface NowPlayingBarProps {
   buffering?: Store<boolean>;
   coverUri?: string | null;
   onSeek?: (seconds: number) => void;
+  onNext?: () => void;
+  onPrev?: () => void;
   onPressBar?: () => void;
   onToggleLike?: () => void;
+  /**
+   * Start playback. The bar must not call `engine.play()` alone: a restored
+   * now-playing row has no queue, so that call flips the UI and the media session
+   * to "playing" while nothing is loaded (silence, forever). App seeds a queue
+   * first and passes that here.
+   */
+  onResume?: () => void;
 }
 
 export function NowPlayingBar({
-  track, playing, liked, engine, position, buffering, coverUri, onSeek, onPressBar, onToggleLike,
+  track, playing, liked, engine, position, buffering, coverUri, onSeek, onNext, onPrev, onPressBar, onToggleLike, onResume,
 }: NowPlayingBarProps) {
-  const { isRTL, rowDir, alignStart, m, text } = useAppLang();
+  const { lang, isRTL, rowDir, alignStart, m, text } = useAppLang();
   const { theme } = useAppTheme();
   const [clock, setClock] = useState(() => position.getSnapshot());
   useEffect(() => position.subscribe(() => setClock(position.getSnapshot())), [position]);
@@ -47,156 +62,219 @@ export function NowPlayingBar({
     return buffering.subscribe(() => setIsBuffering(buffering.getSnapshot()));
   }, [buffering]);
 
+  const handleNext = () => {
+    if (onNext) onNext();
+    else { engine.next(); engine.play(); }
+  };
+  const handlePrev = () => {
+    if (onPrev) onPrev();
+    else { engine.prev(); engine.play(); }
+  };
+
+  const isRTLRef = useRef(isRTL);
+  const nextRef = useRef(handleNext);
+  const prevRef = useRef(handlePrev);
+  const pressBarRef = useRef(onPressBar);
+  isRTLRef.current = isRTL;
+  nextRef.current = handleNext;
+  prevRef.current = handlePrev;
+  pressBarRef.current = onPressBar;
+
   const swipeResponder = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_, g) =>
         (Math.abs(g.dx) > 18 && Math.abs(g.dx) > Math.abs(g.dy)) || g.dy < -20,
       onPanResponderRelease: (_, g) => {
         if (g.dy < -36 && Math.abs(g.dy) > Math.abs(g.dx)) {
-          onPressBar?.();
+          pressBarRef.current?.();
           return;
         }
         if (Math.abs(g.dx) > 48) {
-          const goNext = isRTL ? g.dx > 0 : g.dx < 0;
-          if (goNext) engine.next();
-          else engine.prev();
+          const goNext = isRTLRef.current ? g.dx > 0 : g.dx < 0;
+          if (goNext) nextRef.current();
+          else prevRef.current();
         }
       },
     }),
   ).current;
 
-  const progress = clock.durationMs > 0 ? Math.min(1, clock.positionMs / clock.durationMs) : 0;
+  const totalMs = clock.durationMs > 0 ? clock.durationMs : Math.max(0, (track.duration ?? 0) * 1000);
+  const progress = totalMs > 0 ? Math.max(0, Math.min(1, clock.positionMs / totalMs)) : 0;
   const src = coverUri || absoluteUrl(track.coverUrl);
-  const barWidth = useRef(0);
+  const barRef = useRef<View>(null);
+  const barMetricsRef = useRef({ left: 0, width: 0 });
+  const measureMiniBar = () => {
+    barRef.current?.measureInWindow((x, _y, w) => {
+      if (w > 0) barMetricsRef.current = { left: x, width: w };
+    });
+  };
 
   return (
-    <View style={{ marginHorizontal: SPACE.md, marginBottom: SPACE.sm }} {...swipeResponder.panHandlers}>
-      <Pressable
-        onPress={onPressBar}
-        accessibilityRole="button"
-        accessibilityLabel={m.nowPlaying}
+    <View style={[styles.dock, { marginHorizontal: SPACE.md, marginBottom: SPACE.sm }]} {...swipeResponder.panHandlers}>
+      <LinearGradient
+        colors={[theme.surfaceElevated, theme.card]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
         style={[
           styles.card,
           {
-            flexDirection: rowDir,
-            backgroundColor: theme.glass,
-            borderColor: theme.border,
+            borderColor: playing ? `${theme.accent}59` : theme.border,
           },
         ]}
       >
-        <View style={{ flexDirection: rowDir, alignItems: 'center', flex: 1, gap: SPACE.md, minWidth: 0 }}>
-          <CoverArt uri={src} size={46} radius={RADIUS.sm} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6 }}>
-              <EqualizerBars playing={playing} size={11} color={theme.accent} />
-              <Text numberOfLines={1} style={[styles.title, { color: theme.fg, flexShrink: 1, textAlign: alignStart }]}>
-                {text(track.title)}
+        {/* Accent edge at the top: the playing state is visible from across the room. */}
+        <View style={[styles.accentEdge, { backgroundColor: playing ? theme.accent : 'transparent' }]} />
+        <Pressable
+          onPress={onPressBar}
+          accessibilityRole="button"
+          accessibilityLabel={`${m.nowPlaying}: ${text(track.title)}`}
+          style={({ pressed }) => [styles.cardRow, { flexDirection: rowDir }, pressed && { opacity: 0.86 }]}
+        >
+          <View style={{ flexDirection: rowDir, alignItems: 'center', flex: 1, gap: SPACE.md, minWidth: 0 }}>
+            <CoverArt uri={src} size={48} radius={RADIUS.sm} />
+            <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start', gap: SPACE.xxs }}>
+              <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6, maxWidth: '100%' }}>
+                <EqualizerBars playing={playing && !isBuffering} size={11} color={theme.accent} />
+                <Text numberOfLines={1} style={[styles.title, typeStyle(TYPE.bodyStrong), { color: theme.fg, flexShrink: 1, textAlign: alignStart }]}>
+                  {text(track.title)}
+                </Text>
+              </View>
+              <Text numberOfLines={1} style={[styles.artist, typeStyle(TYPE.caption), { color: theme.muted, textAlign: alignStart }]}>
+                {playing && isBuffering ? `${text(track.artistName)} — ${m.preparingStream}` : text(track.artistName)}
               </Text>
             </View>
-            <Text numberOfLines={1} style={[styles.artist, { color: theme.muted, textAlign: alignStart }]}>
-              {playing && isBuffering ? `${text(track.artistName)} — ${m.preparingStream}` : text(track.artistName)}
-            </Text>
           </View>
-        </View>
 
-        <View style={[styles.actions, { flexDirection: rowDir }]}>
-          {onToggleLike && (
-            <Pressable
-              accessibilityLabel={liked ? 'Unlike' : 'Like'}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              onPress={onToggleLike}
-              style={styles.iconBtn}
-            >
-              <Ionicons name={liked ? 'heart' : 'heart-outline'} size={19} color={liked ? theme.danger : theme.muted} />
-            </Pressable>
-          )}
-          <Pressable
-            accessibilityLabel={playing && isBuffering ? m.preparingStream : playing ? 'Pause' : 'Play'}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            onPress={() => { if (playing) engine.pause(); else engine.play(); }}
-            style={[styles.playBtn, { backgroundColor: theme.accent }]}
-          >
-            {playing && isBuffering ? (
-              <ActivityIndicator size="small" color={theme.onAccent} />
-            ) : (
-              <Ionicons name={playing ? 'pause' : 'play'} size={19} color={theme.onAccent} />
+          <View style={[styles.actions, { flexDirection: rowDir }]}>
+            {onToggleLike && (
+              <Pressable
+                accessibilityLabel={liked ? 'Unlike' : 'Like'}
+                accessibilityRole="button"
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                onPress={onToggleLike}
+                style={styles.iconBtn}
+              >
+                <Ionicons name={liked ? 'heart' : 'heart-outline'} size={20} color={liked ? theme.danger : theme.muted} />
+              </Pressable>
             )}
-          </Pressable>
-          <Pressable
-            accessibilityLabel="Next"
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            onPress={() => { engine.next(); }}
-            style={styles.iconBtn}
-          >
-            <Ionicons name="play-skip-forward" size={19} color={theme.fg} />
-          </Pressable>
-          <Pressable
-            accessibilityLabel={m.nowPlaying}
-            hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
-            onPress={onPressBar}
-            style={styles.iconBtn}
-          >
-            <Ionicons name="chevron-up" size={17} color={theme.muted} />
-          </Pressable>
-        </View>
-      </Pressable>
+            {/* Transport: its own row so the arrows follow the reading direction.
+                In RTL the previous/next arrows must mirror the full-screen player —
+                "next" sits on the left with a left-pointing glyph. `row` is mirrored
+                by RN in RTL, so the row is explicitly reversed here. */}
+            <View style={{ flexDirection: isRTL ? 'row-reverse' : 'row', alignItems: 'center', gap: SPACE.sm }}>
+              <Pressable
+                accessibilityLabel={lang === 'fa' ? 'بعدی' : 'Next'}
+                accessibilityRole="button"
+                hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                onPress={(lang === 'fa') ? handleNext : handlePrev}
+                style={styles.iconBtn}
+              >
+                <Ionicons name="play-skip-back" size={20} color={theme.fg} />
+              </Pressable>
+              <Pressable
+                accessibilityLabel={playing && isBuffering ? m.preparingStream : playing ? 'Pause' : 'Play'}
+                accessibilityRole="button"
+                accessibilityState={{ selected: playing }}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                onPress={() => {
+                if (playing) { engine.pause(); return; }
+                if (onResume) { onResume(); return; }
+                engine.play();
+              }}
+                style={[styles.playBtn, { backgroundColor: theme.accent }]}
+              >
+                {playing && isBuffering ? (
+                  <ActivityIndicator size="small" color={theme.onAccent} />
+                ) : (
+                  <Ionicons name={playing ? 'pause' : 'play'} size={22} color={theme.onAccent} />
+                )}
+              </Pressable>
+              <Pressable
+                accessibilityLabel={lang === 'fa' ? 'قبلی' : 'Previous'}
+                accessibilityRole="button"
+                hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+                onPress={(lang === 'fa') ? handlePrev : handleNext}
+                style={styles.iconBtn}
+              >
+                <Ionicons name="play-skip-forward" size={20} color={theme.fg} />
+              </Pressable>
+            </View>
+          </View>
+        </Pressable>
 
-      {/* The hairline is the only seek affordance the mini player has: `onSeek` was
-          passed in and never used, so a listener had to open the full player to
-          move the playhead. Tapping the bar now seeks. */}
-      <Pressable
-        accessibilityRole="adjustable"
-        accessibilityLabel={m.nowPlaying}
-        accessibilityValue={{ min: 0, max: Math.round(clock.durationMs / 1000), now: Math.round(clock.positionMs / 1000) }}
-        hitSlop={{ top: 8, bottom: 8 }}
-        onLayout={({ nativeEvent }) => { barWidth.current = nativeEvent.layout.width; }}
-        onPress={(event) => {
-          if (!onSeek || clock.durationMs <= 0) return;
-          const width = barWidth.current || 1;
-          const ratio = Math.max(0, Math.min(1, event.nativeEvent.locationX / width));
-          onSeek((ratio * clock.durationMs) / 1000);
-        }}
-        style={styles.progressHit}
-      >
-        <View style={[styles.progressTrack, { backgroundColor: theme.border }]}>
-          <View style={[styles.progressFill, { backgroundColor: theme.accent, width: `${Math.round(progress * 100)}%` }]} />
-        </View>
-      </Pressable>
+        {/* Integrated bottom hairline seek bar — the whole width is the target. */}
+        <Pressable
+          ref={barRef}
+          accessibilityRole="adjustable"
+          accessibilityLabel={m.nowPlaying}
+          accessibilityValue={{ min: 0, max: Math.round(totalMs / 1000), now: Math.round(clock.positionMs / 1000) }}
+          hitSlop={{ top: 8, bottom: 4 }}
+          onLayout={({ nativeEvent }) => {
+            barMetricsRef.current.width = nativeEvent.layout.width;
+            measureMiniBar();
+          }}
+          onPress={(event) => {
+            if (!onSeek || totalMs <= 0) return;
+            const { left, width } = barMetricsRef.current;
+            const w = width || 1;
+            const rawRatio = width > 0 && left >= 0
+              ? Math.max(0, Math.min(1, (event.nativeEvent.pageX - left) / w))
+              : Math.max(0, Math.min(1, event.nativeEvent.locationX / w));
+            const ratio = isRTL ? 1 - rawRatio : rawRatio;
+            onSeek((ratio * totalMs) / 1000);
+          }}
+          style={styles.progressHit}
+        >
+          <View
+            style={[
+              styles.progressTrack,
+              { backgroundColor: theme.border, flexDirection: isRTL ? 'row' : 'row-reverse' },
+            ]}
+          >
+            <View style={[styles.progressFill, { backgroundColor: theme.accent, flex: progress }]} />
+            <View style={{ flex: Math.max(0, 1 - progress) }} />
+          </View>
+        </Pressable>
+      </LinearGradient>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  dock: {},
   card: {
-    alignItems: 'center',
-    paddingHorizontal: SPACE.sm,
-    paddingVertical: 8,
-    gap: SPACE.sm,
     borderRadius: RADIUS.lg,
     borderWidth: StyleSheet.hairlineWidth,
-    shadowColor: '#000',
-    shadowOpacity: 0.34,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 14,
     overflow: 'hidden',
+    ...(ELEVATION.floating as object),
+  },
+  accentEdge: {
+    height: 2,
+    width: '100%',
+  },
+  cardRow: {
+    alignItems: 'center',
+    paddingHorizontal: SPACE.sm,
+    paddingTop: SPACE.xs,
+    paddingBottom: SPACE.xs,
+    gap: SPACE.sm,
   },
   title: {
     fontFamily: FONT.semi,
-    fontSize: TYPE.bodyStrong.fontSize - 1,
   },
   artist: {
     fontFamily: FONT.regular,
-    fontSize: TYPE.caption.fontSize,
     marginTop: 1,
   },
   actions: {
     alignItems: 'center',
-    gap: 2,
+    // xxs packed prev/play/next into one blob; xs gives each thumb a gap while
+    // still fitting four 44px targets beside the title on a 360dp screen.
+    gap: SPACE.xs,
   },
   playBtn: {
-    width: 40,
-    height: 40,
+    width: 48, // compact bar: a 48px accent FAB so the primary control clears the 48px floor
+    height: 48,
     borderRadius: RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -207,22 +285,18 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   iconBtn: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
     borderRadius: RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  progressHit: { paddingVertical: 4 },
+  progressHit: { paddingTop: SPACE.xxs },
   progressTrack: {
     height: 3,
-    marginTop: 6,
-    marginHorizontal: 4,
-    borderRadius: 3,
     overflow: 'hidden',
   },
   progressFill: {
     height: 3,
-    borderRadius: 3,
   },
 });

@@ -61,6 +61,42 @@ export function toggleQueueVote(queueItemId: string, userId: string): { votes: n
   return { votes: voters.size, voted };
 }
 
+/**
+ * Fixed-window budget for raw sockets (REST routes use the Fastify limiter).
+ * `take()` is false once `max` actions happened inside `windowMs`; the caller
+ * just drops that message. Exported so the math is unit-testable.
+ */
+export function createRateBudget(windowMs: number, max: number, now = Date.now()) {
+  let windowStart = now;
+  let count = 0;
+  return {
+    take(at: number = Date.now()): boolean {
+      if (at - windowStart > windowMs) {
+        windowStart = at;
+        count = 0;
+      }
+      count += 1;
+      return count <= max;
+    },
+  };
+}
+
+type QueueItemFinder = (args: { where: { id: string; roomId: string } }) => Promise<{ id: string } | null>;
+
+/**
+ * A `queueItemId` arrives from the wire, so it must be checked against the
+ * socket's own room before it can change that room's vote state. The finder is
+ * injectable to keep the check testable without a database.
+ */
+export async function queueItemBelongsToRoom(
+  queueItemId: string,
+  roomId: string,
+  find: QueueItemFinder = (args) => prisma.roomQueueItem.findFirst(args) as Promise<{ id: string } | null>,
+): Promise<boolean> {
+  const item = await find({ where: { id: queueItemId, roomId } });
+  return item !== null;
+}
+
 /** roomId → user ids with at least one live socket here (merged across replicas). */
 const presence = new Map<string, Set<string>>();
 /** Durable fallback: last socket sighting from RoomMember, so presence survives
@@ -188,6 +224,27 @@ export function closeSocketsForUser(userId: string, code = 4403, reason = 'left 
   if (publish) void publishRoomEvent({ kind: 'kick', userId, code, reason });
 }
 
+/** Close all live WebSocket clients currently attached to a room (e.g. room deleted). */
+export function closeSocketsForRoom(roomId: string, code = 4404, reason = 'room closed') {
+  const channel = channels.get(roomId);
+  if (!channel) return;
+  for (const socket of Array.from(channel.sockets)) {
+    try { socket.close(code, reason); } catch { /* already closing */ }
+  }
+  channels.delete(roomId);
+}
+
+/**
+ * Party Mode priority: most votes first, ties keep insertion order. The
+ * snapshot and `advanceRoomQueue` share it, because they used to disagree —
+ * the queue was sorted by votes for "next" but by position for the snapshot,
+ * so the track drawn as playing was not the one the host's skip started.
+ */
+export function compareQueuePriority(a: { id: string; position: number }, b: { id: string; position: number }): number {
+  const diff = getQueueItemVotes(b.id) - getQueueItemVotes(a.id);
+  return diff !== 0 ? diff : a.position - b.position;
+}
+
 export async function broadcastRoom(roomId: string, publish = true) {
   if (publish) void publishRoomEvent({ kind: 'room', roomId });
   const channel = channels.get(roomId);
@@ -201,15 +258,7 @@ export async function broadcastRoom(roomId: string, publish = true) {
     },
   });
   if (!room) return;
-  const unplayed = room.queue;
-  const currentItem = unplayed[0];
-  const upcoming = unplayed.slice(1).sort((a, b) => {
-    const vA = getQueueItemVotes(a.id);
-    const vB = getQueueItemVotes(b.id);
-    if (vB !== vA) return vB - vA;
-    return a.position - b.position;
-  });
-  const orderedQueue = currentItem ? [currentItem, ...upcoming] : [];
+  const orderedQueue = room.queue.slice().sort(compareQueuePriority);
 
   const payload = JSON.stringify({
     type: 'room',
@@ -314,17 +363,13 @@ export async function advanceRoomQueue(roomId: string, userId: string): Promise<
     if (!room) return 'roomMissing' as const;
     if (room.hostId !== userId && front.addedById !== userId) return 'forbidden' as const;
     await tx.roomQueueItem.update({ where: { id: front.id }, data: { played: true } });
+    queueVotes.delete(front.id);
     const candidates = await tx.roomQueueItem.findMany({
       where: { roomId, played: false },
       orderBy: { position: 'asc' },
     });
     if (candidates.length > 0) {
-      const next = candidates.slice().sort((a, b) => {
-        const vA = getQueueItemVotes(a.id);
-        const vB = getQueueItemVotes(b.id);
-        if (vB !== vA) return vB - vA;
-        return a.position - b.position;
-      })[0];
+      const next = candidates.slice().sort(compareQueuePriority)[0];
       if (next) await tx.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
     }
     return 'advanced' as const;
@@ -351,13 +396,12 @@ export async function registerRoomWs(app: FastifyInstance) {
     let user: AuthedUser | null = null;
     let roomId: string | null = null;
     // Per-socket budgets; the REST routes have a Fastify limiter, raw sockets
-    // need their own so one client cannot flood the room.
-    let chatWindowStart = Date.now();
-    let chatCount = 0;
-    let addWindowStart = Date.now();
-    let addCount = 0;
-    let nextWindowStart = Date.now();
-    let nextCount = 0;
+    // need their own so one client cannot flood the room. vote / react /
+    // sync_seek share a single "signal" budget — they are all cheap broadcasts.
+    const addBudget = createRateBudget(10_000, 20);
+    const nextBudget = createRateBudget(10_000, 10);
+    const chatBudget = createRateBudget(10_000, 10);
+    const signalBudget = createRateBudget(10_000, 20);
     let joining = false;
 
     const authTimer = setTimeout(() => {
@@ -439,39 +483,21 @@ export async function registerRoomWs(app: FastifyInstance) {
         if (msg.type === 'add' && typeof msg.trackId === 'string') {
           // A muted member can listen but cannot add tracks or chat.
           if (isMemberMuted(roomId, user.id)) return;
-          const now = Date.now();
-          if (now - addWindowStart > 10_000) {
-            addWindowStart = now;
-            addCount = 0;
-          }
-          addCount += 1;
-          if (addCount > 20) return;
+          if (!addBudget.take()) return;
           const track = await prisma.track.findUnique({ where: { id: msg.trackId } });
           if (!track) return;
           // Rest and WebSocket share the same transaction/advisory lock.
           await appendRoomQueueItem(roomId, track.id, user.id);
           await broadcastRoom(roomId);
         } else if (msg.type === 'next' || msg.type === 'skip') {
-          const now = Date.now();
-          if (now - nextWindowStart > 10_000) {
-            nextWindowStart = now;
-            nextCount = 0;
-          }
-          nextCount += 1;
-          if (nextCount > 10) return;
+          if (!nextBudget.take()) return;
           if (await advanceRoomQueue(roomId, user.id) !== 'advanced') return;
           await broadcastRoom(roomId);
         } else if (msg.type === 'chat' && typeof msg.body === 'string') {
           if (isMemberMuted(roomId, user.id)) return;
           const text = msg.body.trim();
           if (!text || text.length > 500) return;
-          const now = Date.now();
-          if (now - chatWindowStart > 10_000) {
-            chatWindowStart = now;
-            chatCount = 0;
-          }
-          chatCount += 1;
-          if (chatCount > 10) return;
+          if (!chatBudget.take()) return;
           const message = await prisma.roomMessage.create({
             data: { roomId, userId: user.id, body: text },
             include: { user: { select: { id: true, displayName: true } } },
@@ -483,11 +509,15 @@ export async function registerRoomWs(app: FastifyInstance) {
             user: message.user,
           });
         } else if (msg.type === 'vote' && typeof (msg as { queueItemId?: unknown }).queueItemId === 'string') {
+          if (!signalBudget.take()) return;
           const queueItemId = (msg as { queueItemId: string }).queueItemId;
+          // A client cannot vote on an item from a room it is not in.
+          if (!(await queueItemBelongsToRoom(queueItemId, roomId))) return;
           toggleQueueVote(queueItemId, user.id);
           await broadcastRoom(roomId);
         } else if (msg.type === 'react' && typeof (msg as { emoji?: unknown }).emoji === 'string') {
           if (isMemberMuted(roomId, user.id)) return;
+          if (!signalBudget.take()) return;
           const emoji = (msg as { emoji: string }).emoji.trim();
           if (!ALLOWED_REACTIONS.has(emoji)) return;
           broadcastRoomReaction(roomId, {
@@ -496,6 +526,7 @@ export async function registerRoomWs(app: FastifyInstance) {
             userName: user.displayName,
           });
         } else if (msg.type === 'sync_seek' && typeof (msg as { position?: unknown }).position === 'number') {
+          if (!signalBudget.take()) return;
           const pos = (msg as { position: number }).position;
           if (!Number.isFinite(pos) || pos < 0) return;
           const room = await prisma.room.findUnique({ where: { id: roomId }, select: { hostId: true } });

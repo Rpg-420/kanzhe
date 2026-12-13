@@ -9,6 +9,7 @@ import {
   cleanXmlText,
   parseDurationSeconds,
   parsePodcastRss,
+  stableEpisodeExternalId,
   type EpisodeForOrdering,
 } from './podcasts';
 
@@ -204,4 +205,17 @@ test('parsePodcastRss extracts show metadata and episode items', () => {
   assert.equal(ep1.duration, 45 * 60 + 10);
   assert.equal(ep1.coverUrl, 'https://example.com/ep1-cover.jpg');
   assert.equal(ep1.publishedAt?.toISOString(), '2026-10-15T12:00:00.000Z');
+});
+
+test('episode dedupe key survives a re-import of the same feed', () => {
+  // A feed with no <guid> produced a fresh row on every import; the enclosure URL
+  // is the stable key, and title+date is the fallback when even that is missing.
+  assert.equal(stableEpisodeExternalId({ externalId: 'ep-1', streamUrl: 'https://x/1.mp3' }), 'ep-1');
+  assert.equal(stableEpisodeExternalId({ externalId: '  ep-1  ' }), 'ep-1');
+  assert.equal(stableEpisodeExternalId({ streamUrl: 'https://x/1.mp3' }), 'url:https://x/1.mp3');
+  assert.equal(
+    stableEpisodeExternalId({ title: 'قسمت ۱', publishedAt: new Date('2026-10-15T12:00:00Z') }),
+    'ep:قسمت ۱|' + new Date('2026-10-15T12:00:00Z'),
+  );
+  assert.equal(stableEpisodeExternalId({}), 'ep:episode|');
 });

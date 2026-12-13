@@ -1,4 +1,4 @@
-# UI/UX Design System — Jamio Music
+# UI/UX Design System — Kanzhe Radio
 
 <div dir="rtl">
 

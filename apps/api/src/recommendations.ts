@@ -63,8 +63,12 @@ function clampLimit(raw: unknown): number {
 
 export async function registerRecommendationRoutes(app: FastifyInstance) {
   /** Public: tracks often played by listeners of this track. */
-  app.get('/api/v1/tracks/:id/similar', async (req) => {
+  app.get('/api/v1/tracks/:id/similar', async (req, reply) => {
     const { id } = req.params as { id: string };
+    // A bogus id answers 404 like the radio endpoints instead of 200 + an empty
+    // list, which the client could not tell from "no neighbours yet".
+    const seed = await prisma.track.findUnique({ where: { id }, select: { id: true } });
+    if (!seed) return reply.code(404).send({ error: 'آهنگ یافت نشد.' });
     const limit = clampLimit((req.query as { limit?: string } | undefined)?.limit);
     const recent = await prisma.playEvent.findMany({
       where: { playedAt: { gte: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) } },

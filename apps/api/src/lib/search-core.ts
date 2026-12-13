@@ -1,5 +1,5 @@
 /**
- * Persian search normaliser for the Jamio Music catalogue — THE one implementation.
+ * Persian search normaliser for the Kanzhe Radio catalogue — THE one implementation.
  *
  * Deliberately ONE copy in TypeScript, and the backfill runs it through `tsx`
  * (apps/api/scripts/backfill-search-text.ts) rather than keeping a second bare-node
@@ -154,7 +154,7 @@ export function foldConsonants(text: string): string {
     .join(' ');
 }
 
-export function trackSearchArms(raw: string): Prisma.TrackWhereInput[] {
+export function trackSearchArms(raw: string, mode: 'strict' | 'loose' = 'loose'): Prisma.TrackWhereInput[] {
   const qNorm = normalizeFa(raw);
   const qSkel = skeleton(raw);
   const qLatin = skeleton(latinToPersian(raw));
@@ -163,6 +163,12 @@ export function trackSearchArms(raw: string): Prisma.TrackWhereInput[] {
     { title: { contains: raw, mode: 'insensitive' } },
     { artistName: { contains: raw, mode: 'insensitive' } },
   ];
+  // `strict` stops here. The phonetic/skeleton arms below are the reason a
+  // Persian query for «باران» used to surface «Sabrina Carpenter»: they match
+  // by consonant shape, which is right for recall and wrong for relevance. The
+  // route runs strict first and only falls back to the loose arms when strict
+  // found nothing — recall is preserved without letting noise outrank hits.
+  if (mode === 'strict') return or;
   // A 2-char skeleton matches half the table; the trigram index needs 3.
   if (qSkel.length >= 3) or.push({ searchText: { contains: qSkel } });
   if (qLatin.length >= 3 && qLatin !== qSkel) or.push({ searchText: { contains: qLatin } });

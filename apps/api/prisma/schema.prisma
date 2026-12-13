@@ -56,6 +56,8 @@ model User {
    * One-time Telegram deep-link tokens; cascade with the account.
    */
   telegramLinkTokens   TelegramLinkToken[]
+  /// One live row per account while a reset is in flight (password-reset.ts).
+  passwordResetTokens  PasswordResetToken[]
   lastfmLink           LastfmLink?
   /**
    * Approvals this admin decided, via Approval.approvedBy (SetNull).
@@ -96,6 +98,8 @@ model Artist {
   name      String         @unique
   slug      String         @unique
   avatarUrl String?
+  /// Rotation cursor for artist.refresh: the least recently checked artists go first.
+  checkedAt DateTime?
   bio       String?
   bannerUrl String?
   verified  Boolean        @default(false)
@@ -103,6 +107,8 @@ model Artist {
   /** Every credit, not just the one Track.artistId points at. */
   credits   TrackArtist[]
   follows   ArtistFollow[]
+
+  @@index([checkedAt])
 }
 
 /**
@@ -132,6 +138,10 @@ model Track {
   slug              String           @unique
   title             String
   artistName        String
+  /// Last time a backfill pass (cover/lyrics/warm) looked at this row. Ordering by
+  /// `createdAt desc` meant the newest window was re-scanned forever and older rows
+  /// were never reached; the jobs now walk this column ascending, nulls first.
+  backfillAt        DateTime?
   artistId          String?
   artist            Artist?          @relation(fields: [artistId], references: [id], onDelete: SetNull)
   credits           TrackArtist[]
@@ -209,6 +219,13 @@ model Track {
   @@index([artistName])
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin)
   /**
+   * Trigram index for the folded title+artist corpus. `contains` compiles to
+   * LIKE '%…%', which no btree can serve, so this is the index the Persian
+   * search path actually uses — migration 20261201170000 created it and this
+   * declaration keeps `migrate diff` (and CI) from reporting drift.
+   */
+  @@index([searchFold(ops: raw("gin_trgm_ops"))], type: Gin, map: "Track_searchFold_trgm_idx")
+  /**
    * Primary list ordering: featured tracks first, newest first.
    */
   @@index([isFeatured, createdAt])
@@ -220,6 +237,8 @@ model Track {
   @@index([createdAt])
   @@index([artistId])
   @@index([artistId, createdAt])
+
+  @@index([backfillAt])
 }
 
 /**
@@ -881,6 +900,22 @@ model TelegramLinkToken {
   tokenHash String   @unique
   expiresAt DateTime
   createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Password recovery without an SMTP relay. The one-time code is delivered to the
+/// Telegram chat already linked to the account, so control of that chat is the
+/// proof of identity. Only a keyed hash of the code is stored, the row is deleted
+/// the moment the code is spent, and `attempts` burns a code that is being guessed.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  attempts  Int       @default(0)
+  createdAt DateTime  @default(now())
 
   @@index([userId])
 }

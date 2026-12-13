@@ -70,6 +70,7 @@ export function PressableScale({
   scaleTo = 0.975,
   accessibilityLabel,
   accessibilityRole = 'button',
+  accessibilityState,
 }: {
   children: React.ReactNode;
   onPress?: () => void;
@@ -78,9 +79,13 @@ export function PressableScale({
   disabled?: boolean;
   scaleTo?: number;
   accessibilityLabel?: string;
-  accessibilityRole?: 'button' | 'link' | 'tab';
+  accessibilityRole?: 'button' | 'link' | 'tab' | 'switch';
+  /** Forwarded so a tab can report `selected` to screen readers. */
+  accessibilityState?: { selected?: boolean; disabled?: boolean; expanded?: boolean };
 }) {
   const scale = useRef(new Animated.Value(1)).current;
+  const flat = StyleSheet.flatten(style);
+  const outerFlex = flat?.flex !== undefined ? { flex: flat.flex } : undefined;
   const animate = (to: number) =>
     Animated.timing(scale, { toValue: to, duration: MOTION.press, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
   return (
@@ -90,11 +95,12 @@ export function PressableScale({
       disabled={disabled}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
+      accessibilityState={accessibilityState}
       onPressIn={() => animate(scaleTo)}
       onPressOut={() => animate(1)}
-      style={style}
+      style={outerFlex}
     >
-      <Animated.View style={{ transform: [{ scale }] }}>{children}</Animated.View>
+      <Animated.View style={[style, outerFlex ? { flex: undefined } : undefined, { transform: [{ scale }] }]}>{children}</Animated.View>
     </Pressable>
   );
 }
@@ -117,6 +123,10 @@ export function Card({
   const surface: ViewStyle = {
     backgroundColor: theme.card,
     borderRadius: RADIUS.lg,
+    // Android does not clip children to a parent's rounded corners on its own;
+    // without this a cover or gradient inside a card paints past the radius
+    // (most visible in the light theme, where the card is white).
+    overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border,
     padding: padded ? SPACE.lg : 0,
@@ -124,7 +134,7 @@ export function Card({
   };
   if (onPress) {
     return (
-      <PressableScale onPress={onPress} style={surface}>
+      <PressableScale onPress={onPress} style={[surface, style]}>
         {children}
       </PressableScale>
     );
@@ -242,7 +252,7 @@ export function IconButton({
 /** A labelled number, for the profile dashboard. */
 export function StatTile({ value, label, icon }: { value: string; label: string; icon?: keyof typeof Ionicons.glyphMap }) {
   const { theme } = useAppTheme();
-  const { alignStart } = useAppLang();
+  const { rowDir, alignStart } = useAppLang();
   return (
     <View
       style={{
@@ -257,7 +267,7 @@ export function StatTile({ value, label, icon }: { value: string; label: string;
         gap: 2,
       }}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+      <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 5 }}>
         {icon ? <Ionicons name={icon} size={13} color={theme.accent} /> : null}
         <Text style={[typeStyle(TYPE.display), { fontSize: 20, lineHeight: 26, color: theme.fg, textAlign: alignStart }]}>{value}</Text>
       </View>

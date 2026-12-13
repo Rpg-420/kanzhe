@@ -11,8 +11,11 @@ coverage
 .turbo
 .quarantine
 **/.quarantine
-# runtime data belongs in volumes, never in the image
-**/backups
+# runtime data belongs in volumes, never in the image. Root only: a recursive
+# `**/backups` also deleted apps/web/app/admin/backups, so /admin/backups 404'd.
+/backups
+**/*.sql.gz
+**/*.tar.gz
 # secrets stay out of the image; compose passes DATABASE_URL explicitly
 .env
 **/.env

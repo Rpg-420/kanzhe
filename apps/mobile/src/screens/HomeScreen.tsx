@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Pressable,
+  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -17,6 +17,8 @@ import { CoverArt } from '../CoverArt';
 import { useAppLang } from '../i18n';
 import { loadRecentHistory, subscribeRecentHistory } from '../recent-history';
 import { useAppTheme, type Theme } from '../theme';
+import { Card, Chip, EmptyState, IconButton, PressableScale, Rail, SectionHeader, Skeleton } from '../ui';
+import { ELEVATION, FONT, GUTTER, RADIUS, SPACE, TYPE, safeBottomInset, safeTopInset, typeStyle } from '../ui/tokens';
 
 interface AlbumCard {
   albumTitle: string;
@@ -69,6 +71,72 @@ export interface HomeScreenProps {
   token?: string | null;
 }
 
+/**
+ * THE one cover-art card. Every rail on this screen (continue, for you, recently
+ * added, trending, smart playlists, new albums) renders through it, so the radius,
+ * the cover ratio and the type scale can never drift apart again.
+ *
+ * Overlay rule — a card only gets extra decoration when it carries STATE:
+ *   · `active`  → the track is playing: accent ring + accent title.
+ *   · LIVE radio → its own inline dot + label (see the radio shelf).
+ *   · The hero  → one inline "Featured" pill.
+ * Nothing else gets a badge or an overlay.
+ */
+const RAIL_COVER = 148;
+const ARTIST_COVER = 96;
+
+function CoverCard({
+  uri,
+  title,
+  subtitle,
+  width = RAIL_COVER,
+  circular = false,
+  active = false,
+  onPress,
+  onSubtitlePress,
+  subtitleAccessibilityLabel,
+}: {
+  uri?: string | null;
+  title: string;
+  subtitle?: string;
+  width?: number;
+  circular?: boolean;
+  active?: boolean;
+  onPress: () => void;
+  onSubtitlePress?: () => void;
+  subtitleAccessibilityLabel?: string;
+}) {
+  const { theme } = useAppTheme();
+  const { alignStart } = useAppLang();
+  const coverRadius = circular ? width / 2 : RADIUS.lg;
+  const art = <CoverArt uri={uri} size={active ? width - 4 : width} radius={coverRadius} />;
+  return (
+    <PressableScale onPress={onPress} style={{ width, gap: SPACE.sm }} accessibilityLabel={title} accessibilityRole="button">
+      {active ? (
+        <View style={{ borderRadius: coverRadius, borderWidth: 2, borderColor: theme.accent, padding: 2 }}>{art}</View>
+      ) : (
+        art
+      )}
+      <Text numberOfLines={1} style={[typeStyle(TYPE.bodyStrong), { color: active ? theme.accent : theme.fg, textAlign: alignStart }]}>
+        {title}
+      </Text>
+      {subtitle ? (
+        onSubtitlePress ? (
+          <PressableScale onPress={onSubtitlePress} accessibilityLabel={subtitleAccessibilityLabel ?? subtitle} accessibilityRole="button">
+            <Text numberOfLines={1} style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: alignStart }]}>
+              {subtitle}
+            </Text>
+          </PressableScale>
+        ) : (
+          <Text numberOfLines={1} style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: alignStart }]}>
+            {subtitle}
+          </Text>
+        )
+      ) : null}
+    </PressableScale>
+  );
+}
+
 export function HomeScreen({
   tracks,
   currentTrackId,
@@ -84,6 +152,16 @@ export function HomeScreen({
   token,
 }: HomeScreenProps) {
   const { lang, rowDir, alignStart: dynAlign, m, num, text } = useAppLang();
+  // Yoga ignored percentage widths for these tiles, and guessing the card's inner
+  // width from the window was off by a card padding (four per row degraded to
+  // three). Measure the row itself and divide that.
+  const [moodRowW, setMoodRowW] = useState(0);
+  // `width: '48.5%'` is silently ignored inside the wrapping quick grid (four
+  // cards ended up on one line, each with a postage-stamp cover), so the width is
+  // measured from the container and halved explicitly.
+  const [quickGridW, setQuickGridW] = useState(0);
+  const quickCardW = quickGridW > 0 ? Math.floor((quickGridW - SPACE.sm) / 2) : undefined;
+  const moodWidth = moodRowW > 0 ? Math.floor((moodRowW - 3 * SPACE.sm) / 4) : undefined;
   const { theme } = useAppTheme();
   const styles = useMemo(() => createStyles(theme, rowDir), [theme, rowDir]);
   const [trending, setTrending] = useState<Track[]>([]);
@@ -117,6 +195,10 @@ export function HomeScreen({
   const [aiStatus, setAiStatus] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNote, setRefreshNote] = useState('');
+  // The shelf reload replaces the `tracks` prop asynchronously; a ref lets the
+  // refresh handler diff the list it started from against the list that arrived.
+  const tracksRef = useRef<Track[]>(tracks);
+  tracksRef.current = tracks;
   const [recentHistory, setRecentHistory] = useState<Track[]>([]);
 
   useEffect(() => {
@@ -159,10 +241,23 @@ export function HomeScreen({
   async function handleRefresh() {
     setRefreshing(true);
     setRefreshNote('');
+    const before = new Set(tracksRef.current.map((t) => t.id));
+    const startedAt = new Date();
     try {
       await Promise.all([onRefresh?.(), loadHomeShelves()]);
-      setRefreshNote(lang === 'fa' ? 'کاتالوگ بروزرسانی شد' : 'Catalog refreshed');
-      setTimeout(() => setRefreshNote(''), 2500);
+      // Wait one frame so the parent's new list has landed in `tracksRef`.
+      await new Promise((r) => setTimeout(r, 400));
+      const added = tracksRef.current.filter((t) => !before.has(t.id)).length;
+      const time = startedAt.toLocaleTimeString(lang === 'fa' ? 'fa-IR' : undefined, {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      // The old line appended `tracks.length` — the size of the page, not the
+      // refresh — so it always claimed "(100 قطعه)" and read like a lie.
+      const base = lang === 'fa' ? 'کاتالوگ بروزرسانی شد' : 'Catalog refreshed';
+      const delta = added > 0 ? (lang === 'fa' ? ` · +${num(added)} قطعه` : ` · +${added} tracks`) : '';
+      setRefreshNote(`${base}${delta} · ${time}`);
+      setTimeout(() => setRefreshNote(''), 3000);
     } finally {
       setRefreshing(false);
     }
@@ -172,7 +267,12 @@ export function HomeScreen({
     void loadHomeShelves();
   }, []);
 
-  async function playAiMood(label: string, prompt: string) {
+  async function playAiMood(
+    label: string,
+    prompt: string,
+    genres?: readonly string[],
+    moodKey?: string,
+  ) {
     setAiBusy(true);
     setActiveMood(label);
     setAiStatus('');
@@ -182,7 +282,7 @@ export function HomeScreen({
       const res = await fetch(apiUrl('/api/v1/ai/prompt-playlist'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, limit: 15 }),
+        body: JSON.stringify({ prompt, limit: 15, mood: moodKey, genres }),
       });
       if (res.ok) {
         const data = (await res.json()) as { tracks?: Track[] };
@@ -192,11 +292,21 @@ export function HomeScreen({
           return;
         }
       }
-      // Smart local fallback if AI endpoint returns empty
-      const shuffled = [...tracks].sort(() => Math.random() - 0.5).slice(0, 15);
+      // Local fallback when the AI route is empty. A blind shuffle made every
+      // mood sound identical ("the mix doesn't work"); prefer tracks whose genre
+      // matches the mood, and only widen to the whole catalogue if too few do.
+      const wants = (genres ?? []).map((g) => g.toLowerCase());
+      const matched = wants.length
+        ? tracks.filter((t) => {
+            const g = (t.genre ?? '').toLowerCase();
+            return g && wants.some((w) => g.includes(w));
+          })
+        : [];
+      const poolForMood = matched.length >= 5 ? matched : tracks;
+      const shuffled = [...poolForMood].sort(() => Math.random() - 0.5).slice(0, 15);
       if (shuffled.length > 0) {
         onPlayQueue(shuffled);
-        setAiStatus(`${label} (${num(shuffled.length)} ${m.tracksUnit})`);
+        setAiStatus(`${label} · ${lang === 'fa' ? 'میکس محلی' : 'Local mix'} (${num(shuffled.length)})`);
       } else {
         setAiStatus('—');
       }
@@ -204,7 +314,7 @@ export function HomeScreen({
       const shuffled = [...tracks].sort(() => Math.random() - 0.5).slice(0, 15);
       if (shuffled.length > 0) {
         onPlayQueue(shuffled);
-        setAiStatus(`${label} (${num(shuffled.length)} ${m.tracksUnit})`);
+        setAiStatus(`${label} · ${lang === 'fa' ? 'میکس محلی' : 'Local mix'} (${num(shuffled.length)})`);
       }
     } finally {
       setAiBusy(false);
@@ -213,13 +323,6 @@ export function HomeScreen({
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? m.morning : hour < 18 ? m.afternoon : m.evening;
-  const timeMood = hour < 11
-    ? { key: 'morning', prompt: 'شاد و پرانرژی صبحگاهی', label: lang === 'fa' ? 'میکس انرژی صبح' : 'Morning Energy Mix', icon: 'sunny-outline' as const }
-    : hour < 16
-      ? { key: 'noon', prompt: 'پاپ و تمرکز روزانه', label: lang === 'fa' ? 'میکس تمرکز ظهر' : 'Midday Focus Mix', icon: 'headset-outline' as const }
-      : hour < 21
-        ? { key: 'evening', prompt: 'جاده و رانندگی عصرگاهی', label: lang === 'fa' ? 'میکس جاده عصر' : 'Evening Drive Mix', icon: 'car-outline' as const }
-        : { key: 'night', prompt: 'آرامش و دلتنگی شبانه فارسی', label: lang === 'fa' ? 'میکس آرامش شبانه' : 'Late Night Chill Mix', icon: 'moon-outline' as const };
   // Six rows of the same album used to fill this grid — six identical covers and
   // six near-identical titles. One card per album (or per artist when the row has
   // no album) reads like a shelf instead of a duplicate list.
@@ -231,343 +334,463 @@ export function HomeScreen({
       if (seen.has(key)) continue;
       seen.add(key);
       picks.push(track);
-      if (picks.length === 6) break;
+      if (picks.length === 4) break;
     }
     return picks;
   }, [tracks]);
   const shelfTracks = trending.length > 0 ? trending : tracks.slice(0, 10);
+  const featuredTrack = shelfTracks.find((t) => Boolean(t.coverUrl)) ?? shelfTracks[0];
+
+  const showMusic = filter === 'all' || filter === 'music';
+  const showPlaylists = filter === 'all' || filter === 'playlists';
+  const showAlbums = filter === 'all' || filter === 'albums';
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.content}
-      showsVerticalScrollIndicator={false}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={() => void handleRefresh()} tintColor={theme.accent} />
-      }
-    >
-      {/* Top App Bar */}
-      <View style={[styles.topBar, { flexDirection: rowDir }]}>
-        <View>
-          <Text style={[styles.greeting, { textAlign: dynAlign }]}>{greeting}</Text>
-          <Text style={[styles.brandSub, { textAlign: dynAlign }]}>{m.brand}</Text>
-        </View>
-        <View style={{ flexDirection: rowDir, gap: 8, alignItems: 'center' }}>
-          <Pressable
-            onPress={() => void playAiMood(timeMood.label, timeMood.prompt)}
-            style={{ flexDirection: rowDir, alignItems: 'center', gap: 5, backgroundColor: theme.accentSoft, borderWidth: 1, borderColor: theme.accent, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999 }}
-          >
-            <Ionicons name={timeMood.icon} size={14} color={theme.accent} />
-            <Text style={{ color: theme.accent, fontSize: 11.5, fontWeight: '700' }}>{timeMood.label}</Text>
-          </Pressable>
-          <Pressable
-            onPress={onToggleOffline}
-          style={[styles.offlinePill, offline && styles.offlinePillOn]}
-        >
-          <Ionicons
-            name={offline ? 'cloud-offline-outline' : 'cloud-done-outline'}
-            size={14}
-            color={offline ? theme.accent : theme.muted}
-          />
-          <Text style={[styles.offlineText, offline && styles.offlineTextOn]}>
-            {offline ? m.offline : m.online}
-            {pendingCount > 0 ? ` (${num(pendingCount)})` : ''}
-          </Text>
-        </Pressable>
-        </View>
-      </View>
-
-      {refreshNote ? (
-        <Text style={{ color: theme.accent, fontSize: 12, fontWeight: '700', textAlign: dynAlign }}>
-          ✓ {refreshNote} ({num(tracks.length)} {m.tracksUnit})
-        </Text>
-      ) : null}
-
-      {/* Spotify-style Filter Chips */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.filterRow, { flexDirection: rowDir }]}>
-        {([
-          { key: 'all', label: m.filterAll },
-          { key: 'music', label: m.filterMusic },
-          { key: 'albums', label: m.filterAlbums },
-          { key: 'playlists', label: m.filterPlaylists },
-        ] as const).map((pill) => {
-          const active = filter === pill.key;
-          return (
-            <Pressable
-              key={pill.key}
-              onPress={() => setFilter(pill.key)}
-              style={[styles.filterChip, active && styles.filterChipActive]}
-            >
-              <Text style={[styles.filterText, active && styles.filterTextActive]}>{pill.label}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
-      {/* Continue Listening Card */}
-      {recentHistory[0] && (
-        <Pressable
-          onPress={() => onPlayTrack(recentHistory[0]!, recentHistory)}
-          style={[styles.quickCard, { flexDirection: rowDir, width: '100%', paddingHorizontal: 10, paddingVertical: 8, gap: 10 }]}
-        >
-          <CoverArt uri={absoluteUrl(recentHistory[0].coverUrl)} size={48} radius={10} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={{ color: theme.accent, fontSize: 11, fontWeight: '700', textAlign: dynAlign }}>
-              {lang === 'fa' ? 'ادامه شنیدن' : 'Continue Listening'}
-            </Text>
-            <Text numberOfLines={1} style={[styles.quickTitle, { textAlign: dynAlign, paddingHorizontal: 0 }]}>
-              {text(recentHistory[0].title)}
-            </Text>
-            <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 11, textAlign: dynAlign }}>
-              {text(recentHistory[0].artistName)}
-            </Text>
-          </View>
-          <Ionicons name="play-circle" size={32} color={theme.accent} />
-        </Pressable>
-      )}
-
-      {/* Spotify-style 2-Column Quick-Pick Grid */}
-      {quickPicks.length > 0 && (
-        <View style={[styles.quickGrid, { flexDirection: rowDir }]}>
-          {quickPicks.map((t) => {
-            const cover = absoluteUrl(t.coverUrl);
-            const active = t.id === currentTrackId;
-            return (
-              <Pressable
-                key={t.id}
-                onPress={() => onPlayTrack(t, tracks)}
-                style={[styles.quickCard, { flexDirection: rowDir }, active && styles.quickCardActive]}
-              >
-                <CoverArt uri={cover} size={54} radius={0} />
-                <Text numberOfLines={2} style={[styles.quickTitle, { textAlign: dynAlign }, active && { color: theme.accent }]}>
-                  {text(t.title)}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
-
-      {/* AI Mix Studio Highlight */}
+    <View style={styles.scroll}>
+      {/* Ambient wash: the accent bleeds down from the top so the cover art sits in
+          a lit space rather than on a flat rectangle. Decorative, never tappable. */}
       <LinearGradient
-        colors={[theme.accentSoft, theme.card]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.aiCard}
+        pointerEvents="none"
+        colors={[theme.accentSoft, 'transparent']}
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 320 }}
+      />
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => void handleRefresh()} tintColor={theme.accent} />
+        }
       >
-        <View style={[styles.aiHeader, { flexDirection: rowDir }]}>
-          <View style={[styles.aiTitleRow, { flexDirection: rowDir }]}>
-            <Ionicons name="sparkles" size={18} color={theme.accent} />
-            <Text style={styles.aiTitle}>{m.aiMixTitle}</Text>
+        {/* Top App Bar */}
+        <View style={[styles.topBar, { flexDirection: rowDir }]}>
+          <View style={{ flexShrink: 1, alignItems: 'flex-start' }}>
+            <Text style={[typeStyle(TYPE.title), { color: theme.fg, textAlign: dynAlign }]} numberOfLines={1}>{greeting}</Text>
+            <Text style={[typeStyle(TYPE.caption), { color: theme.accent, fontFamily: FONT.semi, marginTop: SPACE.xxs, textAlign: dynAlign }]} numberOfLines={1}>{m.brand}</Text>
           </View>
-          {aiBusy && <ActivityIndicator size="small" color={theme.accent} />}
+          <PressableScale
+            onPress={onToggleOffline}
+            style={[styles.offlinePill, offline && styles.offlinePillOn]}
+            accessibilityLabel={offline ? m.offline : m.online}
+            accessibilityRole="button"
+            accessibilityState={{ selected: offline }}
+          >
+            <View style={[styles.offlinePillInner, { flexDirection: rowDir }]}>
+              <Ionicons
+                name={offline ? 'cloud-offline-outline' : 'cloud-done-outline'}
+                size={14}
+                color={offline ? theme.accent : theme.muted}
+              />
+              <Text style={[typeStyle(TYPE.micro), { color: offline ? theme.accent : theme.muted }]}>
+                {offline ? m.offline : m.online}
+                {pendingCount > 0 ? ` (${num(pendingCount)})` : ''}
+              </Text>
+            </View>
+          </PressableScale>
         </View>
-        <Text style={[styles.aiSub, { textAlign: dynAlign }]}>{m.aiMixSub}</Text>
-        <View style={[styles.moodRow, { flexDirection: rowDir }]}>
-          {([
-            { label: m.moodGym, icon: 'barbell-outline' as const, prompt: 'workout energy' },
-            { label: m.moodChill, icon: 'cafe-outline' as const, prompt: 'chill calm' },
-            { label: m.moodDrive, icon: 'car-sport-outline' as const, prompt: 'drive road' },
-            { label: m.moodParty, icon: 'sparkles-outline' as const, prompt: 'party dance' },
-          ]).map((mood) => {
-            const selected = activeMood === mood.label;
-            return (
-              <Pressable
-                key={mood.label}
-                onPress={() => void playAiMood(mood.label, mood.prompt)}
-                style={({ pressed }) => [
-                  styles.moodChip,
-                  selected && { borderColor: theme.accent, backgroundColor: theme.accent },
-                  pressed && { opacity: 0.78, transform: [{ scale: 0.96 }] },
-                ]}
-              >
-                <Ionicons name={mood.icon} size={14} color={selected ? theme.onAccent : theme.accent} />
-                <Text style={[styles.moodText, selected && { color: theme.onAccent }]}>{mood.label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        {aiStatus ? (
-          <Text style={{ color: theme.accent, fontSize: 12, fontWeight: '700', textAlign: dynAlign, marginTop: 4 }}>
-            {aiStatus}
+
+        {refreshNote ? (
+          <Text style={[typeStyle(TYPE.caption), { color: theme.accent, fontFamily: FONT.semi, textAlign: dynAlign }]}>
+            ✓ {refreshNote}
           </Text>
         ) : null}
-      </LinearGradient>
 
-      {/* Horizontal Cover-Art Carousel: 24/7 Live Radio */}
-      {filter === 'all' && radioStations.length > 0 && (
-        <View style={styles.section}>
-          <View style={[styles.sectionHeader, { flexDirection: rowDir }]}>
-            <Ionicons name="radio-outline" size={18} color={theme.danger} />
-            <Text style={styles.sectionTitle}>
-              {lang === 'fa' ? 'رادیو ۲۴ ساعته زنده' : '24/7 Live Radio'}
-            </Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.carousel, { flexDirection: rowDir }]}>
-            {radioStations.map((st) => (
-              <Pressable
-                key={st.slug}
-                onPress={() => {
-                  if (st.currentTrack && st.queue.length > 0) {
-                    onPlayTrack(st.currentTrack, st.queue);
-                  } else if (st.queue.length > 0) {
-                    onPlayQueue(st.queue);
-                  }
-                }}
-                style={{
-                  width: 170,
-                  backgroundColor: theme.card,
-                  borderWidth: 1,
-                  borderColor: st.color,
-                  borderRadius: 14,
-                  padding: 12,
-                  gap: 6,
-                }}
-              >
-                <View style={{ flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between' }}>
-                  <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 5 }}>
-                    <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.danger }} />
-                    <Text style={{ color: theme.danger, fontSize: 10, fontWeight: '800' }}>LIVE</Text>
+        {/* Filter chips — the shared Chip, so selection reads the same here as everywhere */}
+        {/* A short row of chips in a horizontal ScrollView is pinned to the LEFT by
+            Android unless the content grows and is justified to the start edge — in
+            an RTL app that is the right edge. */}
+        {/* Four chips always fit. A horizontal ScrollView sizes its content to the
+            children, so no justify/width trick can anchor them to the RTL start edge
+            — Android pins the leftover space to the left. A plain row fixes it. */}
+        {/* Column wrapper that right-aligns the row itself: `justifyContent` inside
+            a row-reverse container is easy to invert, but a shrink-wrapped row pushed
+            to `flex-end` of a column always lands on the RTL start edge. */}
+        {/* Deterministic RTL chip row: plain LTR flex with the items rendered in
+            reverse order and packed to `flex-end`. Both `row-reverse` + justify and
+            any ScrollView anchoring kept placing them at the left edge on device. */}
+        {/* The app's native layout is RTL, so `row` mirrors to row-reverse and
+            `flex-start` is the RIGHT edge. The container stretches (verified by a
+            debug fill spanning 43→1037px), so justify finally has free space to
+            distribute; the earlier failures were percentage widths that Yoga
+            ignored, leaving a shrink-wrapped row with nothing to justify. */}
+        <View style={[styles.filterRow, { flexDirection: 'row', justifyContent: 'flex-start' }]}>
+          {([
+            { key: 'all', label: m.filterAll },
+            { key: 'music', label: m.filterMusic },
+            { key: 'albums', label: m.filterAlbums },
+            { key: 'playlists', label: m.filterPlaylists },
+          ] as const).map((pill) => (
+            <Chip key={pill.key} label={pill.label} active={filter === pill.key} onPress={() => setFilter(pill.key)} />
+          ))}
+        </View>
+
+        {/* Featured hero — full-bleed artwork with a scrim. The old version placed a
+            fixed 112px square on a padded gradient: in the light theme the gradient's
+            sharp corners and the oversized cover read as "the background is smaller
+            than the picture". */}
+        {filter === 'all' && featuredTrack && (
+          <PressableScale
+            onPress={() => onPlayTrack(featuredTrack, shelfTracks)}
+            accessibilityLabel={`${featuredTrack.title} — ${featuredTrack.artistName}`}
+          >
+            <View style={styles.heroCard}>
+              {featuredTrack.coverUrl ? (
+                <Image
+                  source={{ uri: absoluteUrl(featuredTrack.coverUrl) }}
+                  style={styles.heroArt}
+                  resizeMode="cover"
+                />
+              ) : (
+                <LinearGradient
+                  colors={[theme.accentSoft, theme.surfaceElevated]}
+                  style={StyleSheet.absoluteFill}
+                />
+              )}
+              {/* Always dark: tieing the scrim to theme.bg turned this card into a
+                  washed white panel in the light theme, where the artwork's top was
+                  cut by the 176px height and the text lost contrast. */}
+              <LinearGradient
+                colors={['rgba(0,0,0,0.10)', 'rgba(0,0,0,0.62)', 'rgba(0,0,0,0.90)']}
+                locations={[0, 0.5, 1]}
+                style={StyleSheet.absoluteFill}
+              />
+              <View style={[styles.heroBody, { flexDirection: rowDir }]}>
+                <View style={{ flex: 1, minWidth: 0, gap: SPACE.xs, alignItems: 'flex-start' }}>
+                  <View style={[styles.heroBadge, { flexDirection: rowDir, backgroundColor: 'rgba(0,0,0,0.38)' }]}>
+                    <Ionicons name="sparkles" size={12} color={theme.onAccent} />
+                    <Text style={[typeStyle(TYPE.micro), { color: '#fff', fontFamily: FONT.bold }]}>
+                      {lang === 'fa' ? 'پیشنهاد ویژه امروز' : 'Featured Pick'}
+                    </Text>
                   </View>
-                  <Ionicons name="radio" size={16} color={st.color} />
+                  <Text numberOfLines={2} style={[typeStyle(TYPE.heading), { color: '#fff', textAlign: dynAlign }]}>
+                    {text(featuredTrack.title)}
+                  </Text>
+                  <Text numberOfLines={1} style={[typeStyle(TYPE.caption), { color: 'rgba(255,255,255,0.80)', textAlign: dynAlign }]}>
+                    {text(featuredTrack.artistName)}
+                  </Text>
                 </View>
-                <Text numberOfLines={1} style={[styles.artTitle, { textAlign: dynAlign }]}>
-                  {lang === 'fa' ? st.nameFa : st.nameEn}
+                <View style={[styles.heroPlayBtn, { backgroundColor: theme.accent }]}>
+                  <Ionicons name="play" size={24} color={theme.onAccent} />
+                </View>
+              </View>
+            </View>
+          </PressableScale>
+        )}
+
+        {/* Loading Skeletons on cold catalog load */}
+        {tracks.length === 0 && trending.length === 0 && (
+          <View style={{ gap: SPACE.md }}>
+            <Skeleton height={112} radius={RADIUS.lg} />
+            <View style={{ flexDirection: rowDir, gap: SPACE.sm }}>
+              <View style={{ flex: 1 }}><Skeleton height={64} radius={RADIUS.md} /></View>
+              <View style={{ flex: 1 }}><Skeleton height={64} radius={RADIUS.md} /></View>
+            </View>
+            <EmptyState
+              icon="musical-notes-outline"
+              title={lang === 'fa' ? 'در حال دریافت کاتالوگ...' : 'Loading catalog...'}
+              hint={lang === 'fa' ? 'لطفاً چند لحظه صبر کنید یا صفحه را به پایین بکشید.' : 'Pull down to refresh if this takes a moment.'}
+              action={lang === 'fa' ? 'بروزرسانی' : 'Refresh'}
+              onAction={() => { void handleRefresh(); }}
+            />
+          </View>
+        )}
+
+        {/* Continue Listening */}
+        {showMusic && recentHistory[0] && (
+          <Card
+            padded={false}
+            onPress={() => onPlayTrack(recentHistory[0]!, recentHistory)}
+            elevation="raised"
+            style={[styles.continueCard, recentHistory[0].id === currentTrackId && styles.continueCardActive]}
+          >
+            <View style={[styles.continueInner, { flexDirection: rowDir }]}>
+              <CoverArt uri={absoluteUrl(recentHistory[0].coverUrl)} size={56} radius={RADIUS.md} />
+              {/* Logical start: in RTL the text block must hug the right edge, or a
+                  Latin title renders at the opposite side of its Persian siblings. */}
+              <View style={{ flex: 1, minWidth: 0, alignItems: dynAlign === 'right' ? 'flex-end' : 'flex-start', gap: SPACE.xxs }}>
+                <Text style={[typeStyle(TYPE.micro), { color: theme.accent, fontFamily: FONT.bold }]}>
+                  {lang === 'fa' ? 'ادامه شنیدن' : 'Continue Listening'}
                 </Text>
-                <Text numberOfLines={1} style={[styles.artSub, { textAlign: dynAlign }]}>
-                  {st.currentTrack ? text(st.currentTrack.title) : (lang === 'fa' ? st.subtitleFa : st.subtitleEn)}
+                <Text numberOfLines={1} style={[typeStyle(TYPE.bodyStrong), { color: recentHistory[0].id === currentTrackId ? theme.accent : theme.fg, textAlign: dynAlign }]}>
+                  {text(recentHistory[0].title)}
                 </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      )}
+                <Text numberOfLines={1} style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: dynAlign }]}>
+                  {text(recentHistory[0].artistName)}
+                </Text>
+              </View>
+              <IconButton
+                name="play-circle"
+                size={48}
+                iconSize={32}
+                tone="ghost"
+                accessibilityLabel={lang === 'fa' ? 'ادامه پخش' : 'Continue playing'}
+                onPress={() => onPlayTrack(recentHistory[0]!, recentHistory)}
+              />
+            </View>
+          </Card>
+        )}
 
-      {/* Personal rails — the listener's own history, before anything editorial */}
-      {continueRails.length > 0 && (
-        <View style={styles.section}>
-          <View style={[styles.sectionHeader, { flexDirection: rowDir }]}>
-            <Ionicons name="play-circle-outline" size={18} color={theme.accent} />
-            <Text style={styles.sectionTitle}>{lang === 'fa' ? 'ادامه بده' : 'Pick up where you left'}</Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.carousel, { flexDirection: rowDir }]}>
-            {continueRails.map((t) => (
-              <Pressable key={`cont-${t.id}`} onPress={() => onPlayTrack(t, continueRails)} style={styles.artCard}>
-                <CoverArt uri={absoluteUrl(t.coverUrl)} size={142} radius={12} />
-                <Text numberOfLines={1} style={[styles.artTitle, { textAlign: dynAlign }]}>{text(t.title)}</Text>
-                <Text numberOfLines={1} style={[styles.artSub, { textAlign: dynAlign }]}>{text(t.artistName)}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      )}
-
-      {forYou.length > 0 && (
-        <View style={styles.section}>
-          <View style={[styles.sectionHeader, { flexDirection: rowDir }]}>
-            <Ionicons name="sparkles" size={18} color={theme.accent} />
-            <Text style={styles.sectionTitle}>{lang === 'fa' ? 'برای تو' : 'For you'}</Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.carousel, { flexDirection: rowDir }]}>
-            {forYou.map((t) => (
-              <Pressable key={`foryou-${t.id}`} onPress={() => onPlayTrack(t, forYou)} style={styles.artCard}>
-                <CoverArt uri={absoluteUrl(t.coverUrl)} size={142} radius={12} />
-                <Text numberOfLines={1} style={[styles.artTitle, { textAlign: dynAlign }]}>{text(t.title)}</Text>
-                <Text numberOfLines={1} style={[styles.artSub, { textAlign: dynAlign }]}>{text(t.artistName)}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      )}
-
-      {/* Horizontal Cover-Art Carousel: Freshly Added */}
-      {(filter === 'all' || filter === 'music') && tracks.length > 0 && (
-        <View style={styles.section}>
-          <View style={[styles.sectionHeader, { flexDirection: rowDir }]}>
-            <Ionicons name="sparkles-outline" size={18} color={theme.accent} />
-            <Text style={styles.sectionTitle}>
-              {lang === 'fa' ? 'تازه‌ترین‌های اضافه‌شده' : 'Recently Added'}
-            </Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.carousel, { flexDirection: rowDir }]}>
-            {tracks.slice(0, 14).map((t) => {
-              const cover = absoluteUrl(t.coverUrl);
-              return (
-                <Pressable key={`fresh-${t.id}`} onPress={() => onPlayTrack(t, tracks)} style={styles.artCard}>
-                  <CoverArt uri={cover} size={142} radius={12} />
-                  <Text numberOfLines={1} style={[styles.artTitle, { textAlign: dynAlign }]}>{text(t.title)}</Text>
-                  <Pressable onPress={() => onOpenArtist?.(t.artistName, t.artistId)}>
-                    <Text numberOfLines={1} style={[styles.artSub, { textAlign: dynAlign }]}>{text(t.artistName)}</Text>
-                  </Pressable>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      )}
-
-      {/* Horizontal Cover-Art Carousel: Trending */}
-      {shelfTracks.length > 0 && (
-        <View style={styles.section}>
-          <View style={[styles.sectionHeader, { flexDirection: rowDir }]}>
-            <Ionicons name="flame-outline" size={18} color={theme.warning} />
-            <Text style={styles.sectionTitle}>{m.trendingWeek}</Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.carousel, { flexDirection: rowDir }]}>
-            {shelfTracks.map((t) => {
-              const cover = absoluteUrl(t.coverUrl);
-              return (
-                <Pressable key={t.id} onPress={() => onPlayTrack(t, shelfTracks)} style={styles.artCard}>
-                  <CoverArt uri={cover} size={142} radius={12} />
-                  <Text numberOfLines={1} style={[styles.artTitle, { textAlign: dynAlign }]}>{text(t.title)}</Text>
-                  <Pressable onPress={() => onOpenArtist?.(t.artistName, t.artistId)}>
-                    <Text numberOfLines={1} style={[styles.artSub, { textAlign: dynAlign }]}>{text(t.artistName)}</Text>
-                  </Pressable>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      )}
-
-      {/* Horizontal Cover-Art Carousel: Smart Playlists */}
-      {(filter === 'all' || filter === 'playlists') && smartPlaylists.length > 0 && (
-        <View style={styles.section}>
-          <View style={[styles.sectionHeader, { flexDirection: rowDir }]}>
-            <Ionicons name="sparkles-outline" size={18} color={theme.accent} />
-            <Text style={styles.sectionTitle}>{m.smartPlaylists}</Text>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.carousel, { flexDirection: rowDir }]}>
-            {smartPlaylists.map((pl) => (
-              <Pressable
-                key={pl.id}
-                onPress={() => onOpenPlaylist?.(pl.id, pl.title)}
-                style={styles.artCard}
+        {/* Quick picks: one compact card per album */}
+        {showMusic && quickPicks.length > 0 && (
+          <View
+            style={[styles.quickGrid, { flexDirection: rowDir }]}
+            onLayout={({ nativeEvent }) => {
+              const w = Math.round(nativeEvent.layout.width);
+              if (w > 0 && w !== quickGridW) setQuickGridW(w);
+            }}
+          >
+            {quickPicks.map((t) => (
+              <Card
+                key={t.id}
+                padded={false}
+                onPress={() => onPlayTrack(t, tracks)}
+                style={[styles.quickCard, quickCardW ? { width: quickCardW } : null]}
               >
-                <CoverArt uri={pl.coverUrl ? absoluteUrl(pl.coverUrl) : undefined} size={142} radius={12} />
-                <Text numberOfLines={1} style={[styles.artTitle, { textAlign: dynAlign }]}>{text(pl.title)}</Text>
-                <Text numberOfLines={1} style={[styles.artSub, { textAlign: dynAlign }]}>
-                  {pl._count?.items ? `${num(pl._count.items)} ${m.tracksUnit}` : m.smartMixFallback}
-                </Text>
-              </Pressable>
+                <View style={[styles.quickInner, { flexDirection: rowDir }]}>
+                  <CoverArt uri={absoluteUrl(t.coverUrl)} size={54} radius={RADIUS.md} />
+                  <Text numberOfLines={2} style={[typeStyle(TYPE.bodyStrong), { flex: 1, color: t.id === currentTrackId ? theme.accent : theme.fg, textAlign: dynAlign === 'right' ? 'right' : 'left' }]}>
+                    {text(t.title)}
+                  </Text>
+                </View>
+              </Card>
             ))}
-          </ScrollView>
-        </View>
-      )}
-
-      {/* Horizontal Cover-Art Carousel: New Albums */}
-      {(filter === 'all' || filter === 'albums') && newAlbums.length > 0 && (
-        <View style={styles.section}>
-          <View style={[styles.sectionHeader, { flexDirection: rowDir }]}>
-            <Ionicons name="disc-outline" size={18} color={theme.accent} />
-            <Text style={styles.sectionTitle}>{m.newAlbums}</Text>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.carousel, { flexDirection: rowDir }]}>
-            {newAlbums.map((alb) => {
-              const cover = alb.coverUrl ? absoluteUrl(alb.coverUrl) : undefined;
-              return (
-                <Pressable
+        )}
+
+        {/* AI Mix Studio — a tool, not a hero, so it stays on a quiet raised surface */}
+        {showPlaylists && (
+          <Card elevation="none" style={styles.aiCard}>
+            <View style={[styles.aiHeader, { flexDirection: rowDir }]}>
+              <View style={[styles.aiTitleRow, { flexDirection: rowDir }]}>
+                <Ionicons name="sparkles" size={18} color={theme.accent} />
+                <Text style={[typeStyle(TYPE.heading), { color: theme.fg }]}>{m.aiMixTitle}</Text>
+              </View>
+              {aiBusy && <ActivityIndicator size="small" color={theme.accent} />}
+            </View>
+            {/* Spacer exactly as wide as the sparkle+gap, so the sentence starts on
+                the same vertical line as the title text (paddingEnd on the Text was
+                ignored by this RN build). */}
+            <View style={{ flexDirection: rowDir, alignItems: 'center' }}>
+              {lang === 'fa' ? <View style={{ width: 26 }} /> : null}
+              <Text
+                style={[
+                  typeStyle(TYPE.caption),
+                  { color: theme.muted, flex: 1, textAlign: lang === 'fa' ? 'right' : 'left' },
+                ]}
+              >
+                {m.aiMixSub}
+              </Text>
+            </View>
+
+            <View
+              style={[styles.moodRow, { flexDirection: rowDir }]}
+              onLayout={({ nativeEvent }) => {
+                const w = Math.round(nativeEvent.layout.width);
+                if (w > 0 && w !== moodRowW) setMoodRowW(w);
+              }}
+            >
+              {([
+                { key: 'workout', label: m.moodGym, icon: 'barbell-outline' as const, prompt: 'workout gym energy', genres: ['rap', 'hip hop', 'pop', 'electronic'] },
+                { key: 'calm', label: m.moodChill, icon: 'leaf-outline' as const, prompt: 'chill relax calm', genres: ['ambient', 'chill', 'jazz', 'lo-fi', 'acoustic'] },
+                { key: 'drive', label: m.moodDrive, icon: 'car-sport-outline' as const, prompt: 'drive road trip', genres: ['rock', 'pop', 'electronic'] },
+                { key: 'party', label: m.moodParty, icon: 'sparkles-outline' as const, prompt: 'party dance hits', genres: ['dance', 'electronic', 'pop', 'hip hop'] },
+                { key: 'cafe', label: m.moodCafe, icon: 'cafe-outline' as const, prompt: 'cafe acoustic morning', genres: ['acoustic', 'jazz', 'lo-fi', 'folk'] },
+                { key: 'rain', label: m.moodRain, icon: 'rainy-outline' as const, prompt: 'rainy night melancholy', genres: ['ambient', 'sad', 'persian traditional', 'folk'] },
+                { key: 'sleep', label: m.moodSleep, icon: 'moon-outline' as const, prompt: 'sleep calm night', genres: ['ambient', 'classical', 'piano'] },
+                { key: 'focus', label: m.moodFocus, icon: 'headset-outline' as const, prompt: 'focus study instrumental', genres: ['instrumental', 'classical', 'electronic', 'piano'] },
+              ] as const).map((mood) => {
+                const active = activeMood === mood.label;
+                return (
+                  <PressableScale
+                    key={mood.label}
+                    onPress={() => void playAiMood(mood.label, mood.prompt, mood.genres, mood.key)}
+                    accessibilityRole="button"
+                    accessibilityLabel={mood.label}
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      styles.moodTile,
+                      moodWidth ? { width: moodWidth } : null,
+                      active && styles.moodTileActive,
+                    ]}
+                  >
+                    <Ionicons
+                      name={mood.icon}
+                      size={32}
+                      color={active ? theme.accent : theme.fg}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.moodTileLabel, { color: active ? theme.accent : theme.fg }]}
+                    >
+                      {mood.label}
+                    </Text>
+                  </PressableScale>
+                );
+              })}
+            </View>
+            {aiStatus ? (
+              <Text style={[typeStyle(TYPE.caption), { color: theme.accent, fontFamily: FONT.semi, textAlign: dynAlign, marginTop: SPACE.xs }]}>
+                {aiStatus}
+              </Text>
+            ) : null}
+          </Card>
+        )}
+
+        {/* 24/7 Live Radio — the one shelf that carries the LIVE state overlay */}
+        {showPlaylists && radioStations.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader
+              title={lang === 'fa' ? 'رادیو ۲۴ ساعته زنده' : '24/7 Live Radio'}
+              icon="radio-outline"
+            />
+            <Rail>
+              {radioStations.map((st) => (
+                <PressableScale
+                  key={st.slug}
+                  onPress={() => {
+                    if (st.currentTrack && st.queue.length > 0) {
+                      onPlayTrack(st.currentTrack, st.queue);
+                    } else if (st.queue.length > 0) {
+                      onPlayQueue(st.queue);
+                    }
+                  }}
+                  style={styles.radioCard}
+                  accessibilityLabel={lang === 'fa' ? st.nameFa : st.nameEn}
+                >
+                  <View style={{ width: RAIL_COVER, minWidth: RAIL_COVER, gap: SPACE.sm }}>
+                    <View style={[styles.radioTop, { flexDirection: rowDir }]}>
+                      <View style={[styles.livePill, { flexDirection: rowDir }]}>
+                        <View style={styles.liveDot} />
+                        <Text style={[typeStyle(TYPE.micro), { color: theme.danger, fontFamily: FONT.bold }]}>LIVE</Text>
+                      </View>
+                      <Ionicons name="radio" size={16} color={st.color} />
+                    </View>
+                    <Text numberOfLines={1} style={[typeStyle(TYPE.bodyStrong), { color: theme.fg, textAlign: dynAlign }]}>
+                      {lang === 'fa' ? st.nameFa : st.nameEn}
+                    </Text>
+                    <Text numberOfLines={1} style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: dynAlign }]}>
+                      {st.currentTrack ? text(st.currentTrack.title) : (lang === 'fa' ? st.subtitleFa : st.subtitleEn)}
+                    </Text>
+                  </View>
+                </PressableScale>
+              ))}
+            </Rail>
+          </View>
+        )}
+
+        {/* Personal rails — the listener's own history, before anything editorial */}
+        {showMusic && continueRails.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader
+              title={lang === 'fa' ? 'ادامه بده' : 'Pick up where you left'}
+              icon="play-circle-outline"
+            />
+            <Rail>
+              {continueRails.map((t) => (
+                <CoverCard
+                  key={`cont-${t.id}`}
+                  uri={absoluteUrl(t.coverUrl)}
+                  title={text(t.title)}
+                  subtitle={text(t.artistName)}
+                  active={t.id === currentTrackId}
+                  onPress={() => onPlayTrack(t, continueRails)}
+                />
+              ))}
+            </Rail>
+          </View>
+        )}
+
+        {showMusic && forYou.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader title={lang === 'fa' ? 'برای تو' : 'For you'} icon="sparkles" />
+            <Rail>
+              {forYou.map((t) => (
+                <CoverCard
+                  key={`foryou-${t.id}`}
+                  uri={absoluteUrl(t.coverUrl)}
+                  title={text(t.title)}
+                  subtitle={text(t.artistName)}
+                  active={t.id === currentTrackId}
+                  onPress={() => onPlayTrack(t, forYou)}
+                />
+              ))}
+            </Rail>
+          </View>
+        )}
+
+        {/* Freshly Added */}
+        {showMusic && tracks.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader
+              title={lang === 'fa' ? 'تازه‌ترین‌های اضافه‌شده' : 'Recently Added'}
+              icon="sparkles-outline"
+            />
+            <Rail>
+              {tracks.slice(0, 14).map((t) => (
+                <CoverCard
+                  key={`fresh-${t.id}`}
+                  uri={absoluteUrl(t.coverUrl)}
+                  title={text(t.title)}
+                  subtitle={text(t.artistName)}
+                  active={t.id === currentTrackId}
+                  onPress={() => onPlayTrack(t, tracks)}
+                  onSubtitlePress={() => onOpenArtist?.(t.artistName, t.artistId)}
+                  subtitleAccessibilityLabel={text(t.artistName)}
+                />
+              ))}
+            </Rail>
+          </View>
+        )}
+
+        {/* Trending */}
+        {showMusic && shelfTracks.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader title={m.trendingWeek} icon="flame-outline" />
+            <Rail>
+              {shelfTracks.map((t) => (
+                <CoverCard
+                  key={t.id}
+                  uri={absoluteUrl(t.coverUrl)}
+                  title={text(t.title)}
+                  subtitle={text(t.artistName)}
+                  onPress={() => onPlayTrack(t, shelfTracks)}
+                  onSubtitlePress={() => onOpenArtist?.(t.artistName, t.artistId)}
+                  subtitleAccessibilityLabel={text(t.artistName)}
+                />
+              ))}
+            </Rail>
+          </View>
+        )}
+
+        {/* Smart Playlists */}
+        {showPlaylists && smartPlaylists.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader title={m.smartPlaylists} icon="sparkles-outline" />
+            <Rail>
+              {smartPlaylists.map((pl) => (
+                <CoverCard
+                  key={pl.id}
+                  uri={pl.coverUrl ? absoluteUrl(pl.coverUrl) : undefined}
+                  title={text(pl.title)}
+                  subtitle={pl._count?.items ? `${num(pl._count.items)} ${m.tracksUnit}` : m.smartMixFallback}
+                  onPress={() => onOpenPlaylist?.(pl.id, pl.title)}
+                />
+              ))}
+            </Rail>
+          </View>
+        )}
+
+        {/* New Albums */}
+        {showAlbums && newAlbums.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader title={m.newAlbums} icon="disc-outline" />
+            <Rail>
+              {newAlbums.map((alb) => (
+                <CoverCard
                   key={`${alb.artistName}-${alb.albumTitle}`}
+                  uri={alb.coverUrl ? absoluteUrl(alb.coverUrl) : undefined}
+                  title={text(alb.albumTitle)}
+                  subtitle={`${text(alb.artistName)} · ${num(alb.trackCount)} ${m.tracksUnit}`}
                   onPress={() => {
                     if (onOpenAlbum) {
                       onOpenAlbum(alb.artistName, alb.albumTitle);
@@ -576,79 +799,55 @@ export function HomeScreen({
                     const match = tracks.filter((x) => x.albumTitle === alb.albumTitle && x.artistName === alb.artistName);
                     if (match.length > 0) onPlayQueue(match);
                   }}
-                  style={styles.artCard}
-                >
-                  <CoverArt uri={cover} size={142} radius={12} />
-                  <Text numberOfLines={1} style={[styles.artTitle, { textAlign: dynAlign }]}>{text(alb.albumTitle)}</Text>
-                  <Text numberOfLines={1} style={[styles.artSub, { textAlign: dynAlign }]}>
-                    {text(alb.artistName)} · {num(alb.trackCount)} {m.tracksUnit}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      )}
-
-      {/* Circular Artists Carousel */}
-      {(filter === 'all' || filter === 'music') && artists.length > 0 && (
-        <View style={styles.section}>
-          <View style={[styles.sectionHeader, { flexDirection: rowDir }]}>
-            <Ionicons name="people-outline" size={18} color={theme.accent} />
-            <Text style={styles.sectionTitle}>{m.popularArtists}</Text>
+                />
+              ))}
+            </Rail>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.carousel, { flexDirection: rowDir }]}>
-            {artists.map((a) => (
-              <Pressable
-                key={a.id}
-                onPress={() => onOpenArtist?.(a.name, a.id)}
-                style={styles.artistCard}
-              >
-                <CoverArt uri={a.avatarUrl ? absoluteUrl(a.avatarUrl) : undefined} size={92} radius={46} />
-                <View style={styles.artistNameRow}>
-                  <Text numberOfLines={1} style={styles.artistName}>{text(a.name)}</Text>
-                  {a.verified && <Ionicons name="checkmark-circle" size={13} color={theme.accent} />}
-                </View>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
-      )}
-    </ScrollView>
+        )}
+
+        {/* Popular Artists — the one circular shelf */}
+        {showMusic && artists.length > 0 && (
+          <View style={styles.section}>
+            <SectionHeader title={m.popularArtists} icon="people-outline" />
+            <Rail gap={SPACE.lg}>
+              {artists.map((a) => (
+                <CoverCard
+                  key={a.id}
+                  uri={a.avatarUrl ? absoluteUrl(a.avatarUrl) : undefined}
+                  title={text(a.name)}
+                  width={ARTIST_COVER}
+                  circular
+                  onPress={() => onOpenArtist?.(a.name, a.id)}
+                />
+              ))}
+            </Rail>
+          </View>
+        )}
+      </ScrollView>
+    </View>
   );
 }
 
-const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse') => StyleSheet.create({
+const createStyles = (theme: Theme, _rowDir: 'row' | 'row-reverse') => StyleSheet.create({
   scroll: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, gap: 18 },
+  // The mini player floats over this list and the tab bar sits under it, so the
+  // content reserves both layers' height plus a breathing gap — the last card is
+  // never clipped under the player.
+  content: {
+    paddingHorizontal: GUTTER,
+    // The app bar used to start under the status bar: on a notched/dynamic-island
+    // device the offline pill touched the clock. Respect the real inset.
+    paddingTop: safeTopInset(SPACE.sm),
+    paddingBottom: safeBottomInset(148),
+    gap: SPACE.xl,
+  },
   topBar: {
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: SPACE.sm,
   },
-  greeting: { color: theme.fg, fontSize: 24, fontWeight: '800' },
-  brandSub: { color: theme.accent, fontSize: 12, fontWeight: '700', marginTop: 2 },
-  filterRow: { gap: 8 },
-  filterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: theme.card,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  filterChipActive: { backgroundColor: theme.accent, borderColor: theme.accent },
-  filterText: { color: theme.muted, fontSize: 12, fontWeight: '700' },
-  filterTextActive: { color: theme.onAccent },
-  artistCard: { width: 98, alignItems: 'center', gap: 7 },
-  artistNameRow: { flexDirection: rowDir, alignItems: 'center', gap: 4, maxWidth: 96 },
-  artistName: { color: theme.fg, fontSize: 12, fontWeight: '700', textAlign: 'center', flexShrink: 1 },
   offlinePill: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
+    borderRadius: RADIUS.pill,
     borderWidth: 1,
     borderColor: theme.border,
     backgroundColor: theme.card,
@@ -657,68 +856,139 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse') => StyleSheet
     borderColor: theme.accent,
     backgroundColor: theme.accentSoft,
   },
-  offlineText: { color: theme.muted, fontSize: 12, fontWeight: '700' },
-  offlineTextOn: { color: theme.accent },
-  quickGrid: {
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  quickCard: {
-    width: '48.5%',
+  offlinePillInner: {
     alignItems: 'center',
-    backgroundColor: theme.card,
-    borderRadius: 10,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: theme.border,
-    gap: 8,
+    gap: 5,
+    paddingHorizontal: SPACE.md,
+    minHeight: 48,
+    paddingVertical: SPACE.xs,
   },
-  quickCardActive: {
+  heroCard: {
+    minHeight: 176,
+    justifyContent: 'flex-end',
+    borderRadius: RADIUS.lg,
+    overflow: 'hidden',
+    backgroundColor: theme.surfaceElevated,
+    ...ELEVATION.raised,
+  },
+  heroArt: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: RADIUS.lg,
+  },
+  heroBody: {
+    alignItems: 'center',
+    gap: SPACE.md,
+    padding: SPACE.lg,
+  },
+  heroBadge: {
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: SPACE.sm,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  heroPlayBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterRow: { gap: SPACE.sm, paddingVertical: SPACE.xxs },
+  continueCard: {
+    borderRadius: RADIUS.lg,
+  },
+  continueCardActive: {
     borderColor: theme.accent,
     backgroundColor: theme.accentSoft,
   },
-  quickTitle: { flex: 1, color: theme.fg, fontSize: 12, fontWeight: '700', paddingHorizontal: 6 },
+  continueInner: {
+    alignItems: 'center',
+    gap: SPACE.md,
+    padding: SPACE.sm,
+  },
+  quickGrid: {
+    flexWrap: 'wrap',
+    gap: SPACE.sm,
+  },
+  quickCard: {
+    width: '48.5%',
+    borderRadius: RADIUS.lg,
+  },
+  quickInner: {
+    alignItems: 'center',
+    gap: SPACE.sm,
+    padding: SPACE.sm,
+  },
   aiCard: {
-    borderRadius: 16,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: theme.border,
-    gap: 8,
+    backgroundColor: theme.surfaceElevated,
+    borderRadius: RADIUS.lg,
+    gap: SPACE.sm,
   },
   aiHeader: {
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     alignItems: 'center',
   },
   aiTitleRow: {
     alignItems: 'center',
-    gap: 7,
+    gap: SPACE.sm,
+    // Fixed left-to-right: with `rowDir` the sparkle sat at the right edge and
+    // pushed the title 26dp inward, so it never lined up with the subtitle below
+    // it (measured right edges 926 vs 995). The icon now trails on the left and
+    // both lines share the same right edge.
+    flexDirection: 'row',
   },
-  aiTitle: { color: theme.fg, fontSize: 16, fontWeight: '800' },
-  aiSub: { color: theme.muted, fontSize: 12 },
   moodRow: {
     flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 4,
+    gap: SPACE.sm,
+    marginTop: SPACE.sm,
+    justifyContent: 'space-between',
   },
-  moodChip: {
+  moodTile: {
+    // Width comes from the measured row (see `moodWidth`); this is only the
+    // fallback for the first frame before onLayout reports.
+    width: '22%',
+    flexGrow: 0,
+    minHeight: 76,
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: theme.surfaceElevated,
+    justifyContent: 'center',
+    gap: SPACE.xs,
+    paddingVertical: SPACE.sm,
+    paddingHorizontal: SPACE.xs,
+    borderRadius: RADIUS.md,
+    backgroundColor: theme.card,
     borderWidth: 1,
     borderColor: theme.border,
-    borderRadius: 999,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
   },
-  moodText: { color: theme.fg, fontSize: 12, fontWeight: '600' },
-  section: { gap: 10 },
-  sectionHeader: {
+  moodTileActive: {
+    backgroundColor: theme.accentSoft,
+    borderColor: theme.accent,
+  },
+  moodTileLabel: {
+    ...typeStyle(TYPE.caption),
+    fontFamily: FONT.semi,
+  },
+  section: { gap: SPACE.md },
+  radioCard: {
+    borderRadius: RADIUS.lg,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.accentSoft,
+    padding: SPACE.sm,
+    gap: SPACE.xs,
+  },
+  radioTop: {
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'space-between',
   },
-  sectionTitle: { color: theme.fg, fontSize: 17, fontWeight: '800' },
-  carousel: { gap: 12, paddingVertical: 2 },
-  artCard: { width: 142, gap: 6 },
-  artTitle: { color: theme.fg, fontSize: 13, fontWeight: '700' },
-  artSub: { color: theme.muted, fontSize: 11 },
+  livePill: {
+    alignItems: 'center',
+    gap: 5,
+  },
+  liveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: theme.danger,
+  },
 });

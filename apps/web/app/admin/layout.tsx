@@ -1,3 +1,4 @@
+import './admin.css';
 import { AdminProvider } from './admin-context';
 import { AdminShell } from './AdminShell';
 

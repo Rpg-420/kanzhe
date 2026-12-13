@@ -54,9 +54,12 @@ function shortId(id: string | null | undefined) {
 
 export default function ApprovalsPage() {
   const { t: tr, num, dateTime } = useLocale();
-  const { canWrite, setMsg, busy, setBusy } = useAdmin();
-  const allowed = canWrite('config');
-  const writable = allowed;
+  const { canRead, canWrite, setMsg, busy, setBusy } = useAdmin();
+  // The list route only requires config:read (approvals.ts) — gate the page on
+  // read and the approve/reject actions on write. Gating the page on write hid
+  // the whole queue from read-only editors the nav item had just shown.
+  const allowed = canRead('config');
+  const writable = canWrite('config');
   const [status, setStatus] = useState<string>('PENDING');
   const [page, setPage] = useState(0);
   const res = useResource<ApprovalsPayload>(allowed

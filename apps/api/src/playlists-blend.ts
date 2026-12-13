@@ -99,16 +99,22 @@ export async function registerBlendRoutes(app: FastifyInstance) {
 
     const { targetUserId, title } = (req.body ?? {}) as { targetUserId: string; title?: string };
 
-    if (targetUserId === user.id) {
-      return reply.code(400).send({ error: 'امکان ایجاد Blend با حساب کاربری خودتان وجود ندارد.' });
-    }
-
-    const targetUser = await prisma.user.findUnique({
-      where: { id: targetUserId },
-      select: { id: true, displayName: true },
+    const rawTarget = targetUserId.trim();
+    const targetUser = await prisma.user.findFirst({
+      where: { OR: [{ id: rawTarget }, { username: { equals: rawTarget, mode: 'insensitive' } }] },
+      select: { id: true, displayName: true, showActivity: true },
     });
     if (!targetUser) {
       return reply.code(404).send({ error: 'کاربر مورد نظر یافت نشد.' });
+    }
+    if (targetUser.id === user.id) {
+      return reply.code(400).send({ error: 'امکان ایجاد Blend با حساب کاربری خودتان وجود ندارد.' });
+    }
+    // Blending reads the other listener's likes and play history; that is a
+    // consent decision the target owns through `showActivity`, so honour it
+    // rather than mining an account that never opted in.
+    if (!targetUser.showActivity) {
+      return reply.code(403).send({ error: 'این کاربر نمایش فعالیت شنیداری‌اش را غیرفعال کرده است.' });
     }
 
     // 1. Gather User A taste profile (likes + top plays)
@@ -125,10 +131,10 @@ export async function registerBlendRoutes(app: FastifyInstance) {
 
     // 2. Gather User B taste profile
     const [likesB, playsB] = await Promise.all([
-      prisma.like.findMany({ where: { userId: targetUserId }, select: { trackId: true }, orderBy: { createdAt: 'desc' }, take: 40 }),
+      prisma.like.findMany({ where: { userId: targetUser.id }, select: { trackId: true }, orderBy: { createdAt: 'desc' }, take: 40 }),
       prisma.playEvent.groupBy({
         by: ['trackId'],
-        where: { userId: targetUserId },
+        where: { userId: targetUser.id },
         _count: { trackId: true },
         orderBy: { _count: { trackId: 'desc' } },
         take: 40,
@@ -173,7 +179,7 @@ export async function registerBlendRoutes(app: FastifyInstance) {
         description,
         isPublic: false,
         members: {
-          create: [{ userId: targetUserId, role: 'editor' }],
+          create: [{ userId: targetUser.id, role: 'editor' }],
         },
         items: {
           create: blendedTrackIds.map((trackId, idx) => ({

@@ -13,6 +13,7 @@
 import { prisma } from './db';
 import { verifyPassword } from './auth';
 import { verifyTotp } from './totp';
+import { openSecretSafe } from './lib/secrets';
 
 export interface StepUpRecord {
   passwordHash: string;
@@ -38,7 +39,9 @@ export async function stepUpValid(input: unknown, record: StepUpRecord | null): 
   if (password && await verifyPassword(password, record.passwordHash)) return true;
   const code = typeof body.code === 'string' ? body.code.trim() : '';
   if (record.totpEnabled && record.totpSecret && /^\d{6}$/.test(code)) {
-    return verifyTotp(code, record.totpSecret);
+    // The column may hold a sealed secret; a value that will not open fails the
+    // step-up (fail closed) instead of ever matching a code by accident.
+    return verifyTotp(code, openSecretSafe(record.totpSecret) ?? '');
   }
   return false;
 }

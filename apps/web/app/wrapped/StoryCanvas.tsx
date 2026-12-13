@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import { btnSolid, btnGhost as btnGhostToken } from '@jamiomusic/ui';
 import { useLocale } from '../i18n';
+import { IconDownload } from '../components/Icons';
 
 interface WrappedTotals {
   plays: number;
@@ -173,7 +174,7 @@ export function StoryCardModal({
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
     ctx.font = '500 26px system-ui, -apple-system, sans-serif';
-    ctx.fillText('Jamio Music • Your Personal Audio Universe', width / 2, 1780);
+    ctx.fillText('Kanzhe Radio • Your Personal Audio Universe', width / 2, 1780);
 
     // Export image blob
     canvas.toBlob((blob) => {
@@ -240,7 +241,7 @@ export function StoryCardModal({
             disabled={downloading}
             onClick={renderAndDownload}
           >
-            {downloading ? tr('generatingCard') : '📥 ' + tr('downloadStoryCard')}
+            {downloading ? tr('generatingCard') : (<><IconDownload size={16} /> {tr('downloadStoryCard')}</>)}
           </button>
         </div>
       </div>

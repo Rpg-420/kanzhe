@@ -25,6 +25,7 @@ import {
 import { api, API, authHeaders } from '../api';
 import { usePlayer, usePlayerPosition } from '../player';
 import { LocaleToggle, useLocale } from '../i18n';
+import { IconGlobe } from '../components/Icons';
 import {
   MicRecorder,
   MicError,
@@ -345,9 +346,10 @@ export default function KaraokePage() {
 
   const canStart = (recStatus === 'idle' || recStatus === 'ready') && !!selectedId;
 
-  return (
-    <main id="main" style={wrap}>
-      <header style={headerRow}>
+  const selectedIdRef = useRef(selectedId);
+    return (
+      <main id="main" style={wrap} className="jm-karaoke-page">
+      <header style={headerRow} className="jm-karaoke-focus-ring">
         <div>
           <h1 style={{ fontSize: 26, margin: 0 }}>{tr('navKaraoke')}</h1>
           <p style={{ color: 'var(--muted)', margin: '6px 0 0' }}>{tr('karaokeIntro')}</p>
@@ -369,52 +371,85 @@ export default function KaraokePage() {
         onRetry={() => void loadTracks()}
       />
 
-      <section style={card}>
+      {selectedId && selectedTrack && (
+        <section style={{ ...card, display: 'block', marginBottom: 18 }} className="jm-karaoke-focus-ring">
+          <div className="jm-karaoke-hero">
+            <div className="jm-karaoke-cover-wrap">
+              {selectedTrack.coverUrl ? (
+                <img className="jm-karaoke-cover-img" src={selectedTrack.coverUrl} alt={selectedTrack.title} />
+              ) : (
+                <span className="jm-karaoke-cover-placeholder">♪</span>
+              )}
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <h2 style={{ ...h2, margin: '0 0 6px', fontSize: 28 }}>{selectedTrack.title}</h2>
+              <div className="jm-karaoke-track-artist">{selectedTrack.artistName}</div>
+              {selectedTrack.albumTitle && (
+                <div className="jm-karaoke-track-meta">{selectedTrack.albumTitle}</div>
+              )}
+              {selectedTrack.releaseYear && (
+                <div className="jm-karaoke-track-meta">{String(selectedTrack.releaseYear)}</div>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+              <button
+                style={btnGhost}
+                onClick={toggleBacking}
+                disabled={!selectedTrack}
+                aria-label={backingPlaying ? tr('karaokeBackingPause') : tr('karaokeBackingPlay')}
+                className="jm-karaoke-focus-ring"
+              >
+                {backingPlaying ? tr('karaokeBackingPause') : tr('karaokeBackingPlay')}
+              </button>
+              {lyricStatus === 'ok' && cues.length > 0 && (
+                <button
+                  type="button"
+                  style={{
+                    ...btnGhost,
+                    borderColor: bilingualOn ? 'var(--accent)' : 'var(--border)',
+                    color: bilingualOn ? 'var(--accent-text)' : 'inherit',
+                  }}
+                  disabled={loadingTrans}
+                  onClick={() => {
+                    const nextOn = !bilingualOn;
+                    setBilingualOn(nextOn);
+                    if (nextOn && selectedId && translations.length === 0) {
+                      const reqId = selectedId;
+                      setLoadingTrans(true);
+                      void api.get<{ translations?: string[] }>(`/tracks/${encodeURIComponent(reqId)}/lyrics/translate`).then((r) => {
+                        if (selectedIdRef.current !== reqId) return;
+                        if (r.ok && r.data?.translations) setTranslations(r.data.translations);
+                        setLoadingTrans(false);
+                      });
+                    }
+                  }}
+                  className="jm-karaoke-focus-ring"
+                >
+                  {loadingTrans ? tr('loading') : (<><IconGlobe size={16} /> ترجمه فارسی</>)}
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {!selectedId && (
+        <section style={card} className="jm-karaoke-focus-ring">
+          <p style={muted}>{tr('karaokeChooseFirst')}</p>
+        </section>
+      )}
+
+      <section style={card} className="jm-karaoke-focus-ring">
         <div style={rowBetween}>
           <h2 style={h2}>{tr('lyricsAction')}</h2>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            {lyricStatus === 'ok' && cues.length > 0 && (
-              <button
-                type="button"
-                style={{
-                  ...btnGhost,
-                  borderColor: bilingualOn ? 'var(--accent)' : 'var(--border)',
-                  color: bilingualOn ? 'var(--accent)' : 'inherit',
-                }}
-                disabled={loadingTrans}
-                onClick={() => {
-                  const nextOn = !bilingualOn;
-                  setBilingualOn(nextOn);
-                  if (nextOn && selectedId && translations.length === 0) {
-                    setLoadingTrans(true);
-                    void api.get<{ translations?: string[] }>(`/tracks/${selectedId}/lyrics/translate`).then((r) => {
-                      if (r.ok && r.data?.translations) setTranslations(r.data.translations);
-                      setLoadingTrans(false);
-                    });
-                  }
-                }}
-              >
-                {loadingTrans ? tr('loading') : '🌐 ترجمه فارسی'}
-              </button>
-            )}
-            <button
-              style={btnGhost}
-              onClick={toggleBacking}
-              disabled={!selectedTrack}
-              aria-label={backingPlaying ? tr('karaokeBackingPause') : tr('karaokeBackingPlay')}
-            >
-              {backingPlaying ? tr('karaokeBackingPause') : tr('karaokeBackingPlay')}
-            </button>
-          </div>
         </div>
-        {!selectedId && <p style={muted}>{tr('karaokeChooseFirst')}</p>}
         {lyricStatus === 'loading' && <p style={muted}>{tr('loading')}</p>}
         {lyricStatus === 'error' && <p style={errorStyle} role="alert">{tr('errLoad')}</p>}
         {lyricStatus === 'missing' && <p style={muted}>{tr('lyricsMissing')}</p>}
         {lyricStatus === 'ok' && cues.length === 0 && (
           <>
             <p style={muted}>{tr('karaokeNotTimed')}</p>
-            <p dir="auto" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{(rawLyrics ?? '').trim()}</p>
+            <p dir="auto" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--fg)' }}>{(rawLyrics ?? '').trim()}</p>
           </>
         )}
         {lyricStatus === 'ok' && cues.length > 0 && (
@@ -428,21 +463,22 @@ export default function KaraokePage() {
         )}
       </section>
 
-      <section style={{ ...card, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+      <section style={{ ...card, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }} className="jm-karaoke-focus-ring">
         <div>
-          <strong style={{ fontSize: 14 }}>تغییر گام صدا (Pitch Shift)</strong>
-          <div style={muted}>تنظیم گام موزیک بین ۶- تا ۶+ نیم‌پرده متناسب با صدای شما</div>
+          <strong style={{ fontSize: 14 }}>{'تغییر گام صدا (Pitch Shift)'}</strong>
+          <div style={{ color: 'var(--muted)', fontSize: 12 }}>{'تنظیم گام موزیک بین ۶- تا ۶+ نیم‌پرده متناسب با صدای شما'}</div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button
             type="button"
             style={btnGhost}
             disabled={player.pitchSemitones <= -6}
             onClick={() => player.setPitchSemitones(player.pitchSemitones - 1)}
+            className="jm-karaoke-focus-ring"
           >
             −۱
           </button>
-          <span style={{ minWidth: 68, textAlign: 'center', fontWeight: 700, direction: 'ltr' }}>
+          <span className="jm-karaoke-pitch-value" dir="ltr">
             {player.pitchSemitones > 0 ? `+${player.pitchSemitones}` : player.pitchSemitones} st
           </span>
           <button
@@ -450,11 +486,12 @@ export default function KaraokePage() {
             style={btnGhost}
             disabled={player.pitchSemitones >= 6}
             onClick={() => player.setPitchSemitones(player.pitchSemitones + 1)}
+            className="jm-karaoke-focus-ring"
           >
             +۱
           </button>
           {player.pitchSemitones !== 0 && (
-            <button type="button" style={btnGhost} onClick={() => player.setPitchSemitones(0)}>
+            <button type="button" style={btnGhost} onClick={() => player.setPitchSemitones(0)} className="jm-karaoke-focus-ring">
               بازنشانی
             </button>
           )}
@@ -567,12 +604,13 @@ function LyricStage({
               key={index}
               ref={on ? activeRef : undefined}
               dir="auto"
+              className={on ? 'jm-karaoke-lyric-line-active' : undefined}
               style={{
                 ...lyricLine,
                 transition: reducedMotion ? 'none' : lyricLine.transition,
                 fontSize: on ? 22 : 16,
                 fontWeight: on ? 800 : 400,
-                color: on ? 'var(--accent)' : 'var(--muted)',
+                color: on ? 'var(--accent-text)' : 'var(--muted)',
               }}
             >
               {on && line.words?.length

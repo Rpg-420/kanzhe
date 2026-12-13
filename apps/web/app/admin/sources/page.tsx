@@ -4,8 +4,9 @@
  * /admin/sources — the ingest sources and the recent-run ledger they report.
  * One read (`/admin/sources`) carries both halves, so it is the only fetch.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocale } from '../../i18n';
+import { IconDisc, IconMegaphone, IconUsers } from '../../components/Icons';
 import { relativeTime } from '../../relative-time';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
@@ -79,16 +80,30 @@ export default function SourcesPage() {
   const [runLimit, setRunLimit] = useState<number>(30);
   const [crawlMode, setCrawlMode] = useState<'artist' | 'genre' | 'channel' | 'spotify' | 'telegram'>('artist');
   const [crawlQuery, setCrawlQuery] = useState('');
+  const [crawlPage, setCrawlPage] = useState(1);
+  const [crawlLang, setCrawlLang] = useState<'fa' | 'en' | 'finglish'>('fa');
+  /** Which genre chip is selected — chips are labelled per language, so the id is the stable key. */
+  const [selectedGenreId, setSelectedGenreId] = useState<string | null>(null);
+  const [genreCatalog, setGenreCatalog] = useState<Array<{ id: string; fa: string; en: string; pages: number; catalogCount: number; labels?: { fa: string; en: string; finglish: string } }>>([]);
+  const [genrePlaylists, setGenrePlaylists] = useState<Array<{ id: string; title: string; owner: string; coverUrl?: string; trackCount?: number; source: string; importQuery: string; deepLink?: string }>>([]);
+  const [playlistsBusy, setPlaylistsBusy] = useState(false);
+  const [pagesInfo, setPagesInfo] = useState<{ page: number; totalPages: number } | null>(null);
   const [crawlSources, setCrawlSources] = useState<string[]>(['audius', 'jiosaavn', 'youtube_music', 'spotify', 'persian', 'telegram']);
   const [crawlerNotice, setCrawlerNotice] = useState('');
   const [previewData, setPreviewData] = useState<{
-    summary: { totalTracks: number; totalAlbums: number; alreadyInCatalog: number; newTracksCount: number; sourcesChecked: string[] };
+    summary: { totalTracks: number; totalAlbums: number; alreadyInCatalog: number; newTracksCount: number; sourcesChecked: string[]; sourceErrors?: Record<string, string> };
     albums: Array<{ id: string; title: string; artist: string; trackCount?: number; year?: string; genre?: string; coverUrl?: string; source: string; canImportDirect: boolean }>;
     tracks: Array<{ id: string; title: string; artist: string; album?: string; genre?: string; duration: number; coverUrl?: string; streamUrl: string; resolveUrl?: string; source: string; bitrate?: number; alreadyExists: boolean }>;
   } | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [albumQuery, setAlbumQuery] = useState('');
   const [albumResults, setAlbumResults] = useState<Array<{ id: string; title: string; artist: string; trackCount?: number; source: string; coverUrl?: string }>>([]);
+
+  useEffect(() => {
+    void adminRequest<{ genres?: Array<{ id: string; fa: string; en: string; pages: number; catalogCount: number }> }>(
+      '/discover/genres',
+    ).then((out) => { if (out.ok && out.data?.genres) setGenreCatalog(out.data.genres); });
+  }, []);
 
   const sources = res.data?.sources ?? [];
   const jobs = res.data?.recentJobs ?? [];
@@ -134,6 +149,18 @@ export default function SourcesPage() {
     }
   }
 
+  async function searchGenrePlaylists() {
+    if (!crawlQuery.trim()) return;
+    setPlaylistsBusy(true);
+    setGenrePlaylists([]);
+    const out = await adminRequest<{ playlists?: Array<{ id: string; title: string; owner: string; coverUrl?: string; trackCount?: number; source: string; importQuery: string; deepLink?: string }> }>(
+      `/discover/genre-playlists?genre=${encodeURIComponent(crawlQuery.trim())}&page=${crawlPage}&limit=12&lang=${crawlLang}`,
+    );
+    setPlaylistsBusy(false);
+    if (out.ok && out.data?.playlists) setGenrePlaylists(out.data.playlists);
+    else setMsg(out.error ?? tr('error'));
+  }
+
   function toggleSourceFilter(key: string) {
     setCrawlSources((prev) => (prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]));
   }
@@ -150,7 +177,7 @@ export default function SourcesPage() {
     const effectiveMode = mode === 'channel' && !/^https?:\/\//i.test(q) ? 'search' : mode;
     const out = await adminRequest<{
       notice?: string;
-      summary: { totalTracks: number; totalAlbums: number; alreadyInCatalog: number; newTracksCount: number; sourcesChecked: string[] };
+      summary: { totalTracks: number; totalAlbums: number; alreadyInCatalog: number; newTracksCount: number; sourcesChecked: string[]; sourceErrors?: Record<string, string> };
       albums: Array<{ id: string; title: string; artist: string; trackCount?: number; year?: string; genre?: string; coverUrl?: string; source: string; canImportDirect: boolean }>;
       tracks: Array<{ id: string; title: string; artist: string; album?: string; genre?: string; duration: number; coverUrl?: string; streamUrl: string; resolveUrl?: string; source: string; bitrate?: number; alreadyExists: boolean }>;
     }>('/discover/preview', {
@@ -160,6 +187,8 @@ export default function SourcesPage() {
         query: q,
         sources: mode === 'channel' ? ['youtube_music'] : mode === 'spotify' ? ['spotify'] : mode === 'telegram' ? ['telegram'] : crawlSources,
         limit: 120,
+        page: mode === 'genre' ? crawlPage : 1,
+        lang: mode === 'genre' ? crawlLang : undefined,
       },
     });
     setBusy('');
@@ -168,6 +197,7 @@ export default function SourcesPage() {
       const newIds = new Set(out.data.tracks.filter((t) => !t.alreadyExists).map((t) => t.id));
       setSelectedIds(newIds);
       const s = out.data.summary;
+      setPagesInfo(mode === 'genre' ? { page: (out.data as { page?: number }).page ?? crawlPage, totalPages: (out.data as { totalPages?: number }).totalPages ?? 1 } : null);
       setCrawlerNotice(
         out.data.notice
           ? `${out.data.notice} (${s.totalTracks} قطعه یافت شد)`
@@ -629,23 +659,149 @@ export default function SourcesPage() {
                 </div>
               )}
 
-              {/* Quick Genre Chips */}
+              {/* Genre picker: the server's taxonomy (30 scenes, each with several
+                  search phrases and a catalogue count) instead of nine hardcoded ones. */}
               {crawlMode === 'genre' && (
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {['Persian Pop', 'Hip-Hop', 'Electronic', 'Rock', 'Lo-Fi', 'Traditional', 'پاپ فارسی', 'سنتی', 'رپ'].map((g) => (
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    ژانر و زبان جستجو را انتخاب کنید. یک ژانر در سه زبان جدا جستجو می‌شود، چون ترک‌های انگلیسی‌زبان و فینگلیش با عبارت فارسی پیدا نمی‌شوند.
+                  </div>
+                  <div role="tablist" aria-label="زبان جستجو" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {([
+                      { id: 'fa' as const, label: 'فارسی', hint: 'تیترهای فارسی' },
+                      { id: 'en' as const, label: 'English', hint: 'English titles' },
+                      { id: 'finglish' as const, label: 'فینگلیش', hint: 'pop farsi, ahang shad…' },
+                    ]).map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={crawlLang === l.id}
+                        title={l.hint}
+                        disabled={busy !== ''}
+                        onClick={() => {
+                          setCrawlLang(l.id);
+                          setCrawlPage(1);
+                          setGenrePlaylists([]);
+                          // Switching language renames the selected genre in the
+                          // new tab's language and re-searches with that phrase —
+                          // otherwise the box keeps a Persian phrase while the
+                          // English tab claims to search in English.
+                          const sel = selectedGenreId ? genreCatalog.find((g) => g.id === selectedGenreId) : null;
+                          const nextQuery = sel
+                            ? (sel.labels?.[l.id] ?? (l.id === 'fa' ? sel.fa : sel.en))
+                            : crawlQuery.trim();
+                          if (sel) setCrawlQuery(nextQuery);
+                          if (nextQuery) void runPreviewCrawler(undefined, nextQuery, 'genre');
+                        }}
+                        style={{
+                          ...btnGhost,
+                          borderColor: crawlLang === l.id ? 'var(--accent)' : undefined,
+                          color: crawlLang === l.id ? 'var(--accent)' : undefined,
+                          fontWeight: crawlLang === l.id ? 700 : 500,
+                        }}
+                      >
+                        {l.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {(genreCatalog.length > 0
+                      ? genreCatalog
+                      : [{ id: 'pop-fa', fa: 'پاپ فارسی', en: 'Persian Pop', pages: 1, catalogCount: 0, labels: { fa: 'پاپ فارسی', en: 'Persian Pop', finglish: 'pop farsi' } }]
+                    ).map((g) => {
+                      // The chip itself speaks the tab's language: «پاپ فارسی» on
+                      // the Persian tab, «Persian Pop» on English, «pop farsi» on
+                      // Finglish. Clicking searches exactly that phrase.
+                      const label = g.labels?.[crawlLang] ?? (crawlLang === 'fa' ? g.fa : g.en);
+                      const active = selectedGenreId === g.id;
+                      return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        style={{
+                          ...btnGhost,
+                          borderColor: active ? 'var(--accent)' : undefined,
+                          color: active ? 'var(--accent)' : undefined,
+                          direction: crawlLang === 'fa' ? 'rtl' : 'ltr',
+                        }}
+                        disabled={busy !== ''}
+                        title={`${g.fa} • ${g.en} • ${g.labels?.finglish ?? ''} • ${g.pages} صفحه جستجو`}
+                        onClick={() => {
+                          setCrawlPage(1);
+                          setGenrePlaylists([]);
+                          setSelectedGenreId(g.id);
+                          setCrawlQuery(label);
+                          void runPreviewCrawler(undefined, label, 'genre');
+                        }}
+                      >
+                        {label}
+                        {g.catalogCount > 0 && (
+                          <span style={{ color: 'var(--muted)', fontSize: 11 }}> · {num(g.catalogCount)}</span>
+                        )}
+                      </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <button
-                      key={g}
                       type="button"
                       style={btnGhost}
                       disabled={busy !== ''}
-                      onClick={() => {
-                        setCrawlQuery(g);
-                        void runPreviewCrawler(undefined, g, 'genre');
+                      title="ترک‌های resolver را در پس‌زمینه حل و کش کن تا اولین پخش سریع باشد"
+                      onClick={async () => {
+                        setBusy('warm');
+                        const out = await adminRequest<{ warmed?: number; requested?: number }>('/admin/streams/warm', { method: 'POST', body: { limit: 10 } });
+                        setBusy('');
+                        setMsg(out.ok && out.data ? `${num(out.data.warmed ?? 0)} ترک گرم شد` : (out.error ?? tr('error')));
                       }}
                     >
-                      {g}
+                      گرم‌کردن استریم‌های resolver
                     </button>
-                  ))}
+                    <button type="button" style={btnGhost} disabled={playlistsBusy} onClick={() => void searchGenrePlaylists()}>
+                      {playlistsBusy ? 'در حال جستجو…' : 'جستجوی پلی‌لیست‌های این ژانر'}
+                    </button>
+                    {pagesInfo && pagesInfo.totalPages > 1 && (
+                      <>
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                          صفحه {num(pagesInfo.page)} از {num(pagesInfo.totalPages)}
+                        </span>
+                        <button
+                          type="button"
+                          style={btnGhost}
+                          disabled={busy !== '' || pagesInfo.page >= pagesInfo.totalPages}
+                          onClick={() => {
+                            const next = pagesInfo.page + 1;
+                            setCrawlPage(next);
+                            void runPreviewCrawler(undefined, crawlQuery.trim(), 'genre');
+                          }}
+                        >
+                          صفحه بعد (نتایج تازه)
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {genrePlaylists.length > 0 && (
+                    <div style={{ display: 'grid', gap: 6, padding: 10, borderRadius: 12, border: '1px solid var(--border)' }}>
+                      <strong style={{ fontSize: 13 }}>پلی‌لیست‌های یافت‌شده ({num(genrePlaylists.length)})</strong>
+                      {genrePlaylists.map((pl) => (
+                        <div key={`${pl.source}-${pl.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10, borderTop: '1px solid var(--border)', paddingTop: 6 }}>
+                          <span style={{ flex: 1, minWidth: 0, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {pl.title} <span style={{ color: 'var(--muted)', fontSize: 11 }}>· {pl.owner} · {pl.source}{pl.trackCount ? ` · ${num(pl.trackCount)} قطعه` : ''}</span>
+                          </span>
+                          <button
+                            type="button"
+                            style={btnGhost}
+                            disabled={busy !== ''}
+                            title="قطعات این پلی‌لیست را در پیش‌نمایش بیاور"
+                            onClick={() => void runPreviewCrawler(undefined, pl.importQuery, 'genre')}
+                          >
+                            استخراج قطعات
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -668,7 +824,7 @@ export default function SourcesPage() {
                           void runPreviewCrawler(undefined, tg.url, 'telegram');
                         }}
                       >
-                        {tg.kind === 'group' ? '👥 ' : '📢 '}
+                        {tg.kind === 'group' ? <IconUsers size={16} /> : <IconMegaphone size={16} />}{' '}
                         {tg.label}
                       </button>
                     ))}
@@ -710,6 +866,30 @@ export default function SourcesPage() {
                       <span style={{ color: 'var(--accent)' }}>{previewData.summary.newTracksCount} جدید</span>
                       {' · '}
                       <span style={muted}>{previewData.summary.alreadyInCatalog} موجود در آرشیو</span>
+                      {(() => {
+                        // Say WHICH provider is down. An empty list with no reason is
+                        // what makes the whole crawler look broken.
+                        const errs = Object.entries(previewData.summary.sourceErrors ?? {});
+                        if (errs.length === 0) return null;
+                        return (
+                          <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                            {errs.map(([src, msg]) => (
+                              <span
+                                key={src}
+                                title={msg}
+                                style={{
+                                  fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
+                                  color: 'var(--warning-fg, #e8a33d)',
+                                  background: 'color-mix(in srgb, #e8a33d 14%, transparent)',
+                                  border: '1px solid color-mix(in srgb, #e8a33d 40%, transparent)',
+                                }}
+                              >
+                                {src} پاسخ نداد
+                              </span>
+                            ))}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <button
@@ -763,7 +943,7 @@ export default function SourcesPage() {
                               res.retry();
                             }}
                           >
-                            {busy === 'import-all-albums' ? 'در حال درون‌ریزی آلبوم‌ها...' : '💿 درون‌ریزی همه آلبوم‌ها'}
+                            {busy === 'import-all-albums' ? 'در حال درون‌ریزی آلبوم‌ها...' : (<><IconDisc size={16} /> درون‌ریزی همه آلبوم‌ها</>)}
                           </button>
                         )}
                       </div>

@@ -2,9 +2,9 @@
 
 /** Listen Together — polling-based room sync (v1). Create/join by code,
  * everyone sees the same queue, anyone adds, host/adder advances. */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import Link from 'next/link';
-import { btnSolid, btnGhost as btnGhostToken, field, headerRow as headerRowToken, pageWrap, sectionTitle, surface } from '@jamiomusic/ui';
+import { btnSolid, btnGhost as btnGhostToken, field, headerRow as headerRowToken, pageWrap, sectionTitle, surface, listRow } from '@jamiomusic/ui';
 import { formatDuration, mergeRoomMessages } from '@jamiomusic/core';
 import { usePlayer, usePlayerPosition, type PlayerTrack } from '../player';
 import { LocaleToggle, useLocale } from '../i18n';
@@ -12,6 +12,7 @@ import { ResourceMessage } from '../resource-state';
 import { resourceStatusOf, type ResourceStatus } from '../use-resource';
 import { API } from '../api';
 import { storageGet } from '../storage';
+import { IconFlame, IconHands, IconHeadphones, IconHeart, IconMusic, IconParty, IconRefresh, IconStar, type IconProps } from '../components/Icons';
 
 interface RoomMessage {
   id: string;
@@ -29,6 +30,20 @@ interface RoomState {
     queue: Array<{ id: string; addedBy: string; addedById?: string; startedAt?: string | null; votes?: number; voted?: boolean; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
   };
 }
+
+/**
+ * Chat reactions. The emoji strings are the wire values sent to the server
+ * (the room echoes them back and shows them in the pills), so they must stay
+ * as-is; the button itself renders the matching stroked SVG icon.
+ */
+const REACTIONS: ReadonlyArray<{ emoji: string; Icon: ComponentType<IconProps> }> = [
+  { emoji: '🔥', Icon: IconFlame },
+  { emoji: '❤️', Icon: IconHeart },
+  { emoji: '👏', Icon: IconHands },
+  { emoji: '🎵', Icon: IconMusic },
+  { emoji: '💃', Icon: IconParty },
+  { emoji: '🤩', Icon: IconStar },
+];
 
 export default function RoomPage() {
   const { t: tr, num } = useLocale();
@@ -331,7 +346,7 @@ export default function RoomPage() {
 
   const header = (
     <header style={headerRow}>
-      <h1 style={{ fontSize: 24, margin: 0 }}>{tr('roomTitle')}</h1>
+      <h1 style={{ ...sectionTitle, fontSize: 22, margin: 0 }}><IconHeadphones size={20} /> {tr('roomTitle')}</h1>
       <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
         <LocaleToggle />
         <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
@@ -366,12 +381,12 @@ export default function RoomPage() {
 
       {!state?.inRoom && (
         <div className="jm-cols-2" style={{ gap: 14 }}>
-          <form onSubmit={(e) => { e.preventDefault(); api('/api/v1/rooms', { title: new FormData(e.currentTarget).get('title') }); }} style={card}>
+          <form onSubmit={(e) => { e.preventDefault(); api('/api/v1/rooms', { title: new FormData(e.currentTarget).get('title') }); }} style={card} className="jm-karaoke-focus-ring">
             <b>{tr('createRoomTitle')}</b>
             <input name="title" aria-label={tr('createRoomTitle')} placeholder={tr('roomNamePlaceholder')} style={input} />
             <button style={btn}>{tr('createRoomAction')}</button>
           </form>
-          <form onSubmit={(e) => { e.preventDefault(); api('/api/v1/rooms/join', { code: new FormData(e.currentTarget).get('code') }); }} style={card}>
+          <form onSubmit={(e) => { e.preventDefault(); api('/api/v1/rooms/join', { code: new FormData(e.currentTarget).get('code') }); }} style={card} className="jm-karaoke-focus-ring">
             <b>{tr('joinRoomTitle')}</b>
             <input
               name="code"
@@ -388,11 +403,11 @@ export default function RoomPage() {
 
       {state?.inRoom && state.room && (
         <>
-          <section style={card}>
+          <section style={card} className="jm-karaoke-focus-ring">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <div>
                 <b style={{ fontSize: 18 }}>{state.room.title}</b>
-                <span style={{ ...codeBox, fontFamily: 'monospace' }}>{state.room.code}</span>
+                <span className="jm-filter-pill">{state.room.code}</span>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 {canAdvance && <button style={btn} onClick={() => api('/api/v1/rooms/next')}>{tr('next')}</button>}
@@ -413,12 +428,12 @@ export default function RoomPage() {
             {/* Moderation is host-only: the server rechecks Room.hostId on every
                 call, so a hidden button is never the actual authorization. */}
             {isHost && state.room.members.length > 1 && (
-              <div style={{ marginTop: 10, display: 'grid', gap: 4 }}>
+              <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>
                 <b style={{ fontSize: 12, color: 'var(--muted)' }}>
                   {tr('memberModeration')}
                 </b>
                 {state.room.members.filter((m) => m.id !== meId).map((m) => (
-                  <div key={m.id} style={{ ...row, padding: '4px 0' }}>
+                  <div key={m.id} style={{ ...row, padding: '6px 10px', borderRadius: 10, background: 'var(--bg)' }}>
                     <span>
                       {m.displayName}{' '}
                       <span
@@ -466,7 +481,7 @@ export default function RoomPage() {
                 way to clean up a room after a session. */}
             {isHost && (
               <button
-                style={{ ...btnGhost, marginTop: 10 }}
+                style={{ ...btnGhost, marginTop: 10, borderColor: 'var(--danger)', color: 'var(--danger-fg)' }}
                 onClick={() => {
                   if (window.confirm(tr('confirmCloseRoom'))) void api('/api/v1/rooms/close');
                 }}
@@ -476,11 +491,11 @@ export default function RoomPage() {
             )}
           </section>
 
-          <section style={card}>
+          <section style={card} className="jm-karaoke-focus-ring">
             <h2 style={h2}>{tr('sharedQueue', { n: num(state.room.queue.length) })}</h2>
             <ol style={{ listStyle: 'none', padding: 0 }}>
               {state.room.queue.map((q, i) => (
-                <li key={q.id} style={{ ...row, fontWeight: i === 0 ? 700 : 400, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <li key={q.id} style={{ ...listRow, fontWeight: i === 0 ? 700 : 400, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <span>
                     {i === 0 ? '▶ ' : `${i + 1}. `}{q.track.title} — {q.track.artistName}
                     <span style={{ color: 'var(--muted)', fontSize: 12, marginInlineStart: 8 }}>{tr('addedBy', { name: q.addedBy })}</span>
@@ -502,7 +517,7 @@ export default function RoomPage() {
             </ol>
           </section>
 
-          <section style={card}>
+          <section style={card} className="jm-karaoke-focus-ring">
             <h2 style={h2}>{tr('addToQueue')}</h2>
             <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 4 }}>
               {catalog.slice(0, 20).map((track) => (
@@ -518,11 +533,11 @@ export default function RoomPage() {
             </ul>
           </section>
 
-          <section style={card}>
+          <section style={card} className="jm-karaoke-focus-ring">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
               <h2 style={{ ...h2, margin: 0 }}>{tr('roomChatTitle')}</h2>
               <div style={{ display: 'flex', gap: 4 }}>
-                {['🔥', '❤️', '👏', '🎵', '💃', '🤩'].map((emoji) => (
+                {REACTIONS.map(({ emoji, Icon }) => (
                   <button
                     key={emoji}
                     type="button"
@@ -530,7 +545,7 @@ export default function RoomPage() {
                     style={{ ...btnGhost, padding: '2px 8px', fontSize: 16, borderRadius: 999 }}
                     aria-label={emoji}
                   >
-                    {emoji}
+                    <Icon size={16} />
                   </button>
                 ))}
               </div>
@@ -558,7 +573,7 @@ export default function RoomPage() {
                     <span style={{ fontSize: 11, color: 'var(--muted)' }}>
                       {mine ? tr('roomChatYou') : message.user.displayName}
                     </span>
-                    <span style={{ ...chatBubble, ...(mine ? chatBubbleMine : {}) }} dir="auto">{message.body}</span>
+                    <span style={{ ...chatBubble, ...(mine ? { ...chatBubbleMine, background: 'var(--accent-soft)', color: 'var(--accent-text)' } : {}) }} dir="auto">{message.body}</span>
                   </li>
                 );
               })}
@@ -617,7 +632,7 @@ function RoomTransport({ title, artistName, duration, playing, isHost, onHostSee
   const position = usePlayerPosition();
   const max = Math.max(duration || 0, 1);
   return (
-    <div style={transport} role="region" aria-label={tr('roomSyncedPlayback')}>
+    <div style={transport} role="region" aria-label={tr('roomSyncedPlayback')} className="jm-karaoke-focus-ring">
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {title} — {artistName}
@@ -627,6 +642,7 @@ function RoomTransport({ title, artistName, duration, playing, isHost, onHostSee
       <button style={btn} onClick={() => toggle()} aria-label={playing ? tr('pause') : tr('play')}>{playing ? '⏸' : '▶'}</button>
       <input
         type="range"
+        dir="ltr"
         min={0}
         max={max}
         value={Math.min(position, max)}
@@ -645,7 +661,7 @@ function RoomTransport({ title, artistName, duration, playing, isHost, onHostSee
           onClick={() => onHostSeek(position)}
           title="همگام‌سازی ثانیه پخش همه اعضا با شما"
         >
-          ⚡ Sync
+          <IconRefresh size={16} /> Sync
         </button>
       )}
       <span style={{ color: 'var(--muted)', fontSize: 12, whiteSpace: 'nowrap' }} dir="ltr">
@@ -664,7 +680,6 @@ const btnGhost: React.CSSProperties = btnGhostToken;
 const input: React.CSSProperties = { ...field, display: 'block', margin: '8px 0', width: '100%' };
 const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
 const row: React.CSSProperties = { display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' };
-const codeBox: React.CSSProperties = { background: 'var(--bg)', border: '1px dashed var(--accent)', color: 'var(--accent)', borderRadius: 8, padding: '2px 10px', marginInlineStart: 10 };
 const transport: React.CSSProperties = { position: 'fixed', bottom: 12, insetInline: 12, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '10px 14px', zIndex: 10, display: 'flex', gap: 10, alignItems: 'center' };
 const chatList: React.CSSProperties = { listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8, maxHeight: 280, overflowY: 'auto' };
 const chatBubble: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 10, padding: '6px 10px', maxWidth: '85%', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' };

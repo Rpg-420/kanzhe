@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fastify from 'fastify';
-import { registerDiscoverRoutes, searchJioSaavn, searchDeezer, pickStreamCandidates, isPreviewDemoUrl, resolverStreamUrl, PREVIEW_ONLY_SOURCES } from './discover';
+import { registerDiscoverRoutes, searchJioSaavn, searchDeezer, pickStreamCandidates, isPreviewDemoUrl, resolverStreamUrl, sourceIdPrefix, PREVIEW_ONLY_SOURCES } from './discover';
 
 test('registerDiscoverRoutes registers /api/v1/discover/search and requires q', async () => {
   const app = fastify();
@@ -92,4 +92,23 @@ test('preview-only providers are swapped for the resolver', () => {
   const url = resolverStreamUrl('BTS', 'SWIM');
   assert.match(url, /^\/api\/v1\/discover\/yt-search-stream\?q=/);
   assert.ok(decodeURIComponent(url).includes('BTS - SWIM'));
+});
+
+test('one prefix per source keeps sourceId keys from colliding across providers', () => {
+  // Audius and Apple rows used to be stamped `saavn-…` because the importer only
+  // had two branches, so an Audius track and a JioSaavn track with the same
+  // upstream id produced the same sourceId and the second import overwrote the first.
+  assert.equal(sourceIdPrefix('JIOSAAVN'), 'saavn');
+  assert.equal(sourceIdPrefix('DEEZER'), 'deezer');
+  assert.equal(sourceIdPrefix('AUDIUS'), 'audius');
+  assert.equal(sourceIdPrefix('ITUNES'), 'itunes');
+  assert.equal(sourceIdPrefix('SPOTIFY'), 'spalb');
+  // Case/whitespace-insensitive: the callers pass a raw provider string.
+  assert.equal(sourceIdPrefix(' jiosaavn '), 'saavn');
+});
+
+test('an unknown source still yields a usable, bounded prefix', () => {
+  assert.equal(sourceIdPrefix('SOMECRAWLER'), 'somecr');
+  assert.equal(sourceIdPrefix(''), 'crawl');
+  assert.equal(sourceIdPrefix(undefined as unknown as string), 'crawl');
 });

@@ -197,7 +197,7 @@ async function main() {
     }
     const after = dryRun ? before : await count(dst, table);
     results.push({ table, source: rows.length, inserted, before, after });
-    console.log(`${table}: source ${rows.length}, inserted ${inserted}, ${before} -> ${after}`);
+    console.log(`${table}: source ${rows.length}, inserted ${inserted}, skipped ${skipped}, ${before} -> ${after}`);
     if (table === 'Artist') await buildArtistRemap();
   }
 

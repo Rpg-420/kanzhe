@@ -1,13 +1,19 @@
 {
   "expo": {
-    "name": "Jamio Music",
+    "name": "Kanzhe Radio",
     "slug": "jamiomusic",
-    "version": "0.1.0",
+    "version": "0.9.25",
     "orientation": "portrait",
-    "scheme": "jamiomusic",
+    "scheme": [
+      "kanzhe",
+      "kanzhe.radio"
+    ],
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0b0d10",
     "icon": "./assets/icon.png",
+    "extra": {
+      "apiUrl": "https://kanzhe.ir"
+    },
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
@@ -18,20 +24,31 @@
     ],
     "android": {
       "package": "ir.jamiomusic.mobile",
-      "versionCode": 1,
+      "versionCode": 98,
+      "permissions": [
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
+        "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0b0d10"
       }
     },
     "ios": {
       "bundleIdentifier": "ir.jamiomusic.mobile",
       "supportsTablet": true,
-      "buildNumber": "1"
+      "buildNumber": "1",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "audio"
+        ]
+      }
     },
     "plugins": [
       "expo-asset",
-      "expo-font"
+      "expo-font",
+      "./plugins/withIosNowPlaying"
     ]
   }
 }

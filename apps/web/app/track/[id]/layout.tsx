@@ -10,7 +10,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const { id } = await params;
   const track = await loadTrackForShare(id);
   if (!track) {
-    return { title: 'Jamio Music', description: 'Track not found' };
+    return { title: 'Kanzhe Radio', description: 'Track not found' };
   }
 
   const title = `${track.title} — ${track.artistName}`;

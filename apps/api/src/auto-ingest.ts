@@ -110,15 +110,33 @@ export async function ensureAutoIngestJobs(now: Date = new Date()): Promise<numb
   // catalogue moving, and playlist generation keeps the curated rails from going
   // stale. Both are daily and idempotent (created only when that type is missing).
   let createdSurface = 0;
+  // Every job type that keeps the catalogue honest must be seeded here. Only three
+  // were, so on a fresh deploy lyrics backfill, genre/artist refresh, the monitor
+  // and backups were declared in jobs.ts but nothing ever created a schedule for
+  // them — the features existed and silently never ran.
   for (const job of [
-    { name: 'auto: charts', type: 'chart.sync', payload: { limit: 50 } },
-    { name: 'auto: playlists', type: 'playlist.generate', payload: undefined },
-    { name: 'auto: stream health', type: 'stream.health', payload: { limit: 40, warm: 40 } },
+    { name: 'auto: charts', type: 'chart.sync', payload: { limit: 50 }, everyMin: 24 * 60 },
+    { name: 'auto: playlists', type: 'playlist.generate', payload: undefined, everyMin: 24 * 60 },
+    { name: 'auto: stream health', type: 'stream.health', payload: { limit: 40, warm: 40 }, everyMin: 24 * 60 },
+    { name: 'auto: genres', type: 'genre.refresh', payload: { genresPerRun: 2 }, everyMin: 6 * 60 },
+    { name: 'auto: artists', type: 'artist.refresh', payload: { artistsPerRun: 6 }, everyMin: 6 * 60 },
+    { name: 'auto: lyrics', type: 'lyrics.backfill', payload: { limit: 300 }, everyMin: 24 * 60 },
+    { name: 'auto: monitor', type: 'monitor.alert', payload: undefined, everyMin: 60 },
+    { name: 'auto: backup', type: 'backup', payload: undefined, everyMin: 24 * 60 },
   ]) {
     const exists = await prisma.scheduledJob.findFirst({ where: { type: job.type }, select: { id: true } }).catch(() => null);
     if (exists) continue;
     const made = await prisma.scheduledJob
-      .create({ data: { ...job, intervalMinutes: 24 * 60, enabled: true, nextRunAt: new Date() } })
+      .create({
+        data: {
+          name: job.name,
+          type: job.type,
+          payload: job.payload,
+          intervalMinutes: job.everyMin,
+          enabled: true,
+          nextRunAt: new Date(),
+        },
+      })
       .catch(() => null);
     if (made) {
       createdSurface += 1;

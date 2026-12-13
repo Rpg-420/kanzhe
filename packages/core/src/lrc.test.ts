@@ -17,6 +17,11 @@ test('parseLrc turns [mm:ss(.cc)] cues into ordered {at,text}', () => {
   ]);
 });
 
+test('parseLrc drops cues that carry no letter or digit', () => {
+  const lines = parseLrc('[00:01.00] hello\n[00:02.00] }\n[00:03.00] -\n[00:04.00] world');
+  assert.deepEqual(lines.map((l) => l.text), ['hello', 'world']);
+});
+
 test('parseLrc expands multiple cues that share one text', () => {
   const lines = parseLrc('[00:01.00][00:30.00] la la');
   assert.deepEqual(lines, [

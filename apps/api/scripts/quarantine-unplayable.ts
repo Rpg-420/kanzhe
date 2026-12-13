@@ -98,13 +98,23 @@ async function main(): Promise<void> {
   for (const row of dead.slice(0, 5)) console.log(`  · ${row.artist} — ${row.title} (${row.reason})`);
 
   if (apply && dead.length > 0) {
+    // Count what was ACTUALLY hidden, not what we attempted: a failed update used
+    // to be swallowed and the summary still claimed `quarantined N`, reporting rows
+    // as hidden in the catalogue when they never were. A failed hide is a real
+    // operational problem (a dead row stays playable) so surface it.
+    let hiddenNow = 0;
+    let failedHide = 0;
     for (const row of dead) {
-      await db.track
-        .update({ where: { id: row.id }, data: { hiddenFromPublic: true, hiddenReason: row.reason } })
-        .catch(() => undefined);
+      try {
+        await db.track.update({ where: { id: row.id }, data: { hiddenFromPublic: true, hiddenReason: row.reason } });
+        hiddenNow += 1;
+      } catch (err) {
+        failedHide += 1;
+        console.warn(`  quarantine hide failed for ${row.artist} — ${row.title} (${row.id}): ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
     const hidden = await db.track.count({ where: { hiddenFromPublic: true } });
-    console.log(`quarantined ${dead.length} tracks | hidden in catalogue now: ${hidden}`);
+    console.log(`quarantined ${hiddenNow} of ${dead.length} tracks${failedHide ? ` | FAILED to hide: ${failedHide}` : ''} | hidden in catalogue now: ${hidden}`);
   }
 }
 

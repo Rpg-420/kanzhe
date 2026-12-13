@@ -1,5 +1,5 @@
 /**
- * Offline action queue for Jamio Music mobile.
+ * Offline action queue for Kanzhe Radio mobile.
  *
  * Persisted actions contain only a user id, the SecureStore key name, and a
  * small allowlist of non-secret headers. A replay reads the *current* token
@@ -20,6 +20,14 @@ const MAX_CONFLICTS = 50;
 const MAX_ATTEMPTS = 5;
 const RETRY_BASE_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60 * 1000;
+
+/** Serialize queue/conflict file read-modify-write operations to prevent lost writes. */
+let storageLock: Promise<void> = Promise.resolve();
+function withStorageLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = storageLock.then(fn, fn);
+  storageLock = next.then(() => undefined, () => undefined);
+  return next;
+}
 
 export type QueuedMethod = 'POST' | 'DELETE';
 type SessionReference = typeof STORAGE_KEYS.token;
@@ -361,32 +369,36 @@ export async function clearConflicts(): Promise<void> {
 }
 
 /** Explicit logout/account switching can remove both personal stores together. */
-export async function clearOfflineActions(): Promise<void> {
-  await Promise.all([writeQueue([]), writeConflicts([])]);
+export function clearOfflineActions(): Promise<void> {
+  return withStorageLock(() => Promise.all([writeQueue([]), writeConflicts([])]).then(() => undefined));
 }
 
-export async function applyConflictResolution(
+export function applyConflictResolution(
   id: string,
   choice: ConflictResolutionChoice,
 ): Promise<ConflictResolutionResult | null> {
-  const [conflicts, queue] = await Promise.all([readConflicts(), readQueue()]);
-  const conflict = conflicts.find((c) => c.id === id);
-  if (!conflict) return null;
-  const decision = decideConflictResolution(conflict, choice, queue, conflicts);
-  await Promise.all([writeQueue(decision.queue), writeConflicts(decision.conflicts)]);
-  return decision;
+  return withStorageLock(async () => {
+    const [conflicts, queue] = await Promise.all([readConflicts(), readQueue()]);
+    const conflict = conflicts.find((c) => c.id === id);
+    if (!conflict) return null;
+    const decision = decideConflictResolution(conflict, choice, queue, conflicts);
+    await Promise.all([writeQueue(decision.queue), writeConflicts(decision.conflicts)]);
+    return decision;
+  });
 }
 
-export async function releaseDeferredActions(): Promise<number> {
-  const queue = await readQueue();
-  const released = queue.filter(actionIsDeferred);
-  if (released.length === 0) return 0;
-  await writeQueue(queue.map((action) => (
-    actionIsDeferred(action)
-      ? { ...action, deferred: false, attempts: 0, nextAttemptAt: 0 }
-      : action
-  )));
-  return released.length;
+export function releaseDeferredActions(): Promise<number> {
+  return withStorageLock(async () => {
+    const queue = await readQueue();
+    const released = queue.filter(actionIsDeferred);
+    if (released.length === 0) return 0;
+    await writeQueue(queue.map((action) => (
+      actionIsDeferred(action)
+        ? { ...action, deferred: false, attempts: 0, nextAttemptAt: 0 }
+        : action
+    )));
+    return released.length;
+  });
 }
 
 function newId(): string {
@@ -403,36 +415,38 @@ export function isDeviceOffline(): boolean {
  * Persist one action or report failure. Same-state likes dedupe; an opposite
  * like/unlike replaces the older intent. Unique play keys never coalesce.
  */
-export async function enqueueOfflineAction(
+export function enqueueOfflineAction(
   input: NewQueuedAction,
 ): Promise<'added' | 'duplicate' | 'error'> {
-  try {
-    const queue = await readQueue();
-    const userId = typeof input.userId === 'string' && input.userId ? input.userId : null;
-    const action: QueuedAction = {
-      key: input.key,
-      method: input.method,
-      path: input.path,
-      headers: headersForStorage(input.headers),
-      ...(input.body !== undefined ? { body: input.body } : {}),
-      userId,
-      sessionRef: userId ? STORAGE_KEYS.token : null,
-      id: newId(),
-      createdAt: Date.now(),
-      attempts: 0,
-      nextAttemptAt: 0,
-    };
-    if (queue.some((existing) => existing.key === action.key && existing.userId === userId)) {
-      return 'duplicate';
+  return withStorageLock(async () => {
+    try {
+      const queue = await readQueue();
+      const userId = typeof input.userId === 'string' && input.userId ? input.userId : null;
+      const action: QueuedAction = {
+        key: input.key,
+        method: input.method,
+        path: input.path,
+        headers: headersForStorage(input.headers),
+        ...(input.body !== undefined ? { body: input.body } : {}),
+        userId,
+        sessionRef: userId ? STORAGE_KEYS.token : null,
+        id: newId(),
+        createdAt: Date.now(),
+        attempts: 0,
+        nextAttemptAt: 0,
+      };
+      if (queue.some((existing) => existing.key === action.key && existing.userId === userId)) {
+        return 'duplicate';
+      }
+      const next = action.key.startsWith('like:') || action.key.startsWith('unlike:')
+        ? queue.filter((existing) => !sameTarget(existing, action))
+        : queue;
+      await writeQueue([...next, action]);
+      return 'added';
+    } catch {
+      return 'error';
     }
-    const next = action.key.startsWith('like:') || action.key.startsWith('unlike:')
-      ? queue.filter((existing) => !sameTarget(existing, action))
-      : queue;
-    await writeQueue([...next, action]);
-    return 'added';
-  } catch {
-    return 'error';
-  }
+  });
 }
 
 export async function pendingOfflineCount(): Promise<number> {
@@ -444,7 +458,8 @@ export async function pendingOfflineCount(): Promise<number> {
  * every run, never copied to the queue or conflict files. User-owned actions
  * stay pending when no matching account is active instead of crossing users.
  */
-export async function replayOfflineActions(options: ReplayOptions = {}): Promise<ReplaySummary> {
+export function replayOfflineActions(options: ReplayOptions = {}): Promise<ReplaySummary> {
+  return withStorageLock(async () => {
   const queue = await readQueue();
   const summary: ReplaySummary = {
     sent: 0, dropped: 0, remaining: 0, retried: 0, authRequired: false, conflicts: [],
@@ -557,4 +572,5 @@ export async function replayOfflineActions(options: ReplayOptions = {}): Promise
   if (changed) await writeQueue(remaining);
   await recordConflicts(conflicts);
   return summary;
+  });
 }

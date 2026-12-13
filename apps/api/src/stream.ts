@@ -2,9 +2,49 @@ import { Readable, Transform } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from './db';
-import { assertPublicUrl, UnsafeUrlError } from './lib/url-guard';
+import { assertPublicRedirect, assertPublicUrl, UnsafeUrlError } from './lib/url-guard';
 import { safeFetch } from './lib/safe-fetch';
 import { streamLocalFile } from './lib/media-file';
+import { audioCachePath, serveCachedAudio, warmDirectAudioCache } from './audio-cache';
+
+const streamPlayCounts = new Map<string, number>();
+
+/** Format a clean, brand-tagged download filename without crawler prefixes like `rj-`. */
+function formatDownloadBasename(artistName: string | null | undefined, title: string | null | undefined, slug: string): string {
+  const clean = (s: string) => s.replace(/[/\\:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const artist = clean(artistName ?? '');
+  const trackTitle = clean(title ?? '');
+  const base = artist && trackTitle
+    ? `${artist} - ${trackTitle}`
+    : (trackTitle || clean(slug.replace(/^(rj|nex1|mifa|tehran|mytehran|irmusic)-/i, '')));
+  return `${base || 'track'} (Kanzhe.ir)`;
+}
+
+function asciiFilenameFallback(name: string): string {
+  const ascii = name.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]+/g, '_').replace(/_+/g, '_').trim();
+  return ascii && ascii !== '_' ? ascii : 'track-Kanzhe.ir';
+}
+
+function extFromAudioUrl(rawUrl: string): string {
+  try {
+    const p = new URL(rawUrl).pathname.toLowerCase();
+    if (p.endsWith('.m4a')) return 'm4a';
+    if (p.endsWith('.flac')) return 'flac';
+    if (p.endsWith('.ogg') || p.endsWith('.oga') || p.endsWith('.opus')) return 'ogg';
+    if (p.endsWith('.wav')) return 'wav';
+    if (p.endsWith('.aac')) return 'aac';
+  } catch { /* ignore */ }
+  return 'mp3';
+}
+function bumpStreamPlayCount(key: string): number {
+  const next = (streamPlayCounts.get(key) ?? 0) + 1;
+  if (streamPlayCounts.size >= 1000) {
+    const oldest = streamPlayCounts.keys().next().value;
+    if (oldest !== undefined) streamPlayCounts.delete(oldest);
+  }
+  streamPlayCounts.set(key, next);
+  return next;
+}
 
 /**
  * stream — one same-origin URL per track (`/api/v1/stream/:trackId`).
@@ -129,7 +169,14 @@ function guarded(source: Readable, onFatal: () => void): { stream: Transform; st
   return { stream, stop: () => clearTimeout(timer) };
 }
 
-export async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHeader: string | undefined, ip: string) {
+export async function streamRemote(
+  reply: FastifyReply,
+  rawUrl: string,
+  rangeHeader: string | undefined,
+  ip: string,
+  /** Reports the full object size once the upstream headers arrive. */
+  onMeta?: (meta: { totalBytes: number | null }) => void,
+) {
   if (activeStreams >= MAX_CONCURRENT_STREAMS) {
     return reply.code(503).header('retry-after', '5').send({ error: 'too many concurrent streams' });
   }
@@ -150,6 +197,15 @@ export async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHea
     else perIp.set(ip, left);
   };
 
+  // Some providers refuse this host by address (Audius answers 403 to Iranian
+  // IPs). The EU relay can reach them, so a refused or unreachable upstream is
+  // retried through it once — at the original bitrate, not downscaled.
+  const relayBase = (process.env.EU_RELAY_URL ?? '').trim().replace(/\/relay\/?$/, '');
+  const relaySecret = (process.env.EU_RELAY_SECRET ?? '').trim();
+  const relayAvailable = Boolean(relayBase && relaySecret);
+  let viaRelay = false;
+  const relayUrl = (target: string) => `${relayBase}/relay?url=${encodeURIComponent(target)}`;
+
   try {
     let current = await assertPublicUrl(rawUrl);
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
@@ -157,20 +213,38 @@ export async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHea
       const timer = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
       let upstream: Response;
       try {
-        upstream = await safeFetch(current, {
+        const hopHeaders = rangeHeader ? { ...UPSTREAM_HEADERS, Range: rangeHeader } : UPSTREAM_HEADERS;
+        upstream = await safeFetch(viaRelay ? relayUrl(current.toString()) : current, {
           redirect: 'manual',
           // Audio relay is intentionally unbounded at the shared 5 MiB HTML/API
           // budget; full tracks are streamed through here.
           maxResponseBytes: 512 * 1024 * 1024,
-          headers: rangeHeader ? { ...UPSTREAM_HEADERS, Range: rangeHeader } : UPSTREAM_HEADERS,
+          headers: viaRelay ? { ...hopHeaders, 'x-relay-secret': relaySecret } : hopHeaders,
           signal: controller.signal,
         });
+        if (upstream.status === 403 && !viaRelay && relayAvailable) {
+          await upstream.body?.cancel().catch(() => undefined);
+          viaRelay = true;
+          continue;
+        }
+      } catch (err) {
+        if (!viaRelay && relayAvailable) {
+          viaRelay = true;
+          continue;
+        }
+        throw err;
       } finally {
         // Headers are in: stop guarding, or the timeout would kill the body mid-track.
         clearTimeout(timer);
       }
 
-      if (upstream.status >= 300 && upstream.status < 400) {
+      if (upstream.status === 304) {
+        await upstream.body?.cancel().catch(() => undefined);
+        release();
+        return reply.code(304).send();
+      }
+
+      if ([300, 301, 302, 303, 307, 308].includes(upstream.status)) {
         const location = upstream.headers.get('location');
         await upstream.body?.cancel().catch(() => undefined);
         if (!location) {
@@ -178,7 +252,7 @@ export async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHea
           return reply.code(502).send({ error: 'redirect without a target' });
         }
         // The next hop has not been checked yet — re-guard it, never trust it.
-        current = await assertPublicUrl(new URL(location, current).toString());
+        current = await assertPublicRedirect(current, location);
         continue;
       }
 
@@ -189,6 +263,10 @@ export async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHea
         return reply.code(502).send({ error: 'upstream did not return audio' });
       }
       const declared = Number(upstream.headers.get('content-length') ?? 0);
+      // The full size, not the chunk size: a Range response carries
+      // `content-range: bytes 0-2047/4123456`, and only that tail is the object.
+      const rangeTotal = Number((upstream.headers.get('content-range') ?? '').split('/')[1] ?? 0);
+      onMeta?.({ totalBytes: rangeTotal > 0 ? rangeTotal : declared > 0 ? declared : null });
       if (declared > MAX_STREAM_BYTES) {
         await upstream.body?.cancel().catch(() => undefined);
         release();
@@ -207,7 +285,7 @@ export async function streamRemote(reply: FastifyReply, rawUrl: string, rangeHea
         release();
       };
       const guard = guarded(source, onFatal);
-      source.on('end', release);
+      source.on('end', () => { guard.stop(); release(); });
       source.on('error', onFatal);
       guard.stream.on('error', onFatal);
       reply.raw.on('close', () => { guard.stop(); source.destroy(); release(); });
@@ -226,11 +304,11 @@ export function registerStreamRoutes(app: FastifyInstance) {
   // full upstream fetch — a free amplifier for crawlers.
   app.get('/api/v1/stream/:trackId', { exposeHeadRoute: false }, async (req, reply) => {
     const { trackId } = req.params as { trackId: string };
-    const { variant, download } = req.query as { variant?: string; download?: string };
+    const { variant, download, quality } = req.query as { variant?: string; download?: string; quality?: string };
     const wantsDownload = download === '1';
     const track = await prisma.track.findUnique({
       where: { id: trackId },
-      select: { slug: true, streamUrl: true, sourceUrl: true },
+      select: { slug: true, title: true, artistName: true, streamUrl: true, sourceUrl: true, duration: true, qualityBitrate: true },
     });
     if (!track) return reply.code(404).send({ error: 'not found' });
 
@@ -239,30 +317,83 @@ export function registerStreamRoutes(app: FastifyInstance) {
       const row = await prisma.trackVariant.findFirst({ where: { trackId, id: variant }, select: { url: true } });
       if (!row) return reply.code(404).send({ error: 'variant not found' });
       url = row.url;
+    } else if (quality === '128') {
+      const low = await prisma.trackVariant.findFirst({
+        where: { trackId, bitrate: { lte: 128 } },
+        orderBy: { bitrate: 'desc' },
+        select: { url: true },
+      }) ?? await prisma.trackVariant.findFirst({
+        where: { trackId },
+        orderBy: { bitrate: 'asc' },
+        select: { url: true },
+      });
+      if (low) url = low.url;
     }
     if (!url) return reply.code(404).send({ error: 'no stream' });
 
-    // A resolver path is our own route, not an external target: redirecting the
-    // client to it is what lets `/stream/:id` play a chart row whose audio is
-    // resolved on demand. Forwarding it through streamRemote would be a second
-    // proxy hop and the SSRF guard rightly refuses a loopback URL.
-    if (url.startsWith('/')) return reply.redirect(url, 302);
+    const downloadBasename = wantsDownload ? formatDownloadBasename(track.artistName, track.title, track.slug) : undefined;
 
     if (url.startsWith(LOCAL_MEDIA_PREFIX)) {
       const file = await localFileFor(url, track.slug, track.sourceUrl);
       if (!file) return reply.code(404).send({ error: 'file missing' });
-      return streamLocalFile(reply, file, req.headers.range, wantsDownload ? track.slug : undefined);
+      return streamLocalFile(reply, file, req.headers.range, downloadBasename);
     }
+
+    // A resolver path is our own route, not an external target: redirecting the
+    // client to it is what lets `/stream/:id` play a chart row whose audio is
+    // resolved on demand. Only allow our known discover resolver routes.
+    if (url.startsWith('/api/v1/discover/')) {
+      if (wantsDownload && downloadBasename) {
+        const sep = url.includes('?') ? '&' : '?';
+        return reply.redirect(`${url}${sep}download=1&filename=${encodeURIComponent(downloadBasename)}`, 302);
+      }
+      return reply.redirect(url, 302);
+    }
+    if (url.startsWith('/')) return reply.code(403).send({ error: 'untrusted stream target' });
 
     // A cross-origin `<a download>` is ignored by browsers, so a real save needs
     // `Content-Disposition` from this same origin.
-    if (wantsDownload) reply.header('content-disposition', `attachment; filename="${track.slug}.audio"`);
+    if (wantsDownload && downloadBasename) {
+      const ext = extFromAudioUrl(url);
+      const fullUtf8 = `${downloadBasename}.${ext}`;
+      const fullAscii = `${asciiFilenameFallback(downloadBasename)}.${ext}`;
+      reply.header('content-disposition', `attachment; filename="${fullAscii}"; filename*=UTF-8''${encodeURIComponent(fullUtf8)}`);
+    }
+    const cacheKey = `stream:${trackId}:${quality || variant || 'default'}`;
+    if (!wantsDownload) {
+      const cachedPath = audioCachePath(cacheKey, 'mp3');
+      if (await serveCachedAudio(cachedPath, req as unknown as { headers: Record<string, unknown> }, reply, 'audio/mpeg')) {
+        return reply;
+      }
+    }
     try {
-      const served = await streamRemote(reply, url, req.headers.range, req.ip);
+      const served = await streamRemote(reply, url, req.headers.range, req.ip, ({ totalBytes }) => {
+        // Honest quality badge: derive kbps from the bytes we actually serve and
+        // the track's own duration, and only rewrite the row when the measured
+        // value is materially different (imports guess 192, YouTube rows guess 128).
+        if (!totalBytes || !track.duration || track.duration < 20) return;
+        const kbps = Math.round((totalBytes * 8) / track.duration / 1000);
+        if (kbps < 32 || kbps > 512) return;
+        // Only ever RAISE the stored value. Measurement is honest either way, but a
+        // label dropping (320 → 128) reads as «کیفیت کم شد» to a listener even
+        // though the audio never changed; a label rising simply credits what we
+        // really serve. Audio is never re-encoded here.
+        if (kbps <= track.qualityBitrate + 15) return;
+        console.info(`[stream] measured ${kbps}kbps for ${trackId} (was ${track.qualityBitrate})`);
+        void prisma.track
+          .update({ where: { id: trackId }, data: { qualityBitrate: kbps } })
+          .catch(() => {});
+      });
       // Serving the bytes is the only honest proof a stream works: a resolver row
       // stays unmeasured until this happens, and the flag is written here rather
       // than guessed by an import path.
       if (reply.statusCode < 400) {
+        if (!wantsDownload && bumpStreamPlayCount(cacheKey) >= 2) {
+          // Same User-Agent the live relay used: several of the third-party hosts
+          // reject the default undici UA, so a warm fetch without it silently
+          // 403'd and the cache never filled.
+          void warmDirectAudioCache(cacheKey, url, { ...UPSTREAM_HEADERS }, 'mp3');
+        }
         void prisma.track
           .update({ where: { id: trackId }, data: { hasMeasuredStream: true, lastProbedAt: new Date() } })
           .catch(() => {});

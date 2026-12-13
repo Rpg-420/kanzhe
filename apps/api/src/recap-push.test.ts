@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recapSentKey, truncateMessage, pushMonthlyRecaps } from './recap-push';
+import { recapMonthWindow, recapSentKey, truncateMessage, pushMonthlyRecaps } from './recap-push';
 import { prisma } from './db';
 
-test('recapSentKey is stable per UTC month', () => {
+test('recapSentKey is stable per month key', () => {
   assert.equal(recapSentKey('2026-11'), 'recap.sent.2026-11');
   assert.notEqual(recapSentKey('2026-11'), recapSentKey('2026-12'));
 });
@@ -55,4 +55,26 @@ test('an existing monthly claim wins atomically before any delivery', async () =
     if (previousToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
     else process.env.TELEGRAM_BOT_TOKEN = previousToken;
   }
+});
+
+test('the recap window follows the local calendar month', () => {
+  // Local Sept 1st, 00:30 in Tehran is Aug 31st in UTC. The window used to start
+  // at the UTC 1st (03:30 Tehran), so this month's earliest plays fell outside it.
+  const justPastMidnight = new Date(2026, 8, 1, 0, 30);
+  const window = recapMonthWindow(justPastMidnight);
+  assert.equal(window.month, '2026-09');
+  assert.equal(window.start.getFullYear(), 2026);
+  assert.equal(window.start.getMonth(), 8);
+  assert.equal(window.start.getDate(), 1);
+  assert.equal(window.start.getHours(), 0);
+  assert.equal(window.end.getMonth(), 9);
+  assert.equal(window.end.getDate(), 1);
+  assert.ok(window.start.getTime() < justPastMidnight.getTime());
+  // The window is half-open: the 1st of next month belongs to the next recap.
+  assert.ok(window.end.getTime() > justPastMidnight.getTime());
+  // A year boundary rolls over correctly (Dey 1405 → Farvardin 1406).
+  const jan = recapMonthWindow(new Date(2026, 0, 15, 10, 0));
+  assert.equal(jan.month, '2026-01');
+  assert.equal(jan.end.getFullYear(), 2026);
+  assert.equal(jan.end.getMonth(), 1);
 });

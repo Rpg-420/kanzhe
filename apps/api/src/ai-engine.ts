@@ -4,6 +4,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { publicTracks } from './lib';
+import { userFromRequest } from './auth';
 
 export type DetectedMood = 'energetic' | 'calm' | 'melancholic' | 'happy' | 'nostalgic' | 'party' | 'focus' | 'workout' | 'general';
 
@@ -161,17 +162,57 @@ export async function registerAiRoutes(app: FastifyInstance) {
         properties: {
           prompt: { type: 'string', minLength: 2, maxLength: 300 },
           limit: { type: 'integer', minimum: 1, maximum: 50 },
+          /** Mood slug from the app (workout, party, calm, cafe…). */
+          mood: { type: 'string', maxLength: 40 },
+          /** Explicit genre hints; authoritative over prompt keyword guesses. */
+          genres: { type: 'array', items: { type: 'string' }, maxItems: 12 },
         },
       },
     },
   }, async (req, reply) => {
-    const { prompt, limit } = (req.body ?? {}) as { prompt: string; limit?: number };
+    // Every call runs a full catalogue query (and the LLM); anonymous callers
+    // could drive that for free.
+    const caller = await userFromRequest(req);
+    if (!caller) return reply.code(401).send({ error: 'برای ساخت پلی‌لیست هوشمند باید وارد حساب خود شوید.' });
+    const { prompt, limit, mood, genres } = (req.body ?? {}) as {
+      prompt: string;
+      limit?: number;
+      mood?: string;
+      genres?: string[];
+    };
     const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
 
     const analysis = parsePromptIntent(prompt);
 
     // Build query conditions
     const whereConditions: Record<string, unknown>[] = [];
+
+    // A mood must select a *style*, not a word. Without this the prompt's English
+    // keywords ("workout gym energy") filtered titles they could never match and
+    // the endpoint quietly fell back to the newest tracks — which is why every
+    // mood played the same unrelated list.
+    const MOOD_GENRES: Record<string, string[]> = {
+      workout: ['Hip-Hop/Rap', 'Trap', 'Electronic', 'House', 'Dubstep', 'Drum & Bass', 'Rock'],
+      party: ['Pop', 'House', 'Electronic', 'Trap', 'Dubstep', 'Dance'],
+      calm: ['Lo-Fi', 'Jazz', 'Folk', 'Ambient', 'Classical', 'Acoustic'],
+      cafe: ['Jazz', 'Lo-Fi', 'Folk', 'Acoustic'],
+      drive: ['Rock', 'Pop', 'Electronic', 'Country'],
+      rain: ['Lo-Fi', 'Folk', 'Jazz', 'Ambient'],
+      sleep: ['Ambient', 'Classical', 'Lo-Fi'],
+      focus: ['Lo-Fi', 'Ambient', 'Classical', 'Electronic'],
+      happy: ['Pop', 'Dance', 'House'],
+      melancholic: ['Folk', 'Lo-Fi', 'Rock'],
+      nostalgic: ['Folk', 'Pop', 'Jazz'],
+      general: [],
+    };
+    const moodKey = (mood ?? analysis.mood ?? 'general').toLowerCase();
+    const hintGenres = (genres ?? []).filter((g) => typeof g === 'string' && g.trim());
+    const wantedGenres = hintGenres.length ? hintGenres : MOOD_GENRES[moodKey] ?? [];
+    if (wantedGenres.length > 0) {
+      whereConditions.push({
+        OR: wantedGenres.map((g) => ({ genre: { contains: g, mode: 'insensitive' } })),
+      });
+    }
 
     if (analysis.genre) {
       whereConditions.push({
@@ -188,7 +229,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
       });
     }
 
-    if (analysis.cleanKeywords.length > 0) {
+    if (analysis.cleanKeywords.length > 0 && wantedGenres.length === 0) {
       whereConditions.push({
         OR: analysis.cleanKeywords.flatMap((kw) => [
           { title: { contains: kw, mode: 'insensitive' } },
@@ -205,7 +246,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
     });
 
     // If query was too specific or archive has few matches, fall back to best available catalog
-    if (tracks.length < 5) {
+    if (tracks.length < 5 && wantedGenres.length === 0) {
       const fallbackTracks = await prisma.track.findMany({
         where: {
           id: { notIn: tracks.map((t) => t.id) },

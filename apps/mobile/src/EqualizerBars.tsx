@@ -3,11 +3,11 @@
  */
 import { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
-import { theme } from './theme';
+import { useAppTheme } from './theme';
 
 export function EqualizerBars({
   playing,
-  color = theme.accent,
+  color,
   size = 14,
   bars = 3,
 }: {
@@ -16,6 +16,8 @@ export function EqualizerBars({
   size?: number;
   bars?: 3 | 5;
 }) {
+  const { theme } = useAppTheme();
+  const barColor = color ?? theme.accent;
   const bar1 = useRef(new Animated.Value(0.35)).current;
   const bar2 = useRef(new Animated.Value(0.75)).current;
   const bar3 = useRef(new Animated.Value(0.5)).current;
@@ -65,7 +67,7 @@ export function EqualizerBars({
             {
               width: barWidth,
               height: size,
-              backgroundColor: color,
+              backgroundColor: barColor,
               transform: [{ scaleY: anim }],
             },
           ]}

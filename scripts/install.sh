@@ -24,36 +24,36 @@ fi
 read -r -p "دامنه یا IP سرور (پیش‌فرض: localhost): " DOMAIN_INPUT
 DOMAIN="${DOMAIN_INPUT:-localhost}"
 
-read -r -p "ایمیل اولین ادمین (اختیاری): " ADMIN_EMAIL
+read -r -p "ایمیل اولین ادمین (الزامی برای سرور عمومی): " ADMIN_EMAIL
+if [ "${DOMAIN}" != "localhost" ] && [ -z "${ADMIN_EMAIL}" ]; then
+  echo "❌ برای راه‌اندازی با دامنه، وارد کردن ADMIN_BOOTSTRAP_EMAIL الزامی است."
+  exit 1
+fi
 
 PG_PASS="$(openssl rand -hex 16 2>/dev/null || head -c 32 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 24)"
-JWT_SECRET="$(openssl rand -hex 32 2>/dev/null || head -c 48 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 48)"
 
-echo "[2/4] ساخت فایل .env با رمزهای امن تصادفی..."
+echo "[2/4] ساخت فایل .env با رمزهای امن..."
 cat > .env <<EOF
-POSTGRES_USER=harmoniq
+DOMAIN=${DOMAIN}
 POSTGRES_PASSWORD=${PG_PASS}
-POSTGRES_DB=jamiomusic
-DATABASE_URL=postgresql://harmoniq:${PG_PASS}@postgres:5432/jamiomusic?schema=public
-JWT_SECRET=${JWT_SECRET}
-PORT=4001
-CORS_ORIGINS=https://${DOMAIN},http://${DOMAIN},http://localhost:3100
+DATABASE_URL=postgresql://jamio:${PG_PASS}@postgres:5432/jamiomusic?schema=public
+CORS_ORIGINS=https://${DOMAIN},http://${DOMAIN},http://localhost:3000,http://localhost:3100
 NEXT_PUBLIC_API_URL=https://${DOMAIN}
 ADMIN_BOOTSTRAP_EMAIL=${ADMIN_EMAIL}
 EOF
 
-if [ "${DOMAIN}" != "localhost" ] && [ -f deploy/Caddyfile ]; then
-  echo "[3/4] تنظیم دامنه ${DOMAIN} در deploy/Caddyfile..."
-  sed -i "s|localhost|${DOMAIN}|g" deploy/Caddyfile || true
-else
-  echo "[3/4] حالت لوکال (localhost) بدون تغییر Caddyfile."
-fi
+echo "[3/4] پیکربندی دامنه (${DOMAIN}) از طریق متغیر DOMAIN برای Caddyfile آماده است."
 
 echo "[4/4] بیلد و اجرای سرویس‌ها با Docker Compose..."
-docker compose up -d --build
-docker compose exec -T api npx prisma migrate deploy --schema apps/api/prisma/schema.prisma || true
+if [ "${DOMAIN}" = "localhost" ]; then
+  docker compose up -d --build
+  URL_HINT="http://localhost:3000"
+else
+  docker compose -f docker-compose.remote.yml up -d --build
+  URL_HINT="https://${DOMAIN}"
+fi
 
 echo ""
 echo "✅ نصب با موفقیت انجام شد!"
-echo "🌐 آدرس وب: https://${DOMAIN}"
+echo "🌐 آدرس وب: ${URL_HINT}"
 echo "🔧 برای بررسی وضعیت: docker compose ps"

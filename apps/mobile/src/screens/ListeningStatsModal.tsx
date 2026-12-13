@@ -1,25 +1,19 @@
 /**
  * Listening dashboard — what the person actually played, drawn from `PlayEvent`.
  *
- * The profile had three counters and a share card; the play history was already
- * being recorded but never read back. This is the read-back: minutes, plays,
- * the hours of the day the account listens, and who occupied those hours.
+ * Editorial Utility: a filter strip for the window, three KPI tiles, then one
+ * section per shape of the data (hours, days, artists) — every section labelled,
+ * every bar on the same accent, every rank row on the same 48px rhythm.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { apiUrl } from '../config';
 import { authHeader } from '../api';
 import { directionStyle, useAppLang } from '../i18n';
-import { useAppTheme, type Theme } from '../theme';
+import { TOUCH_TARGET, useAppTheme, type Theme } from '../theme';
+import { EmptyState, SectionHeader, Skeleton, StatTile, typeStyle } from '../ui';
+import { FONT, GUTTER, LINE, RADIUS, SPACE, TYPE, safeTopInset } from '../ui/tokens';
 
 interface Stats {
   windowDays: number;
@@ -48,15 +42,21 @@ export function ListeningStatsModal({ visible, onClose, token, onOpenRecap }: Li
   const [days, setDays] = useState<number>(30);
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     if (!visible || !token) return;
     let active = true;
     setLoading(true);
+    setLoadFailed(false);
     void fetch(apiUrl(`/api/v1/me/stats?days=${days}`), { headers: { ...authHeader(token) } })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: Stats | null) => { if (active) setStats(data); })
-      .catch(() => {})
+      .then((data: Stats | null) => {
+        if (!active) return;
+        if (!data) setLoadFailed(true);
+        else setStats(data);
+      })
+      .catch(() => { if (active) setLoadFailed(true); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [visible, token, days]);
@@ -71,61 +71,88 @@ export function ListeningStatsModal({ visible, onClose, token, onOpenRecap }: Li
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
       <View style={[styles.root, directionStyle(isRTL)]}>
         <View style={[styles.header, { flexDirection: rowDir }]}>
-          <Pressable onPress={onClose} hitSlop={12} style={styles.iconBtn}>
+          <Pressable
+            onPress={onClose}
+            hitSlop={12}
+            style={styles.iconBtn}
+            accessibilityRole="button"
+            accessibilityLabel={fa ? 'بستن' : 'Close'}
+          >
             <Ionicons name="chevron-down" size={22} color={theme.fg} />
           </Pressable>
           <Text style={[styles.headerTitle, { textAlign: 'center' }]}>
             {fa ? 'آمار شنیداری من' : 'My listening'}
           </Text>
-          <Pressable onPress={onOpenRecap} hitSlop={12} style={styles.iconBtn}>
+          <Pressable
+            onPress={onOpenRecap}
+            hitSlop={12}
+            style={styles.iconBtn}
+            accessibilityRole="button"
+            accessibilityLabel={fa ? 'اشتراک گلاس‌نوت' : 'Share recap'}
+          >
             <Ionicons name="share-outline" size={20} color={theme.fg} />
           </Pressable>
         </View>
 
         <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+          {/* Time window filter — always visible above the data. */}
           <View style={[styles.chipRow, { flexDirection: rowDir }]}>
-            {WINDOWS.map((w) => (
-              <Pressable
-                key={w}
-                onPress={() => setDays(w)}
-                style={[styles.chip, days === w && { backgroundColor: theme.accent, borderColor: theme.accent }]}
-              >
-                <Text style={[styles.chipText, days === w && { color: theme.onAccent }]}>
-                  {num(w)} {fa ? 'روز' : 'days'}
-                </Text>
-              </Pressable>
-            ))}
+            {WINDOWS.map((w) => {
+              const active = days === w;
+              return (
+                <Pressable
+                  key={w}
+                  onPress={() => setDays(w)}
+                  accessibilityRole="radio"
+                  accessibilityLabel={`${num(w)} ${fa ? 'روز' : 'days'}`}
+                  accessibilityState={{ selected: active }}
+                  style={[
+                    styles.chip,
+                    active && { backgroundColor: theme.accent, borderColor: theme.accent },
+                  ]}
+                >
+                  <Text style={[styles.chipText, active && { color: theme.onAccent }]}>
+                    {num(w)} {fa ? 'روز' : 'days'}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
           {loading && !stats ? (
-            <ActivityIndicator color={theme.accent} style={{ marginTop: 40 }} />
-          ) : !stats || stats.plays === 0 ? (
-            <View style={styles.empty}>
-              <Ionicons name="stats-chart-outline" size={30} color={theme.muted} />
-              <Text style={styles.emptyText}>
-                {fa ? 'هنوز چیزی در این بازه گوش نداده‌ای' : 'Nothing played in this window yet'}
-              </Text>
+            <View style={{ gap: SPACE.md }}>
+              <View style={{ flexDirection: rowDir, gap: SPACE.sm }}>
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} height={72} width="30%" radius={RADIUS.md} />
+                ))}
+              </View>
+              <Skeleton height={72} width="100%" radius={RADIUS.sm} />
+              <Skeleton height={52} width="100%" radius={RADIUS.sm} />
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} height={40} width="100%" radius={RADIUS.sm} />
+              ))}
             </View>
+          ) : loadFailed ? (
+            <EmptyState
+              icon="cloud-offline-outline"
+              title={fa ? 'خطا در دریافت آمار از سرور' : 'Could not load stats from server'}
+              hint={fa ? 'اتصال شبکه را بررسی کنید و دوباره تلاش کنید.' : 'Check your network and try again.'}
+            />
+          ) : !stats || stats.plays === 0 ? (
+            <EmptyState
+              icon="stats-chart-outline"
+              title={fa ? 'هنوز چیزی در این بازه گوش نداده‌ای' : 'Nothing played in this window yet'}
+              hint={fa ? 'با پخش آهنگ‌ها، این نمودارها شکل می‌گیرند.' : 'Play a few tracks and these charts fill in.'}
+            />
           ) : (
             <>
               <View style={[styles.kpiRow, { flexDirection: rowDir }]}>
-                <View style={styles.kpi}>
-                  <Text style={styles.kpiValue}>{num(stats.minutes)}</Text>
-                  <Text style={styles.kpiLabel}>{fa ? 'دقیقه' : 'minutes'}</Text>
-                </View>
-                <View style={styles.kpi}>
-                  <Text style={styles.kpiValue}>{num(stats.plays)}</Text>
-                  <Text style={styles.kpiLabel}>{fa ? 'پخش' : 'plays'}</Text>
-                </View>
-                <View style={styles.kpi}>
-                  <Text style={styles.kpiValue}>{num(stats.uniqueArtists)}</Text>
-                  <Text style={styles.kpiLabel}>{fa ? 'هنرمند' : 'artists'}</Text>
-                </View>
+                <StatTile value={num(stats.minutes)} label={fa ? 'دقیقه' : 'minutes'} icon="time-outline" />
+                <StatTile value={num(stats.plays)} label={fa ? 'پخش' : 'plays'} icon="play" />
+                <StatTile value={num(stats.uniqueArtists)} label={fa ? 'هنرمند' : 'artists'} icon="people-outline" />
               </View>
 
-              <Text style={[styles.sectionTitle, { textAlign: alignStart }]}>
-                {fa ? 'ساعت‌های گوش دادن' : 'When you listen'}
-              </Text>
+              <SectionHeader title={fa ? 'ساعت‌های گوش دادن' : 'When you listen'} icon="time-outline" />
               <View style={[styles.hourChart, { flexDirection: rowDir }]}>
                 {stats.byHour.map((value, hour) => (
                   <View key={hour} style={styles.hourCol}>
@@ -142,16 +169,21 @@ export function ListeningStatsModal({ visible, onClose, token, onOpenRecap }: Li
                 ))}
               </View>
               <View style={[styles.hourLabels, { flexDirection: rowDir }]}>
-                <Text style={styles.hourLabel}>{fa ? '۰' : '0'}</Text>
+                <Text style={styles.hourLabel}>{num(0)}</Text>
                 <Text style={styles.hourLabel}>{num(6)}</Text>
                 <Text style={styles.hourLabel}>{num(12)}</Text>
                 <Text style={styles.hourLabel}>{num(18)}</Text>
                 <Text style={styles.hourLabel}>{num(23)}</Text>
               </View>
+              {peakHour >= 0 ? (
+                <Text style={[styles.peakNote, { textAlign: alignStart }]}>
+                  {fa
+                    ? `اوج شنیدن: ساعت ${num(peakHour)}`
+                    : `Peak hour: ${String(peakHour).padStart(2, '0')}:00`}
+                </Text>
+              ) : null}
 
-              <Text style={[styles.sectionTitle, { textAlign: alignStart }]}>
-                {fa ? 'روزهای اخیر' : 'Recent days'}
-              </Text>
+              <SectionHeader title={fa ? 'روزهای اخیر' : 'Recent days'} icon="calendar-outline" />
               <View style={[styles.dayChart, { flexDirection: rowDir }]}>
                 {stats.byDay.slice(-14).map((day) => (
                   <View key={day.date} style={styles.dayCol}>
@@ -165,14 +197,12 @@ export function ListeningStatsModal({ visible, onClose, token, onOpenRecap }: Li
                 ))}
               </View>
 
-              <Text style={[styles.sectionTitle, { textAlign: alignStart }]}>
-                {fa ? 'بیشترین هنرمندان' : 'Top artists'}
-              </Text>
-              <View style={{ gap: 8 }}>
+              <SectionHeader title={fa ? 'بیشترین هنرمندان' : 'Top artists'} icon="mic-outline" />
+              <View style={styles.group}>
                 {stats.topArtists.map((artist, index) => (
                   <View key={artist.name} style={[styles.artistRow, { flexDirection: rowDir }]}>
                     <Text style={styles.rank}>{num(index + 1)}</Text>
-                    <View style={{ flex: 1, minWidth: 0 }}>
+                    <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
                       <Text numberOfLines={1} style={[styles.artistName, { textAlign: alignStart }]}>
                         {artist.name}
                       </Text>
@@ -202,45 +232,58 @@ export function ListeningStatsModal({ visible, onClose, token, onOpenRecap }: Li
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     root: { flex: 1, backgroundColor: theme.bg },
-    header: { alignItems: 'center', paddingHorizontal: 8, paddingTop: 18, paddingBottom: 6 },
-    headerTitle: { flex: 1, color: theme.fg, fontSize: 14, fontWeight: '700' },
-    iconBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-    body: { paddingHorizontal: 16, paddingBottom: 48, gap: 14 },
-    chipRow: { gap: 8 },
+    header: {
+      alignItems: 'center',
+      paddingHorizontal: SPACE.sm,
+      paddingTop: safeTopInset(SPACE.sm),
+      paddingBottom: SPACE.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.border,
+    },
+    headerTitle: { flex: 1, ...typeStyle(TYPE.bodyStrong), color: theme.fg, fontFamily: FONT.bold },
+    iconBtn: {
+      width: TOUCH_TARGET,
+      height: TOUCH_TARGET,
+      borderRadius: RADIUS.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    body: { paddingHorizontal: GUTTER, paddingBottom: SPACE.xxxl, gap: SPACE.md, paddingTop: SPACE.md },
+    chipRow: { gap: SPACE.xs },
     chip: {
-      paddingHorizontal: 14,
-      paddingVertical: 7,
-      borderRadius: 999,
+      minHeight: 40,
+      justifyContent: 'center',
+      paddingHorizontal: SPACE.lg,
+      paddingVertical: SPACE.sm,
+      borderRadius: RADIUS.pill,
       borderWidth: 1,
       borderColor: theme.border,
+      backgroundColor: theme.card,
     },
-    chipText: { color: theme.fg, fontSize: 12, fontWeight: '600' },
-    kpiRow: { gap: 10 },
-    kpi: {
-      flex: 1,
-      backgroundColor: theme.surfaceElevated,
-      borderRadius: 14,
-      paddingVertical: 14,
-      alignItems: 'center',
-      gap: 2,
-    },
-    kpiValue: { color: theme.fg, fontSize: 22, fontWeight: '800' },
-    kpiLabel: { color: theme.muted, fontSize: 11 },
-    sectionTitle: { color: theme.fg, fontSize: 14, fontWeight: '700', marginTop: 6 },
-    hourChart: { alignItems: 'flex-end', height: 72, gap: 2 },
+    chipText: { ...typeStyle(TYPE.micro), color: theme.fg },
+    kpiRow: { gap: SPACE.sm },
+    sectionTitle: { ...typeStyle(TYPE.heading), color: theme.fg },
+    group: { gap: SPACE.xxs },
+    hourChart: { alignItems: 'flex-end', height: 72, gap: SPACE.xxs },
     hourCol: { flex: 1, alignItems: 'center', justifyContent: 'flex-end' },
-    hourBar: { width: '70%', borderRadius: 2 },
-    hourLabels: { justifyContent: 'space-between', paddingHorizontal: 2 },
-    hourLabel: { color: theme.muted, fontSize: 10 },
-    dayChart: { alignItems: 'flex-end', height: 52, gap: 3 },
+    hourBar: { width: '70%', borderRadius: 3 },
+    hourLabels: { justifyContent: 'space-between', paddingHorizontal: SPACE.xxs },
+    hourLabel: { ...typeStyle(TYPE.micro), color: theme.muted, lineHeight: TYPE.micro.fontSize * LINE.snug },
+    peakNote: { ...typeStyle(TYPE.caption), color: theme.muted, marginTop: -SPACE.xs },
+    dayChart: { alignItems: 'flex-end', height: 52, gap: SPACE.xxs },
     dayCol: { flex: 1, alignItems: 'center', justifyContent: 'flex-end' },
-    dayBar: { width: '70%', borderRadius: 2 },
-    artistRow: { alignItems: 'center', gap: 10 },
-    rank: { color: theme.muted, fontSize: 12, width: 16, textAlign: 'center' },
-    artistName: { color: theme.fg, fontSize: 13, fontWeight: '700' },
-    artistMeta: { color: theme.muted, fontSize: 11 },
+    dayBar: { width: '70%', borderRadius: 3 },
+    artistRow: {
+      alignItems: 'center',
+      gap: SPACE.sm,
+      minHeight: 48,
+      paddingVertical: SPACE.xxs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.border,
+    },
+    rank: { ...typeStyle(TYPE.mono), color: theme.muted, width: 20, textAlign: 'center' },
+    artistName: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
+    artistMeta: { ...typeStyle(TYPE.caption), color: theme.muted },
     meterTrack: { width: 54, height: 5, borderRadius: 3, backgroundColor: theme.border, overflow: 'hidden' },
     meterFill: { height: 5, borderRadius: 3, backgroundColor: theme.accent },
-    empty: { alignItems: 'center', gap: 8, paddingVertical: 60 },
-    emptyText: { color: theme.muted, fontSize: 12 },
   });

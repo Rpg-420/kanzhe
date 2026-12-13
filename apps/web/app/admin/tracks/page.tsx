@@ -112,7 +112,22 @@ export default function TracksPage() {
   const [visiblePage, setVisiblePage] = useState(0);
   const [bulkGenre, setBulkGenre] = useState('');
   const [bulkYear, setBulkYear] = useState('');
+  const [autoFixResult, setAutoFixResult] = useState<string | null>(null);
   const [filters, setFilters] = useState<SavedFilters>(DEFAULT_FILTERS);
+
+  async function runAutoFixMetadata() {
+    setBusy('auto-fix');
+    setAutoFixResult(null);
+    const res = await adminRequest<{ ok?: boolean; scanned?: number; fixed?: number }>('/admin/tracks/auto-fix-metadata', {
+      method: 'POST',
+    });
+    setBusy('');
+    if (!res.ok) {
+      setAutoFixResult(res.error ?? tr('error'));
+      return;
+    }
+    setAutoFixResult(`بررسی شد: ${num(res.data?.scanned ?? 0)} ترک — اصلاح‌شده: ${num(res.data?.fixed ?? 0)} ترک`);
+  }
 
   // Read the saved preferences once. A corrupt or blocked localStorage never
   // breaks the page — the in-memory defaults simply win.
@@ -448,6 +463,20 @@ export default function TracksPage() {
             </AdminSection>
           )}
         </>
+      )}
+
+      {canEdit && (
+        <AdminSection title="پاکسازی خودکار متادیتا (Auto-Fix Metadata)">
+          <p style={{ ...muted, marginTop: 0 }}>
+            حذف پیشوندهای اضافی مثل rj-، برچسب‌های (Official Video)/(Lyrics) و تفکیک خودکار نام خواننده و آهنگ برای ترک‌های ناشناس.
+          </p>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button style={btnGhost} disabled={busy === 'auto-fix'} onClick={() => void runAutoFixMetadata()}>
+              {busy === 'auto-fix' ? tr('loading') : 'اجرای پاکسازی خودکار ۵۰۰ ترک اخیر'}
+            </button>
+            {autoFixResult && <span style={{ color: 'var(--accent)', fontSize: 13 }}>{autoFixResult}</span>}
+          </div>
+        </AdminSection>
       )}
     </AdminGate>
   );

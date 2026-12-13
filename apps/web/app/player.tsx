@@ -36,6 +36,7 @@ import {
 import { gaplessPlan, gaplessEviction, silenceAwareCrossfade, type GaplessRetention } from '@jamiomusic/core';
 import { AudioFx, EQ_PRESETS, type EqBands, type EqPresetName } from './audio-graph';
 import { cachedWaveform } from './waveform-cache';
+import { createPlaybackOwnership, type PlaybackOwnership } from './playback-owner';
 import { useLocale } from './i18n';
 import { api as client, authHeaders } from './api';
 import { useRoutingConfig } from './media-routing';
@@ -471,15 +472,31 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const gaplessResumeRef = useRef<{ key: string; track: PlayerTrack; buffer: AudioBuffer; at: number } | null>(null);
 
   const [state, setState] = useState<PlayerState>(() => engine.getState());
+  /**
+   * Cross-tab ownership: only the lock holder may create audio. Bumped when this
+   * tab is handed the lock so the deck effects re-run and load the track the
+   * previous owner was playing.
+   */
+  const ownershipRef = useRef<PlaybackOwnership | null>(null);
+  if (!ownershipRef.current) ownershipRef.current = createPlaybackOwnership();
+  const [ownerEpoch, setOwnerEpoch] = useState(0);
+  /**
+   * False until we know whether this tab owns the audio. The deck effects wait for
+   * it: a tab that is still asking for the lock must not assign a source, or the
+   * very first request of a fresh tab is the duplicate stream this all exists to
+   * prevent.
+   */
+  const [ownershipReady, setOwnershipReady] = useState(false);
+  /** True while this tab held the audio on the previous beat. */
   const [error, setError] = useState<string | null>(null);
   const [preparingStream, setPreparingStream] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [rate, setRateState] = useState(1);
   const [pitchSemitones, setPitchSemitonesState] = useState(0);
-  const [endlessRadio, setEndlessRadioState] = useState<boolean>(() => {
-    try { return typeof localStorage !== 'undefined' ? localStorage.getItem('jm_endless_radio') !== '0' : true; } catch { return true; }
-  });
+  const pitchRef = useRef(0);
+  pitchRef.current = pitchSemitones;
+  const [endlessRadio, setEndlessRadioState] = useState<boolean>(true);
   const endlessRadioRef = useRef(endlessRadio);
   endlessRadioRef.current = endlessRadio;
   const setPitchSemitones = useCallback((semitones: number) => {
@@ -490,19 +507,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setEndlessRadioState(on);
     try { localStorage.setItem('jm_endless_radio', on ? '1' : '0'); } catch { /* ignore */ }
   }, []);
-  const [spatialOn, setSpatialOnState] = useState<boolean>(() => {
-    try { return typeof localStorage !== 'undefined' && localStorage.getItem('jm_spatial') === '1'; } catch { return false; }
-  });
+  const [spatialOn, setSpatialOnState] = useState<boolean>(false);
+  const spatialRef = useRef(spatialOn);
+  spatialRef.current = spatialOn;
+  const mutedRef = useRef(false);
   const setSpatialOn = useCallback((on: boolean) => {
+    spatialRef.current = on;
     setSpatialOnState(on);
     try { localStorage.setItem('jm_spatial', on ? '1' : '0'); } catch { /* ignore */ }
     if (on && !fxRef.current?.enabled) fxRef.current?.enable(readPrefs().bands);
     fxRef.current?.setSpatial(on);
   }, []);
-  /** Sound preferences: read on the first render, written only by the panel. */
-  const [prefs, setPrefs] = useState<AudioPrefs>(readPrefs);
-  /** Opt-in sample-accurate handover; persisted under its own localStorage key. */
-  const [gapless, setGaplessState] = useState<boolean>(readGapless);
+  /** Sound preferences: initialized with defaults for SSR, hydrated on mount. */
+  const [prefs, setPrefs] = useState<AudioPrefs>(DEFAULT_AUDIO_PREFS);
+  /** Opt-in sample-accurate handover; hydrated on mount from localStorage. */
+  const [gapless, setGaplessState] = useState<boolean>(false);
   /** Quality tier chosen for the current track, tied to the track it was picked for. */
   const [tier, setTier] = useState<{ trackId: string; variantId: string } | null>(null);
   /**
@@ -584,11 +603,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    * update, allowed for the same component). A stale "ready" from the previous
    * track must never let a new track load its URL before its own pick settles.
    */
-  const gateTrackRef = useRef<string | null>(null);
-  if (gateTrackRef.current !== currentId) {
-    gateTrackRef.current = currentId;
-    if (variantReadyFor !== null) setVariantReadyFor(null);
-  }
+  useEffect(() => {
+    setVariantReadyFor(null);
+  }, [currentId]);
+
   /** The audible track, for effects/callbacks that must not re-bind on every render. */
   const currentRef = useRef<PlayerTrack | null>(current);
   currentRef.current = current;
@@ -596,25 +614,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /**
    * Bring the Web Audio graph in line with the listener's preferences.
    *
-   * Two features share one chain: the equaliser and loudness normalisation. The
-   * graph is only built when one of them actually needs it — a track with no
-   * loudness data and the EQ off keeps the plain playback path, exactly as
-   * before, and a browser without Web Audio silently keeps it too.
+   * Two features share one chain: the equaliser, loudness normalisation, and
+   * spatial mode. The graph is only built when one of them actually needs it —
+   * otherwise a browser keeps the plain playback path.
    */
   const syncGraph = useCallback((next: AudioPrefs) => {
     const fx = fxRef.current;
     if (!fx) return;
     const track = currentRef.current;
     const factor = next.normalise ? loudnessFactor(track?.gainDb, track?.peak) : 1;
-    if (next.eqOn || factor !== 1) {
-      // Normalisation may keep the graph engaged with the EQ off, but it must
-      // never keep the previous tone curve alive with it.
+    if (next.eqOn || factor !== 1 || spatialRef.current) {
+      // Normalisation/spatial may keep the graph engaged with the EQ off, but it
+      // must never keep the previous tone curve alive with it.
       if (!fx.enable(next.eqOn ? next.bands : EQ_FLAT)) {
         // Plain playback is the fallback; only the EQ has something to say.
         if (next.eqOn) setError(tRef.current('eqUnavailable'));
         return;
       }
       fx.setGain(factor, false);
+      fx.setSpatial(spatialRef.current);
     } else {
       fx.disable();
     }
@@ -630,20 +648,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const pinned = tier?.trackId === track.id ? tier.variantId : null;
       const automatic = adaptive?.trackId === track.id ? adaptive.variantId : null;
       const variantId = pinned ?? automatic;
+      const useFallback = gatewayFallback.current.has(track.id);
+      const streamBase = !useFallback && routing.streamCdnUrl ? routing.streamCdnUrl : client.baseUrl;
       if (variantId) {
-        return streamProxyUrl(track.id, client.baseUrl, variantId);
+        return streamProxyUrl(track.id, streamBase, variantId);
       }
       // Otherwise the operator's routing table decides. `proxy` — the default,
       // and what every deployment did before routing existed — keeps every
       // stream on our gateway (a CDN without CORS headers would break the audio
       // graph otherwise); `direct` hands out the CDN URL except for the hosts
       // the operator listed.
-      if (routing.mode !== 'direct') return streamProxyUrl(track.id, client.baseUrl);
+      if (routing.mode !== 'direct') return streamProxyUrl(track.id, streamBase);
       // A track we already had to rescue plays from the gateway from then on.
-      if (gatewayFallback.current.has(track.id)) return streamProxyUrl(track.id, client.baseUrl);
-      return resolvePlaybackUrl(track, routing.hosts, client.baseUrl);
+      if (useFallback) return streamProxyUrl(track.id, client.baseUrl);
+      return resolvePlaybackUrl(track, routing.hosts, streamBase);
     },
-    [tier, adaptive, routing.mode, routing.hosts]);
+    [tier, adaptive, routing.mode, routing.hosts, routing.streamCdnUrl]);
   /**
    * Tracks that failed to play straight from their CDN and were retried through
    * `/stream/:id`. The audio graph needs CORS, so a CDN that sends no
@@ -657,6 +677,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /** Same reason: the error handler needs the current mode without re-binding. */
   const routingModeRef = useRef(routing.mode);
   routingModeRef.current = routing.mode;
+  const streamCdnRef = useRef(routing.streamCdnUrl);
+  streamCdnRef.current = routing.streamCdnUrl;
 
   const resolvedSource = current ? sourceFor(current) : null;
 
@@ -689,6 +711,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     pending.add(id);
     let profileId: string | undefined;
     try { profileId = localStorage.getItem('jm_profile') || undefined; } catch { /* storage blocked */ }
+    const st = engine.getState();
+    const nextItem = st.queue[st.index + 1];
+    if (nextItem?.id) {
+      void client.post(`/stream/${encodeURIComponent(nextItem.id)}/prefetch`, {}).catch(() => undefined);
+    }
+    try {
+      if (localStorage.getItem('jm_token')) {
+        void client.put('/handoff', {
+          trackId: id,
+          positionSec: Math.round(st.position || 0),
+          deviceName: 'Web Browser',
+        }).catch(() => undefined);
+      }
+    } catch { /* ignore storage errors */ }
     const record = async (attempt: number): Promise<void> => {
       const res = await client.post(`/tracks/${id}/plays`, { profileId });
       if (res.ok) { lastRecordedRef.current = id; return; }
@@ -700,7 +736,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       lastRecordedRef.current = id;
     };
     void record(0).finally(() => pending.delete(id));
-  }, []);
+  }, [engine]);
 
   /** Make `el` the audible deck and hand the listener over to `track`. */
   const promote = useCallback((el: HTMLAudioElement, track: PlayerTrack, _source: string) => {
@@ -709,7 +745,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     activeDeckRef.current = el === deckBRef.current ? 'b' : 'a';
     parkDeck(other);
     el.volume = 1;
-    el.playbackRate = rateRef.current;
+    el.muted = mutedRef.current;
+    el.playbackRate = rateRef.current * Math.pow(2, pitchRef.current / 12);
+    (el as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = pitchRef.current === 0;
 
     // A fresh deck still waits for its `playing` event before a listen counts.
     // A crossfade/standby promotion is already decoding, however, and that event
@@ -718,15 +756,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!el.paused) recordListen(track.id);
 
     if ('mediaSession' in navigator) {
-      const cover = track.coverUrl
+      const rawCover = track.coverUrl
         ? (track.coverUrl.startsWith('/api/') ? resolveStreamUrl(track.coverUrl, client.baseUrl) : track.coverUrl)
-        : undefined;
+        : '/icon-192.png';
+      let absCover = rawCover;
+      try {
+        absCover = new URL(rawCover, window.location.origin).href;
+      } catch { /* keep rawCover */ }
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
         artist: track.artistName,
         album: track.albumTitle ?? tRef.current('appName'),
-        artwork: cover ? [{ src: cover, sizes: '256x256' }] : [],
+        artwork: absCover ? [
+          { src: absCover, sizes: '256x256', type: 'image/jpeg' },
+          { src: absCover, sizes: '512x512', type: 'image/jpeg' },
+        ] : [],
       });
+      navigator.mediaSession.playbackState = engine.getState().playing ? 'playing' : 'paused';
     }
 
     fxRef.current?.unlock();
@@ -755,15 +801,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /** Keep the lockscreen in step when a buffer source becomes audible. */
   const gaplessMediaSession = useCallback((track: PlayerTrack) => {
     if (!('mediaSession' in navigator)) return;
-    const cover = track.coverUrl
+    const rawCover = track.coverUrl
       ? (track.coverUrl.startsWith('/api/') ? resolveStreamUrl(track.coverUrl, client.baseUrl) : track.coverUrl)
-      : undefined;
+      : '/icon-192.png';
+    let absCover = rawCover;
+    try {
+      absCover = new URL(rawCover, window.location.origin).href;
+    } catch { /* keep rawCover */ }
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.title,
       artist: track.artistName,
       album: track.albumTitle ?? tRef.current('appName'),
-      artwork: cover ? [{ src: cover, sizes: '256x256' }] : [],
+      artwork: absCover ? [
+        { src: absCover, sizes: '256x256', type: 'image/jpeg' },
+        { src: absCover, sizes: '512x512', type: 'image/jpeg' },
+      ] : [],
     });
+    navigator.mediaSession.playbackState = 'playing';
   }, []);
 
   /** Stop a voice; a source that already ended makes this a harmless no-op. */
@@ -841,12 +895,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       const gain = ctx.createGain();
-      gain.gain.value = 1;
+      gain.gain.value = mutedRef.current ? 0 : 1;
       source.connect(gain);
       // Graph engaged: through the bands + loudness trim; otherwise straight
       // to the output, which is the old transparent path.
       gain.connect(target);
-      source.playbackRate.value = rateRef.current;
+      source.playbackRate.value = rateRef.current * Math.pow(2, pitchRef.current / 12);
       source.start(when, offset); // the sample-accurate handover
       return { key, track, buffer, source, gain, ctx, startAt: when, offset };
     } catch {
@@ -981,6 +1035,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    * Called on every timeupdate and whenever the session changes.
    */
   const tick = useCallback(() => {
+    // A remote tab must not preload or ramp the next track: that is a second
+    // stream of the same audio, which is exactly the duplication this guards.
+    if (!ownershipReady || !ownershipRef.current?.isOwner()) return;
     const out = activeEl();
     const inn = standbyEl();
     if (!out || !inn) return;
@@ -990,7 +1047,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!cur) return;
 
     const duration = Number.isFinite(out.duration) && out.duration > 0 ? out.duration : cur.duration;
-    if (!(duration > 0)) return;
+    if (!(duration > 0)) {
+      if (gaplessActiveRef.current || gaplessArmedRef.current) {
+        gaplessTick(cur, 0);
+      }
+      return;
+    }
     const remaining = duration - out.currentTime;
     const configuredXf = prefsRef.current.crossfade;
     // A track that already fades into silence needs less overlap; the cached
@@ -1020,8 +1082,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       inn.src = sourceFor(upcoming);
       inn.load();
       inn.volume = 0;
-      inn.playbackRate = rateRef.current;
-      (inn as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+      inn.muted = mutedRef.current;
+      inn.playbackRate = rateRef.current * Math.pow(2, pitchRef.current / 12);
+      (inn as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = pitchRef.current === 0;
     }
 
     if (xf <= 0 || !s.playing || !upcoming) return;
@@ -1040,11 +1103,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     fadeRef.current = f;
     inn.volume = 0;
     void inn.play().catch(cancelFade);
-  }, [activeEl, advanceFade, cancelFade, engine, gaplessTick, sourceFor, standbyEl]);
+  }, [activeEl, advanceFade, cancelFade, engine, gaplessTick, sourceFor, standbyEl, ownershipReady]);
   tickRef.current = tick;
 
   // ── source loading ──────────────────────────────────────────────────────
   useEffect(() => {
+    // Only the owning tab loads audio. This is the guard that stops ten tabs from
+    // each pulling their own copy of the same track.
+    if (!ownershipReady || !ownershipRef.current?.isOwner()) return;
     const active = activeEl();
     const standby = standbyEl();
 
@@ -1119,7 +1185,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     promote(active, current, resolvedSource);
     tick();
-  }, [current, resolvedSource, variantReadyFor, tier, activeEl, standbyEl, cancelFade, parkDeck, promote, tick]);
+  }, [current, resolvedSource, variantReadyFor, tier, activeEl, standbyEl, cancelFade, parkDeck, promote, tick, ownerEpoch, ownershipReady]);
 
   // ── preparing (cold resolve) ────────────────────────────────────────────
   // A chart row's streamUrl is a resolver path: pressing play starts a search that
@@ -1166,6 +1232,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const a = activeEl();
     if (!a || !currentId) return;
+    // The remote tabs mirror the owner's transport but never start a deck.
+    if (!ownershipReady || !ownershipRef.current?.isOwner()) {
+      if (!a.paused) a.pause();
+      return;
+    }
 
     // A buffer voice owns this track: buffer sources cannot pause, so stopping
     // it saves the position and resuming rebuilds it at that exact offset.
@@ -1218,7 +1289,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       cancelFade(); // a ramp across a pause would leave one deck audible and one not
       a.pause();
     }
-  }, [state.playing, currentId, activeEl, cancelFade, engine, gaplessPosition, gaplessRoute, gaplessStart, gaplessStop, recordListen, tick]);
+  }, [state.playing, currentId, activeEl, cancelFade, engine, gaplessPosition, gaplessRoute, gaplessStart, gaplessStop, recordListen, tick, ownerEpoch, ownershipReady]);
 
   /**
    * The deck clock — the only thing that decides when to preload and how far the
@@ -1313,7 +1384,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (!upcoming && engine.getState().repeat === 'off' && endlessRadioRef.current && before) {
           const seenIds = new Set(engine.getState().queue.map((t) => t.id));
           void (async () => {
-            const recRes = await client.get<{ tracks?: PlayerTrack[] }>('/recommendations', { trackId: before, limit: 8 });
+            const recRes = await client.get<{ tracks?: PlayerTrack[] }>(`/tracks/${encodeURIComponent(before)}/similar`, { limit: 8 });
             let candidates = recRes.ok ? (recRes.data?.tracks ?? []) : [];
             if (candidates.length === 0) {
               const fallbackRes = await client.get<{ tracks?: PlayerTrack[] }>('/tracks', { limit: 15 });
@@ -1340,7 +1411,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const cur = engine.current();
         if (
           failedId && cur && cur.id === failedId &&
-          routingModeRef.current === 'direct' &&
+          (routingModeRef.current === 'direct' || Boolean(streamCdnRef.current)) &&
           !gatewayFallback.current.has(failedId)
         ) {
           gatewayFallback.current.add(failedId);
@@ -1376,8 +1447,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
 
     if ('mediaSession' in navigator) {
-      navigator.mediaSession.setActionHandler('play', () => engine.play());
-      navigator.mediaSession.setActionHandler('pause', () => engine.pause());
+      navigator.mediaSession.playbackState = 'playing';
+      navigator.mediaSession.setActionHandler('play', () => {
+        if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+        engine.play();
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+        engine.pause();
+      });
       navigator.mediaSession.setActionHandler('previoustrack', prev);
       navigator.mediaSession.setActionHandler('nexttrack', next);
       navigator.mediaSession.setActionHandler('seekbackward', () => skipByRef.current(-15));
@@ -1396,7 +1474,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // ── prefs (loaded once, then persisted on every change) ─────────────────
   useEffect(() => {
     const stored = readPrefs();
+    const g = readGapless();
+    let endless = true;
+    let spatial = false;
+    try {
+      endless = localStorage.getItem('jm_endless_radio') !== '0';
+      spatial = localStorage.getItem('jm_spatial') === '1';
+    } catch { /* storage blocked */ }
+    gaplessEnabledRef.current = g;
+    endlessRadioRef.current = endless;
+    spatialRef.current = spatial;
     setPrefs(stored);
+    setGaplessState(g);
+    setEndlessRadioState(endless);
+    setSpatialOnState(spatial);
     syncGraph(stored);
   }, [syncGraph]);
 
@@ -1407,7 +1498,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    */
   useEffect(() => {
     syncGraph(prefs);
-  }, [syncGraph, prefs, currentId, current?.gainDb, current?.peak]);
+  }, [syncGraph, prefs, spatialOn, currentId, current?.gainDb, current?.peak]);
 
   useEffect(() => {
     if (!notice) return;
@@ -1516,25 +1607,44 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const onNativeTransport = (event: Event) => {
       const detail = (event as CustomEvent<unknown>).detail;
-      if (detail !== 'play-pause') return;
-      if (engine.getState().playing) engine.pause();
-      else engine.play();
+      if (detail === 'play-pause') {
+        if (engine.getState().playing) engine.pause();
+        else engine.play();
+      } else if (detail === 'next') {
+        void next();
+      } else if (detail === 'prev') {
+        void prev();
+      }
     };
     window.addEventListener('jm-native-transport', onNativeTransport);
     return () => window.removeEventListener('jm-native-transport', onNativeTransport);
-  }, [engine]);
+  }, [engine, next, prev]);
 
   // Sync Discord Rich Presence in the Tauri desktop shell when track or play state changes.
   useEffect(() => {
-    const tauri = (window as unknown as {
+    const win = window as unknown as {
       __TAURI__?: { core?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } };
-    }).__TAURI__;
-    if (!tauri?.core?.invoke || !current) return;
-    void tauri.core.invoke('set_discord_presence', {
+      __TAURI_INTERNALS__?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
+    };
+    const invoke = win.__TAURI__?.core?.invoke ?? win.__TAURI_INTERNALS__?.invoke;
+    if (!invoke || !current) return;
+    void invoke('set_discord_presence', {
       title: current.title,
       artist: current.artistName,
       playing: state.playing,
     }).catch(() => { });
+  }, [current, state.playing]);
+
+  /**
+   * Reflect the audible track in the browser tab title, so a listener with many
+   * tabs (or a minimized window) can see what is playing without switching back.
+   * Paused → the app name alone; nothing loaded → the app name. The base title
+   * is read from the shared i18n catalog so it matches the active locale.
+   */
+  useEffect(() => {
+    const base = tRef.current('appName');
+    if (current && state.playing) document.title = `${current.title} — ${current.artistName} ▶ ${base}`;
+    else document.title = base;
   }, [current, state.playing]);
 
   /**
@@ -1574,8 +1684,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    */
   useEffect(() => {
     const el = document.documentElement;
+    let webMode: string | null = null;
+    try { webMode = localStorage.getItem('jm_web_mode'); } catch { /* ignore */ }
+    if (webMode === 'dark' || webMode === 'light' || webMode === 'oled') return;
     if (prefs.theme === 'oled') el.setAttribute('data-theme', 'oled');
-    else el.removeAttribute('data-theme');
+    else if (el.getAttribute('data-theme') === 'oled') el.removeAttribute('data-theme');
   }, [prefs.theme]);
 
   const setTheme = useCallback((next: ThemePref) => {
@@ -1726,8 +1839,113 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  // ── cross-tab ownership ──────────────────────────────────────────────────
+  // The transport lives in the first tab that asked for the lock; every other tab
+  // mirrors it and forwards its buttons here (see ./playback-owner.ts).
+  const apiRef = useRef<PlayerApi | null>(null);
+
+  useEffect(() => {
+    const own = ownershipRef.current!;
+    own.start(() => {
+      // A new owner has no source loaded (it was a remote until now); the deck
+      // effects key on `ownerEpoch`, so bumping it re-runs them and the track the
+      // previous tab was playing resumes at the broadcast position.
+      setOwnerEpoch((n) => n + 1);
+      setOwnershipReady(true);
+    });
+    // Losing the race for the lock makes this tab a remote. The timeout only
+    // delays the first render of a follower; an owner has already flipped the flag.
+    const settle = window.setTimeout(() => {
+      if (!ownershipRef.current?.isOwner()) setOwnershipReady(true);
+    }, 200);
+    own.onCommand((command) => {
+      const api = apiRef.current;
+      if (!api) return;
+      switch (command.kind) {
+        case 'play': api.resume(); break;
+        case 'pause': api.pause(); break;
+        case 'toggle': api.toggle(); break;
+        case 'seek': api.seek(command.position); break;
+        case 'skip': api.skipBy(command.delta); break;
+        case 'next': api.next(); break;
+        case 'prev': api.prev(); break;
+        case 'stop': api.stop(); break;
+        case 'playTrack': api.playTrack(command.track as PlayerTrack, command.list as PlayerTrack[] | undefined); break;
+        case 'playAt': api.playAt(command.index); break;
+      }
+    });
+    own.onLost(() => {
+      // Another tab took the audio over. Release the source, not just the pause:
+      // a paused element keeps its buffered connection, and the whole point of the
+      // election is that exactly one tab is streaming.
+      for (const deck of [deckARef.current, deckBRef.current]) {
+        if (!deck) continue;
+        try {
+          deck.pause();
+          deck.removeAttribute('src');
+          deck.load();
+        } catch {
+          /* element may already be detached */
+        }
+      }
+      setOwnerEpoch((n) => n + 1);
+      setOwnershipReady(true);
+    });
+    const heartbeat = window.setInterval(() => {
+      if (ownershipRef.current?.isOwner()) {
+        ownershipRef.current.sendPosition(engine.getState().position);
+      }
+    }, 1_000);
+    return () => {
+      window.clearTimeout(settle);
+      window.clearInterval(heartbeat);
+      own.dispose();
+    };
+  }, [engine]);
+
+  /** Pull the owner's state into this tab's engine (no audio: the guards above). */
+  useEffect(() => {
+    const own = ownershipRef.current!;
+    own.onSnapshot((snapshot, fresh) => {
+      if (own.isOwner()) return;
+      if (fresh) {
+        const list = (snapshot.queue ?? []) as PlayerTrack[];
+        const ids = list.map((t) => t.id).join('|');
+        const here = engine.getState();
+        if (list.length > 0 && ids !== here.queue.map((t) => t.id).join('|')) {
+          engine.setQueue(list, Math.max(0, snapshot.index));
+        } else if (snapshot.index >= 0 && snapshot.index !== here.index) {
+          engine.select(snapshot.index);
+        }
+        if (snapshot.shuffle !== here.shuffle) engine.setShuffle(snapshot.shuffle);
+        if (snapshot.playing) engine.play();
+        else engine.pause();
+      }
+      engine.setPosition(Math.max(0, snapshot.position));
+    });
+  }, [engine]);
+
+  /** Publish what this tab is playing so the remotes can mirror it. */
+  useEffect(() => {
+    const own = ownershipRef.current!;
+    if (!own.isOwner()) return;
+    own.sendSnapshot({
+      trackId: current?.id ?? null,
+      queue: queue as unknown[],
+      index: state.index,
+      playing: state.playing,
+      position: engine.getState().position,
+      shuffle: state.shuffle,
+      repeat: state.repeat,
+    });
+  }, [state, queue, current, ownerEpoch, engine]);
+
   const player = useMemo<PlayerApi>(() => {
     const indexOf = (id: string) => engine.getState().queue.findIndex((t) => t.id === id);
+    /** Not this tab's audio: somebody else in the browser is the audible one. */
+    const remote = () => !(ownershipRef.current?.isOwner() ?? false);
+    /** A remote keeps the owner driving unless it has gone away. */
+    const driven = () => remote() && (ownershipRef.current?.hasLiveOwner() ?? false);
     return {
       state,
       queue,
@@ -1736,17 +1954,61 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       error,
       preparingStream,
       announce: (message) => setNotice(message),
-      playQueue,
-      playTrack,
-      playAt: (index) => engine.playAt(index),
-      toggle: () => (engine.getState().playing ? engine.pause() : engine.play()),
-      pause: () => engine.pause(),
-      resume: () => engine.play(),
+      playQueue: (list, start) => {
+        // A remote hands the request to the tab that owns the audio; it only takes
+        // the audio for itself when that tab has gone away. Stealing on every
+        // press would move the sound between tabs under the listener's cursor.
+        if (driven()) {
+          const track = list[Math.max(0, start ?? 0)] ?? list[0];
+          if (track) ownershipRef.current?.send({ kind: 'playTrack', track, list });
+        } else if (remote()) {
+          ownershipRef.current?.claim();
+        }
+        playQueue(list, start);
+      },
+      playTrack: (track, list) => {
+        if (driven()) ownershipRef.current?.send({ kind: 'playTrack', track, list });
+        else if (remote()) ownershipRef.current?.claim();
+        playTrack(track, list);
+      },
+      playAt: (index) => {
+        if (driven()) ownershipRef.current?.send({ kind: 'playAt', index });
+        else if (remote()) ownershipRef.current?.claim();
+        engine.playAt(index);
+      },
+      toggle: () => {
+        const playing = engine.getState().playing;
+        if (driven()) ownershipRef.current?.send({ kind: 'toggle' });
+        else if (remote() && !playing) ownershipRef.current?.claim();
+        if (playing) engine.pause();
+        else engine.play();
+      },
+      pause: () => {
+        if (remote()) ownershipRef.current?.send({ kind: 'pause' });
+        engine.pause();
+      },
+      resume: () => {
+        if (driven()) ownershipRef.current?.send({ kind: 'play' });
+        else if (remote()) ownershipRef.current?.claim();
+        engine.play();
+      },
       stop,
-      next,
-      prev,
-      seek,
-      skipBy,
+      next: () => {
+        if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'next' });
+        next();
+      },
+      prev: () => {
+        if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'prev' });
+        prev();
+      },
+      seek: (position) => {
+        if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'seek', position });
+        seek(position);
+      },
+      skipBy: (delta) => {
+        if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'skip', delta });
+        skipBy(delta);
+      },
       setShuffle: (on) => engine.setShuffle(on),
       setRepeat: (mode) => engine.setRepeat(mode),
       setRate: (value) => setRateState(value),
@@ -1810,7 +2072,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       getPosition: () => engine.getState().position,
       getFrequencyData: (target) => fxRef.current?.getFrequencyData(target) ?? false,
       duckAudio: (active) => {
-        fxRef.current?.setDuck(active);
+        const fx = fxRef.current;
+        if (fx?.enabled) {
+          fx.setDuck(active);
+          return;
+        }
         const targetVol = active ? 0.28 : 1;
         for (const el of [deckARef.current, deckBRef.current]) {
           if (el) el.volume = targetVol;
@@ -1824,6 +2090,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setSpatialOn,
     };
   }, [state, queue, current, currentId, adaptive, tier, notice, error, preparingStream, prefs, gapless, pitchSemitones, endlessRadio, spatialOn, playQueue, playTrack, next, prev, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, setPitchSemitones, setEndlessRadio, setSpatialOn, engine]);
+
+  // The command bridge from the remote tabs reaches the same functions the UI calls.
+  apiRef.current = player;
+
+  // Debug surface for the cross-tab owner (harmless in production, used by tests).
+  useEffect(() => {
+    (window as unknown as { __jmPlayer?: () => unknown }).__jmPlayer = () => ({
+      owner: ownershipRef.current?.isOwner() ?? false,
+      ready: ownershipReady,
+      playing: state.playing,
+      track: current?.id ?? null,
+      deckSrc: deckARef.current?.src ?? '',
+      deckB: deckBRef.current?.src ?? '',
+    });
+  }, [ownershipReady, state.playing, current?.id]);
 
   /** Other surfaces (native shell, settings) can flip the flag via an event. */
   useEffect(() => {
@@ -1867,8 +2148,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         void prev();
       } else if (e.code === 'KeyM') {
         e.preventDefault();
+        mutedRef.current = !mutedRef.current;
         for (const el of [deckARef.current, deckBRef.current]) {
-          if (el) el.muted = !el.muted;
+          if (el) el.muted = mutedRef.current;
+        }
+        const voice = gaplessActiveRef.current;
+        if (voice) {
+          try {
+            voice.gain.gain.setValueAtTime(mutedRef.current ? 0 : 1, voice.ctx.currentTime);
+          } catch { /* voice ended */ }
         }
       }
     };

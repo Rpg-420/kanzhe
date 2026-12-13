@@ -1,13 +1,14 @@
 /**
  * Presentational "listen together" section with vector icons and RTL styling.
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ComponentProps } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppLang } from './i18n';
 import { normalizePersian, toPersianDigits } from './persian';
 import { MOBILE_STRINGS } from './strings';
 import { useAppTheme, type Theme } from './theme';
+import { FONT, SPACE, RADIUS, TYPE, typeStyle } from './ui/tokens';
 import type { RoomSummary } from './types';
 
 export interface PartyQueueEntry {
@@ -21,20 +22,43 @@ export interface RoomPanelProps {
   rooms: RoomSummary[];
   showRooms: boolean;
   roomCode: string;
+  activeRoomId?: string | null;
   partyQueue?: PartyQueueEntry[];
   onToggle: (next: boolean) => void;
   onChangeCode: (code: string) => void;
   onJoin: () => void;
+  onCreate?: () => void;
+  onLeave?: () => void;
+  onReact?: (emoji: string) => void;
   onVote?: (itemId: string) => void;
 }
 
+type IonName = ComponentProps<typeof Ionicons>['name'];
+
+/**
+ * Reaction menu. Vector icons replace the old OS emoji: they take the theme
+ * colour and render identically on every device.
+ *
+ * `emoji` is the WIRE value: `{type:'react', emoji}` is what the API accepts and
+ * broadcasts back to everyone in the room, and the other clients render it. The
+ * icon is only the button's glyph, so sending the icon name instead would put
+ * the string "flame" in everyone's reaction feed.
+ */
+const REACTIONS: Array<{ name: IonName; emoji: string; fa: string; en: string }> = [
+  { name: 'flame', emoji: '🔥', fa: 'آتش', en: 'Fire' },
+  { name: 'heart', emoji: '❤️', fa: 'قلب', en: 'Love' },
+  { name: 'headset', emoji: '🎧', fa: 'گوش‌دادن', en: 'Listening' },
+  { name: 'hand-left', emoji: '👏', fa: 'تشویق', en: 'Applause' },
+  { name: 'sparkles', emoji: '✨', fa: 'درخشش', en: 'Sparkle' },
+];
+
 export function RoomPanel({
-  rooms, showRooms, roomCode, partyQueue, onToggle, onChangeCode, onJoin, onVote,
+  rooms, showRooms, roomCode, activeRoomId, partyQueue, onToggle, onChangeCode, onJoin, onCreate, onLeave, onReact, onVote,
 }: RoomPanelProps) {
   const { theme } = useAppTheme();
-  const { rowDir, alignStart } = useAppLang();
+  const { lang, rowDir, alignStart } = useAppLang();
   const styles = useMemo(() => createStyles(theme, rowDir, alignStart), [theme, rowDir, alignStart]);
-  const [lastReaction, setLastReaction] = useState<string | null>(null);
+  const [lastReaction, setLastReaction] = useState<IonName | null>(null);
 
   return (
     <View style={styles.wrap}>
@@ -73,22 +97,46 @@ export function RoomPanel({
             </Pressable>
           </View>
 
+          {(onCreate || (activeRoomId && onLeave)) && (
+            <View style={{ flexDirection: rowDir, gap: 8 }}>
+              {onCreate && (
+                <Pressable onPress={onCreate} style={[styles.joinBtn, { flex: 1, alignItems: 'center' }]}>
+                  <Text style={styles.joinText}>{lang === 'fa' ? 'ساخت اتاق جدید' : 'Create Room'}</Text>
+                </Pressable>
+              )}
+              {activeRoomId && onLeave && (
+                <Pressable onPress={onLeave} style={[styles.joinBtn, { backgroundColor: theme.surfaceElevated, borderWidth: 1, borderColor: theme.border }]}>
+                  <Text style={[styles.joinText, { color: theme.danger }]}>{lang === 'fa' ? 'خروج از اتاق' : 'Leave Room'}</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+
           <View style={{ flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 }}>
             <View style={{ flexDirection: rowDir, gap: 6 }}>
-              {['🔥', '❤️', '🎧', '👏', '✨'].map((emo) => (
+              {REACTIONS.map((reaction) => (
                 <Pressable
-                  key={emo}
-                  onPress={() => setLastReaction(emo)}
-                  style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: theme.surfaceElevated, borderWidth: 1, borderColor: theme.border }}
+                  key={reaction.name}
+                  onPress={() => {
+                    setLastReaction(reaction.name);
+                    onReact?.(reaction.emoji);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${lang === 'fa' ? 'واکنش' : 'React'} ${lang === 'fa' ? reaction.fa : reaction.en}`}
+                  accessibilityState={{ selected: lastReaction === reaction.name }}
+                  style={[styles.reactionBtn, lastReaction === reaction.name && styles.reactionActive]}
                 >
-                  <Text style={{ fontSize: 15 }}>{emo}</Text>
+                  <Ionicons name={reaction.name} size={18} color={theme.accent} />
                 </Pressable>
               ))}
             </View>
             {lastReaction && (
-              <Text style={{ color: theme.accent, fontSize: 12, fontWeight: '700' }}>
-                {lastReaction} ارسال شد
-              </Text>
+              <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 4 }}>
+                <Ionicons name={lastReaction} size={14} color={theme.accent} />
+                <Text style={[typeStyle(TYPE.caption), { color: theme.accent, fontFamily: FONT.bold }]}>
+                  {lang === 'fa' ? 'ارسال شد' : 'Sent'}
+                </Text>
+              </View>
             )}
           </View>
 
@@ -123,7 +171,7 @@ export function RoomPanel({
 }
 
 const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: 'left' | 'right') => StyleSheet.create({
-  wrap: { gap: 10 },
+  wrap: { gap: SPACE.sm },
   toggleRow: {
     flexDirection: rowDir,
     alignItems: 'center',
@@ -134,18 +182,19 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     alignItems: 'center',
     gap: 8,
   },
-  heading: { color: theme.fg, fontSize: 15, fontWeight: '800' },
-  body: { gap: 10 },
-  hint: { color: theme.muted, fontSize: 12, textAlign: alignStart },
+  heading: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
+  body: { gap: SPACE.sm },
+  hint: { ...typeStyle(TYPE.caption), color: theme.muted, textAlign: alignStart },
   roomRow: {
     flexDirection: rowDir,
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
+    gap: SPACE.sm,
+    minHeight: 48,
+    paddingVertical: SPACE.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.border,
   },
-  roomText: { color: theme.fg, fontSize: 13, flex: 1, textAlign: alignStart },
+  roomText: { ...typeStyle(TYPE.body), color: theme.fg, flex: 1, textAlign: alignStart },
   joinRow: {
     flexDirection: rowDir,
     alignItems: 'center',
@@ -156,45 +205,60 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     backgroundColor: theme.bg,
     borderWidth: 1,
     borderColor: theme.border,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: SPACE.sm,
+    paddingVertical: SPACE.sm,
     color: theme.fg,
-    fontSize: 13,
+    ...typeStyle(TYPE.body),
     textAlign: alignStart,
   },
   joinBtn: {
     backgroundColor: theme.accent,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderRadius: 10,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.sm,
+    borderRadius: RADIUS.sm,
   },
-  joinText: { color: theme.onAccent, fontSize: 13, fontWeight: '800' },
-  partyWrap: { gap: 8, marginTop: 6 },
+  joinText: { ...typeStyle(TYPE.bodyStrong), color: theme.onAccent },
+  partyWrap: { gap: SPACE.sm, marginTop: SPACE.xs },
   partyHeader: {
     flexDirection: rowDir,
     alignItems: 'center',
-    gap: 6,
+    gap: SPACE.xs,
   },
-  partyHeading: { color: theme.fg, fontSize: 13, fontWeight: '700' },
+  partyHeading: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
   partyRow: {
     flexDirection: rowDir,
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
+    gap: SPACE.sm,
+    minHeight: 48,
+    paddingVertical: SPACE.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.border,
   },
-  partyTitle: { color: theme.fg, fontSize: 13, fontWeight: '700', textAlign: alignStart },
-  partyArtist: { color: theme.muted, fontSize: 11, textAlign: alignStart },
+  partyTitle: { ...typeStyle(TYPE.body), color: theme.fg, textAlign: alignStart },
+  partyArtist: { ...typeStyle(TYPE.caption), color: theme.muted, textAlign: alignStart },
+  reactionBtn: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACE.sm,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  reactionActive: {
+    backgroundColor: theme.accentSoft,
+    borderColor: theme.accent,
+  },
   voteBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: SPACE.xxs,
     backgroundColor: theme.accentSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
+    paddingHorizontal: SPACE.sm,
+    borderRadius: RADIUS.pill,
   },
-  voteCount: { color: theme.accent, fontSize: 12, fontWeight: '800' },
+  voteCount: { ...typeStyle(TYPE.mono), color: theme.accent },
 });

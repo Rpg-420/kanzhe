@@ -8,10 +8,11 @@
  */
 import { formatDuration, type Track } from '@jamiomusic/core';
 import { useLocale } from '../i18n';
+import { IconDownload } from '../components/Icons';
 import type { Recording, TimingReport } from './recorder';
 import {
   btn, btnDanger, btnGhost, card, errorStyle, h2, input, label, linkBtn,
-  muted, rowBetween, select,
+  muted, select,
 } from './ui';
 
 /** One saved take as returned by GET /karaoke/takes (never carries ownerId). */
@@ -44,9 +45,9 @@ export function CatalogPicker({
 }) {
   const { t: tr } = useLocale();
   return (
-    <section style={card}>
+    <section style={card} className="jm-karaoke-focus-ring">
       <label htmlFor="karaoke-track" style={label}>{tr('karaokePickTrack')}</label>
-      <select id="karaoke-track" value={selectedId} onChange={(e) => onChoose(e.target.value)} style={select}>
+      <select id="karaoke-track" value={selectedId} onChange={(e) => onChoose(e.target.value)} style={select} className="jm-karaoke-focus-ring">
         <option value="">{tr('karaokePickTrack')}</option>
         {selectedTrack && !filtered.some((track) => track.id === selectedTrack.id) && (
           <option value={selectedTrack.id}>{selectedTrack.title} — {selectedTrack.artistName}</option>
@@ -62,6 +63,7 @@ export function CatalogPicker({
         aria-label={tr('searchPlaceholder')}
         autoComplete="off"
         style={input}
+        className="jm-karaoke-focus-ring"
       />
       {catalog === 'loading' && <p style={muted}>{tr('loading')}</p>}
       {catalog === 'error' && (
@@ -96,47 +98,67 @@ export function RecorderControls({
   onToggleTakes: () => void;
 }) {
   const { locale, t: tr, num } = useLocale();
+  const isRecording = recStatus === 'recording';
+  const isReady = recStatus === 'ready';
   return (
-    <section style={card}>
-      <h2 style={h2}>{tr('karaokeRecord')}</h2>
+    <section style={card} className="jm-karaoke-focus-ring">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <h2 style={h2}>{tr('karaokeRecord')}</h2>
+          <span className={`jm-karaoke-record-chip jm-karaoke-record-chip--${recStatus}`}>
+            <span className="jm-karaoke-record-dot" aria-hidden="true" />
+            {recStatus === 'recording' && tr('karaokeRecording')}
+            {recStatus === 'ready' && 'آماده'}
+            {recStatus === 'idle' && 'بسته'}
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {isRecording && recording && (
+            <span className="jm-karaoke-timer" aria-label={tr('karaokeDuration')}>
+              {formatDuration(recording.durationMs / 1000, locale)}
+            </span>
+          )}
+        </div>
+      </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <button style={{ ...btn, opacity: canStart ? 1 : 0.5 }} onClick={onStart} disabled={!canStart}>
+        <button style={{ ...btn, opacity: canStart ? 1 : 0.5 }} onClick={onStart} disabled={!canStart} className="jm-karaoke-focus-ring">
           {recStatus === 'requesting' ? tr('karaokeRecordRequesting') : tr('karaokeRecordStart')}
         </button>
         <button
-          style={{ ...btnDanger, opacity: recStatus === 'recording' ? 1 : 0.5 }}
+          style={{ ...btnDanger, opacity: isRecording ? 1 : 0.5 }}
           onClick={onStop}
-          disabled={recStatus !== 'recording'}
+          disabled={!isRecording}
+          className="jm-karaoke-focus-ring"
         >
           ⏹ {tr('karaokeRecordStop')}
         </button>
-        <button style={{ ...btnGhost, opacity: recording ? 1 : 0.5 }} onClick={onToggleTake} disabled={!recording}>
+        <button style={{ ...btnGhost, opacity: recording ? 1 : 0.5 }} onClick={onToggleTake} disabled={!recording} className="jm-karaoke-focus-ring">
           {playingTake ? tr('karaokePauseRecording') : tr('karaokePlayRecording')}
         </button>
         {recording ? (
-          <a style={{ ...btn, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }} href={recording.url} download={recording.fileName}>
-            ⬇ {tr('download')}
+          <a style={{ ...btn, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }} href={recording.url} download={recording.fileName} className="jm-karaoke-focus-ring">
+            <IconDownload size={16} /> {tr('download')}
           </a>
         ) : (
           <button style={{ ...btnGhost, opacity: 0.5 }} disabled>{tr('download')}</button>
         )}
-        <button style={{ ...btn, opacity: recording && !saving ? 1 : 0.5 }} onClick={onSave} disabled={!recording || saving}>
+        <button style={{ ...btn, opacity: recording && !saving ? 1 : 0.5 }} onClick={onSave} disabled={!recording || saving} className="jm-karaoke-focus-ring">
           {saving ? tr('karaokeSaving') : tr('save')}
         </button>
         <button
-          style={{ ...btnGhost, opacity: recording || recStatus === 'ready' ? 1 : 0.5 }}
+          style={{ ...btnGhost, opacity: recording || isReady ? 1 : 0.5 }}
           onClick={onDiscard}
-          disabled={!recording && recStatus !== 'ready'}
+          disabled={!recording && !isReady}
+          className="jm-karaoke-focus-ring"
         >
           {tr('karaokeDiscard')}
         </button>
-        <button style={btnGhost} onClick={onToggleTakes}>
+        <button style={btnGhost} onClick={onToggleTakes} className="jm-karaoke-focus-ring">
           {takesOpen ? tr('karaokeHideTakes') : tr('karaokeShowTakes')}
         </button>
       </div>
-      {recStatus === 'recording' && <p style={{ color: 'var(--accent)' }}>● {tr('karaokeRecording')}</p>}
       {recError && <p style={errorStyle} role="alert">{recError}</p>}
-      {saveMessage && <p style={{ color: 'var(--accent)' }} role="status">{saveMessage}</p>}
+      {saveMessage && <p style={{ color: 'var(--accent-text)' }} role="status">{saveMessage}</p>}
       {recording ? (
         <p style={muted}>
           {tr('karaokeDuration')}: {formatDuration(recording.durationMs / 1000, locale)} · {recording.mimeType} · {recording.fileName}
@@ -168,7 +190,7 @@ export function SavedTakes({
 }) {
   const { locale, t: tr, num, dateTime } = useLocale();
   return (
-    <section style={card}>
+    <section style={card} className="jm-karaoke-focus-ring">
       <h2 style={h2}>{tr('karaokeMyTakes')}</h2>
       {status === 'loading' && <p style={muted}>{tr('loading')}</p>}
       {status === 'error' && <p style={errorStyle} role="alert">{takesError}</p>}
@@ -176,19 +198,19 @@ export function SavedTakes({
       {takes.map((take) => {
         const title = tracks.find((track) => track.id === take.trackId);
         return (
-          <div key={take.id} style={{ ...rowBetween, borderTop: '1px solid var(--border)', padding: '10px 0' }}>
-            <div style={{ minWidth: 0 }}>
-              <div dir="auto" style={{ fontWeight: 700 }}>
+          <div key={take.id} className="jm-karaoke-take-row">
+            <div className="jm-karaoke-take-info">
+              <div dir="auto" className="jm-karaoke-take-title">
                 {title ? `${title.title} — ${title.artistName}` : take.trackId}
               </div>
-              <div style={{ color: 'var(--muted)', fontSize: 12 }}>
+              <div className="jm-karaoke-take-meta">
                 {dateTime(take.createdAt)} · {formatDuration(take.durationMs / 1000, locale)}
                 {take.timingScore !== null ? ` · ${tr('karaokeScore')}: ${num(take.timingScore)}/${num(100)}` : ''}
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-              <button style={btnGhost} onClick={() => onDownload(take)}>{tr('download')}</button>
-              <button style={btnDanger} onClick={() => onDelete(take)}>{tr('remove')}</button>
+            <div className="jm-karaoke-take-actions">
+              <button style={btnGhost} onClick={() => onDownload(take)} className="jm-karaoke-focus-ring">{tr('download')}</button>
+              <button style={btnDanger} onClick={() => onDelete(take)} className="jm-karaoke-focus-ring">{tr('remove')}</button>
             </div>
           </div>
         );

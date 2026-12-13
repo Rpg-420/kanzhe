@@ -22,24 +22,33 @@ import { adminRequest } from './admin-fetch';
 
 /* ── styles ─────────────────────────────────────────────────────────────── */
 
-export const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 920, padding: '36px 20px' };
-export const headerRow: React.CSSProperties = { ...headerRowToken, marginBottom: 20 };
-export const card: React.CSSProperties = { ...surface, marginBottom: 16 };
+// The shell owns width and padding now (`.adm-content`), so a page only stacks.
+export const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 'none', padding: 0 };
+export const headerRow: React.CSSProperties = { ...headerRowToken, marginBottom: 22 };
+export const card: React.CSSProperties = { ...surface, borderRadius: 16, padding: '18px 20px', marginBottom: 16 };
 export const h2: React.CSSProperties = { ...sectionTitle, fontSize: 17 };
 export const h3: React.CSSProperties = { fontSize: 14, margin: '18px 0 8px', color: 'var(--muted)', fontWeight: 600 };
-export const btn: React.CSSProperties = { ...btnSolid, padding: '8px 16px' };
+export const btn: React.CSSProperties = { ...btnSolid, padding: '9px 18px' };
 export const btnGhost: React.CSSProperties = btnGhostToken;
 export const input: React.CSSProperties = { ...field, width: '100%' };
-export const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
-export const table: React.CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: 13 };
-export const th: React.CSSProperties = { textAlign: 'start', color: 'var(--muted)', padding: '6px 8px', borderBottom: '1px solid var(--border)' };
-export const td: React.CSSProperties = { padding: '6px 8px', borderBottom: '1px solid var(--border)', textAlign: 'start' };
-export const cellSelect: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 6, padding: '3px 6px', fontFamily: 'inherit', fontSize: 12 };
-export const row: React.CSSProperties = { display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', padding: '8px 0' };
-export const formGrid: React.CSSProperties = { display: 'grid', gap: 8 };
-export const statGrid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 };
-export const statCard: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' };
-export const statValue: React.CSSProperties = { fontSize: 22, fontWeight: 700, marginTop: 2 };
+export const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--accent-soft)', border: '1px solid color-mix(in srgb, var(--accent) 35%, var(--border))', borderRadius: 12, padding: '10px 14px', fontWeight: 600 };
+export const table: React.CSSProperties = { width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13 };
+export const th: React.CSSProperties = {
+  textAlign: 'start', color: 'var(--muted)', padding: '10px 12px', fontWeight: 700, fontSize: 11,
+  letterSpacing: '0.04em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap',
+  position: 'sticky', top: 0, zIndex: 1,
+  background: 'color-mix(in srgb, var(--card) 92%, var(--bg))',
+};
+export const td: React.CSSProperties = {
+  padding: '10px 12px', textAlign: 'start', verticalAlign: 'middle',
+  borderBottom: '1px solid color-mix(in srgb, var(--border) 60%, transparent)',
+};
+export const cellSelect: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '4px 8px', fontFamily: 'inherit', fontSize: 12.5 };
+export const row: React.CSSProperties = { display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', padding: '10px 0' };
+export const formGrid: React.CSSProperties = { display: 'grid', gap: 10 };
+export const statGrid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: 12 };
+export const statCard: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14, padding: '14px 16px' };
+export const statValue: React.CSSProperties = { fontSize: 24, fontWeight: 800, marginTop: 4 };
 export const chart: React.CSSProperties = { display: 'flex', alignItems: 'flex-end', gap: 6, height: 120, paddingTop: 8 };
 export const barCol: React.CSSProperties = { flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center', height: '100%', gap: 4, minWidth: 0 };
 export const bar: React.CSSProperties = { width: '100%', maxWidth: 26, background: 'var(--accent)', borderRadius: 4, minHeight: 2 };
@@ -59,10 +68,10 @@ export function AdminSection({ id, title, actions, children }: {
   children: ReactNode;
 }) {
   return (
-    <section id={id} style={card}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 12 }}>
-        <h2 style={{ ...h2, margin: 0 }}>{title}</h2>
-        {actions}
+    <section id={id} className="adm-card" style={card}>
+      <div className="adm-card-head">
+        <h2 className="adm-card-title">{title}</h2>
+        {actions && <div className="adm-card-actions">{actions}</div>}
       </div>
       {children}
     </section>
@@ -116,4 +125,60 @@ export function AdminPostForm({ path, fields, label }: {
       <button style={btn}>{tr('runAction')}</button>
     </form>
   );
+}
+
+/** Page title block: one h1, one sentence of context, actions on the far side. */
+export function PageHeader({ title, description, actions }: {
+  title: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="adm-page-head">
+      <div style={{ minWidth: 0 }}>
+        <h1 className="adm-page-title">{title}</h1>
+        {description && <p className="adm-page-desc">{description}</p>}
+      </div>
+      {actions && <div className="adm-page-actions">{actions}</div>}
+    </div>
+  );
+}
+
+/** A status pill. `tone` is the only thing that varies. */
+export function Badge({ tone, title, children }: {
+  tone?: 'ok' | 'warn' | 'bad';
+  title?: string;
+  children: ReactNode;
+}) {
+  return <span className="adm-badge" data-tone={tone} title={title}>{children}</span>;
+}
+
+/** Nothing to show yet — say what would fill it and offer the one action. */
+export function EmptyState({ title, hint, action }: { title: ReactNode; hint?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="adm-empty">
+      <strong>{title}</strong>
+      {hint && <span>{hint}</span>}
+      {action}
+    </div>
+  );
+}
+
+/** A single metric, optionally a link into the module that explains it. */
+export function Kpi({ label, value, hint, tone, href }: {
+  label: ReactNode;
+  value: ReactNode;
+  hint?: ReactNode;
+  tone?: 'ok' | 'warn' | 'bad';
+  href?: string;
+}) {
+  const inner = (
+    <>
+      <span className="adm-kpi-label">{label}</span>
+      <span className="adm-kpi-value">{value}</span>
+      {hint && <span className="adm-kpi-hint">{hint}</span>}
+    </>
+  );
+  if (href) return <a className="adm-kpi" data-tone={tone} href={href}>{inner}</a>;
+  return <div className="adm-kpi" data-tone={tone}>{inner}</div>;
 }

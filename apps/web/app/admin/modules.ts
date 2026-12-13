@@ -23,6 +23,12 @@ export interface AdminNavItem {
    */
   anyOf?: Array<{ module: string; access?: 'read' | 'write' }>;
   params?: Record<string, string | number>;
+  /**
+   * Keep the route but drop it from the rail/palette: used for a screen that is
+   * a drill-down of another one (`/admin/metrics` lives inside «آمار و متریک»),
+   * so the menu stops listing two entries for one job.
+   */
+  hidden?: boolean;
 }
 
 export interface AdminNavGroup {
@@ -35,34 +41,59 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
   {
     id: 'overview',
     titleKey: 'adminNavOverview',
-    items: [{ id: 'dashboard', labelKey: 'adminTitle', href: '/admin' }],
+    items: [
+      { id: 'dashboard', labelKey: 'adminTitle', href: '/admin' },
+      // One entry for analytics: the totals board and the ops/metrics board are
+      // the same job, and the metrics route is linked from inside the page.
+      { id: 'analytics', labelKey: 'adminNavAnalytics', href: '/admin/analytics', module: 'analytics' },
+      { id: 'metrics', labelKey: 'adminNavMetrics', href: '/admin/metrics', module: 'analytics', hidden: true },
+    ],
   },
   {
-    id: 'sections',
-    titleKey: 'adminNavSections',
+    id: 'content',
+    titleKey: 'adminNavContent',
     items: [
-      { id: 'analytics', labelKey: 'analyticsTitle', href: '/admin/analytics', module: 'analytics' },
-      { id: 'sources', labelKey: 'sourcesTitle', href: '/admin/sources', module: 'sources' },
-      { id: 'downloads', labelKey: 'downloadsTitle', href: '/admin/downloads', module: 'downloads' },
-      { id: 'flags', labelKey: 'flagsTitle', href: '/admin/config', module: 'config' },
-      { id: 'branding', labelKey: 'adminNavBranding', href: '/admin/branding', module: 'config' },
-      { id: 'keys', labelKey: 'keysTitle', href: '/admin/keys', module: 'keys' },
-      { id: 'webhooks', labelKey: 'webhooksTitle', href: '/admin/webhooks', module: 'webhooks' },
-      { id: 'users', labelKey: 'adminNavUsers', href: '/admin/users', module: 'users' },
       // Track editing, quarantine and track/playlist creation are one screen.
       { id: 'edits', labelKey: 'editTracks', href: '/admin/tracks', module: 'tracks', anyOf: [{ module: 'ingest', access: 'write' }] },
       { id: 'artists', labelKey: 'adminNavArtists', href: '/admin/artists', module: 'tracks' },
       { id: 'dups', labelKey: 'adminNavDuplicates', href: '/admin/duplicates', module: 'tracks' },
-      { id: 'approvals', labelKey: 'adminNavApprovals', href: '/admin/approvals', module: 'config' },
+      // What the catalogue is missing, with a one-click repair for each gap.
+      { id: 'health', labelKey: 'adminNavHealth', href: '/admin/health', module: 'tracks' },
       // Auto-playlist rules live under the same permission as the track editor:
       // the API gates the whole module with `tracks:write`.
       { id: 'rules', labelKey: 'rulePlaylistsTitle', href: '/admin/rules', module: 'tracks', write: true },
-      { id: 'backups', labelKey: 'adminNavBackups', href: '/admin/backups', module: 'backup' },
       { id: 'podcasts', labelKey: 'adminNavPodcasts', href: '/admin/podcasts', module: 'ingest' },
-      { id: 'jobs', labelKey: 'adminNavJobs', href: '/admin/jobs', module: 'jobs' },
-      { id: 'metrics', labelKey: 'adminNavMetrics', href: '/admin/metrics', module: 'analytics' },
       { id: 'comments', labelKey: 'adminNavComments', href: '/admin/comments', module: 'tracks' },
+    ],
+  },
+  {
+    id: 'ingest',
+    titleKey: 'adminNavIngest',
+    items: [
+      { id: 'sources', labelKey: 'sourcesTitle', href: '/admin/sources', module: 'sources' },
+      { id: 'downloads', labelKey: 'downloadsTitle', href: '/admin/downloads', module: 'downloads' },
+      { id: 'jobs', labelKey: 'adminNavJobs', href: '/admin/jobs', module: 'jobs' },
+    ],
+  },
+  {
+    id: 'community',
+    titleKey: 'adminNavCommunity',
+    items: [
+      { id: 'users', labelKey: 'adminNavUsers', href: '/admin/users', module: 'users' },
       { id: 'rooms', labelKey: 'adminNavRooms', href: '/admin/rooms', module: 'users' },
+    ],
+  },
+  {
+    id: 'system',
+    titleKey: 'adminNavSystem',
+    items: [
+      { id: 'settings', labelKey: 'adminNavSettings', href: '/admin/settings', module: 'config' },
+      { id: 'flags', labelKey: 'flagsTitle', href: '/admin/config', module: 'config' },
+      { id: 'branding', labelKey: 'adminNavBranding', href: '/admin/branding', module: 'config' },
+      { id: 'approvals', labelKey: 'adminNavApprovals', href: '/admin/approvals', module: 'config' },
+      { id: 'keys', labelKey: 'keysTitle', href: '/admin/keys', module: 'keys' },
+      { id: 'webhooks', labelKey: 'webhooksTitle', href: '/admin/webhooks', module: 'webhooks' },
+      { id: 'backups', labelKey: 'adminNavBackups', href: '/admin/backups', module: 'backup' },
       { id: 'audit', labelKey: 'adminNavAudit', href: '/admin/audit', module: 'audit' },
     ],
   },

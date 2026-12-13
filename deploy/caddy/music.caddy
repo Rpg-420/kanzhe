@@ -1,0 +1,66 @@
+m.jamio.ir {
+	encode zstd gzip
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(self), geolocation=()"
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+	}
+
+	handle /aCCqFgRj0CcKxO.txt {
+		header Content-Type "text/plain; charset=utf-8"
+		respond "aCCqFgRj0CcKxO" 200
+	}
+
+	handle /downloads/* {
+		root * /music
+		file_server
+	}
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:4001 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3100
+	}
+}
+
+http://edge14.843445.ir.cdn.ir, https://edge14.843445.ir.cdn.ir, http://jmo.425015.ir.cdn.ir, https://jmo.425015.ir.cdn.ir {
+	tls internal
+
+	handle /aCCqFgRj0CcKxO.txt {
+		header Content-Type "text/plain; charset=utf-8"
+		respond "aCCqFgRj0CcKxO" 200
+	}
+	handle /downloads/* {
+		root * /music
+		header Cache-Control "public, max-age=3600"
+		file_server
+	}
+	handle /api/v1/discover/* {
+		reverse_proxy 127.0.0.1:4001 {
+			flush_interval -1
+		}
+	}
+	handle /api/v1/stream/* {
+		reverse_proxy 127.0.0.1:4001 {
+			flush_interval -1
+		}
+	}
+	handle /api/v1/covers/* {
+		reverse_proxy 127.0.0.1:4001
+	}
+	handle /api/v1/media/* {
+		reverse_proxy 127.0.0.1:4001 {
+			flush_interval -1
+		}
+	}
+	handle /api/v1/health {
+		reverse_proxy 127.0.0.1:4001
+	}
+}

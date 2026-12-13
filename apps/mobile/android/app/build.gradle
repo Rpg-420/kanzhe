@@ -2,6 +2,17 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
+// TEMPORARY (remove after the build): an external scanner on this machine keeps a
+// handle on app/build/outputs/apk/release/app-release.apk, which makes Gradle's
+// packageRelease fail with "Device or resource busy". Pointing the module's build
+// directory elsewhere sidesteps the lock without touching the locked file.
+if (System.getenv('JAMIO_BUILD_DIR')) {
+    layout.buildDirectory = file(System.getenv('JAMIO_BUILD_DIR'))
+}
+
+import groovy.json.JsonSlurper
+def appJson = new JsonSlurper().parse(file('../../app.json'))
+
 def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
 
 /**
@@ -67,6 +78,22 @@ react {
 def enableProguardInReleaseBuilds = (findProperty('android.enableProguardInReleaseBuilds') ?: false).toBoolean()
 
 /**
+ * Release signing credentials. Each value can come from gradle.properties or
+ * from an environment variable (handy on CI). A release build without all four
+ * fails loudly below — it must never silently fall back to the debug key.
+ */
+def releaseEnv = { String key ->
+  def value = System.getenv(key) ?: findProperty(key)
+  def trimmed = value?.toString()?.trim()
+  return trimmed ? trimmed : null
+}
+def releaseStoreFile = releaseEnv('JAMIO_RELEASE_STORE_FILE')
+def releaseStorePassword = releaseEnv('JAMIO_RELEASE_STORE_PASSWORD')
+def releaseKeyAlias = releaseEnv('JAMIO_RELEASE_KEY_ALIAS')
+def releaseKeyPassword = releaseEnv('JAMIO_RELEASE_KEY_PASSWORD')
+def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+/**
  * The preferred build flavor of JavaScriptCore (JSC)
  *
  * For example, to use the international variant, you can use:
@@ -87,11 +114,26 @@ android {
 
     namespace 'ir.jamiomusic.mobile'
     defaultConfig {
-        applicationId 'ir.jamiomusic.mobile'
+        applicationId 'ir.kanzhe.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        versionCode (appJson.expo.android.versionCode as int)
+        versionName appJson.expo.version.toString()
+    }
+    /*
+     * One universal APK is ~68 MB, and on several phones the installer simply sat
+     * on «Installing…» for minutes — the package is dominated by native libs for
+     * ABIs the device does not use. Ship per-ABI packages instead: arm64-v8a is
+     * roughly half the size, so the install is quick, and `universalApk` stays as
+     * the fallback for anything unusual.
+     */
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a'
+            universalApk true
+        }
     }
     signingConfigs {
         debug {
@@ -100,15 +142,26 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // Only declared when every credential is present, so a debug build never
+        // needs a release keystore and a release build can never use the debug key.
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+                v1SigningEnabled true
+                v2SigningEnabled true
+                enableV3Signing true
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            if (hasReleaseSigning) signingConfig signingConfigs.release
             shrinkResources (findProperty('android.enableShrinkResourcesInReleaseBuilds')?.toBoolean() ?: false)
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
@@ -148,6 +201,13 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+
+    // Native playback service (Media3). Audio must live in a MediaSessionService,
+    // not in the React instance: the activity is destroyed when the task is swiped
+    // away, which is exactly what used to kill the stream while the notification
+    // still claimed playback was running. See docs/PLAYBACK-SERVICE-PLAN.md.
+    implementation "androidx.media3:media3-exoplayer:1.4.1"
+    implementation "androidx.media3:media3-session:1.4.1"
 
     def isGifEnabled = (findProperty('expo.gif.enabled') ?: "") == "true";
     def isWebpEnabled = (findProperty('expo.webp.enabled') ?: "") == "true";

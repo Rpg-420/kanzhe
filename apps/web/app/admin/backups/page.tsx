@@ -134,7 +134,7 @@ export default function BackupsPage() {
             <tbody>{backups.map((b) => (
               <tr key={b.name}>
                 <td style={{ ...td, direction: 'ltr' }}>{b.name}</td>
-                <td style={td}>{num(Math.max(1, Math.round(b.bytes / 1024)))} KB</td>
+                <td style={td} className="adm-mono">{(Math.max(1, Math.round(b.bytes / 1024))).toLocaleString('en-US')} KB</td>
                 <td style={td}>{dateTime(b.createdAt)}</td>
                 <td style={td}>
                   <button style={btnGhost} onClick={() => void downloadBackup(b.name)}>{tr('download')}</button>{' '}

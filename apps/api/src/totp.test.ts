@@ -148,5 +148,5 @@ test('buildOtpauthUri reflects non-default options and has safe defaults', () =>
   assert.equal(params.get('algorithm'), 'SHA256');
   assert.equal(params.get('digits'), '8');
   assert.equal(params.get('period'), '60');
-  assert.ok(uri.includes('otpauth://totp/Jamio%20Music%3Aaccount'));
+  assert.ok(uri.includes('otpauth://totp/Kanzhe%20Radio%3Aaccount'));
 });

@@ -11,10 +11,11 @@ import {
   Text,
   View,
 } from 'react-native';
+import { FONT } from './ui/tokens';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import type { Track } from '@jamiomusic/core';
-import { useAppLang } from './i18n';
+import { directionStyle, useAppLang } from './i18n';
 import { useAppTheme, type Theme } from './theme';
 
 export function RecapModal({
@@ -34,12 +35,14 @@ export function RecapModal({
   followedCount: number;
   onClose: () => void;
 }) {
-  const { lang, rowDir, m, num, text } = useAppLang();
+  const { lang, isRTL, rowDir, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const stats = useMemo(() => {
     const likedTracks = tracks.filter((t) => likedIds.includes(t.id));
-    const source = likedTracks.length > 0 ? likedTracks : tracks;
+    // No likes yet means no personal recap — the catalogue fallback used to show a
+    // brand-new listener someone else's top artist and genre.
+    const source = likedTracks;
     const artistCounts = new Map<string, number>();
     const genreCounts = new Map<string, number>();
     for (const t of source) {
@@ -54,12 +57,12 @@ export function RecapModal({
   async function shareRecap() {
     const msg =
       lang === 'fa'
-        ? `🎧 ${m.recapTitle} - ${text(displayName)}:\n` +
+        ? `${m.recapTitle} - ${text(displayName)}:\n` +
           `• ${m.topArtist}: ${text(stats.topArtist)}\n` +
           `• ${m.topGenre}: ${text(stats.topGenre)}\n` +
           `• ${m.likedStat}: ${num(stats.likedCount)}\n` +
           `• ${m.playlistStat}: ${num(playlistCount)}`
-        : `🎧 ${text(displayName)}'s ${m.recapTitle} on Jamio Music:\n` +
+        : `${text(displayName)}'s ${m.recapTitle} on Kanzhe Radio:\n` +
           `• ${m.topArtist}: ${text(stats.topArtist)}\n` +
           `• ${m.topGenre}: ${text(stats.topGenre)}\n` +
           `• ${m.likedStat}: ${num(stats.likedCount)}\n` +
@@ -69,7 +72,7 @@ export function RecapModal({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, directionStyle(isRTL)]}>
         <LinearGradient colors={[theme.accentSoft, theme.card, theme.bg]} style={styles.card}>
           <View style={[styles.topRow, { flexDirection: rowDir }]}>
             <Pressable onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
@@ -80,6 +83,13 @@ export function RecapModal({
           </View>
 
           <Text style={styles.subtitle}>{text(displayName)}</Text>
+          {stats.likedCount === 0 && (
+            <Text style={styles.subtitle}>
+              {lang === 'fa'
+                ? 'برای این‌که خلاصهٔ سلیقه‌ات ساخته شود، چند ترک را لایک کن.'
+                : 'Like a few tracks and your personal recap will appear here.'}
+            </Text>
+          )}
 
           <View style={[styles.grid, { flexDirection: rowDir }]}>
             <View style={styles.statBox}>
@@ -129,8 +139,8 @@ const createStyles = (theme: Theme) => StyleSheet.create({
     gap: 16,
   },
   topRow: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' },
-  title: { color: theme.fg, fontSize: 16, fontWeight: '800' },
-  subtitle: { color: theme.accent, fontSize: 18, fontWeight: '800', textAlign: 'center' },
+  title: { color: theme.fg, fontSize: 16, fontFamily: FONT.black },
+  subtitle: { color: theme.accent, fontSize: 18, fontFamily: FONT.black, textAlign: 'center' },
   grid: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 10 },
   statBox: {
     width: '48%',
@@ -140,8 +150,8 @@ const createStyles = (theme: Theme) => StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  statVal: { color: theme.fg, fontSize: 20, fontWeight: '800' },
-  statValSmall: { color: theme.fg, fontSize: 15, fontWeight: '800' },
+  statVal: { color: theme.fg, fontSize: 20, fontFamily: FONT.black },
+  statValSmall: { color: theme.fg, fontSize: 15, fontFamily: FONT.black },
   statLabel: { color: theme.muted, fontSize: 11 },
   heroArtist: {
     backgroundColor: theme.accentSoft,
@@ -150,8 +160,8 @@ const createStyles = (theme: Theme) => StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  heroLabel: { color: theme.accent, fontSize: 12, fontWeight: '700' },
-  heroName: { color: theme.fg, fontSize: 19, fontWeight: '800' },
+  heroLabel: { color: theme.accent, fontSize: 12, fontFamily: FONT.bold },
+  heroName: { color: theme.fg, fontSize: 19, fontFamily: FONT.black },
   shareBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -161,5 +171,5 @@ const createStyles = (theme: Theme) => StyleSheet.create({
     paddingVertical: 13,
     borderRadius: 12,
   },
-  shareText: { color: theme.onAccent, fontSize: 14, fontWeight: '800' },
+  shareText: { color: theme.onAccent, fontSize: 14, fontFamily: FONT.black },
 });

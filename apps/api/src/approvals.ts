@@ -108,7 +108,10 @@ export async function registerApprovalRoutes(app: FastifyInstance) {
 
   /** List decisions, newest first. Defaults to the pending queue (the action list). */
   app.get('/api/v1/admin/approvals', async (req, reply) => {
-    if (!(await requirePermission(req, APPROVAL_MODULE, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    // Reading the queue is a read; only deciding needs `write`. Requiring write
+    // here locked every non-superadmin (an editor holds `config:read`) out of the
+    // action list while `write` still implies `read` for the deciders.
+    if (!(await requirePermission(req, APPROVAL_MODULE, 'read'))) return reply.code(403).send({ error: 'unauthorized' });
     const query = (req.query ?? {}) as { status?: unknown; limit?: unknown; offset?: unknown };
     const status = parseApprovalStatus(query.status);
     const { take, skip } = approvalPage(query);

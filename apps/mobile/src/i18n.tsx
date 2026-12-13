@@ -1,5 +1,5 @@
 /**
- * Strict Bilingual Localization & RTL/LTR Context for Jamio Music Mobile.
+ * Strict Bilingual Localization & RTL/LTR Context for Kanzhe Radio Mobile.
  * Separates Persian (fa, RTL) and English (en, LTR) completely with zero mixing.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
@@ -12,7 +12,7 @@ const LANG_KEY = 'jm_app_lang';
 
 const STRINGS = {
   fa: {
-    brand: 'جامیو موزیک',
+    brand: 'کانژه',
     preparingStream: 'در حال آماده‌سازی…',
     morning: 'صبح بخیر',
     afternoon: 'عصر بخیر',
@@ -34,6 +34,10 @@ const STRINGS = {
     moodChill: 'آرامش',
     moodDrive: 'جاده',
     moodParty: 'مهمانی',
+    moodCafe: 'کافه',
+    moodRain: 'باران',
+    moodSleep: 'خواب',
+    moodFocus: 'تمرکز',
     trendingWeek: 'داغ‌ترین‌های هفته',
     smartPlaylists: 'پلی‌لیست‌های هوشمند',
     newAlbums: 'تازه‌ترین آلبوم‌ها',
@@ -114,7 +118,7 @@ const STRINGS = {
     close: 'بستن',
   },
   en: {
-    brand: 'Jamio Music',
+    brand: 'Kanzhe Radio',
     preparingStream: 'Preparing…',
     morning: 'Good morning',
     afternoon: 'Good afternoon',
@@ -136,6 +140,10 @@ const STRINGS = {
     moodChill: 'Chill',
     moodDrive: 'Drive',
     moodParty: 'Party',
+    moodCafe: 'Cafe',
+    moodRain: 'Rain',
+    moodSleep: 'Sleep',
+    moodFocus: 'Focus',
     trendingWeek: 'Trending This Week',
     smartPlaylists: 'Smart Playlists',
     newAlbums: 'New Albums',

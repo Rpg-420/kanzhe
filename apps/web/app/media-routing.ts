@@ -27,16 +27,24 @@ export interface RoutingConfig {
   mode: PlaybackMode;
   /** Hosts that must still go through the gateway when `mode` is `direct`. */
   hosts: string[];
+  /** Optional CDN origin dedicated to streaming and downloading audio. */
+  streamCdnUrl: string | null;
 }
 
 interface ConfigPayload {
   mediaRouting?: { hosts?: unknown; mode?: unknown };
+  streamCdnUrl?: unknown;
 }
 
 /** How stale the table may get before a focus event refetches it. */
 const REVALIDATE_MS = 60_000;
 
-const FALLBACK: RoutingConfig = { mode: 'proxy', hosts: [] };
+function readEnvCdn(): string | null {
+  const raw = (process.env.NEXT_PUBLIC_STREAM_CDN_URL ?? '').trim().replace(/\/+$/, '');
+  return /^https?:\/\//i.test(raw) ? raw : null;
+}
+
+const FALLBACK: RoutingConfig = { mode: 'proxy', hosts: [], streamCdnUrl: readEnvCdn() };
 
 let cached: RoutingConfig | null = null;
 let inflight: Promise<RoutingConfig> | null = null;
@@ -45,16 +53,28 @@ let lastLoadedAt = 0;
 function readRouting(payload: ConfigPayload | null): RoutingConfig {
   const hosts = payload?.mediaRouting?.hosts;
   const mode = payload?.mediaRouting?.mode;
+  const rawCdn = typeof payload?.streamCdnUrl === 'string' ? payload.streamCdnUrl.trim().replace(/\/+$/, '') : '';
   return {
     mode: mode === 'direct' ? 'direct' : 'proxy',
     hosts: Array.isArray(hosts)
       ? normaliseRoutingHosts(hosts.filter((h): h is string => typeof h === 'string'))
       : [],
+    streamCdnUrl: /^https?:\/\//i.test(rawCdn) ? rawCdn : readEnvCdn(),
   };
 }
 
 function same(a: RoutingConfig, b: RoutingConfig): boolean {
-  return a.mode === b.mode && a.hosts.length === b.hosts.length && a.hosts.every((h, i) => h === b.hosts[i]);
+  return (
+    a.mode === b.mode &&
+    a.streamCdnUrl === b.streamCdnUrl &&
+    a.hosts.length === b.hosts.length &&
+    a.hosts.every((h, i) => h === b.hosts[i])
+  );
+}
+
+/** Last known dedicated stream/download CDN origin (null when using API origin). */
+export function cachedStreamCdn(): string | null {
+  return cached?.streamCdnUrl ?? readEnvCdn();
 }
 
 /** The last known table, or null before the first successful read. */

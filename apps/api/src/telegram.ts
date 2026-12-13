@@ -16,6 +16,7 @@ import { prisma } from './db';
 import { hashApiKey, userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { trackSearchArms } from './lib/search-core';
+import { openSecretSafe } from './lib/secrets';
 
 /**
  * One-time link tokens for the REST mirror. The bot issues a token inside the
@@ -54,6 +55,57 @@ export function readChatLinkToken(token: string, secret = linkSecret(), now = Da
   if (typeof data.chatId !== 'string' || !data.chatId) return null;
   if (typeof data.exp !== 'number' || data.exp <= now) return null;
   return { chatId: data.chatId, mac, exp: data.exp };
+}
+
+/**
+ * The bot token, resolved the way the webhook resolves it: environment first,
+ * then the `auth.telegramBotToken` admin setting, so a self-hosted install can
+ * rotate the token without a redeploy.
+ */
+export async function resolveBotToken(): Promise<string> {
+  // An explicitly present variable wins even when it is empty: setting
+  // `TELEGRAM_BOT_TOKEN=` is how an operator turns the bot off without deleting
+  // the stored token, and it is the only way a test can pin "no token" on a
+  // machine whose database already holds one.
+  if ('TELEGRAM_BOT_TOKEN' in process.env) return (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const env = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (env) return env;
+  const row = await prisma.config.findUnique({ where: { key: 'auth.telegramBotToken' } }).catch(() => null);
+  // Rows written since the token became a sealed secret open here; a value that
+  // will not open (key rotated away) reads as "no token" rather than as garbage.
+  return (openSecretSafe(row?.value) ?? '').trim();
+}
+
+/**
+ * Sends one HTML message through the bot and reports whether Telegram accepted
+ * it. A missing token or an unreachable Telegram returns `false` instead of
+ * throwing: the callers are a webhook (which must always ack) and password
+ * recovery (which must never reveal whether delivery worked).
+ */
+export async function sendTelegramMessage(
+  chatId: string | number,
+  text: string,
+  opts: { disablePreview?: boolean } = {},
+): Promise<boolean> {
+  if (chatId === undefined || chatId === null || !String(chatId).trim() || !text) return false;
+  const botToken = await resolveBotToken();
+  if (!botToken) return false;
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: opts.disablePreview ?? false,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -454,5 +506,102 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
       return reply.code(404).send({ error: res.detail });
     }
     return { ok: true, track: res.track, position: res.position, alreadyQueued: res.alreadyQueued };
+  });
+
+  /**
+   * Telegram Bot Webhook — supports Inline Search (`@JamioMusicBot query`) and
+   * direct chat `/start` + `/search <query>` commands.
+   */
+  app.post('/api/v1/telegram/webhook', async (req, reply) => {
+    const secret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+    if (!secret) {
+      // An unset secret used to mean "open to the world": anyone could POST forged
+      // updates and drive bot replies / catalogue searches. Refuse in production;
+      // local development keeps working without configuration.
+      if (process.env.NODE_ENV === 'production') {
+        return reply.code(403).send({ error: 'webhook secret not configured' });
+      }
+    } else if (req.headers['x-telegram-bot-api-secret-token'] !== secret) {
+      return reply.code(403).send({ error: 'forbidden' });
+    }
+    const update = (req.body ?? {}) as {
+      inline_query?: { id?: string; query?: string };
+      message?: { chat?: { id?: number | string }; text?: string };
+    };
+    const botToken = await resolveBotToken();
+    if (!botToken) return { ok: true };
+    const origin = (process.env.PUBLIC_ORIGIN || 'https://kanzhe.ir').replace(/\/$/, '');
+
+    const inlineId = update.inline_query?.id;
+    if (inlineId) {
+      const q = (update.inline_query?.query ?? '').trim();
+      const tracks = await prisma.track.findMany({
+        where: q
+          ? {
+              hiddenFromPublic: false,
+              OR: [
+                { title: { contains: q, mode: 'insensitive' } },
+                { artistName: { contains: q, mode: 'insensitive' } },
+              ],
+            }
+          : undefined,
+        take: 10,
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, slug: true, title: true, artistName: true, coverUrl: true },
+      });
+      const results = tracks.map((t) => {
+        const trackUrl = `${origin}/track/${encodeURIComponent(t.slug || t.id)}`;
+        return {
+          type: 'article',
+          id: t.id,
+          title: t.title,
+          description: t.artistName,
+          ...(t.coverUrl && t.coverUrl.startsWith('http') ? { thumbnail_url: t.coverUrl } : {}),
+          input_message_content: {
+            message_text: `🎵 <b>${t.title.replace(/[<>&]/g, '')}</b>\n🎤 ${t.artistName.replace(/[<>&]/g, '')}\n\n🔗 <a href="${trackUrl}">پخش در Kanzhe Radio</a>`,
+            parse_mode: 'HTML',
+          },
+        };
+      });
+      await fetch(`https://api.telegram.org/bot${botToken}/answerInlineQuery`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inline_query_id: inlineId, results, cache_time: 60 }),
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => undefined);
+      return { ok: true };
+    }
+
+    const chatId = update.message?.chat?.id;
+    const text = update.message?.text;
+    const parsed = parseCommand(text);
+    if (chatId !== undefined && parsed) {
+      let replyText = '';
+      if (parsed.command === 'start') {
+        replyText = `به ربات رسمی <b>Kanzhe Radio</b> خوش آمدید!\n\n• در هر چت می‌توانید بنویسید: <code>@JamioMusicBot نام آهنگ</code>\n• یا همین‌جا بفرستید: <code>/search نام آهنگ</code>\n• رمز را فراموش کرده‌اید؟ در صفحه ورود سایت «بازیابی رمز» را بزنید؛ کد راه‌اندازی مجدد همین‌جا می‌آید.\n• ورود به سایت: ${origin}`;
+      } else if (parsed.command === 'search') {
+        if (!parsed.args) {
+          replyText = 'نام آهنگ یا خواننده را بعد از <code>/search</code> بنویسید.';
+        } else {
+          const hits = await prisma.track.findMany({
+            where: {
+              hiddenFromPublic: false,
+              OR: [
+                { title: { contains: parsed.args, mode: 'insensitive' } },
+                { artistName: { contains: parsed.args, mode: 'insensitive' } },
+              ],
+            },
+            take: 5,
+            orderBy: { createdAt: 'desc' },
+            select: { id: true, slug: true, title: true, artistName: true },
+          });
+          replyText = hits.length > 0
+            ? hits.map((t, i) => `${i + 1}. <b>${t.title.replace(/[<>&]/g, '')}</b> — ${t.artistName.replace(/[<>&]/g, '')}\n🔗 ${origin}/track/${encodeURIComponent(t.slug || t.id)}`).join('\n\n')
+            : `نتیجه‌ای برای «${parsed.args.replace(/[<>&]/g, '')}» پیدا نشد.`;
+        }
+      }
+      if (replyText) await sendTelegramMessage(chatId, replyText);
+    }
+    return { ok: true };
   });
 }

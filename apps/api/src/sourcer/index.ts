@@ -9,10 +9,11 @@
 import { prisma } from '../db';
 import { probeStreamDetails, slugify } from '../lib';
 import { fetchHtml, fetchHtmlDetailed } from './fetch-html';
-import { buildTrackSearchText } from '../lib/search-core';
+import { buildTrackSearchText, foldConsonants } from '../lib/search-core';
 import { fulfilDownloadTasks } from '../downloads';
 import { dispatchWebhooks } from '../webhooks';
 import { auditFromReq } from '../audit';
+import { resolveAndMirrorCover } from '../covers';
 import {
   SOURCES,
   rjStream,
@@ -93,7 +94,11 @@ export function ingestEventForStatus(status: string): IngestEvent {
 export function runStatus(seen: number, saved: number, failed: number, timedOut = false, prior = 'COMPLETED'): string {
   if (prior === 'FAILED') return 'FAILED';
   if (timedOut && saved === 0) return 'FAILED';
-  if (seen > 0 && (saved < seen || failed > 0 || timedOut)) return 'PARTIAL';
+  // A crawl that saw nothing changed nothing: reporting COMPLETED for it is a
+  // false success (a broken selector then looks like an empty catalogue) and it
+  // also kept a dead source out of the breaker.
+  if (seen === 0) return failed > 0 ? 'FAILED' : 'PARTIAL';
+  if (saved < seen || failed > 0 || timedOut) return 'PARTIAL';
   return 'COMPLETED';
 }
 
@@ -156,11 +161,11 @@ export async function persist(opts: {
       a = await db.artist.create({ data: { name: artist, slug: baseSlug, avatarUrl: opts.coverUrl ?? null } });
     } catch (err) {
       if ((err as { code?: string }).code !== 'P2002') throw err;
-      // Two different display names can slugify to the same slug. Reuse the
-      // owner of that slug, or append a short suffix — never silently drop the
-      // track because an artist insert collided.
+      // Two different display names can slugify to the same slug. Only reuse
+      // the owner when the names match; otherwise append a short suffix so
+      // unrelated artists are never merged by slug collision.
       const owner = await db.artist.findFirst({ where: { slug: baseSlug } });
-      if (owner) a = owner;
+      if (owner && owner.name.toLowerCase() === artist.toLowerCase()) a = owner;
       else {
         for (let attempt = 2; attempt <= 10 && !a; attempt += 1) {
           try {
@@ -178,23 +183,51 @@ export async function persist(opts: {
 
   // Defensive: a source that forgets to decode leaves "&amp;" in the catalogue,
   // where it poisons artist lookups and every URL built from the name.
-  const normalizedTitle = decodeEntities(title).trim();
-  const normalizedArtist = decodeEntities(artist).trim();
+  // Also strip trailing bitrate suffixes ("- 128", "(320)") and normalize NBSP
+  // so crawlers don't create duplicate rows for the same song.
+  const normalizedTitle = decodeEntities(title)
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s*[-–—([]\s*(?:128|192|256|320)\s*(?:kbps)?\s*[)\]]?\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const normalizedArtist = decodeEntities(artist).replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
+  const resolvedCover = !deps.db
+    ? (await resolveAndMirrorCover(opts.coverUrl, normalizedArtist, normalizedTitle, 6000).catch(() => null)) ?? opts.coverUrl ?? null
+    : (opts.coverUrl ?? null);
+  if (resolvedCover && !a.avatarUrl && !deps.db) {
+    void db.artist.update({ where: { id: a.id }, data: { avatarUrl: resolvedCover } }).catch(() => undefined);
+  }
   const baseSlug = slugify(`${normalizedArtist}-${normalizedTitle}`, source.slice(0, 4));
   const searchText = buildTrackSearchText(normalizedTitle, normalizedArtist);
+  const searchFold = foldConsonants(`${normalizedTitle} ${normalizedArtist}`);
   // Identity is `@@unique([title, artistName])`, not the slug: upserting by slug
   // let two spellings of the same song create two rows and made a slug collision
   // abort the whole run.
   // The fields an existing row must inherit when we re-encounter the same item.
   const refresh = {
     streamUrl,
-    ...(opts.coverUrl ? { coverUrl: opts.coverUrl } : {}),
+    ...(resolvedCover ? { coverUrl: resolvedCover } : {}),
     sourceUrl: opts.sourceUrl ?? null,
     hasMeasuredStream: true,
     searchText,
+    searchFold,
     ...(duration > 0 ? { duration } : {}),
   };
-  const identity = { title_artistName: { title: normalizedTitle, artistName: normalizedArtist } };
+  const existingCi = typeof (db.track as { findFirst?: unknown }).findFirst === 'function'
+    ? await db.track.findFirst({
+      where: {
+        title: { equals: normalizedTitle, mode: 'insensitive' },
+        artistName: { equals: normalizedArtist, mode: 'insensitive' },
+      },
+      select: { title: true, artistName: true },
+    })
+    : null;
+  const identity = {
+    title_artistName: {
+      title: existingCi?.title ?? normalizedTitle,
+      artistName: existingCi?.artistName ?? normalizedArtist,
+    },
+  };
 
   /**
    * A P2002 is not always the slug. Re-importing the same upstream item (same
@@ -225,7 +258,7 @@ export async function persist(opts: {
       genre: opts.genre ?? null,
       releaseYear: opts.releaseYear ?? null,
       duration,
-      coverUrl: opts.coverUrl ?? null,
+      coverUrl: resolvedCover,
       streamUrl,
       qualityBitrate: opts.bitrate ?? 320,
       source,
@@ -233,6 +266,7 @@ export async function persist(opts: {
       sourceUrl: opts.sourceUrl ?? null,
       hasMeasuredStream: true,
       searchText,
+      searchFold,
     },
   }).catch(async (err: { code?: string }) => {
     if (err?.code !== 'P2002') throw err;
@@ -249,7 +283,7 @@ export async function persist(opts: {
         title: normalizedTitle,
         artistName: normalizedArtist,
         artistId: a.id,
-        coverUrl: opts.coverUrl ?? null,
+        coverUrl: resolvedCover,
         streamUrl,
         qualityBitrate: opts.bitrate ?? 320,
         source,
@@ -257,6 +291,7 @@ export async function persist(opts: {
         sourceUrl: opts.sourceUrl ?? null,
         hasMeasuredStream: true,
         searchText,
+        searchFold,
       },
     }).catch(async (retryErr: { code?: string }) => {
       if (retryErr?.code !== 'P2002') throw retryErr;
@@ -397,25 +432,23 @@ export async function runSource(key: string, limit = DEFAULT_LIMIT, deps?: Crawl
     // benign double-click as an internal error (see sourceRunHttpStatus).
     return alreadyRunning(`منبع «${key}» همین حالا در حال اجراست`);
   }
-  // The local Set only protects one process. A second replica has its own Set,
-  // so also check the shared ledger: a RUNNING row inside the stale window is
-  // proof that someone is already crawling this source. The stale-row watchdog
-  // closes orphans, so a crash cannot block the source forever.
-  try {
-    const db = deps?.db ?? prisma;
-    const active = await db.ingestJob.count({
-      where: {
-        source: key,
-        status: 'RUNNING',
-        createdAt: { gte: new Date(Date.now() - crawlerTuning.staleRunMs) },
-      },
-    });
-    if (active > 0) return alreadyRunning(`منبع «${key}» در نسخه دیگری در حال اجراست`);
-  } catch {
-    // A ledger outage must not stop a legitimate run; the local guard still holds.
-  }
+  // Claim the in-process slot synchronously before any `await` so concurrent
+  // triggers in this replica cannot race past `runningSources.has(key)`.
   runningSources.add(key);
   try {
+    try {
+      const db = deps?.db ?? prisma;
+      const active = await db.ingestJob.count({
+        where: {
+          source: key,
+          status: 'RUNNING',
+          createdAt: { gte: new Date(Date.now() - crawlerTuning.staleRunMs) },
+        },
+      });
+      if (active > 0) return alreadyRunning(`منبع «${key}» در نسخه دیگری در حال اجراست`);
+    } catch {
+      // A ledger outage must not stop a legitimate run; the local guard still holds.
+    }
     return await runSourceWithBreaker(sourceBreakers, (k, l) => runSourceInner(k, l, deps), key, clampLimit(limit));
   } finally {
     runningSources.delete(key);

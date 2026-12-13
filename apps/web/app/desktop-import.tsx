@@ -41,7 +41,7 @@ export default function DesktopImport() {
   const onImport = useCallback(async () => {
     const invoke = tauriInvoke();
     if (!invoke) {
-      setMessage('وارد کردن پوشه فقط در اپلیکیشن دسکتاپ جامیو موجود است.');
+      setMessage('وارد کردن پوشه فقط در اپلیکیشن دسکتاپ کانژه موجود است.');
       return;
     }
     setBusy(true);

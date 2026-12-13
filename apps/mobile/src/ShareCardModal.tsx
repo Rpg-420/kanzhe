@@ -10,11 +10,12 @@ import {
   Text,
   View,
 } from 'react-native';
+import { FONT } from './ui/tokens';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import type { Track } from '@jamiomusic/core';
 import { CoverArt } from './CoverArt';
-import { useAppLang } from './i18n';
+import { directionStyle, useAppLang } from './i18n';
 import { normalizePersian } from './persian';
 import { useAppTheme, type Theme } from './theme';
 
@@ -39,26 +40,28 @@ export function ShareCardModal({
   onClose: () => void;
 }) {
   const { theme } = useAppTheme();
-  const { rowDir, alignStart } = useAppLang();
+  const { lang, isRTL, rowDir, alignStart } = useAppLang();
   const styles = useMemo(() => createStyles(theme, rowDir, alignStart), [theme, rowDir, alignStart]);
   const [themeIdx, setThemeIdx] = useState(0);
   const palette = CARD_THEMES[themeIdx] ?? CARD_THEMES[0]!;
 
   async function handleShare() {
     const quote = lyricLine ? `\n«${normalizePersian(lyricLine)}»\n` : '\n';
-    const message = `🎵 ${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}${quote}در Jamio Music بشنو:\njamiomusic://track/${track.id}`;
+    const message = `${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}${quote}در Kanzhe Radio بشنو:\nkanzhe://track/${track.id}`;
     await Share.share({ message }).catch(() => {});
   }
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <View style={[styles.backdrop, directionStyle(isRTL)]}>
         <View style={styles.sheet}>
           <View style={styles.topRow}>
             <Pressable onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
               <Ionicons name="close" size={22} color={theme.fg} />
             </Pressable>
-            <Text style={styles.sheetTitle}>کارت استوری اشتراک‌گذاری</Text>
+            <Text style={styles.sheetTitle}>
+              {lang === 'fa' ? 'کارت استوری اشتراک‌گذاری' : 'Share Story Card'}
+            </Text>
             <View style={{ width: 22 }} />
           </View>
 
@@ -77,7 +80,7 @@ export function ShareCardModal({
             </Text>
             <View style={styles.brandRow}>
               <Ionicons name="musical-notes" size={14} color={theme.accent} />
-              <Text style={styles.brandText}>Jamio Music</Text>
+              <Text style={styles.brandText}>Kanzhe Radio</Text>
             </View>
           </LinearGradient>
 
@@ -97,7 +100,9 @@ export function ShareCardModal({
 
           <Pressable onPress={() => void handleShare()} style={styles.shareBtn}>
             <Ionicons name="share-social-outline" size={18} color={theme.onAccent} />
-            <Text style={styles.shareText}>اشتراک‌گذاری در تلگرام / اینستاگرام</Text>
+            <Text style={styles.shareText}>
+              {lang === 'fa' ? 'اشتراک‌گذاری لینک و متن' : 'Share track & lyric'}
+            </Text>
           </Pressable>
         </View>
       </View>
@@ -125,7 +130,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  sheetTitle: { color: theme.fg, fontSize: 15, fontWeight: '800' },
+  sheetTitle: { color: theme.fg, fontSize: 15, fontFamily: FONT.black },
   card: {
     borderRadius: 18,
     padding: 18,
@@ -134,11 +139,11 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     borderColor: theme.border,
   },
   cardHeader: { flexDirection: rowDir, alignItems: 'center', gap: 12 },
-  trackTitle: { color: theme.fg, fontSize: 16, fontWeight: '800', textAlign: alignStart },
-  artist: { color: theme.accent, fontSize: 13, fontWeight: '600', textAlign: alignStart, marginTop: 2 },
-  quote: { color: theme.fg, fontSize: 17, fontWeight: '700', lineHeight: 28, textAlign: 'center', paddingVertical: 8 },
+  trackTitle: { color: theme.fg, fontSize: 16, fontFamily: FONT.black, textAlign: alignStart },
+  artist: { color: theme.accent, fontSize: 13, fontFamily: FONT.semi, textAlign: alignStart, marginTop: 2 },
+  quote: { color: theme.fg, fontSize: 17, fontFamily: FONT.bold, lineHeight: 28, textAlign: 'center', paddingVertical: 8 },
   brandRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  brandText: { color: theme.muted, fontSize: 12, fontWeight: '700' },
+  brandText: { color: theme.muted, fontSize: 12, fontFamily: FONT.bold },
   paletteRow: { flexDirection: rowDir, justifyContent: 'center', gap: 8 },
   paletteChip: {
     paddingHorizontal: 12,
@@ -148,7 +153,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     borderColor: theme.border,
   },
   paletteChipOn: { backgroundColor: theme.accent, borderColor: theme.accent },
-  paletteLabel: { color: theme.muted, fontSize: 12, fontWeight: '700' },
+  paletteLabel: { color: theme.muted, fontSize: 12, fontFamily: FONT.bold },
   shareBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -158,5 +163,5 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     paddingVertical: 13,
     borderRadius: 12,
   },
-  shareText: { color: theme.onAccent, fontSize: 14, fontWeight: '800' },
+  shareText: { color: theme.onAccent, fontSize: 14, fontFamily: FONT.black },
 });

@@ -1,14 +1,23 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppLang } from './i18n';
-import { useAppTheme } from './theme';
-import { FONT, RADIUS, SPACE, TYPE } from './ui/tokens';
+import { TOUCH_TARGET, useAppTheme } from './theme';
+import { PressableScale } from './ui';
+import { ELEVATION, FONT, RADIUS, SPACE, TYPE, typeStyle, safeBottomInset } from './ui/tokens';
 
 export type MobileTab = 'home' | 'explore' | 'library' | 'podcasts' | 'social';
 
 type IonName = React.ComponentProps<typeof Ionicons>['name'];
 
+/**
+ * The five-tab navigation bar.
+ *
+ * One consistent system: the active tab is filled with the accent, the inactive
+ * ones are muted with an outline glyph, and every target is at least 48px tall so
+ * a thumb lands on it without aiming. The bar floats on its own elevation layer
+ * so it never reads as part of the mini player docked above it.
+ */
 export function BottomTabs({
   active,
   onChange,
@@ -27,58 +36,89 @@ export function BottomTabs({
   ];
 
   return (
-    <View style={{ paddingHorizontal: SPACE.md, paddingBottom: 6 }}>
+    <View style={[styles.dock, { paddingBottom: safeBottomInset(SPACE.xs) }]}>
       <View
-        style={{
-          flexDirection: rowDir,
-          backgroundColor: theme.glass,
-          borderRadius: RADIUS.xl,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: theme.border,
-          paddingVertical: 6,
-          paddingHorizontal: 4,
-          shadowColor: '#000',
-          shadowOpacity: 0.28,
-          shadowRadius: 18,
-          shadowOffset: { width: 0, height: 10 },
-          elevation: 18,
-        }}
+        style={[
+          styles.bar,
+          {
+            flexDirection: rowDir,
+            backgroundColor: theme.glass,
+            borderColor: theme.border,
+          },
+        ]}
       >
         {tabs.map((t) => {
           const isOn = active === t.key;
           return (
-            <Pressable
+            <PressableScale
               key={t.key}
               onPress={() => onChange(t.key)}
               accessibilityRole="tab"
-              accessibilityState={{ selected: isOn }}
               accessibilityLabel={t.label}
-              style={{ flex: 1, alignItems: 'center', paddingVertical: 6, gap: 3 }}
+              accessibilityState={{ selected: isOn }}
+              scaleTo={0.94}
+              style={styles.tab}
             >
               <View
-                style={{
-                  paddingHorizontal: 14,
-                  paddingVertical: 4,
-                  borderRadius: RADIUS.pill,
-                  backgroundColor: isOn ? theme.accentSoft : 'transparent',
-                }}
+                style={[styles.tabGlyph, { backgroundColor: isOn ? theme.accentSoft : 'transparent' }]}
               >
-                <Ionicons name={isOn ? t.activeIcon : t.icon} size={21} color={isOn ? theme.accent : theme.muted} />
+                <Ionicons
+                  name={isOn ? t.activeIcon : t.icon}
+                  size={22}
+                  color={isOn ? theme.accent : theme.muted}
+                />
               </View>
               <Text
                 numberOfLines={1}
-                style={{
-                  fontFamily: isOn ? FONT.semi : FONT.regular,
-                  fontSize: TYPE.micro.fontSize,
-                  color: isOn ? theme.accent : theme.muted,
-                }}
+                style={[
+                  styles.tabLabel,
+                  typeStyle(TYPE.micro),
+                  { color: isOn ? theme.accent : theme.muted, fontFamily: isOn ? FONT.bold : FONT.regular },
+                ]}
               >
                 {t.label}
               </Text>
-            </Pressable>
+              <View style={[styles.tabMarker, { backgroundColor: theme.accent, opacity: isOn ? 1 : 0 }]} />
+            </PressableScale>
           );
         })}
       </View>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  dock: {
+    paddingHorizontal: SPACE.md,
+    paddingTop: SPACE.xs,
+  },
+  bar: {
+    borderRadius: RADIUS.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: SPACE.xs,
+    paddingHorizontal: SPACE.xs,
+    ...(ELEVATION.floating as object),
+  },
+  tab: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: TOUCH_TARGET,
+    paddingVertical: SPACE.xxs,
+    gap: SPACE.xxs,
+  },
+  tabGlyph: {
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.xxs,
+    borderRadius: RADIUS.pill,
+  },
+  tabLabel: {
+    textAlign: 'center',
+  },
+  tabMarker: {
+    width: 14,
+    height: 3,
+    borderRadius: RADIUS.pill,
+    marginTop: 1,
+  },
+});

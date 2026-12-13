@@ -11,9 +11,29 @@
  * working unchanged. Handlers registered by rooms-ws re-broadcast locally with
  * `publish: false` to avoid a NOTIFY loop.
  */
+import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
 
 const CHANNEL = 'jm_rooms';
+
+/**
+ * Identifies this process on the bus. Postgres delivers a NOTIFY to every
+ * listening session, the publisher included, so without a tag the sender
+ * replayed its own event: every chat message and room snapshot went out to the
+ * same sockets twice.
+ */
+const ORIGIN = `${process.pid.toString(36)}-${randomBytes(4).toString('hex')}`;
+
+/** The publishing replica's tag, or null for a payload from an older build. */
+export function roomEventOrigin(payload: string | undefined | null): string | null {
+  if (!payload) return null;
+  try {
+    const parsed = JSON.parse(payload) as { origin?: unknown };
+    return typeof parsed.origin === 'string' ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
 
 export type RoomBusEvent =
   | { kind: 'room'; roomId: string }
@@ -115,7 +135,7 @@ export async function publishRoomEvent(event: RoomBusEvent): Promise<void> {
       });
       await client.connect();
     }
-    await publishClient.query('SELECT pg_notify($1, $2)', [CHANNEL, JSON.stringify(event)]);
+    await publishClient.query('SELECT pg_notify($1, $2)', [CHANNEL, JSON.stringify({ ...event, origin: ORIGIN })]);
   } catch (err) {
     // Losing the bus must never break the REST mutation. Keep no poisoned client
     // or permanent unavailable flag: the next publish opens a fresh connection.
@@ -161,6 +181,8 @@ async function superviseListen(connection: string, runId: number, isActive: () =
       connectedAt = Date.now();
       client.on('notification', (message) => {
         if (message.channel !== CHANNEL) return;
+        // Our own event: the caller already fanned it out locally.
+        if (roomEventOrigin(message.payload) === ORIGIN) return;
         const event = parseRoomEvent(message.payload);
         if (event) dispatch(event);
       });

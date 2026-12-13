@@ -11,17 +11,21 @@
  */
 import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
-import { fetch as undiciFetch } from 'undici';
+import { ProxyAgent, fetch as undiciFetch } from 'undici';
 import type { FastifyInstance } from 'fastify';
 import { SOURCES, extractMp3s, parseJioSaavnItem, parseDeezerItem, USER_AGENT, type ExternalStreamTrack } from '@jamiomusic/sourcer';
 import { prisma } from './db';
-import { ensureCachedAudio, serveCachedAudio } from './audio-cache';
-import { slugify, probeStream, publicTrack } from './lib';
+import { audioCachePath, ensureCachedAudio, serveCachedAudio, warmDirectAudioCache } from './audio-cache';
+import { GENRES, GENRE_LANGS, FINGLISH_LABELS, genreLabel, genrePages, genreQueries } from './genres';
+import { enqueueWarm } from './warm-queue';
+import { mirrorCover, resolveAndMirrorCover } from './covers';
+import { slugify, probeStream, publicTrack, why } from './lib';
 import { buildTrackSearchText } from './lib/search-core';
 import { userFromRequest } from './auth';
 import { requirePermission } from './acl';
 import { resolveOrCreateArtist } from './lib/artist-match';
 import { safeFetch } from './lib/safe-fetch';
+import { assertPublicRedirect, assertPublicUrl } from './lib/url-guard';
 import { fetchSyncedLyricsFromLrclib } from './lyrics-lrclib';
 import { generateSmartCatalogPlaylists } from './playlists-auto';
 import {
@@ -116,6 +120,25 @@ export function resolverStreamUrl(artist: string, title: string): string {
 }
 
 /**
+ * One source → `sourceId` prefix map. A single `saavn-` prefix for JioSaavn,
+ * Audius and Apple rows made ids collide ACROSS providers and stamped Audius /
+ * iTunes imports as JioSaavn ones. Every writer of `sourceId` — the importer,
+ * the album/artist crawlers and the stream patrol — goes through here so they
+ * all agree on the same key.
+ */
+export function sourceIdPrefix(source: string): string {
+  switch (String(source ?? '').trim().toUpperCase()) {
+    case 'DEEZER': return 'deezer';
+    case 'AUDIUS': return 'audius';
+    case 'ITUNES': return 'itunes';
+    case 'SPOTIFY': return 'spalb';
+    case 'YOUTUBE': return 'youtube';
+    case 'JIOSAAVN': return 'saavn';
+    default: return String(source ?? '').trim().toLowerCase().slice(0, 6) || 'crawl';
+  }
+}
+
+/**
  * Hosts the Persian-site preview branch is allowed to fetch.
  *
  * Matching must be EXACT (a `www.` prefix aside): the regex this replaced only
@@ -149,10 +172,31 @@ export interface DiscoveredItem {
   feedUrl?: string;
 }
 
+/**
+ * JSON from a music API, with the EU relay as the fallback transport.
+ *
+ * Audius answers 403 (Cloudflare) and JioSaavn/Deezer/iTunes simply never
+ * connect from an Iranian host — so every one of those catalogue sources was
+ * silently returning [] and a genre crawl could only ever find YouTube repeats.
+ * The relay was built for this exact wall; retry the call through it.
+ */
 async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'JamioMusic/0.6 (+self-hosted)' } });
-  if (!res.ok) throw new Error(`upstream ${res.status}`);
-  return (await res.json()) as T;
+  const headers = { 'User-Agent': 'JamioMusic/0.6 (+self-hosted)' };
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000), headers });
+    if (!res.ok) throw new Error(`upstream ${res.status}`);
+    return (await res.json()) as T;
+  } catch (err) {
+    const relayBase = process.env.EU_RELAY_URL?.trim().replace(/\/relay\/?$/, '');
+    const relaySecret = process.env.EU_RELAY_SECRET?.trim();
+    if (!relayBase || !relaySecret) throw err;
+    const res = await fetch(`${relayBase}/relay?url=${encodeURIComponent(url)}`, {
+      headers: { ...headers, 'x-relay-secret': relaySecret },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`relay ${res.status}`);
+    return (await res.json()) as T;
+  }
 }
 
 /** Deezer global top tracks — a discovery rail, not a library. */
@@ -188,6 +232,37 @@ export async function searchItunesPodcasts(term: string, limit = 20): Promise<Di
 }
 
 /** Search JioSaavn API for high-bitrate (320kbps) streamable tracks. */
+/**
+ * Run a provider call with a hard ceiling.
+ *
+ * A preview fans out to five providers; before this, the slowest one owned the
+ * whole request (a dead Deezer hop held the panel for 11 s, and a genre crawl
+ * with a stalled provider reached 22 s). Every provider now has its own budget,
+ * so the response is bounded by the SLOWEST HEALTHY provider instead of the
+ * slowest failing one, and a timeout degrades to "this source found nothing".
+ */
+/**
+ * A probe with a budget, for bulk paths.
+ *
+ * `probeStream` allows four redirect hops at 15 s each, which is right for a
+ * one-off import and wrong inside a batch: fifty rows × one slow host turned a
+ * 30-second import into minutes. In a batch a stream that has not answered in
+ * eight seconds is treated as dead — the health patrol re-checks it later.
+ */
+async function probeStreamWithin(url: string, ms: number): Promise<boolean> {
+  return providerTimeout(probeStream(url).catch(() => false), ms, false);
+}
+
+function providerTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      () => { clearTimeout(timer); resolve(fallback); },
+    );
+  });
+}
+
 export async function searchJioSaavn(query: string, limit = 20): Promise<ExternalStreamTrack[]> {
   const url = `https://saavn.dev/api/search/songs?query=${encodeURIComponent(query)}&limit=${Math.min(Math.max(limit, 1), 50)}`;
   try {
@@ -253,6 +328,72 @@ export async function searchAudiusAlbums(query: string, limit = 15): Promise<Dis
         coverUrl: p.artwork?.['480x480'] ?? p.artwork?.['150x150'],
         trackCount: Array.isArray(p.playlist_contents) ? p.playlist_contents.length : undefined,
         source: 'AUDIUS' as const,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Playlist candidates for a genre.
+ *
+ * "Crawl by genre" only ever produced loose tracks; the albums/playlists that
+ * actually hold a scene were invisible. These helpers ask each source for
+ * playlists (not tracks) so the admin can see a 60-track «رپ فارسی» list and
+ * pull it in, instead of hand-picking singles one by one.
+ */
+export interface DiscoveredPlaylist {
+  id: string;
+  title: string;
+  owner: string;
+  coverUrl?: string;
+  trackCount?: number;
+  source: string;
+  /** Query to hand the normal preview crawler if the admin wants its tracks. */
+  importQuery: string;
+  deepLink?: string;
+}
+
+async function searchJioSaavnPlaylists(query: string, limit = 12): Promise<DiscoveredPlaylist[]> {
+  const url = `https://saavn.dev/api/search/playlists?query=${encodeURIComponent(query)}&limit=${Math.min(Math.max(limit, 1), 30)}`;
+  try {
+    const data = await getJson<{
+      data?: { results?: Array<{ id?: string; name?: string; songCount?: number; image?: Array<{ url?: string }>; url?: string }> };
+    }>(url);
+    return (data.data?.results ?? [])
+      .filter((p) => Boolean(p.id && p.name))
+      .map((p) => ({
+        id: String(p.id),
+        title: String(p.name).trim(),
+        owner: 'JioSaavn',
+        coverUrl: p.image?.[p.image.length - 1]?.url ?? p.image?.[0]?.url,
+        trackCount: typeof p.songCount === 'number' ? p.songCount : undefined,
+        source: 'JIOSAAVN',
+        importQuery: String(p.name).trim(),
+        deepLink: p.url,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+async function searchDeezerPlaylists(query: string, limit = 12): Promise<DiscoveredPlaylist[]> {
+  const url = `https://api.deezer.com/search/playlist?q=${encodeURIComponent(query)}&limit=${Math.min(Math.max(limit, 1), 40)}`;
+  try {
+    const data = await getJson<{
+      data?: Array<{ id?: number; title?: string; nb_tracks?: number; picture_medium?: string; link?: string; user?: { name?: string } }>;
+    }>(url);
+    return (data.data ?? [])
+      .filter((p) => Boolean(p.id && p.title))
+      .map((p) => ({
+        id: String(p.id),
+        title: String(p.title).trim(),
+        owner: p.user?.name?.trim() || 'Deezer',
+        coverUrl: p.picture_medium,
+        trackCount: typeof p.nb_tracks === 'number' ? p.nb_tracks : undefined,
+        source: 'DEEZER',
+        importQuery: String(p.title).trim(),
+        deepLink: p.link,
       }));
   } catch {
     return [];
@@ -486,13 +627,19 @@ async function searchJioSaavnRaw(query: string): Promise<Awaited<ReturnType<type
   }
 }
 
-export async function registerDiscoverRoutes(app: FastifyInstance) {
+export async function registerDiscoverRoutes(
+  app: FastifyInstance,
+  options?: { streamFetch?: (url: string, headers: Record<string, string>) => Promise<Response | null> },
+) {
   app.get('/api/v1/discover/tracks', async (req, reply) => {
     const { limit } = (req.query ?? {}) as { limit?: string };
     try {
       return { items: await fetchDeezerChart(Number(limit) || 30) };
     } catch (err) {
-      return reply.code(502).send({ error: 'دریافت چارت Deezer نشد', detail: (err as Error)?.message });
+      // Public route: the upstream reason (proxy host, network detail) stays in the
+  // server log; the client gets the stable message only.
+  console.warn(`[discover] deezer chart failed: ${why(err)}`);
+  return reply.code(502).send({ error: 'دریافت چارت Deezer نشد' });
     }
   });
 
@@ -502,7 +649,8 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     try {
       return { items: await searchItunesPodcasts(q.trim(), Number(limit) || 20) };
     } catch (err) {
-      return reply.code(502).send({ error: 'جستوجوی iTunes نشد', detail: (err as Error)?.message });
+      console.warn(`[discover] itunes podcast search failed: ${why(err)}`);
+  return reply.code(502).send({ error: 'جستوجوی iTunes نشد' });
     }
   });
 
@@ -565,7 +713,8 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
 
       return { items: [...audiusItems, ...saavnItems] };
     } catch (err) {
-      return reply.code(502).send({ error: 'جستجوی خارجی ناموفق بود', detail: (err as Error)?.message });
+      console.warn(`[discover] external search failed: ${why(err)}`);
+  return reply.code(502).send({ error: 'جستجوی خارجی ناموفق بود' });
     }
   });
 
@@ -610,8 +759,14 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       finalStreamUrl = resolverStreamUrl(artist, title);
     }
 
-    const existing = await prisma.track.findUnique({
-      where: { title_artistName: { title, artistName: artist } },
+    const a = await resolveOrCreateArtist(artist);
+    if (!a) return reply.code(500).send({ error: 'خطا در ثبت آرتیست' });
+
+    const existing = await prisma.track.findFirst({
+      where: {
+        title: { equals: title, mode: 'insensitive' },
+        OR: [{ artistName: { equals: artist, mode: 'insensitive' } }, { artistName: { equals: a.name, mode: 'insensitive' } }],
+      },
     });
     if (existing) {
       return { ok: true, existing: true, track: publicTrack(existing) };
@@ -620,25 +775,34 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     // Archive-first invariant: a direct URL is probed before it is stored. A
     // resolver URL cannot be probed here (it resolves at play time), so those
     // rows are stored unmeasured and the stream-health patrol verifies them.
+    // A direct URL that refuses us is still a track we know about: store it with
+    // our resolver as the stream instead of refusing the whole import. The health
+    // patrol re-probes measured rows, so nothing silently claims to be verified.
+    let storeStreamUrl = finalStreamUrl;
+    let measured = !previewOnly;
     if (!previewOnly) {
-      const isLive = await probeStream(streamUrl).catch(() => false);
+      const isLive = await probeStreamWithin(streamUrl, 10000);
       if (!isLive) {
-        return reply.code(422).send({ error: 'استریم پروب نشد — چیزی ذخیره نشد' });
+        storeStreamUrl = resolverStreamUrl(artist, title);
+        measured = false;
       }
     }
 
-    const a = await resolveOrCreateArtist(artist);
-    if (!a) return reply.code(500).send({ error: 'خطا در ثبت آرتیست' });
-
     const isDeezer = requestedSource === 'DEEZER';
-    const prefix = isDeezer ? 'deezer' : 'saavn';
+    const prefix = sourceIdPrefix(requestedSource);
     const baseSlug = slugify(`${artist}-${title}`, prefix);
-    const coverUrl = typeof body.coverUrl === 'string' && body.coverUrl.startsWith('http') ? body.coverUrl : '/icon.svg';
+    const rawCoverUrl = typeof body.coverUrl === 'string' && body.coverUrl.startsWith('http') ? body.coverUrl : '/icon.svg';
+    const mirroredCover = rawCoverUrl.startsWith('http') ? await mirrorCover(rawCoverUrl, 6000).catch(() => null) : null;
+    const coverUrl = mirroredCover?.url ?? rawCoverUrl;
     const duration = Math.max(0, Math.round(Number(body.duration) || 0));
     const qualityBitrate = Number(body.bitrate) || (isDeezer ? 128 : 320);
     const searchText = buildTrackSearchText(title, artist);
-    const candidateSourceId = typeof body.id === 'string' && body.id.trim()
-      ? `${prefix}-${body.id.trim()}`
+    // A discovery hit already carries its prefixed id (`saavn-123`), so strip it
+    // before re-prefixing: importing a search result used to store
+    // `saavn-saavn-123`, and every re-import added another duplicate row.
+    const rawSourceId = typeof body.id === 'string' ? body.id.trim().replace(new RegExp(`^${prefix}-`), '') : '';
+    const candidateSourceId = rawSourceId
+      ? `${prefix}-${rawSourceId}`
       : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
@@ -655,13 +819,13 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         artistId: a.id,
         albumTitle: typeof body.album === 'string' && body.album.trim() ? body.album.trim() : null,
         coverUrl,
-        streamUrl: finalStreamUrl,
+        streamUrl: storeStreamUrl,
         duration,
         qualityBitrate,
-        source: requestedSource === 'DEEZER' ? 'DEEZER' : requestedSource === 'AUDIUS' ? 'AUDIUS' : 'JIOSAAVN',
+        source: ['DEEZER', 'AUDIUS', 'JIOSAAVN', 'YOUTUBE', 'SPOTIFY', 'SOUNDCLOUD', 'ITUNES'].includes(requestedSource) ? requestedSource : 'JIOSAAVN',
         sourceId: candidateSourceId,
-        hasMeasuredStream: !previewOnly,
-        syncedLyrics: lrc?.syncedLyrics ?? lrc?.plainLyrics ?? null,
+        hasMeasuredStream: measured,
+        syncedLyrics: lrc?.syncedLyrics ?? null,
         searchText,
       },
     });
@@ -702,8 +866,8 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     }
     try {
       return await fetchAlbumTracks(id, norm);
-    } catch (err) {
-      return reply.code(502).send({ error: 'دریافت ترک‌های آلبوم ناموفق بود', detail: (err as Error)?.message });
+    } catch {
+      return reply.code(502).send({ error: 'دریافت ترک‌های آلبوم ناموفق بود' });
     }
   });
 
@@ -725,7 +889,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     let fetched: {
       albumTitle?: string;
       coverUrl?: string;
-      tracks: Array<{ id: string; title: string; artist: string; album?: string; genre?: string; streamUrl: string; coverUrl?: string; duration: number; bitrate?: number; ytdlpVerified?: boolean }>;
+      tracks: Array<{ id: string; title: string; artist: string; album?: string; genre?: string; streamUrl: string; coverUrl?: string; duration: number; bitrate?: number; resolvedStream?: boolean }>;
     };
     try {
       if (norm === 'SPOTIFY' || norm === 'ITUNES') {
@@ -743,7 +907,6 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
           coverUrl: t.coverUrl ?? meta.coverUrl,
           duration: t.duration || 0,
           bitrate: 192,
-          ytdlpVerified: true,
         }));
         fetched = {
           albumTitle: resolvedAlbumTitle ?? 'Album',
@@ -760,67 +923,98 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     let imported = 0;
     let skipped = 0;
     let failed = 0;
-    const savedTracks = [];
+    const savedTracks: Array<ReturnType<typeof publicTrack>> = [];
 
-    for (const item of fetched.tracks) {
-      const title = item.title.trim();
-      const artist = item.artist.trim();
-      if (!title || !artist || !item.streamUrl) {
-        failed += 1;
-        continue;
-      }
-      // Same rule as /discover/import: a provider that only ships clips still
-      // contributes its metadata, and we resolve full audio ourselves. Skipping
-      // these made every Deezer/Apple album import as "0 saved".
-      const previewOnly = PREVIEW_ONLY_SOURCES.has(norm) || isPreviewDemoUrl(item.streamUrl, item.duration);
-      const albumStreamUrl = previewOnly ? resolverStreamUrl(artist, title) : item.streamUrl;
-
-      const artistRow = await resolveOrCreateArtist(artist);
-      if (!artistRow) { failed += 1; continue; }
-
-      const existing = await prisma.track.findUnique({
-        where: { title_artistName: { title, artistName: artistRow.name } },
-      });
-      if (existing) { skipped += 1; savedTracks.push(publicTrack(existing)); continue; }
-
-      if (!previewOnly && !('ytdlpVerified' in item && item.ytdlpVerified)) {
-        const isLive = await probeStream(item.streamUrl).catch(() => false);
-        if (!isLive) { failed += 1; continue; }
-      }
-
-      const prefix = norm === 'DEEZER' ? 'deezer' : norm === 'SPOTIFY' ? 'spalb' : 'saavn';
-      const candidateSourceId = `${prefix}-${item.id}`;
-      const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
-      if (bySourceId) { skipped += 1; savedTracks.push(publicTrack(bySourceId)); continue; }
-
-      const created = await prisma.track.create({
-        data: {
-          slug: `${slugify(`${artistRow.name}-${title}`, prefix)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-          title,
-          artistName: artistRow.name,
-          artistId: artistRow.id,
-          albumTitle: fetched.albumTitle ?? item.album ?? null,
-          genre: ('genre' in item ? item.genre : undefined) ?? null,
-          coverUrl: item.coverUrl || fetched.coverUrl || '/icon.svg',
-          streamUrl: albumStreamUrl,
-          duration: Math.max(0, Math.round(Number(item.duration) || 0)),
-          qualityBitrate: Number(item.bitrate) || (norm === 'DEEZER' ? 128 : 320),
-          source: norm,
-          sourceId: candidateSourceId,
-          hasMeasuredStream: !previewOnly,
-          searchText: buildTrackSearchText(title, artistRow.name),
-        },
-      });
-      imported += 1;
-      savedTracks.push(publicTrack(created));
-      void fetchSyncedLyricsFromLrclib(artistRow.name, title)
-        .then((lrc) => {
-          const text = lrc?.syncedLyrics ?? lrc?.plainLyrics ?? null;
-          if (text) return prisma.track.update({ where: { id: created.id }, data: { syncedLyrics: text } });
-          return null;
-        })
-        .catch(() => null);
+    async function processAlbumItem(item: (typeof fetched.tracks)[number]) {
+    const title = item.title.trim();
+    const artist = item.artist.trim();
+    if (!title || !artist || !item.streamUrl) {
+      failed += 1;
+      return;
     }
+    // Same rule as /discover/import: a provider that only ships clips still
+    // contributes its metadata, and we resolve full audio ourselves. Skipping
+    // these made every Deezer/Apple album import as "0 saved".
+    const previewOnly = PREVIEW_ONLY_SOURCES.has(norm) || isPreviewDemoUrl(item.streamUrl, item.duration);
+    const albumStreamUrl = previewOnly ? resolverStreamUrl(artist, title) : item.streamUrl;
+
+    const artistRow = await resolveOrCreateArtist(artist);
+    if (!artistRow) { failed += 1; return; }
+
+    const existing = await prisma.track.findUnique({
+      where: { title_artistName: { title, artistName: artistRow.name } },
+    });
+    if (existing) { skipped += 1; savedTracks.push(publicTrack(existing)); return; }
+
+    // Only a URL pointing at somebody else's server can be measured here. Our
+    // own resolver URL (/api/v1/discover/…) says nothing about the audio, and a
+    // provider's flag is a claim, not a measurement: importing a Spotify album
+    // used to store `hasMeasuredStream: true` for a stream never probed.
+    const externalStream = /^https?:\/\//i.test(item.streamUrl);
+    let albumStream = albumStreamUrl;
+    // A row that fell back to our resolver has not been measured, whatever the
+    // provider claimed; the health patrol is what turns that into a real answer.
+    let albumMeasured = !previewOnly && externalStream;
+    if (!previewOnly && externalStream) {
+      const isLive = await probeStreamWithin(item.streamUrl, 8000);
+      if (!isLive) {
+        // Audius / JioSaavn audio is unreachable from this host (their CDNs answer
+        // 403/503 here). Discarding the row threw away metadata we already had and
+        // made every such album import as "0 saved"; resolve the audio ourselves
+        // instead, exactly as a Deezer preview row does.
+        albumStream = resolverStreamUrl(artistRow.name, title);
+        albumMeasured = false;
+      }
+    }
+
+    const prefix = sourceIdPrefix(norm);
+    const candidateSourceId = `${prefix}-${item.id}`;
+    const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
+    if (bySourceId) { skipped += 1; savedTracks.push(publicTrack(bySourceId)); return; }
+
+    const mirroredAlbCover = await resolveAndMirrorCover(item.coverUrl || fetched.coverUrl, artistRow.name, title, 5000).catch(() => null);
+    const created = await prisma.track.create({
+      data: {
+        slug: `${slugify(`${artistRow.name}-${title}`, prefix)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        title,
+        artistName: artistRow.name,
+        artistId: artistRow.id,
+        albumTitle: fetched.albumTitle ?? item.album ?? null,
+        genre: ('genre' in item ? item.genre : undefined) ?? null,
+        coverUrl: mirroredAlbCover ?? item.coverUrl ?? fetched.coverUrl ?? '/icon.svg',
+        streamUrl: albumStream,
+        duration: Math.max(0, Math.round(Number(item.duration) || 0)),
+        qualityBitrate: Number(item.bitrate) || (norm === 'DEEZER' ? 128 : 320),
+        source: norm,
+        sourceId: candidateSourceId,
+        hasMeasuredStream: albumMeasured,
+        searchText: buildTrackSearchText(title, artistRow.name),
+      },
+    });
+    imported += 1;
+    savedTracks.push(publicTrack(created));
+    void fetchSyncedLyricsFromLrclib(artistRow.name, title)
+      .then((lrc) => {
+        const text = lrc?.syncedLyrics ?? null;
+        if (text) return prisma.track.update({ where: { id: created.id }, data: { syncedLyrics: text } });
+        return null;
+      })
+      .catch(() => null);
+      }
+
+    // A 30-track album used to take minutes: every row probed its stream and
+    // mirrored its cover one after another. Five in flight keeps the same order
+    // of magnitude per row as a single import, at a fifth of the wall clock.
+    const ALBUM_CONCURRENCY = 5;
+    let cursor = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(ALBUM_CONCURRENCY, fetched.tracks.length) }, async () => {
+        while (cursor < fetched.tracks.length) {
+          const item = fetched.tracks[cursor++];
+          if (item) await processAlbumItem(item);
+        }
+      }),
+    );
 
     await generateSmartCatalogPlaylists().catch(() => []);
     return { ok: true, albumTitle: fetched.albumTitle, imported, skipped, failed, tracks: savedTracks };
@@ -876,11 +1070,12 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       if (!isLive) continue;
 
       const srcUpper = String(item.source ?? '').toUpperCase();
-      const prefix = srcUpper === 'DEEZER' ? 'deezer' : 'saavn';
+      const prefix = sourceIdPrefix(srcUpper);
       const candidateSourceId = `${prefix}-${item.id}`;
       const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
       if (bySourceId) { skipped += 1; continue; }
 
+      const mirroredAutoCover = await resolveAndMirrorCover(item.coverUrl, canonicalArtist.name, title, 5000).catch(() => null);
       await prisma.track.create({
         data: {
           slug: `${slugify(`${canonicalArtist.name}-${title}`, prefix)}-${Date.now().toString(36)}`,
@@ -888,7 +1083,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
           artistName: canonicalArtist.name,
           artistId: canonicalArtist.id,
           albumTitle: item.album ?? null,
-          coverUrl: item.coverUrl || '/icon.svg',
+          coverUrl: mirroredAutoCover ?? item.coverUrl ?? '/icon.svg',
           streamUrl: item.streamUrl,
           duration: Math.max(0, Math.round(Number(item.duration) || 0)),
           qualityBitrate: Number(item.bitrate) || (srcUpper === 'DEEZER' ? 128 : 320),
@@ -944,6 +1139,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
         if (bySourceId) { skipped += 1; continue; }
 
+        const mirroredYtCover = await resolveAndMirrorCover(entry.coverUrl, artistRow.name, title, 5000).catch(() => null);
         await prisma.track.create({
           data: {
             slug: `${slugify(`${artistRow.name}-${title}`, 'yt')}-${Date.now().toString(36)}`,
@@ -951,13 +1147,13 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
             artistName: artistRow.name,
             artistId: artistRow.id,
             albumTitle: listed.channelTitle ?? null,
-            coverUrl: entry.coverUrl ?? '/icon.svg',
+            coverUrl: mirroredYtCover ?? entry.coverUrl ?? '/icon.svg',
             streamUrl: `/api/v1/discover/yt-stream/${encodeURIComponent(entry.id)}`,
             duration: entry.duration ?? 0,
             qualityBitrate: 192,
             source: 'YOUTUBE',
             sourceId: candidateSourceId,
-            hasMeasuredStream: true,
+            hasMeasuredStream: false,
             searchText: buildTrackSearchText(title, artistRow.name),
           },
         });
@@ -995,7 +1191,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     let updated = 0;
     for (const t of missing) {
       const lrc = await fetchSyncedLyricsFromLrclib(t.artistName, t.title).catch(() => null);
-      const text = lrc?.syncedLyrics ?? lrc?.plainLyrics ?? null;
+      const text = lrc?.syncedLyrics ?? null;
       if (text) {
         await prisma.track.update({ where: { id: t.id }, data: { syncedLyrics: text } }).catch(() => null);
         updated += 1;
@@ -1016,6 +1212,85 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     return { sources: TELEGRAM_CRAWL_SOURCES };
   });
 
+  /** The genre taxonomy the crawler understands, with live catalogue counts. */
+  app.get('/api/v1/discover/genres', async (req, reply) => {
+    if (!(await requirePermission(req, 'sources', 'read'))) {
+      return reply.code(403).send({ error: 'forbidden' });
+    }
+    const grouped = await prisma.track.groupBy({
+      by: ['genre'],
+      _count: { _all: true },
+      where: { genre: { not: null } },
+    }).catch(() => [] as Array<{ genre: string | null; _count: { _all: number } }>);
+    const byGenre = new Map<string, number>();
+    for (const row of grouped) {
+      const key = (row.genre ?? '').trim().toLowerCase();
+      if (!key) continue;
+      byGenre.set(key, (byGenre.get(key) ?? 0) + row._count._all);
+    }
+    const items = GENRES.map((g) => ({
+      id: g.id,
+      fa: g.fa,
+      en: g.en,
+      pages: genrePages(g.fa, 'fa'),
+      pagesByLang: { fa: genrePages(g.fa, 'fa'), en: genrePages(g.fa, 'en'), finglish: genrePages(g.fa, 'finglish') },
+      queries: g.queries,
+      // Chip text per tab: fa / en / finglish, so the three tabs read as three
+      // different languages instead of the same Persian list three times.
+      labels: { fa: genreLabel(g, 'fa'), en: genreLabel(g, 'en'), finglish: FINGLISH_LABELS[g.id] ?? g.en },
+      catalogCount: byGenre.get(g.fa.toLowerCase()) ?? 0,
+    }));
+    return { ok: true, languages: GENRE_LANGS, genres: items };
+  });
+
+  /** Playlist discovery for a genre: what lists exist for this scene right now. */
+  app.get('/api/v1/discover/genre-playlists', async (req, reply) => {
+    if (!(await requirePermission(req, 'sources', 'read'))) {
+      return reply.code(403).send({ error: 'forbidden' });
+    }
+    const { genre, page: pageRaw, limit: limitRaw, lang: langRaw } = (req.query ?? {}) as { genre?: string; page?: string; limit?: string; lang?: string };
+    const input = (genre ?? '').trim();
+    if (!input) return reply.code(400).send({ error: 'ژانر الزامی است' });
+    const page = Math.min(Math.max(Math.floor(Number(pageRaw) || 1), 1), 40);
+    const limit = Math.min(Math.max(Number(limitRaw) || 12, 1), 30);
+    const lang = langRaw === 'en' || langRaw === 'finglish' ? langRaw : 'fa';
+    const queries = genreQueries(input, page, lang, 2);
+    const results = await Promise.all(
+      queries.flatMap((q) => [
+        searchAudiusAlbums(q, limit).then((rows) => rows.map((r) => ({ ...r, source: 'AUDIUS' as string, importQuery: r.title, deepLink: undefined as string | undefined, owner: r.artist }))),
+        searchJioSaavnPlaylists(q, limit),
+        searchDeezerPlaylists(q, limit),
+      ]),
+    );
+    const seen = new Set<string>();
+    const playlists: DiscoveredPlaylist[] = [];
+    for (const row of results.flat()) {
+      const key = `${row.source}:${row.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      playlists.push({
+        id: row.id,
+        title: row.title,
+        owner: 'owner' in row && row.owner ? String(row.owner) : 'Playlist',
+        coverUrl: row.coverUrl,
+        trackCount: row.trackCount,
+        source: row.source,
+        importQuery: 'importQuery' in row && row.importQuery ? String(row.importQuery) : row.title,
+        deepLink: row.deepLink,
+      });
+    }
+    // Richest lists first: a 40-track playlist is more useful than a 3-track one.
+    playlists.sort((a, b) => (b.trackCount ?? 0) - (a.trackCount ?? 0));
+    return {
+      ok: true,
+      genre: input,
+      page,
+      totalPages: genrePages(input, lang),
+      queries,
+      playlists,
+    };
+  });
+
   /**
    * Preview-First Multi-Source Crawler (`artist`, `genre`, `channel`, `spotify`, `telegram`, `search`).
    * Scans sources in parallel and checks existing DB duplicates WITHOUT importing anything.
@@ -1032,10 +1307,23 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       query?: string;
       sources?: string[];
       limit?: number;
+      /** 1-based crawl page: each page searches the next phrase of the genre. */
+      page?: number;
+      /** Drop rows the catalogue already holds (default: on for genre crawls). */
+      onlyNew?: boolean;
+      /** Search language for genre phrases: fa | en | finglish. */
+      lang?: 'fa' | 'en' | 'finglish';
     };
     const mode = body.mode ?? 'artist';
     const query = typeof body.query === 'string' ? body.query.trim() : '';
     if (!query) return reply.code(400).send({ error: 'عبارت جستجو یا لینک الزامی است' });
+    const page = Math.min(Math.max(Math.floor(Number(body.page) || 1), 1), 40);
+    const onlyNew = typeof body.onlyNew === 'boolean' ? body.onlyNew : mode === 'genre';
+    // A genre crawl rotates through the taxonomy's phrases, so a second scan of
+    // «پاپ فارسی» searches «Iranian pop music» instead of repeating the first
+    // query and reporting nothing but duplicates.
+    const lang = body.lang === 'en' || body.lang === 'finglish' ? body.lang : 'fa';
+    const searchQueries = mode === 'genre' ? genreQueries(query, page, lang) : [query];
 
     const limit = Math.min(Math.max(Number(body.limit) || 50, 1), 150);
     const activeSources = new Set(
@@ -1074,6 +1362,19 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     const albums: PreviewAlbum[] = [];
     const tracks: PreviewTrack[] = [];
     const sourcesChecked: string[] = [];
+    /**
+     * Why a source found nothing, per source.
+     *
+     * From this box JioSaavn's API does not answer at all and Audius answers 403
+     * unless the EU relay is up. Swallowing that into an empty list is what made
+     * the crawler look broken ("it finds nothing"); the panel needs to say which
+     * provider is down rather than imply the catalogue has no such music.
+     */
+    const sourceErrors: Record<string, string> = {};
+    const noteSourceError = (name: string, err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      sourceErrors[name] = msg.slice(0, 160) || 'خطای نامشخص';
+    };
     let notice: string | undefined;
 
     try {
@@ -1091,7 +1392,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
             });
           }
         } else {
-          const tgHits = await searchTelegramPresets(query, Math.min(limit, 20));
+          const tgHits = await providerTimeout(searchTelegramPresets(query, Math.min(limit, 20)).catch(() => []), 6000, []);
           for (const t of tgHits) {
             tracks.push({
               ...t,
@@ -1193,15 +1494,18 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
           });
         }
       } else {
-        const searchTerm = mode === 'genre' ? `${query} music` : query;
         const tasks: Array<Promise<void>> = [];
+        // One fan-out per phrase this page selected: a genre crawl must not ask
+        // every source the exact same question it asked last time.
+        const perLimit = Math.max(8, Math.floor(limit / searchQueries.length));
+        for (const term of searchQueries) {
 
         if (activeSources.has('audius')) {
           sourcesChecked.push('AUDIUS');
           tasks.push((async () => {
             const [albs, trks] = await Promise.all([
-              searchAudiusAlbums(query, Math.min(limit, 12)).catch(() => []),
-              searchAudius(query, limit).catch(() => []),
+              providerTimeout(searchAudiusAlbums(term, Math.min(perLimit, 12)).catch((e) => { noteSourceError('AUDIUS', e); return []; }), 7000, []),
+              providerTimeout(searchAudius(term, perLimit).catch((e) => { noteSourceError('AUDIUS', e); return []; }), 7000, []),
             ]);
             for (const a of albs) {
               albums.push({ ...a, canImportDirect: true });
@@ -1229,8 +1533,8 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
           sourcesChecked.push('JIOSAAVN');
           tasks.push((async () => {
             const [albs, trks] = await Promise.all([
-              searchJioSaavnAlbums(query, Math.min(limit, 10)).catch(() => []),
-              searchJioSaavn(query, limit).catch(() => []),
+              providerTimeout(searchJioSaavnAlbums(term, Math.min(perLimit, 10)).catch((e) => { noteSourceError('JIOSAAVN', e); return []; }), 7000, []),
+              providerTimeout(searchJioSaavn(term, perLimit).catch((e) => { noteSourceError('JIOSAAVN', e); return []; }), 7000, []),
             ]);
             for (const a of albs) {
               albums.push({ ...a, canImportDirect: true });
@@ -1257,7 +1561,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         if (activeSources.has('youtube_music') || mode === 'search') {
           sourcesChecked.push('YOUTUBE_MUSIC');
           tasks.push((async () => {
-            const yt = await searchYtdlp(`${searchTerm} official audio`, Math.min(limit, 18)).catch(() => []);
+            const yt = await providerTimeout(searchYtdlp(`${term} official audio`, Math.min(perLimit, 18)).catch((e) => { noteSourceError('YOUTUBE', e); return []; }), 7000, []);
             for (const e of yt) {
               tracks.push({
                 id: `yt-${e.id}`,
@@ -1279,7 +1583,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         if (activeSources.has('spotify')) {
           sourcesChecked.push('SPOTIFY_META');
           tasks.push((async () => {
-            const meta = await searchDiscographyMetadata(query, Math.min(limit, 25)).catch(() => ({ albums: [], tracks: [] }));
+            const meta = await providerTimeout(searchDiscographyMetadata(term, Math.min(perLimit, 25)).catch((e) => { noteSourceError('SPOTIFY', e); return { albums: [], tracks: [] }; }), 5000, { albums: [], tracks: [] });
             for (const a of meta.albums) {
               albums.push({
                 id: a.id,
@@ -1314,7 +1618,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         if (activeSources.has('persian')) {
           sourcesChecked.push('PERSIAN_SITES');
           tasks.push((async () => {
-            const wpHits = await searchPersianWordpressSites(query, Math.min(limit, 12)).catch(() => []);
+            const wpHits = await providerTimeout(searchPersianWordpressSites(term, Math.min(perLimit, 12)).catch((e) => { noteSourceError('PERSIAN', e); return []; }), 4000, []);
             for (const h of wpHits) {
               tracks.push({
                 ...h,
@@ -1328,7 +1632,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         if (activeSources.has('telegram')) {
           sourcesChecked.push('TELEGRAM');
           tasks.push((async () => {
-            const tgHits = await searchTelegramPresets(query, Math.min(limit, 10)).catch(() => []);
+            const tgHits = await providerTimeout(searchTelegramPresets(term, Math.min(perLimit, 10)).catch(() => []), 6000, []);
             for (const h of tgHits) {
               tracks.push({
                 ...h,
@@ -1339,6 +1643,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
             }
           })());
         }
+        }
 
         await Promise.allSettled(tasks);
       }
@@ -1346,7 +1651,23 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       if (err instanceof YtdlpUnavailableError) {
         return reply.code(503).send({ error: 'yt-dlp روی سرور نصب نیست' });
       }
-      return reply.code(502).send({ error: (err as Error)?.message ?? 'خطا در اسکن خزنده‌ها' });
+      if (err instanceof InvalidMediaUrlError) {
+        return reply.code(400).send({ error: err.message });
+      }
+      // A preview is a read-only scan. One dead provider (or one unreadable
+      // channel) used to answer 502 for the whole request, which the panel shows
+      // as a broken button. Answer 200 with what we have and say what failed.
+      // Translate the two yt-dlp failures an operator actually causes: a bad
+      // channel URL and a provider block. A raw "Command failed: yt-dlp --proxy …"
+      // tells them nothing and reads as a broken button.
+      const rawErr = (err as Error)?.message ?? '';
+      const friendly = /not found|404|does not exist|Unsupported URL/i.test(rawErr)
+        ? 'کانال یا پلی‌لیست پیدا نشد — آدرس را بررسی کنید'
+        : /403|forbidden|sign in to confirm/i.test(rawErr)
+          ? 'یوتیوب دسترسی این سرور را بست (نیاز به رله یا کوکی تازه)'
+          : rawErr.slice(0, 160) || 'خطای ناشناخته';
+      notice = `${notice ? notice + ' · ' : ''}این منبع پاسخ نداد: ${friendly}`;
+      sourcesChecked.push('FAILED');
     }
 
     // Deduplicate tracks by normalized title+artist and mark existing DB tracks
@@ -1360,14 +1681,21 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     }
 
     if (dedupedTracks.length > 0) {
-      const existingRows = await prisma.track.findMany({
-        where: {
-          OR: dedupedTracks.slice(0, 100).map((t) => ({
-            title: { equals: t.title.trim(), mode: 'insensitive' as const },
-          })),
-        },
-        select: { title: true, artistName: true },
-      });
+      // One pass over lower(title) instead of up to 100 case-insensitive OR arms:
+      // the old shape measured ~600 ms per preview and grew with every row.
+      const wanted = [...new Set(dedupedTracks.map((t) => t.title.trim().toLowerCase()))];
+      let existingRows: Array<{ title: string; artistName: string }> = [];
+      try {
+        existingRows = await prisma.$queryRawUnsafe<Array<{ title: string; artistName: string }>>(
+          'SELECT title, "artistName" FROM "Track" WHERE lower(title) = ANY($1::text[])',
+          wanted,
+        );
+      } catch {
+        existingRows = await prisma.track.findMany({
+          where: { OR: wanted.slice(0, 100).map((t) => ({ title: { equals: t, mode: 'insensitive' as const } })) },
+          select: { title: true, artistName: true },
+        });
+      }
       const existingSet = new Set(
         existingRows.map((r) => `${r.title.trim().toLowerCase()}::${r.artistName.trim().toLowerCase()}`),
       );
@@ -1378,20 +1706,58 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     }
 
     const alreadyInCatalog = dedupedTracks.filter((t) => t.alreadyExists).length;
+    const fresh = dedupedTracks.filter((t) => !t.alreadyExists);
+    // A genre crawl answers with the NEW rows only: a list where every line is
+    // "قبلاً موجود" reads as "the crawler found nothing" even when it ran fine.
+    // The count is still reported, and the panel offers the next page, which
+    // searches the genre's next phrase.
+    const visibleTracks = onlyNew ? fresh : dedupedTracks;
+    /*
+     * Rank the shortlist, because an operator reads the top of it and imports.
+     *
+     * Two signals, in this order:
+     *   1. relevance — how much of the query actually appears in the artist and
+     *      title, so «فولک» stops surfacing unrelated songs called «Mahali»;
+     *   2. completeness — cover art, a duration and a direct stream, i.e. rows
+     *      that can be imported cleanly instead of a title-only stub.
+     * A row irrelevant to the query never ranks above a relevant one, no matter
+     * how complete its metadata.
+     */
+    const tokens = query
+      .toLowerCase()
+      .split(/[\s,،.\-_/]+/)
+      .filter((w) => w.length > 1);
+    const relevance = (t: PreviewTrack) => {
+      if (tokens.length === 0) return 0;
+      const hay = `${t.title} ${t.artist}`.toLowerCase();
+      const hits = tokens.filter((w) => hay.includes(w)).length;
+      return hits / tokens.length;
+    };
+    const completeness = (t: PreviewTrack) => (t.coverUrl ? 2 : 0) + (t.duration > 0 ? 1 : 0) + (t.streamUrl && !t.resolveUrl ? 1 : 0);
+    const score = (t: PreviewTrack) => Math.round(relevance(t) * 100) + completeness(t);
+    visibleTracks.sort((a, b) => score(b) - score(a));
+    const emptyNotice = mode === 'genre' && visibleTracks.length === 0 && alreadyInCatalog > 0
+      ? `این صفحه فقط ${alreadyInCatalog} مورد تکراری داشت — صفحه بعدی همین ژانر را بزنید تا عبارت جستجوی تازه‌ای امتحان شود.`
+      : notice;
     return {
       ok: true,
       mode,
       query,
-      notice,
+      page,
+      totalPages: mode === 'genre' ? genrePages(query, lang) : 1,
+      notice: emptyNotice,
       summary: {
         totalTracks: dedupedTracks.length,
         totalAlbums: albums.length,
         alreadyInCatalog,
-        newTracksCount: dedupedTracks.length - alreadyInCatalog,
-        sourcesChecked,
+        skippedExisting: alreadyInCatalog,
+        newTracksCount: fresh.length,
+        sourcesChecked: [...new Set(sourcesChecked)],
+        sourceErrors,
+        searchQueries,
       },
       albums,
-      tracks: dedupedTracks,
+      tracks: visibleTracks,
     };
   });
 
@@ -1435,7 +1801,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       let coverUrl = (item.coverUrl ?? '').trim();
       let duration = Math.max(0, Math.round(Number(item.duration) || 0));
       let sourceNorm = (item.source ?? 'LOCAL').trim().toUpperCase();
-      let ytdlpVerified = false;
+      let resolvedStream = false;
 
       if (!title || !artist) {
         failed += 1;
@@ -1472,12 +1838,12 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       if (!streamUrl && ytIdFromUrl) {
         streamUrl = `/api/v1/discover/yt-stream/${encodeURIComponent(ytIdFromUrl)}`;
         sourceNorm = 'YOUTUBE';
-        ytdlpVerified = true;
+        resolvedStream = true;
       } else if (!streamUrl && item.resolveUrl?.startsWith('ytsearch1:')) {
         const q = item.resolveUrl.slice('ytsearch1:'.length).trim();
         streamUrl = `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(q)}`;
         sourceNorm = 'YOUTUBE';
-        ytdlpVerified = true;
+        resolvedStream = true;
       } else if (!streamUrl && item.resolveUrl) {
         try {
           const resolved = await resolveMediaWithYtdlp(item.resolveUrl);
@@ -1485,14 +1851,14 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
           if (!coverUrl && resolved.coverUrl) coverUrl = resolved.coverUrl;
           if (!duration && resolved.duration) duration = resolved.duration;
           sourceNorm = resolved.source;
-          ytdlpVerified = true;
+          resolvedStream = true;
         } catch {
           failed += 1;
           return;
         }
       } else if (!streamUrl && sourceNorm === 'SPOTIFY') {
         streamUrl = `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(`${artist} - ${title}`)}`;
-        ytdlpVerified = true;
+        resolvedStream = true;
       }
 
       if (!streamUrl || isPreviewDemoUrl(streamUrl, duration)) {
@@ -1500,12 +1866,17 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         return;
       }
 
-      // yt-dlp already verified live stream extraction; googlevideo CDN URLs can 403 on generic Mozilla/5.0 Range probes
-      if (!ytdlpVerified) {
-        const isLive = await probeStream(streamUrl).catch(() => false);
+      // yt-dlp already verified live stream extraction; googlevideo CDN URLs can 403 on generic Mozilla/5.0 Range probes.
+      // The cover mirror runs alongside the probe: they are independent network
+      // calls and running them in sequence added ~5 s per row.
+      const coverPromise = resolveAndMirrorCover(coverUrl, artist, title, 6000).catch(() => null);
+      if (!resolvedStream) {
+        const isLive = await probeStreamWithin(streamUrl, 8000);
         if (!isLive) {
-          failed += 1;
-          return;
+          // Keep the metadata and resolve the audio ourselves: a provider CDN that
+          // refuses this host is not a reason to lose a row we already found.
+          streamUrl = resolverStreamUrl(artist, title);
+          resolvedStream = true;
         }
       }
 
@@ -1515,7 +1886,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         return;
       }
 
-      const prefix = sourceNorm.toLowerCase().slice(0, 6) || 'crawl';
+      const prefix = sourceIdPrefix(sourceNorm);
       const candidateSourceId = `${prefix}-${item.id ?? Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
       if (bySourceId) {
@@ -1523,11 +1894,15 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         return;
       }
 
-      // Store permanent zero-disk proxy URL for YouTube tracks so they never expire or 403 on mobile
-      const ytVideoId = sourceNorm === 'YOUTUBE'
+      // Store permanent zero-disk proxy URL for YouTube tracks unless already routed via yt-search-stream / yt-stream
+      const alreadyRoutedYt = streamUrl.startsWith('/api/v1/discover/yt-search-stream') || streamUrl.startsWith('/api/v1/discover/yt-stream/');
+      const rawYtId = sourceNorm === 'YOUTUBE' && !alreadyRoutedYt
         ? (item.resolveUrl?.match(/[?&]v=([A-Za-z0-9_-]+)/)?.[1] ?? item.id?.replace(/^yt-/, ''))
         : undefined;
+      const ytVideoId = rawYtId && /^[A-Za-z0-9_-]{5,20}$/.test(rawYtId) ? rawYtId : undefined;
       const finalStreamUrl = ytVideoId ? `/api/v1/discover/yt-stream/${ytVideoId}` : streamUrl;
+      const mirroredBatchCover = await coverPromise;
+      const safeCoverUrl = mirroredBatchCover ?? (coverUrl && /^https?:\/\//i.test(coverUrl) ? coverUrl : '/icon.svg');
 
       try {
         const created = await prisma.track.create({
@@ -1538,27 +1913,39 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
             artistId: artistRow.id,
             albumTitle: item.album?.trim() || null,
             genre: item.genre?.trim() || body.defaultGenre?.trim() || null,
-            coverUrl: coverUrl || '/icon.svg',
+            coverUrl: safeCoverUrl,
             streamUrl: finalStreamUrl,
             duration,
             qualityBitrate: Number(item.bitrate) || 192,
             source: sourceNorm,
             sourceId: candidateSourceId,
-            hasMeasuredStream: true,
+            hasMeasuredStream: !finalStreamUrl.startsWith('/api/v1/discover/'),
             searchText: buildTrackSearchText(title, artistRow.name),
           },
         });
         imported += 1;
+        // A freshly imported resolver row has no audio until yt-dlp runs. Warm it
+        // now, while nobody is waiting, so the first tap on the new card is
+        // instant instead of a 7–15 s spinner.
+        enqueueWarm(created.streamUrl);
         // Auto-fetch synced lyrics from LRCLIB in background without slowing batch import
         void fetchSyncedLyricsFromLrclib(artistRow.name, title)
           .then((lrc) => {
-            const text = lrc?.syncedLyrics ?? lrc?.plainLyrics ?? null;
+            const text = lrc?.syncedLyrics ?? null;
             if (text) return prisma.track.update({ where: { id: created.id }, data: { syncedLyrics: text } });
             return null;
           })
           .catch(() => null);
-      } catch {
-        skipped += 1;
+      } catch (err) {
+        // A unique-constraint hit is a genuine duplicate; anything else (a DB
+        // error, a timeout) is a real loss and has to reach the caller instead
+        // of hiding inside `skipped`.
+        if ((err as { code?: string })?.code === 'P2002') {
+          skipped += 1;
+        } else {
+          failed += 1;
+          console.warn(`[discover] batch import failed for "${title}" — ${(err as Error)?.message}`);
+        }
       }
     }
 
@@ -1590,11 +1977,12 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
   // search string) and were previously unbounded, so an anonymous client could
   // grow them without limit. They are bounded now, and the expensive resolve is
   // rate-limited per address: this is the most costly thing an unauthenticated
-  // request can ask for (it spawns yt-dlp).
+  // request can ask for (it spawns yt-dlp) and the slot is held only for the
+  // resolve itself, never for the minutes a listener streams the result.
   const ytStreamCache = new Map<string, { url: string; exp: number }>();
   const ytSearchIdCache = new Map<string, string>();
   const YT_CACHE_MAX = 500;
-  const YT_MAX_INFLIGHT_PER_IP = 4;
+  const YT_MAX_INFLIGHT_PER_IP = 12;
   const ytInflight = new Map<string, number>();
 
   /** Insert with FIFO eviction — Map keeps insertion order, so the first key is oldest. */
@@ -1606,10 +1994,20 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     cache.set(key, value);
   }
 
+  /**
+   * A global ceiling sits above the per-IP one: the per-IP limit alone still lets a
+   * botnet (or a handful of proxies) start one `yt-dlp` each until every core is
+   * busy transcoding for strangers.
+   */
+  let ytGlobalInflight = 0;
+  const YT_MAX_INFLIGHT_TOTAL = Math.max(1, Number(process.env.YT_MAX_INFLIGHT_TOTAL) || 6);
+
   function claimYtSlot(ip: string): boolean {
+    if (ytGlobalInflight >= YT_MAX_INFLIGHT_TOTAL) return false;
     const current = ytInflight.get(ip) ?? 0;
     if (current >= YT_MAX_INFLIGHT_PER_IP) return false;
     ytInflight.set(ip, current + 1);
+    ytGlobalInflight += 1;
     return true;
   }
 
@@ -1617,6 +2015,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     const current = ytInflight.get(ip) ?? 0;
     if (current <= 1) ytInflight.delete(ip);
     else ytInflight.set(ip, current - 1);
+    ytGlobalInflight = Math.max(0, ytGlobalInflight - 1);
   }
 
   /**
@@ -1647,7 +2046,8 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
   }
 
   /** Answer with the first bytes ffmpeg produces; false when it produces none. */
-  function pipeThroughFfmpeg(url: string, reply: any, outArgs: string[], contentType: string): Promise<boolean> {
+  async function pipeThroughFfmpeg(url: string, reply: any, outArgs: string[], contentType: string): Promise<boolean> {
+    if (!(await assertPublicUrl(url).catch(() => null))) return false;
     const bin = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
     return new Promise((resolve) => {
       const child = spawn(
@@ -1656,16 +2056,21 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
         { stdio: ['ignore', 'pipe', 'ignore'] },
       );
       let answered = false;
-      const giveUp = () => { if (!answered) { answered = true; resolve(false); } };
+      const startupTimer = setTimeout(() => {
+        if (!answered) {
+          try { child.kill('SIGKILL'); } catch { /* already gone */ }
+          giveUp();
+        }
+      }, 30_000);
+      startupTimer.unref?.();
+      const giveUp = () => { clearTimeout(startupTimer); if (!answered) { answered = true; resolve(false); } };
       child.once('error', giveUp);
       // Wait for the first byte WITHOUT consuming it, then hand the stream to
-      // Fastify. `once('data')` + `pipe()` swallows that first chunk (it silently
-      // dropped the fMP4 init segment, making the stream undecodable), and
-      // pause() before a data listener deadlocks because pause() is explicit —
-      // 'readable' fires with data buffered and consumes nothing.
+      // Fastify.
       const out = new PassThrough();
       child.stdout.pipe(out);
       out.once('readable', () => {
+        clearTimeout(startupTimer);
         answered = true;
         reply.code(200);
         reply.header('content-type', contentType);
@@ -1675,7 +2080,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       });
       child.once('close', giveUp);
       // The listener went away: stop paying for the transcode.
-      reply.raw?.once?.('close', () => { try { child.kill('SIGKILL'); } catch { /* already gone */ } });
+      reply.raw?.once?.('close', () => { clearTimeout(startupTimer); try { child.kill('SIGKILL'); } catch { /* already gone */ } });
     });
   }
 
@@ -1697,23 +2102,155 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       .catch(() => undefined);
   }
 
+  function safeMediaMime(raw: string | null): string | null {
+    const type = (raw ?? '').toLowerCase().split(';')[0]?.trim() ?? '';
+    if (!type || type === 'application/octet-stream' || type === 'binary/octet-stream') return type || 'audio/mpeg';
+    if (type.startsWith('audio/') || type === 'application/ogg' || /mpegurl|m3u8/i.test(type)) return type;
+    return null;
+  }
+
+  const euRelayUrl = process.env.EU_RELAY_URL?.trim();
+  const euRelayFallbackUrl = process.env.EU_RELAY_FALLBACK_URL?.trim();
+  const euRelaySecret = process.env.EU_RELAY_SECRET?.trim();
+  const ytdlpProxyUrl = process.env.YTDLP_PROXY?.trim();
+  const ytdlpProxyAgent = ytdlpProxyUrl ? new ProxyAgent(ytdlpProxyUrl) : null;
+  const ytPlayCounts = new Map<string, number>();
+
+  function bumpYtPlayCount(cleanId: string): number {
+    const next = (ytPlayCounts.get(cleanId) ?? 0) + 1;
+    if (ytPlayCounts.size >= 1000) {
+      const oldest = ytPlayCounts.keys().next().value;
+      if (oldest !== undefined) ytPlayCounts.delete(oldest);
+    }
+    ytPlayCounts.set(cleanId, next);
+    return next;
+  }
+
+  function needsUpstreamProxy(hostname: string): boolean {
+    const h = hostname.toLowerCase();
+    return h.endsWith('.googlevideo.com') || h === 'googlevideo.com' || h.endsWith('.sndcdn.com');
+  }
+
+  /**
+   * Abort a fetch only while it waits for RESPONSE HEADERS.
+   *
+   * `AbortSignal.timeout(n)` puts a deadline on the whole exchange. Every audio
+   * stream longer than n seconds was therefore cut mid-body: a four-minute track
+   * died at 15s (relay fetch) or 30s (youtube proxy), and those truncated bytes
+   * were then written to the disk cache as a "complete" file — the reason a
+   * download ended with HTTP/2 PROTOCOL_ERROR and playback stopped halfway.
+   * Headers are the only part that needs a ceiling.
+   */
+  async function fetchHeadersOnly(url: string, init: Record<string, unknown>, ms: number): Promise<Response | null> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    timer.unref?.();
+    try {
+      return (await undiciFetch(url, { ...init, signal: ctrl.signal })) as unknown as Response;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function fetchViaEuRelayOrProxy(targetUrl: string, headers: Record<string, string>): Promise<Response | null> {
+    if (euRelayUrl && euRelaySecret) {
+      for (const base of [euRelayUrl, euRelayFallbackUrl].filter((u): u is string => Boolean(u))) {
+        const relayTarget = `${base}?url=${encodeURIComponent(targetUrl)}`;
+        const r = await fetchHeadersOnly(relayTarget, {
+          redirect: 'manual',
+          headers: {
+            ...headers,
+            'x-relay-secret': euRelaySecret,
+          },
+        }, 20_000);
+        if (r && r.status < 500) return r;
+        await r?.body?.cancel().catch(() => undefined);
+      }
+    }
+    if (ytdlpProxyAgent) {
+      return await fetchHeadersOnly(targetUrl, {
+        dispatcher: ytdlpProxyAgent,
+        redirect: 'manual',
+        headers,
+      }, 20_000);
+    }
+    return null;
+  }
+
+  async function safeStreamFetch(rawUrl: string, headers: Record<string, string>): Promise<Response | null> {
+    let parsedRaw: URL | null = null;
+    try {
+      parsedRaw = new URL(rawUrl);
+    } catch {
+      return null;
+    }
+    if ((parsedRaw.protocol === 'https:' || parsedRaw.protocol === 'http:') && (euRelayUrl && euRelaySecret) && needsUpstreamProxy(parsedRaw.hostname)) {
+      return fetchViaEuRelayOrProxy(parsedRaw.toString(), headers);
+    }
+    let current = await assertPublicUrl(rawUrl).catch(() => null);
+    if (!current) return null;
+    for (let hop = 0; hop <= 3; hop += 1) {
+      let res: Response | null = null;
+      if ((euRelayUrl || ytdlpProxyAgent) && needsUpstreamProxy(current.hostname)) {
+        res = await fetchViaEuRelayOrProxy(current.toString(), headers);
+      } else {
+        // Header-only ceiling: safeFetch streams the body and a body deadline
+        // truncated long tracks.
+        const bodyCtrl = new AbortController();
+        const bodyTimer = setTimeout(() => bodyCtrl.abort(), 20_000);
+        bodyTimer.unref?.();
+        res = await safeFetch(current, {
+          redirect: 'manual',
+          maxResponseBytes: 512 * 1024 * 1024,
+          headers,
+          signal: bodyCtrl.signal,
+        }).catch(() => null);
+        clearTimeout(bodyTimer);
+        if ((!res || res.status === 403) && (euRelayUrl || ytdlpProxyAgent)) {
+          await res?.body?.cancel().catch(() => undefined);
+          res = await fetchViaEuRelayOrProxy(current.toString(), headers);
+        }
+      }
+      if (!res) return null;
+      if (res.status >= 300 && res.status < 400) {
+        const loc: string | null = res.headers.get('location');
+        await res.body?.cancel().catch(() => undefined);
+        if (!loc) return null;
+        current = await assertPublicRedirect(current, loc).catch(() => null);
+        if (!current) return null;
+        continue;
+      }
+      return res;
+    }
+    return null;
+  }
+
   /** Copy an upstream audio response to the client, preserving range headers. */
   async function serveUpstream(url: string, req: { headers: Record<string, unknown> }, userAgent: string, reply: any): Promise<boolean> {
-    const upstream = await undiciFetch(url, {
-      headers: {
-        ...(typeof req.headers.range === 'string' ? { Range: req.headers.range } : {}),
-        'User-Agent': userAgent,
-      },
-    }).catch(() => null);
-    if (!upstream || (!upstream.ok && upstream.status !== 206)) return false;
-    const type = upstream.headers.get('content-type') ?? '';
-    if (/mpegurl|m3u8/i.test(type)) {
-      // The manifest is useless to the client; ffmpeg re-reads it itself.
+    const fetchStream = options?.streamFetch ?? safeStreamFetch;
+    const upstream = await fetchStream(url, {
+      ...(typeof req.headers.range === 'string' ? { Range: req.headers.range } : {}),
+      'User-Agent': userAgent,
+    });
+    if (!upstream || (!upstream.ok && upstream.status !== 206)) {
+      await upstream?.body?.cancel().catch(() => undefined);
+      return false;
+    }
+    const rawType = upstream.headers.get('content-type') ?? '';
+    if (/mpegurl|m3u8/i.test(rawType)) {
       try { await upstream.body?.cancel(); } catch { /* ignore */ }
       return streamAudioViaFfmpeg(url, req, reply);
     }
+    const safeType = safeMediaMime(rawType);
+    if (!safeType) {
+      await upstream.body?.cancel().catch(() => undefined);
+      return false;
+    }
     reply.code(upstream.status);
-    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+    reply.header('content-type', safeType);
+    for (const h of ['content-length', 'content-range', 'accept-ranges']) {
       const val = upstream.headers.get(h);
       if (val) reply.header(h, val);
     }
@@ -1780,33 +2317,124 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     cleanId: string,
     req: { headers: Record<string, unknown> },
     reply: { code: (c: number) => any; header: (k: string, v: string) => any; send: (b: unknown) => any },
-  ): Promise<boolean> {
+    claimSlot?: () => boolean,
+    releaseSlot?: () => void,
+  ): Promise<boolean | 'rate-limited'> {
+    // The slot guards the local yt-dlp resolve only: serving a cached file or
+    // proxying the relay costs no local work, and holding the slot for the whole
+    // response meant six concurrent listeners blocked everyone else (429).
+    const withSlot = async <T>(fn: () => Promise<T>): Promise<T | 'rate-limited'> => {
+      if (claimSlot && !claimSlot()) return 'rate-limited';
+      try {
+        return await fn();
+      } finally {
+        if (claimSlot) releaseSlot?.();
+      }
+    };
+    const warmPath = audioCachePath(`yt:${cleanId}`, 'm4a');
+    if (await serveCachedAudio(warmPath, req, reply, 'audio/mp4')) {
+      return true;
+    }
+    if (euRelayUrl && euRelaySecret) {
+      for (const relayEndpoint of [euRelayUrl, euRelayFallbackUrl].filter((u): u is string => Boolean(u))) {
+        const relayBase = relayEndpoint.replace(/\/relay\/?$/, '');
+        const relayStreamUrl = `${relayBase}/yt-stream?id=${encodeURIComponent(cleanId)}`;
+        const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+        const upstream = await fetchHeadersOnly(relayStreamUrl, {
+          headers: {
+            ...(range ? { Range: range } : {}),
+            'x-relay-secret': euRelaySecret,
+          },
+        }, 45_000);
+        if (upstream && (upstream.ok || upstream.status === 206)) {
+          const safeType = safeMediaMime(upstream.headers.get('content-type'));
+          if (safeType) {
+            if (bumpYtPlayCount(cleanId) >= 2 || (req.headers as Record<string, unknown>)['x-jamio-warm'] === '1') {
+              void warmDirectAudioCache(`yt:${cleanId}`, relayStreamUrl, { 'x-relay-secret': euRelaySecret }, 'm4a');
+            }
+            reply.code(upstream.status);
+            reply.header('content-type', safeType);
+            for (const h of ['content-length', 'content-range', 'accept-ranges']) {
+              const val = upstream.headers.get(h);
+              if (val) reply.header(h, val);
+            }
+            await reply.send(upstream.body);
+            return true;
+          }
+        }
+        await upstream?.body?.cancel().catch(() => undefined);
+      }
+    }
     const now = Date.now();
+    const dbKey = `yt:${cleanId}`;
     let cached = ytStreamCache.get(cleanId);
-    if (!cached || cached.exp < now) {
+    let fromCache = Boolean(cached && cached.exp >= now);
+    if (!fromCache) {
+      const persisted = await prisma.streamResolution.findUnique({ where: { query: dbKey } }).catch(() => null);
+      if (persisted && persisted.expiresAt.getTime() > now) {
+        cached = { url: persisted.streamUrl, exp: persisted.expiresAt.getTime() };
+        cacheSet(ytStreamCache, cleanId, cached);
+        fromCache = true;
+      }
+    }
+    const resolveFresh = async (): Promise<{ url: string; exp: number } | null> => {
       try {
         const resolved = await resolveMediaWithYtdlp(`https://www.youtube.com/watch?v=${cleanId}`);
-        cached = { url: resolved.streamUrl, exp: now + 3 * 3600 * 1000 };
-        cacheSet(ytStreamCache, cleanId, cached);
+        const exp = Date.now() + 3 * 3600 * 1000;
+        const entry = { url: resolved.streamUrl, exp };
+        cacheSet(ytStreamCache, cleanId, entry);
+        void prisma.streamResolution.upsert({
+          where: { query: dbKey },
+          update: { streamUrl: resolved.streamUrl, source: 'YOUTUBE', failures: 0, expiresAt: new Date(exp) },
+          create: { query: dbKey, streamUrl: resolved.streamUrl, source: 'YOUTUBE', expiresAt: new Date(exp) },
+        }).catch(() => undefined);
+        return entry;
       } catch {
-        return false;
+        return null;
       }
+    };
+
+    if (!cached || cached.exp < now) {
+      const resolved = await withSlot(resolveFresh);
+      if (resolved === 'rate-limited') return 'rate-limited';
+      cached = resolved ?? undefined;
+      if (!cached) return false;
+      fromCache = false;
     }
 
     const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-    const upstream = await undiciFetch(cached.url, {
-      headers: {
-        ...(range ? { Range: range } : {}),
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      },
-    }).catch(() => null);
+    let upstream = await safeStreamFetch(cached.url, {
+      ...(range ? { Range: range } : {}),
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    });
+    if ((!upstream || (!upstream.ok && upstream.status !== 206)) && fromCache) {
+      await upstream?.body?.cancel().catch(() => undefined);
+      ytStreamCache.delete(cleanId);
+      const retried = await withSlot(resolveFresh);
+      if (retried === 'rate-limited') return 'rate-limited';
+      cached = retried ?? undefined;
+      if (cached) {
+        upstream = await safeStreamFetch(cached.url, {
+          ...(range ? { Range: range } : {}),
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+        });
+      }
+    }
     if (!upstream || (!upstream.ok && upstream.status !== 206)) {
+      await upstream?.body?.cancel().catch(() => undefined);
+      ytStreamCache.delete(cleanId);
+      return false;
+    }
+    const safeType = safeMediaMime(upstream.headers.get('content-type'));
+    if (!safeType) {
+      await upstream.body?.cancel().catch(() => undefined);
       ytStreamCache.delete(cleanId);
       return false;
     }
 
     reply.code(upstream.status);
-    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+    reply.header('content-type', safeType);
+    for (const h of ['content-length', 'content-range', 'accept-ranges']) {
       const val = upstream.headers.get(h);
       if (val) reply.header(h, val);
     }
@@ -1820,25 +2448,40 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     if (!cleanId || cleanId.length < 5 || cleanId.length > 20) {
       return reply.code(400).send({ error: 'invalid video id' });
     }
-    if (!claimYtSlot(req.ip)) return reply.code(429).send({ error: 'درخواست‌های استریم بیش از حد مجاز است.' });
-    try {
-      const served = await proxyYouTubeVideoStream(cleanId, req as unknown as { headers: Record<string, unknown> }, reply);
-      if (!served) return reply.code(502).send({ error: 'استریم این ویدیو در دسترس نیست (محدودیت یوتیوب یا منبع).' });
-      return reply;
-    } finally {
-      releaseYtSlot(req.ip);
-    }
+    const served = await proxyYouTubeVideoStream(
+      cleanId,
+      req as unknown as { headers: Record<string, unknown> },
+      reply,
+      () => claimYtSlot(req.ip),
+      () => releaseYtSlot(req.ip),
+    );
+    if (served === 'rate-limited') return reply.code(429).send({ error: 'درخواست‌های استریم بیش از حد مجاز است.' });
+    if (!served) return reply.code(502).send({ error: 'استریم این ویدیو در دسترس نیست (محدودیت یوتیوب یا منبع).' });
+    return reply;
   });
 
   app.get('/api/v1/discover/yt-search-stream', async (req, reply) => {
-    const { q } = (req.query ?? {}) as { q?: string };
+    const { q, download, filename } = (req.query ?? {}) as { q?: string; download?: string; filename?: string };
     const query = typeof q === 'string' ? q.trim() : '';
     if (!query) return reply.code(400).send({ error: 'missing q' });
+    if (download === '1') {
+      const base = (typeof filename === 'string' && filename.trim() ? filename.trim() : `${query} (Kanzhe.ir)`).replace(/[/\\:*?"<>|\r\n]+/g, ' ');
+      const ascii = base.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]+/g, '_').trim() || 'track-Kanzhe.ir';
+      reply.header('content-disposition', `attachment; filename="${ascii}.mp3"; filename*=UTF-8''${encodeURIComponent(`${base}.mp3`)}`);
+    }
     if (!claimYtSlot(req.ip)) return reply.code(429).send({ error: 'درخواست‌های استریم بیش از حد مجاز است.' });
     try {
 
     const key = query.toLowerCase();
     const nowMs = Date.now();
+    // A resolved YouTube track is a stable file, so cache the BYTES against the
+    // query and serve them from disk on every later play. Without this each play
+    // re-ran yt-dlp + a google round-trip (~8s cold, the same as Android's
+    // ExoPlayer read timeout) and the phone reported "این استریم پخش نشد".
+    const warmPath = audioCachePath(`ytq:${key}`, 'm4a');
+    if (await serveCachedAudio(warmPath, req as unknown as { headers: Record<string, unknown> }, reply, 'audio/mp4')) {
+      return reply;
+    }
     const cachedFallbackUrl = ytStreamCache.get(`fb:${key}`);
     if (cachedFallbackUrl && cachedFallbackUrl.exp >= nowMs) {
       if (await serveUpstream(cachedFallbackUrl.url, req as unknown as { headers: Record<string, unknown> }, USER_AGENT, reply)) return reply;
@@ -1857,6 +2500,58 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       void prisma.streamResolution
         .update({ where: { query: key }, data: { failures: { increment: 1 } } })
         .catch(() => undefined);
+    }
+
+    if (euRelayUrl && euRelaySecret && !youTubeCoolingDown()) {
+      const relayBase = euRelayUrl.replace(/\/relay\/?$/, '');
+      const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+      // A cold resolve is one yt-dlp run (~7s) plus the first bytes; the ceiling
+      // covers headers only, so a long track is never cut at the timeout.
+      const askRelay = (): Promise<Response | null> => fetchHeadersOnly(`${relayBase}/yt-search-stream?q=${encodeURIComponent(query)}`, {
+        headers: {
+          ...(range ? { Range: range } : {}),
+          'x-relay-secret': euRelaySecret,
+        },
+      }, 75_000);
+      let upstream = await askRelay();
+      if (!upstream || (!upstream.ok && upstream.status !== 206)) {
+        // One retry: YouTube's bot-check answers are intermittent, and a second
+        // resolve a moment later usually succeeds.
+        await upstream?.body?.cancel().catch(() => undefined);
+        await new Promise((r) => setTimeout(r, 900));
+        upstream = await askRelay();
+      }
+      if (upstream && (upstream.ok || upstream.status === 206)) {
+        const safeType = safeMediaMime(upstream.headers.get('content-type'));
+        if (safeType) {
+          reply.code(upstream.status);
+          reply.header('content-type', safeType);
+          for (const h of ['content-length', 'content-range', 'accept-ranges']) {
+            const val = upstream.headers.get(h);
+            if (val) reply.header(h, val);
+          }
+          // Warm BEFORE piping: `reply.send` resolves only once the client stops
+          // reading, and a prefetch client hangs up after 64 KB — the warm never
+          // ran when it sat after the send.
+          // Persisting the resolved URL is the part that removes the 7–15 s cold
+          // start. Downloading the whole file through the relay is optional: the
+          // EU→IR link measured ~32 KB/s, so a 4 MB track would hold a slot for
+          // two minutes and compete with live listening. Opt in with
+          // JAMIO_WARM_FILES=1 on a fast link.
+          if (download !== '1' && process.env.JAMIO_WARM_FILES === '1') {
+            void warmDirectAudioCache(
+              `ytq:${key}`,
+              `${relayBase}/yt-search-stream?q=${encodeURIComponent(query)}`,
+              { 'x-relay-secret': euRelaySecret },
+              'm4a',
+            );
+          }
+          await reply.send(upstream.body);
+          noteYouTubeSuccess();
+          return reply;
+        }
+      }
+      await upstream?.body?.cancel().catch(() => undefined);
     }
 
     let videoId = ytSearchIdCache.get(key);
@@ -1936,16 +2631,21 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       }
     } else if (/^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|soundcloud\.com)\//i.test(url)) {
       const listed = await listChannelOrPlaylistWithYtdlp(url, 100);
+      const isSoundCloud = /soundcloud\.com/i.test(url);
       if (!resolvedTitle) resolvedTitle = listed.channelTitle || 'پلی‌لیست واردشده';
       for (const e of listed.entries) {
         if (!e.id) continue;
+        const entryTitle = e.title ?? 'Untitled';
+        const entryArtist = e.artist ?? 'Unknown Artist';
         items.push({
-          title: e.title ?? 'Untitled',
-          artist: e.artist ?? 'Unknown Artist',
+          title: entryTitle,
+          artist: entryArtist,
           duration: e.duration ?? 0,
           coverUrl: e.coverUrl,
-          streamUrl: `/api/v1/discover/yt-stream/${encodeURIComponent(e.id)}`,
-          source: 'YOUTUBE',
+          streamUrl: isSoundCloud
+            ? `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(`${entryArtist} - ${entryTitle}`)}`
+            : `/api/v1/discover/yt-stream/${encodeURIComponent(e.id)}`,
+          source: isSoundCloud ? 'SOUNDCLOUD' : 'YOUTUBE',
         });
       }
     } else {
@@ -1965,42 +2665,46 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
     });
 
     let importedCount = 0;
+    const seenTrackIds = new Set<string>();
     for (let i = 0; i < items.length; i += 1) {
       const it = items[i]!;
+      const cleanTitle = it.title.slice(0, 120);
+      const cleanArtist = it.artist.slice(0, 120);
       let track = await prisma.track.findFirst({
         where: {
-          title: { equals: it.title, mode: 'insensitive' },
-          artistName: { equals: it.artist, mode: 'insensitive' },
+          title: { equals: cleanTitle, mode: 'insensitive' },
+          artistName: { equals: cleanArtist, mode: 'insensitive' },
         },
         select: { id: true },
       });
       if (!track) {
-        const artistRow = await resolveOrCreateArtist(it.artist);
-        const baseSlug = slugify(`${it.artist}-${it.title}`) || `import-${Date.now()}`;
+        const artistRow = await resolveOrCreateArtist(cleanArtist);
+        const baseSlug = slugify(`${cleanArtist}-${cleanTitle}`) || `import-${Date.now()}`;
         const slug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
+        const mirroredItemCover = it.coverUrl && it.coverUrl.startsWith('http')
+          ? await mirrorCover(it.coverUrl, 5000).catch(() => null)
+          : null;
         track = await prisma.track.create({
           data: {
             slug,
-            title: it.title.slice(0, 120),
-            artistName: it.artist.slice(0, 120),
+            title: cleanTitle,
+            artistName: cleanArtist,
             artistId: artistRow?.id ?? null,
-            coverUrl: it.coverUrl ?? '',
+            coverUrl: mirroredItemCover?.url ?? it.coverUrl ?? '/icon.svg',
             streamUrl: it.streamUrl,
             duration: it.duration,
             qualityBitrate: 192,
             source: it.source,
-            // Nothing here was probed: the URL is a search query that resolves at
-            // play time. Marking it measured (as this used to) hid unplayable
-            // rows from the stream-health patrol, which is the one thing that
-            // fixes them. Unmeasured puts them in its queue.
             hasMeasuredStream: false,
             searchText: buildTrackSearchText(it.title, artistRow?.name ?? it.artist),
           },
           select: { id: true },
         });
       }
+      if (seenTrackIds.has(track.id)) continue;
+      seenTrackIds.add(track.id);
       await prisma.playlistItem.create({
-        data: { playlistId: playlist.id, trackId: track.id, position: i },
+        data: { playlistId: playlist.id, trackId: track.id, position: importedCount },
       });
       importedCount += 1;
     }
@@ -2055,7 +2759,7 @@ export async function registerDiscoverRoutes(app: FastifyInstance) {
       return reply.code(403).send({ error: 'forbidden' });
     }
     const missing = await prisma.track.findMany({
-      where: { coverUrl: '' },
+      where: { OR: [{ coverUrl: '' }, { coverUrl: '/icon.svg' }, { coverUrl: null }] },
       take: 25,
       orderBy: { createdAt: 'desc' },
       select: { id: true, title: true, artistName: true },

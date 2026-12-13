@@ -3,9 +3,10 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import type { Track } from '@jamiomusic/core';
-import { chip as chipToken, sectionTitle, surface } from '@jamiomusic/ui';
+import { chip as chipToken, surface } from '@jamiomusic/ui';
 import { useResource } from '../use-resource';
 import { TrackCard } from './TrackCard';
+import { IconDisc, IconMusic, IconSparkles } from './Icons';
 
 interface DiscoverHomeData {
   trending: Track[];
@@ -20,13 +21,39 @@ export function DiscoverShelves({ onPlay }: { onPlay: (track: Track) => void }) 
   const hasContent = data.trending.length > 0 || data.newAlbums.length > 0 || data.topGenres.length > 0;
   if (!hasContent) return null;
 
+  // A rail with one lonely card (or a 5th card alone on row two) reads as a
+  // layout bug. Trim each rail to a clean multiple so every row is full, and
+  // drop rails that can't fill a single row — an empty-looking shelf is worse
+  // than no shelf at all.
+  const fillRow = <T,>(items: T[], perRow: number, min: number): T[] => {
+    if (items.length < min) return [];
+    const full = Math.max(min, Math.floor(items.length / perRow) * perRow);
+    return items.slice(0, full);
+  };
+  const trending = fillRow(data.trending, 6, 6);
+  const seen = new Set<string>();
+  const uniqueAlbums = data.newAlbums.filter((alb) => {
+    const key = `${alb.artistName}::${alb.albumTitle}`.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const newAlbums = fillRow(uniqueAlbums, 6, 6);
+
   return (
     <>
-      {data.topGenres.length > 0 && (
+      {data.topGenres.length > 0 && (() => {
+        // A trailing row of 1-2 genre chips reads as a broken wrap. Keep a clean
+        // multiple of 4 (the chips-per-row at panel width) so every row is full.
+        const sorted = [...data.topGenres].sort((a, b) => Number(b.count) - Number(a.count));
+        const genres = sorted.slice(0, Math.max(4, Math.floor(sorted.length / 4) * 4));
+        return (
         <section style={card}>
-          <h2 style={h2}>🏷️ مرور بر اساس سبک</h2>
+          <h2 className="jm-rail-head">
+            <IconMusic size={18} /> مرور بر اساس سبک
+          </h2>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {data.topGenres.map((g) => (
+            {genres.map((g) => (
               <Link
                 key={g.genre}
                 href={`/archive?genre=${encodeURIComponent(g.genre)}`}
@@ -37,66 +64,84 @@ export function DiscoverShelves({ onPlay }: { onPlay: (track: Track) => void }) 
             ))}
           </div>
         </section>
-      )}
+        );
+      })()}
 
-      {data.trending.length > 0 && (
+      {trending.length > 0 && (
         <section style={card}>
-          <h2 style={h2}>🔥 داغ‌ترین‌های هفته</h2>
-          <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
-            {data.trending.map((track) => (
-              <TrackCard key={track.id} track={track} onPlay={onPlay} />
+          <h2 className="jm-rail-head">
+            <IconSparkles size={18} /> داغ‌ترین‌های هفته
+          </h2>
+          <ul className="jm-rail-scroll" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+            {trending.map((track) => (
+              <li key={track.id} style={{ width: 152, flex: '0 0 auto' }}>
+                <TrackCard track={track} onPlay={onPlay} />
+              </li>
             ))}
-          </div>
+          </ul>
         </section>
       )}
 
-      {data.newAlbums.length > 0 && (
+      {newAlbums.length > 0 && (
         <section style={card}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <h2 style={{ ...h2, margin: 0 }}>💿 تازه‌ترین آلبوم‌ها</h2>
-            <Link href="/albums" style={{ fontSize: 12, color: 'var(--accent)', textDecoration: 'none' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <h2 className="jm-rail-head" style={{ marginInlineEnd: 'auto' }}>
+              <IconDisc size={18} /> تازه‌ترین آلبوم‌ها
+            </h2>
+            <Link
+              href="/albums"
+              style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--accent-text)', textDecoration: 'none', whiteSpace: 'nowrap' }}
+            >
               مشاهده همه →
             </Link>
           </div>
-          <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
-            {data.newAlbums.map((alb) => (
-              <Link
-                key={`${alb.artistName}-${alb.albumTitle}`}
-                href={`/album?artist=${encodeURIComponent(alb.artistName)}&title=${encodeURIComponent(alb.albumTitle)}`}
-                style={albumCard}
-              >
-                <Image
-                  src={alb.coverUrl || '/icon.svg'}
-                  alt=""
-                  width={130}
-                  height={130}
-                  unoptimized
-                  style={{ borderRadius: 8, objectFit: 'cover', background: 'var(--border)' }}
-                />
-                <div style={{ fontWeight: 700, fontSize: 13, marginTop: 6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {alb.albumTitle}
-                </div>
-                <div style={{ fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {alb.artistName}
-                </div>
-              </Link>
-            ))}
-          </div>
+          <ul className="jm-rail-scroll" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+            {newAlbums.map((alb) => {
+              const albumLabel = `${alb.albumTitle} از ${alb.artistName}`;
+              return (
+                <li key={`${alb.artistName}-${alb.albumTitle}`} style={{ flex: '0 0 auto' }}>
+                  {/* Album card: the artwork is a single link to the album page
+                      (where playback lives), so nothing nests inside it. */}
+                  <article className="jm-magic-card" style={albumCard} aria-label={albumLabel}>
+                    <Link href={albumHref(alb)} className="jm-mcard-cover-btn" aria-label={albumLabel}>
+                      <div className="jm-mcard-cover" style={alb.coverUrl ? undefined : { background: 'linear-gradient(140deg, #1f2a37, #12161c)' }}>
+                        {alb.coverUrl ? (
+                          <Image
+                            src={alb.coverUrl}
+                            alt=""
+                            width={200}
+                            height={200}
+                            unoptimized
+                            loading="lazy"
+                            style={{ objectFit: 'cover', width: '100%', height: '100%', display: 'block', borderRadius: 'inherit' }}
+                          />
+                        ) : (
+                          <span className="jm-cover-fallback" aria-hidden="true">
+                            <IconDisc size={36} />
+                          </span>
+                        )}
+                      </div>
+                      <div className="jm-mcard-title">{alb.albumTitle}</div>
+                      <div className="jm-mcard-artist">{alb.artistName}</div>
+                    </Link>
+                  </article>
+                </li>
+              );
+            })}
+          </ul>
         </section>
       )}
     </>
   );
 }
 
-const card: React.CSSProperties = { ...surface, padding: 16, marginBottom: 14 };
-const h2 = sectionTitle;
+const card: React.CSSProperties = { ...surface, padding: 18, marginBottom: 16 };
 const chip = chipToken;
+const albumHref = (alb: { artistName: string; albumTitle: string }) =>
+  `/album?artist=${encodeURIComponent(alb.artistName)}&title=${encodeURIComponent(alb.albumTitle)}`;
 const albumCard: React.CSSProperties = {
-  width: 146,
+  width: 152,
   flex: '0 0 auto',
-  padding: 8,
-  borderRadius: 10,
-  border: '1px solid var(--border)',
   textDecoration: 'none',
   color: 'inherit',
   background: 'rgba(255,255,255,.02)',

@@ -36,6 +36,13 @@ export default function AnalyticsPage() {
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {res.data !== null && analytics && (
         <AdminSection title={tr('analyticsTitle')}>
+          {/* The ops board (/admin/metrics) is the drill-down of this screen, so it
+              has one menu entry («آمار و متریک») and is reached from here. */}
+          <p style={{ margin: '0 0 10px' }}>
+            <Link href="/admin/metrics" style={{ color: 'var(--accent)', fontSize: 13, fontWeight: 700 }}>
+              تابلوی متریک‌های سیستم — شمارنده‌ها و سری ۱۴ روزه →
+            </Link>
+          </p>
           <div style={statGrid}>
             {([
               ['analyticsUsers', analytics.totals.users],

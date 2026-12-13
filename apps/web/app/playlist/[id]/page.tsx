@@ -8,6 +8,7 @@
  */
 import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { formatDuration, type Track } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { usePlayer } from '../../player';
@@ -17,6 +18,7 @@ import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { api, API, authHeaders } from '../../api';
 import { PulseHeart } from '../../components/pulse-heart';
+import { IconDownload, IconList, IconPlay } from '../../components/Icons';
 
 type PlaylistRole = 'owner' | 'editor' | 'viewer';
 
@@ -283,9 +285,9 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
   };
 
   return (
-    <main id="main" style={wrap}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-        <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
+    <main id="main" className="jm-page">
+      <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
+        <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
         <LocaleToggle />
       </div>
 
@@ -307,8 +309,11 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
 
       {status === 'ok' && data && !undoDeleted && (
         <>
-          <header style={hero}>
-            <div style={{ minWidth: 0 }}>
+          <header className="jm-hero jm-liquid-glass" style={{ ...hero, marginTop: 14 }}>
+            {tracks[0]?.coverUrl && (
+              <div className="jm-hero-blur-bg" style={{ backgroundImage: `url("${tracks[0].coverUrl}")` }} />
+            )}
+            <div style={{ minWidth: 0, position: 'relative', zIndex: 1 }}>
               <h1 style={{ margin: 0, fontSize: 30 }}>{data.title}</h1>
               <p style={{ color: 'var(--muted)', margin: '6px 0' }}>
                 <Link href={`/u/${data.owner.id}`} style={{ color: 'var(--accent)' }}>{data.owner.displayName}</Link>
@@ -340,14 +345,14 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
               </div>
               {data.description && <p style={{ margin: '6px 0 0', color: 'var(--muted)' }}>{data.description}</p>}
             </div>
-            <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', position: 'relative', zIndex: 1 }}>
               <button
                 onClick={() => { if (tracks[0]) play(tracks[0]); }}
                 disabled={tracks.length === 0}
-                style={btn}
-              >▶ {tr('playAll')}</button>
-              <button onClick={() => void exportList('m3u')} disabled={tracks.length === 0} style={btnGhost} aria-label={tr('playlistExportM3U')}>⬇ M3U</button>
-              <button onClick={() => void exportList('json')} disabled={tracks.length === 0} style={btnGhost} aria-label={tr('playlistExportJSON')}>⬇ JSON</button>
+                style={{ ...btn, borderRadius: 999 }}
+              ><IconPlay size={16} /> {tr('playAll')}</button>
+              <button onClick={() => void exportList('m3u')} disabled={tracks.length === 0} style={btnGhost} aria-label={tr('playlistExportM3U')}><IconDownload size={14} /> M3U</button>
+              <button onClick={() => void exportList('json')} disabled={tracks.length === 0} style={btnGhost} aria-label={tr('playlistExportJSON')}><IconDownload size={14} /> JSON</button>
             </span>
           </header>
 
@@ -446,13 +451,15 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
                 <p style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('noAddResults')}</p>
               )}
               {addResults.length > 0 && (
-                <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 4, marginTop: 8 }}>
+                <ul className="jm-list" style={{ marginTop: 8 }}>
                   {addResults.map((track) => (
-                    <li key={track.id} style={{ ...row, justifyContent: 'space-between' }}>
-                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {track.title} <span style={{ color: 'var(--muted)', fontSize: 12 }}>— {track.artistName}</span>
-                      </span>
-                      <button style={iconBtn} onClick={() => void addTrack(track)} aria-label={`${tr('queueAddAction')}: ${track.title}`}>＋</button>
+                    <li key={track.id} className="jm-row">
+                      <Image src={track.coverUrl ?? '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
+                      <div className="jm-row-main">
+                        <span className="jm-row-title">{track.title}</span>
+                        <span className="jm-row-sub">{track.artistName}</span>
+                      </div>
+                      <button className="jm-ctl jm-ctl-icon" onClick={() => void addTrack(track)} aria-label={`${tr('queueAddAction')}: ${track.title}`}><IconList size={16} /></button>
                     </li>
                   ))}
                 </ul>
@@ -460,17 +467,18 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
             </section>
           )}
 
-          <ol style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 6 }}>
+          <ol className="jm-list">
             {data.items.map((item, index) => (
-              <li key={item.id} style={{ ...row, background: currentId === item.track.id ? 'var(--card)' : undefined }}>
-                <span style={{ color: 'var(--muted)', fontSize: 12, width: 24 }}>{num(index + 1)}</span>
+              <li key={item.id} className="jm-row" data-active={currentId === item.track.id ? 'true' : undefined}>
+                <span className="jm-row-idx">{num(index + 1)}</span>
+                <Image src={item.track.coverUrl ?? '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
                 <button
                   onClick={() => play(item.track)}
                   aria-label={`${tr('play')}: ${item.track.title}`}
-                  style={{ ...inlineBtn, flex: 1 }}
+                  style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}
                 >
-                  <span style={{ fontWeight: 600 }}>{item.track.title}</span>
-                  <span style={{ color: 'var(--muted)', fontSize: 13 }}>
+                  <span className="jm-row-title">{item.track.title}</span>
+                  <span className="jm-row-sub">
                     {item.track.artistName}
                     {item.track.duration ? <> · <span dir="ltr">{formatDuration(item.track.duration, locale)}</span></> : ''}
                   </span>
@@ -486,7 +494,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
                 )}
               </li>
             ))}
-            {data.items.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('playlistEmpty')}</li>}
+            {data.items.length === 0 && <li className="jm-row" style={{ color: 'var(--muted)' }}>{tr('playlistEmpty')}</li>}
           </ol>
         </>
       )}
@@ -504,13 +512,10 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
   );
 }
 
-const wrap: React.CSSProperties = { maxWidth: 780, marginInline: 'auto', padding: '36px 20px 120px' };
 const hero: React.CSSProperties = { display: 'flex', gap: 18, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', margin: '22px 0 24px' };
 const panel: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '12px 16px', marginBottom: 18 };
 const btn: React.CSSProperties = { background: 'var(--accent)', color: 'var(--on-accent)', border: 'none', borderRadius: 8, padding: '8px 18px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
 const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 14px', cursor: 'pointer', fontFamily: 'inherit' };
-const row: React.CSSProperties = { display: 'flex', gap: 10, alignItems: 'center', padding: '8px 10px', borderRadius: 10 };
-const inlineBtn: React.CSSProperties = { background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, fontFamily: 'inherit' };
 const iconBtn: React.CSSProperties = { background: 'transparent', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--fg)', cursor: 'pointer', padding: '2px 8px', fontFamily: 'inherit' };
 const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
 const codeChip: React.CSSProperties = { background: 'var(--bg)', border: '1px dashed var(--accent)', color: 'var(--accent)', borderRadius: 8, padding: '2px 8px', fontSize: 12 };

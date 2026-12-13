@@ -331,6 +331,24 @@ async function listShows(onlyPlayable = true, take = 200, skip = 0) {
   return rows.map((row) => publicShow({ ...row, episodeCount: row._count.episodes }));
 }
 
+/**
+ * Stable dedupe key for one feed episode. An episode with no <guid> used to fall
+ * through to a plain create(), so re-importing the same feed stacked another copy
+ * every time. The enclosure URL is stable across fetches, so it becomes the
+ * synthetic key when the feed publishes no guid; title+date is the last resort.
+ */
+export function stableEpisodeExternalId(ep: {
+  externalId?: string;
+  streamUrl?: string;
+  title?: string;
+  publishedAt?: Date | string | null;
+}): string {
+  const guid = ep.externalId?.trim();
+  if (guid) return guid;
+  if (ep.streamUrl?.trim()) return `url:${ep.streamUrl.trim()}`;
+  return `ep:${ep.title ?? 'episode'}|${ep.publishedAt ?? ''}`;
+}
+
 export async function registerPodcastRoutes(app: FastifyInstance) {
   /* Public catalogue — no permission needed to read the published catalogue. */
 
@@ -449,11 +467,26 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
     }
 
     if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
       return reply.code(422).send({ error: `پاسخ فید نامعتبر بود (کد وضعیت: ${res.status}).` });
     }
 
     const xml = await res.text();
     const { show: showInput, episodes: episodeInputs } = parsePodcastRss(xml, cleanFeedUrl);
+    const safeHttpUrl = (raw?: string | null): string | null => {
+      if (!raw) return null;
+      try {
+        const u = new URL(raw);
+        return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null;
+      } catch {
+        return null;
+      }
+    };
+    showInput.coverUrl = safeHttpUrl(showInput.coverUrl) ?? undefined;
+    for (const ep of episodeInputs) {
+      ep.coverUrl = safeHttpUrl(ep.coverUrl) ?? undefined;
+      ep.streamUrl = safeHttpUrl(ep.streamUrl) ?? undefined;
+    }
 
     // Upsert the show by externalId (feedUrl)
     const show = await prisma.podcastShow.upsert({
@@ -466,26 +499,22 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
       },
     });
 
+
     let importedCount = 0;
     for (const ep of episodeInputs) {
-      if (ep.externalId) {
-        await prisma.podcastEpisode.upsert({
-          where: { showId_externalId: { showId: show.id, externalId: ep.externalId } },
-          create: { showId: show.id, ...ep },
-          update: {
-            title: ep.title,
-            description: ep.description,
-            publishedAt: ep.publishedAt,
-            duration: ep.duration,
-            streamUrl: ep.streamUrl,
-            coverUrl: ep.coverUrl,
-          },
-        });
-      } else {
-        await prisma.podcastEpisode.create({
-          data: { showId: show.id, ...ep },
-        });
-      }
+      const externalId = stableEpisodeExternalId(ep);
+      await prisma.podcastEpisode.upsert({
+        where: { showId_externalId: { showId: show.id, externalId } },
+        create: { showId: show.id, ...ep, externalId },
+        update: {
+          title: ep.title,
+          description: ep.description,
+          publishedAt: ep.publishedAt,
+          duration: ep.duration,
+          streamUrl: ep.streamUrl,
+          coverUrl: ep.coverUrl,
+        },
+      });
       importedCount += 1;
     }
 

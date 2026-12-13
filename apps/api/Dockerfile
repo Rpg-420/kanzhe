@@ -9,8 +9,14 @@ FROM node:22-slim
 #   ffmpeg  — loudness, and remuxing HLS-only sources to progressive MP3
 # The upstream zipapp needs python3; Debian's own yt-dlp package is far too old
 # to survive YouTube's player changes.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg python3 \
+# The default deb.debian.org resolves to Fastly (151.101.x.x) which the Iran
+# VPS cannot reach at all, so `apt-get update` finds no package index and every
+# install fails with "no installation candidate". Point sources at a mirror the
+# server CAN reach (verified reachable: ftp.uni-stuttgart.de -> 200). Debian's
+# bookworm image stores the list in /etc/apt/sources.list.d/debian.sources.
+RUN sed -i 's#http://deb.debian.org#http://ftp.uni-stuttgart.de#g' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg libchromaprint-tools python3 \
  && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
  && chmod a+rx /usr/local/bin/yt-dlp \
  && rm -rf /var/lib/apt/lists/*
@@ -21,8 +27,10 @@ WORKDIR /app
 # lockfile against *every* workspace, so each one must be present.
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/
+COPY apps/desktop/package.json apps/desktop/
 COPY apps/web/package.json apps/web/
 COPY apps/mobile/package.json apps/mobile/
+COPY packages/api-types/package.json packages/api-types/
 COPY packages/core/package.json packages/core/
 COPY packages/sourcer/package.json packages/sourcer/
 COPY packages/ui/package.json packages/ui/
@@ -36,7 +44,7 @@ RUN npm ci --omit=dev --workspace @jamiomusic/api
 
 COPY . .
 RUN npx prisma generate --schema apps/api/prisma/schema.prisma \
- && mkdir -p apps/api/.quarantine apps/api/backups \
+ && mkdir -p apps/api/.quarantine apps/api/backups apps/api/.media/covers apps/api/.karaoke \
  && chown -R node:node /app
 USER node
 

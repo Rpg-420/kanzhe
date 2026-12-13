@@ -18,7 +18,7 @@ import {
   isDeviceOffline, readConflicts, readQueue, releaseDeferredActions, replayOfflineActions,
   type ConflictResolutionChoice, type NewQueuedAction, type QueuedAction, type ReplayConflict,
 } from '../offline-actions';
-import { apiUrl, isConfigured } from './config';
+import { apiUrl, isApiConfigured } from './config';
 import { MOBILE_STRINGS } from './strings';
 
 /** Persisted "stay offline" switch: '1' forces every mutation into the queue. */
@@ -145,7 +145,7 @@ export function useOfflineSync({
   const replayOffline = useCallback(async () => {
     // Manual offline mode means "do not talk to the server yet", even if the
     // network looks fine. Replay resumes only after the switch is turned off.
-    if (!isConfigured || restoringOfflineRef.current || offlineModeRef.current || isDeviceOffline()) return;
+    if (!isApiConfigured() || restoringOfflineRef.current || offlineModeRef.current || isDeviceOffline()) return;
     try {
       const summary = await replayOfflineActions({ currentUserId: userId });
       await Promise.all([refreshQueue(), refreshConflicts()]);
@@ -212,7 +212,7 @@ export function useOfflineSync({
   // Connectivity can come back while the app is backgrounded, so replay on
   // resume as well as on the browser-style 'online' event and on startup.
   useEffect(() => {
-    if (!isConfigured) return;
+    if (!isApiConfigured()) return;
     const onAppState = (state: AppStateStatus) => {
       if (state === 'active') void replayOffline();
     };

@@ -16,6 +16,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale } from './i18n';
+import { IconMic } from './components/Icons';
 
 interface SpeechAlternative {
   transcript: string;
@@ -145,7 +146,7 @@ export function VoiceSearchButton({ onTranscript, onError, style }: VoiceSearchB
       title={listening ? t('voiceListening') : t('voiceSearch')}
       style={{ ...mic, ...(listening ? micLive : null), ...style }}
     >
-      <span aria-hidden>{listening ? '●' : '🎙'}</span>
+      <span aria-hidden>{listening ? '●' : <IconMic size={16} />}</span>
     </button>
   );
 }

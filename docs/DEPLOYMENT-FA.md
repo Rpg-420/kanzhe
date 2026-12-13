@@ -1,8 +1,8 @@
-# استقرار جامیو موزیک روی سرور — راهنمای کامل
+# استقرار کانژه روی سرور — راهنمای کامل
 
 این سند دو چیز را پوشش می‌دهد: **دیتابیس** (ساخت، مهاجرت، بکاپ، ادغام) و **هر چیزی که برای بالا آوردن نسخهٔ production لازم است** (متغیرهای محیطی، داکر، Caddy، وب، موبایل، کراولرها، نگهداری).
 
-آخرین به‌روزرسانی: ۲۰۲۶-۱۲-۰۱ · بر اساس کد همین مخزن (`D:\mymusic`) و دیتابیسِ در حال اجرا.
+آخرین به‌روزرسانی: ۲۰۲۶-۱۲-۰۴ · بر اساس کد همین مخزن (`D:\mymusic`) و دیتابیسِ در حال اجرا.
 
 ---
 
@@ -29,11 +29,12 @@ Node.js >= 22        # یا فقط Docker (ایمیج‌ها خودشان Node 2
 npm 11
 PostgreSQL >= 16     # با افزونهٔ pg_trgm
 ffmpeg               # لودنس + رمکس HLS به MP3
+fpcalc               # تشخیص اثر انگشت صوتی (بستهٔ libchromaprint-tools)
 yt-dlp               # استخراج استریم از منابع خارجی
 git, curl, openssl
 ```
 
-> اگر بدون داکر نصب می‌کنید، `ffmpeg` و `yt-dlp` باید روی PATH باشند یا با `FFMPEG_PATH` / `YTDLP_PATH` معرفی شوند. بدون آنها فقط مسیرهای استریم خارجی ۵۰۳ می‌دهند و بقیهٔ اپ سالم کار می‌کند.
+> اگر بدون داکر نصب می‌کنید، `ffmpeg`، `fpcalc` و `yt-dlp` باید روی PATH باشند یا با `FFMPEG_PATH` / `YTDLP_PATH` معرفی شوند. در بیلد داکر (`apps/api/Dockerfile`) همهٔ این ابزارها همراه ایمیج نصب می‌شوند. بدون `yt-dlp`/`ffmpeg` فقط مسیرهای استریم خارجی ۵۰۳ می‌دهند و بقیهٔ اپ سالم کار می‌کند.
 
 ---
 
@@ -60,6 +61,7 @@ git, curl, openssl
 | `PUBLIC_ORIGIN` | دامنهٔ عمومی برای لینک‌های خروجی (M3U/JSON) و callback اوآث. |
 | `TRUST_PROXY=1` | فقط پشت پروکسی معتمد (Caddy) — برای خواندن `X-Forwarded-For`. |
 | `JAMIO_BACKUP_KEY` | رمز AES-256-GCM برای بکاپ‌های رمزنگاری‌شده. بدون آن بکاپ plaintext و هش رمزها حذف می‌شود. |
+| `JAMIO_SECRET_KEY` | رمز AES-256-GCM برای **رازهای داخل دیتابیس** (secret TOTP، client secret پراوایدرها، کلید امضای وبهوک). بدون آن همه‌چیز plaintext می‌ماند و اپ مثل قبل کار می‌کند. جزئیات: بند ۱۱-۱. |
 | `JAMIO_SCHEDULER` / `JAMIO_SCHEDULER_MS` | زمان‌بند نگهداری (پیش‌فرض ۶۰ ثانیه). `0` = خاموش. |
 | `JAMIO_AUTO_INGEST` / `JAMIO_AUTO_INGEST_MINUTES` | کراول خودکار منابع هنگام بوت (پیش‌فرض روشن، هر ۶۰ دقیقه). |
 | `JAMIO_MAX_STREAMS` / `JAMIO_MAX_STREAMS_PER_IP` / `JAMIO_MAX_STREAM_BYTES` | سقف استریم هم‌زمان (پیش‌فرض ۶۴ / ۸ / ۵۰۰MB). |
@@ -87,7 +89,7 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;   -- جست‌وجوی فازی؛ schema
 
 ### ۴-۲. مهاجرت‌ها
 
-۲۵ مایگریشن اعمال‌شده (۲۶ فایل، آخری `20261201150000_track_search_fold`). اسکریپت `apps/api/scripts/migrate.ts` مایگریشن‌ها را اعمال می‌کند و دیتابیسی که قبلاً با `db push` ساخته شده را baseline می‌کند:
+۲۶ مایگریشن اعمال‌شده (آخری `20261201170000_track_search_fold_trgm`). اسکریپت `apps/api/scripts/migrate.ts` مایگریشن‌ها را اعمال می‌کند و دیتابیسی که قبلاً با `db push` ساخته شده را baseline می‌کند:
 
 ```bash
 cd /srv/jamio
@@ -97,9 +99,9 @@ DATABASE_URL='postgresql://jamio:PASS@127.0.0.1:5432/jamiomusic?schema=public' \
 
 برای اینکه drift باعث fail شود: `MIGRATE_FAIL_ON_DRIFT=1`.
 
-### ۴-۳. مدل‌های اصلی (۴۳ مدل)
+### ۴-۳. مدل‌های اصلی (۴۴ مدل)
 
-`User`, `Session`, `Artist`, `TrackArtist`, `Track`, `TrackVariant`, `Playlist`, `PlaylistItem`, `PlaylistMember`, `PlaylistRule`, `PlaylistReaction`, `Like`, `Profile`, `ProfileLike`, `ProfilePlay`, `PlayEvent`, `Scrobble`, `PodcastShow`, `PodcastEpisode`, `PodcastSubscription`, `Room`, `RoomMember`, `RoomQueueItem`, `RoomMessage`, `IngestJob`, `SourceConfig`, `DownloadTask`, `StreamResolution`, `ScheduledJob`, `AuditLog`, `Config`, `ApiKey`, `Webhook`, `WebhookDelivery`, `DeviceSync`, `ArtistFollow`, `UserFollow`, `TrackComment`, `SearchQuery`, `Approval`, `LastfmLink`, `TelegramLink`, `TelegramLinkToken`.
+`User`, `Session`, `Artist`, `TrackArtist`, `Track`, `TrackVariant`, `Playlist`, `PlaylistItem`, `PlaylistMember`, `PlaylistRule`, `PlaylistReaction`, `Like`, `Profile`, `ProfileLike`, `ProfilePlay`, `PlayEvent`, `Scrobble`, `PodcastShow`, `PodcastEpisode`, `PodcastSubscription`, `Room`, `RoomMember`, `RoomQueueItem`, `RoomMessage`, `IngestJob`, `SourceConfig`, `DownloadTask`, `StreamResolution`, `ScheduledJob`, `AuditLog`, `Config`, `ApiKey`, `Webhook`, `WebhookDelivery`, `DeviceSync`, `ArtistFollow`, `UserFollow`, `TrackComment`, `SearchQuery`, `Approval`, `LastfmLink`, `TelegramLink`, `TelegramLinkToken`, `PasswordResetToken`.
 
 نکته‌های طرح داده که هنگام استقرار مهم‌اند:
 
@@ -108,19 +110,19 @@ DATABASE_URL='postgresql://jamio:PASS@127.0.0.1:5432/jamiomusic?schema=public' \
 - `Track.hiddenFromPublic` پرچم قرنطینه است (ترک‌های غیرقابل‌پخش پنهان می‌شوند، حذف نمی‌شوند).
 - `PodcastEpisode.streamCheckedAt` تعیین می‌کند قسمت واقعاً پخش‌شدنی است یا نه.
 - `Session` توکن هش‌شده نگه می‌دارد؛ کپی‌کردنش بین دو دیتابیس ممنوع است.
+- `PasswordResetToken` فقط **هش کلیددار** کد ۸ رقمی را نگه می‌دارد، در هر لحظه یک ردیف زنده دارد، هنگام خرج‌شدن حذف می‌شود و از بکاپ **حذف** است (یک snapshot از آن، یک اعتبارنامهٔ قابل‌بازپخش است).
 
 ### ۴-۴. وضعیت دیتابیس مرجع (همین ماشین)
 
 | مورد | مقدار |
 |---|---|
-| نسخه | PostgreSQL **16.4** |
+| نسخه | PostgreSQL **16** |
 | DSN | `postgresql://jamio@127.0.0.1:5499/jamio_fresh?schema=public` |
-| حجم | ۵۲MB |
-| tracks | ۱۵٬۲۰۴ |
-| artists | ۴٬۴۶۳ |
+| tracks | ۱۵٬۲۷۹ |
+| artists | ۴٬۵۱۸ |
 | TrackArtist | ۱۴٬۰۸۷ |
-| TrackVariant | ۴٬۲۱۵ |
-| playlists / items | ۶۱ / ۷٬۸۲۴ |
+| TrackVariant | ۴٬۲۵۸ |
+| playlists / items | ۶۱ / ۷٬۸۲۵ |
 | podcasts | ۱۰۱ شو / ۸۳۹ قسمت |
 | کاورها | ۱۰٬۷۱۰ فایل، **۷۰۱MB** در `apps/api/.media/covers` |
 | افزونه‌ها | `plpgsql`, `pg_trgm` |
@@ -148,7 +150,7 @@ gunzip -c backups/jamio-db-YYYYmmdd-HHMMSS.sql.gz | psql "$DATABASE_URL"
 
 ```bash
 SRC='postgresql://jamio@127.0.0.1:5499/jamio_fresh?schema=public' \
-DST='postgresql://harmoniq:PASS@127.0.0.1:5434/jamiomusic?schema=public' \
+DST='postgresql://jamio:PASS@127.0.0.1:5438/jamiomusic?schema=public' \
   npx tsx apps/api/scripts/merge-db.ts --backup /tmp/jamio-backup
 ```
 
@@ -203,7 +205,15 @@ docker compose -f docker-compose.remote.yml up -d --build
 - همهٔ سرویس‌ها `restart: unless-stopped`.
 - `/docs` (Swagger) عمداً پروکسی نمی‌شود؛ با تونل SSH ببین: `ssh -L 4001:localhost:4001 host`.
 
-### ۵-۲. توسعه/آزمایش — `docker-compose.yml`
+### ۵-۲. سرور چندپروژه‌ای (Caddy در سطح سیستم + استک ایزوله در `/music`)
+
+اگر چند پروژه روی یک سرور دارید، به‌جای اشغال پورت‌های `80`/`443` درون استک داکرِ کانژه:
+- **Caddy** را مستقیم روی میزبان نصب کنید و `/etc/caddy/Caddyfile` را روی `import /etc/caddy/sites/*.caddy` بگذارید (هر پروژه فایل دامنهٔ خودش را در `/etc/caddy/sites/` دارد).
+- پروژه را در پوشه‌ای مثل `/music` قرار دهید، `COMPOSE_PROJECT_NAME=music` بگذارید، و فقط `127.0.0.1:4001:4001` (API) و `127.0.0.1:3100:3000` (Web) را منتشر کنید.
+- در `/etc/caddy/sites/music.caddy` برای `/api/*` گزینهٔ `flush_interval -1` بگذارید تا SSE و استریم بلافاصله فلاش شوند.
+- **نکته سرورهای داخل ایران:** در صورت خطای `403` از `registry-1.docker.io` یا تایم‌اوت IPv4 مخزن `deb.debian.org` داخل کانتینر، DNS ضدتحریم (`systemd-resolved` با `Domains=~.` و `/etc/docker/daemon.json` همراه با `registry-mirrors`) و میرور `mirror.iranserver.com/debian` داخل `apps/api/Dockerfile` مشکل را حل می‌کند.
+
+### ۵-۳. توسعه/آزمایش — `docker-compose.yml`
 
 | سرویس | پورت |
 |---|---|
@@ -218,13 +228,13 @@ docker compose logs -f api
 
 سلامت API: `GET /api/v1/health` (همان چیزی که healthcheck داکر صدا می‌زند).
 
-### ۵-۳. نصب یک‌خطی
+### ۵-۴. نصب یک‌خطی
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/scripts/install.sh | bash
+bash scripts/install.sh
 ```
 
-اسکریپت داکر را نصب می‌کند، compose را بالا می‌آورد و رمزها را می‌سازد.
+اسکریپت `scripts/install.sh` پیش‌نیازهای Docker را بررسی می‌کند، فایل `.env` را می‌سازد و متناسب با `localhost` یا دامنهٔ واقعی، `docker-compose.yml` یا `docker-compose.remote.yml` را بالا می‌آورد.
 
 ---
 
@@ -265,8 +275,8 @@ After=jamio-api.service
 [Service]
 WorkingDirectory=/srv/jamio/apps/web
 Environment=PORT=3000
-Environment=NEXT_PUBLIC_API_URL=https://music.example.com
-ExecStart=/usr/bin/node .next/standalone/server.js
+Environment=API_INTERNAL_URL=http://127.0.0.1:4001
+ExecStart=/usr/bin/node .next/standalone/apps/web/server.js
 Restart=always
 User=jamio
 
@@ -274,7 +284,7 @@ User=jamio
 WantedBy=multi-user.target
 ```
 
-سپس Caddy (`/etc/caddy/Caddyfile`) — همان `deploy/Caddyfile` با `DOMAIN` خودت.
+> نکته: پیش از اجرای `jamio-web.service`، بیلد وب باید با `NEXT_PUBLIC_API_URL=https://music.example.com` انجام شده باشد؛ تغییر این متغیر بعد از `next build` اثری ندارد. همچنین فایل `deploy/Caddyfile` برای شبکهٔ داخلی داکر (`api:4001` و `web:3000`) نوشته شده؛ در نصب بدون داکر (`systemd`) آدرس بالادست Caddy را به `127.0.0.1:4001` و `127.0.0.1:3000` تغییر دهید.
 
 ---
 
@@ -287,12 +297,35 @@ WantedBy=multi-user.target
 ```bash
 cd apps/mobile
 EXPO_PUBLIC_API_URL="https://music.example.com" \
-  ./android/gradlew -p android assembleRelease
+JAMIO_RELEASE_STORE_FILE="/path/to/jamio-release.keystore" \
+JAMIO_RELEASE_STORE_PASSWORD="..." \
+JAMIO_RELEASE_KEY_ALIAS="jamio" \
+JAMIO_RELEASE_KEY_PASSWORD="..." \
+  ./android/gradlew -p android assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
 # خروجی: android/app/build/outputs/apk/release/app-release.apk
 ```
 
+- فایل `apps/mobile/android/app/build.gradle` برای بیلد امضاشدهٔ `release` هر چهار متغیر `JAMIO_RELEASE_*` را می‌خواند؛ بدون آن‌ها APK خروجی امضا ندارد و نصب نمی‌شود.
 - برای بیلد ریلیز، **RTL نیتیو** در `MainApplication.kt` ست می‌شود (`I18nUtil.forceRTL`) — بدون آن متن‌ها چپ‌چین می‌مانند.
-- اگر API روی HTTP لوکال است، `android:usesCleartextTraffic="true"` لازم است؛ در production HTTPS بگذار.
+- اگر API روی HTTP لوکال است، `android:usesCleartextTraffic="true"` لازم است؛ در production از HTTPS استفاده کنید.
+
+### ۷-۱. اجرای بیلد دیباگ روی گوشی (Metro)
+
+APK دیباگ، باندل JS را داخل خودش ندارد و هنگام اجرا از Metro می‌گیرد؛ پس روی گوشی به دو چیز نیاز دارد: سرور Metro و پل `adb reverse`.
+
+```bash
+adb reverse tcp:8081 tcp:8081
+cd apps/mobile
+EXPO_NO_METRO_WORKSPACE_ROOT=1 npx expo start --port 8081
+# در ترمینال دیگر: نصب و اجرا
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n ir.jamiomusic.mobile/.MainActivity
+```
+
+- **`EXPO_NO_METRO_WORKSPACE_ROOT=1` اجباری است.** این مخزن یک workspace است و در حالت پیش‌فرض Expo سرور را «ریشهٔ workspace» فرض می‌کند ولی ماژول ورودی را نسبت به ریشهٔ پروژه می‌سازد؛ نتیجه `404` روی `/.expo/.virtual-metro-entry.bundle` با پیام `Unable to resolve module ./apps/mobile/index` است و اپ روی صفحهٔ قرمز «Unable to load script» می‌ماند.
+- `adb reverse` فقط وقتی لازم است که Metro روی همین کامپیوتر اجرا شود؛ در `package.json` موبایل، `main` همان `index.js` است.
+- APK دیباگ با کلید `debug.keystore` و APK ریلیز با `JAMIO_RELEASE_*` امضا می‌شود؛ Android اجازهٔ جای‌گزینی متقابل نمی‌دهد. برای جابه‌جایی بین این دو باید یک‌بار `adb uninstall ir.jamiomusic.mobile` بزنید (داده‌های محلی اپ پاک می‌شود).
+- بیلد دیباگ `./android/gradlew -p android assembleDebug -PreactNativeArchitectures=arm64-v8a` روی چهار هسته حدوداً ۴۵ دقیقه است.
 
 ---
 
@@ -325,6 +358,18 @@ EXPO_PUBLIC_API_URL="https://music.example.com" \
 | بکاپ | `scripts/backup.sh` + cron |
 | وضعیت | `node scripts/status.mjs` |
 
+### ۱۰-۱. تست
+
+```bash
+cd apps/api
+export DATABASE_URL="postgresql://***:***@127.0.0.1:5432/jamiomusic?schema=public"
+npm test          # node --test روی src/**/*.test.ts
+```
+
+- `DATABASE_URL` را صریح export کنید؛ به `apps/api/.env` تکیه نکنید (فایل می‌تواند به دیتابیس دیگری اشاره کند).
+- فایل‌های دیتابیسی اگر دیتابیس جواب ندهد خودشان `t.skip()` می‌کنند؛ برای اینکه این رفتار به «حفرهٔ پوشش بی‌صدا» تبدیل نشود، `src/test-db-preflight.ts` (با `--import` در اسکریپت `test`) قبل از هر فایل اجرا می‌شود: `DATABASE_URL` ست ولی دیتابیس بی‌جواب ⇒ اجرا **fail** می‌شود، نه skip.
+- خطای `Raw query failed. Code: 22023 … time zone "Etc/Unknown" not recognized` نشانهٔ TZ نامعتبر در محیط تست است.
+
 ---
 
 ## ۱۱. امنیت — چک‌لیست قبل از عمومی‌کردن
@@ -335,7 +380,33 @@ EXPO_PUBLIC_API_URL="https://music.example.com" \
 - [ ] `CORS_ORIGINS` فقط دامنهٔ خودت (نه `*`).
 - [ ] `JAMIO_ENABLE_DOCS` خاموش؛ `/docs` پروکسی نمی‌شود.
 - [ ] `JAMIO_BACKUP_KEY` ست شده (بکاپ رمزنگاری‌شده).
+- [ ] `JAMIO_SECRET_KEY` ست شده و ردیف‌های قدیمی با `npm run secrets:seal -- --apply` مهروموم شده‌اند (بند ۱۱-۱).
 - [ ] کوکی‌های ایمپورت فقط در `.env` سرور، نه در گیت.
+
+### ۱۱-۱. رمزنگاری رازها در حالت سکون
+
+رازهایی که API در دیتابیس نگه می‌دارد — `User.totpSecret`، `Webhook.secret` و کلیدهای پراوایدر در جدول `Config` — با `JAMIO_SECRET_KEY` و الگوریتم AES-256-GCM مهروموم می‌شوند و در ستون به‌شکل `enc:v1:…` می‌نشینند.
+
+```bash
+# ۱. کلید را بساز (۳۲ بایت تصادفی) و در .env سرور بگذار
+openssl rand -base64 32        # → JAMIO_SECRET_KEY=...
+
+# ۲. API را ری‌استارت کن تا نوشتن‌های جدید مهروموم شوند
+docker compose -f docker-compose.prod.yml up -d api
+
+# ۳. ردیف‌های قدیمی (plaintext) را یک‌بار مهروموم کن
+cd apps/api
+npm run secrets:seal            # dry-run: فقط می‌شمارد، هیچ مقداری چاپ نمی‌شود
+npm run secrets:seal -- --apply # اعمال؛ idempotent است
+```
+
+قواعد رفتاری که باید بدانی:
+
+- **خواندن بخشنده است.** ردیفی که با `enc:v1:` شروع نشود بی‌تبه‌برگشت خوانده می‌شود؛ پس ست‌کردن کلید هیچ ردیف قدیمی را نمی‌شکند و کلید را می‌توان بعداً هم اضافه کرد.
+- **نوشتن جایی است که رفتار عوض می‌شود.** با کلید، هر نوشتن جدید رمزنگاری‌شده ذخیره می‌شود.
+- **بدون کلید، ردیف مهروموم باز نمی‌شود و خطا نمی‌دهد:** صفحهٔ ورود پراوایدر را «تنظیم‌نشده» می‌بیند و پنل مدیر در `unreadableSecretKeys` نام ردیف را گزارش می‌کند. به‌جای حدس‌زدن، صریح شکست می‌خورد.
+- **کلید را با بکاپ‌ها نگه دار.** گم‌شدن کلید = باید secret TOTP را دوباره ثبت کنی، کلید وبهوک را rotate کنی و راز پراوایدر‌ها را از نو وارد کنی. چرخش (rotation) کلید همان معنا را دارد: اول با کلید قدیم بازخوانی/مهروموم کن، بعد کلید را عوض کن.
+- **کلید در بکاپ نیست.** اگر `JAMIO_BACKUP_KEY` نداری، بکاپ plaintext است؛ `JAMIO_SECRET_KEY` را در جای امن و جدا نگه دار.
 
 ---
 
@@ -349,6 +420,8 @@ EXPO_PUBLIC_API_URL="https://music.example.com" \
 | کاورها ۴۰۴ | نام فایل خط تیره دارد و الگوی مسیر قبول نمی‌کرد | الگوی مسیر (`covers.ts`) خط تیره را می‌پذیرد |
 | ایمپورت با «Unique constraint failed» می‌افتد | `sourceId`/`slug` تکراری | همین رفتار درست است؛ اسکریپت باید upsert کند نه create |
 | بعد از restore، ورودها کار نمی‌کند | بکاپ بدون `JAMIO_BACKUP_KEY` هش رمزها را حذف می‌کند | با `JAMIO_BACKUP_KEY` بکاپ بگیر یا رمزها را ریست کن |
+| ورود دومرحله‌ای بعد از تعویض/گم‌شدن `JAMIO_SECRET_KEY` کار نمی‌کند | ردیف `totpSecret` مهروموم است و کلید فعلی بازش نمی‌کند | با همان کلید بازش کن، یا TOTP را دوباره ثبت کن (بند ۱۱-۱) |
+| پنل مدیر `unreadableSecretKeys` نشان می‌دهد | کلید عوض شده و ردیف با کلید قدیم مهروموم است | با کلید قدیم بازخوانی/مهروموم کن، بعد کلید را چرخش بده |
 | `prisma migrate` روی دیتابیس قدیمی گیر می‌کند | دیتابیس با `db push` ساخته شده | `apps/api/scripts/migrate.ts` آن را baseline می‌کند |
 
 ---
@@ -357,11 +430,11 @@ EXPO_PUBLIC_API_URL="https://music.example.com" \
 
 | سرویس | آدرس |
 |---|---|
-| API | `http://127.0.0.1:4001` |
-| وب (`next dev`) | `http://127.0.0.1:3100` |
-| PG مرجع | `127.0.0.1:5499` → `jamio_fresh` (کاربر `jamio`، بدون رمز) |
-| PG دیتابیس ادغام‌شده | `127.0.0.1:5434` → `jamiomusic` (کاربر `harmoniq`) |
-| PG باینری | `D:\AiAnime\.pgbin\bin\` · داده‌ها: `D:/tmp/jamio-pg` |
+| API محلی | `http://127.0.0.1:4001` |
+| وب محلی (`next dev`) | `http://127.0.0.1:3100` |
+| سرور زنده (Production) | `https://kanzhe.ir` (مسیر `/music` روی `193.151.152.85`) |
+| PG محلی فعال | `127.0.0.1:5499` → `jamio_fresh` (کاربر `jamio`، بدون رمز) |
+| PG باینری محلی | `D:\AiAnime\.pgbin\bin\postgres.exe` (ابزارهای `psql`/`pg_dump` در آن مسیر نیستند) |
 | کاورها | `apps/api/.media/covers` (۱۰٬۷۱۰ فایل، ۷۰۱MB) |
 | ffmpeg | `C:/Users/Ahmad/AppData/Local/hermes/tools/ffmpeg-9.0.1-win32-x64/bin/` |
 | adb | `C:/Users/Ahmad/AppData/Local/Android/Sdk/platform-tools/adb.exe` |

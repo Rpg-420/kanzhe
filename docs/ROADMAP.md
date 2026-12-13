@@ -372,7 +372,7 @@ downgrade and the bot's Persian replies (script long-polls Telegram).
 
 ## Locked decisions (owner, 2026-10-15)
 
-- Brand: **Jamio Music / جامیو موزیک**
+- Brand: **Kanzhe Radio / کانژه**
 - License: **AGPL-3.0**
 - Default locale: **fa-IR, RTL-first** (English secondary)
 - Design system: see docs/UI-UX.md (Vazirmatn, `packages/ui` tokens; FarsiUI evaluated/not adopted — Tailwind mismatch; unslop detector + lahne-man skill vendored with `npm run lint:design` / `lint:tone`)

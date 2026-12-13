@@ -1,5 +1,4 @@
-/**
- * Jamio Music mobile — real playback via expo-av from the same API.
+/** * Kanzhe Radio mobile — real playback via expo-av from the same API.
  *
  * Set EXPO_PUBLIC_API_URL (e.g. http://<LAN-IP>:4001) and run `npm run start`.
  * There is no baked-in server address: if the env var is missing the app says so.
@@ -15,16 +14,17 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, AppState, Linking, Text, View,
+  ActivityIndicator, Pressable, Text, View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
-import * as FileSystem from 'expo-file-system';
-import * as SecureStore from 'expo-secure-store';
 import { PlayerEngine, type PlayerState, type Track } from '@jamiomusic/core';
-import { absoluteUrl, apiUrl, isConfigured, STORAGE_KEYS } from './src/config';
-import { clearOfflineActions, readQueue } from './offline-actions';
+import { absoluteUrl, apiUrl, isApiConfigured, loadRuntimeApiUrl, setStreamCdnUrl } from './src/config';
+import { audioCurrentTrackId, audioPlaying, audioPosition, nativeAudioAvailable } from './src/nativeAudio';
+import { foldSearch } from './src/persian';
+import { initNetworkType } from './src/network';
+import { clearOfflineActions } from './offline-actions';
 import { NowPlayingBar } from './src/NowPlayingBar';
 import { NowPlayingModal } from './src/NowPlayingModal';
 import { SetupScreen } from './src/SetupScreen';
@@ -37,12 +37,13 @@ import { SocialProfileScreen } from './src/screens/SocialProfileScreen';
 import { DetailSheetModal, type DetailTarget } from './src/screens/DetailSheets';
 import { MobileAdminSheet } from './src/screens/MobileAdminSheet';
 import { AppLangProvider, directionStyle, useAppLang } from './src/i18n';
-import type { PartyQueueEntry } from './src/RoomPanel';
 import { bootstrapRTL } from './src/rtl';
-import { MOBILE_STRINGS, tr } from './src/strings';
+import { LOCALE, MOBILE_STRINGS } from './src/strings';
 import { s } from './src/styles';
 import { AppThemeProvider, theme, useAppTheme } from './src/theme';
+import { FONT, RADIUS, safeTopInset } from './src/ui/tokens';
 import { AppErrorBoundary } from './src/AppErrorBoundary';
+import { BrandSplash } from './src/BrandSplash';
 
 /**
  * Every screen that still sets its own sizes should still *look* like the same app,
@@ -53,16 +54,36 @@ try {
   const TextWithDefaults = Text as unknown as { defaultProps?: Record<string, unknown> };
   TextWithDefaults.defaultProps = {
     ...(TextWithDefaults.defaultProps ?? {}),
-    style: [{ fontFamily: 'Vazirmatn-Regular' }, TextWithDefaults.defaultProps?.style],
+    // `writingDirection` is the only way to give a wrapped Persian paragraph a real
+    // RTL direction without flipping the whole native layout: without it the second
+    // line of a wrapped sentence is laid out LTR and lands on the wrong side.
+    style: [
+      { fontFamily: 'Vazirmatn-Regular' },
+      LOCALE === 'fa' ? { writingDirection: 'rtl' as const } : null,
+      TextWithDefaults.defaultProps?.style,
+    ],
   };
 } catch {
   // A host component that rejects defaultProps must not take the app down with
   // it — the screens set their own family through src/ui anyway.
 }
-import type { CacheEnvelope, CoverEntry, LocalPin, Playlist, Profile, RoomSummary } from './src/types';
+import { freshCover, readCache, writeCache } from './src/features/offline/offline-cache';
+import type { CoverEntry } from './src/types';
+import { useAuthSession } from './src/features/authentication/useAuthSession';
+import { useOfflineLibrary } from './src/features/offline/useOfflineLibrary';
+import { useRooms } from './src/features/social/useRooms';
+import { usePlaylists } from './src/features/library/usePlaylists';
+import { useAppUpdate } from './src/features/settings/useAppUpdate';
+import { UpdateBanner } from './src/features/settings/UpdateBanner';
+import { useCatalogue } from './src/features/library/useCatalogue';
+import { useAccountLikes } from './src/features/library/useAccountLikes';
+import { downloadPlaylist, importPlaylistUrl } from './src/features/library/playlistActions';
+import { useAdminCapabilities } from './src/features/authentication/useAdminCapabilities';
+import { useAutoDj } from './src/features/playback/useAutoDj';
+import { useDeviceSync } from './src/features/playback/useDeviceSync';
+import { useDeepLinks } from './src/features/navigation/useDeepLinks';
 import { useOfflineSync } from './src/useOfflineSync';
 import { usePlayback } from './src/usePlayback';
-import { authHeader } from './src/api';
 
 // Keep the public pure helpers exported from App for any existing importer.
 export {
@@ -70,51 +91,13 @@ export {
 } from './src/media-session';
 export type { MediaSessionTrack, MediaPlaybackState } from './src/media-session';
 
-// Documents are backed up and not purged by the OS; the cache can be cleared
-// at any time, which would silently "forget" pins and orphan the audio files.
-const PIN_DIR = FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? '';
-const PINS_FILE = `${PIN_DIR}jm-pins.json`;
-
-// Offline catalog: the same documents directory as pins, one JSON envelope per
-// endpoint plus a cover manifest. Documents are not purged by the OS; entries
-// older than the TTL are treated as a miss and refreshed on the next online run.
-const CACHE_DIR = `${PIN_DIR}jm-cache/`;
-const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const PROFILE_KEY = 'jm_profile';
-
-type Me = {
-  id: string;
-  displayName: string;
-  email?: string;
-};
-
-async function writeCache<T>(key: string, data: T): Promise<void> {
-  try {
-    await FileSystem.makeDirectoryAsync(CACHE_DIR, { intermediates: true });
-    const envelope: CacheEnvelope<T> = { cachedAt: Date.now(), data };
-    await FileSystem.writeAsStringAsync(`${CACHE_DIR}${key}.json`, JSON.stringify(envelope));
-  } catch { /* read-only filesystem or full disk — online play still works */ }
-}
-
-async function readCache<T>(key: string): Promise<T | null> {
-  try {
-    const raw = await FileSystem.readAsStringAsync(`${CACHE_DIR}${key}.json`);
-    const envelope = JSON.parse(raw) as CacheEnvelope<T>;
-    if (!envelope || typeof envelope.cachedAt !== 'number') return null;
-    if (Date.now() - envelope.cachedAt > CACHE_TTL_MS) return null;
-    return envelope.data ?? null;
-  } catch { return null; }
-}
-
-function freshCover(entry: CoverEntry | undefined, url: string): string | null {
-  if (!entry || entry.url !== url || Date.now() - entry.cachedAt > CACHE_TTL_MS) return null;
-  return entry.uri;
-}
 
 export default function App() {
   // Side effects (RTL direction, reload) are owned by the mount effect, not by
   // module import, so HMR and tests start from a deterministic state.
-  useEffect(() => { bootstrapRTL(); }, []);
+  // Direction and the initial network read are both cheap one-shot bootstraps:
+  // the transport type has to be known before the first stream URL is built.
+  useEffect(() => { bootstrapRTL(); void initNetworkType(); }, []);
 
   /**
    * Vazirmatn (SIL OFL) — the whole interface is set in it, including the Latin
@@ -127,6 +110,12 @@ export default function App() {
   // import style.
   /* eslint-disable @typescript-eslint/no-require-imports */
   const [fontsLoaded, fontError] = useFonts({
+    // The icon font is preloaded here with the text faces: `@expo/vector-icons`
+    // draws nothing until its own font is registered, and a release build that
+    // never registered it shipped a UI where every glyph (tab icons, play
+    // buttons, close crosses) was an empty box. Loading it up front with
+    // `useFonts` removes that dependency on the icon component's async mount.
+    ...Ionicons.font,
     'Vazirmatn-Regular': require('./assets/fonts/Vazirmatn-Regular.ttf'),
     'Vazirmatn-Medium': require('./assets/fonts/Vazirmatn-Medium.ttf'),
     'Vazirmatn-SemiBold': require('./assets/fonts/Vazirmatn-SemiBold.ttf'),
@@ -135,18 +124,23 @@ export default function App() {
   });
   /* eslint-enable @typescript-eslint/no-require-imports */
   const [fontFallback, setFontFallback] = useState(false);
+  // The brand moment plays once per cold start, over the first real frame.
+  const [splashGone, setSplashGone] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setFontFallback(true), 1200);
     return () => clearTimeout(timer);
   }, []);
 
-  const [token, setToken] = useState<string | null>(null);
-  const [me, setMe] = useState<Me | null>(null);
-  // Survives a 401 so signing back into the same account can resume its queue;
-  // an explicit logout or a different account clears personal offline state.
   const accountRef = useRef<string | null>(null);
-  const [restoring, setRestoring] = useState(true);
-  const [tracks, setTracks] = useState<Track[]>([]);
+  // The auth session must tear playback / offline-panel state down before those
+  // hooks run, so it reaches them through late-bound refs.
+  const unloadSoundRef = useRef<(() => Promise<void>) | null>(null);
+  const resetPositionRef = useRef<(() => void) | null>(null);
+  const clearLocalStateRef = useRef<(() => void) | null>(null);
+  const clearPinsRef = useRef<(() => Promise<void>) | null>(null);
+  const serverReadyRef = useRef(false);
+  const [serverReady, setServerReady] = useState<boolean>(() => isApiConfigured());
+  serverReadyRef.current = serverReady;
   const [msg, setMsg] = useState('');
   // Toasts are transient: a playback hiccup should explain itself and get out of
   // the way, not sit above the player until the next one overwrites it.
@@ -155,37 +149,18 @@ export default function App() {
     const timer = setTimeout(() => setMsg(''), 4200);
     return () => clearTimeout(timer);
   }, [msg]);
-  const [busy, setBusy] = useState(false);
-  /** Password verified but the account has 2FA on: step two is the code. */
-  const [totpPending, setTotpPending] = useState<{ email: string; password: string } | null>(null);
   const [query, setQuery] = useState('');
   const [showNowPlayingModal, setShowNowPlayingModal] = useState(false);
-  const [pins, setPins] = useState<LocalPin[]>([]);
-  const pinsRef = useRef<LocalPin[]>([]);
-  const pinGenerationRef = useRef(0);
-  useEffect(() => { pinsRef.current = pins; }, [pins]);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [profileId, setProfileId] = useState<string | null>(null);
-  const [rooms, setRooms] = useState<RoomSummary[]>([]);
-  const [showRooms, setShowRooms] = useState(false);
-  const [roomCode, setRoomCode] = useState('');
-  const [covers, setCovers] = useState<Record<string, CoverEntry>>({});
-  // Offline-action UI state: locally liked track ids and playlists.
-  const [likedIds, setLikedIds] = useState<string[]>([]);
-  const [playlists, setPlaylists] = useState<Playlist[]>([]);
   /**
    * Public rails the server builds (charts, genres, moods). The library tab used
    * to show only the user's own playlists, so a fresh install looked empty even
    * though the API served dozens of curated ones.
    */
-  const [curated, setCurated] = useState<Array<{ id: string; title: string; coverUrl: string | null; trackCount: number }>>([]);
 
   // One engine per app instance. `repeat: 'all'` keeps the queue looping, which
   // is what the old modulo-based next/prev did by hand.
   const [engine] = useState(() => new PlayerEngine({ repeat: 'all' }));
   const [player, setPlayer] = useState<PlayerState>(() => engine.getState());
-  const tracksRef = useRef<Track[]>([]);
-  const profileRef = useRef<string | null>(null);
 
   // Position ticks are public engine state (used by DeviceSync), but they do
   // not change anything this screen renders. Bail out on position-only updates
@@ -201,48 +176,114 @@ export default function App() {
         : next
     ));
   }), [engine]);
-  useEffect(() => { tracksRef.current = tracks; }, [tracks]);
-  useEffect(() => { profileRef.current = profileId; }, [profileId]);
 
-  const authHeaders = useCallback(
-    (): Record<string, string> => authHeader(token),
-    [token],
+  const {
+    availableUpdate, dismissUpdate, updateBusy, updateProgress, updateError, installInAppUpdate,
+  } = useAppUpdate(serverReady);
+
+  const {
+    token, me, restoring, busy, totpPending, setTotpPending,
+    profiles, profileId, profileRef,
+    authHeaders, profileHeaders, chooseProfile, requestReauth,
+    persistSessionRef, logout, submit,
+  } = useAuthSession({
+    accountRef,
+    announce: setMsg,
+    onAccountReset: () => {
+      setLikedIds([]);
+      setPlaylists([]);
+    },
+    onReauthRedirect: () => setActiveTab('social'),
+    serverReadyRef,
+    unloadSound: () => unloadSoundRef.current?.() ?? Promise.resolve(),
+    resetPosition: () => resetPositionRef.current?.(),
+    clearQueue: () => {
+      engine.setQueue([], 0);
+      engine.pause();
+      setTracks([]);
+    },
+    clearOfflineActions,
+    clearLocalState: () => clearLocalStateRef.current?.(),
+    clearPins: () => clearPinsRef.current?.() ?? Promise.resolve(),
+  });
+
+  const {
+    pins, pinsRef, clearPins, togglePin,
+    covers, setCovers, cacheCovers,
+  } = useOfflineLibrary({ authHeaders, announce: setMsg });
+  clearPinsRef.current = clearPins;
+
+  // Stable callback: the catalogue hook keys its one-shot load effect on this
+  // identity — an inline arrow here changed it every render and looped the
+  // whole catalogue fetch (the frozen-app bug).
+  const onFirstCatalogue = useCallback((list: Track[]) => {
+    // Only seed the engine when the listener has nothing queued yet.
+    if (engine.getState().queue.length === 0) engine.setQueue(list, 0);
+  }, [engine]);
+
+  const { tracks, setTracks, tracksRef, curated, reloadTracks } = useCatalogue({
+    serverReady,
+    onFirstCatalogue,
+    cacheCovers,
+    announce: setMsg,
+  });
+
+
+  const { likedIds, setLikedIds } = useAccountLikes({
+    token,
+    userId: me?.id ?? null,
+    serverReady,
+    authHeaders,
+    requestReauth,
+  });
+
+  const isAdmin = useAdminCapabilities(token, serverReady);
+
+  const { playlists, setPlaylists, createPlaylist, createBlendPlaylist } = usePlaylists({
+    token,
+    serverReady,
+    userId: me?.id ?? null,
+    authHeaders,
+    requestReauth,
+    announce: setMsg,
+    clearAccountCatalogue: () => {
+      setLikedIds([]);
+      setRooms([]);
+    },
+  });
+
+  const {
+    rooms, setRooms, showRooms, roomCode, setRoomCode,
+    activeRoomId, partyQueue,
+    votePartyItem, joinRoom, createRoom, leaveRoom, reactRoom, toggleRooms,
+  } = useRooms({ token, displayName: me?.displayName ?? null, authHeaders, announce: setMsg });
+
+  const playlistActionDeps = {
+    authHeaders, setPlaylists, announce: setMsg, reloadTracks,
+  };
+
+  /** Login / register from the social tab: the session hook owns the request,
+   * the shell only owns where the listener lands on success. */
+  /** Logout also empties the room list, which the session hook does not own. */
+  const logoutAndReset = useCallback(async () => {
+    await logout();
+    setTracks([]);
+    setRooms([]);
+  }, [logout, setRooms, setTracks]);
+
+  const submitAuth = useCallback(
+    async (path: 'login' | 'register', email: string, password: string, displayName: string, username?: string, totpCode?: string) => {
+      const ok = await submit(path, email, password, displayName, username, totpCode);
+      if (ok) setActiveTab('home');
+    },
+    [submit],
   );
-
-  // Family profiles ride along on the play/sync calls. Reuse authHeaders() so
-  // the token header can never be dropped when a profile is selected. The API's
-  // plays route reads `profileId` from the body; the x-profile-id header keeps
-  // the choice explicit for every other call in the same helper.
-  const profileHeaders = useCallback((): Record<string, string> => {
-    const headers = authHeaders();
-    if (profileId) headers['x-profile-id'] = profileId;
-    return headers;
-  }, [authHeaders, profileId]);
-
-  const chooseProfile = useCallback((id: string) => {
-    setProfileId(id);
-    void SecureStore.setItemAsync(PROFILE_KEY, id).catch(() => undefined);
-  }, []);
-
-  /** Permanent 401: forget the dead credential but keep user-owned actions for
-   * a later sign-in to the same account; never replay them as someone else. */
-  const requestReauth = useCallback(() => {
-    setToken(null);
-    setMe(null);
-    setLikedIds([]);
-    setPlaylists([]);
-    setProfiles([]);
-    setProfileId(null);
-    setActiveTab('social');
-    setMsg(MOBILE_STRINGS.reauthRequired);
-    void SecureStore.deleteItemAsync(STORAGE_KEYS.token).catch(() => undefined);
-  }, []);
 
   const {
     pending, conflicts, deferredCount, offlineMode,
     queueOrSend, dismissOneConflict, dismissAll, retryConflict,
     conflictServerWins, conflictLocalWins, replayDeferred, toggleOfflineMode,
-    finishRestore, clearLocalState,
+    finishRestore,
   } = useOfflineSync({
     userId: me?.id ?? null,
     accountRef,
@@ -250,195 +291,88 @@ export default function App() {
     announce: setMsg,
   });
 
-  const loadRooms = useCallback(async () => {
-    try {
-      const res = await fetch(apiUrl('/api/v1/rooms'), { headers: authHeaders() });
-      if (!res.ok) return;
-      const data = (await res.json().catch(() => ({}))) as { rooms?: RoomSummary[] };
-      setRooms(Array.isArray(data.rooms) ? data.rooms : []);
-    } catch { /* offline — the list is a nicety, playback still works */ }
-  }, [authHeaders]);
+  // Remember the queue so a reopened app starts from what was playing instead
+  // of the catalogue's first rows: the playback service survives a swipe, and
+  // with a stale queue the UI pointed at another row than the audible track.
+  // Only queue/index changes are saved (the subscription drops position-only
+  // updates), so this writes once per real change, not once a second.
+  const lastSavedQueueRef = useRef('');
+  // Saves stay off until the boot restore has read the snapshot: the catalogue
+  // can seed the engine before that read resolves, and writing that seed over
+  // the snapshot would leave nothing to restore from.
+  const queueRestoreDoneRef = useRef(false);
+  useEffect(() => {
+    if (!queueRestoreDoneRef.current) return;
+    if (player.queue.length === 0) return;
+    const key = `${player.index}:${player.queue.map((t) => t.id).join(',')}`;
+    if (key === lastSavedQueueRef.current) return;
+    lastSavedQueueRef.current = key;
+    const currentTrack = player.queue[player.index] ?? null;
+    void writeCache('playerQueue', { queue: player.queue, index: player.index, currentTrack });
+  }, [player]);
+
+  // Restore the cover index and the persisted server address before the first
+  // online run; the offline switch, queue and conflicts are restored by
+  // useOfflineSync, and the chosen family profile by useAuthSession.
+  //
+  // The playback service outlives the app: after a swipe, the JS queue comes
+  // back from a snapshot that can be older than the service's item, and often
+  // paused. Once the queue is restored, adopt the service's row + position +
+  // play state so the loader inherits what the listener still hears instead of
+  // a paused row at 0. `adopt` does it in one emit; select() reset the position
+  // and handed a paused state to the loader, which cut the sound (0.9.11).
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [savedUrl, index, savedQueue] = await Promise.all([
+          loadRuntimeApiUrl(),
+          readCache<Record<string, CoverEntry>>('covers'),
+          readCache<{ queue: Track[]; index: number; currentTrack?: Track | null }>('playerQueue'),
+        ]);
+        const [serviceTrackId, playing] = nativeAudioAvailable
+          ? await Promise.all([audioCurrentTrackId(), audioPlaying()])
+          : [null, false];
+        const savedAt = serviceTrackId
+          ? savedQueue?.queue?.findIndex((t) => t.id === serviceTrackId) ?? -1
+          : -1;
+        // Before serverReady: the catalogue's one-shot load seeds an empty queue,
+        // and it must not overwrite the restored one. A queue the catalogue
+        // already seeded is only replaced when the saved snapshot holds the
+        // row the service is actually playing (otherwise the listener's fresh
+        // queue stays). Restoring the snapshot whenever it contains that row is
+        // what keeps the UI on the audible track: a stale first-load queue made
+        // the loader push its own row over the service (the track changed under
+        // the listener after a reopen).
+        if (savedQueue?.queue?.length && (engine.getState().queue.length === 0 || savedAt >= 0)) {
+          engine.setQueue(savedQueue.queue, savedAt >= 0 ? savedAt : Math.min(savedQueue.index, savedQueue.queue.length - 1));
+        }
+        setServerReady(savedUrl.length > 0);
+        if (index) setCovers(index);
+        await finishRestore();
+        if (!nativeAudioAvailable || !serviceTrackId) return;
+        const positionMs = await audioPosition();
+        const state = engine.getState();
+        const at = state.queue.findIndex((t) => t.id === serviceTrackId);
+        if (at >= 0) {
+          engine.adopt(at, positionMs / 1000, playing);
+        } else if (savedQueue?.currentTrack?.id === serviceTrackId) {
+          // The snapshot's queue did not hold the service's row, but the row it
+          // saved as current is that track: put it in front and adopt it so the
+          // loader sees the same id as the service and leaves the audio alone.
+          engine.setQueue([savedQueue.currentTrack, ...state.queue], 0);
+          engine.adopt(0, positionMs / 1000, playing);
+        }
+      } finally {
+        queueRestoreDoneRef.current = true;
+      }
+    })();
+  }, [finishRestore, setCovers, engine]);
 
   const [activeTab, setActiveTab] = useState<MobileTab>('home');
   const [showSetup, setShowSetup] = useState(false);
+  const [stopAfterTrack, setStopAfterTrack] = useState(false);
   const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
   const [showAdminModal, setShowAdminModal] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
-  const [partyQueue, setPartyQueue] = useState<PartyQueueEntry[]>([]);
-
-  useEffect(() => {
-    if (!token || !isConfigured) { setIsAdmin(false); return; }
-    let active = true;
-    void fetch(apiUrl('/api/v1/me/permissions'), { headers: { ...authHeader(token) } })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { role?: string; permissions?: Record<string, { read?: boolean; write?: boolean }> | string[] } | null) => {
-        if (!active || !d) return;
-        const role = (d.role ?? '').toLowerCase();
-        const roleAdmin = role === 'admin' || role === 'superadmin' || role === 'operator';
-        const permAdmin = Array.isArray(d.permissions)
-          ? d.permissions.length > 0
-          : Boolean(
-            d.permissions
-            && typeof d.permissions === 'object'
-            && Object.values(d.permissions).some((p) => Boolean(p && (p.read || p.write))),
-          );
-        setIsAdmin(roleAdmin || permAdmin);
-      })
-      .catch(() => { });
-    return () => { active = false; };
-  }, [token]);
-
-  const reloadTracks = useCallback(async () => {
-    if (!isConfigured) return;
-    try {
-      const res = await fetch(apiUrl(`/api/v1/tracks?ts=${Date.now()}`), {
-        cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache' },
-      });
-      if (res.ok) {
-        const d = (await res.json()) as { tracks?: Track[] };
-        if (Array.isArray(d.tracks)) {
-          setTracks(d.tracks);
-          void writeCache('tracks', d.tracks);
-        }
-      }
-    } catch { /* ignore */ }
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    void fetch(apiUrl('/api/v1/playlists/discover?limit=24'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { playlists?: Array<{ id: string; title: string; coverUrl?: string | null; _count?: { items?: number }; items?: unknown[] }> } | null) => {
-        if (!alive || !d?.playlists) return;
-        setCurated(
-          d.playlists.map((p) => ({
-            id: p.id,
-            title: p.title,
-            coverUrl: p.coverUrl ?? null,
-            trackCount: p._count?.items ?? (Array.isArray(p.items) ? p.items.length : 0),
-          })),
-        );
-      })
-      .catch(() => { /* offline — the library still works */ });
-    return () => { alive = false; };
-  }, []);
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void reloadTracks();
-    });
-    return () => sub.remove();
-  }, [reloadTracks]);
-
-  const createPlaylist = useCallback(async (title: string) => {
-    if (!token) {
-      setMsg('برای ساخت پلی‌لیست ابتدا وارد حساب شو');
-      return;
-    }
-    try {
-      const res = await fetch(apiUrl('/api/v1/playlists'), {
-        method: 'POST',
-        headers: { ...authHeaders(), 'content-type': 'application/json' },
-        body: JSON.stringify({ title }),
-      });
-      if (res.ok) {
-        const d = (await res.json()) as { playlist?: { id: string; title?: string; name?: string } };
-        if (d.playlist) {
-          setPlaylists((prev) => [{ id: d.playlist!.id, name: d.playlist!.title ?? d.playlist!.name ?? title }, ...prev]);
-        }
-        setMsg(`پلی‌لیست «${title}» ساخته شد`);
-      } else {
-        setMsg('ساخت پلی‌لیست ناموفق بود');
-      }
-    } catch {
-      setMsg('خطا در اتصال به سرور');
-    }
-  }, [authHeaders, token]);
-
-  const createBlendPlaylist = useCallback(async () => {
-    if (!token) {
-      setMsg('برای ساخت پلی‌لیست مشترک ابتدا وارد حساب شو');
-      return;
-    }
-    try {
-      const res = await fetch(apiUrl('/api/v1/playlists/blend'), {
-        method: 'POST',
-        headers: { ...authHeaders(), 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'میکس مشترک من' }),
-      });
-      if (res.ok) {
-        const d = (await res.json()) as { playlist?: Playlist };
-        if (d.playlist) setPlaylists((prev) => [d.playlist!, ...prev]);
-        setMsg('پلی‌لیست مشترک (Blend) ساخته شد');
-      } else {
-        setMsg('ساخت پلی‌لیست مشترک ناموفق بود');
-      }
-    } catch {
-      setMsg('خطا در اتصال به سرور');
-    }
-  }, [authHeaders, token]);
-
-  const loadPartyQueue = useCallback(async (roomId: string) => {
-    if (!roomId) return;
-    try {
-      // There is no per-room queue route: /rooms/state is the one REST snapshot
-      // (room + members + messages + the vote-ordered queue) the API exposes.
-      const res = await fetch(apiUrl('/api/v1/rooms/state'), { headers: authHeaders() });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          room?: {
-            queue?: Array<{ id: string; votes?: number; track?: { title?: string; artistName?: string } }>;
-          };
-        };
-        setPartyQueue(
-          (data.room?.queue ?? []).map((item) => ({
-            id: item.id,
-            trackTitle: item.track?.title ?? '',
-            artistName: item.track?.artistName ?? '',
-            votes: item.votes ?? 0,
-          })),
-        );
-      }
-    } catch { /* ignore */ }
-  }, [authHeaders]);
-
-  const votePartyItem = useCallback(async (itemId: string) => {
-    if (!activeRoomId) return;
-    try {
-      // The vote endpoint keys off the queue item id, not the room id.
-      const res = await fetch(apiUrl(`/api/v1/rooms/queue/${encodeURIComponent(itemId)}/vote`), {
-        method: 'POST',
-        headers: authHeaders(),
-      });
-      if (res.ok) void loadPartyQueue(activeRoomId);
-    } catch { /* ignore */ }
-  }, [activeRoomId, authHeaders, loadPartyQueue]);
-
-  const joinRoom = useCallback(async () => {
-    const code = roomCode.trim().toUpperCase();
-    if (!code) return;
-    try {
-      const res = await fetch(apiUrl('/api/v1/rooms/join'), {
-        method: 'POST',
-        headers: { ...authHeaders(), 'content-type': 'application/json' },
-        body: JSON.stringify({ code }),
-      });
-      if (!res.ok) { setMsg(MOBILE_STRINGS.roomJoinFailed); return; }
-      const joined = (await res.json()) as { room?: { id?: string } };
-      if (joined.room?.id) {
-        setActiveRoomId(joined.room.id);
-        void loadPartyQueue(joined.room.id);
-      }
-      setMsg(MOBILE_STRINGS.roomJoined);
-      setRoomCode('');
-      void loadRooms();
-    } catch {
-      setMsg(MOBILE_STRINGS.roomJoinFailed);
-    }
-  }, [authHeaders, loadPartyQueue, loadRooms, roomCode]);
-
   const queueAction = useCallback((track: Track, mode: 'queue' | 'next') => {
     // Both methods are no-ops for a track already in the queue — the engine is
     // the single source of truth for order, so never splice its queue by hand.
@@ -448,263 +382,17 @@ export default function App() {
       : MOBILE_STRINGS.alreadyQueued);
   }, [engine]);
 
-  // Restore the chosen profile and the cover index before the first online run;
-  // the offline switch, queue and conflicts are restored by useOfflineSync.
   useEffect(() => {
-    void (async () => {
-      const [saved, index] = await Promise.all([
-        SecureStore.getItemAsync(PROFILE_KEY).catch(() => null),
-        readCache<Record<string, CoverEntry>>('covers'),
-      ]);
-      if (index) setCovers(index);
-      setProfileId(saved ?? null);
-      await finishRestore();
-    })();
-  }, [finishRestore]);
-
-  // GET /api/v1/profiles is authenticated + personal-scope; guests get nothing.
-  useEffect(() => {
+    if (!serverReady) return;
     let cancelled = false;
-    if (!token || !isConfigured) return () => { cancelled = true; };
-    void (async () => {
-      try {
-        const res = await fetch(apiUrl('/api/v1/profiles'), { headers: authHeaders() });
-        if (cancelled) return;
-        if (res.status === 401) { requestReauth(); return; }
-        if (!res.ok) return;
-        const data = (await res.json().catch(() => ({}))) as { profiles?: Profile[] };
-        if (cancelled) return;
-        const list = Array.isArray(data.profiles) ? data.profiles : [];
-        setProfiles(list);
-        setProfileId((current) => {
-          if (current && list.some((p) => p.id === current)) return current;
-          return list.find((p) => p.isDefault)?.id ?? list[0]?.id ?? null;
-        });
-      } catch { /* profile picker is optional; playback stays anonymous-capable */ }
-    })();
+    void fetch(apiUrl('/api/v1/config'))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { streamCdnUrl?: string | null } | null) => {
+        if (!cancelled && data) setStreamCdnUrl(data.streamCdnUrl ?? null);
+      })
+      .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [token, authHeaders, requestReauth]);
-
-  // Pins live in the app documents directory with a small JSON manifest. No
-  // AsyncStorage dependency: FileSystem ships with Expo and survives restarts.
-  useEffect(() => {
-    const generation = pinGenerationRef.current;
-    void (async () => {
-      try {
-        const raw = await FileSystem.readAsStringAsync(PINS_FILE);
-        const parsed = JSON.parse(raw) as LocalPin[];
-        if (Array.isArray(parsed) && pinGenerationRef.current === generation) setPins(parsed);
-      } catch { /* no manifest yet */ }
-    })();
-  }, []);
-
-  const savePins = useCallback(async (next: LocalPin[]) => {
-    setPins(next);
-    try { await FileSystem.writeAsStringAsync(PINS_FILE, JSON.stringify(next)); } catch { /* cache full */ }
-  }, []);
-
-  /** Pins may have been downloaded with a user's bearer token. Remove the
-   * manifest, in-memory selection, and audio files on account isolation. */
-  const clearPins = useCallback(async () => {
-    pinGenerationRef.current += 1;
-    const old = pinsRef.current;
-    pinsRef.current = [];
-    setPins([]);
-    await FileSystem.writeAsStringAsync(PINS_FILE, '[]').catch(() => undefined);
-    await Promise.all(old.map((pin) => (
-      FileSystem.deleteAsync(pin.uri, { idempotent: true }).catch(() => undefined)
-    )));
-  }, []);
-
-  const pinFor = useCallback((id: string) => pins.find((p) => p.id === id), [pins]);
-
-  const togglePin = useCallback(async (track: Track) => {
-    const existing = pinFor(track.id);
-    if (existing) {
-      await FileSystem.deleteAsync(existing.uri, { idempotent: true }).catch(() => { });
-      await savePins(pins.filter((p) => p.id !== track.id));
-      setMsg(tr('remove') + ': ' + track.title);
-      return;
-    }
-    const uri = `${PIN_DIR}jm-pin-${track.id}.mp3`;
-    try {
-      const result = await FileSystem.downloadAsync(absoluteUrl(track.streamUrl), uri, { headers: authHeaders() });
-      if (result.status < 200 || result.status >= 300) throw new Error(String(result.status));
-      await savePins([...pins, { id: track.id, title: track.title, uri: result.uri }]);
-      setMsg(tr('pinnedOffline'));
-    } catch {
-      // Do not leave a half-downloaded file behind on a failed pin.
-      await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => { });
-      setMsg(MOBILE_STRINGS.pinFailed);
-    }
-  }, [authHeaders, pinFor, pins, savePins]);
-
-  // Restore the session from the keychain and validate it against the API: a
-  // stale token used to show a logged-in shell whose every call returned 401.
-  useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-    void (async () => {
-      try {
-        const saved = await SecureStore.getItemAsync(STORAGE_KEYS.token).catch(() => null);
-        if (!saved || !isConfigured) return;
-        const res = await fetch(apiUrl('/api/v1/auth/me'), {
-          headers: { ...authHeader(saved) },
-          signal: controller.signal,
-        });
-        if (cancelled) return;
-        if (res.status === 401) {
-          requestReauth();
-          return;
-        }
-        if (!res.ok) return;
-        const data = (await res.json().catch(() => ({}))) as { user?: Me };
-        if (cancelled) return;
-        setToken(saved);
-        setMe(data.user ?? null);
-        accountRef.current = data.user?.id ?? null;
-      } catch {
-        /* keychain unavailable or timeout — stay logged out / offline */
-      } finally {
-        clearTimeout(timer);
-        if (!cancelled) setRestoring(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [requestReauth]);
-
-  /** Hydrate account likes only after a validated login, then overlay that same
-   * user's pending intents for a truthful offline/restart heart state. */
-  useEffect(() => {
-    let cancelled = false;
-    const userId = me?.id ?? null;
-    if (!token || !userId || !isConfigured) {
-      setLikedIds([]);
-      return () => { cancelled = true; };
-    }
-    void (async () => {
-      let serverIds: string[] = [];
-      try {
-        const res = await fetch(apiUrl('/api/v1/likes'), { headers: authHeaders() });
-        if (res.status === 401) {
-          if (!cancelled) requestReauth();
-          return;
-        }
-        if (res.ok) {
-          const data = (await res.json().catch(() => ({}))) as { tracks?: Track[] };
-          if (Array.isArray(data.tracks)) serverIds = data.tracks.map((track) => track.id);
-        }
-      } catch { /* offline: pending intents still provide local heart state */ }
-      const queue = await readQueue();
-      if (cancelled) return;
-      const next = new Set(serverIds);
-      for (const action of queue) {
-        if (action.userId !== userId) continue;
-        const like = action.key.startsWith('like:');
-        const unlike = action.key.startsWith('unlike:');
-        if (!like && !unlike) continue;
-        const trackId = action.key.slice(like ? 'like:'.length : 'unlike:'.length);
-        if (!trackId) continue;
-        if (like) next.add(trackId);
-        else next.delete(trackId);
-      }
-      setLikedIds([...next]);
-    })();
-    return () => { cancelled = true; };
-  }, [token, me?.id, authHeaders, requestReauth]);
-
-  /** Cache cover art next to the catalog JSON so rows keep their art offline. */
-  const cacheCovers = useCallback(async (list: Track[]) => {
-    const index = await readCache<Record<string, CoverEntry>>('covers') ?? {};
-    let changed = false;
-    const targets = list.filter((track) => track.coverUrl && !freshCover(index[track.id], track.coverUrl)).slice(0, 40);
-    await Promise.all(targets.map(async (track) => {
-      const file = `${CACHE_DIR}cover-${encodeURIComponent(track.id)}.jpg`;
-      try {
-        const result = await FileSystem.downloadAsync(absoluteUrl(track.coverUrl), file, { headers: authHeaders() });
-        if (result.status < 200 || result.status >= 300) throw new Error(String(result.status));
-        index[track.id] = { uri: result.uri, url: track.coverUrl, cachedAt: Date.now() };
-        changed = true;
-      } catch { /* a missing cover never blocks the catalog */ }
-    }));
-    if (changed) {
-      setCovers(index);
-      void writeCache('covers', index);
-    }
-  }, [authHeaders]);
-
-  const loadTracks = useCallback(async () => {
-    if (!isConfigured) return;
-    let hadCache = false;
-    // Hydrate first: a cold start (or a dead server) still shows and searches
-    // everything the listener has seen before.
-    try {
-      const cached = await readCache<Track[]>('tracks');
-      if (Array.isArray(cached) && cached.length > 0) {
-        hadCache = true;
-        setTracks(cached);
-        engine.setQueue(cached, 0);
-      }
-    } catch { /* unreadable cache is just a miss */ }
-    try {
-      const res = await fetch(apiUrl('/api/v1/tracks'));
-      if (!res.ok) throw new Error(String(res.status));
-      const data = await res.json();
-      const list: Track[] = Array.isArray(data.tracks) ? data.tracks : [];
-      setTracks(list);
-      // The engine owns the queue: hand it the catalogue in display order.
-      engine.setQueue(list, 0);
-      void writeCache('tracks', list);
-      void cacheCovers(list);
-    } catch {
-      if (!hadCache) setMsg(MOBILE_STRINGS.catalogFailed);
-    }
-  }, [engine, cacheCovers]);
-
-  // Anonymous listening is allowed (the web player allows it too): a missing
-  // token only disables personal features, it does not hide the catalogue.
-  useEffect(() => {
-    void loadTracks();
-  }, [loadTracks]);
-
-  // Warm the other two catalog endpoints into the same document cache. They are
-  // fetched once per TTL; a failed/401 response leaves any older cache intact.
-  useEffect(() => {
-    if (!isConfigured) return;
-    if (!token) setPlaylists([]);
-    void (async () => {
-      const feeds = [
-        ['artists', '/api/v1/artists', 'artists'],
-        ['playlists', '/api/v1/playlists', 'playlists'],
-      ] as const;
-      for (const [key, path, field] of feeds) {
-        try {
-          if (key === 'playlists' && (!token || !me?.id)) continue;
-          const cacheKey = key === 'playlists' ? `playlists-${me?.id}` : key;
-          const cached = await readCache<unknown[]>(cacheKey);
-          if (key === 'playlists' && Array.isArray(cached)) setPlaylists(cached as Playlist[]);
-          if (cached) continue;
-          const res = await fetch(apiUrl(path), { headers: authHeaders() });
-          if (key === 'playlists' && res.status === 401) {
-            requestReauth();
-            return;
-          }
-          if (!res.ok) continue;
-          const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-          const rows = data[field];
-          if (Array.isArray(rows)) {
-            await writeCache(cacheKey, rows);
-            if (key === 'playlists') setPlaylists(rows as Playlist[]);
-          }
-        } catch { /* offline: keep whatever is already cached */ }
-      }
-    })();
-  }, [authHeaders, me?.id, requestReauth, token]);
+  }, [serverReady]);
 
   // One pass per catalogue change replaces an O(n) find / includes on every
   // row on every render (and the screen re-renders at 1 Hz while playing).
@@ -726,9 +414,9 @@ export default function App() {
   const current: Track | null =
     trackById.get(currentId ?? '') ?? (queued as unknown as Track | undefined) ?? null;
   const visibleTracks = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = foldSearch(query);
     if (!q) return tracks;
-    return tracks.filter((x) => `${x.title} ${x.artistName}`.toLowerCase().includes(q));
+    return tracks.filter((x) => foldSearch(`${x.title} ${x.artistName}`).includes(q));
   }, [tracks, query]);
 
   const currentCoverUri = useMemo(
@@ -736,8 +424,111 @@ export default function App() {
     [current, covers],
   );
 
+  // Smart skip handlers live in App so mini player, full player, Car Mode,
+  // and lock-screen / headset controls all use identical queue-continuation logic.
+  const positionStoreRef = useRef<{ getSnapshot(): { positionMs: number; durationMs: number } } | null>(null);
+  const seekToFnRef = useRef<((positionMs: number) => Promise<void>) | null>(null);
+
+  const playNext = useCallback(() => {
+    const st = engine.getState();
+    if (st.queue.length === 0) {
+      const fallbackList = tracksRef.current;
+      if (fallbackList.length > 0) {
+        engine.setQueue(fallbackList.slice(0, 30), 0);
+        engine.play();
+      }
+      return;
+    }
+    if (engine.peekNext(false)) {
+      engine.next();
+      engine.play();
+      return;
+    }
+    const activeTrack = engine.current();
+    if (activeTrack && !activeTrack.id.startsWith('pod-')) {
+      const inQueue = new Set(st.queue.map((q) => q.id));
+      const candidates = tracksRef.current.filter((t) => !inQueue.has(t.id)).slice(0, 12);
+      for (const c of candidates) engine.enqueue(c);
+    }
+    if (engine.peekNext(false)) {
+      engine.next();
+      engine.play();
+    } else if (st.queue.length > 1) {
+      engine.playAt(0);
+    } else {
+      void seekToFnRef.current?.(0);
+      engine.play();
+    }
+  }, [engine, tracksRef]);
+
+  const playPrev = useCallback(() => {
+    const posMs = positionStoreRef.current?.getSnapshot().positionMs ?? 0;
+    const st = engine.getState();
+    if (st.queue.length === 0) return;
+    if (posMs > 3000) {
+      void seekToFnRef.current?.(0);
+      engine.play();
+      return;
+    }
+    const beforeId = engine.current()?.id ?? null;
+    engine.prev();
+    if ((engine.current()?.id ?? null) === beforeId) {
+      if (st.queue.length > 1 && posMs <= 1500) {
+        engine.playAt(st.queue.length - 1);
+      } else {
+        void seekToFnRef.current?.(0);
+        engine.play();
+      }
+      return;
+    }
+    engine.play();
+  }, [engine]);
+
+  /**
+   * Resume from the lock screen / notification.
+   *
+   * `engine.play()` is a no-op with an empty queue, which is exactly the state a
+   * cold start leaves: the now-playing row is restored from storage but the queue
+   * is not. Seeding from the loaded catalogue makes the button do something on
+   * the first remote press instead of requiring the app to be opened.
+   */
+  /**
+   * Start playback from the row that is already shown, seeding a queue first.
+   *
+   * `engine.play()` on an empty queue is a no-op, and the loader is keyed on the
+   * current id — so a restored now-playing row needs BOTH a queue and a forced
+   * reload, or the app claims to play and produces no sound.
+   */
+  const reloadSoundRef = useRef<() => void>(() => {});
+
+  const resumePlayback = useCallback(() => {
+    const st = engine.getState();
+    if (st.queue.length === 0) {
+      const start = (list: typeof tracksRef.current) => {
+        const index = Math.max(0, current ? list.findIndex((t) => t.id === current.id) : 0);
+        engine.setQueue(list.slice(0, 30), index);
+        engine.play();
+        reloadSoundRef.current();
+      };
+      const list = tracksRef.current;
+      if (list.length > 0) {
+        start(list);
+        return;
+      }
+      // A cold start can show a restored now-playing row over an empty catalogue
+      // (the home screen paints curated rails, not `tracks`). Without this the
+      // press was a silent no-op: no queue, so nothing to load.
+      void reloadTracks(true).then(() => {
+        const fresh = tracksRef.current;
+        if (fresh.length > 0) start(fresh);
+      });
+      return;
+    }
+    engine.play();
+  }, [engine, current, tracksRef, reloadTracks]);
+
   // Audio lifecycle + MediaSession + the leaf-only position store.
-  const { position, buffering, seekBy, seekTo, setRate, setVolume, resetPosition, unloadSound } = usePlayback({
+  const { position, buffering, seekBy, seekTo, setRate, setVolume, duckVolume, restoreVolume, reloadSound } = usePlayback({
     engine,
     currentId,
     current,
@@ -749,188 +540,43 @@ export default function App() {
     authHeaders,
     queueOrSend,
     announce: setMsg,
+    stopAfterTrack,
+    onStopAfterTrackTriggered: () => setStopAfterTrack(false),
+    onRemotePlay: resumePlayback,
+    onRemoteNext: playNext,
+    onRemotePrev: playPrev,
+    onRemoteLike: () => {
+      if (!current || current.id.startsWith('pod-')) return;
+      const isLiked = likedIds.includes(current.id);
+      setLikedIds((prev) => (isLiked ? prev.filter((id) => id !== current.id) : [...prev, current.id]));
+      void queueOrSend({
+        key: `${isLiked ? 'unlike' : 'like'}:${current.id}`,
+        path: `/api/v1/tracks/${encodeURIComponent(current.id)}/like`,
+        method: isLiked ? 'DELETE' : 'POST',
+        headers: authHeaders(),
+      });
+    },
   });
+  reloadSoundRef.current = reloadSound;
+  positionStoreRef.current = position;
+  seekToFnRef.current = seekTo;
+
+  useDeepLinks({
+    engine,
+    tracksRef,
+    setActiveTab,
+    setShowNowPlayingModal,
+    persistSessionRef,
+  });
+
+  useAutoDj({ serverReady, engine, player, current });
+
+  // DeviceSync only makes sense once the listener is signed in.
+  useDeviceSync({ token, serverReady, engine, player, profileId, profileHeaders });
 
   // Queue/next helpers used by ExploreScreen & LibraryScreen.
   const queueActionRef = useRef(queueAction);
   queueActionRef.current = queueAction;
-
-  // Infinite Auto-DJ: when reaching the final track in queue, append related radio tracks.
-  const autoDjFetchedRef = useRef(new Set<string>());
-  useEffect(() => {
-    if (!isConfigured || !player.playing || !current?.id || player.queue.length === 0) return;
-    if (player.index < player.queue.length - 1) return;
-    // A podcast episode is not in the catalogue (`pod-<uuid>`), so the radio
-    // endpoint can only answer 404 — and an episode queue is episodes, not a
-    // station.
-    if (current.id.startsWith('pod-')) return;
-    if (autoDjFetchedRef.current.has(current.id)) return;
-    autoDjFetchedRef.current.add(current.id);
-    void fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(current.id)}/radio?limit=6`))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { tracks?: Track[] } | null) => {
-        if (!d?.tracks?.length) return;
-        for (const t of d.tracks) engine.enqueue(t);
-      })
-      .catch(() => undefined);
-  }, [current?.id, engine, player.index, player.playing, player.queue.length]);
-
-  // DeviceSync push: only meaningful state changes (never the 1 Hz position
-  // ticks) are debounced to the server, with the active profile on the call.
-  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSyncKey = useRef('');
-  useEffect(() => {
-    if (!token || !isConfigured) return;
-    const snapshot = engine.snapshot();
-    const key = JSON.stringify([profileId, snapshot.trackId, snapshot.playing, snapshot.shuffle, snapshot.repeat, snapshot.queueIds]);
-    if (key === lastSyncKey.current) return;
-    lastSyncKey.current = key;
-    if (syncTimer.current) clearTimeout(syncTimer.current);
-    syncTimer.current = setTimeout(() => {
-      void fetch(apiUrl('/api/v1/sync'), {
-        method: 'PUT',
-        headers: { ...profileHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...snapshot, profileId }),
-      }).catch(() => undefined);
-    }, 800);
-    return () => { if (syncTimer.current) clearTimeout(syncTimer.current); };
-  }, [player.queue, player.index, player.playing, player.shuffle, player.repeat, token, profileId, engine, profileHeaders]);
-
-  async function persistSession(nextToken: string, user: Me | null) {
-    const nextUserId = user?.id ?? null;
-    if (accountRef.current !== nextUserId) {
-      await Promise.allSettled([clearOfflineActions(), clearPins()]);
-      clearLocalState();
-      setLikedIds([]);
-      setPlaylists([]);
-    }
-    accountRef.current = nextUserId;
-    // Replay reads the keychain, so persist the credential before exposing the
-    // authenticated state and starting account-scoped work.
-    await SecureStore.setItemAsync(STORAGE_KEYS.token, nextToken);
-    setToken(nextToken);
-    setMe(user);
-  }
-
-  /**
-   * Log out on both sides. Clearing the keychain alone left the 30-day server
-   * session alive, so a token lifted off the device stayed valid long after the
-   * listener believed they had signed out.
-   */
-  async function logout() {
-    const sessionToken = token;
-    if (sessionToken && isConfigured) {
-      await fetch(apiUrl('/api/v1/auth/logout'), {
-        method: 'POST',
-        headers: { ...authHeader(sessionToken) },
-      }).catch(() => undefined);
-    }
-    await unloadSound();
-    engine.setQueue([], 0);
-    engine.pause();
-    setTracks([]);
-    resetPosition();
-    setToken(null);
-    setMe(null);
-    accountRef.current = null;
-    setLikedIds([]);
-    setPlaylists([]);
-    setProfiles([]);
-    setProfileId(null);
-    setRooms([]);
-    clearLocalState();
-    setMsg('');
-    await Promise.allSettled([clearOfflineActions(), clearPins()]);
-    await SecureStore.deleteItemAsync(STORAGE_KEYS.token).catch(() => undefined);
-    await SecureStore.deleteItemAsync(PROFILE_KEY).catch(() => undefined);
-  }
-
-  async function submit(
-    path: 'login' | 'register',
-    email: string,
-    password: string,
-    displayName: string,
-    username?: string,
-    totpCode?: string,
-  ) {
-    setBusy(true); setMsg('');
-    try {
-      const res = await fetch(apiUrl(`/api/v1/auth/${path}`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(path === 'register'
-          ? { email, password, displayName, ...(username?.trim() ? { username: username.trim() } : {}) }
-          : { identifier: email, email, password, ...(totpCode ? { totpCode } : {}) }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        // 2FA: the password was right, the code is the outstanding factor.
-        if (res.status === 401 && (data as { totpRequired?: boolean }).totpRequired) {
-          setTotpPending({ email, password });
-        }
-        setMsg(data.error ?? tr('error'));
-        return;
-      }
-      setTotpPending(null);
-      await persistSession(data.token, data.user ?? null);
-      setActiveTab('home');
-    } catch {
-      setMsg(MOBILE_STRINGS.networkFailed);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const persistSessionRef = useRef(persistSession);
-  persistSessionRef.current = persistSession;
-
-  useEffect(() => {
-    async function handleDeepLink(url: string | null) {
-      if (!url) return;
-      if (url.includes('jamiomusic://explore')) {
-        setActiveTab('explore');
-        return;
-      }
-      if (url.includes('jamiomusic://likes')) {
-        setActiveTab('library');
-        return;
-      }
-      if (url.includes('jamiomusic://mix')) {
-        const list = tracksRef.current;
-        if (list.length > 0) {
-          engine.setQueue(list, 0);
-          engine.play();
-        }
-        setActiveTab('home');
-        return;
-      }
-      const trackMatch = url.match(/jamiomusic:\/\/track\/([^/?#]+)/);
-      if (trackMatch?.[1]) {
-        const found = tracksRef.current.find((x) => x.id === trackMatch[1] || x.slug === trackMatch[1]);
-        if (found) {
-          engine.setQueue(tracksRef.current, Math.max(0, tracksRef.current.indexOf(found)));
-          engine.play();
-          setShowNowPlayingModal(true);
-        }
-        return;
-      }
-      if (!url.includes('jamiomusic://auth')) return;
-      const m = url.match(/[?&]token=([^&]+)/);
-      const t = m?.[1] ? decodeURIComponent(m[1]) : '';
-      if (!t || !isConfigured) return;
-      try {
-        const res = await fetch(apiUrl('/api/v1/auth/me'), { headers: { ...authHeader(t) } });
-        if (res.ok) {
-          const d = (await res.json()) as { user?: Me };
-          await persistSessionRef.current(t, d.user ?? null);
-          setActiveTab('home');
-        }
-      } catch { /* ignore */ }
-    }
-    void Linking.getInitialURL().then(handleDeepLink);
-    const sub = Linking.addEventListener('url', (ev) => { void handleDeepLink(ev.url); });
-    return () => sub.remove();
-  }, [engine]);
 
   // A failed or slow font load must never leave the app blank: Vazirmatn is a
   // refinement, not a prerequisite. Render immediately and let the faces swap in.
@@ -939,8 +585,21 @@ export default function App() {
     return <View style={{ flex: 1, backgroundColor: theme.bg }} />;
   }
 
-  if (!isConfigured || showSetup) {
-    return <SetupScreen />;
+  if (!serverReady || showSetup) {
+    return (
+      <AppThemeProvider>
+        <AppLangProvider>
+          <SetupScreen
+            onSaved={() => {
+              setServerReady(true);
+              setShowSetup(false);
+              void reloadTracks(true);
+            }}
+            onCancel={serverReady ? () => setShowSetup(false) : undefined}
+          />
+        </AppLangProvider>
+      </AppThemeProvider>
+    );
   }
 
   if (restoring) {
@@ -958,6 +617,17 @@ export default function App() {
       <ThemedShellRoot>
         <AppLangProvider>
           <View style={{ flex: 1 }}>
+            {availableUpdate ? (
+              <UpdateBanner
+                versionName={availableUpdate.versionName}
+                releaseNotes={availableUpdate.releaseNotes}
+                busy={updateBusy}
+                progress={updateProgress}
+                error={updateError}
+                onInstall={() => void installInAppUpdate()}
+                onDismiss={dismissUpdate}
+              />
+            ) : null}
             {activeTab === 'home' && (
               <HomeScreen
                 tracks={tracks}
@@ -980,7 +650,7 @@ export default function App() {
                 onOpenAlbum={(artistName, albumTitle) => setDetailTarget({ kind: 'album', artistName, albumTitle })}
                 onOpenArtist={(artistName, artistId) => setDetailTarget({ kind: 'artist', artistName, artistId })}
                 onOpenPlaylist={(playlistId, playlistName) => setDetailTarget({ kind: 'playlist', playlistId, playlistName })}
-                onRefresh={reloadTracks}
+                onRefresh={() => reloadTracks(true)}
                 token={token}
               />
             )}
@@ -1073,51 +743,10 @@ export default function App() {
                 onLocalWins={conflictLocalWins}
                 onDismissConflict={(id) => { void dismissOneConflict(id); }}
                 onDismissAll={() => { void dismissAll(); }}
-                onCreateBlend={() => { void createBlendPlaylist(); }}
+                onCreateBlend={(targetUser) => { void createBlendPlaylist(targetUser); }}
                 onCreatePlaylist={createPlaylist}
-                onImportPlaylistUrl={async (url) => {
-                  setMsg('در حال وارد کردن پلی‌لیست...');
-                  try {
-                    const res = await fetch(apiUrl('/api/v1/discover/import-user-playlist'), {
-                      method: 'POST',
-                      headers: { ...authHeaders(), 'content-type': 'application/json' },
-                      body: JSON.stringify({ url }),
-                    });
-                    const d = (await res.json()) as { playlist?: { id?: string; title?: string }; importedCount?: number; error?: string };
-                    if (!res.ok) {
-                      setMsg(d.error ?? 'خطا در ایمپورت پلی‌لیست');
-                      return;
-                    }
-                    if (d.playlist?.id) {
-                      setPlaylists((prev) => [{ id: d.playlist!.id!, name: d.playlist!.title ?? 'Imported Playlist' }, ...prev]);
-                    }
-                    setMsg(`پلی‌لیست «${d.playlist?.title ?? ''}» با ${d.importedCount ?? 0} قطعه اضافه شد`);
-                    void reloadTracks();
-                  } catch {
-                    setMsg('خطا در اتصال به سرور');
-                  }
-                }}
-                onDownloadPlaylist={(p) => {
-                  void (async () => {
-                    setMsg(`در حال دریافت لیست «${p.name}» برای دانلود آفلاین...`);
-                    try {
-                      const res = await fetch(apiUrl(`/api/v1/playlists/${encodeURIComponent(p.id)}`), { headers: authHeaders() });
-                      if (!res.ok) { setMsg('خطا در دریافت پلی‌لیست'); return; }
-                      const d = (await res.json()) as { playlist?: { items?: Array<{ track?: Track }> } };
-                      const list = (d?.playlist?.items ?? []).map((it) => it.track).filter(Boolean) as Track[];
-                      const { downloadTrackDirect } = await import('./src/direct-downloads');
-                      let done = 0;
-                      for (const t of list) {
-                        setMsg(`دانلود آفلاین ${done + 1} از ${list.length}: ${t.title}`);
-                        await downloadTrackDirect(t, authHeaders()).catch(() => { });
-                        done += 1;
-                      }
-                      setMsg(`دانلود آفلاین «${p.name}» کامل شد (${done} قطعه)`);
-                    } catch {
-                      setMsg('خطا در دانلود آفلاین پلی‌لیست');
-                    }
-                  })();
-                }}
+                onImportPlaylistUrl={isAdmin ? (url) => importPlaylistUrl(url, playlistActionDeps) : undefined}
+                onDownloadPlaylist={(p) => { void downloadPlaylist(p, playlistActionDeps); }}
               />
             )}
 
@@ -1137,12 +766,16 @@ export default function App() {
                 authMsg={msg}
                 needsTotp={totpPending !== null}
                 onCancelTotp={() => { setTotpPending(null); setMsg(''); }}
-                onAuthSubmit={submit}
-                onLogout={() => void logout()}
+                onAuthSubmit={submitAuth}
+                onLogout={() => void logoutAndReset()}
                 onChooseProfile={chooseProfile}
-                onToggleRooms={(next) => { setShowRooms(next); if (next) void loadRooms(); }}
+                onToggleRooms={toggleRooms}
                 onChangeRoomCode={setRoomCode}
                 onJoinRoom={() => { void joinRoom(); }}
+                onCreateRoom={() => { void createRoom(); }}
+                onLeaveRoom={() => { void leaveRoom(); }}
+                onReactRoom={(emoji) => { void reactRoom(emoji); }}
+                activeRoomId={activeRoomId}
                 onVoteParty={(itemId) => { void votePartyItem(itemId); }}
                 onChangeServer={() => setShowSetup(true)}
                 isAdmin={isAdmin}
@@ -1162,7 +795,8 @@ export default function App() {
           </View>
 
           {msg ? (
-            <View
+            <Pressable
+              onPress={() => setMsg('')}
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
@@ -1170,18 +804,19 @@ export default function App() {
                 marginHorizontal: 14,
                 marginBottom: 6,
                 paddingHorizontal: 12,
-                paddingVertical: 8,
-                borderRadius: 14,
+                paddingVertical: 9,
+                borderRadius: RADIUS.md,
                 backgroundColor: theme.surfaceElevated,
                 borderWidth: 1,
                 borderColor: theme.border,
               }}
             >
-              <Ionicons name="information-circle-outline" size={15} color={theme.muted} />
-              <Text numberOfLines={2} style={{ flex: 1, color: theme.muted, fontSize: 11.5 }}>
+              <Ionicons name="information-circle-outline" size={16} color={theme.accent} />
+              <Text numberOfLines={2} style={{ flex: 1, color: theme.fg, fontSize: 12, fontFamily: FONT.medium }}>
                 {msg}
               </Text>
-            </View>
+              <Ionicons name="close" size={14} color={theme.muted} />
+            </Pressable>
           ) : null}
 
           {current && (
@@ -1196,6 +831,9 @@ export default function App() {
                 buffering={buffering}
                 coverUri={currentCoverUri}
                 onSeek={(seconds) => { void seekTo(Math.round(seconds * 1000)); }}
+                onNext={playNext}
+                onPrev={playPrev}
+                onResume={resumePlayback}
                 onPressBar={() => setShowNowPlayingModal(true)}
                 onToggleLike={() => {
                   // A podcast episode (`pod-<uuid>`) is not a catalogue track, so the
@@ -1212,6 +850,7 @@ export default function App() {
                 }}
               />
               <NowPlayingModal
+                onResume={resumePlayback}
                 visible={showNowPlayingModal}
                 onClose={() => setShowNowPlayingModal(false)}
                 track={current}
@@ -1221,11 +860,16 @@ export default function App() {
                 liked={likedIds.includes(current.id)}
                 engine={engine}
                 position={position}
+                buffering={buffering}
                 coverUri={currentCoverUri}
                 onSeekBy={(seconds) => { void seekBy(seconds); }}
                 onSeekTo={(ms) => { void seekTo(ms); }}
+                onNext={playNext}
+                onPrev={playPrev}
                 onSetRate={(rate) => { void setRate(rate); }}
                 onSetVolume={(vol) => { void setVolume(vol); }}
+                onSleepDuck={(vol) => { void duckVolume(vol); }}
+                onSleepRestore={() => { void restoreVolume(); }}
                 onToggleLike={() => {
                   // A podcast episode (`pod-<uuid>`) is not a catalogue track, so the
                   // likes route would only 404; nothing to like.
@@ -1244,6 +888,9 @@ export default function App() {
                 trackById={trackById}
                 playlists={playlists}
                 authHeaders={authHeaders}
+                stopAfterTrack={stopAfterTrack}
+                onToggleStopAfterTrack={() => setStopAfterTrack((v) => !v)}
+                onAnnounce={setMsg}
               />
             </>
           )}
@@ -1273,10 +920,11 @@ export default function App() {
             visible={showAdminModal}
             token={token}
             onClose={() => setShowAdminModal(false)}
-            onCatalogUpdated={() => void reloadTracks()}
+            onCatalogUpdated={() => void reloadTracks(true)}
           />
 
           <BottomTabs active={activeTab} onChange={setActiveTab} />
+          {!splashGone && <BrandSplash onDone={() => setSplashGone(true)} />}
         </AppLangProvider>
       </ThemedShellRoot>
     </AppThemeProvider>
@@ -1285,14 +933,14 @@ export default function App() {
 }
 
 function ThemedShellRoot({ children }: { children: React.ReactNode }) {
-  const { theme, mode, revision } = useAppTheme();
+  const { theme, mode } = useAppTheme();
   const { isRTL } = useAppLang();
   // The root owns the direction: every row inside inherits it, so the screens no
-  // longer have to mirror themselves one by one.
+  // longer have to mirror themselves one by one. Avoid `key={revision}` so theme
+  // updates re-style cleanly without unmounting screens or cancelling requests.
   return (
     <View
-      key={revision}
-      style={[s.root, directionStyle(isRTL), { backgroundColor: theme.bg, paddingHorizontal: 0, paddingTop: 40 }]}
+      style={[s.root, directionStyle(isRTL), { backgroundColor: theme.bg, paddingHorizontal: 0, paddingTop: safeTopInset(6) }]}
     >
       <StatusBar style={mode === 'light' ? 'dark' : 'light'} />
       {children}

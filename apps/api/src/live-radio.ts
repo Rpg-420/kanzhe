@@ -7,6 +7,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
+import { dayKey } from './metrics-detail';
 import { publicTrack } from './lib';
 import { userFromRequest } from './auth';
 
@@ -68,6 +69,28 @@ export const LIVE_RADIO_STATIONS: LiveRadioStationDef[] = [
   },
 ];
 
+/**
+ * Rows a station must never play. Imported titles are sometimes the source page's
+ * own caption ("دانلود ریمیکس …") and some rows carry a genre in `artistName`
+ * ("rock"), which reads on the radio card as a track by an artist named "rock".
+ */
+const JUNK_TITLE = /^\s*(دانلود|download|dl)\b|https?:\/\/|\.(mp3|m4a|wav)\s*$/i;
+const GENRE_AS_ARTIST = new Set([
+  'rock', 'pop', 'rap', 'hip hop', 'hiphop', 'hip-hop', 'remix', 'mix', 'music', 'dance', 'edm',
+  'سنتی', 'پاپ', 'رپ', 'میکس', 'ریمیکس', 'موسیقی', 'آهنگ', 'ترانه',
+]);
+
+export function isUnairableTrack(track: { title: string; artistName: string }): boolean {
+  const title = (track.title ?? '').trim();
+  const artist = (track.artistName ?? '').trim().toLowerCase();
+  if (!title || !artist) return true;
+  if (JUNK_TITLE.test(title)) return true;
+  if (GENRE_AS_ARTIST.has(artist)) return true;
+  // A title that is just a filename or a URL fragment is a failed import too.
+  if (/^[a-z0-9._-]{1,40}$/i.test(title) && !/[آ-ی]/.test(title) && title.length < 4) return true;
+  return false;
+}
+
 export function computeLiveStationSlot<T extends { duration: number }>(
   tracks: T[],
   nowMs = Date.now(),
@@ -112,23 +135,34 @@ export function computeLiveStationSlot<T extends { duration: number }>(
 
 export async function registerLiveRadioRoutes(app: FastifyInstance) {
   app.get('/api/v1/radio/stations', async () => {
-    const allTracks = await prisma.track.findMany({
-      where: { hasMeasuredStream: true },
+    // The pool used to be the 150 newest measured rows, so four stations drew from
+    // overlapping slices of the same list and two of them opened on the same song.
+    // A wider window plus a per-station offset keeps them independent.
+    const recent = await prisma.track.findMany({
+      where: { hasMeasuredStream: true, hiddenFromPublic: false },
       orderBy: { createdAt: 'desc' },
-      take: 150,
+      take: 600,
     });
+    const allTracks = recent.filter((t) => !isUnairableTrack(t));
     const nowMs = Date.now();
 
     const stations = LIVE_RADIO_STATIONS.map((def, sIdx) => {
       const matched = allTracks.filter((t) =>
         def.keywords.test(`${t.title} ${t.artistName} ${t.genre ?? ''} ${t.albumTitle ?? ''}`),
       );
+      // Stations differ by construction: the fallback window is station-sized and
+      // advances per station, and the fallback prefers rows that have artwork.
+      const withArt = allTracks.filter((t) => Boolean(t.coverUrl));
+      const fallbackSource = withArt.length >= 12 ? withArt : allTracks;
+      const fallback = fallbackSource.slice(sIdx * 24, sIdx * 24 + 24);
       const pool = matched.length >= 4
         ? matched
-        : allTracks.slice(sIdx * 6, sIdx * 6 + 15).length > 0
-          ? allTracks.slice(sIdx * 6, sIdx * 6 + 15)
-          : allTracks.slice(0, 15);
-      const slot = computeLiveStationSlot(pool, nowMs);
+        : fallback.length >= 4
+          ? fallback
+          : fallbackSource.slice(0, 24);
+      // A per-station phase shift: listeners of one station still hear the same
+      // second, but the five stations do not all play the same track at once.
+      const slot = computeLiveStationSlot(pool, nowMs + sIdx * 1_734_000);
       const publicPool = pool.map(publicTrack);
       return {
         slug: def.slug,
@@ -172,7 +206,10 @@ export async function registerLiveRadioRoutes(app: FastifyInstance) {
     const seenTrackIds = new Set<string>();
 
     for (const p of plays) {
-      daySet.add(p.playedAt.toISOString().slice(0, 10));
+      // Local calendar day, the same key the metrics series and the SQL day
+      // buckets use. `toISOString()` is UTC, so a play at 01:00 Tehran landed on
+      // the previous day and broke the streak.
+      daySet.add(dayKey(p.playedAt));
       if (p.track) {
         if (!seenTrackIds.has(p.track.id) && recentTracks.length < 10) {
           seenTrackIds.add(p.track.id);
@@ -187,7 +224,7 @@ export async function registerLiveRadioRoutes(app: FastifyInstance) {
     let streakDays = 0;
     const today = new Date();
     for (let i = 0; i < 60; i += 1) {
-      const d = new Date(today.getTime() - i * 86_400_000).toISOString().slice(0, 10);
+      const d = dayKey(new Date(today.getTime() - i * 86_400_000));
       if (daySet.has(d)) streakDays += 1;
       else if (i > 0) break;
     }

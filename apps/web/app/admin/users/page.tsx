@@ -123,7 +123,9 @@ export default function UsersPage() {
                 {canWrite('users') && (
                   <td style={td}>
                     <button
-                      style={btnGhost}
+                      className="adm-btn"
+                      data-size="sm"
+                      data-variant="danger"
                       disabled={busy === u.id}
                       onClick={() => void forceLogout(u)}
                     >{tr('adminForceLogout')}</button>

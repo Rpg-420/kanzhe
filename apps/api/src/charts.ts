@@ -266,17 +266,58 @@ export function parseAudiusTrending(payload: { data?: AudiusTrack[] } | null): C
   return items;
 }
 
+
+/**
+ * Chart fetch with two attempts, then the EU relay.
+ *
+ * Measured from the production box: the first two connections to Apple's RSS
+ * host commonly die with `UND_ERR_CONNECT_TIMEOUT` and the third answers 200 —
+ * i.e. the network, not the provider. A single attempt turned that into a red
+ * «chart.sync FAILED» every day. Audius additionally answers 403 to Iranian
+ * addresses while the relay host gets 200, so the relay is the correct second
+ * path there rather than a nicety.
+ */
+async function fetchChartJson<T>(url: string, label: string): Promise<T> {
+  let lastErr: unknown;
+  // Three attempts: truncated JSON bodies happen on this link too, and a partial
+  // body is exactly what "Unterminated string in JSON" means.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': USER_AGENT, accept: 'application/json' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) throw new Error(`${label} answered ${res.status}`);
+      return (await res.json()) as T;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  const relayBase = process.env.EU_RELAY_URL?.trim().replace(/\/relay\/?$/, '');
+  const relaySecret = process.env.EU_RELAY_SECRET?.trim();
+  if (relayBase && relaySecret) {
+    const res = await fetch(`${relayBase}/relay?url=${encodeURIComponent(url)}`, {
+      headers: { 'x-relay-secret': relaySecret, accept: 'application/json' },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`${label} via relay answered ${res.status}`);
+    return (await res.json()) as T;
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
 /* ------------------------------- Deezer ---------------------------------- */
 
 export async function syncDeezerChart(limit = 50): Promise<ChartSyncResult> {
   const take = Math.min(Math.max(1, Math.floor(limit)), 100);
-  const res = await fetch(`https://api.deezer.com/chart/0/tracks?limit=${take}`, {
-    headers: { 'User-Agent': USER_AGENT, accept: 'application/json' },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) throw new Error(`Deezer chart answered ${res.status}`);
-  const payload = (await res.json().catch(() => null)) as { data?: DeezerChartTrack[] } | null;
+  const payload = await fetchChartJson<{ data?: DeezerChartTrack[] } | null>(
+    `https://api.deezer.com/chart/0/tracks?limit=${take}`,
+    'Deezer chart',
+  );
   const items = parseDeezerChart(payload);
+  // Never persist an empty chart: upsertChartPlaylist would replace a healthy
+  // playlist with nothing after one bad response.
+  if (items.length === 0) throw new Error('Deezer chart returned no rows');
 
   const r = await persistChart(
     'chart_deezer',
@@ -298,13 +339,12 @@ export async function syncDeezerChart(limit = 50): Promise<ChartSyncResult> {
 export async function syncItunesChart(limit = 50, country = 'us'): Promise<ChartSyncResult> {
   const take = Math.min(Math.max(1, Math.floor(limit)), 100);
   const cc = country.trim().toLowerCase().slice(0, 2) || 'us';
-  const res = await fetch(`https://itunes.apple.com/${encodeURIComponent(cc)}/rss/topsongs/limit=${take}/json`, {
-    headers: { 'User-Agent': USER_AGENT, accept: 'application/json' },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) throw new Error(`iTunes chart answered ${res.status}`);
-  const payload = (await res.json().catch(() => null)) as { feed?: { entry?: ItunesEntry[] } } | null;
+  const payload = await fetchChartJson<{ feed?: { entry?: ItunesEntry[] } } | null>(
+    `https://itunes.apple.com/${encodeURIComponent(cc)}/rss/topsongs/limit=${take}/json`,
+    'iTunes chart',
+  );
   const items = parseItunesChart(payload);
+  if (items.length === 0) throw new Error('iTunes chart returned no rows');
 
   const r = await persistChart(
     `chart_itunes_${cc}`,
@@ -326,13 +366,9 @@ export async function syncAudiusTrending(limit = 25): Promise<ChartSyncResult> {
   const url = new URL('https://discoveryprovider.audius.co/v1/tracks/trending');
   url.searchParams.set('app_name', AUDIUS_APP);
   url.searchParams.set('limit', String(take));
-  const res = await fetch(url, {
-    headers: { 'User-Agent': USER_AGENT, accept: 'application/json' },
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!res.ok) throw new Error(`Audius trending answered ${res.status}`);
-  const payload = (await res.json().catch(() => null)) as { data?: AudiusTrack[] } | null;
+  const payload = await fetchChartJson<{ data?: AudiusTrack[] } | null>(url.toString(), 'Audius trending');
   const items = parseAudiusTrending(payload);
+  if (items.length === 0) throw new Error('Audius trending returned no rows');
 
   const r = await persistChart(
     'chart_audius',

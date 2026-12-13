@@ -1,5 +1,5 @@
 /**
- * Jamio Music Telegram bot — long-polling; needs a bot token.
+ * Kanzhe Radio Telegram bot — long-polling; needs a bot token.
  *
  *   TELEGRAM_BOT_TOKEN=1234:abc npx tsx scripts/telegram-bot.ts
  *
@@ -69,7 +69,7 @@ const LINK_ERRORS: Record<'malformed' | 'unknown' | 'revoked' | 'expired', strin
 };
 
 const START_TEXT = [
-  'سلام! به جامیو موزیک خوش اومدی 🎵',
+  'سلام! به کانژه خوش اومدی 🎵',
   '/search <اسم آهنگ یا خواننده> — جست‌وجو در آرشیو',
   '/queue <اسم آهنگ یا خواننده> — بهترین نتیجه به صف پخش تو اضافه می‌شه',
   '/now — ترک‌های پرمخاطب',

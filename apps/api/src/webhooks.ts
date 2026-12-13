@@ -7,6 +7,7 @@ import { requirePermission } from './acl';
 import { backoffFor, MAX_DELIVERY_ATTEMPTS } from './retry';
 import { assertPublicUrl, UnsafeUrlError } from './lib/url-guard';
 import { safeFetch } from './lib/safe-fetch';
+import { openSecretSafe, sealSecret } from './lib/secrets';
 
 /**
  * Outbound webhooks — bots subscribe once instead of polling the ingest ledger.
@@ -80,7 +81,12 @@ async function deliver(url: string, secret: string | null, body: string): Promis
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'JamioMusic-Webhook/1' };
   if (secret) {
-    headers['x-jamio-signature'] = sign(secret, timestamp, body);
+    // The stored secret may be sealed (lib/secrets.ts). A row that will not open
+    // fails the delivery loudly instead of going out unsigned, because a receiver
+    // that requires a signature would otherwise reject it with no explanation.
+    const signingKey = openSecretSafe(secret);
+    if (!signingKey) return { status: 0, error: 'signing secret unavailable (set JAMIO_SECRET_KEY)' };
+    headers['x-jamio-signature'] = sign(signingKey, timestamp, body);
     headers['x-jamio-timestamp'] = timestamp;
   }
   try {
@@ -286,7 +292,7 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
     }
     const evs = normalizeWebhookEvents(events);
     const webhook = await prisma.webhook.create({
-      data: { url: url.trim(), secret: secret?.trim() || null, events: evs },
+      data: { url: url.trim(), secret: sealSecret(secret?.trim() || null), events: evs },
     });
     await auditFromReq(req, 'webhook.create', { type: 'webhook', id: webhook.id }, undefined, { url: webhook.url, events: webhook.events });
     return { webhook: maskWebhook(webhook) };
@@ -311,7 +317,7 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
       data.url = url.trim();
     }
     // `secret: null` clears it; a string replaces it; undefined leaves it alone.
-    if (secret !== undefined) data.secret = typeof secret === 'string' && secret.trim() ? secret.trim() : null;
+    if (secret !== undefined) data.secret = typeof secret === 'string' && secret.trim() ? sealSecret(secret.trim()) : null;
     const webhook = await prisma.webhook.update({ where: { id }, data });
     await auditFromReq(req, 'webhook.update', { type: 'webhook', id }, undefined, {
       events: webhook.events,
@@ -396,9 +402,10 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
     if (!hook) return reply.code(404).send({ error: 'not found' });
     const { secret } = (req.body ?? {}) as { secret?: string };
     const next = typeof secret === 'string' && secret.trim() ? secret.trim() : crypto.randomBytes(24).toString('hex');
-    await prisma.webhook.update({ where: { id }, data: { secret: next } });
+    await prisma.webhook.update({ where: { id }, data: { secret: sealSecret(next) } });
     await auditFromReq(req, 'webhook.rotate-secret', { type: 'webhook', id }, undefined, { rotated: true });
-    // The new secret is returned exactly once, like an API key.
+    // The new secret is returned in the clear exactly once, like an API key; the
+    // row keeps only the sealed copy.
     return { ok: true, secret: next };
   });
 

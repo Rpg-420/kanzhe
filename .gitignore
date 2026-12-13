@@ -45,6 +45,7 @@ Thumbs.db
 /apps/mobile/android/app/.cxx/
 /apps/mobile/android/local.properties
 /apps/mobile/android/app/debug.keystore
+/apps/mobile/android/app/jamio-release.keystore
 
 # local runtime state (telegram bot + admin quarantine)
 .tg-chats.json
@@ -86,3 +87,13 @@ blob-report/
 
 # mirrored cover art (self-hosted, regenerable)
 .media/
+
+# signing material and built installers never enter git
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# agent scratch and ad-hoc android build variants
+/.scratch/
+/apps/mobile/android/app/build-j8/

@@ -208,6 +208,30 @@ export class PlayerEngine {
     this.emit();
   }
 
+  /** Reorder a queued item while keeping the currently playing track active. */
+  moveQueue(fromIndex: number, toIndex: number): void {
+    if (
+      fromIndex < 0 || fromIndex >= this.queue.length ||
+      toIndex < 0 || toIndex >= this.queue.length ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
+    const nextQueue = [...this.queue];
+    const [moved] = nextQueue.splice(fromIndex, 1);
+    if (!moved) return;
+    nextQueue.splice(toIndex, 0, moved);
+    const remap = (idx: number): number => {
+      if (idx === fromIndex) return toIndex;
+      if (fromIndex < toIndex && idx > fromIndex && idx <= toIndex) return idx - 1;
+      if (toIndex < fromIndex && idx >= toIndex && idx < fromIndex) return idx + 1;
+      return idx;
+    };
+    this.queue = nextQueue;
+    this.order = this.order.map(remap);
+    this.emit();
+  }
+
   /**
    * Play this track right after the current one. The new entry goes at the end of
    * `queue` (that array owns the rows) and its index is spliced into the play
@@ -261,6 +285,25 @@ export class PlayerEngine {
 
   setPosition(seconds: number): void {
     this.position = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+    this.emit();
+  }
+
+  /**
+   * Take over what a native playback service is already playing, without
+   * reloading it: same queue row, the service's position and play state.
+   *
+   * After a swipe the JS queue is restored from a snapshot that can be older
+   * than the service's item (or restored paused), and `select()` would reset the
+   * position to 0 and hand a paused state to the loader, which pauses the audio
+   * the listener can still hear. This keeps all three in one emit.
+   */
+  adopt(queueIndex: number, position: number, playing: boolean): void {
+    const p = this.order.indexOf(queueIndex);
+    if (p === -1) return;
+    this.pos = p;
+    this.position = Number.isFinite(position) ? Math.max(0, position) : 0;
+    this.playing = playing;
+    this.markPlayed(queueIndex);
     this.emit();
   }
 

@@ -14,6 +14,7 @@ import { api } from '../api';
 import { usePlayer, type PlayerTrack } from '../player';
 import { storageGet } from '../storage';
 import { LocaleToggle, useLocale } from '../i18n';
+import { IconPlay } from '../components/Icons';
 
 interface Show {
   id: string;
@@ -136,15 +137,19 @@ export default function PodcastsPage() {
   };
 
   return (
-    <main id="main" style={wrap}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-        <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
-        <LocaleToggle />
-      </div>
-      <h1 style={{ fontSize: 26, margin: '18px 0 6px' }}>{tr('navPodcasts')}</h1>
-      <p style={{ ...muted, margin: '0 0 16px' }}>{tr('podIntro')}</p>
+    <main id="main" className="jm-page">
+      <header className="jm-page-head">
+        <div>
+          <h1 className="jm-page-title">{tr('navPodcasts')}</h1>
+          <p className="jm-page-sub">{tr('podIntro')}</p>
+        </div>
+        <span className="jm-page-actions">
+          <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
+          <LocaleToggle />
+        </span>
+      </header>
 
-      <div style={speedBar} role="group" aria-label={tr('speed')}>
+      <div className="jm-tbar" role="group" aria-label={tr('speed')}>
         <span style={{ ...muted, fontSize: 13 }}>{tr('speed')}:</span>
         {SPEEDS.map((rate) => (
           <button
@@ -152,13 +157,15 @@ export default function PodcastsPage() {
             type="button"
             onClick={() => setSpeed(rate)}
             aria-pressed={speed === rate}
-            style={{ ...speedBtn, ...(speed === rate ? speedBtnOn : null) }}
+            className="jm-ctl"
             data-jm-action="podcast-speed"
           >
             {num(rate)}×
           </button>
         ))}
         {echo !== null && <span style={{ ...muted, fontSize: 12 }}>{tr('podConfirmedSpeed')} {num(echo)}×</span>}
+        <span className="jm-tbar-spacer" />
+        <Link href="/podcasts/offline" className="jm-ctl">{tr('offlineAction')}</Link>
       </div>
 
       {msg && <p style={note} role="status">{msg}</p>}
@@ -166,14 +173,14 @@ export default function PodcastsPage() {
       {loading && <p style={muted}>{tr('loading')}</p>}
       {!loading && shows.length === 0 && <p style={muted}>{tr('noResults')}</p>}
 
-      <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 24px', display: 'grid', gap: 10 }}>
+      <ul className="jm-list" style={{ marginBlockEnd: 24 }}>
         {shows.map((show) => {
           const isSubscribed = subscribed.has(show.id);
           return (
-            <li key={show.id} style={card}>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <li key={show.id} className="jm-row" style={{ alignItems: 'flex-start', paddingBlock: 10 }}>
+              <div style={{ display: 'flex', gap: 12, alignItems: 'center', flex: 1, minWidth: 0 }}>
                 {/* Arbitrary cover hosts; `unoptimized` keeps the original URL. */}
-                <Image src={show.coverUrl ?? '/icon.svg'} alt="" width={56} height={56} unoptimized loading="lazy" style={cover} />
+                <Image src={show.coverUrl ?? '/icon.svg'} alt="" width={48} height={48} unoptimized loading="lazy" style={cover} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <Link href={`/podcasts/${encodeURIComponent(show.id)}`} style={{ fontWeight: 600, color: 'inherit' }}>
                     {show.title}
@@ -184,15 +191,16 @@ export default function PodcastsPage() {
                     {selected?.id === show.id ? ` · ${tr('podShowing')}` : ''}
                   </div>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <button type="button" onClick={() => void loadEpisodes(show)} style={ghostBtn}>{tr('podEpisodes')}</button>
-                  <Link href={`/podcasts/offline?id=${encodeURIComponent(show.id)}`} style={ghostBtn}>{tr('offlineAction')}</Link>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <button type="button" onClick={() => void loadEpisodes(show)} className="jm-ctl">{tr('podEpisodes')}</button>
+                  <Link href={`/podcasts/offline?id=${encodeURIComponent(show.id)}`} className="jm-ctl jm-desktop-only">{tr('offlineAction')}</Link>
                   <button
                     type="button"
                     onClick={() => void toggleSubscribe(show)}
                     disabled={busy === show.id}
                     aria-pressed={isSubscribed}
-                    style={{ ...ghostBtn, color: isSubscribed ? 'var(--accent)' : 'var(--fg)' }}
+                    className="jm-ctl"
+                    style={isSubscribed ? { color: 'var(--accent-text)', borderColor: 'var(--accent-text)' } : undefined}
                   >
                     {busy === show.id ? '…' : isSubscribed ? tr('unfollow') : tr('follow')}
                   </button>
@@ -207,16 +215,17 @@ export default function PodcastsPage() {
         <section aria-label={tr('podEpisodesOf', { title: selected.title })}>
           <h2 style={{ fontSize: 18, margin: '0 0 10px' }}>{tr('podEpisodesOf', { title: selected.title })}</h2>
           {episodes.length === 0 && <p style={muted}>{tr('podNoEpisodes')}</p>}
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
+          <ul className="jm-list">
             {episodes.map((episode) => (
-              <li key={episode.id} style={{ ...card, display: 'flex', gap: 12, alignItems: 'center' }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 600 }}>{episode.title}</div>
-                  {episode.description && <div style={{ ...muted, fontSize: 13, marginTop: 2 }}>{episode.description}</div>}
-                  <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>
+              <li key={episode.id} className="jm-row" style={{ paddingBlock: 10 }}>
+                <Image src={episode.coverUrl ?? selected?.coverUrl ?? '/icon.svg'} alt="" width={44} height={44} unoptimized loading="lazy" className="jm-row-art" />
+                <div className="jm-row-main">
+                  <span className="jm-row-title">{episode.title}</span>
+                  {episode.description && <span className="jm-row-sub">{episode.description}</span>}
+                  <span className="jm-row-sub">
                     {episode.publishedAt ? date(episode.publishedAt) : tr('podNoDate')}
                     {episode.duration ? ` · ${tr('minutesShort', { n: num(Math.round(episode.duration / 60)) })}` : ''}
-                  </div>
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -225,10 +234,12 @@ export default function PodcastsPage() {
                   // streamCheckedAt for exactly that case.
                   disabled={(!episode.trackId && !episode.streamUrl) || busy === episode.id}
                   title={episode.trackId || episode.streamUrl ? tr('podLinkedTrack') : tr('podNoLinkedTrack')}
-                  style={playBtn}
+                  aria-label={`${tr('play')}: ${episode.title}`}
+                  className="jm-ctl jm-ctl-icon"
+                  style={busy === episode.id ? undefined : { background: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--on-accent)' }}
                   data-jm-action="podcast-play"
                 >
-                  {busy === episode.id ? '…' : tr('play')}
+                  {busy === episode.id ? '…' : <IconPlay size={16} />}
                 </button>
               </li>
             ))}
@@ -239,13 +250,6 @@ export default function PodcastsPage() {
   );
 }
 
-const wrap: CSSProperties = { maxWidth: 860, marginInline: 'auto', padding: '36px 20px 140px' };
-const card: CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '14px 16px' };
 const cover: CSSProperties = { borderRadius: 8, objectFit: 'cover', flexShrink: 0 };
 const muted: CSSProperties = { color: 'var(--muted)' };
 const note: CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', fontSize: 13, margin: '0 0 14px' };
-const speedBar: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 18 };
-const speedBtn: CSSProperties = { background: 'transparent', border: '1px solid var(--border)', borderRadius: 999, color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '5px 12px' };
-const speedBtnOn: CSSProperties = { background: 'var(--accent)', color: 'var(--on-accent)', borderColor: 'var(--accent)' };
-const ghostBtn: CSSProperties = { background: 'transparent', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--fg)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '6px 10px' };
-const playBtn: CSSProperties = { background: 'var(--accent)', border: 'none', borderRadius: 8, color: 'var(--on-accent)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, padding: '8px 18px' };

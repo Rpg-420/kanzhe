@@ -53,16 +53,39 @@ const nextConfig = {
       "base-uri 'self'",
       "form-action 'self'",
     ].join('; ');
+    const baseHeaders = [
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+      { key: 'Permissions-Policy', value: 'geolocation=(), camera=(), microphone=(self)' },
+      { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+    ];
+    const embedCsp = [
+      "default-src 'self'",
+      isDev ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https:",
+      "media-src 'self' data: blob: https: http:",
+      "connect-src 'self' https: http: ws: wss:",
+      "font-src 'self' data:",
+      "worker-src 'self' blob:",
+      'frame-ancestors *',
+      "base-uri 'self'",
+      "form-action 'self'",
+    ].join('; ');
     return [
       {
-        source: '/:path*',
+        source: '/((?!embed(?:/|$)).*)',
         headers: [
           { key: 'Content-Security-Policy', value: csp },
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          { key: 'Permissions-Policy', value: 'geolocation=(), camera=(), microphone=(self)' },
-          { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+          ...baseHeaders,
+        ],
+      },
+      {
+        source: '/embed/:path*',
+        headers: [
+          { key: 'Content-Security-Policy', value: embedCsp },
+          ...baseHeaders,
         ],
       },
     ];

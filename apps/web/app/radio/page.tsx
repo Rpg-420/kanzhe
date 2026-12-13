@@ -1,0 +1,130 @@
+'use client';
+
+/**
+ * Live radio landing page.
+ *
+ * The nav has always linked to `/radio/latest`, which only matched the dynamic
+ * `[id]` route (a personal-radio page) and therefore dead-ended on "no such
+ * listener". This page is the real destination: it lists the 24/7 stations from
+ * `/api/v1/radio/stations` and starts one with the shared player.
+ */
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import Image from 'next/image';
+import { btnSolid, sectionTitle, surface } from '@jamiomusic/ui';
+import { LocaleToggle, useLocale } from '../i18n';
+import { toPlayerTrack, usePlayer } from '../player';
+import { useResource } from '../use-resource';
+import { ResourceMessage } from '../resource-state';
+import { IconPlay, IconRadio } from '../components/Icons';
+
+interface RadioTrack {
+  id: string;
+  slug?: string | null;
+  title: string;
+  artistName: string;
+  coverUrl: string | null;
+  streamUrl: string;
+  duration: number;
+}
+
+interface Station {
+  slug: string;
+  nameFa: string;
+  nameEn: string;
+  subtitleFa: string;
+  subtitleEn: string;
+  color: string;
+  trackCount: number;
+  currentTrack: RadioTrack | null;
+  elapsedSeconds?: number;
+  queue: RadioTrack[];
+}
+
+export default function RadioIndexPage() {
+  const player = usePlayer();
+  const { locale } = useLocale();
+  const fa = locale === 'fa';
+  const { data, status, error, retry } = useResource<{ stations?: Station[] }>('/api/v1/radio/stations');
+  const loading = status === 'loading';
+  const failed = status !== 'ok' && status !== 'loading' && status !== 'idle';
+  const [stations, setStations] = useState<Station[]>([]);
+
+  useEffect(() => {
+    if (Array.isArray(data?.stations)) setStations(data.stations);
+  }, [data]);
+
+  return (
+    <main className="jm-wrap" style={{ paddingBlock: 24 }}>
+      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
+        <h1 style={sectionTitle}>
+          <IconRadio size={20} /> {fa ? 'رادیو کانژه' : 'Kanzhe Radio'}
+        </h1>
+        <LocaleToggle />
+      </header>
+      <p className="jm-muted" style={{ marginTop: -8, marginBottom: 16, fontSize: 13 }}>
+        {fa ? 'پخش زندهٔ ۲۴ ساعته — پنج ایستگاه، بدون توقف' : 'Live, 24/7 — five stations, no stops'}
+      </p>
+
+      {loading && <p className="jm-muted">{fa ? 'در حال بارگذاری…' : 'Loading…'}</p>}
+      {failed && (
+        <ResourceMessage status={status} error={error} retry={retry} />
+      )}
+
+      {!loading && !error && stations.length === 0 && (
+        <p className="jm-muted">
+          {fa
+            ? 'هنوز ایستگاهی ثبت نشده است. از پنل مدیریت می‌توانید ایستگاه بسازید.'
+            : 'No stations yet — create one from the admin panel.'}
+        </p>
+      )}
+
+      <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))' }}>
+        {stations.map((st) => {
+          const cover = st.currentTrack?.coverUrl ?? null;
+          const queue = st.queue?.length ? st.queue : st.currentTrack ? [st.currentTrack] : [];
+          return (
+            <article key={st.slug} style={{ ...surface, padding: 12, display: 'flex', gap: 12, alignItems: 'center' }}>
+              {cover ? (
+                <Image src={cover} alt="" width={56} height={56} style={{ borderRadius: 10, objectFit: 'cover' }} />
+              ) : (
+                <div style={{ width: 56, height: 56, borderRadius: 10, background: 'var(--surface-2, #1b2430)', display: 'grid', placeItems: 'center' }}>
+                  <IconRadio size={22} />
+                </div>
+              )}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <p style={{ fontWeight: 700, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {fa ? st.nameFa : st.nameEn}
+                </p>
+                <p className="jm-muted" style={{ margin: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {st.currentTrack
+                    ? `${st.currentTrack.title} — ${st.currentTrack.artistName}`
+                    : fa ? st.subtitleFa : st.subtitleEn}
+                </p>
+              </div>
+              <button
+                type="button"
+                style={{ ...btnSolid, background: st.color || undefined, borderColor: st.color || undefined }}
+                disabled={queue.length === 0}
+                onClick={() => {
+                  const playlist = queue.map(toPlayerTrack);
+                  const start = Math.max(0, playlist.findIndex((t) => t.id === st.currentTrack?.id));
+                  player.playTrack(playlist[start] ?? playlist[0]!, playlist);
+                }}
+                aria-label={fa ? `پخش ${st.nameFa}` : `Play ${st.nameEn}`}
+              >
+                <IconPlay size={16} />
+              </button>
+            </article>
+          );
+        })}
+      </div>
+
+      <p className="jm-muted" style={{ marginTop: 18, fontSize: 13 }}>
+        <Link href="/">{fa ? 'بازگشت به خانه' : 'Back home'}</Link>
+        {' · '}
+        <Link href="/podcasts">{fa ? 'همهٔ پادکست‌ها' : 'All podcasts'}</Link>
+      </p>
+    </main>
+  );
+}

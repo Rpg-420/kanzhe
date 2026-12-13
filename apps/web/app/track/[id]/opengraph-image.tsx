@@ -8,7 +8,7 @@ import { loadTrackForShare } from './track-data';
  * palette. The Persian font is bundled because satori's default font has no
  * Arabic glyphs — without it every shared link would render tofu.
  */
-export const alt = 'Jamio Music track';
+export const alt = 'Kanzhe Radio track';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
@@ -83,10 +83,10 @@ export default async function TrackOpengraphImage({ params }: { params: Promise<
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, paddingInlineStart: 48, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
             <span style={{ width: 44, height: 44, borderRadius: 12, background: '#19c6a6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, color: '#04211d', fontWeight: 700 }}>♪</span>
-            <span style={{ fontSize: 24, color: '#8fe3d0', letterSpacing: 1 }}>جامیو موزیک</span>
+            <span style={{ fontSize: 24, color: '#8fe3d0', letterSpacing: 1 }}>کانژه</span>
           </div>
           <div style={{ fontSize: track && track.title.length > 26 ? 54 : 66, fontWeight: 700, lineHeight: 1.25, marginBottom: 18 }}>
-            {track?.title ?? 'Jamio Music'}
+            {track?.title ?? 'Kanzhe Radio'}
           </div>
           <div style={{ fontSize: 32, color: '#a9d8cb', marginBottom: 26 }}>
             {track?.artistName ?? ''}

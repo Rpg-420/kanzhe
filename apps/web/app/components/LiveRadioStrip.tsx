@@ -27,6 +27,7 @@ export function LiveRadioStrip({ onPlayQueue }: { onPlayQueue: (tracks: Track[],
   }, []);
 
   if (stations.length === 0) return null;
+  const shown = stations.slice(0, 4);
 
   return (
     <section style={{ marginBottom: 24 }}>
@@ -36,11 +37,15 @@ export function LiveRadioStrip({ onPlayQueue }: { onPlayQueue: (tracks: Track[],
           {locale === 'fa' ? 'رادیو ۲۴ ساعته زنده' : '24/7 Live Radio'}
         </h2>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 12 }}>
-        {stations.map((st) => (
+      <div
+        className="jm-radio-grid"
+        style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(stations.length, 4)}, minmax(0, 1fr))`, gap: 12 }}
+      >
+        {shown.map((st) => (
           <button
             key={st.slug}
             type="button"
+            disabled={st.queue.length === 0}
             className="jm-liquid-glass jm-magic-card"
             onClick={() => {
               if (st.queue.length > 0) {
@@ -50,7 +55,8 @@ export function LiveRadioStrip({ onPlayQueue }: { onPlayQueue: (tracks: Track[],
             }}
             style={{
               textAlign: 'start',
-              cursor: 'pointer',
+              cursor: st.queue.length > 0 ? 'pointer' : 'not-allowed',
+              opacity: st.queue.length > 0 ? 1 : 0.55,
               padding: 14,
               color: 'var(--fg)',
               fontFamily: 'inherit',
@@ -66,7 +72,11 @@ export function LiveRadioStrip({ onPlayQueue }: { onPlayQueue: (tracks: Track[],
             <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 4 }}>
               {locale === 'fa' ? st.nameFa : st.nameEn}
             </div>
-            <div style={{ fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <div style={{
+              fontSize: 12, color: 'var(--muted)',
+              display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+              lineHeight: 1.45,
+            }}>
               {st.currentTrack ? `${st.currentTrack.title} — ${st.currentTrack.artistName}` : (locale === 'fa' ? st.subtitleFa : st.subtitleEn)}
             </div>
           </button>

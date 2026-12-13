@@ -1,0 +1,178 @@
+'use client';
+
+/**
+ * /admin/health — what the catalogue is missing, and the repair for each gap.
+ *
+ * The numbers come from `/admin/catalogue/health`; the three buttons run one
+ * bounded batch each (`/admin/catalogue/action`), so the page stays a dashboard
+ * instead of pretending a click finishes 18k lookups. Every run reports how many
+ * rows it actually touched, and the cards refresh from the server afterwards.
+ */
+import { useState } from 'react';
+import { useLocale } from '../../i18n';
+import { useResource } from '../../use-resource';
+import { ResourceMessage } from '../../resource-state';
+import { useAdmin } from '../admin-context';
+import { adminRequest } from '../admin-fetch';
+import {
+  AdminGate,
+  AdminLoading,
+  AdminSection,
+  btnGhost,
+  table,
+  td,
+  th,
+  h3,
+  statCard,
+  statGrid,
+  statValue,
+} from '../admin-ui';
+
+/** Local layout tokens: the shared module exports sections, not page wrappers. */
+const pageWrap: React.CSSProperties = { maxWidth: 1040, padding: '8px 0 40px' };
+const card: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 16, padding: 16 };
+
+
+interface Health {
+  total: number;
+  persianTitles: number;
+  noLyrics: number;
+  noCover: number;
+  neverPlayed: number;
+  resolverRows: number;
+  resolverNeverPlayed: number;
+  addedLast24h: number;
+  topSources: Array<{ source: string; count: number }>;
+}
+
+type Action = 'lyrics' | 'covers' | 'warm';
+
+export default function CatalogueHealthPage() {
+  const { num } = useLocale();
+  const { canRead, canWrite } = useAdmin();
+  const allowed = canRead('tracks');
+  const res = useResource<{ ok: boolean; health: Health }>(allowed ? '/admin/catalogue/health' : null);
+  const health = res.data?.health ?? null;
+  const writable = canWrite('tracks');
+
+  const [busy, setBusy] = useState<Action | ''>('');
+  const [msg, setMsg] = useState('');
+
+  async function run(action: Action) {
+    setBusy(action);
+    setMsg('');
+    const out = await adminRequest<{ ok: boolean; result: Record<string, number> }>('/admin/catalogue/action', {
+      method: 'POST',
+      body: { action, limit: action === 'covers' ? 30 : action === 'warm' ? 150 : 300 },
+    });
+    setBusy('');
+    if (!out.ok || !out.data) {
+      setMsg(out.error ?? 'خطا در اجرای عملیات');
+      return;
+    }
+    const r = out.data.result ?? {};
+    const detail = Object.entries(r)
+      .filter(([k]) => ['filled', 'missed', 'scanned', 'queued'].includes(k))
+      .map(([k, v]) => `${k}=${v}`)
+      .join(' · ');
+    setMsg(`انجام شد — ${detail || 'بدون جزئیات'}`);
+    res.retry();
+  }
+
+  const cards: Array<[string, number, string]> = health
+    ? [
+        ['کل ترک‌ها', health.total, 'قابل نمایش به کاربر'],
+        ['عنوان فارسی', health.persianTitles, 'سهم محتوای فارسی در کاتالوگ'],
+        ['بدون متن', health.noLyrics, 'LRCLIB می‌تواند پر کند'],
+        ['بدون کاور', health.noCover, 'آیکون پیش‌فرض نشان داده می‌شود'],
+        ['هرگز پخش‌نشده', health.neverPlayed, 'باید گرم شود'],
+        ['resolver بی‌صدا', health.resolverNeverPlayed, `از ${num(health.resolverRows)} ردیف resolver`],
+        ['افزودهٔ ۲۴ ساعت', health.addedLast24h, 'رشد اخیر کاتالوگ'],
+      ]
+    : [];
+
+  return (
+    <AdminGate allow={allowed}>
+      <AdminLoading status={res.status} hasData={res.data !== null} />
+      <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
+
+      {health && (
+        <div style={pageWrap}>
+          <AdminSection
+            title="سلامت کاتالوگ"
+            actions={
+              <button type="button" onClick={res.retry} style={btnGhost} title="بروزرسانی">
+                ↻ بروزرسانی
+              </button>
+            }
+          >
+            <div style={statGrid}>
+              {cards.map(([label, value, hint]) => (
+                <div key={label} style={statCard} title={hint}>
+                  <div style={{ fontSize: 12, color: 'var(--muted)' }}>{label}</div>
+                  <div style={statValue}>{num(value)}</div>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>{hint}</div>
+                </div>
+              ))}
+            </div>
+          </AdminSection>
+
+          <AdminSection title="تعمیر گروهی">
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                style={btnGhost}
+                disabled={!writable || busy !== ''}
+                onClick={() => void run('lyrics')}
+                title="متن همگام‌دار را برای دسته‌ای از ترک‌های بدون متن از LRCLIB می‌گیرد"
+              >
+                {busy === 'lyrics' ? 'در حال واکشی متن…' : 'واکشی متن (۳۰۰ ترک)'}
+              </button>
+              <button
+                type="button"
+                style={btnGhost}
+                disabled={!writable || busy !== ''}
+                onClick={() => void run('covers')}
+                title="کاور گمشده را از iTunes می‌گیرد و در فضای خودمان آینه می‌کند"
+              >
+                {busy === 'covers' ? 'در حال گرفتن کاور…' : 'تکمیل کاورها (۳۰ ترک)'}
+              </button>
+              <button
+                type="button"
+                style={btnGhost}
+                disabled={!writable || busy !== ''}
+                onClick={() => void run('warm')}
+                title="ترک‌های resolver را از قبل حل می‌کند تا اولین پخش معطل نماند"
+              >
+                {busy === 'warm' ? 'در حال گرم‌کردن…' : 'گرم‌کردن استریم‌ها (۱۵۰)'}
+              </button>
+            </div>
+            {msg && <div style={{ marginTop: 12, color: 'var(--accent)', fontSize: 13 }}>{msg}</div>}
+          </AdminSection>
+
+          <AdminSection title="ترکیب منابع">
+            <div style={card}>
+              <h3 style={h3}>پرتکرارترین منابع</h3>
+              <table style={table}>
+                <thead>
+                  <tr>
+                    <th style={th}>منبع</th>
+                    <th style={th}>ترک</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {health.topSources.map((row) => (
+                    <tr key={row.source}>
+                      <td style={td}>{row.source}</td>
+                      <td style={td}>{num(row.count)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </AdminSection>
+        </div>
+      )}
+    </AdminGate>
+  );
+}

@@ -28,11 +28,14 @@ import { publishRoomEvent } from './room-bus';
  * Delete rooms nobody has been a member of for a day. Without this every room
  * ever created (and its queue rows) stayed in the database forever; the code
  * that creates a room has no matching code that ends its life.
+ *
+ * The clock is the room's last write, not its creation: a room that was busy
+ * an hour ago and is empty right now must survive the sweep.
  */
 export async function pruneEmptyRooms(maxAgeHours = 24): Promise<number> {
   const cutoff = new Date(Date.now() - maxAgeHours * 60 * 60 * 1000);
   const stale = await prisma.room.findMany({
-    where: { createdAt: { lt: cutoff }, members: { none: {} } },
+    where: { updatedAt: { lt: cutoff }, members: { none: {} } },
     select: { id: true },
   });
   if (stale.length === 0) return 0;
@@ -116,7 +119,9 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     const previous = await prisma.roomMember.findUnique({ where: { userId: user.id } });
     await prisma.roomMember.deleteMany({ where: { userId: user.id } });
     await prisma.roomMember.create({ data: { roomId: room.id, userId: user.id } });
-    if (previous && previous.roomId !== room.id) await broadcastRoom(previous.roomId);
+    if (previous && previous.roomId !== room.id) {
+      await handleHostDeparture(previous.roomId, user.id);
+    }
     return { room };
   });
 
@@ -139,7 +144,9 @@ export async function registerRoomRoutes(app: FastifyInstance) {
       create: { roomId: room.id, userId: user.id },
     });
     // The old room's members must see the departure too, not just the new one.
-    if (previous && previous.roomId !== room.id) await broadcastRoom(previous.roomId);
+    if (previous && previous.roomId !== room.id) {
+      await handleHostDeparture(previous.roomId, user.id);
+    }
     await broadcastRoom(room.id);
     return { room };
   });
@@ -359,6 +366,31 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /**
+   * Transfer host ownership to the earliest remaining member when the host
+   * leaves or switches rooms, or delete the room if nobody remains.
+   */
+  async function handleHostDeparture(roomId: string, departingUserId: string) {
+    const room = await prisma.room.findUnique({ where: { id: roomId }, select: { id: true, hostId: true } });
+    if (!room) return;
+    if (room.hostId === departingUserId) {
+      const nextHost = await prisma.roomMember.findFirst({
+        where: { roomId },
+        orderBy: { joinedAt: 'asc' },
+        select: { userId: true },
+      });
+      if (nextHost) {
+        await prisma.room.update({ where: { id: roomId }, data: { hostId: nextHost.userId } });
+        await broadcastRoom(roomId);
+      } else {
+        await prisma.room.delete({ where: { id: roomId } }).catch(() => undefined);
+        clearRoomMutes(roomId);
+      }
+      return;
+    }
+    await broadcastRoom(roomId);
+  }
+
   app.post('/api/v1/rooms/leave', async (req, reply) => {
     const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
@@ -369,7 +401,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     // bound to the room, so the ex-member kept receiving snapshots and could
     // still queue tracks / chat until the tab was closed.
     closeSocketsForUser(user.id);
-    if (member) await broadcastRoom(member.roomId);
+    if (member) await handleHostDeparture(member.roomId, user.id);
     return { ok: true };
   });
 

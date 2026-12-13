@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from 'pg';
-import { parseRoomEvent, publishRoomEvent, roomBusRetryDelay, startRoomBus } from './room-bus';
+import { parseRoomEvent, publishRoomEvent, roomBusRetryDelay, roomEventOrigin, startRoomBus } from './room-bus';
 
 test('room bus parses every event kind with the fields it needs', () => {
   assert.deepEqual(parseRoomEvent(JSON.stringify({ kind: 'room', roomId: 'r1' })), { kind: 'room', roomId: 'r1' });
@@ -100,4 +100,42 @@ test('room bus ignores malformed, incomplete and foreign notifications', () => {
   assert.equal(parseRoomEvent(JSON.stringify({ kind: 'room' })), null);
   assert.equal(parseRoomEvent(JSON.stringify({ kind: 'mute', roomId: 'r1', userId: 'u1', muted: 'yes' })), null);
   assert.equal(parseRoomEvent(JSON.stringify({ kind: 'unknown', roomId: 'r1' })), null);
+});
+
+test('a payload carries the publisher tag so the sender can skip its own echo', () => {
+  assert.equal(roomEventOrigin(JSON.stringify({ kind: 'room', roomId: 'r1', origin: 'replica-a' })), 'replica-a');
+  assert.equal(roomEventOrigin(JSON.stringify({ kind: 'room', roomId: 'r1' })), null, 'an older replica sends no tag');
+  assert.equal(roomEventOrigin('{not json'), null);
+  assert.equal(roomEventOrigin(undefined), null);
+  // The tag rides along without changing how the event itself is read.
+  assert.deepEqual(parseRoomEvent(JSON.stringify({ kind: 'message', roomId: 'r1', message: { id: 'm1' }, origin: 'replica-a' })), {
+    kind: 'message', roomId: 'r1', message: { id: 'm1' },
+  });
+});
+
+test('publishing tags the event, and one replica always sees the same tag', async () => {
+  const previousDsn = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/jamio';
+  const prototype = Client.prototype as unknown as { connect: () => Promise<void>; query: (...a: unknown[]) => Promise<unknown>; end: () => Promise<void> };
+  const originals = { connect: prototype.connect, query: prototype.query, end: prototype.end };
+  const payloads: string[] = [];
+  Object.assign(prototype, {
+    connect: async () => undefined,
+    query: async (...args: unknown[]) => { const params = args[1] as unknown[]; payloads.push(String(params[1])); },
+    end: async () => undefined,
+  });
+  try {
+    await publishRoomEvent({ kind: 'room', roomId: 'r1' });
+    await publishRoomEvent({ kind: 'kick', userId: 'u1' });
+    assert.equal(payloads.length, 2);
+    const first = roomEventOrigin(payloads[0]);
+    const second = roomEventOrigin(payloads[1]);
+    assert.ok(first && first.length > 0, 'the event is tagged with this replica');
+    assert.equal(second, first, 'the tag is stable across publishes');
+    assert.equal(roomEventOrigin(JSON.stringify({ kind: 'room', roomId: 'r1' })) === first, false, 'another replica would not match');
+  } finally {
+    Object.assign(prototype, originals);
+    if (previousDsn === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDsn;
+  }
 });

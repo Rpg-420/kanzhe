@@ -247,6 +247,54 @@ export default function ConfigPage() {
     retention.retry();
   }
 
+  const mobileRes = useResource<{
+    mobileApp?: {
+      versionCode: number;
+      versionName: string;
+      minSupportedVersionCode?: number;
+      downloadUrl: string;
+      releaseNotes: string;
+    } | null;
+  }>(allowed ? '/admin/config/mobile-app' : null);
+  const relayRes = useResource<{
+    configured: boolean;
+    url: string | null;
+    ok: boolean;
+    status: number | null;
+    latencyMs: number | null;
+    error: string | null;
+  }>(allowed ? '/admin/relay-health' : null);
+  const [mobCode, setMobCode] = useState<string | null>(null);
+  const [mobMinCode, setMobMinCode] = useState<string | null>(null);
+  const [mobName, setMobName] = useState<string | null>(null);
+  const [mobUrl, setMobUrl] = useState<string | null>(null);
+  const [mobNotes, setMobNotes] = useState<string | null>(null);
+  const [mobSaving, setMobSaving] = useState(false);
+  const [mobFeedback, setMobFeedback] = useState<string | null>(null);
+
+  async function saveMobileApp() {
+    setMobSaving(true);
+    setMobFeedback(null);
+    const cur = mobileRes.data?.mobileApp;
+    const out = await adminRequest('/admin/config/mobile-app', {
+      method: 'PATCH',
+      body: {
+        versionCode: Number(mobCode ?? cur?.versionCode ?? 6),
+        minSupportedVersionCode: Number(mobMinCode ?? cur?.minSupportedVersionCode ?? 1),
+        versionName: (mobName ?? cur?.versionName ?? '0.1.5').trim(),
+        downloadUrl: (mobUrl ?? cur?.downloadUrl ?? 'https://kanzhe.ir/downloads/jamio-mobile.apk').trim(),
+        releaseNotes: (mobNotes ?? cur?.releaseNotes ?? '').trim(),
+      },
+    });
+    setMobSaving(false);
+    if (!out.ok) {
+      setMobFeedback(out.error ?? tr('error'));
+      return;
+    }
+    setMobFeedback('نسخه اپلیکیشن موبایل ذخیره شد.');
+    mobileRes.retry();
+  }
+
   return (
     <AdminGate allow={allowed}>
       <AdminLoading status={res.status} hasData={res.data !== null} />
@@ -493,6 +541,91 @@ export default function ConfigPage() {
               {authFeedback && <span style={{ color: 'var(--accent)', fontSize: 13 }}>{authFeedback}</span>}
             </div>
           )}
+        </div>
+      </AdminSection>
+
+      <AdminSection title="نسخه و آپدیت اپلیکیشن اندروید (Auto-Update)">
+        <p style={{ ...muted, marginTop: 0 }}>
+          انتشار نسخه جدید برای کاربران اپلیکیشن (نسخه‌هایی که پایین‌تر از Version Code باشند اعلان آپدیت درون‌برنامه‌ای می‌گیرند).
+        </p>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+            <input
+              type="number"
+              value={mobCode ?? String(mobileRes.data?.mobileApp?.versionCode ?? 6)}
+              onChange={(e) => setMobCode(e.target.value)}
+              disabled={!writable}
+              placeholder="Version Code (مثلاً 6)"
+              style={input}
+            />
+            <input
+              type="number"
+              value={mobMinCode ?? String(mobileRes.data?.mobileApp?.minSupportedVersionCode ?? 1)}
+              onChange={(e) => setMobMinCode(e.target.value)}
+              disabled={!writable}
+              placeholder="حداقل نسخه مجاز (اجباری)"
+              title="کاربرانی که Version Code پایین‌تر از این عدد دارند مجبور به آپدیت می‌شوند"
+              style={input}
+            />
+            <input
+              type="text"
+              value={mobName ?? mobileRes.data?.mobileApp?.versionName ?? '0.1.5'}
+              onChange={(e) => setMobName(e.target.value)}
+              disabled={!writable}
+              placeholder="Version Name (مثلاً 0.1.5)"
+              style={input}
+            />
+          </div>
+          <input
+            type="text"
+            value={mobUrl ?? mobileRes.data?.mobileApp?.downloadUrl ?? 'https://kanzhe.ir/downloads/jamio-mobile.apk'}
+            onChange={(e) => setMobUrl(e.target.value)}
+            disabled={!writable}
+            placeholder="لینک دانلود مستقیم APK"
+            dir="ltr"
+            style={input}
+          />
+          <input
+            type="text"
+            value={mobNotes ?? mobileRes.data?.mobileApp?.releaseNotes ?? ''}
+            onChange={(e) => setMobNotes(e.target.value)}
+            disabled={!writable}
+            placeholder="توضیحات تغییرات نسخه جدید برای نمایش به کاربر..."
+            style={input}
+          />
+          {writable && (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <button style={btn} disabled={mobSaving} onClick={() => void saveMobileApp()}>
+                {mobSaving ? tr('loading') : 'ذخیره تنظیمات نسخه موبایل'}
+              </button>
+              {mobFeedback && <span style={{ color: 'var(--accent)', fontSize: 13 }}>{mobFeedback}</span>}
+            </div>
+          )}
+        </div>
+      </AdminSection>
+      <AdminSection title="وضعیت سلامت رله استریم (EU Relay Health)">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'grid', gap: 4 }}>
+            {relayRes.data ? (
+              <>
+                <div style={{ fontWeight: 700, color: relayRes.data.ok ? 'var(--accent)' : 'var(--danger-fg)' }}>
+                  {relayRes.data.ok
+                    ? `متصل و سالم (${relayRes.data.latencyMs ?? 0}ms — HTTP ${relayRes.data.status})`
+                    : relayRes.data.configured
+                      ? `خطا در اتصال (${relayRes.data.error ?? 'نامشخص'})`
+                      : 'رله اروپا تنظیم نشده است'}
+                </div>
+                {relayRes.data.url && (
+                  <div dir="ltr" style={{ fontSize: 12, color: 'var(--muted)' }}>{relayRes.data.url}</div>
+                )}
+              </>
+            ) : (
+              <span style={muted}>در حال بررسی وضعیت رله...</span>
+            )}
+          </div>
+          <button style={btnGhost} type="button" onClick={() => relayRes.retry()}>
+            بررسی مجدد اتصال رله
+          </button>
         </div>
       </AdminSection>
     </AdminGate>

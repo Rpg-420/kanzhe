@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useLocale } from '../../i18n';
+import { IconRefresh, IconSave } from '../../components/Icons';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
@@ -253,10 +254,10 @@ export default function AdminBrandingPage() {
           {writable && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
               <button type="submit" style={btn} disabled={saving}>
-                {saving ? tr('loading') : '💾 ذخیره و اعمال آنی'}
+                {saving ? tr('loading') : (<><IconSave size={16} /> ذخیره و اعمال آنی</>)}
               </button>
               <button type="button" style={btnGhost} disabled={saving} onClick={() => void resetDefaults()}>
-                ↺ بازنشانی به پیش‌فرض
+                <IconRefresh size={16} /> بازنشانی به پیش‌فرض
               </button>
               <span style={muted}>تغییرات بلافاصله بدون نیاز به ری‌استارت روی کل سایت اعمال می‌شوند.</span>
             </div>

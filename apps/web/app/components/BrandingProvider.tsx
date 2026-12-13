@@ -25,7 +25,7 @@ export interface SiteBranding {
 }
 
 export const DEFAULT_SITE_BRANDING: SiteBranding = {
-  brandName: 'جامیو موزیک',
+  brandName: 'کانژه',
   tagline: 'پلیر موزیک فارسی و بین‌المللی',
   description: 'پخش موسیقی با کیفیت بالا، همگام‌سازی بین دستگاه‌ها، هوش مصنوعی و کارائوکه.',
   logoLightUrl: '/icon.svg',
@@ -36,7 +36,7 @@ export const DEFAULT_SITE_BRANDING: SiteBranding = {
   heroTitle: 'موسیقی واقعی، بدون محدودیت',
   heroSubtitle: 'آرشیو شخصی، میکس هوش مصنوعی، اتاق‌های گوش دادن هم‌زمان و کارائوکه',
   footerText: 'ساخته‌شده با عشق برای علاقه‌مندان به موسیقی',
-  seoKeywords: 'موسیقی, پلیر موزیک, دانلود آهنگ, استریم موسیقی, Jamio Music',
+  seoKeywords: 'موسیقی, پلیر موزیک, دانلود آهنگ, استریم موسیقی, Kanzhe Radio',
   socialLinks: { telegram: '', instagram: '', github: '', website: '' },
 };
 
@@ -49,7 +49,11 @@ export function useBranding(): SiteBranding {
 function applyCssAndMeta(b: SiteBranding) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
-  if (/^#[0-9a-fA-F]{6}$/.test(b.accentColor)) {
+  // The admin's brand colour is only the DEFAULT accent. An inline custom
+  // property on <html> outranks every `html[data-palette='…']` rule, which is
+  // why the six palette swatches in the theme picker did nothing: the moment the
+  // branding provider ran, it froze --accent to the brand colour.
+  if (!root.dataset.palette && /^#[0-9a-fA-F]{6}$/.test(b.accentColor)) {
     root.style.setProperty('--accent', b.accentColor);
   }
   if (/^#[0-9a-fA-F]{6}$/.test(b.secondaryColor)) {

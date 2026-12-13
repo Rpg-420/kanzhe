@@ -4,9 +4,10 @@
  * so listeners can play or export/share them directly on the device.
  */
 import * as FileSystem from 'expo-file-system';
-import { Share } from 'react-native';
+import { Platform, Share } from 'react-native';
 import type { Track } from '@jamiomusic/core';
-import { absoluteUrl } from './config';
+import { inferAudioExt } from './api';
+import { apiUrl } from './config';
 
 const DOWNLOAD_DIR = `${FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? ''}downloads/`;
 
@@ -20,21 +21,41 @@ export async function downloadTrackDirect(
   track: Track,
   headers: Record<string, string>,
 ): Promise<string> {
+  if (track.id.startsWith('dl-') || track.streamUrl.startsWith('file://')) {
+    throw new Error('این فایل همین حالا روی دستگاه ذخیره است');
+  }
   await FileSystem.makeDirectoryAsync(DOWNLOAD_DIR, { intermediates: true });
   const safeName = `${track.artistName}-${track.title}`
     .replace(/[\\/:*?"<>|]/g, '_')
     .slice(0, 80);
-  const dest = `${DOWNLOAD_DIR}${safeName}-${track.id.slice(0, 6)}.mp3`;
-  const url = absoluteUrl(track.streamUrl);
+  // Always ask the origin API for the file. The CDN edge serves the same bytes
+  // without `Content-Disposition`, and a resolver row (`/api/v1/discover/...`)
+  // has no file until it is resolved per request — the `/stream/:id?download=1`
+  // route is the one that always resolves to a real, complete file.
+  const url = apiUrl(`/api/v1/stream/${encodeURIComponent(track.id)}?download=1`);
+  const ext = inferAudioExt(track.streamUrl);
+  const dest = `${DOWNLOAD_DIR}${safeName}-${track.id.slice(0, 6)}${ext}`;
+  console.info('[download] start', url, dest);
   const result = await FileSystem.downloadAsync(url, dest, { headers });
+  console.info('[download] status', result.status, String(result.headers?.['content-type'] ?? ''));
   if (result.status < 200 || result.status >= 300) {
     await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
     throw new Error(`HTTP ${result.status}`);
+  }
+  // The API's real container may differ from the URL's extension (an mp4 stream
+  // served for a .mp3 source); rename so the saved file plays everywhere.
+  const ctype = String(result.headers?.['content-type'] ?? result.headers?.['Content-Type'] ?? '');
+  const realExt = ctype.includes('mp4') || ctype.includes('m4a') ? '.m4a' : ctype.includes('mpeg') ? '.mp3' : ext;
+  if (realExt !== ext) {
+    const fixed = dest.replace(/\.[a-z0-9]+$/i, realExt);
+    await FileSystem.moveAsync({ from: dest, to: fixed }).catch(() => {});
+    return fixed;
   }
   return result.uri;
 }
 
 export async function listDirectDownloads(): Promise<DirectDownloadEntry[]> {
+  console.info('[download] listing', DOWNLOAD_DIR);
   try {
     await FileSystem.makeDirectoryAsync(DOWNLOAD_DIR, { intermediates: true });
     const names = await FileSystem.readDirectoryAsync(DOWNLOAD_DIR);
@@ -49,7 +70,8 @@ export async function listDirectDownloads(): Promise<DirectDownloadEntry[]> {
       });
     }
     return out;
-  } catch {
+  } catch (e) {
+    console.info('[download] listing failed', String(e));
     return [];
   }
 }
@@ -59,5 +81,10 @@ export async function deleteDirectDownload(uri: string): Promise<void> {
 }
 
 export async function shareDirectDownload(uri: string, title: string): Promise<void> {
+  if (Platform.OS === 'android') {
+    const contentUri = await FileSystem.getContentUriAsync(uri).catch(() => uri);
+    await Share.share({ message: `${title}\n${contentUri}`, title }).catch(() => {});
+    return;
+  }
   await Share.share({ url: uri, message: title }).catch(() => {});
 }

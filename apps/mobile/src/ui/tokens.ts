@@ -9,6 +9,8 @@
  * mixed line like "Remix 1405 — ریمیکس" keeps one rhythm instead of two.
  */
 
+import { Platform, StatusBar } from 'react-native';
+
 /** Registered family names (see App.tsx `useFonts`). */
 export const FONT = {
   regular: 'Vazirmatn-Regular',
@@ -120,3 +122,13 @@ export const typeStyle = (style: TypeStyle) => ({
   fontSize: style.fontSize,
   lineHeight: style.lineHeight,
 });
+
+/** Top padding that clears Android status bars and iOS notches without native safe-area deps. */
+export function safeTopInset(extra = 8): number {
+  return Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) + extra : 48 + extra;
+}
+
+/** Bottom padding that clears Android gesture bars and iOS home indicators. */
+export function safeBottomInset(extra = 0): number {
+  return (Platform.OS === 'android' ? 10 : 20) + extra;
+}

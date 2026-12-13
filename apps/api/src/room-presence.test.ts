@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { presenceFresh, rememberLastSeen, toggleQueueVote, getQueueItemVotes, hasUserVoted } from './rooms-ws';
+import { compareQueuePriority, presenceFresh, rememberLastSeen, toggleQueueVote, getQueueItemVotes, hasUserVoted } from './rooms-ws';
 
 test('presenceFresh honours the TTL and rejects future/unknown sightings', () => {
   assert.equal(presenceFresh(undefined, 1000), false);
@@ -43,4 +43,28 @@ test('toggleQueueVote tracks collaborative party mode votes per item', () => {
   assert.equal(v3.votes, 1);
   assert.equal(v3.voted, false);
   assert.equal(hasUserVoted(item, 'user-1'), false);
+});
+
+test('party mode orders the queue by votes, and the snapshot head is the advance head', () => {
+  const items = [
+    { id: 'order-a', position: 1 },
+    { id: 'order-b', position: 2 },
+    { id: 'order-c', position: 3 },
+  ];
+  const order = () => items.slice().sort(compareQueuePriority).map((item) => item.id);
+  assert.deepEqual(order(), ['order-a', 'order-b', 'order-c'], 'no votes: insertion order');
+
+  toggleQueueVote('order-c', 'user-1');
+  toggleQueueVote('order-c', 'user-2');
+  toggleQueueVote('order-b', 'user-1');
+  // The same comparator drives the snapshot and advanceRoomQueue, so the track
+  // drawn as playing is the one the host's next/skip starts.
+  assert.deepEqual(order(), ['order-c', 'order-b', 'order-a']);
+  assert.equal(order()[0], 'order-c');
+
+  toggleQueueVote('order-c', 'user-1');
+  assert.deepEqual(order(), ['order-b', 'order-c', 'order-a'], 'ties fall back to position');
+  toggleQueueVote('order-c', 'user-2');
+  toggleQueueVote('order-b', 'user-1');
+  assert.deepEqual(order(), ['order-a', 'order-b', 'order-c'], 'votes cleared: back to insertion order');
 });

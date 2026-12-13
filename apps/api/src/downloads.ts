@@ -73,16 +73,24 @@ export async function registerDownloadRoutes(app: FastifyInstance) {
     const task = await prisma.downloadTask.findUnique({ where: { id } });
     if (!task) return reply.code(404).send({ error: 'not found' });
     if (task.status === 'DONE') return reply.code(409).send({ error: 'این تسک قبلاً انجام شده است.' });
-    const attempts = task.attempts + 1;
-    const updated = await prisma.downloadTask.update({
+    // The attempt counter is bumped by the database, never written from the value
+    // read above: two retries racing would both send `n + 1` and one attempt would
+    // vanish, so the backoff never grew. Mirrors the webhook delivery bump.
+    const bumped = await prisma.downloadTask.update({
       where: { id },
       data: {
         status: 'PENDING',
         error: null,
-        attempts,
-        nextAttemptAt: backoffFor(attempts),
+        attempts: { increment: 1 },
         sourceTried: Array.from(new Set([...task.sourceTried, task.source])),
       },
+      select: { attempts: true },
+    });
+    const attempts = bumped.attempts;
+    // The backoff follows the post-increment count, so it is written second.
+    const updated = await prisma.downloadTask.update({
+      where: { id },
+      data: { nextAttemptAt: backoffFor(attempts) },
     });
     await auditFromReq(req, 'download.retry', { type: 'download', id }, { attempts: task.attempts }, { attempts });
     return { task: updated };
@@ -141,7 +149,7 @@ export async function registerDownloadRoutes(app: FastifyInstance) {
       if (err instanceof YtdlpUnavailableError) {
         return reply.code(503).send({ error: 'سرویس yt-dlp روی سرور نصب نیست.' });
       }
-      return reply.code(502).send({ error: 'استخراج مدیا ناموفق بود', detail: (err as Error)?.message });
+      return reply.code(502).send({ error: 'استخراج مدیا ناموفق بود' });
     }
   });
 }

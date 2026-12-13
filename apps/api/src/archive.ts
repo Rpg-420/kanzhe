@@ -193,12 +193,19 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
 
     const where: Prisma.TrackWhereInput = {
       albumTitle: { equals: title.trim(), mode: 'insensitive' },
+      // Hidden rows used to be fetched and then filtered in the response, so the
+      // header's trackCount/totalDuration disagreed with the list itself.
+      hiddenFromPublic: false,
       ...(artist?.trim() ? { artistName: { equals: artist.trim(), mode: 'insensitive' } } : {}),
     };
 
     const tracks = await prisma.track.findMany({
       where,
       orderBy: [{ discNumber: 'asc' }, { trackNumber: 'asc' }, { createdAt: 'asc' }, { title: 'asc' }],
+      // An `equals` match on an album title is a user-supplied string, and a
+      // single popular title (an unnamed compilation, "آهنگهای شاد") can match
+      // thousands of rows: without a ceiling one request loaded them all.
+      take: 500,
     });
 
     if (tracks.length === 0) return reply.code(404).send({ error: 'آلبوم یافت نشد.' });

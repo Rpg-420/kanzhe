@@ -12,6 +12,7 @@ import type { MessageKey } from '@jamiomusic/core';
 import { CROSSFADE_CHOICES, usePlayer } from './player';
 import { EQ_RANGE, type EqBands } from './audio-graph';
 import { useLocale } from './i18n';
+import { IconHeadphones } from './components/Icons';
 
 const BANDS: Array<{ key: keyof EqBands; label: MessageKey }> = [
   { key: 'low', label: 'eqLow' },
@@ -174,7 +175,7 @@ export function SoundPanel() {
             disabled={!eqWorks}
             style={spatialOn ? { ...toggle, color: 'var(--accent)', borderColor: 'var(--accent)' } : toggle}
           >
-            🎧 صدای سه‌بعدی (Spatial)
+            <IconHeadphones size={16} /> صدای سه‌بعدی (Spatial)
           </button>
           <button
             type="button"

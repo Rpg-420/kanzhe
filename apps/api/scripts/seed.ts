@@ -1,5 +1,5 @@
 /**
- * Seed the Jamio Music catalogue from the Jamio platform archive (same postgres
+ * Seed the Kanzhe Radio catalogue from the Jamio platform archive (same postgres
  * cluster, different database). Honesty gate: a track is only inserted after its
  * stream URL passes a live Range probe — measured files only.
  *

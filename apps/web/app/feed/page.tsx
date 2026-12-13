@@ -71,9 +71,9 @@ export default function FeedPage() {
       ) : status === 'ok' && data ? (
         <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 10 }}>
           {data.items.map((item, i) => (
-            <li key={`${item.type}-${item.user.id}-${item.at}-${i}`} style={card}>
+            <li key={`${item.type}-${item.user.id}-${item.at}-${i}`} className="jm-magic-card" style={card}>
               <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                <span style={{ ...badge, background: 'var(--card)', border: '1px solid var(--border)' }}>{item.type === 'playlist' ? tr('playlists') : item.type === 'like' ? tr('likeTitle') : tr('recentPlays')}</span>
+                <span className="jm-hero-badge">{item.type === 'playlist' ? tr('playlists') : item.type === 'like' ? tr('likeTitle') : tr('recentPlays')}</span>
                 <div style={{ flex: 1 }}>
                   {item.type === 'playlist' && item.playlist ? (
                     <>
@@ -106,6 +106,5 @@ export default function FeedPage() {
 
 const wrap: React.CSSProperties = { ...pageWrap, maxWidth: 760, padding: '36px 20px 120px' };
 const card: React.CSSProperties = { ...surface, padding: '14px 16px', marginBottom: 10 };
-const badge: React.CSSProperties = { fontSize: 11, padding: '3px 8px', borderRadius: 999, color: 'var(--fg)', whiteSpace: 'nowrap' };
 const inlineBtn: React.CSSProperties = { background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, fontFamily: 'inherit' };
 const footnote: React.CSSProperties = { color: 'var(--muted)', fontSize: 12, marginTop: 12 };

@@ -10,7 +10,7 @@ import { loadPlaylistForShare, type PlaylistShareData } from './playlist-data';
  * A private playlist answers 404 from the API, which the loader turns into
  * `null` — so this renders the generic card instead of leaking its contents.
  */
-export const alt = 'Jamio Music playlist';
+export const alt = 'Kanzhe Radio playlist';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
@@ -78,7 +78,7 @@ function Brand() {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
       <span style={{ width: 44, height: 44, borderRadius: 12, background: '#19c6a6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, color: '#04211d', fontWeight: 700 }}>♪</span>
-      <span style={{ fontSize: 24, color: '#8fe3d0', letterSpacing: 1 }}>جامیو موزیک</span>
+      <span style={{ fontSize: 24, color: '#8fe3d0', letterSpacing: 1 }}>کانژه</span>
     </div>
   );
 }
@@ -89,7 +89,7 @@ function GenericCard() {
     <div style={{ ...shell, justifyContent: 'center' }}>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
         <span style={{ width: 120, height: 120, borderRadius: 30, background: 'linear-gradient(160deg, #19c6a6 0%, #0e6b58 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 64, color: '#04211d' }}>♫</span>
-        <div style={{ fontSize: 56, fontWeight: 700 }}>جامیو موزیک</div>
+        <div style={{ fontSize: 56, fontWeight: 700 }}>کانژه</div>
         <div style={{ fontSize: 28, color: '#a9d8cb' }}>پلی‌لیست در دسترس نیست</div>
       </div>
     </div>

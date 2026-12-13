@@ -16,6 +16,7 @@ import type { Track } from '@jamiomusic/core';
 import { api } from './api';
 import { useLocale } from './i18n';
 import { usePlayer, type PlayerTrack } from './player';
+import { IconRadio } from './components/Icons';
 
 interface RadioButtonProps {
   track: PlayerTrack;
@@ -62,7 +63,7 @@ export function RadioButton({ track, style }: RadioButtonProps) {
       title={busy ? t('radioBuilding') : t('radioFor', { title: track.title })}
       style={{ ...btn, opacity: busy ? 0.6 : 1, ...style }}
     >
-      📻 {t('radio')}
+      <IconRadio size={16} /> {t('radio')}
     </button>
   );
 }

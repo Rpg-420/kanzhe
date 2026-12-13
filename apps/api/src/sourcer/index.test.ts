@@ -13,6 +13,7 @@ import {
   POSTS_STRATEGY_MAX,
   mediaFilename,
   ingestEventForStatus,
+  runStatus,
   sourceRunHttpStatus,
   sourceBreakers,
   sourceBreakerBoard,
@@ -433,4 +434,22 @@ test('a P2002 on sourceId adopts the row that owns it instead of re-creating it'
   assert.equal(upserts.length, 1, 'no second create attempt');
   assert.equal(trackUpdates.length, 1);
   assert.equal(trackUpdates[0]!.where.id, 'owned-track');
+});
+
+test('a crawl that saw nothing is not reported as a success', () => {
+  // `seen === 0` used to fall through to COMPLETED, so a source whose selectors
+  // broke — or that was simply unreachable — looked like a clean empty run and
+  // never reached the breaker.
+  assert.equal(runStatus(0, 0, 0), 'PARTIAL');
+  assert.equal(runStatus(0, 0, 0, true), 'FAILED');
+  assert.equal(runStatus(0, 0, 3), 'FAILED');
+});
+
+test('a full crawl is COMPLETED and a lossy one is PARTIAL', () => {
+  assert.equal(runStatus(10, 10, 0), 'COMPLETED');
+  assert.equal(runStatus(10, 8, 0), 'PARTIAL');
+  assert.equal(runStatus(10, 10, 1), 'PARTIAL');
+  assert.equal(runStatus(10, 10, 0, true), 'PARTIAL');
+  // Once a source has hard-failed it stays failed until an operator resets it.
+  assert.equal(runStatus(10, 10, 0, false, 'FAILED'), 'FAILED');
 });

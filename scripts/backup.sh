@@ -7,13 +7,13 @@
 #
 #   scripts/backup.sh [dest_dir]
 #
-# Env: DATABASE_URL (required), MEDIA_DIR (default apps/api/media),
+# Env: DATABASE_URL (required), MEDIA_DIR (default apps/api/.media),
 #      BACKUP_KEEP (default 7 — how many archives to keep)
 set -euo pipefail
 
 DEST="${1:-./backups}"
 DATABASE_URL="${DATABASE_URL:?DATABASE_URL is required}"
-MEDIA_DIR="${MEDIA_DIR:-apps/api/media}"
+MEDIA_DIR="${MEDIA_DIR:-apps/api/.media}"
 KEEP="${BACKUP_KEEP:-7}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

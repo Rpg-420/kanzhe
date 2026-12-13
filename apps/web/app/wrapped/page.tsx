@@ -13,6 +13,7 @@ import { jalaliYearOfTehran } from '@jamiomusic/core';
 import { storageGet } from '../storage';
 import { btnSolid, btnGhost as btnGhostToken, headerRow as headerRowToken, pageWrap, surface } from '@jamiomusic/ui';
 import { StoryCardModal } from './StoryCanvas';
+import { IconImage } from '../components/Icons';
 
 /** `publicTrack` carries the artist id and the track slug. Artist links use
  * only the artist id; the slug identifies the track, not its artist. */
@@ -102,7 +103,7 @@ export default function WrappedPage() {
               style={{ ...btn, display: 'inline-flex', alignItems: 'center', gap: 8 }}
               onClick={() => setShowStory(true)}
             >
-              <span>📸</span>
+              <IconImage size={16} />
               <span>{tr('downloadStoryCard')}</span>
             </button>
           </div>

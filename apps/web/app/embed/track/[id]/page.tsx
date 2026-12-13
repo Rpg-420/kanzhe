@@ -5,6 +5,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { formatDuration, type Track } from '@jamiomusic/core';
 import { API } from '../../../api';
+import { ResourceMessage } from '../../../resource-state';
 import { useResource } from '../../../use-resource';
 
 export default function EmbedTrackPage({ params }: { params: Promise<{ id: string }> }) {
@@ -17,7 +18,7 @@ export default function EmbedTrackPage({ params }: { params: Promise<{ id: strin
     void params.then((p) => setId(p.id));
   }, [params]);
 
-  const { data } = useResource<{ track: Track }>(id ? `/tracks/${encodeURIComponent(id)}` : null);
+  const { data, status, error, retry } = useResource<{ track: Track }>(id ? `/tracks/${encodeURIComponent(id)}` : null);
   const track = data?.track;
 
   function togglePlay() {
@@ -43,7 +44,9 @@ export default function EmbedTrackPage({ params }: { params: Promise<{ id: strin
         color: 'var(--fg)',
       }}
     >
-      {!track ? (
+      {status !== 'ok' && status !== 'idle' && status !== 'loading' ? (
+        <ResourceMessage status={status} error={error} retry={retry} />
+      ) : !track ? (
         <div style={{ color: 'var(--muted)', fontSize: 13 }}>در حال بارگذاری قطعه...</div>
       ) : (
         <div
@@ -89,14 +92,16 @@ export default function EmbedTrackPage({ params }: { params: Promise<{ id: strin
                 target="_blank"
                 style={{ marginInlineStart: 'auto', fontSize: 12, color: 'var(--accent)', textDecoration: 'none' }}
               >
-                Jamio Music ↗
+                Kanzhe Radio ↗
               </Link>
             </div>
           </div>
           <audio
             ref={audioRef}
-            src={`${API}/api/v1/tracks/${encodeURIComponent(track.id)}/stream`}
+            src={`${API}/api/v1/stream/${encodeURIComponent(track.id)}`}
             onTimeUpdate={(e) => setPos(e.currentTarget.currentTime)}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
             onEnded={() => setPlaying(false)}
           />
         </div>

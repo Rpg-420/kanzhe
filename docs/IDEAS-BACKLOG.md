@@ -104,7 +104,7 @@ rationale and, where relevant, the measured evidence that shaped it.
   ✅ shipped (track: dynamic OG image; playlist + artist: server metadata).
 - **QR handoff** — scan a QR → that track opens on your other device, in phase
   with Resume-on-device.
-- **Browser extension** — "send to Jamio Music" for YouTube pages (rides the
+- **Browser extension** — "send to Kanzhe Radio" for YouTube pages (rides the
   YT bridge when it exists).
 - **Last.fm scrobbling** — opt-in.
   ✅ shipped (token→session handshake, `Scrobble` queue with backoff, per-user

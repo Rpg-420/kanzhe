@@ -84,9 +84,9 @@ export async function resolveOrCreateArtist(rawName: string) {
 
     const baseSlug = slugify(name, 'artist');
     const bySlug = await prisma.artist.findUnique({ where: { slug: baseSlug } });
-    if (bySlug) return bySlug;
+    if (bySlug && bySlug.name.toLowerCase() === name.toLowerCase()) return bySlug;
 
-    // Same slug, different name: keep the row, make ours unique, try once.
+    // Same slug, different name: keep the existing row, make ours unique.
     return prisma.artist
       .create({ data: { name, slug: `${baseSlug}-${Math.random().toString(36).slice(2, 6)}` } })
       .catch(() => null);

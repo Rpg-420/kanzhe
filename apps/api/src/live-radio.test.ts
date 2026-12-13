@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computeLiveStationSlot } from './live-radio';
+import { computeLiveStationSlot, isUnairableTrack } from './live-radio';
 
 test('computeLiveStationSlot returns deterministic currentTrack and elapsedSeconds', () => {
   const tracks = [
@@ -21,4 +21,17 @@ test('computeLiveStationSlot handles empty tracklists safely', () => {
   assert.equal(slot.currentTrack, null);
   assert.equal(slot.elapsedSeconds, 0);
   assert.deepEqual(slot.upNext, []);
+});
+
+test('a station never plays an import artefact or a genre billed as an artist', () => {
+  // The radio card read «دانلود ریمیکس سلامتی چشات» by «rock» for weeks.
+  assert.equal(isUnairableTrack({ title: 'دانلود ریمیکس سلامتی چشات', artistName: 'rock' }), true);
+  assert.equal(isUnairableTrack({ title: 'عشق دور', artistName: 'rock' }), true);
+  assert.equal(isUnairableTrack({ title: 'عشق دور', artistName: 'سنتی' }), true);
+  assert.equal(isUnairableTrack({ title: 'https://example.com/a.mp3', artistName: 'پارسا' }), true);
+  assert.equal(isUnairableTrack({ title: 'song.mp3', artistName: 'پارسا' }), true);
+  assert.equal(isUnairableTrack({ title: '', artistName: 'پارسا' }), true);
+  // …and still keeps real rows.
+  assert.equal(isUnairableTrack({ title: 'عشق دور', artistName: 'پارسا' }), false);
+  assert.equal(isUnairableTrack({ title: 'Cherka Be Cherka', artistName: 'Pishro Howrami' }), false);
 });

@@ -66,8 +66,12 @@ async function main() {
         });
         filled += 1;
         if (filled % 100 === 0) console.log(`  … ${filled} filled / ${failed} failed`);
-      } catch {
+      } catch (err) {
         failed += 1;
+        // Surface WHY a row failed, not just that it did: a 403 cookie expiry,
+        // a schema drift and a network blip all used to collapse into one silent
+        // counter, making this script impossible to debug after the fact.
+        console.warn(`  backfill failed for ${row.sourceUrl ?? row.id}: ${err instanceof Error ? err.message : String(err)}`);
       }
       await sleep(250);
     }

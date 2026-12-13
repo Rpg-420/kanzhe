@@ -7,6 +7,7 @@ import { API } from '../api';
 import { useLocale } from '../i18n';
 import { usePlayer } from '../player';
 import { TrackCard } from './TrackCard';
+import { IconCar, IconCoffee, IconDumbbell, IconMic, IconParty, IconRadio, IconSparkles } from './Icons';
 
 interface AiMixResponse {
   prompt: string;
@@ -28,11 +29,11 @@ interface DjSpeechResponse {
 }
 
 const PRESET_PROMPTS = [
-  { label: '🏃 باشگاه و تمرین', prompt: 'آهنگ‌های پر انرژی و ریتمیک برای ورزش و باشگاه' },
-  { label: '☕ آرامش و تمرکز', prompt: 'موسیقی بی‌کلام و ملایم برای تمرکز مطالعه و کار' },
-  { label: '🚗 جاده و رانندگی', prompt: 'موزیک‌های شاد و خاطره‌انگیز برای سفر و جاده' },
-  { label: '📻 گلچین نوستالژی', prompt: 'آهنگ‌های قدیمی و خاطره‌انگیز دهه ۶۰ و ۷۰' },
-  { label: '💃 مهمانی و دورهمی', prompt: 'موزیک‌های شاد و بیس‌دار برای دورهمی و رقص' },
+  { Icon: IconDumbbell, label: 'باشگاه و تمرین', prompt: 'آهنگ‌های پر انرژی و ریتمیک برای ورزش و باشگاه' },
+  { Icon: IconCoffee, label: 'آرامش و تمرکز', prompt: 'موسیقی بی‌کلام و ملایم برای تمرکز مطالعه و کار' },
+  { Icon: IconCar, label: 'جاده و رانندگی', prompt: 'موزیک‌های شاد و خاطره‌انگیز برای سفر و جاده' },
+  { Icon: IconRadio, label: 'گلچین نوستالژی', prompt: 'آهنگ‌های قدیمی و خاطره‌انگیز دهه ۶۰ و ۷۰' },
+  { Icon: IconParty, label: 'مهمانی و دورهمی', prompt: 'موزیک‌های شاد و بیس‌دار برای دورهمی و رقص' },
 ];
 
 export function AiMixStudio({
@@ -52,6 +53,7 @@ export function AiMixStudio({
   const [djSpeech, setDjSpeech] = useState<DjSpeechResponse | null>(null);
   const [loadingDj, setLoadingDj] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   async function generateMix(customPrompt?: string) {
     const text = (customPrompt ?? prompt).trim();
@@ -59,6 +61,7 @@ export function AiMixStudio({
     setLoading(true);
     setDjSpeech(null);
     setSaveSuccess(false);
+    setSaveError('');
     try {
       const res = await fetch(`${API}/api/v1/ai/prompt-playlist`, {
         method: 'POST',
@@ -128,6 +131,7 @@ export function AiMixStudio({
 
   async function saveAsPlaylist() {
     if (!token || !mix || mix.tracks.length === 0) return;
+    setSaveError('');
     try {
       const res = await fetch(`${API}/api/v1/playlists`, {
         method: 'POST',
@@ -143,9 +147,9 @@ export function AiMixStudio({
       });
       if (res.ok) {
         const data = (await res.json()) as { playlist: { id: string } };
-        // Add items sequentially
+        let added = 0;
         for (let i = 0; i < mix.tracks.length; i++) {
-          await fetch(`${API}/api/v1/playlists/${data.playlist.id}/items`, {
+          const itemRes = await fetch(`${API}/api/v1/playlists/${data.playlist.id}/items`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -153,11 +157,18 @@ export function AiMixStudio({
             },
             body: JSON.stringify({ trackId: mix.tracks[i]!.id }),
           });
+          if (itemRes.ok) added += 1;
         }
-        setSaveSuccess(true);
+        if (added > 0) {
+          setSaveSuccess(true);
+        } else {
+          setSaveError('افزودن قطعات به پلی‌لیست ناموفق بود.');
+        }
+      } else {
+        setSaveError('ساخت پلی‌لیست ناموفق بود.');
       }
     } catch {
-      // ignore
+      setSaveError('خطا در ذخیره پلی‌لیست.');
     }
   }
 
@@ -165,7 +176,7 @@ export function AiMixStudio({
     <section style={card}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
         <h2 style={{ ...h2, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span>✨</span>
+          <IconSparkles size={18} />
           <span>استودیوی هوش مصنوعی (AI Mix Studio)</span>
         </h2>
         <span style={{ fontSize: 12, color: 'var(--accent)', background: 'rgba(232,163,61,.12)', padding: '2px 8px', borderRadius: 12 }}>
@@ -174,26 +185,29 @@ export function AiMixStudio({
       </div>
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-        {PRESET_PROMPTS.map((p) => (
-          <button
-            key={p.label}
-            type="button"
-            onClick={() => {
-              setPrompt(p.prompt);
-              void generateMix(p.prompt);
-            }}
-            style={{
-              ...btnGhost,
-              fontSize: 12,
-              padding: '4px 10px',
-              borderRadius: 16,
-              border: prompt === p.prompt ? '1px solid var(--accent)' : '1px solid var(--border)',
-              color: prompt === p.prompt ? 'var(--accent)' : 'inherit',
-            }}
-          >
-            {p.label}
-          </button>
-        ))}
+        {PRESET_PROMPTS.map((p) => {
+          const PresetIcon = p.Icon;
+          return (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => {
+                setPrompt(p.prompt);
+                void generateMix(p.prompt);
+              }}
+              style={{
+                ...btnGhost,
+                fontSize: 12,
+                padding: '4px 10px',
+                borderRadius: 16,
+                border: prompt === p.prompt ? '1px solid var(--accent)' : '1px solid var(--border)',
+                color: prompt === p.prompt ? 'var(--accent)' : 'inherit',
+              }}
+            >
+              <PresetIcon size={16} /> {p.label}
+            </button>
+          );
+        })}
       </div>
 
       <form
@@ -236,7 +250,7 @@ export function AiMixStudio({
                 disabled={loadingDj}
                 onClick={() => void fetchDjIntro()}
               >
-                🎙️ {loadingDj ? tr('loading') : 'کلام دی‌جی'}
+                <IconMic size={16} /> {loadingDj ? tr('loading') : 'کلام دی‌جی'}
               </button>
               {token && (
                 <button
@@ -251,10 +265,16 @@ export function AiMixStudio({
             </div>
           </div>
 
+          {saveError && (
+            <div style={{ color: 'var(--danger, #e05565)', fontSize: 12, marginBottom: 10 }}>
+              {saveError}
+            </div>
+          )}
+
           {djSpeech && (
             <div
               style={{
-                background: 'linear-gradient(135deg, rgba(232,163,61,.1), rgba(20,24,30,.8))',
+                background: 'linear-gradient(135deg, rgba(232,163,61,.12), var(--card))',
                 border: '1px solid var(--accent)',
                 borderRadius: 12,
                 padding: '12px 16px',
@@ -262,7 +282,7 @@ export function AiMixStudio({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--accent)', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
-                <span>📻 رادیو دی‌جی هوش مصنوعی</span>
+                <span><IconRadio size={16} /> رادیو دی‌جی هوش مصنوعی</span>
                 <span>·</span>
                 <span style={{ color: 'var(--muted)', fontWeight: 400 }}>{djSpeech.estimatedDurationSec} ثانیه</span>
               </div>

@@ -7,26 +7,27 @@
  * track suggestions from the same `/tracks` endpoint the library uses. Picking
  * a track starts it in the shared player, so the palette never owns playback.
  */
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ComponentType } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatDuration, type MessageKey, type Track } from '@jamiomusic/core';
 import { useLocale } from './i18n';
 import { usePlayer } from './player';
 import { useDialog } from './use-dialog';
 import { api } from './api';
+import { IconEdit, IconHeadphones, IconHome, IconSettings, IconSparkles, IconUser, type IconProps } from './components/Icons';
 
 interface PageEntry {
   href: string;
   key: MessageKey;
-  icon: string;
+  icon: ComponentType<IconProps>;
 }
 
 const PAGES: PageEntry[] = [
-  { href: '/', key: 'home', icon: '🏠' },
-  { href: '/room', key: 'room', icon: '🎧' },
-  { href: '/profile', key: 'profile', icon: '👤' },
-  { href: '/wrapped', key: 'wrapped', icon: '✨' },
-  { href: '/admin', key: 'admin', icon: '⚙️' },
+  { href: '/', key: 'home', icon: IconHome },
+  { href: '/room', key: 'room', icon: IconHeadphones },
+  { href: '/profile', key: 'profile', icon: IconUser },
+  { href: '/wrapped', key: 'wrapped', icon: IconSparkles },
+  { href: '/admin', key: 'admin', icon: IconSettings },
 ];
 
 type Entry =
@@ -53,6 +54,7 @@ export function CommandPalette() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        if (window.location.pathname.startsWith('/admin')) return;
         event.preventDefault();
         setOpen((value) => !value);
       }
@@ -194,30 +196,35 @@ export function CommandPalette() {
         <div style={list}>
           <div id={listId} role="listbox" aria-label={tr('commandPalette')}>
             {pages.length > 0 && (
-              <div role="group" aria-label={tr('commandPages')}>
-                <div style={groupTitle}>{tr('commandPages')}</div>
-                {pages.map((page, index) => (
-                  <button
-                    key={page.href}
-                    id={`${listId}-${index}`}
-                    type="button"
-                    role="option"
-                    aria-selected={index === active}
-                    onMouseEnter={() => setActive(index)}
-                    onClick={() => run({ kind: 'page', page })}
-                    style={{ ...item, background: index === active ? 'var(--bg)' : 'transparent' }}
-                  >
-                    <span style={icon}>{page.icon}</span>
-                    <span style={{ flex: 1, textAlign: 'start' }}>{tr(page.key)}</span>
-                    <span style={hint}>{page.href}</span>
-                  </button>
-                ))}
+              <div role="group" aria-label={tr('commandPages')} className="jm-cmd-group">
+                <div className="jm-cmd-head">{tr('commandPages')}</div>
+                {pages.map((page, index) => {
+                  const PageIcon = page.icon;
+                  return (
+                    <button
+                      key={page.href}
+                      id={`${listId}-${index}`}
+                      type="button"
+                      role="option"
+                      aria-selected={index === active}
+                      onMouseEnter={() => setActive(index)}
+                      onClick={() => run({ kind: 'page', page })}
+                      className="jm-cmd-row"
+                    >
+                      <span className="jm-cmd-glyph" aria-hidden="true"><PageIcon size={16} /></span>
+                      <span className="jm-cmd-main">
+                        <span className="jm-cmd-title">{tr(page.key)}</span>
+                      </span>
+                      <span className="jm-cmd-hint" dir="ltr">{page.href}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
 
             {tracks.length > 0 && (
-              <div role="group" aria-label={tr('commandTracks')}>
-                <div style={groupTitle}>{tr('commandTracks')}</div>
+              <div role="group" aria-label={tr('commandTracks')} className="jm-cmd-group">
+                <div className="jm-cmd-head">{tr('commandTracks')}</div>
                 {tracks.map((track, index) => {
                   const row = pages.length + index;
                   return (
@@ -229,14 +236,14 @@ export function CommandPalette() {
                       aria-selected={row === active}
                       onMouseEnter={() => setActive(row)}
                       onClick={() => run({ kind: 'track', track })}
-                      style={{ ...item, background: row === active ? 'var(--bg)' : 'transparent' }}
+                      className="jm-cmd-row"
                     >
-                      <span style={icon}>▶</span>
-                      <span style={{ flex: 1, minWidth: 0, textAlign: 'start' }}>
-                        <span style={trackTitle}>{track.title}</span>
-                        <span style={trackArtist}>{track.artistName}</span>
+                      <span className="jm-cmd-glyph" aria-hidden="true">▶</span>
+                      <span className="jm-cmd-main">
+                        <span className="jm-cmd-title">{track.title}</span>
+                        <span className="jm-cmd-sub">{track.artistName}</span>
                       </span>
-                      <span style={hint}><span dir="ltr">{formatDuration(track.duration)}</span></span>
+                      <span className="jm-cmd-hint" dir="ltr">{formatDuration(track.duration)}</span>
                     </button>
                   );
                 })}
@@ -252,17 +259,34 @@ export function CommandPalette() {
                   role="option"
                   aria-selected={row === active}
                   onMouseEnter={() => setActive(row)}
-                  style={{ ...item, background: row === active ? 'var(--bg)' : 'transparent' }}
+                  className="jm-cmd-row"
                   onClick={() => run({ kind: 'suggestion', value: suggestion })}
                 >
-                  <span style={icon}>✎</span>
-                  <span style={{ flex: 1, textAlign: 'start' }}>{tr('didYouMean', { title: suggestion })}</span>
+                  <span className="jm-cmd-glyph" aria-hidden="true"><IconEdit size={15} /></span>
+                  <span className="jm-cmd-main">
+                    <span className="jm-cmd-title">{tr('didYouMean', { title: suggestion })}</span>
+                  </span>
                 </button>
               );
             })()}
           </div>
           {entries.length === 0 && (
             <div role="status" style={empty}>{failed ? tr('errLoad') : tr('commandNoResults')}</div>
+          )}
+          {/* When the palette has nothing to search yet, surface the transport
+              shortcuts so they are discoverable — they are otherwise invisible. */}
+          {q.length === 0 && (
+            <div style={shortcutsWrap} aria-label={tr('shortcutsTitle')}>
+              <div className="jm-cmd-head">{tr('shortcutsTitle')}</div>
+              <div style={shortcutsGrid}>
+                {SHORTCUTS.map((sc) => (
+                  <div key={sc.keys} style={shortcutRow}>
+                    <kbd style={kbd}>{sc.keys}</kbd>
+                    <span style={{ color: 'var(--muted)', fontSize: 12 }}>{tr(sc.key)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
         <div style={footer}>
@@ -275,6 +299,26 @@ export function CommandPalette() {
   );
 }
 
+/** Transport + UI shortcuts. Single source of truth: the player owns the
+ *  transport keys, the home view owns `L`, so this list documents reality. */
+const SHORTCUTS: ReadonlyArray<{ keys: string; key: MessageKey }> = [
+  { keys: 'Space', key: 'shortcutPlayPause' },
+  { keys: '← / →', key: 'shortcutSeek' },
+  { keys: 'Shift+N / Shift+P', key: 'shortcutNextPrev' },
+  { keys: 'M', key: 'shortcutMute' },
+  { keys: 'L', key: 'shortcutLyrics' },
+  { keys: 'Ctrl+K', key: 'shortcutPalette' },
+];
+
+const shortcutsWrap: React.CSSProperties = { borderTop: '1px solid var(--border)', padding: '4px 0 10px' };
+const shortcutsGrid: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 18px', padding: '0 14px' };
+const shortcutRow: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: '4px 0' };
+const kbd: React.CSSProperties = {
+  fontFamily: 'inherit', fontSize: 11, color: 'var(--fg)',
+  border: '1px solid var(--border)', borderRadius: 5,
+  padding: '1px 6px', minWidth: 20, textAlign: 'center',
+  background: 'var(--bg)', flexShrink: 0,
+};
 const backdrop: React.CSSProperties = {
   position: 'fixed',
   inset: 0,
@@ -307,23 +351,6 @@ const inputStyle: React.CSSProperties = {
   outline: 'none',
 };
 const list: React.CSSProperties = { maxHeight: '50vh', overflowY: 'auto', padding: '6px 0' };
-const groupTitle: React.CSSProperties = { fontSize: 11, color: 'var(--muted)', padding: '8px 14px 4px' };
-const item: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  width: '100%',
-  padding: '9px 14px',
-  border: 'none',
-  color: 'var(--fg)',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  fontSize: 13,
-};
-const icon: React.CSSProperties = { width: 18, textAlign: 'center', flexShrink: 0 };
-const hint: React.CSSProperties = { color: 'var(--muted)', fontSize: 11, flexShrink: 0 };
-const trackTitle: React.CSSProperties = { display: 'block', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
-const trackArtist: React.CSSProperties = { display: 'block', fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
 const empty: React.CSSProperties = { padding: '18px 16px', color: 'var(--muted)', fontSize: 13, textAlign: 'center' };
 const footer: React.CSSProperties = {
   display: 'flex',

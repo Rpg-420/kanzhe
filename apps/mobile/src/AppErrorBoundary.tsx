@@ -6,6 +6,7 @@
  */
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FONT } from './ui/tokens';
 
 interface State {
   error: Error | null;
@@ -41,7 +42,7 @@ export class AppErrorBoundary extends React.Component<{ children: React.ReactNod
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#101216', padding: 18, paddingTop: 48 },
-  title: { color: '#ff6b6b', fontSize: 18, fontWeight: '700', marginBottom: 8 },
+  title: { color: '#ff6b6b', fontSize: 18, fontFamily: FONT.bold, marginBottom: 8 },
   msg: { color: '#fff', fontSize: 14, marginBottom: 10 },
   stack: { color: '#9aa3ad', fontSize: 10, lineHeight: 14, marginBottom: 8 },
 });

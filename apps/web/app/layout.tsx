@@ -21,6 +21,8 @@ import { LiveUpdates } from './live-updates';
 import { BrandingProvider } from './components/BrandingProvider';
 import { SiteFooter } from './components/SiteFooter';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { SiteHeader, SiteSecondaryNav } from './components/SiteHeader';
+import { IosInstallBanner } from './components/IosInstallBanner';
 import './globals.css';
 
 /** The visitor's locale, known before the first paint because it is a cookie. */
@@ -91,6 +93,16 @@ export async function generateMetadata(): Promise<Metadata> {
     metadataBase: new URL(await metadataOrigin()),
     title: `${t(locale, 'appName')} — ${t(locale, 'appTagline')}`,
     description: t(locale, 'appDescription'),
+    manifest: '/manifest.webmanifest',
+    appleWebApp: {
+      capable: true,
+      title: t(locale, 'appName'),
+      statusBarStyle: 'black-translucent',
+    },
+    icons: {
+      icon: '/icon-192.png',
+      apple: '/icon-192.png',
+    },
   };
 }
 
@@ -104,9 +116,30 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             would flash the default palette on every reload; this runs while
             the document is still parsing, ahead of anything painting. */}
         <script dangerouslySetInnerHTML={{ __html: `try{var m=localStorage.getItem('jm_web_mode');if(m==='oled'||m==='light')document.documentElement.setAttribute('data-theme',m);else{var p=JSON.parse(localStorage.getItem('jm_audio')||'{}');if(p&&p.theme==='oled')document.documentElement.setAttribute('data-theme','oled')}var pal=localStorage.getItem('jm_web_palette');if(pal)document.documentElement.setAttribute('data-palette',pal)}catch(e){}` }} />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify({
+              '@context': 'https://schema.org',
+              '@type': 'WebSite',
+              name: 'Kanzhe Radio',
+              alternateName: 'کانژه',
+              url: 'https://kanzhe.ir',
+              potentialAction: {
+                '@type': 'SearchAction',
+                target: 'https://kanzhe.ir/?q={search_term_string}',
+                'query-input': 'required name=search_term_string',
+              },
+            }),
+          }}
+        />
         <LocaleProvider initial={locale}>
           <SkipLink />
           <BrandingProvider>
+            {/* Desktop top navigation (Phase 5 §3): primary row + search action
+                + account/settings menu. Mobile keeps MobileBottomNav below. */}
+            <SiteHeader />
+            <SiteSecondaryNav />
             <PlayerProvider>
               {/* Route segments may suspend while their metadata/data resolves;
                   the shell (player + dock + palette) stays mounted throughout. */}
@@ -116,6 +149,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <SiteFooter />
               <PlayerDock />
               <MobileBottomNav />
+              <IosInstallBanner />
               <CommandPalette />
               {/* Listens for the API's SSE stream so a crawl that just landed is
                   one click away instead of invisible until the next reload. */}

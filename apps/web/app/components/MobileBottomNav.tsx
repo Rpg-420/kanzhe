@@ -2,13 +2,14 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { IconDisc, IconHeadphones, IconHome, IconMusic, IconUser } from './Icons';
 
 const TABS = [
-  { href: '/', icon: '🏠', label: 'خانه' },
-  { href: '/archive', icon: '🗂️', label: 'آرشیو' },
-  { href: '/albums', icon: '💿', label: 'آلبوم‌ها' },
-  { href: '/room', icon: '🎧', label: 'اتاق' },
-  { href: '/profile', icon: '👤', label: 'پروفایل' },
+  { href: '/', Icon: IconHome, label: 'خانه' },
+  { href: '/archive', Icon: IconMusic, label: 'آرشیو' },
+  { href: '/albums', Icon: IconDisc, label: 'آلبوم‌ها' },
+  { href: '/room', Icon: IconHeadphones, label: 'اتاق' },
+  { href: '/profile', Icon: IconUser, label: 'پروفایل' },
 ];
 
 export function MobileBottomNav() {
@@ -19,27 +20,29 @@ export function MobileBottomNav() {
 
   return (
     <nav className="jm-mobile-nav" aria-label="ناوبری موبایل">
-      {TABS.map((tab) => {
-        const active = tab.href === '/' ? pathname === '/' : pathname.startsWith(tab.href);
+      {TABS.map(({ href, Icon, label }) => {
+        const active = href === '/' ? pathname === '/' : pathname.startsWith(href);
         return (
           <Link
-            key={tab.href}
-            href={tab.href}
+            key={href}
+            href={href}
             style={{
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              gap: 2,
+              gap: 3,
               fontSize: 11,
               fontWeight: active ? 700 : 500,
               color: active ? 'var(--accent)' : 'var(--muted)',
-              padding: '4px 10px',
-              borderRadius: 10,
+              background: active ? 'var(--accent-soft)' : 'transparent',
+              padding: '6px 12px',
+              borderRadius: 12,
               textDecoration: 'none',
+              transition: 'background 0.15s ease, color 0.15s ease',
             }}
           >
-            <span style={{ fontSize: 17, lineHeight: 1 }}>{tab.icon}</span>
-            <span>{tab.label}</span>
+            <Icon size={18} />
+            <span>{label}</span>
           </Link>
         );
       })}

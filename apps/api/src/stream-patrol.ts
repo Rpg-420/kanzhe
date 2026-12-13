@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { prisma } from './db';
 import { probeStreamDetails } from './lib';
-import { searchJioSaavn } from './discover';
+import { searchJioSaavn, sourceIdPrefix } from './discover';
 
 /**
  * Stream health patrol.
@@ -145,7 +145,7 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
         for (const match of matches) {
           if (!match.streamUrl) continue;
           if (!(await probeStreamDetails(match.streamUrl).catch(() => null))?.ok) continue;
-          const candidateSourceId = `jiosaavn-${match.id}`;
+          const candidateSourceId = `${sourceIdPrefix('JIOSAAVN')}-${match.id}`;
           const conflict = await prisma.track.findUnique({ where: { sourceId: candidateSourceId }, select: { id: true } });
           await prisma.track
             .update({

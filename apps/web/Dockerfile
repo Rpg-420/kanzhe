@@ -4,8 +4,10 @@ WORKDIR /app
 # npm ci validates the lockfile against every workspace manifest.
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/
+COPY apps/desktop/package.json apps/desktop/
 COPY apps/web/package.json apps/web/
 COPY apps/mobile/package.json apps/mobile/
+COPY packages/api-types/package.json packages/api-types/
 COPY packages/core/package.json packages/core/
 COPY packages/sourcer/package.json packages/sourcer/
 COPY packages/ui/package.json packages/ui/

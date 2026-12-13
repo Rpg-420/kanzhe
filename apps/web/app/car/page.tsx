@@ -93,7 +93,7 @@ export default function CarModePage() {
           {current?.title || 'هیچ ترانه‌ای در حال پخش نیست'}
         </h1>
         <p style={{ fontSize: '1.3rem', color: 'var(--muted)', margin: 0, fontWeight: 500 }}>
-          {current?.artistName || 'Jamio Music'}
+          {current?.artistName || 'Kanzhe Radio'}
         </p>
 
         {/* Live WebAudio Spectrum Visualizer */}

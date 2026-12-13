@@ -1,6 +1,7 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname } from 'node:path';
 import type { FastifyReply } from 'fastify';
+import { realPathInImportRoot } from './media-input';
 
 /**
  * Local media serving — the byte-range maths shared by the direct media route
@@ -73,18 +74,21 @@ export function planByteRange(header: string | undefined, size: number): RangePl
  * cross-origin link (where browsers ignore the `download` attribute) still saves.
  */
 export function streamLocalFile(reply: FastifyReply, file: string, rangeHeader?: string, downloadAs?: string) {
-  if (!file || !existsSync(file)) return reply.code(404).send({ error: 'file missing' });
-  const size = statSync(file).size;
-  const contentType = mimeFor(file);
+  if (!file) return reply.code(404).send({ error: 'file missing' });
+  const safeFile = realPathInImportRoot(file);
+  if (!safeFile || !existsSync(safeFile)) return reply.code(404).send({ error: 'file missing' });
+  const size = statSync(safeFile).size;
+  const contentType = mimeFor(safeFile);
   const plan = planByteRange(rangeHeader, size);
-  const disposition = downloadAs
-    ? { 'Content-Disposition': `attachment; filename="${downloadAs}${extname(file)}"; filename*=UTF-8''${encodeURIComponent(`${downloadAs}${extname(file)}`)}` }
+  const safeName = downloadAs ? downloadAs.replace(/["\\\r\n]/g, '_') : undefined;
+  const disposition = safeName
+    ? { 'Content-Disposition': `attachment; filename="${safeName}${extname(safeFile)}"; filename*=UTF-8''${encodeURIComponent(`${safeName}${extname(safeFile)}`)}` }
     : {};
   if (plan.mode === 'unsatisfiable') return reply.code(416).headers({ 'Content-Range': `bytes */${size}`, ...disposition }).send();
   if (plan.mode === 'full') {
     return reply
       .headers({ 'Accept-Ranges': 'bytes', 'Content-Length': String(size), 'Content-Type': contentType, ...disposition })
-      .send(size ? createReadStream(file) : undefined);
+      .send(size ? createReadStream(safeFile) : undefined);
   }
   const { start, end } = plan;
   return reply
@@ -96,5 +100,5 @@ export function streamLocalFile(reply: FastifyReply, file: string, rangeHeader?:
       'Content-Type': contentType,
       ...disposition,
     })
-    .send(createReadStream(file, { start, end }));
+    .send(createReadStream(safeFile, { start, end }));
 }

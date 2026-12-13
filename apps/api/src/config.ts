@@ -173,7 +173,7 @@ export interface SiteBranding {
 }
 
 export const DEFAULT_BRANDING: SiteBranding = {
-  brandName: 'جامیو موزیک',
+  brandName: 'کانژه',
   tagline: 'پلیر موزیک فارسی و بین‌المللی',
   description: 'پخش موسیقی با کیفیت بالا، همگام‌سازی بین دستگاه‌ها، هوش مصنوعی و کارائوکه.',
   logoLightUrl: '/icon.svg',
@@ -184,7 +184,7 @@ export const DEFAULT_BRANDING: SiteBranding = {
   heroTitle: 'موسیقی واقعی، بدون محدودیت',
   heroSubtitle: 'آرشیو شخصی، میکس هوش مصنوعی، اتاق‌های گوش دادن هم‌زمان و کارائوکه',
   footerText: 'ساخته‌شده با عشق برای علاقه‌مندان به موسیقی',
-  seoKeywords: 'موسیقی, پلیر موزیک, دانلود آهنگ, استریم موسیقی, Jamio Music',
+  seoKeywords: 'موسیقی, پلیر موزیک, دانلود آهنگ, استریم موسیقی, Kanzhe Radio',
   socialLinks: {
     telegram: '',
     instagram: '',
@@ -282,6 +282,11 @@ export async function resetBranding(): Promise<SiteBranding> {
  * stay open on purpose (new feature flags and a future announcement body must
  * not be silently truncated).
  */
+export function getStreamCdnUrl(): string | null {
+  const raw = process.env.STREAM_CDN_URL?.trim().replace(/\/+$/, '') ?? '';
+  return /^https?:\/\/[^/\s]+/i.test(raw) ? raw : null;
+}
+
 const CONFIG_RESPONSE = {
   type: 'object',
   required: ['flags', 'mediaRouting', 'announcement', 'branding'],
@@ -295,6 +300,7 @@ const CONFIG_RESPONSE = {
         hosts: { type: 'array', items: { type: 'string' } },
       },
     },
+    streamCdnUrl: { type: 'string', nullable: true },
     announcement: { type: 'object', nullable: true, additionalProperties: true },
     branding: {
       type: 'object',
@@ -330,6 +336,43 @@ const CONFIG_RESPONSE = {
     },
   },
 } as const;
+export const MOBILE_APP_CONFIG_KEY = 'mobileAppConfig';
+
+export interface MobileAppConfig {
+  versionCode: number;
+  versionName: string;
+  minSupportedVersionCode?: number;
+  downloadUrl: string;
+  releaseNotes: string;
+}
+
+export async function getMobileAppConfig(): Promise<MobileAppConfig | null> {
+  try {
+    const row = await prisma.config.findUnique({ where: { key: MOBILE_APP_CONFIG_KEY } });
+    if (!row) return null;
+    const parsed = JSON.parse(row.value) as Partial<MobileAppConfig>;
+    if (!parsed || typeof parsed.versionCode !== 'number' || !parsed.versionName) return null;
+    return {
+      versionCode: parsed.versionCode,
+      versionName: String(parsed.versionName),
+      minSupportedVersionCode: typeof parsed.minSupportedVersionCode === 'number' ? parsed.minSupportedVersionCode : 1,
+      downloadUrl: typeof parsed.downloadUrl === 'string' && parsed.downloadUrl ? parsed.downloadUrl : 'https://kanzhe.ir/downloads/jamio-mobile.apk',
+      releaseNotes: typeof parsed.releaseNotes === 'string' ? parsed.releaseNotes : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function setMobileAppConfig(cfg: MobileAppConfig): Promise<MobileAppConfig> {
+  await prisma.config.upsert({
+    where: { key: MOBILE_APP_CONFIG_KEY },
+    update: { value: JSON.stringify(cfg) },
+    create: { key: MOBILE_APP_CONFIG_KEY, value: JSON.stringify(cfg) },
+  });
+  return cfg;
+}
+
 export async function registerConfigRoutes(app: FastifyInstance) {
   /** Public flags the client needs before it renders (no secrets here). */
 
@@ -343,7 +386,7 @@ export async function registerConfigRoutes(app: FastifyInstance) {
       getAnnouncement(),
       getBranding(),
     ]);
-    return { flags, mediaRouting, announcement, branding };
+    return { flags, mediaRouting, streamCdnUrl: getStreamCdnUrl(), announcement, branding };
   });
 
   /** Public White-Label branding payload (safe defaults on a fresh DB). */
@@ -383,6 +426,73 @@ export async function registerConfigRoutes(app: FastifyInstance) {
     const after = await setAnnouncement(text, normLevel);
     await auditFromReq(req, 'config.announcement', { type: 'config', id: ANNOUNCEMENT_KEY }, before, after);
     return { announcement: after };
+  });
+
+  app.get('/api/v1/admin/relay-health', async (req, reply) => {
+    if (!(await requirePermission(req, 'config', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    const relayUrl = (process.env.EU_RELAY_URL ?? '').trim().replace(/\/+$/, '');
+    if (!relayUrl) {
+      return { configured: false, url: null, ok: false, status: null, latencyMs: null, error: 'EU_RELAY_URL تنظیم نشده است' };
+    }
+    const started = Date.now();
+    try {
+      const res = await fetch(`${relayUrl}/health`, { signal: AbortSignal.timeout(4000) });
+      return {
+        configured: true,
+        url: relayUrl,
+        ok: res.ok,
+        status: res.status,
+        latencyMs: Date.now() - started,
+        error: res.ok ? null : `HTTP ${res.status}`,
+      };
+    } catch (err) {
+      return {
+        configured: true,
+        url: relayUrl,
+        ok: false,
+        status: null,
+        latencyMs: Date.now() - started,
+        error: err instanceof Error ? err.message : 'Connection failed',
+      };
+    }
+  });
+
+  app.get('/api/v1/admin/config/mobile-app', async (req, reply) => {
+    if (!(await requirePermission(req, 'config', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    return { mobileApp: await getMobileAppConfig() };
+  });
+
+  app.patch('/api/v1/admin/config/mobile-app', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const body = (req.body ?? {}) as {
+      versionCode?: unknown;
+      versionName?: unknown;
+      minSupportedVersionCode?: unknown;
+      downloadUrl?: unknown;
+      releaseNotes?: unknown;
+    };
+    const code = Number(body.versionCode);
+    if (!Number.isInteger(code) || code < 1 || code > 100000) {
+      return reply.code(400).send({ error: 'versionCode باید عدد صحیح معتبر باشد.' });
+    }
+    const minCodeRaw = Number(body.minSupportedVersionCode ?? 1);
+    const minCode = Number.isInteger(minCodeRaw) && minCodeRaw >= 1 && minCodeRaw <= code ? minCodeRaw : 1;
+    const name = typeof body.versionName === 'string' ? body.versionName.trim().slice(0, 40) : '';
+    if (!name) return reply.code(400).send({ error: 'versionName الزامی است.' });
+    const url = typeof body.downloadUrl === 'string' && body.downloadUrl.trim().startsWith('http')
+      ? body.downloadUrl.trim().slice(0, 500)
+      : 'https://kanzhe.ir/downloads/jamio-mobile.apk';
+    const notes = typeof body.releaseNotes === 'string' ? body.releaseNotes.trim().slice(0, 400) : '';
+    const before = await getMobileAppConfig();
+    const after = await setMobileAppConfig({
+      versionCode: code,
+      versionName: name,
+      minSupportedVersionCode: minCode,
+      downloadUrl: url,
+      releaseNotes: notes,
+    });
+    await auditFromReq(req, 'config.mobile-app', { type: 'config', id: MOBILE_APP_CONFIG_KEY }, before, after);
+    return { mobileApp: after };
   });
 
   /**

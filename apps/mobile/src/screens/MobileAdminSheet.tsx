@@ -1,9 +1,12 @@
 /**
- * Mobile Admin Console — quick URL import & site branding control from mobile.
+ * Mobile Admin Console — URL import, discography crawl, health jobs, approvals
+ * and site branding control from a phone.
+ *
+ * Editorial Utility: one Card per job group, a shared 48px action button, and
+ * approval rows with the same value/label hierarchy as the rest of the app.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Modal,
   Pressable,
   ScrollView,
@@ -14,18 +17,130 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { apiUrl } from '../config';
-import { useAppLang } from '../i18n';
+import { directionStyle, useAppLang } from '../i18n';
 import { normalizePersian, toPersianDigits } from '../persian';
-import { useAppTheme, type Theme } from '../theme';
+import { TOUCH_TARGET, useAppTheme, type Theme } from '../theme';
+import { Card, Spinner, typeStyle } from '../ui';
+import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeTopInset } from '../ui/tokens';
 import { authHeader } from '../api';
 
 interface ApprovalItem {
   id: string;
   kind?: string;
   status?: string;
-  targetId?: string;
-  note?: string | null;
+  resourceId?: string;
+  requestedBy?: string;
 }
+
+const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: 'left' | 'right') => StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.bg, paddingTop: safeTopInset(SPACE.xs) },
+  topRow: {
+    flexDirection: rowDir,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: GUTTER,
+    paddingBottom: SPACE.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.border,
+  },
+  heading: { ...typeStyle(TYPE.title), color: theme.fg, fontFamily: FONT.black },
+  closeBtn: {
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  content: { padding: GUTTER, gap: SPACE.lg, paddingBottom: SPACE.xxxl },
+  group: { gap: SPACE.sm },
+  busyRow: { flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm },
+  msg: {
+    ...typeStyle(TYPE.body),
+    color: theme.accent,
+    backgroundColor: theme.accentSoft,
+    padding: SPACE.sm,
+    borderRadius: RADIUS.sm,
+    textAlign: alignStart,
+  },
+  cardTitle: { ...typeStyle(TYPE.bodyStrong), color: theme.fg, textAlign: alignStart },
+  input: {
+    backgroundColor: theme.bg,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.sm,
+    minHeight: 44,
+    color: theme.fg,
+    ...typeStyle(TYPE.body),
+    textAlign: alignStart,
+  },
+  btn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACE.sm,
+    backgroundColor: theme.accent,
+    minHeight: TOUCH_TARGET,
+    paddingVertical: SPACE.sm,
+    borderRadius: RADIUS.sm,
+  },
+  btnGhost: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACE.sm,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.border,
+    minHeight: TOUCH_TARGET,
+    paddingVertical: SPACE.sm,
+    borderRadius: RADIUS.sm,
+  },
+  btnText: { ...typeStyle(TYPE.bodyStrong), color: theme.onAccent, flex: 1, textAlign: alignStart },
+  btnTextAccent: { ...typeStyle(TYPE.bodyStrong), color: theme.accent, flex: 1, textAlign: alignStart },
+  btnTextWarning: { ...typeStyle(TYPE.bodyStrong), color: theme.warning, flex: 1, textAlign: alignStart },
+  statText: { ...typeStyle(TYPE.caption), color: theme.muted, textAlign: alignStart },
+  approvalRow: {
+    flexDirection: rowDir,
+    alignItems: 'center',
+    gap: SPACE.sm,
+    minHeight: 56,
+    paddingVertical: SPACE.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.border,
+  },
+  approvalTitle: { ...typeStyle(TYPE.bodyStrong), color: theme.fg, textAlign: alignStart },
+  approvalBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionHead: {
+    flexDirection: rowDir,
+    alignItems: 'center',
+    gap: SPACE.sm,
+    paddingVertical: SPACE.sm,
+    paddingHorizontal: SPACE.xs,
+    minHeight: TOUCH_TARGET,
+  },
+  sectionTitle: { ...typeStyle(TYPE.bodyStrong), color: theme.fg, textAlign: alignStart, flex: 1 },
+  statRow: { flexDirection: rowDir, gap: SPACE.sm },
+  statChip: {
+    flexDirection: rowDir,
+    alignItems: 'center',
+    gap: SPACE.xs,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.xs,
+  },
+  statChipText: { ...typeStyle(TYPE.caption), color: theme.fg, fontFamily: FONT.bold },
+});
 
 export function MobileAdminSheet({
   visible,
@@ -39,9 +154,11 @@ export function MobileAdminSheet({
   onCatalogUpdated?: () => void;
 }) {
   const { theme } = useAppTheme();
-  const { rowDir, alignStart } = useAppLang();
+  const { isRTL, rowDir, alignStart } = useAppLang();
   const styles = useMemo(() => createStyles(theme, rowDir, alignStart), [theme, rowDir, alignStart]);
   const [importUrl, setImportUrl] = useState('');
+  const [importTitle, setImportTitle] = useState('');
+  const [importArtist, setImportArtist] = useState('');
   const [channelUrl, setChannelUrl] = useState('');
   const [crawlArtist, setCrawlArtist] = useState('');
   const [siteName, setSiteName] = useState('');
@@ -50,15 +167,16 @@ export function MobileAdminSheet({
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [openGroup, setOpenGroup] = useState('crawl');
 
   useEffect(() => {
     if (!visible || !token) return;
     const headers = { ...authHeader(token) };
     void fetch(apiUrl('/api/v1/admin/branding'), { headers })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { branding?: { siteName?: string; tagline?: string } } | null) => {
+      .then((d: { branding?: { brandName?: string; siteName?: string; tagline?: string } } | null) => {
         if (d?.branding) {
-          setSiteName(d.branding.siteName ?? '');
+          setSiteName(d.branding.brandName ?? d.branding.siteName ?? '');
           setTagline(d.branding.tagline ?? '');
         }
       })
@@ -66,8 +184,9 @@ export function MobileAdminSheet({
 
     void fetch(apiUrl('/api/v1/admin/analytics'), { headers })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { totalPlays?: number } | null) => {
-        if (typeof d?.totalPlays === 'number') setTotalPlays(d.totalPlays);
+      .then((d: { totalPlays?: number; totals?: { plays?: number } } | null) => {
+        const plays = d?.totals?.plays ?? d?.totalPlays;
+        if (typeof plays === 'number') setTotalPlays(plays);
       })
       .catch(() => {});
 
@@ -95,8 +214,13 @@ export function MobileAdminSheet({
   }
 
   async function submitImportUrl() {
-    const url = importUrl.trim();
-    if (!url || !token) return;
+    const streamUrl = importUrl.trim();
+    const title = importTitle.trim();
+    const artistName = importArtist.trim();
+    if (!streamUrl || !title || !artistName || !token) {
+      setMsg('عنوان، نام هنرمند و لینک استریم هر سه لازم هستند');
+      return;
+    }
     setBusy(true);
     setMsg('');
     try {
@@ -106,14 +230,17 @@ export function MobileAdminSheet({
           'Content-Type': 'application/json',
           ...authHeader(token),
         },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ title, artistName, streamUrl }),
       });
       if (res.ok) {
         setMsg('آهنگ از لینک با موفقیت ایمپورت شد');
         setImportUrl('');
+        setImportTitle('');
+        setImportArtist('');
         onCatalogUpdated?.();
       } else {
-        setMsg('ایمپورت لینک ناموفق بود');
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        setMsg(d.error ?? 'ایمپورت لینک ناموفق بود');
       }
     } catch {
       setMsg('خطا در اتصال به سرور');
@@ -133,7 +260,7 @@ export function MobileAdminSheet({
           'Content-Type': 'application/json',
           ...authHeader(token),
         },
-        body: JSON.stringify({ siteName: siteName.trim(), tagline: tagline.trim() }),
+        body: JSON.stringify({ brandName: siteName.trim(), tagline: tagline.trim() }),
       });
       setMsg(res.ok ? 'تنظیمات برندینگ ذخیره شد' : 'ذخیره برندینگ ناموفق بود');
     } catch {
@@ -247,236 +374,257 @@ export function MobileAdminSheet({
     }
   }
 
+  // One collapsible section per job family: the console opens on a short,
+  // scannable list instead of an endless stack of identical full-width
+  // buttons, and the health tools no longer hide inside the crawler card.
+  const renderSection = (
+    id: string,
+    title: string,
+    icon: keyof typeof Ionicons.glyphMap,
+    children: React.ReactNode,
+  ) => (
+    <View style={styles.group} key={id}>
+      <Pressable
+        onPress={() => setOpenGroup(openGroup === id ? '' : id)}
+        style={styles.sectionHead}
+        accessibilityRole="button"
+        accessibilityLabel={title}
+        accessibilityState={{ expanded: openGroup === id }}
+      >
+        <Ionicons name={icon} size={18} color={theme.accent} />
+        <Text style={styles.sectionTitle}>{title}</Text>
+        <Ionicons name={openGroup === id ? 'chevron-up' : 'chevron-down'} size={18} color={theme.muted} />
+      </Pressable>
+      {openGroup === id ? <Card style={styles.group}>{children}</Card> : null}
+    </View>
+  );
+
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <View style={styles.root}>
+      <View style={[styles.root, directionStyle(isRTL)]}>
         <View style={styles.topRow}>
-          <Pressable onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+          <Pressable
+            onPress={onClose}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={styles.closeBtn}
+            accessibilityRole="button"
+            accessibilityLabel="بستن"
+          >
             <Ionicons name="close" size={24} color={theme.fg} />
           </Pressable>
           <Text style={styles.heading}>مدیریت اپلیکیشن (Admin)</Text>
-          <View style={{ width: 24 }} />
+          <View style={{ width: TOUCH_TARGET }} />
         </View>
 
         <ScrollView contentContainerStyle={styles.content}>
           {msg ? <Text style={styles.msg}>{msg}</Text> : null}
-          {busy && <ActivityIndicator size="small" color={theme.accent} />}
+          {busy && (
+            <View style={styles.busyRow}>
+              <Spinner />
+              <Text style={styles.statText}>در حال کار…</Text>
+            </View>
+          )}
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>خزنده کامل هنرمند (آلبوم + تک‌آهنگ)</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="نام هنرمند (فارسی یا فینگلیش)..."
-              placeholderTextColor={theme.placeholder}
-              value={crawlArtist}
-              onChangeText={setCrawlArtist}
-            />
-            <Pressable onPress={() => void crawlArtistDiscography()} style={styles.btn}>
-              <Ionicons name="sparkles-outline" size={18} color={theme.onAccent} />
-              <Text style={styles.btnText}>جمع‌آوری دیسکوگرافی + پلی‌لیست هوشمند</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void refreshSmartPlaylists()}
-              style={[styles.btn, { backgroundColor: theme.surfaceElevated, borderWidth: 1, borderColor: theme.border }]}
-            >
-              <Ionicons name="refresh-outline" size={18} color={theme.accent} />
-              <Text style={[styles.btnText, { color: theme.accent }]}>به‌روزرسانی پلی‌لیست‌های هوشمند</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void backfillLyrics()}
-              style={[styles.btn, { backgroundColor: theme.surfaceElevated, borderWidth: 1, borderColor: theme.border }]}
-            >
-              <Ionicons name="document-text-outline" size={18} color={theme.accent} />
-              <Text style={[styles.btnText, { color: theme.accent }]}>تکمیل خودکار متن همگام (LRCLIB)</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                if (!token) return;
-                setBusy(true);
-                void fetch(apiUrl('/api/v1/admin/health/broken-links'), { headers: { ...authHeader(token) } })
-                  .then((r) => (r.ok ? r.json() : null))
-                  .then((d: { checked?: number; broken?: Array<{ title: string }> } | null) => {
-                    if (d) setMsg(`بررسی ${toPersianDigits(d.checked ?? 0)} ترک: ${toPersianDigits(d.broken?.length ?? 0)} لینک خراب یافت شد`);
-                  })
-                  .catch(() => setMsg('خطا در بررسی لینک‌ها'))
-                  .finally(() => setBusy(false));
-              }}
-              style={[styles.btn, { backgroundColor: theme.surfaceElevated, borderWidth: 1, borderColor: theme.border }]}
-            >
-              <Ionicons name="medkit-outline" size={18} color={theme.warning} />
-              <Text style={[styles.btnText, { color: theme.warning }]}>اسکنر لینک‌های خراب</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                if (!token) return;
-                setBusy(true);
-                void fetch(apiUrl('/api/v1/admin/health/enrich-covers'), { method: 'POST', headers: { ...authHeader(token) } })
-                  .then((r) => (r.ok ? r.json() : null))
-                  .then((d: { scanned?: number; updated?: number } | null) => {
-                    if (d) setMsg(`تکمیل کاور HD: ${toPersianDigits(d.updated ?? 0)} از ${toPersianDigits(d.scanned ?? 0)} ترک به‌روزرسانی شد`);
-                  })
-                  .catch(() => setMsg('خطا در تکمیل کاورها'))
-                  .finally(() => setBusy(false));
-              }}
-              style={[styles.btn, { backgroundColor: theme.surfaceElevated, borderWidth: 1, borderColor: theme.border }]}
-            >
-              <Ionicons name="image-outline" size={18} color={theme.accent} />
-              <Text style={[styles.btnText, { color: theme.accent }]}>تکمیل کاورهای باکیفیت (HD)</Text>
-            </Pressable>
+          <View style={styles.statRow}>
+            <View style={styles.statChip}>
+              <Ionicons name="play-circle-outline" size={15} color={theme.accent} />
+              <Text style={styles.statChipText}>
+                {totalPlays !== null ? toPersianDigits(totalPlays) : '—'} پخش ثبت‌شده
+              </Text>
+            </View>
+            <View style={styles.statChip}>
+              <Ionicons name="checkmark-done-outline" size={15} color={theme.warning} />
+              <Text style={styles.statChipText}>{toPersianDigits(approvals.length)} در انتظار تأیید</Text>
+            </View>
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>ایمپورت کانال یوتیوب / یوتیوب موزیک</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="https://www.youtube.com/channel/..."
-              placeholderTextColor={theme.placeholder}
-              value={channelUrl}
-              onChangeText={setChannelUrl}
-              autoCapitalize="none"
-            />
-            <Pressable onPress={() => void crawlYoutubeChannel()} style={styles.btn}>
-              <Ionicons name="logo-youtube" size={18} color={theme.onAccent} />
-              <Text style={styles.btnText}>جمع‌آوری آرشیو کانال / پلی‌لیست</Text>
-            </Pressable>
-          </View>
+          {renderSection('crawl', 'جذب هنرمند و پلی‌لیست هوشمند', 'sparkles-outline', (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder="نام هنرمند (فارسی یا فینگلیش)..."
+                placeholderTextColor={theme.placeholder}
+                value={crawlArtist}
+                onChangeText={setCrawlArtist}
+                accessibilityLabel="نام هنرمند"
+              />
+              <Pressable onPress={() => void crawlArtistDiscography()} style={styles.btn} accessibilityRole="button" accessibilityLabel="جمع‌آوری دیسکوگرافی">
+                <Ionicons name="sparkles-outline" size={18} color={theme.onAccent} />
+                <Text style={styles.btnText}>جمع‌آوری دیسکوگرافی + پلی‌لیست هوشمند</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void refreshSmartPlaylists()}
+                style={styles.btnGhost}
+                accessibilityRole="button"
+                accessibilityLabel="به‌روزرسانی پلی‌لیست‌های هوشمند"
+              >
+                <Ionicons name="refresh-outline" size={18} color={theme.accent} />
+                <Text style={styles.btnTextAccent}>به‌روزرسانی پلی‌لیست‌های هوشمند</Text>
+              </Pressable>
+            </>
+          ))}
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>ایمپورت سریع آهنگ از لینک</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="لینک YouTube / SoundCloud / MP3..."
-              placeholderTextColor={theme.placeholder}
-              value={importUrl}
-              onChangeText={setImportUrl}
-              autoCapitalize="none"
-            />
-            <Pressable onPress={() => void submitImportUrl()} style={styles.btn}>
-              <Ionicons name="cloud-upload-outline" size={18} color={theme.onAccent} />
-              <Text style={styles.btnText}>ایمپورت به کاتالوگ</Text>
-            </Pressable>
-          </View>
+          {renderSection('health', 'سلامت و تکمیل کاتالوگ', 'medkit-outline', (
+            <>
+              <Pressable
+                onPress={() => void backfillLyrics()}
+                style={styles.btnGhost}
+                accessibilityRole="button"
+                accessibilityLabel="تکمیل خودکار متن همگام"
+              >
+                <Ionicons name="document-text-outline" size={18} color={theme.accent} />
+                <Text style={styles.btnTextAccent}>تکمیل خودکار متن همگام (LRCLIB)</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  if (!token) return;
+                  setBusy(true);
+                  void fetch(apiUrl('/api/v1/admin/health/broken-links'), { headers: { ...authHeader(token) } })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((d: { checked?: number; broken?: Array<{ title: string }> } | null) => {
+                      if (d) setMsg(`بررسی ${toPersianDigits(d.checked ?? 0)} ترک: ${toPersianDigits(d.broken?.length ?? 0)} لینک خراب یافت شد`);
+                    })
+                    .catch(() => setMsg('خطا در بررسی لینک‌ها'))
+                    .finally(() => setBusy(false));
+                }}
+                style={styles.btnGhost}
+                accessibilityRole="button"
+                accessibilityLabel="اسکنر لینک‌های خراب"
+              >
+                <Ionicons name="medkit-outline" size={18} color={theme.warning} />
+                <Text style={styles.btnTextWarning}>اسکنر لینک‌های خراب</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  if (!token) return;
+                  setBusy(true);
+                  void fetch(apiUrl('/api/v1/admin/health/enrich-covers'), { method: 'POST', headers: { ...authHeader(token) } })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((d: { scanned?: number; updated?: number } | null) => {
+                      if (d) setMsg(`تکمیل کاور HD: ${toPersianDigits(d.updated ?? 0)} از ${toPersianDigits(d.scanned ?? 0)} ترک به‌روزرسانی شد`);
+                    })
+                    .catch(() => setMsg('خطا در تکمیل کاورها'))
+                    .finally(() => setBusy(false));
+                }}
+                style={styles.btnGhost}
+                accessibilityRole="button"
+                accessibilityLabel="تکمیل کاورهای باکیفیت"
+              >
+                <Ionicons name="image-outline" size={18} color={theme.accent} />
+                <Text style={styles.btnTextAccent}>تکمیل کاورهای باکیفیت (HD)</Text>
+              </Pressable>
+            </>
+          ))}
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>آمار و صف تأییدها</Text>
-            {totalPlays !== null && (
-              <Text style={styles.statText}>مجموع پخش ثبت‌شده: {toPersianDigits(totalPlays)} بار</Text>
-            )}
-            {approvals.length === 0 ? (
-              <Text style={styles.statText}>درخواستی در انتظار تأیید نیست</Text>
-            ) : (
-              approvals.slice(0, 8).map((item) => (
-                <View key={item.id} style={styles.approvalRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.approvalTitle}>{normalizePersian(item.kind ?? 'درخواست')}</Text>
-                    {item.note ? <Text style={styles.statText}>{normalizePersian(item.note)}</Text> : null}
+          {renderSection('import', 'ایمپورت کانال و لینک مستقیم', 'cloud-upload-outline', (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder="https://www.youtube.com/channel/..."
+                placeholderTextColor={theme.placeholder}
+                value={channelUrl}
+                onChangeText={setChannelUrl}
+                autoCapitalize="none"
+                accessibilityLabel="آدرس کانال"
+              />
+              <Pressable onPress={() => void crawlYoutubeChannel()} style={styles.btn} accessibilityRole="button" accessibilityLabel="جمع‌آوری آرشیو کانال">
+                <Ionicons name="logo-youtube" size={18} color={theme.onAccent} />
+                <Text style={styles.btnText}>جمع‌آوری آرشیو کانال / پلی‌لیست</Text>
+              </Pressable>
+              <TextInput
+                style={styles.input}
+                placeholder="عنوان قطعه..."
+                placeholderTextColor={theme.placeholder}
+                value={importTitle}
+                onChangeText={setImportTitle}
+                accessibilityLabel="عنوان قطعه"
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="نام هنرمند..."
+                placeholderTextColor={theme.placeholder}
+                value={importArtist}
+                onChangeText={setImportArtist}
+                accessibilityLabel="نام هنرمند"
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="لینک مستقیم فایل صوتی (MP3 / M4A)..."
+                placeholderTextColor={theme.placeholder}
+                value={importUrl}
+                onChangeText={setImportUrl}
+                autoCapitalize="none"
+                accessibilityLabel="لینک فایل صوتی"
+              />
+              <Pressable onPress={() => void submitImportUrl()} style={styles.btn} accessibilityRole="button" accessibilityLabel="ایمپورت به کاتالوگ">
+                <Ionicons name="cloud-upload-outline" size={18} color={theme.onAccent} />
+                <Text style={styles.btnText}>ایمپورت به کاتالوگ</Text>
+              </Pressable>
+            </>
+          ))}
+
+          {renderSection('approvals', 'تأییدها و آمار', 'checkmark-done-outline', (
+            <>
+              {totalPlays !== null && (
+                <Text style={styles.statText}>مجموع پخش ثبت‌شده: {toPersianDigits(totalPlays)} بار</Text>
+              )}
+              {approvals.length === 0 ? (
+                <Text style={styles.statText}>درخواستی در انتظار تأیید نیست</Text>
+              ) : (
+                approvals.slice(0, 8).map((item) => (
+                  <View key={item.id} style={styles.approvalRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.approvalTitle}>{normalizePersian(item.kind ?? 'درخواست')}</Text>
+                      {item.resourceId ? <Text style={styles.statText}>{item.resourceId.slice(0, 12)}</Text> : null}
+                    </View>
+                    <Pressable
+                      onPress={() => void decideApproval(item.id, 'approve')}
+                      style={[styles.approvalBtn, { backgroundColor: theme.accent }]}
+                      accessibilityRole="button"
+                      accessibilityLabel="تأیید درخواست"
+                    >
+                      <Ionicons name="checkmark" size={18} color={theme.onAccent} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => void decideApproval(item.id, 'reject')}
+                      style={[styles.approvalBtn, { backgroundColor: theme.danger }]}
+                      accessibilityRole="button"
+                      accessibilityLabel="رد درخواست"
+                    >
+                      <Ionicons name="close" size={18} color={theme.onAccent} />
+                    </Pressable>
                   </View>
-                  <Pressable onPress={() => void decideApproval(item.id, 'approve')} style={styles.okChip}>
-                    <Ionicons name="checkmark" size={16} color={theme.onAccent} />
-                  </Pressable>
-                  <Pressable onPress={() => void decideApproval(item.id, 'reject')} style={styles.noChip}>
-                    <Ionicons name="close" size={16} color={theme.fg} />
-                  </Pressable>
-                </View>
-              ))
-            )}
-          </View>
+                ))
+              )}
+            </>
+          ))}
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>تنظیمات برندینگ و نام اپ</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="نام برند"
-              placeholderTextColor={theme.placeholder}
-              value={siteName}
-              onChangeText={setSiteName}
-            />
-            <TextInput
-              style={styles.input}
-              placeholder="شعار / توضیح کوتاه"
-              placeholderTextColor={theme.placeholder}
-              value={tagline}
-              onChangeText={setTagline}
-            />
-            <Pressable onPress={() => void saveBranding()} style={styles.btn}>
-              <Ionicons name="checkmark-circle-outline" size={18} color={theme.onAccent} />
-              <Text style={styles.btnText}>ذخیره برندینگ</Text>
-            </Pressable>
-          </View>
+          {renderSection('branding', 'برندینگ و نام اپ', 'pricetag-outline', (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder="نام برند"
+                placeholderTextColor={theme.placeholder}
+                value={siteName}
+                onChangeText={setSiteName}
+                accessibilityLabel="نام برند"
+              />
+              <TextInput
+                style={styles.input}
+                placeholder="شعار / توضیح کوتاه"
+                placeholderTextColor={theme.placeholder}
+                value={tagline}
+                onChangeText={setTagline}
+                accessibilityLabel="شعار برند"
+              />
+              <Pressable onPress={() => void saveBranding()} style={styles.btn} accessibilityRole="button" accessibilityLabel="ذخیره برندینگ">
+                <Ionicons name="checkmark-circle-outline" size={18} color={theme.onAccent} />
+                <Text style={styles.btnText}>ذخیره برندینگ</Text>
+              </Pressable>
+            </>
+          ))}
         </ScrollView>
       </View>
     </Modal>
   );
 }
-
-const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: 'left' | 'right') => StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.bg, paddingTop: 42 },
-  topRow: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
-  },
-  heading: { color: theme.fg, fontSize: 16, fontWeight: '800' },
-  content: { padding: 16, gap: 16 },
-  msg: { color: theme.accent, fontSize: 13, fontWeight: '700', textAlign: alignStart },
-  card: {
-    backgroundColor: theme.card,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: theme.border,
-    padding: 14,
-    gap: 10,
-  },
-  cardTitle: { color: theme.fg, fontSize: 14, fontWeight: '800', textAlign: alignStart },
-  input: {
-    backgroundColor: theme.bg,
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: theme.fg,
-    fontSize: 13,
-    textAlign: alignStart,
-  },
-  btn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: theme.accent,
-    paddingVertical: 12,
-    borderRadius: 10,
-  },
-  btnText: { color: theme.onAccent, fontSize: 13, fontWeight: '800' },
-  statText: { color: theme.muted, fontSize: 12, textAlign: alignStart },
-  approvalRow: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 8,
-    borderTopWidth: 1,
-    borderTopColor: theme.border,
-  },
-  approvalTitle: { color: theme.fg, fontSize: 13, fontWeight: '700', textAlign: alignStart },
-  okChip: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: theme.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  noChip: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: theme.danger,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
