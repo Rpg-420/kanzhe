@@ -81,6 +81,8 @@ export function startScheduler(): () => void {
   const onDigestFail = makeReporter('[scheduler] search digest failed:');
   const onLockFail = makeReporter('[scheduler] lock failed:');
   let running = false;
+  /** The in-flight job sweep, so a long source run never blocks other sweeps. */
+  let jobsInFlight: Promise<void> | null = null;
   // Session/room pruning used to live inside the hourly audit-purge gate (and
   // was skipped on its retry path), so expired rows survived for hours. Give
   // them their own cadence instead.
@@ -122,12 +124,22 @@ export function startScheduler(): () => void {
     } catch (err) {
       onFulfilFail.fail(err);
     }
-    try {
-      const ran = await runDueJobs();
-      onJobFail.ok();
-      if (ran > 0) console.log(`[scheduler] ran ${ran} scheduled job(s)`);
-    } catch (err) {
-      onJobFail.fail(err);
+    // A source run can hold the tick for many minutes. Running it inline meant
+    // webhook retries, session pruning and every other sweep waited for it --
+    // and because a tick never overlaps itself, all of them were skipped for
+    // that whole window. The job claim (nextRunAt updateMany) is atomic, so a
+    // second tick can never start the same job twice; only one job sweep runs
+    // at a time through this guard.
+    if (!jobsInFlight) {
+      jobsInFlight = runDueJobs()
+        .then((ran) => {
+          onJobFail.ok();
+          if (ran > 0) console.log(`[scheduler] ran ${ran} scheduled job(s)`);
+        })
+        .catch((err) => onJobFail.fail(err))
+        .finally(() => {
+          jobsInFlight = null;
+        });
     }
     // Operator-defined auto-playlist rules: daily after 20 h, weekly after 6
     // days, manual never. At most 5 per tick keeps one sweep cheap. Each due

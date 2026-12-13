@@ -50,8 +50,10 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
       // source. Mirror the classification runSource already makes.
       const blocked = Boolean((res as { blocked?: boolean }).blocked);
       const runStatus = String((res as { status?: string }).status ?? '');
+      // A run that saw nothing and was blocked or unfinished is not a success:
+      // recording CIRCUIT_OPEN as OK hid a dead source from the monitor.
       const failed =
-        !blocked && runStatus !== 'COMPLETED' && runStatus !== 'OK' && (res.seen ?? 0) === 0;
+        (res.seen ?? 0) === 0 && (blocked || (runStatus !== 'COMPLETED' && runStatus !== 'OK'));
       return {
         status: failed ? 'FAILED' : 'OK',
         message: `${blocked ? 'BLOCKED ' : ''}saved=${res.saved} seen=${res.seen}${runStatus ? ` status=${runStatus}` : ''}`,
