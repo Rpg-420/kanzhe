@@ -484,7 +484,7 @@ export async function registerRoomWs(app: FastifyInstance) {
           // A muted member can listen but cannot add tracks or chat.
           if (isMemberMuted(roomId, user.id)) return;
           if (!addBudget.take()) return;
-          const track = await prisma.track.findUnique({ where: { id: msg.trackId } });
+          const track = await prisma.track.findFirst({ where: { id: msg.trackId, hiddenFromPublic: false } });
           if (!track) return;
           // Rest and WebSocket share the same transaction/advisory lock.
           await appendRoomQueueItem(roomId, track.id, user.id);

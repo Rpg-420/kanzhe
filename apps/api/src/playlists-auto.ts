@@ -108,6 +108,7 @@ export async function generateSmartCatalogPlaylists() {
   if (!owner) return [];
 
   const allTracks = await prisma.track.findMany({
+    where: { hiddenFromPublic: false },
     select: { id: true, title: true, artistName: true, genre: true, searchText: true, createdAt: true },
     orderBy: { createdAt: 'desc' },
     take: 500,

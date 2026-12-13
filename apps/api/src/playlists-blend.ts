@@ -158,7 +158,7 @@ export async function registerBlendRoutes(app: FastifyInstance) {
     let fallbacks: string[] = [];
     if (shared.length + uniqueA.length + uniqueB.length < 15) {
       const topTracks = await prisma.track.findMany({
-        where: { hasMeasuredStream: true },
+        where: { hasMeasuredStream: true, hiddenFromPublic: false },
         select: { id: true },
         take: 30,
         orderBy: { createdAt: 'desc' },

@@ -215,6 +215,28 @@ withDb('public track payloads never carry sourceUrl/searchText', async () => {
   for (const row of rows) assert.equal('sourceUrl' in row, false);
 });
 
+withDb('a quarantined track is not readable by id', async () => {
+  const track = await prisma.track.create({
+    data: {
+      slug: `http-hidden-${stamp}`,
+      title: `Hidden ${stamp}`,
+      artistName: 'HTTP Test',
+      streamUrl: `https://example.com/hidden-${stamp}.mp3`,
+      sourceId: `manual-hidden-${stamp}`,
+      hiddenFromPublic: true,
+      hiddenReason: 'quarantine:http-404',
+    },
+  });
+  created.tracks.push(track.id);
+
+  // The slug route and every list already drop it; these two reads answered 200
+  // with a streamUrl for the same row, which is what made quarantine porous.
+  const detail = await app!.inject({ method: 'GET', url: `/api/v1/tracks/${track.id}` });
+  assert.equal(detail.statusCode, 404, detail.body);
+  const waveform = await app!.inject({ method: 'GET', url: `/api/v1/tracks/${track.id}/waveform` });
+  assert.equal(waveform.statusCode, 404, waveform.body);
+});
+
 withDb('changing the password revokes the other sessions', async () => {
   const owner = await register(`http-pw-${stamp}@jamiomusic.test`);
   const second = await app!.inject({

@@ -476,8 +476,10 @@ export async function registerRoutes(app: FastifyInstance) {
 
   app.get('/api/v1/tracks/:id', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const track = await prisma.track.findUnique({
-      where: { id },
+    // A quarantined row stays reachable by id unless the read itself filters it:
+    // the slug route and every list go through publicTracks, this one did not.
+    const track = await prisma.track.findFirst({
+      where: { id, hiddenFromPublic: false },
       include: { artist: { select: { id: true, name: true, slug: true, avatarUrl: true } } },
     });
     if (!track) return reply.code(404).send({ error: 'not found' });
@@ -500,8 +502,8 @@ export async function registerRoutes(app: FastifyInstance) {
     config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
   }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const track = await prisma.track.findUnique({
-      where: { id },
+    const track = await prisma.track.findFirst({
+      where: { id, hiddenFromPublic: false },
       select: { id: true, waveform: true, sourceUrl: true, streamUrl: true },
     });
     if (!track) return reply.code(404).send({ error: 'not found' });
@@ -1143,7 +1145,9 @@ async function artistAlbums(artistId: string) {
         const { inviteCode, inviteRole, ...rest } = playlist;
         return {
           ...rest,
-          items: rest.items.map((item) => ({ ...item, track: publicTrack(item.track) })),
+          items: rest.items
+            .filter((item) => item.track?.hiddenFromPublic !== true)
+            .map((item) => ({ ...item, track: publicTrack(item.track) })),
           role,
           ...(role === 'owner' && user.kind === 'session' ? { inviteCode, inviteRole } : {}),
         };
@@ -1276,7 +1280,9 @@ async function artistAlbums(artistId: string) {
         ...rest,
         // Same reason the list endpoint selects explicitly: `sourceUrl` on a
         // locally imported track is a server path, not a client field.
-        items: rest.items.map((item) => ({ ...item, track: publicTrack(item.track) })),
+        items: rest.items
+          .filter((item) => item.track?.hiddenFromPublic !== true)
+          .map((item) => ({ ...item, track: publicTrack(item.track) })),
         members: visibleMembers,
         memberCount: members.length,
         role,
@@ -1790,8 +1796,8 @@ async function artistAlbums(artistId: string) {
       if (entry) handoffStateMap.delete(user.id);
       return { handoff: null };
     }
-    const track = await prisma.track.findUnique({
-      where: { id: entry.trackId },
+    const track = await prisma.track.findFirst({
+      where: { id: entry.trackId, hiddenFromPublic: false },
       select: TRACK_PUBLIC_SELECT,
     });
     if (!track) return { handoff: null };
