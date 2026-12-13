@@ -227,3 +227,20 @@ restore‌شده نیست (`at=-1`) و adopt نمی‌تواند آن را پی�
 «خرابم» با position پیوسته؛ pause از خود UI همان ترک را pause کرد (`state=2`) و dump نشان داد
 `content-desc="در حال پخش: خرابم"` با متن‌های «خرابم / امیر عظیمی» - یعنی UI و صدای واقعی یکی هستند.
 پل موقت در ۰.۹.۲۵ (98) حذف شد.
+
+## ردیف بعدی در مسیر native گرم می‌شود (۰.۹.۲۶ / 99)
+
+پیش‌گرم‌کردن ردیف بعدی فقط وقتی اجرا می‌شد که expo-av بازیکن را در دست داشت
+(`secs >= 2 && !nativeAudioAvailable`)؛ روی اندروید با سرویس Media3 هیچ ردیفی از قبل
+آماده نمی‌شد و دقیقاً لحظهٔ زدن Next ردیف سرد بود.
+
+- ردیف resolver با `warmResolverRow` (GET با Range، بدون سقف read timeout) و ردیف
+  مستقیم با endpoint `/api/v1/stream/:id/prefetch` گرم می‌شود، برای هر دو موتور.
+- `KanzhePlaybackService` برای ExoPlayer یک `DefaultHttpDataSource.Factory` با
+  connect 15s و read 30s می‌دهد (پیش‌فرض media3: 8s) تا اولین بایتِ دیررس به source
+  error تبدیل نشود.
+
+**شواهد روی R58M62H4R2F (۰.۹.۲۶):** پخش سالم (`state=3` با position متحرک)؛ لاگ API
+درخواست‌های `POST /api/v1/stream/…/prefetch?quality=320` از مسیر native را نشان می‌دهد؛
+بعد از swipe از recents هم `tasks=0` و پخش ادامه دارد (`state=3`، `AudioTrack started`
+برای uid 10391). حالت «اولین بایت کند» به‌صورت اجباری تست نشده است.
