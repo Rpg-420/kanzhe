@@ -94,7 +94,24 @@ class KanzhePlaybackService : MediaSessionService() {
       setHandleAudioBecomingNoisy(true)
     }
     player = exo
+    // The service must stay exported for the system's media controllers
+    // (notification, bluetooth, lockscreen, Assistant), which also lets ANY
+    // installed app bind and drive playback. The callback closes that gap: only
+    // trusted controllers, the system UI, bluetooth and our own package connect.
+    val callback = object : MediaSession.Callback {
+      override fun onConnect(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+      ): MediaSession.ConnectionResult {
+        val pkg = controller.packageName
+        val allowed = controller.isTrusted || pkg == packageName ||
+          pkg == "com.android.systemui" || pkg == "android" ||
+          pkg == "com.google.android.bluetooth"
+        return if (allowed) super.onConnect(session, controller) else MediaSession.ConnectionResult.reject()
+      }
+    }
     session = MediaSession.Builder(this, exo)
+      .setCallback(callback)
       .setSessionActivity(openAppIntent())
       .build()
     // Register the session with the service's notification manager. Media3 only
