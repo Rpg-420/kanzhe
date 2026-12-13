@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Plain HTTP is off everywhere except the loopback/emulator hosts a developer
+  machine actually uses, and only fully on in a debug build.
+
+  The app can be pointed at any server URL, and it sends the session token as a
+  bearer header: over http that token is readable by anyone on the network path.
+  A release build talks to the real origin (https), so cleartext is reserved for
+  local development; a LAN server with a plain-http address needs an https
+  front (Caddy) or a debug build.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>
