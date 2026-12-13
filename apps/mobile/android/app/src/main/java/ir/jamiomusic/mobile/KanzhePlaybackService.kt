@@ -273,6 +273,18 @@ class KanzhePlaybackService : MediaSessionService() {
     fun currentDurationMs(): Long = instance?.player?.duration ?: 0L
     fun isPlayingNow(): Boolean = instance?.player?.isPlaying == true
     fun hasEnded(): Boolean = instance?.player?.playbackState == Player.STATE_ENDED
+
+    /**
+     * The playback session id, for effects the legacy module bridge creates.
+     *
+     * 0 means "no session yet" and every AudioEffect constructor treats it as
+     * the GLOBAL session -- an effect there changes every app's audio, not ours.
+     * Callers must treat 0 as "not available" and do nothing.
+     */
+    fun playbackSessionId(): Int = instance?.player?.audioSessionId ?: 0
+
+    /** The service's own equaliser (never a session-0 one), or null before playback. */
+    fun playbackEqualizer(): Equalizer? = instance?.ensureEqualizer()
     fun currentError(): String? = instance?.player?.playerError?.let { err ->
       err.message ?: err.errorCodeName
     }

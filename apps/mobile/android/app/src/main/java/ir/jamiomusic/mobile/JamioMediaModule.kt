@@ -69,9 +69,12 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
   }
 
   private var mediaSession: MediaSession? = null
-  private var equalizer: Equalizer? = null
+  // The equaliser is owned by KanzhePlaybackService (it must live on the
+  // player's own audio session); these are the effects only this bridge creates.
   private var bassBoost: BassBoost? = null
+  private var bassBoostSessionId = 0
   private var presetReverb: PresetReverb? = null
+  private var reverbSessionId = 0
   private var voicePromise: Promise? = null
   private var receiverRegistered = false
   private var askedNotifPermission = false
@@ -535,8 +538,10 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
 
   @ReactMethod
   fun setEqualizerPreset(preset: String) {
+    // Same effect instance the settings panel drives: creating Equalizer(0, 0)
+    // here would equalise every app's audio and fight the service's own effect.
+    val eq = KanzhePlaybackService.playbackEqualizer() ?: return
     try {
-      val eq = equalizer ?: Equalizer(0, 0).also { equalizer = it }
       eq.enabled = preset != "flat"
       val bands = eq.numberOfBands.toInt()
       if (bands <= 0) return
@@ -563,8 +568,8 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
 
   @ReactMethod
   fun setEqualizerBands(bandsArray: ReadableArray) {
+    val eq = KanzhePlaybackService.playbackEqualizer() ?: return
     try {
-      val eq = equalizer ?: Equalizer(0, 0).also { equalizer = it }
       val bands = eq.numberOfBands.toInt()
       if (bands <= 0) return
       val range = eq.bandLevelRange
@@ -584,8 +589,15 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
 
   @ReactMethod
   fun setBassBoost(strength: Int) {
+    val sessionId = KanzhePlaybackService.playbackSessionId()
+    if (sessionId == 0) return
     try {
-      val bb = bassBoost ?: BassBoost(0, 0).also { bassBoost = it }
+      if (bassBoostSessionId != sessionId) {
+        try { bassBoost?.release() } catch (_: Throwable) {}
+        bassBoost = null
+        bassBoostSessionId = sessionId
+      }
+      val bb = bassBoost ?: BassBoost(0, sessionId).also { bassBoost = it }
       val clamped = strength.coerceIn(0, 1000)
       bb.enabled = clamped > 0
       if (bb.strengthSupported) {
@@ -712,8 +724,15 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
 
   @ReactMethod
   fun setReverbPreset(preset: String) {
+    val sessionId = KanzhePlaybackService.playbackSessionId()
+    if (sessionId == 0) return
     try {
-      val rev = presetReverb ?: PresetReverb(0, 0).also { presetReverb = it }
+      if (reverbSessionId != sessionId) {
+        try { presetReverb?.release() } catch (_: Throwable) {}
+        presetReverb = null
+        reverbSessionId = sessionId
+      }
+      val rev = presetReverb ?: PresetReverb(0, sessionId).also { presetReverb = it }
       val code = when (preset) {
         "smallroom" -> PresetReverb.PRESET_SMALLROOM
         "mediumhall" -> PresetReverb.PRESET_MEDIUMHALL
@@ -810,8 +829,8 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
       try { reactCtx.unregisterReceiver(actionReceiver) } catch (_: Throwable) {}
       receiverRegistered = false
     }
-    try { equalizer?.release() } catch (_: Throwable) {}
-    equalizer = null
+    // The equaliser belongs to the playback service; releasing it here would
+    // kill the effect for the still-running player.
     try { bassBoost?.release() } catch (_: Throwable) {}
     bassBoost = null
     try { presetReverb?.release() } catch (_: Throwable) {}
