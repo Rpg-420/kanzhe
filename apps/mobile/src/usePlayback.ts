@@ -607,7 +607,7 @@ export function usePlayback({
             lastEngineSecond.current = secs;
             engine.setPosition(secs);
             if (track.id.startsWith('pod-')) void savePodcastResumeMs(track.id, ms);
-            if (secs >= 2 && !nativeAudioAvailable) {
+            if (secs >= 2) {
               const stNow = engine.getState();
               const nextDeckTrack = stNow.queue[stNow.index + 1];
               if (
@@ -617,40 +617,50 @@ export function usePlayback({
                 && preloadingDeckIdRef.current !== nextDeckTrack.id
               ) {
                 preloadingDeckIdRef.current = nextDeckTrack.id;
-                // Ask the API to pull the next file into its disk cache while this
-                // one plays. Without this the server only warmed upstream sockets,
-                // so the following track still paid a cold remote round-trip (and
-                // could still fail) exactly when the listener pressed Next.
+                // Warm what the next row actually needs, in BOTH engines. A
+                // resolver row has no file until yt-dlp runs (7–15 s cold, past
+                // ExoPlayer's 8 s read timeout), so it is resolved here where
+                // fetch has no such ceiling; a direct row is pulled into the
+                // server's disk cache by the prefetch endpoint. The native
+                // service path used to skip this entirely, so the track after
+                // the one playing was always cold exactly when the listener
+                // pressed Next.
                 if (!nextDeckTrack.streamUrl.startsWith('file://')) {
-                  void fetch(apiUrl(`/api/v1/stream/${encodeURIComponent(nextDeckTrack.id)}/prefetch?quality=${desiredStreamQuality()}`), {
-                    method: 'POST',
-                    headers: { ...authRef.current() },
-                  }).catch(() => undefined);
-                }
-                const oldDeck = nextSoundRef.current;
-                nextSoundRef.current = null;
-                if (oldDeck) void disposeSound(oldDeck.sound);
-                const localDeck = pinsRef.current.find((p) => p.id === nextDeckTrack.id)?.uri;
-                const deckUri = withQuality(localDeck ?? trackStreamUrl(nextDeckTrack), Boolean(localDeck));
-                void createSoundWithTimeout(
-                  localDeck || deckUri.startsWith('file://') || !isOwnOrigin(deckUri) ? { uri: deckUri } : { uri: deckUri, headers: authRef.current() },
-                  {
-                    shouldPlay: false,
-                    progressUpdateIntervalMillis: 500,
-                    volume: baseVolumeRef.current,
-                    rate: rateRef.current,
-                    shouldCorrectPitch: true,
-                  },
-                  20_000,
-                ).then((preSound) => {
-                  if (preloadingDeckIdRef.current !== nextDeckTrack.id || loadGenRef.current !== myGen) {
-                    void disposeSound(preSound);
-                    return;
+                  if (nextDeckTrack.streamUrl.startsWith('/api/v1/discover/')) {
+                    void warmResolverRow(apiUrl(nextDeckTrack.streamUrl));
+                  } else {
+                    void fetch(apiUrl(`/api/v1/stream/${encodeURIComponent(nextDeckTrack.id)}/prefetch?quality=${desiredStreamQuality()}`), {
+                      method: 'POST',
+                      headers: { ...authRef.current() },
+                    }).catch(() => undefined);
                   }
-                  nextSoundRef.current = { id: nextDeckTrack.id, sound: preSound };
-                }).catch(() => {
-                  if (preloadingDeckIdRef.current === nextDeckTrack.id) preloadingDeckIdRef.current = null;
-                });
+                }
+                if (!nativeAudioAvailable) {
+                  const oldDeck = nextSoundRef.current;
+                  nextSoundRef.current = null;
+                  if (oldDeck) void disposeSound(oldDeck.sound);
+                  const localDeck = pinsRef.current.find((p) => p.id === nextDeckTrack.id)?.uri;
+                  const deckUri = withQuality(localDeck ?? trackStreamUrl(nextDeckTrack), Boolean(localDeck));
+                  void createSoundWithTimeout(
+                    localDeck || deckUri.startsWith('file://') || !isOwnOrigin(deckUri) ? { uri: deckUri } : { uri: deckUri, headers: authRef.current() },
+                    {
+                      shouldPlay: false,
+                      progressUpdateIntervalMillis: 500,
+                      volume: baseVolumeRef.current,
+                      rate: rateRef.current,
+                      shouldCorrectPitch: true,
+                    },
+                    20_000,
+                  ).then((preSound) => {
+                    if (preloadingDeckIdRef.current !== nextDeckTrack.id || loadGenRef.current !== myGen) {
+                      void disposeSound(preSound);
+                      return;
+                    }
+                    nextSoundRef.current = { id: nextDeckTrack.id, sound: preSound };
+                  }).catch(() => {
+                    if (preloadingDeckIdRef.current === nextDeckTrack.id) preloadingDeckIdRef.current = null;
+                  });
+                }
               }
             }
             const jm = (NativeModules as { JamioMedia?: { updateProgress?: (pos: number, dur: number) => void } }).JamioMedia;

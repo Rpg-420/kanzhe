@@ -9,7 +9,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
@@ -39,7 +42,15 @@ class KanzhePlaybackService : MediaSessionService() {
 
   override fun onCreate() {
     super.onCreate()
-    val exo = ExoPlayer.Builder(this).build().apply {
+    // A resolver row's first byte can take 7-15 s (yt-dlp over the EU hop) and a
+    // cold origin is not much faster; media3's default 8 s read timeout turns
+    // that wait into a source error. This is a background streamer, not an
+    // interactive request, so it waits like a download would instead of giving up.
+    val http = DefaultHttpDataSource.Factory()
+      .setConnectTimeoutMs(15_000)
+      .setReadTimeoutMs(30_000)
+    val mediaSourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
+    val exo = ExoPlayer.Builder(this, mediaSourceFactory).build().apply {
       setAudioAttributes(
         AudioAttributes.Builder()
           .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
