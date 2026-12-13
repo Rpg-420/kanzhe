@@ -214,8 +214,13 @@ class Base64Encoder extends Transform {
 
 /** Strip the columns a snapshot must never carry. */
 function scrub(table: string, row: Record<string, unknown>, key: Buffer | null): Record<string, unknown> {
-  if (table === 'users' && !key) {
-    const { passwordHash: _passwordHash, ...rest } = row;
+  if (table === 'users') {
+    // A TOTP seed is a bearer credential for 2FA: a leaked snapshot would let
+    // anyone mint valid codes. It is dropped even from encrypted backups, and a
+    // restored account simply re-enrolls -- the safe direction.
+    const { totpSecret: _totpSecret, ...userRow } = row;
+    if (key) return userRow;
+    const { passwordHash: _passwordHash, ...rest } = userRow;
     return rest;
   }
   if (table === 'webhooks') {

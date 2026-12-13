@@ -114,7 +114,15 @@ function allowedOrigins(): string[] {
 export async function buildApp(): Promise<FastifyInstance> {
   // The node test runner drives hundreds of injected requests; pino would drown the
   // assertions in JSON. Silence it there, keep it everywhere else.
-  const app = Fastify({ logger: process.env.NODE_TEST_CONTEXT ? false : { transport: undefined }, trustProxy: process.env.TRUST_PROXY === '1' });
+  // Trust only the reverse proxy's own addresses, never "every proxy": with a
+  // boolean, req.ip comes from the leftmost X-Forwarded-For entry -- a header
+  // the client writes itself -- so a caller could rotate it and walk out of
+  // every rate limit. proxy-addr then stops at the first untrusted hop, which
+  // is the address our proxy appended.
+  const app = Fastify({
+    logger: process.env.NODE_TEST_CONTEXT ? false : { transport: undefined },
+    trustProxy: process.env.TRUST_PROXY === '1' ? 'loopback, linklocal, uniquelocal' : false,
+  });
   // Hooks must exist before any route is registered; keep the test runner quiet.
   registerObservability(app, {
     sink: (line) => { if (!process.env.NODE_TEST_CONTEXT) process.stdout.write(`${line}\n`); },
