@@ -85,6 +85,9 @@ export default function TrackPage() {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
+          // A track title is user/crawler supplied: JSON.stringify alone does not
+          // escape `</script>`, so a title could close this block and inject
+          // markup. `<` becomes \u003c, which JSON parses back to the same string.
           __html: JSON.stringify({
             '@context': 'https://schema.org',
             '@type': 'MusicRecording',
@@ -96,7 +99,7 @@ export default function TrackPage() {
             ...(track.albumTitle ? { inAlbum: { '@type': 'MusicAlbum', name: track.albumTitle } } : {}),
             ...(track.coverUrl ? { image: track.coverUrl } : {}),
             ...(track.duration ? { duration: `PT${Math.max(1, Math.round(track.duration))}S` } : {}),
-          }),
+          }).replace(/</g, '\\u003c'),
         }}
       />
       <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
