@@ -34,7 +34,10 @@ export async function downloadTrackDirect(
   // route is the one that always resolves to a real, complete file.
   const url = apiUrl(`/api/v1/stream/${encodeURIComponent(track.id)}?download=1`);
   const ext = inferAudioExt(track.streamUrl);
-  const dest = `${DOWNLOAD_DIR}${safeName}-${track.id.slice(0, 6)}${ext}`;
+  // The id is server-supplied: keep only safe characters so a crafted id can
+  // never walk out of DOWNLOAD_DIR (`..`, separators).
+  const idPart = track.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 6) || 'track';
+  const dest = `${DOWNLOAD_DIR}${safeName}-${idPart}${ext}`;
   console.info('[download] start', url, dest);
   const result = await FileSystem.downloadAsync(url, dest, { headers });
   console.info('[download] status', result.status, String(result.headers?.['content-type'] ?? ''));

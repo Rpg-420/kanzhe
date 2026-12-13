@@ -37,6 +37,7 @@ interface JamioMediaAudio {
   audioPosition?: () => Promise<number>;
   audioDuration?: () => Promise<number>;
   audioPlaying?: () => Promise<boolean>;
+  audioBuffering?: () => Promise<boolean>;
   audioEnded?: () => Promise<boolean>;
   audioError?: () => Promise<string | null>;
   audioCurrentTrackId?: () => Promise<string | null>;
@@ -59,6 +60,7 @@ function call<T>(fn: (() => Promise<T>) | undefined, fallback: T): Promise<T> {
 export function audioPosition(): Promise<number> { return call(media?.audioPosition, 0); }
 export function audioDuration(): Promise<number> { return call(media?.audioDuration, 0); }
 export function audioPlaying(): Promise<boolean> { return call(media?.audioPlaying, false); }
+export function audioBuffering(): Promise<boolean> { return call(media?.audioBuffering, false); }
 export function audioEnded(): Promise<boolean> { return call(media?.audioEnded, false); }
 export function audioError(): Promise<string | null> { return call(media?.audioError, null); }
 export function audioCurrentTrackId(): Promise<string | null> { return call(media?.audioCurrentTrackId, null); }
@@ -173,8 +175,8 @@ class ServiceDeck implements NativeDeck {
     if (this.polling || activeDeck !== this) return;
     this.polling = true;
     try {
-      const [positionMs, durationMs, playing, ended, error] = await Promise.all([
-        audioPosition(), audioDuration(), audioPlaying(), audioEnded(), audioError(),
+      const [positionMs, durationMs, playing, buffering, ended, error] = await Promise.all([
+        audioPosition(), audioDuration(), audioPlaying(), audioBuffering(), audioEnded(), audioError(),
       ]);
       if (activeDeck !== this) return;
       this.positionMs = positionMs;
@@ -199,7 +201,7 @@ class ServiceDeck implements NativeDeck {
       const didJustFinish = ended && !this.endedReported;
       this.endedReported = ended;
       this.cb?.({
-        isLoaded: true, isPlaying: playing, isBuffering: false,
+        isLoaded: true, isPlaying: playing, isBuffering: buffering,
         positionMillis: positionMs, durationMillis: durationMs, didJustFinish,
       });
     } finally {

@@ -288,7 +288,13 @@ export function NowPlayingModal({
   const [loadingLyrics, setLoadingLyrics] = useState(false);
   const showLyrics = panelMode === 'lyrics';
 
+  // The callbacks are re-created inline by the parent on every render. Keeping
+  // them in the dependency list restarted the countdown each time, so the sleep
+  // timer could never fire; a ref keeps the latest function without re-arming.
+  const sleepCbRef = useRef({ onSetVolume, onSleepDuck, onSleepRestore });
+  sleepCbRef.current = { onSetVolume, onSleepDuck, onSleepRestore };
   useEffect(() => {
+    const { onSetVolume, onSleepDuck, onSleepRestore } = sleepCbRef.current;
     if (sleepMinutes <= 0) {
       if (hadSleepRef.current) {
         hadSleepRef.current = false;
@@ -321,7 +327,7 @@ export function NowPlayingModal({
       fadeTimers.forEach(clearTimeout);
       clearTimeout(endTimer);
     };
-  }, [sleepMinutes, engine, onSetVolume, onSleepDuck, onSleepRestore]);
+  }, [sleepMinutes, engine]);
 
   useEffect(() => {
     if (!visible || !track.id) return;

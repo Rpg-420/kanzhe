@@ -779,7 +779,11 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
    */
   @ReactMethod
   fun debugLog(message: String) {
-    Log.i("JamioDebug", message)
+    // Logcat is readable by anyone with adb access, and a release should not
+    // narrate its internals: the bridge stays callable but writes only in dev.
+    if (reactCtx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+      Log.i("JamioDebug", message)
+    }
   }
 
   @ReactMethod
@@ -802,7 +806,17 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
   fun installApk(fileUriOrPath: String, promise: Promise) {
     try {
       val cleanPath = fileUriOrPath.removePrefix("file://")
-      val file = java.io.File(cleanPath)
+      // The path arrives from JS (and therefore from anything that can influence
+      // the update URL): only an .apk inside our own storage is installable, so
+      // this can never be turned into a launcher for an arbitrary file.
+      val file = java.io.File(cleanPath).canonicalFile
+      val roots = listOfNotNull(reactCtx.filesDir, reactCtx.cacheDir, reactCtx.getExternalFilesDir(null))
+        .map { it.canonicalFile }
+      val insideOwnStorage = roots.any { root -> file.path.startsWith(root.path + java.io.File.separator) }
+      if (!file.name.endsWith(".apk") || !insideOwnStorage) {
+        promise.reject("EPERM", "APK must be an .apk inside this app's own storage")
+        return
+      }
       if (!file.exists()) {
         promise.reject("ENOENT", "APK file not found")
         return
@@ -953,6 +967,11 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
   @ReactMethod
   fun audioPlaying(promise: Promise) {
     mainHandler.post { promise.resolve(KanzhePlaybackService.isPlayingNow()) }
+  }
+
+  @ReactMethod
+  fun audioBuffering(promise: Promise) {
+    mainHandler.post { promise.resolve(KanzhePlaybackService.isBufferingNow()) }
   }
 
   @ReactMethod

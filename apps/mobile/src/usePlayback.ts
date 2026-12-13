@@ -692,7 +692,10 @@ export function usePlayback({
             }
             const wasId = engine.current()?.id ?? null;
             const stBefore = engine.getState();
-            if (getAppSettings().autoPlayEndless && stBefore.repeat === 'off' && stBefore.index >= stBefore.queue.length - 1) {
+            // `repeat === 'off'` never held: the engine is built with repeat 'all'
+            // (App.tsx), so endless autoplay could never append anything and the
+            // queue just wrapped around. What matters is that this was the last row.
+            if (getAppSettings().autoPlayEndless && stBefore.index >= stBefore.queue.length - 1) {
               const inQueue = new Set(stBefore.queue.map((q) => q.id));
               const candidates = tracksRef.current.filter((t) => !inQueue.has(t.id)).slice(0, 5);
               for (const c of candidates) engine.enqueue(c);

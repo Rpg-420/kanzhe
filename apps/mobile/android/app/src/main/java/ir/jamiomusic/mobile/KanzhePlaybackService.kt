@@ -289,6 +289,8 @@ class KanzhePlaybackService : MediaSessionService() {
     fun currentPositionMs(): Long = instance?.player?.currentPosition ?: 0L
     fun currentDurationMs(): Long = instance?.player?.duration ?: 0L
     fun isPlayingNow(): Boolean = instance?.player?.isPlaying == true
+    /** True while the player has nothing to play yet (a slow first byte). */
+    fun isBufferingNow(): Boolean = instance?.player?.playbackState == Player.STATE_BUFFERING
     fun hasEnded(): Boolean = instance?.player?.playbackState == Player.STATE_ENDED
 
     /**
