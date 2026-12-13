@@ -79,6 +79,10 @@ async function badgesFor(userId: string): Promise<ListenerBadge[]> {
       playedAt: true,
       track: { select: { artistName: true, duration: true } },
     },
+    // Newest first: the take cap is a bounded read, and without an order the
+    // 5000 rows were an arbitrary (in practice oldest) slice, so a long-time
+    // listener's recent plays never reached the milestone maths.
+    orderBy: { playedAt: 'desc' },
     take: 5000,
   });
 
