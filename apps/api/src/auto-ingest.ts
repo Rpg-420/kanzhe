@@ -124,18 +124,24 @@ export async function ensureAutoIngestJobs(now: Date = new Date()): Promise<numb
     { name: 'auto: monitor', type: 'monitor.alert', payload: undefined, everyMin: 60 },
     { name: 'auto: backup', type: 'backup', payload: undefined, everyMin: 24 * 60 },
   ]) {
-    const exists = await prisma.scheduledJob.findFirst({ where: { type: job.type }, select: { id: true } }).catch(() => null);
-    if (exists) continue;
-    const made = await prisma.scheduledJob
-      .create({
-        data: {
-          name: job.name,
-          type: job.type,
-          payload: job.payload,
-          intervalMinutes: job.everyMin,
-          enabled: true,
-          nextRunAt: new Date(),
-        },
+    // findFirst→create is a race across replicas: two of them could both see
+    // "missing" and seed the same job twice. The advisory lock serialises the
+    // check-and-create exactly like the first-superadmin registration does.
+    const made = await prisma
+      .$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(728313002)`;
+        const exists = await tx.scheduledJob.findFirst({ where: { type: job.type }, select: { id: true } });
+        if (exists) return null;
+        return tx.scheduledJob.create({
+          data: {
+            name: job.name,
+            type: job.type,
+            payload: job.payload,
+            intervalMinutes: job.everyMin,
+            enabled: true,
+            nextRunAt: new Date(),
+          },
+        });
       })
       .catch(() => null);
     if (made) {

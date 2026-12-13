@@ -18,9 +18,10 @@ export interface CatalogueHealth {
   persianTitles: number;
   noLyrics: number;
   noCover: number;
-  neverPlayed: number;
+  /** Rows whose stream was never verified playable (hasMeasuredStream=false). */
+  unverifiedStream: number;
   resolverRows: number;
-  resolverNeverPlayed: number;
+  resolverUnverified: number;
   addedLast24h: number;
   topSources: Array<{ source: string; count: number }>;
 }
@@ -33,9 +34,9 @@ export async function catalogueHealth(): Promise<CatalogueHealth> {
     persianTitles,
     noLyrics,
     noCover,
-    neverPlayed,
+    unverifiedStream,
     resolverRows,
-    resolverNeverPlayed,
+    resolverUnverified,
     addedLast24h,
     bySource,
   ] = await Promise.all([
@@ -52,7 +53,9 @@ export async function catalogueHealth(): Promise<CatalogueHealth> {
     prisma.track.count({ where: { hiddenFromPublic: false, streamUrl: { startsWith: RESOLVER_PREFIX } } }),
     prisma.track.count({ where: { hiddenFromPublic: false, hasMeasuredStream: false, streamUrl: { startsWith: RESOLVER_PREFIX } } }),
     prisma.track.count({ where: { hiddenFromPublic: false, createdAt: { gte: new Date(Date.now() - 86_400_000) } } }),
-    prisma.track.groupBy({ by: ['source'], _count: { source: true }, orderBy: { _count: { source: 'desc' } }, take: 8 }),
+    // Quarantined rows are not part of the public catalogue: counting them
+    // made a source look bigger than what a listener can actually hear.
+    prisma.track.groupBy({ by: ['source'], where: { hiddenFromPublic: false }, _count: { source: true }, orderBy: { _count: { source: 'desc' } }, take: 8 }),
   ]);
 
   return {
@@ -60,9 +63,9 @@ export async function catalogueHealth(): Promise<CatalogueHealth> {
     persianTitles,
     noLyrics,
     noCover,
-    neverPlayed,
+    unverifiedStream,
     resolverRows,
-    resolverNeverPlayed,
+    resolverUnverified,
     addedLast24h,
     topSources: bySource.map((row) => ({ source: row.source, count: row._count.source })),
   };

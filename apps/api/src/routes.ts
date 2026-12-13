@@ -38,6 +38,16 @@ interface HandoffEntry {
 const handoffStateMap = new Map<string, HandoffEntry>();
 const HANDOFF_TTL_MS = 24 * 3600 * 1000;
 
+/**
+ * Zero-hit searches are anonymous and attacker-controllable: each one used to
+ * write a SearchQuery row AND load 500 titles for the suggestion. Both are
+ * remembered for a few minutes per query text, so a flood costs one write and
+ * one candidate read per distinct query instead of one per request.
+ */
+const zeroHitSeenAt = new Map<string, number>();
+const ZERO_HIT_TTL_MS = 5 * 60_000;
+let suggestionTitles: { at: number; titles: string[] } = { at: 0, titles: [] };
+
 function computeWaveformOnce(trackId: string, input: string): Promise<number[]> {
   const running = waveformInFlight.get(trackId);
   if (running) return running;
@@ -445,15 +455,24 @@ export async function registerRoutes(app: FastifyInstance) {
     // A zero-hit query is a product signal: group them in the admin panel and
     // decide which source/artist to add next. Never block the response on it.
     if (tracks.length === 0 && skip === 0) {
-      void prisma.searchQuery.create({ data: { query: raw.slice(0, 200), resultCount: 0 } }).catch(() => {});
+      const now = Date.now();
+      const lastLogged = zeroHitSeenAt.get(raw) ?? 0;
+      if (now - lastLogged > ZERO_HIT_TTL_MS) {
+        if (zeroHitSeenAt.size > 2000) zeroHitSeenAt.clear();
+        zeroHitSeenAt.set(raw, now);
+        void prisma.searchQuery.create({ data: { query: raw.slice(0, 200), resultCount: 0 } }).catch(() => {});
+      }
       // Bounded candidate set: a small install has few titles; a large one gets
       // the closest of the most recently added 500 instead of a full scan.
-      const candidates = await prisma.track.findMany({
-        where: { hiddenFromPublic: false },
-        select: { title: true },
-        take: 500,
-      });
-      const suggestion = suggestCorrection(raw, candidates.map((row) => row.title));
+      if (now - suggestionTitles.at > ZERO_HIT_TTL_MS) {
+        const candidates = await prisma.track.findMany({
+          where: { hiddenFromPublic: false },
+          select: { title: true },
+          take: 500,
+        });
+        suggestionTitles = { at: now, titles: candidates.map((row) => row.title) };
+      }
+      const suggestion = suggestCorrection(raw, suggestionTitles.titles);
       return { tracks: publicTracks(tracks), ...(suggestion ? { suggestion } : {}) };
     }
     return { tracks: publicTracks(tracks) };
@@ -1812,15 +1831,19 @@ async function artistAlbums(artistId: string) {
   });
 
   /** Background stream pre-warm for the next track in queue. */
-  app.post('/api/v1/stream/:id/prefetch', async (req) => {
+  app.post('/api/v1/stream/:id/prefetch', {
+    // One prefetch per upcoming track is the normal rate; warming downloads a
+    // whole upstream file, so a signed-in caller looping over ids needs a cap.
+    config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+  }, async (req) => {
     // Warming downloads a whole upstream file. Anonymous callers could loop over
     // track ids and fill the disk, so the warm is reserved for signed-in listeners;
     // the first real play still warms the cache on demand.
     if (!(await userFromRequest(req))) return { ok: false, warmed: false, reason: 'anonymous' };
     const { id } = req.params as { id: string };
     const { quality = '' } = (req.query ?? {}) as { quality?: string };
-    const track = await prisma.track.findUnique({
-      where: { id },
+    const track = await prisma.track.findFirst({
+      where: { id, hiddenFromPublic: false },
       select: { id: true, streamUrl: true },
     });
     if (!track?.streamUrl) return { ok: false, warmed: false };

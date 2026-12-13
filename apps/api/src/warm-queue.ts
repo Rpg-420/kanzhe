@@ -80,7 +80,9 @@ async function pump(): Promise<void> {
           signal: AbortSignal.timeout(WARM_TIMEOUT_MS),
         });
         await res.body?.cancel().catch(() => undefined);
-        ok = true;
+        // A 429/502/503 answer is not a warm: the route resolved nothing and
+        // marking it done would blacklist the path from ever being retried.
+        ok = res.ok;
       } catch {
         /* a failed warm is a cache miss, nothing more */
       } finally {

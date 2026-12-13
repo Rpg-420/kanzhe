@@ -38,9 +38,9 @@ interface Health {
   persianTitles: number;
   noLyrics: number;
   noCover: number;
-  neverPlayed: number;
+  unverifiedStream: number;
   resolverRows: number;
-  resolverNeverPlayed: number;
+  resolverUnverified: number;
   addedLast24h: number;
   topSources: Array<{ source: string; count: number }>;
 }
@@ -85,8 +85,8 @@ export default function CatalogueHealthPage() {
         ['عنوان فارسی', health.persianTitles, 'سهم محتوای فارسی در کاتالوگ'],
         ['بدون متن', health.noLyrics, 'LRCLIB می‌تواند پر کند'],
         ['بدون کاور', health.noCover, 'آیکون پیش‌فرض نشان داده می‌شود'],
-        ['هرگز پخش‌نشده', health.neverPlayed, 'باید گرم شود'],
-        ['resolver بی‌صدا', health.resolverNeverPlayed, `از ${num(health.resolverRows)} ردیف resolver`],
+        ['استریم تأییدنشده', health.unverifiedStream, 'باید گرم شود'],
+        ['resolver بی‌صدا', health.resolverUnverified, `از ${num(health.resolverRows)} ردیف resolver`],
         ['افزودهٔ ۲۴ ساعت', health.addedLast24h, 'رشد اخیر کاتالوگ'],
       ]
     : [];

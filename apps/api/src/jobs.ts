@@ -167,6 +167,34 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
   }
 }
 
+/**
+ * Lease one run of a job.
+ *
+ * The scheduler's `nextRunAt` claim keeps a job from re-firing on its own, but
+ * nothing kept a manual "run now" from overlapping a scheduled run of the same
+ * job (or a second click while the first was still going). `lastStatus` doubles
+ * as the lease marker: RUNNING means someone owns it, and a RUNNING row whose
+ * lastRunAt is older than the stale window (a crash) can be taken over.
+ */
+async function leaseJobRun(id: string): Promise<boolean> {
+  const stale = new Date(Date.now() - 2 * 3600_000);
+  const res = await prisma.scheduledJob
+    .updateMany({
+      where: {
+        id,
+        OR: [
+          { lastStatus: null },
+          { lastStatus: { not: 'RUNNING' } },
+          { lastRunAt: null },
+          { lastRunAt: { lt: stale } },
+        ],
+      },
+      data: { lastStatus: 'RUNNING', lastRunAt: new Date() },
+    })
+    .catch(() => ({ count: 0 }));
+  return res.count > 0;
+}
+
 /** Run every enabled job whose `nextRunAt` is due. Called by the scheduler tick. */
 export async function runDueJobs(limit = 10): Promise<number> {
   let due;
@@ -189,6 +217,7 @@ export async function runDueJobs(limit = 10): Promise<number> {
       data: { nextRunAt },
     }).catch(() => ({ count: 0 }));
     if (claim.count === 0) continue;
+    if (!(await leaseJobRun(job.id))) continue; // a manual run owns it
     const outcome = await execute(job);
     await prisma.scheduledJob
       .update({
@@ -241,6 +270,8 @@ export async function registerScheduleRoutes(app: FastifyInstance) {
     // Same gate as job creation: a pre-existing backup job must not become a
     // superadmin-only action's escape hatch through the run endpoint.
     if (job.type === 'backup' && user.role !== 'superadmin') return reply.code(403).send({ error: 'اجرای backup فقط برای سوپرادمین است' });
+    // A second click (or a scheduled run of the same job) must not run it twice.
+    if (!(await leaseJobRun(id))) return reply.code(409).send({ error: 'این جاب همین حالا در حال اجراست.' });
     const outcome = await execute(job);
     // A manual run must not move the schedule: rewriting `nextRunAt` here made
     // every "run now" click push the job's cadence out (accumulating drift).

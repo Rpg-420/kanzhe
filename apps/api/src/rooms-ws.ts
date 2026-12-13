@@ -391,7 +391,10 @@ export async function registerRoomWs(app: FastifyInstance) {
       if (setPresence(roomId, userId, online, false)) void broadcastRoom(roomId, false);
     },
   });
-  await app.register(websocket);
+  // 64 KiB is far above any room message (chat line, queue item, seek) and far
+  // below what a socket could otherwise buffer: without a cap one client could
+  // send a giant frame and pin memory for the whole server.
+  await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
   app.get('/api/v1/rooms/ws', { websocket: true }, (socket: import('ws').WebSocket) => {
     let user: AuthedUser | null = null;
     let roomId: string | null = null;
