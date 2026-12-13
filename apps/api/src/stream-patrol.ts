@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { prisma } from './db';
 import { probeStreamDetails } from './lib';
+import { resolutionKeyFor } from './lib/resolution-key';
 import { searchJioSaavn, sourceIdPrefix } from './discover';
 
 /**
@@ -49,10 +50,10 @@ const RESOLVER_PREFIX = '/api/v1/discover/';
 
 /** The direct URL behind a resolver path, when the cache already knows one. */
 async function cachedResolutionFor(streamUrl: string): Promise<string | null> {
-  const query = new URLSearchParams(streamUrl.split('?')[1] ?? '').get('q');
+  const query = resolutionKeyFor(streamUrl);
   if (!query) return null;
   const row = await prisma.streamResolution
-    .findUnique({ where: { query: query.trim().toLowerCase() }, select: { streamUrl: true } })
+    .findUnique({ where: { query }, select: { streamUrl: true } })
     .catch(() => null);
   return row?.streamUrl ?? null;
 }
