@@ -584,6 +584,9 @@ export function usePlayback({
             return;
           }
           failedSkipsRef.current = 0;
+          // The one-retry budget is per load attempt: a track that recovered
+          // must get its retry back for the next time it is played.
+          nativeRetryIdRef.current = null;
           const ms = st.positionMillis ?? 0;
           emitBuffering(Boolean(st.isBuffering && !st.isPlaying));
           const secs = Math.floor(ms / 1000);
