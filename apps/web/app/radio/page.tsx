@@ -55,24 +55,24 @@ export default function RadioIndexPage() {
   }, [data]);
 
   return (
-    <main className="jm-wrap" style={{ paddingBlock: 24 }}>
+    <main className="jm-page" style={{ paddingBlock: 24 }}>
       <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
         <h1 style={sectionTitle}>
           <IconRadio size={20} /> {fa ? 'رادیو کانژه' : 'Kanzhe Radio'}
         </h1>
         <LocaleToggle />
       </header>
-      <p className="jm-muted" style={{ marginTop: -8, marginBottom: 16, fontSize: 13 }}>
+      <p className="jm-page-sub" style={{ marginTop: -8, marginBottom: 16, fontSize: 13 }}>
         {fa ? 'پخش زندهٔ ۲۴ ساعته — پنج ایستگاه، بدون توقف' : 'Live, 24/7 — five stations, no stops'}
       </p>
 
-      {loading && <p className="jm-muted">{fa ? 'در حال بارگذاری…' : 'Loading…'}</p>}
+      {loading && <p className="jm-page-sub">{fa ? 'در حال بارگذاری…' : 'Loading…'}</p>}
       {failed && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}
 
       {!loading && !error && stations.length === 0 && (
-        <p className="jm-muted">
+        <p className="jm-page-sub">
           {fa
             ? 'هنوز ایستگاهی ثبت نشده است. از پنل مدیریت می‌توانید ایستگاه بسازید.'
             : 'No stations yet — create one from the admin panel.'}
@@ -96,7 +96,7 @@ export default function RadioIndexPage() {
                 <p style={{ fontWeight: 700, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {fa ? st.nameFa : st.nameEn}
                 </p>
-                <p className="jm-muted" style={{ margin: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <p className="jm-page-sub" style={{ margin: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {st.currentTrack
                     ? `${st.currentTrack.title} — ${st.currentTrack.artistName}`
                     : fa ? st.subtitleFa : st.subtitleEn}
@@ -120,7 +120,7 @@ export default function RadioIndexPage() {
         })}
       </div>
 
-      <p className="jm-muted" style={{ marginTop: 18, fontSize: 13 }}>
+      <p className="jm-page-sub" style={{ marginTop: 18, fontSize: 13 }}>
         <Link href="/">{fa ? 'بازگشت به خانه' : 'Back home'}</Link>
         {' · '}
         <Link href="/podcasts">{fa ? 'همهٔ پادکست‌ها' : 'All podcasts'}</Link>
