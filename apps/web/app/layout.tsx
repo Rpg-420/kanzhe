@@ -108,6 +108,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const locale = await activeLocale();
+  // Nonce for the inline scripts below (production only; set by middleware.ts).
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
     <html lang={localeTag(locale)} dir={dir(locale)}>
       <body className={vazirmatnVariable.variable}>
@@ -115,7 +117,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             localStorage, which the server cannot read, so an effect alone
             would flash the default palette on every reload; this runs while
             the document is still parsing, ahead of anything painting. */}
-        <script dangerouslySetInnerHTML={{ __html: `try{var m=localStorage.getItem('jm_web_mode');if(m==='oled'||m==='light')document.documentElement.setAttribute('data-theme',m);else{var p=JSON.parse(localStorage.getItem('jm_audio')||'{}');if(p&&p.theme==='oled')document.documentElement.setAttribute('data-theme','oled')}var pal=localStorage.getItem('jm_web_palette');if(pal)document.documentElement.setAttribute('data-palette',pal)}catch(e){}` }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try{var m=localStorage.getItem('jm_web_mode');if(m==='oled'||m==='light')document.documentElement.setAttribute('data-theme',m);else{var p=JSON.parse(localStorage.getItem('jm_audio')||'{}');if(p&&p.theme==='oled')document.documentElement.setAttribute('data-theme','oled')}var pal=localStorage.getItem('jm_web_palette');if(pal)document.documentElement.setAttribute('data-palette',pal)}catch(e){}` }} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
@@ -158,7 +160,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           </BrandingProvider>
         </LocaleProvider>
         {/* Only register the service worker in production; in dev mode, unregister any stale SW so Next.js chunks never mismatch. */}
-        <script dangerouslySetInnerHTML={{ __html: process.env.NODE_ENV === 'production' ? `if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').then(r=>{r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)w.postMessage({type:'SKIP_WAITING'})})})}).catch(()=>{});navigator.serviceWorker.addEventListener('controllerchange',()=>window.location.reload())})}` : `if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister())).catch(()=>{})}` }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: process.env.NODE_ENV === 'production' ? `if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').then(r=>{r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)w.postMessage({type:'SKIP_WAITING'})})})}).catch(()=>{});navigator.serviceWorker.addEventListener('controllerchange',()=>window.location.reload())})}` : `if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister())).catch(()=>{})}` }} />
       </body>
     </html>
   );

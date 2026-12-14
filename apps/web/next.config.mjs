@@ -34,15 +34,15 @@ const nextConfig = {
     return config;
   },
   async headers() {
-    // Next injects an inline bootstrap script, so `'unsafe-inline'` is still
-    // required for script-src; everything else is locked down. The API origin is
-    // same-origin in the Caddy recipe and https/http in dev.
-    // Dev needs `'unsafe-eval'` for React Refresh; production does not, so the
-    // stricter policy is what ships.
+    // In development Next injects HMR scripts outside its own render, so
+    // `'unsafe-inline'` is still required here. Production ships a nonce-based
+    // policy from middleware.ts instead (Next stamps the nonce on its bootstrap
+    // scripts), so this header is dev-only.
     const isDev = process.env.NODE_ENV !== 'production';
     const csp = [
       "default-src 'self'",
-      isDev ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      "script-src-attr 'none'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https:",
       "media-src 'self' data: blob: https: http:",
@@ -62,7 +62,8 @@ const nextConfig = {
     ];
     const embedCsp = [
       "default-src 'self'",
-      isDev ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'" : "script-src 'self' 'unsafe-inline'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      "script-src-attr 'none'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob: https:",
       "media-src 'self' data: blob: https: http:",
@@ -78,7 +79,7 @@ const nextConfig = {
       {
         source: '/((?!embed(?:/|$)).*)',
         headers: [
-          { key: 'Content-Security-Policy', value: csp },
+          ...(isDev ? [{ key: 'Content-Security-Policy', value: csp }] : []),
           { key: 'X-Frame-Options', value: 'DENY' },
           ...baseHeaders,
         ],
@@ -86,7 +87,7 @@ const nextConfig = {
       {
         source: '/embed/:path*',
         headers: [
-          { key: 'Content-Security-Policy', value: embedCsp },
+          ...(isDev ? [{ key: 'Content-Security-Policy', value: embedCsp }] : []),
           ...baseHeaders,
         ],
       },
