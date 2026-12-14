@@ -93,6 +93,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # tauri v2 links against webkitgtk/gtk through pkg-config in its build
+      # script, so a bare runner fails before any of our code is checked.
+      - name: Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libssl-dev pkg-config build-essential
       - name: Cargo check (Tauri shell)
         run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
 
@@ -232,6 +240,14 @@ jobs:
           java-version: 17
       - name: Install
         run: npm ci
+      # The project compiles against compileSdk 35 / build-tools 35.0.0 and the
+      # NDK 26.1.10909125 pinned in android/build.gradle; the runner image ships
+      # none of those exact versions and gradle fails before Kotlin is even seen.
+      - name: Android SDK components
+        run: |
+          SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125"
       - name: Build Android debug APK
         working-directory: apps/mobile/android
         run: |
