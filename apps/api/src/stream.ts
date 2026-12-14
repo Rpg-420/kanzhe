@@ -176,6 +176,8 @@ export async function streamRemote(
   ip: string,
   /** Reports the full object size once the upstream headers arrive. */
   onMeta?: (meta: { totalBytes: number | null }) => void,
+  /** Reports the target that actually served, so a warm fetch can use the same path. */
+  onServed?: (info: { warmUrl: string; warmHeaders: Record<string, string> }) => void,
 ) {
   if (activeStreams >= MAX_CONCURRENT_STREAMS) {
     return reply.code(503).header('retry-after', '5').send({ error: 'too many concurrent streams' });
@@ -277,6 +279,13 @@ export async function streamRemote(
         return reply.code(upstream.status === 200 ? 502 : upstream.status).send({ error: 'upstream sent no body' });
       }
       const source = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
+      // Hand the route the target that actually served: warming the cache from
+      // the stored URL alone would refetch a host that just refused us (Audius),
+      // so the cache never filled for exactly the sources that need the relay.
+      onServed?.({
+        warmUrl: viaRelay ? relayUrl(current.toString()) : current.toString(),
+        warmHeaders: viaRelay ? { ...UPSTREAM_HEADERS, 'x-relay-secret': relaySecret } : { ...UPSTREAM_HEADERS },
+      });
       // Closing the HTTP response on a fatal relay error is what the guard could
       // not do before: the client (and any proxy) kept the socket open.
       const onFatal = () => {
@@ -295,6 +304,10 @@ export async function streamRemote(
     return reply.code(502).send({ error: 'too many redirects' });
   } catch (err) {
     release();
+    // A silent 502 made one incident undiagnosable: log the host and reason.
+    let host = rawUrl;
+    try { host = new URL(rawUrl).host; } catch { /* keep the raw value */ }
+    console.warn(`[stream] ${host} failed${viaRelay ? ' (via relay)' : ''}:`, (err as Error)?.name, (err as Error)?.message);
     throw err;
   }
 }
@@ -383,17 +396,16 @@ export function registerStreamRoutes(app: FastifyInstance) {
         void prisma.track
           .update({ where: { id: trackId }, data: { qualityBitrate: kbps } })
           .catch(() => {});
+      }, ({ warmUrl, warmHeaders }) => {
+        if (wantsDownload || bumpStreamPlayCount(cacheKey) < 2) return;
+        // Warm the same target that served: the stored URL alone 403s for a
+        // host that needs the relay, so the cache never filled for those.
+        void warmDirectAudioCache(cacheKey, warmUrl, warmHeaders, 'mp3');
       });
       // Serving the bytes is the only honest proof a stream works: a resolver row
       // stays unmeasured until this happens, and the flag is written here rather
       // than guessed by an import path.
       if (reply.statusCode < 400) {
-        if (!wantsDownload && bumpStreamPlayCount(cacheKey) >= 2) {
-          // Same User-Agent the live relay used: several of the third-party hosts
-          // reject the default undici UA, so a warm fetch without it silently
-          // 403'd and the cache never filled.
-          void warmDirectAudioCache(cacheKey, url, { ...UPSTREAM_HEADERS }, 'mp3');
-        }
         void prisma.track
           .update({ where: { id: trackId }, data: { hasMeasuredStream: true, lastProbedAt: new Date() } })
           .catch(() => {});
