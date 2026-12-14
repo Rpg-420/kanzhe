@@ -64,8 +64,13 @@ const expected = { kind: 'tracks.bulk-delete', hash: payloadHash('{"ids":["a"]}'
 
 test('an APPROVED approval decided by someone else passes', () => {
   assert.deepEqual(checkApprovalForExecution(approved, 'requester', expected), { ok: true });
-  // A third admin may execute too; only the approver is barred from executing.
-  assert.deepEqual(checkApprovalForExecution(approved, 'third-admin', expected), { ok: true });
+});
+
+test('only the requester may execute the approved plan', () => {
+  // Any admin with the approvalId used to be able to run it and appear as the
+  // actor while the requester never acted.
+  const out = checkApprovalForExecution(approved, 'third-admin', expected);
+  assert.equal(out.ok, false);
 });
 
 test('execution is refused when the caller is the approver', () => {

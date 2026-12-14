@@ -20,7 +20,7 @@ import { GENRES, GENRE_LANGS, FINGLISH_LABELS, genreLabel, genrePages, genreQuer
 import { enqueueWarm } from './warm-queue';
 import { mirrorCover, resolveAndMirrorCover } from './covers';
 import { slugify, probeStream, publicTrack, why } from './lib';
-import { buildTrackSearchText } from './lib/search-core';
+import { buildTrackSearchText, foldConsonants } from './lib/search-core';
 import { userFromRequest } from './auth';
 import { requirePermission } from './acl';
 import { resolveOrCreateArtist } from './lib/artist-match';
@@ -827,6 +827,7 @@ export async function registerDiscoverRoutes(
         hasMeasuredStream: measured,
         syncedLyrics: lrc?.syncedLyrics ?? null,
         searchText,
+        searchFold: foldConsonants(`${title} ${artist}`),
       },
     });
 
@@ -989,6 +990,7 @@ export async function registerDiscoverRoutes(
         sourceId: candidateSourceId,
         hasMeasuredStream: albumMeasured,
         searchText: buildTrackSearchText(title, artistRow.name),
+        searchFold: foldConsonants(`${title} ${artistRow.name}`),
       },
     });
     imported += 1;
@@ -1091,6 +1093,7 @@ export async function registerDiscoverRoutes(
           sourceId: candidateSourceId,
           hasMeasuredStream: true,
           searchText: buildTrackSearchText(title, canonicalArtist.name),
+          searchFold: foldConsonants(`${title} ${canonicalArtist.name}`),
         },
       });
       imported += 1;
@@ -1155,6 +1158,7 @@ export async function registerDiscoverRoutes(
             sourceId: candidateSourceId,
             hasMeasuredStream: false,
             searchText: buildTrackSearchText(title, artistRow.name),
+            searchFold: foldConsonants(`${title} ${artistRow.name}`),
           },
         });
         imported += 1;
@@ -1921,6 +1925,7 @@ export async function registerDiscoverRoutes(
             sourceId: candidateSourceId,
             hasMeasuredStream: !finalStreamUrl.startsWith('/api/v1/discover/'),
             searchText: buildTrackSearchText(title, artistRow.name),
+            searchFold: foldConsonants(`${title} ${artistRow.name}`),
           },
         });
         imported += 1;
@@ -2697,6 +2702,7 @@ export async function registerDiscoverRoutes(
             source: it.source,
             hasMeasuredStream: false,
             searchText: buildTrackSearchText(it.title, artistRow?.name ?? it.artist),
+            searchFold: foldConsonants(`${it.title} ${artistRow?.name ?? it.artist}`),
           },
           select: { id: true },
         });

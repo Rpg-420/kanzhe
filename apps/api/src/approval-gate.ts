@@ -94,6 +94,12 @@ export function checkApprovalForExecution(
   if (approval.requestedBy === approver) {
     return { ok: false, error: 'نمی‌توانید درخواست خودتان را تأیید کنید.' };
   }
+  // The proposer is the one who runs it: otherwise any admin holding a valid
+  // approvalId could execute a plan someone else described and be the actor in
+  // the audit trail while the requester never acted.
+  if (approval.requestedBy !== requesterId) {
+    return { ok: false, error: 'فقط درخواست‌دهنده می‌تواند تأییدیه را اجرا کند.' };
+  }
   if (payloadHash(approval.payload) !== expected.hash) {
     return { ok: false, error: 'طرح عملیات تغییر کرده است؛ تأییدیه تازه لازم است.' };
   }
