@@ -157,20 +157,32 @@ export function NowPlayingBar({
                 <Ionicons name={liked ? 'heart' : 'heart-outline'} size={20} color={liked ? theme.danger : theme.muted} />
               </Pressable>
             )}
-            {/* Transport: fixed physical order in every language and direction —
-                previous on the left, next on the right, each with the glyph and
-                the handler that match. Swapping handlers by language made the
-                next-looking button go back (reported on the test phone). */}
+            {/* Transport: the RIGHT button is always "next" (the owner's rule).
+                `direction` is iOS-only, so on Android an RTL container still lays
+                a `row` out right-to-left: the children are mirrored for fa and
+                every button keeps the glyph that matches its handler. */}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.sm }}>
-              <Pressable
-                accessibilityLabel={lang === 'fa' ? 'قبلی' : 'Previous'}
-                accessibilityRole="button"
-                hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-                onPress={handlePrev}
-                style={styles.iconBtn}
-              >
-                <Ionicons name="play-skip-back" size={20} color={theme.fg} />
-              </Pressable>
+              {isRTL ? (
+                <Pressable
+                  accessibilityLabel={lang === 'fa' ? 'بعدی' : 'Next'}
+                  accessibilityRole="button"
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                  onPress={handleNext}
+                  style={styles.iconBtn}
+                >
+                  <Ionicons name="play-skip-forward" size={20} color={theme.fg} />
+                </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityLabel={lang === 'fa' ? 'قبلی' : 'Previous'}
+                  accessibilityRole="button"
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                  onPress={handlePrev}
+                  style={styles.iconBtn}
+                >
+                  <Ionicons name="play-skip-back" size={20} color={theme.fg} />
+                </Pressable>
+              )}
               <Pressable
                 accessibilityLabel={playing && isBuffering ? m.preparingStream : playing ? 'Pause' : 'Play'}
                 accessibilityRole="button"
@@ -189,15 +201,27 @@ export function NowPlayingBar({
                   <Ionicons name={playing ? 'pause' : 'play'} size={22} color={theme.onAccent} />
                 )}
               </Pressable>
-              <Pressable
-                accessibilityLabel={lang === 'fa' ? 'بعدی' : 'Next'}
-                accessibilityRole="button"
-                hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
-                onPress={handleNext}
-                style={styles.iconBtn}
-              >
-                <Ionicons name="play-skip-forward" size={20} color={theme.fg} />
-              </Pressable>
+              {isRTL ? (
+                <Pressable
+                  accessibilityLabel={lang === 'fa' ? 'قبلی' : 'Previous'}
+                  accessibilityRole="button"
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+                  onPress={handlePrev}
+                  style={styles.iconBtn}
+                >
+                  <Ionicons name="play-skip-back" size={20} color={theme.fg} />
+                </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityLabel={lang === 'fa' ? 'بعدی' : 'Next'}
+                  accessibilityRole="button"
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+                  onPress={handleNext}
+                  style={styles.iconBtn}
+                >
+                  <Ionicons name="play-skip-forward" size={20} color={theme.fg} />
+                </Pressable>
+              )}
             </View>
           </View>
         </Pressable>

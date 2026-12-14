@@ -619,8 +619,8 @@ export function NowPlayingModal({
               {lang === 'fa' ? 'برای تعویض آهنگ به چپ یا راست بکشید' : 'Swipe left or right to skip'}
             </Text>
             <View style={[styles.carControls, { flexDirection: 'row' }]}>
-              <Pressable onPress={handlePrev} style={styles.carBtn}>
-                <Ionicons name="play-skip-back" size={38} color={theme.fg} />
+              <Pressable onPress={isRTL ? handleNext : handlePrev} style={styles.carBtn}>
+                <Ionicons name={isRTL ? 'play-skip-forward' : 'play-skip-back'} size={38} color={theme.fg} />
               </Pressable>
               <Pressable onPress={() => {
                 if (playing) { engine.pause(); return; }
@@ -633,8 +633,8 @@ export function NowPlayingModal({
                   <Ionicons name={playing ? 'pause' : 'play'} size={44} color={theme.onAccent} />
                 )}
               </Pressable>
-              <Pressable onPress={handleNext} style={styles.carBtn}>
-                <Ionicons name="play-skip-forward" size={38} color={theme.fg} />
+              <Pressable onPress={isRTL ? handlePrev : handleNext} style={styles.carBtn}>
+                <Ionicons name={isRTL ? 'play-skip-back' : 'play-skip-forward'} size={38} color={theme.fg} />
               </Pressable>
             </View>
           </View>
@@ -846,6 +846,9 @@ export function NowPlayingModal({
             </View>
           </View>
 
+          {/* direction is iOS-only: on Android an RTL container lays `row` out
+              right-to-left, so the children are mirrored for fa to keep the
+              RIGHT button as "next". */}
           <View style={[styles.controlsRow, { flexDirection: 'row' }]}>
             {track.id.startsWith('pod-') ? (
               <Pressable accessibilityLabel="-15s" onPress={() => onSeekTo(Math.max(0, clock.positionMs - 15_000))} style={styles.secondaryIcon}>
@@ -857,8 +860,8 @@ export function NowPlayingModal({
                 <Ionicons name="shuffle" size={22} color={shuffle ? theme.accent : theme.muted} />
               </Pressable>
             )}
-            <Pressable accessibilityLabel={tr('previous')} onPress={handlePrev} style={styles.transportBtn}>
-              <Ionicons name="play-skip-back" size={30} color={theme.fg} />
+            <Pressable accessibilityLabel={isRTL ? tr('next') : tr('previous')} onPress={isRTL ? handleNext : handlePrev} style={styles.transportBtn}>
+              <Ionicons name={isRTL ? 'play-skip-forward' : 'play-skip-back'} size={30} color={theme.fg} />
             </Pressable>
             <Pressable
               accessibilityLabel={playing ? tr('pause') : tr('play')}
@@ -875,8 +878,8 @@ export function NowPlayingModal({
                 <Ionicons name={playing ? 'pause' : 'play'} size={32} color={theme.onAccent} />
               )}
             </Pressable>
-            <Pressable accessibilityLabel={tr('next')} onPress={handleNext} style={styles.transportBtn}>
-              <Ionicons name="play-skip-forward" size={30} color={theme.fg} />
+            <Pressable accessibilityLabel={isRTL ? tr('previous') : tr('next')} onPress={isRTL ? handlePrev : handleNext} style={styles.transportBtn}>
+              <Ionicons name={isRTL ? 'play-skip-back' : 'play-skip-forward'} size={30} color={theme.fg} />
             </Pressable>
             {track.id.startsWith('pod-') ? (
               <Pressable accessibilityLabel="+30s" onPress={() => onSeekTo(Math.min(totalMs, clock.positionMs + 30_000))} style={styles.secondaryIcon}>
