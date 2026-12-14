@@ -7,6 +7,7 @@ import { AuthScreen } from '../AuthScreen';
 import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import { getAppSettings } from '../settings-store';
+import { verifyKidPin } from '../kid-lock';
 import { useAppLang } from '../i18n';
 import { normalizePersian } from '../persian';
 import { loadRecentHistory, subscribeRecentHistory } from '../recent-history';
@@ -497,15 +498,26 @@ export function SocialProfileScreen({
                   />
                   <Pressable
                     onPress={() => {
-                      if (pinAttempt === getAppSettings().kidPin) {
+                      void (async () => {
                         const target = pendingProfileId;
-                        setPendingProfileId(null);
+                        const result = await verifyKidPin(pinAttempt);
+                        if (result.ok) {
+                          setPendingProfileId(null);
+                          setPinAttempt('');
+                          setPinError('');
+                          onChooseProfile(target);
+                          return;
+                        }
+                        // Say what is left instead of a bare "wrong": the lockout
+                        // after five misses must be visible, not a silent no-op.
+                        const mins = result.lockedForMs ? Math.ceil(result.lockedForMs / 60_000) : 0;
+                        setPinError(
+                          result.lockedForMs
+                            ? (lang === 'fa' ? `تلاش بیش از حد؛ ${mins} دقیقه بعد دوباره` : `Too many tries; retry in ${mins} min`)
+                            : (lang === 'fa' ? `پین نادرست است (${result.left} تلاش باقی مانده)` : `Wrong PIN (${result.left} left)`),
+                        );
                         setPinAttempt('');
-                        setPinError('');
-                        onChooseProfile(target);
-                      } else {
-                        setPinError(lang === 'fa' ? 'پین نادرست است' : 'Wrong PIN');
-                      }
+                      })();
                     }}
                     style={[styles.chip, styles.chipActive]}
                   >

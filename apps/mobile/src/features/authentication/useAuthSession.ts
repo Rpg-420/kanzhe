@@ -243,8 +243,14 @@ export function useAuthSession({
         if (cancelled) return;
         const list = Array.isArray(data.profiles) ? data.profiles : [];
         setProfiles(list);
+        // The chosen profile is remembered across restarts. Without this the app
+        // always fell back to the default profile, so a kid-mode profile was
+        // simply left behind by killing the app.
+        const savedId = await SecureStore.getItemAsync(PROFILE_KEY).catch(() => null);
+        if (cancelled) return;
         setProfileId((current) => {
           if (current && list.some((p) => p.id === current)) return current;
+          if (savedId && list.some((p) => p.id === savedId)) return savedId;
           return list.find((p) => p.isDefault)?.id ?? list[0]?.id ?? null;
         });
       } catch { /* profile picker is optional; playback stays anonymous-capable */ }
