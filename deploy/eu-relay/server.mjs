@@ -1,4 +1,6 @@
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
@@ -8,6 +10,18 @@ const SECRET = process.env.EU_RELAY_SECRET || '';
 const PORT = Number(process.env.PORT || 4002);
 
 const ALLOWED_SUFFIXES = [
+  // Catalogue APIs the API host cannot reach from Iran (Cloudflare 403 / no route).
+  'api.audius.co',
+  'audius.co',
+  '.audius.co',
+  '.audiuscontent.com',
+  'discoveryprovider.audius.co',
+  'saavn.dev',
+  'api.deezer.com',
+  'itunes.apple.com',
+  'musicbrainz.org',
+  'lrclib.net',
+  'theaudiodb.com',
   '.googlevideo.com',
   'googlevideo.com',
   '.sndcdn.com',
@@ -24,12 +38,47 @@ const ALLOWED_SUFFIXES = [
 
 const ytCache = new Map(); // key -> { url, headers, exp }
 
+/**
+ * The resolved-URL cache used to live only in memory, so every relay restart
+ * (deploy, reboot) sent the API back to a 7–15 s yt-dlp resolve for every track.
+ * Persist it next to the service and reload at boot: a warm entry answers in
+ * well under a second.
+ */
+const CACHE_FILE = process.env.CACHE_FILE || '/var/lib/jamio-eu-relay/yt-cache.json';
+let saveTimer = null;
+function loadCache() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+    const now = Date.now();
+    for (const [k, v] of Object.entries(raw)) {
+      if (v && typeof v.url === 'string' && Number(v.exp) > now) ytCache.set(k, v);
+    }
+    console.log(`yt-cache: loaded ${ytCache.size} live entries`);
+  } catch { /* first boot, or no cache yet */ }
+}
+function scheduleSave() {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try {
+      fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
+      const now = Date.now();
+      const out = {};
+      for (const [k, v] of ytCache) if (v && v.exp > now) out[k] = v;
+      fs.writeFileSync(CACHE_FILE, JSON.stringify(out));
+    } catch { /* cache is best-effort */ }
+  }, 1500);
+  saveTimer.unref?.();
+}
+loadCache();
+
 function cachePut(key, value) {
   if (ytCache.size >= 500) {
     const oldest = ytCache.keys().next().value;
     if (oldest !== undefined) ytCache.delete(oldest);
   }
   ytCache.set(key, value);
+  scheduleSave();
 }
 
 function isAllowedHost(hostname) {
@@ -37,16 +86,51 @@ function isAllowedHost(hostname) {
   return ALLOWED_SUFFIXES.some((s) => (s.startsWith('.') ? h.endsWith(s) : h === s));
 }
 
-async function resolveYt(target) {
-  const cached = ytCache.get(target);
-  if (cached && cached.exp > Date.now()) return cached;
+/**
+ * YouTube answers bursts with its bot-check, and one resolve is a ~7s yt-dlp
+ * run. Running every request at once is what turned a warm cache into a stream
+ * of 502s, so resolutions queue behind at most RESOLVE_CONCURRENCY workers and
+ * retry once before failing.
+ */
+const RESOLVE_CONCURRENCY = Number(process.env.RESOLVE_CONCURRENCY || 2);
+let resolveActive = 0;
+const resolveWaiters = [];
+async function withResolveSlot(fn) {
+  if (resolveActive >= RESOLVE_CONCURRENCY) {
+    await new Promise((resolve) => resolveWaiters.push(resolve));
+  }
+  resolveActive += 1;
+  try {
+    return await fn();
+  } finally {
+    resolveActive -= 1;
+    const next = resolveWaiters.shift();
+    if (next) next();
+  }
+}
+
+async function runYtdlp(target) {
   const { stdout } = await execFileAsync(
     '/usr/local/bin/yt-dlp',
     ['--dump-json', '--no-playlist', '--no-warnings', '--js-runtimes', 'node', '-f', 'bestaudio[ext=m4a]/bestaudio', target],
-    { timeout: 25_000, maxBuffer: 4 * 1024 * 1024 },
+    { timeout: 45_000, maxBuffer: 4 * 1024 * 1024 },
   );
   const firstLine = stdout.trim().split(/\r?\n/)[0];
-  const d = JSON.parse(firstLine);
+  return JSON.parse(firstLine);
+}
+
+async function resolveYt(target) {
+  const cached = ytCache.get(target);
+  if (cached && cached.exp > Date.now()) return cached;
+  let d = null;
+  for (let attempt = 0; attempt < 2 && !d; attempt += 1) {
+    try {
+      d = await withResolveSlot(() => runYtdlp(target));
+    } catch {
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 1200));
+    }
+  }
+  if (!d) throw new Error('resolve failed');
   if (!d?.url) throw new Error('no url');
   const entry = {
     url: d.url,
@@ -57,16 +141,41 @@ async function resolveYt(target) {
   return entry;
 }
 
+/**
+ * Stream a resolved media URL through to the caller.
+ *
+ * The old version passed `AbortSignal.timeout(20_000)` to fetch, which is a
+ * deadline on the WHOLE body: any track that took longer than 20 seconds to
+ * transfer was cut mid-file. Every cached copy built from that stream was a
+ * truncated m4a (858 KB instead of ~3 MB) and every download of it died with
+ * HTTP/2 PROTOCOL_ERROR. Only the wait for RESPONSE HEADERS may time out; a
+ * body is bounded by an idle watchdog instead.
+ */
+const HEADER_TIMEOUT_MS = 25_000;
+const BODY_IDLE_TIMEOUT_MS = 90_000;
+
 async function pipeTarget(targetUrl, extraHeaders, req, res) {
   const fwdHeaders = { ...extraHeaders };
   if (typeof req.headers.range === 'string') fwdHeaders.Range = req.headers.range;
-  const upstream = await fetch(targetUrl, {
-    headers: fwdHeaders,
-    redirect: 'follow',
-    signal: AbortSignal.timeout(20_000),
-  });
+  const controller = new AbortController();
+  const headerTimer = setTimeout(() => controller.abort(), HEADER_TIMEOUT_MS);
+  let upstream;
+  try {
+    upstream = await fetch(targetUrl, {
+      headers: fwdHeaders,
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(headerTimer);
+  }
   const outHeaders = {};
+  // undici decompresses the body but keeps the ORIGINAL content-length header.
+  // Forwarding that pair truncates every gzip response at the compressed size
+  // (Apple RSS: 13778 of 113788 bytes -> "Unterminated string in JSON").
+  const encoded = (upstream.headers.get('content-encoding') ?? '').toLowerCase();
   for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+    if (h === 'content-length' && encoded) continue;
     const val = upstream.headers.get(h);
     if (val) outHeaders[h] = val;
   }
@@ -76,11 +185,25 @@ async function pipeTarget(targetUrl, extraHeaders, req, res) {
     return;
   }
   const nodeStream = Readable.fromWeb(upstream.body);
+  let idle = setTimeout(onIdle, BODY_IDLE_TIMEOUT_MS);
+  function onIdle() {
+    controller.abort();
+    nodeStream.destroy(new Error('upstream idle'));
+    res.end();
+  }
+  nodeStream.on('data', () => {
+    clearTimeout(idle);
+    idle = setTimeout(onIdle, BODY_IDLE_TIMEOUT_MS);
+  });
   nodeStream.on('error', () => {
+    clearTimeout(idle);
     if (!res.headersSent) res.writeHead(502);
     res.end();
   });
+  nodeStream.on('end', () => clearTimeout(idle));
   req.on('close', () => {
+    clearTimeout(idle);
+    controller.abort();
     nodeStream.destroy();
   });
   nodeStream.pipe(res);
