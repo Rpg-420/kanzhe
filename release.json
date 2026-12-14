@@ -1,11 +1,11 @@
 {
-  "versionCode": 98,
-  "versionName": "0.9.25",
+  "versionCode": 101,
+  "versionName": "0.9.28",
   "apkUrl": "https://kanzhe.ir/downloads/jamio-mobile.apk",
   "apkUrl32": "https://kanzhe.ir/downloads/jamio-mobile-v7a.apk",
   "apkUrlUniversal": "https://kanzhe.ir/downloads/jamio-mobile-universal.apk",
-  "sha256": "be0b861a8d735c8f41185921754674f794023022de99e1e006efbe947a97b8ed",
-  "sizeBytes": 22547292,
-  "notes": "بعد از باز شدن دوبارهٔ اپ، ردیف UI با ترک در حال پخش هم‌تراز می‌شود: صف ذخیره‌شده وقتی ردیف سرویس را دارد اعمال می‌شود، ردیف جاری در snapshot ذخیره می‌شود، و ذخیره تا پایان restore خاموش است.",
-  "publishedAt": "2026-12-13T18:13:31.067Z"
+  "sha256": "b2081d081972b9af1fbaf1774378affd20832c99e4d918f171c852f72197ef5b",
+  "sizeBytes": 22567084,
+  "notes": "پخش پایدارتر: وضعیت بافر واقعی، تایمر خواب، پخش بی‌پایان؛ دانلودها و نصب امن‌تر؛ تنظیم شبکه فقط HTTPS در نسخهٔ انتشار",
+  "publishedAt": "2026-12-14T00:15:17.911Z"
 }
