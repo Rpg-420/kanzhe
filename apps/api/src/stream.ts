@@ -169,18 +169,24 @@ function guarded(source: Readable, onFatal: () => void): { stream: Transform; st
   return { stream, stop: () => clearTimeout(timer) };
 }
 
-/** Parses `bytes=start-end` (either side optional) into a closed window. */
-function parseRangeWindow(header: string | undefined, total: number): { start: number; end: number } | null {
+/** Parses `bytes=start-end` (either side optional) into a closed window.
+ *  `total` may be unknown (a chunked upstream): then an open-ended range cannot
+ *  be sliced, but a bounded one still can, and Content-Range reports `*`. */
+function parseRangeWindow(header: string | undefined, total: number | null): { start: number; end: number | null } | null {
   const m = /^bytes=(\d*)-(\d*)$/.exec((header ?? '').trim());
   if (!m) return null;
   const [, a, b] = m;
   if (!a && !b) return null;
-  let start = a ? Number(a) : Math.max(0, total - Number(b));
-  let end = b ? Number(b) : total - 1;
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
-  if (!a && b) end = total - 1;
-  if (start > end || start >= total) return null;
-  return { start, end: Math.min(end, total - 1) };
+  if (!a && b) {
+    if (!total) return null; // a suffix range needs the size
+    const start = Math.max(0, total - Number(b));
+    return { start, end: total - 1 };
+  }
+  const start = Number(a);
+  if (!Number.isFinite(start)) return null;
+  const end = b ? Number(b) : total ? total - 1 : null;
+  if (end !== null && (start > end || (total !== null && start >= total))) return null;
+  return { start, end: end !== null && total ? Math.min(end, total - 1) : end };
 }
 
 export async function streamRemote(
@@ -297,18 +303,19 @@ export async function streamRemote(
       // route then streamed a 142 MB file for a 1 KB request (measured three
       // times on an Audius track, ~46 s each). Slice the window ourselves and
       // stop reading once it is served.
-      const total = rangeTotal > 0 ? rangeTotal : declared;
-      const window = rangeHeader && upstream.status === 200 && total > 0 ? parseRangeWindow(rangeHeader, total) : null;
+      const total = rangeTotal > 0 ? rangeTotal : declared > 0 ? declared : null;
+      const window = rangeHeader && upstream.status === 200 ? parseRangeWindow(rangeHeader, total) : null;
       const body: Readable = window
         ? Readable.from((async function* () {
+            const last = window.end;
             let pos = 0;
             for await (const chunk of source as AsyncIterable<Buffer>) {
               const chunkStart = pos;
               pos += chunk.length;
               const from = Math.max(0, window.start - chunkStart);
-              const to = Math.min(chunk.length, window.end - chunkStart + 1);
+              const to = last === null ? chunk.length : Math.min(chunk.length, last - chunkStart + 1);
               if (from < to) yield chunk.subarray(from, to);
-              if (pos > window.end) return;
+              if (last !== null && pos > last) return;
             }
           })())
         : source;
@@ -335,8 +342,8 @@ export async function streamRemote(
         ? {
             'content-type': contentType,
             'accept-ranges': 'bytes',
-            'content-range': `bytes ${window.start}-${window.end}/${total}`,
-            'content-length': String(window.end - window.start + 1),
+            'content-range': `bytes ${window.start}-${window.end ?? ''}/${total ?? '*'}`,
+            ...(window.end !== null ? { 'content-length': String(window.end - window.start + 1) } : {}),
           }
         : relayHeaders(upstream, contentType);
       return reply.code(window ? 206 : upstream.status).headers(headers).send(body.pipe(guard.stream));
