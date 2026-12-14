@@ -282,19 +282,17 @@ export async function createBackup(): Promise<{ file: string; bytes: number; cou
   const file = path.join(BACKUP_DIR, name);
   const plainPath = `${file}.tmp`;
   const restorable = Boolean(key);
+  // Counts are tallied from the rows actually written (see below) so the header
+  // can never disagree with the data it describes when the DB changes mid-backup.
   const counts: Record<string, number> = {};
-
-  for (const [, table] of BACKUP_TABLES) {
-    const delegate = DELEGATES[table] as TableDelegate | undefined;
-    counts[table] = delegate ? await delegate.count() : 0;
-  }
+  for (const [, table] of BACKUP_TABLES) counts[table] = 0;
 
   // ── plaintext pass: one table at a time, straight to disk ────────────────
   const plain = fs.createWriteStream(plainPath, { encoding: 'utf8' });
   try {
     await writeChunk(
       plain,
-      `{"version":${BACKUP_VERSION},"createdAt":${JSON.stringify(createdAt)},"encrypted":${Boolean(key)},"restorable":${restorable},"counts":${JSON.stringify(counts)},"data":{`,
+      `{"version":${BACKUP_VERSION},"createdAt":${JSON.stringify(createdAt)},"encrypted":${Boolean(key)},"restorable":${restorable},"data":{`,
     );
     let firstTable = true;
     for (const [, table] of BACKUP_TABLES) {
@@ -309,11 +307,12 @@ export async function createBackup(): Promise<{ file: string; bytes: number; cou
           const safe = scrub(table, row, key);
           await writeChunk(plain, `${firstRow ? '' : ','}${JSON.stringify(safe)}`);
           firstRow = false;
+          counts[table] = (counts[table] ?? 0) + 1;
         }
       }
       await writeChunk(plain, ']');
     }
-    await writeChunk(plain, '}}');
+    await writeChunk(plain, `},"counts":${JSON.stringify(counts)}}`);
   } finally {
     await new Promise<void>((resolve) => plain.end(resolve));
   }
