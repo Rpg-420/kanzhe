@@ -50,7 +50,10 @@ const extFor = (contentType: string, url: string): string => {
 /** True when the URL already points at this server's cover store. */
 export const isLocalCover = (url: string | null | undefined): boolean => Boolean(url && COVER_PATH_RE.test(url));
 
-const COVER_PROXY_HOSTS = ['.ytimg.com', '.ggpht.com', '.scdn.co', '.spotifycdn.com'];
+// Hosts this deployment cannot reach directly (blocked or no route from Iran) but
+// the EU relay can: their covers go straight to the relay instead of waiting out
+// a doomed direct attempt first. rjassets.com is Radio Javan's artwork CDN.
+const COVER_PROXY_HOSTS = ['.ytimg.com', '.ggpht.com', '.scdn.co', '.spotifycdn.com', '.rjassets.com'];
 const coverProxyCache = new Map<string, string>();
 
 function needsCoverRelay(hostname: string): boolean {
