@@ -783,8 +783,16 @@ export async function registerDiscoverRoutes(
     if (!previewOnly) {
       const isLive = await probeStreamWithin(streamUrl, 10000);
       if (!isLive) {
-        storeStreamUrl = resolverStreamUrl(artist, title);
-        measured = false;
+        // Audius is Cloudflare-blocked from Iran, so this probe lies for it:
+        // the stream route reaches it through the EU relay. Downgrading it to
+        // a YouTube search is what left 2,732 Audius rows resolving to a
+        // random YouTube match instead of the track.
+        if (requestedSource === 'AUDIUS') {
+          measured = false;
+        } else {
+          storeStreamUrl = resolverStreamUrl(artist, title);
+          measured = false;
+        }
       }
     }
 
