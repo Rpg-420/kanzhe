@@ -157,16 +157,16 @@ export function NowPlayingBar({
                 <Ionicons name={liked ? 'heart' : 'heart-outline'} size={20} color={liked ? theme.danger : theme.muted} />
               </Pressable>
             )}
-            {/* Transport: its own row so the arrows follow the reading direction.
-                In RTL the previous/next arrows must mirror the full-screen player —
-                "next" sits on the left with a left-pointing glyph. `row` is mirrored
-                by RN in RTL, so the row is explicitly reversed here. */}
-            <View style={{ flexDirection: isRTL ? 'row-reverse' : 'row', alignItems: 'center', gap: SPACE.sm }}>
+            {/* Transport: fixed physical order in every language and direction —
+                previous on the left, next on the right, each with the glyph and
+                the handler that match. Swapping handlers by language made the
+                next-looking button go back (reported on the test phone). */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.sm }}>
               <Pressable
-                accessibilityLabel={lang === 'fa' ? 'بعدی' : 'Next'}
+                accessibilityLabel={lang === 'fa' ? 'قبلی' : 'Previous'}
                 accessibilityRole="button"
                 hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-                onPress={(lang === 'fa') ? handleNext : handlePrev}
+                onPress={handlePrev}
                 style={styles.iconBtn}
               >
                 <Ionicons name="play-skip-back" size={20} color={theme.fg} />
@@ -190,10 +190,10 @@ export function NowPlayingBar({
                 )}
               </Pressable>
               <Pressable
-                accessibilityLabel={lang === 'fa' ? 'قبلی' : 'Previous'}
+                accessibilityLabel={lang === 'fa' ? 'بعدی' : 'Next'}
                 accessibilityRole="button"
                 hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
-                onPress={(lang === 'fa') ? handlePrev : handleNext}
+                onPress={handleNext}
                 style={styles.iconBtn}
               >
                 <Ionicons name="play-skip-forward" size={20} color={theme.fg} />

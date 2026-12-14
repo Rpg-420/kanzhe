@@ -775,11 +775,14 @@ export async function registerRoutes(app: FastifyInstance) {
           q: { type: 'string', maxLength: 200 },
           limit: { type: 'integer', minimum: 1, maximum: 100 },
           offset: { type: 'integer', minimum: 0 },
+          // 'popular' ranks by follows, then catalogue size: the home shelf used
+          // the alphabetical default and showed the same twelve artists forever.
+          sort: { type: 'string', enum: ['name', 'popular'] },
         },
       },
     },
   }, async (req) => {
-    const { q, limit, offset } = (req.query ?? {}) as { q?: string; limit?: string | number; offset?: string | number };
+    const { q, limit, offset, sort } = (req.query ?? {}) as { q?: string; limit?: string | number; offset?: string | number; sort?: string };
     const take = Math.min(Math.max(Number(limit) || 20, 1), 100);
     const skip = Math.max(Number(offset) || 0, 0);
     const raw = q?.trim();
@@ -803,7 +806,9 @@ export async function registerRoutes(app: FastifyInstance) {
           avatarUrl: true,
           _count: { select: { tracks: true, follows: true } },
         },
-        orderBy: { name: 'asc' },
+        orderBy: sort === 'popular'
+          ? [{ follows: { _count: 'desc' } }, { tracks: { _count: 'desc' } }, { name: 'asc' }]
+          : { name: 'asc' },
         take,
         skip,
       }),

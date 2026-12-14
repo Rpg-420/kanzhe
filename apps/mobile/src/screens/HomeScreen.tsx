@@ -223,7 +223,7 @@ export function HomeScreen({
           if (Array.isArray(d?.playlists)) setSmartPlaylists(d.playlists);
         })
         .catch(() => { }),
-      fetch(apiUrl(`/api/v1/artists?limit=12&${bust}`), { cache: 'no-store' })
+      fetch(apiUrl(`/api/v1/artists?limit=12&sort=popular&${bust}`), { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { artists?: HomeArtistCard[] } | null) => {
           if (Array.isArray(d?.artists)) setArtists(d.artists);

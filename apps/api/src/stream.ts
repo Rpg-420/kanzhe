@@ -169,6 +169,20 @@ function guarded(source: Readable, onFatal: () => void): { stream: Transform; st
   return { stream, stop: () => clearTimeout(timer) };
 }
 
+/** Parses `bytes=start-end` (either side optional) into a closed window. */
+function parseRangeWindow(header: string | undefined, total: number): { start: number; end: number } | null {
+  const m = /^bytes=(\d*)-(\d*)$/.exec((header ?? '').trim());
+  if (!m) return null;
+  const [, a, b] = m;
+  if (!a && !b) return null;
+  let start = a ? Number(a) : Math.max(0, total - Number(b));
+  let end = b ? Number(b) : total - 1;
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  if (!a && b) end = total - 1;
+  if (start > end || start >= total) return null;
+  return { start, end: Math.min(end, total - 1) };
+}
+
 export async function streamRemote(
   reply: FastifyReply,
   rawUrl: string,
@@ -279,6 +293,25 @@ export async function streamRemote(
         return reply.code(upstream.status === 200 ? 502 : upstream.status).send({ error: 'upstream sent no body' });
       }
       const source = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
+      // An upstream that ignores Range answers 200 with the whole object: the
+      // route then streamed a 142 MB file for a 1 KB request (measured three
+      // times on an Audius track, ~46 s each). Slice the window ourselves and
+      // stop reading once it is served.
+      const total = rangeTotal > 0 ? rangeTotal : declared;
+      const window = rangeHeader && upstream.status === 200 && total > 0 ? parseRangeWindow(rangeHeader, total) : null;
+      const body: Readable = window
+        ? Readable.from((async function* () {
+            let pos = 0;
+            for await (const chunk of source as AsyncIterable<Buffer>) {
+              const chunkStart = pos;
+              pos += chunk.length;
+              const from = Math.max(0, window.start - chunkStart);
+              const to = Math.min(chunk.length, window.end - chunkStart + 1);
+              if (from < to) yield chunk.subarray(from, to);
+              if (pos > window.end) return;
+            }
+          })())
+        : source;
       // Hand the route the target that actually served: warming the cache from
       // the stored URL alone would refetch a host that just refused us (Audius),
       // so the cache never filled for exactly the sources that need the relay.
@@ -298,7 +331,15 @@ export async function streamRemote(
       source.on('error', onFatal);
       guard.stream.on('error', onFatal);
       reply.raw.on('close', () => { guard.stop(); source.destroy(); release(); });
-      return reply.code(upstream.status).headers(relayHeaders(upstream, contentType)).send(source.pipe(guard.stream));
+      const headers = window
+        ? {
+            'content-type': contentType,
+            'accept-ranges': 'bytes',
+            'content-range': `bytes ${window.start}-${window.end}/${total}`,
+            'content-length': String(window.end - window.start + 1),
+          }
+        : relayHeaders(upstream, contentType);
+      return reply.code(window ? 206 : upstream.status).headers(headers).send(body.pipe(guard.stream));
     }
     release();
     return reply.code(502).send({ error: 'too many redirects' });
