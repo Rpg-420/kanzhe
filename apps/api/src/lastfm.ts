@@ -15,6 +15,7 @@ import { prisma } from './db';
 import { userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { backoffFor } from './retry';
+import { openSecret, sealSecret } from './lib/secrets';
 
 /** Last.fm links are personal credentials: reads need personal:read. */
 async function lastfmUser(req: { headers: Record<string, string | string[] | undefined> }) {
@@ -222,7 +223,8 @@ export async function flushScrobbles(limit = 25, fetchImpl: FetchLike = fetch): 
       continue;
     }
 
-    const result = await sendScrobble(link.sessionKey, row, fetchImpl);
+    // Rows written before sealing existed are plaintext; openSecret passes them through.
+    const result = await sendScrobble(openSecret(link.sessionKey), row, fetchImpl);
     const attempts = row.attempts + 1;
     if (result.ok) {
       sent += 1;
@@ -309,8 +311,10 @@ export async function registerLastfmRoutes(app: FastifyInstance) {
     }
     await prisma.lastfmLink.upsert({
       where: { userId: user.id },
-      update: { username: session.username, sessionKey: session.sessionKey, enabled: true, lastError: null },
-      create: { userId: user.id, username: session.username, sessionKey: session.sessionKey },
+      // The session key is a bearer credential for the user's Last.fm account:
+      // it gets the same at-rest envelope as TOTP seeds and webhook secrets.
+      update: { username: session.username, sessionKey: sealSecret(session.sessionKey), enabled: true, lastError: null },
+      create: { userId: user.id, username: session.username, sessionKey: sealSecret(session.sessionKey) },
     });
     return { username: session.username };
   });

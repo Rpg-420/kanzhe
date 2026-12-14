@@ -6,11 +6,11 @@ import { isSealed, sealSecret, secretsAtRestEnabled } from '../src/lib/secrets';
  * Seal the credentials already in the database.
  *
  * `sealSecret()` only encrypts what is written *after* `JAMIO_SECRET_KEY` is
- * set: TOTP secrets, webhook signing secrets and the OAuth client secrets /
- * bot token in `Config`. Everything written before that is still plaintext, so
- * this one-shot pass re-writes those rows as `enc:v1:` envelopes. It is
- * idempotent — a sealed row is left alone — and it never prints a value, only
- * counts and key names.
+ * set: TOTP secrets, webhook signing secrets, the OAuth client secrets / bot
+ * token in `Config`, and Last.fm session keys. Everything written before that is
+ * still plaintext, so this one-shot pass re-writes those rows as `enc:v1:`
+ * envelopes. It is idempotent — a sealed row is left alone — and it never prints
+ * a value, only counts and key names.
  *
  *   npx tsx scripts/seal-secrets.ts            # dry run, writes nothing
  *   npx tsx scripts/seal-secrets.ts --apply    # seal in place
@@ -82,6 +82,21 @@ async function main(): Promise<void> {
     scanned: hookRows.length,
     plaintext: hookRows.filter((r) => r.secret && !isSealed(r.secret)).length,
     sealed: hookRows.filter((r) => isSealed(r.secret)).length,
+  });
+
+  // ── LastfmLink.sessionKey: the user's Last.fm bearer key ─────────────────
+  const lastfmRows = await db.lastfmLink.findMany({ select: { userId: true, sessionKey: true } });
+  let _lastfmSealed = 0;
+  for (const row of lastfmRows) {
+    if (isSealed(row.sessionKey)) continue;
+    if (apply) await db.lastfmLink.update({ where: { userId: row.userId }, data: { sessionKey: sealSecret(row.sessionKey) } });
+    _lastfmSealed += 1;
+  }
+  reports.push({
+    label: 'LastfmLink.sessionKey',
+    scanned: lastfmRows.length,
+    plaintext: lastfmRows.filter((r) => !isSealed(r.sessionKey)).length,
+    sealed: lastfmRows.filter((r) => isSealed(r.sessionKey)).length,
   });
 
   console.log(apply ? 'Sealed in place:' : 'Dry run (pass --apply to write):');

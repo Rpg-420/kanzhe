@@ -54,6 +54,7 @@ import { LOCALE, MOBILE_STRINGS, tr } from './strings';
 import { TOUCH_TARGET, useAppTheme, type Theme } from './theme';
 import { ELEVATION, FONT, RADIUS, SPACE, TYPE, typeStyle } from './ui/tokens';
 import type { PositionStore, Store } from './usePlayback';
+import { eqInfo } from './nativeAudio';
 
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
 const SKIP_SECONDS = 15;
@@ -214,6 +215,19 @@ export function NowPlayingModal({
   const canDirectDownload = !track.id.startsWith('dl-') && !track.streamUrl.startsWith('file://');
   const [eqPreset, setEqPreset] = useState<'flat' | 'bass' | 'pop' | 'vocal' | 'classic'>('flat');
   const [eqBands, setEqBands] = useState<number[]>([0, 0, 0, 0, 0]);
+  /** The device's real band frequencies: the effect may have four bands or twelve. */
+  const [eqFreqs, setEqFreqs] = useState<number[]>([]);
+  useEffect(() => {
+    let alive = true;
+    void eqInfo().then((info) => { if (alive && info) setEqFreqs(info.bands.map((b) => b.freqHz)); });
+    return () => { alive = false; };
+  }, []);
+  const eqBandCount = Math.max(eqBands.length, eqFreqs.length, 1);
+  const eqBandLabels = Array.from({ length: eqBandCount }, (_, i) => {
+    const f = eqFreqs[i];
+    if (!f) return EQ_BAND_LABELS[i] ?? `#${i + 1}`;
+    return f >= 1000 ? `${Number((f / 1000).toFixed(1))}k` : `${Math.round(f)}`;
+  });
   const [bassBoost, setBassBoost] = useState(false);
   const [reverbPreset, setReverbPreset] = useState<'none' | 'smallroom' | 'mediumhall' | 'largehall'>('none');
   const [audioRoute, setAudioRoute] = useState<{ route: 'bluetooth' | 'wired' | 'speaker'; name: string; isCarLikely?: boolean }>({
@@ -1098,10 +1112,14 @@ export function NowPlayingModal({
                 ))}
               </View>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6, paddingTop: 4 }}>
-                {EQ_BAND_LABELS.map((label, idx) => {
+                {eqBandLabels.map((label, idx) => {
                   const val = eqBands[idx] ?? 0;
                   const stepBand = (delta: number) => {
-                    const next = eqBands.map((v, i) => (i === idx ? Math.max(-1, Math.min(1, Number((v + delta).toFixed(2)))) : v));
+                    // Pad to the device's band count first: a 5-entry saved profile
+                    // on a device with more bands used to leave the extra bands
+                    // unreachable from this panel.
+                    const base = Array.from({ length: eqBandCount }, (_, i) => eqBands[i] ?? 0);
+                    const next = base.map((v, i) => (i === idx ? Math.max(-1, Math.min(1, Number((v + delta).toFixed(2)))) : v));
                     setEqBands(next);
                     (NativeModules as { JamioMedia?: { setEqualizerBands?: (b: number[]) => void } })
                       .JamioMedia?.setEqualizerBands?.(next);
