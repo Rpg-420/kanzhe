@@ -120,9 +120,13 @@ export async function registerPodcastOfflineRoutes(app: FastifyInstance) {
     if (!show) return reply.code(404).send({ error: 'پادکست یافت نشد.' });
 
     const episodes = await prisma.podcastEpisode.findMany({
-      where: { showId: id },
+      // A quarantined episode's track is unplayable, and the manifest is what
+      // the client downloads: an unbounded list also meant a 500-episode show
+      // loaded every full track row for one pin request.
+      where: { showId: id, OR: [{ track: null }, { track: { hiddenFromPublic: false } }] },
       include: { track: true },
       orderBy: { createdAt: 'desc' },
+      take: 500,
     });
 
     const manifest = buildPodcastOfflineManifest(episodes.map((episode) => ({

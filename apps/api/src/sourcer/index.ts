@@ -442,7 +442,7 @@ export async function runSource(key: string, limit = DEFAULT_LIMIT, deps?: Crawl
         where: {
           source: key,
           status: 'RUNNING',
-          createdAt: { gte: new Date(Date.now() - crawlerTuning.staleRunMs) },
+          updatedAt: { gte: new Date(Date.now() - crawlerTuning.staleRunMs) },
         },
       });
       if (active > 0) return alreadyRunning(`منبع «${key}» در نسخه دیگری در حال اجراست`);
@@ -500,7 +500,8 @@ export async function reapStaleRuns(db: typeof prisma = prisma, now: () => numbe
   const cutoff = new Date(now() - crawlerTuning.staleRunMs);
   try {
     const res = await db.ingestJob.updateMany({
-      where: { status: 'RUNNING', createdAt: { lt: cutoff } },
+      // updatedAt, not createdAt: a long run heartbeats it, a crashed one stops.
+      where: { status: 'RUNNING', updatedAt: { lt: cutoff } },
       data: { status: 'FAILED', message: 'اجرای ناتمام توسط نگهبان ردیف‌های راکد بسته شد' },
     });
     return res.count;
@@ -536,6 +537,15 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
   await reapStaleRuns(db, now);
 
   const ledger = await db.ingestJob.create({ data: { source: key, status: 'RUNNING', message: `limit=${effectiveLimit}` } });
+  // A long crawl outlives the stale-row window (slow host, many probes), and the
+  // watchdog would then declare a live run crashed and free its slot. Touch the
+  // row while the run is alive; updatedAt moves with it (Prisma @updatedAt).
+  const heartbeat = setInterval(() => {
+    void db.ingestJob
+      .update({ where: { id: ledger.id }, data: { itemsCount: saved } })
+      .catch(() => undefined);
+  }, 60_000);
+  (heartbeat as { unref?: () => void }).unref?.();
   let seen = 0;
   let saved = 0;
   let failed = 0;
@@ -720,6 +730,7 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
   // Retry the final write; if every attempt fails the row is left RUNNING and
   // the next run's stale-ledger watchdog closes it. Never lose the run's result.
   const closed = await closeLedger(db, ledger.id, { status, itemsCount: saved, message }, sleep);
+  clearInterval(heartbeat);
   if (!closed) console.warn(`[sourcer] run ${ledger.id} left RUNNING; the stale-row watchdog will close it`);
 
   // Post-run automation, best-effort: close discovery tasks the archive can now

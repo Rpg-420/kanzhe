@@ -363,6 +363,9 @@ export async function registerRoutes(app: FastifyInstance) {
 
   // ── tracks ──────────────────────────────────────────────────────────────
   app.get('/api/v1/tracks', {
+    // The catalogue list is the app's hot path, but it also feeds the warm
+    // resolver queue, so an anonymous loop over it is work amplification.
+    config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
     schema: {
       querystring: {
         type: 'object',
@@ -414,10 +417,12 @@ export async function registerRoutes(app: FastifyInstance) {
       // Take the first resolver-backed rows of the page, not the first rows: the
       // newest imports are usually direct links, so slicing by index warmed
       // nothing at all.
-      const resolverRows = tracks
-        .map((row) => (row as { streamUrl?: string }).streamUrl)
-        .filter((url): url is string => typeof url === 'string' && url.startsWith('/api/v1/discover/'))
-        .slice(0, 4);
+      const resolverRows = skip === 0
+        ? tracks
+          .map((row) => (row as { streamUrl?: string }).streamUrl)
+          .filter((url): url is string => typeof url === 'string' && url.startsWith('/api/v1/discover/'))
+          .slice(0, 4)
+        : [];
       for (const url of resolverRows) enqueueWarm(url);
       return { tracks: publicTracks(tracks), total, limit: take, offset: skip };
     }

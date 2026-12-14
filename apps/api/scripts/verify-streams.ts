@@ -22,7 +22,10 @@ const rows = await prisma.track.findMany({
   where: { hasMeasuredStream: false, streamUrl: { startsWith: 'http' } },
   select: { id: true, streamUrl: true, duration: true },
   take: MAX,
-  orderBy: { createdAt: 'desc' },
+  // Newest-first meant the same window every run: once those rows were measured
+  // (or kept failing), the older ones were never reached. Least-recently-probed
+  // (never probed first) gives every row a turn and backs off failed ones.
+  orderBy: [{ lastProbedAt: { sort: 'asc', nulls: 'first' } }],
 });
 
 console.log(`probing ${rows.length} row(s) with concurrency ${CONCURRENCY}`);

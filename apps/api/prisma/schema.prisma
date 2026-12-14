@@ -345,6 +345,9 @@ model IngestJob {
   itemsCount Int      @default(0)
   message    String?
   createdAt  DateTime @default(now())
+  // Moved by the run's heartbeat: the stale-row watchdog must not mistake a
+  // long, alive crawl for a crashed one (createdAt never changes).
+  updatedAt  DateTime @updatedAt
 
   @@index([source, createdAt])
 }
