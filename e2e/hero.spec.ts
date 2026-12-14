@@ -28,18 +28,19 @@ test('anonymous visitors cannot see admin screens', async ({ page }) => {
 
 test('the player audio element survives client-side navigation', async ({ page }) => {
   await page.goto('/');
-  await page.waitForLoadState('networkidle');
+  // The shell keeps polling the API, so 'networkidle' never settles; the audio
+  // element assertion below already waits for what this test needs.
   const before = page.locator('audio').first();
   await expect(before).toHaveCount(1);
   await before.evaluate((el) => { (el as HTMLAudioElement & { __e2e?: string }).__e2e = 'kept'; });
 
-  // Ctrl+K is the shell's canonical trigger (the header button was dropped when
-  // the palette moved into the shared shell); smoke.spec.ts navigates the same way.
-  await page.keyboard.press('Control+k');
-  const dialog = page.getByRole('dialog', { name: /پالت فرمان|Command palette/ });
-  await dialog.getByRole('combobox').fill('room');
-  await dialog.getByRole('option', { name: /اتاق گوش.?دادن|Listening room/ }).click();
-  await expect(page).toHaveURL(/\/room$/);
+  // Navigate client-side through a stable target: the sidebar link. Driving the
+  // command palette here raced its suggestion list (the option under the click
+  // could be replaced mid-flight); smoke.spec.ts covers the palette itself.
+  await page.getByRole('link', { name: 'اتاق گوش‌دادن' }).first().click();
+  // The dev server compiles /room on first hit; under parallel workers that can
+  // take longer than the default 5s.
+  await expect(page).toHaveURL(/\/room$/, { timeout: 30_000 });
 
   const after = page.locator('audio').first();
   await expect(after).toHaveCount(1);

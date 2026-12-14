@@ -19,17 +19,23 @@ test('home renders and the command palette navigates', async ({ page }) => {
   // The shell renders the brand h1 on desktop and the studio tagline h1 on
   // narrow viewports, so match either rather than one exact string.
   await expect(page.getByRole('heading', { level: 1 }).first()).toContainText(/جامیو موزیک|Jamio Music|استودیو و پخش زنده موسیقی/);
-  await page.waitForLoadState('networkidle');
+  // No 'networkidle': the shell keeps polling the API, so the network never
+  // goes quiet. What this test needs is the palette's keyboard listener, which
+  // only exists after hydration, so wait for a hydrated-only control instead.
+  await expect(page.getByRole('button', { name: 'حساب کاربری و تنظیمات' }).first()).toBeVisible();
 
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: /پالت فرمان|Command palette/ });
   await expect(dialog).toBeVisible();
 
-  // "room" matches the page's href even when the Persian label is shown.
-  await dialog.getByRole('combobox').fill('room');
+  // '/room' matches the page's href and nothing a track search would return,
+  // so the option list cannot shift under the click while suggestions arrive.
+  await dialog.getByRole('combobox').fill('/room');
   await dialog.getByRole('option', { name: /اتاق گوش‌دادن|Listening room/ }).click();
 
-  await expect(page).toHaveURL(/\/room$/);
+  // The dev server compiles /room on first hit; under parallel workers that can
+  // take longer than the default 5s.
+  await expect(page).toHaveURL(/\/room$/, { timeout: 30_000 });
 });
 
 test('search box offers live suggestions and plays one', async ({ page }) => {
@@ -64,7 +70,8 @@ test('search box offers live suggestions and plays one', async ({ page }) => {
   });
 
   await page.goto('/');
-  await page.waitForLoadState('networkidle');
+  // The shell keeps polling the API, so 'networkidle' never settles; the search
+  // box assertion below waits for hydration on its own.
   const search = page.getByRole('combobox', { name: /جست‌وجو|Search/ }).first();
   await search.fill('آزمایشی');
 

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openAuth } from './helpers';
 
 /**
  * The home page must actually HYDRATE.
@@ -41,6 +42,9 @@ test('the home page hydrates and the login form is handled by React', async ({ p
 
   // 3) The login form is intercepted by React, so the password stays out of the
   //    URL. `method="post"` keeps an un-hydrated click from leaking it too.
+  //    The dialog is opened from the header's account button, exactly as a
+  //    visitor would; it is not on the page until then.
+  await openAuth(page);
   const loginForm = page.locator('#auth-heading').locator('xpath=ancestor::section').locator('form').first();
   await loginForm.locator('input[name=email]').fill('hydration@example.test');
   await loginForm.locator('input[name=password]').fill('do-not-leak-me');

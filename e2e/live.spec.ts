@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openAuth } from './helpers';
 
 /**
  * The real happy path — no `page.route()` anywhere in this file.
@@ -61,6 +62,7 @@ test('register → create playlist → share → 404 → sign out, against the l
 
   await test.step('register a unique account and land on the home page logged in', async () => {
     await page.goto(`${WEB}/`);
+    await openAuth(page);
     await expect(registerForm).toBeVisible();
 
     await registerForm.locator('input[name="displayName"]').fill(account.displayName);
@@ -72,7 +74,8 @@ test('register → create playlist → share → 404 → sign out, against the l
     await expect(page.getByText(account.displayName, { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /خروج|Sign out/ })).toBeVisible();
     await expect(registerForm).toBeHidden();
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(/جامیو موزیک|Jamio Music/);
+    await expect(page).toHaveURL(new RegExp(`^${WEB}/?`));
+    await expect(page.locator('h1.jm-home-logo:visible').first()).toBeVisible();
 
     const token = await page.evaluate(() => localStorage.getItem('jm_token'));
     expect(token, 'the register response must be stored as the session token').toBeTruthy();
@@ -160,7 +163,11 @@ test('register → create playlist → share → 404 → sign out, against the l
   await test.step('sign out', async () => {
     await page.goto(`${WEB}/`);
     await page.getByRole('button', { name: /خروج|Sign out/ }).click();
-    await expect(registerForm).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('jm_token'))).toBeNull();
+    // Signing out closes the dialog; reload so the header re-reads the (empty)
+    // session instead of clicking a button that still thinks it is signed in.
+    await page.reload();
+    await openAuth(page);
+    await expect(registerForm).toBeVisible();
   });
 });

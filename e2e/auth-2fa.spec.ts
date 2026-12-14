@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { test, expect } from '@playwright/test';
+import { openAuth } from './helpers';
 
 /**
  * End-to-end 2FA sign-in against a REAL stack (API + built web, no route stubs).
@@ -72,7 +73,8 @@ test('a 2FA account signs in through the two-step form', async ({ page, request 
 
   await page.goto('/');
 
-  // Step 1 — email + password.
+  // Step 1 — email + password, in the dialog the header button opens.
+  await openAuth(page);
   const section = page.locator('#auth-heading').locator('xpath=ancestor::section');
   const loginForm = section.locator('form').first();
   await loginForm.locator('input[name=email]').fill(email);
