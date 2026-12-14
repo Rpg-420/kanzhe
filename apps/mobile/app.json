@@ -2,7 +2,7 @@
   "expo": {
     "name": "Kanzhe Radio",
     "slug": "jamiomusic",
-    "version": "0.9.31",
+    "version": "0.9.34",
     "orientation": "portrait",
     "scheme": [
       "kanzhe",
@@ -24,7 +24,7 @@
     ],
     "android": {
       "package": "ir.jamiomusic.mobile",
-      "versionCode": 104,
+      "versionCode": 107,
       "permissions": [
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_MEDIA_PLAYBACK",

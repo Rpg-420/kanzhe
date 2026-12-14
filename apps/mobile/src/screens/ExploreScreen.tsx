@@ -490,20 +490,21 @@ export function ExploreScreen({
                     accessibilityState={{ selected: active }}
                     accessibilityLabel={genreLabel(g.genre, lang)}
                   >
-                    <View style={{ flexDirection: isRTL ? 'row-reverse' : 'row', alignItems: 'center', gap: 6 }}>
+                    <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6 }}>
                       <View style={[styles.genreDot, { backgroundColor: accent }]} />
-                      {/* The text sits in a wrapper that pins it to the reading edge:
-                          textAlign alone was ignored inside this card on Android
-                          (measured on the test phone: the label and the count both
-                          hugged the left border in an RTL build). */}
-                      <View style={{ flex: 1, alignItems: alignStart === 'right' ? 'flex-end' : 'flex-start' }}>
+                      {/* Pinned to the reading start with flex-start: the row is
+                          direction-aware, so in RTL that is the right edge. textAlign
+                          alone was ignored inside this card on Android (measured on
+                          the test phone: the label and the count hugged the left
+                          border in an RTL build). */}
+                      <View style={{ flex: 1, alignItems: 'flex-start' }}>
                         <Text numberOfLines={1} style={[typeStyle(TYPE.bodyStrong), { textAlign: alignStart, color: theme.fg }]}>
                           {genreLabel(g.genre, lang)}
                         </Text>
                       </View>
                       <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={13} color={accent} />
                     </View>
-                    <View style={{ alignItems: alignStart === 'right' ? 'flex-end' : 'flex-start' }}>
+                    <View style={{ alignItems: 'flex-start' }}>
                       <Text style={[typeStyle(TYPE.micro), { textAlign: alignStart, color: theme.muted }]}>{num(g.count)} {m.tracksUnit}</Text>
                     </View>
                   </Pressable>
