@@ -458,9 +458,22 @@ export async function registerBulkRoutes(app: FastifyInstance) {
       snapshots.push(full as unknown as Record<string, unknown>);
     }
 
-    const deleted = await prisma.$transaction(
-      snapshots.map((row) => prisma.track.delete({ where: { id: row.id as string } })),
-    );
+    let deleted: Array<{ id: string }>;
+    try {
+      deleted = await prisma.$transaction(
+        snapshots.map((row) => prisma.track.delete({ where: { id: row.id as string } })),
+      );
+    } catch (err) {
+      // The approval was consumed for exclusivity, but nothing was deleted:
+      // return it to APPROVED so a failed attempt does not burn the second
+      // person's decision. Best effort only - the delete error matters more.
+      if (consumedApprovalId) {
+        await prisma.approval
+          .updateMany({ where: { id: consumedApprovalId, status: 'CONSUMED' }, data: { status: 'APPROVED' } })
+          .catch(() => undefined);
+      }
+      throw err;
+    }
     const deleteActor = await userFromRequest(req);
     await recordAudits(deleted.map((row) => ({
       actorId: deleteActor?.id,

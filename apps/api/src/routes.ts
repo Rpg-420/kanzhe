@@ -1152,7 +1152,14 @@ async function artistAlbums(artistId: string) {
     const playlists = await prisma.playlist.findMany({
       where: { OR: [{ ownerId: user.id }, { members: { some: { userId: user.id } } }] },
       include: {
-        items: { orderBy: { position: 'asc' }, include: { track: true } },
+        // The list view needs each item's id and a cover, not every track's
+        // metadata: a library of 200 playlists used to load tens of thousands of
+        // full rows just to draw tiles.
+        items: {
+          orderBy: { position: 'asc' },
+          select: { id: true, position: true, track: { select: { id: true, coverUrl: true, hiddenFromPublic: true } } },
+        },
+        _count: { select: { items: true } },
         members: { include: { user: { select: { id: true, displayName: true } } } },
       },
       orderBy: { updatedAt: 'desc' },

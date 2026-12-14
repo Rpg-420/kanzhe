@@ -155,7 +155,9 @@ export async function registerUserRoutes(app: FastifyInstance) {
     return viewer && hasPersonalAccess(viewer) ? viewer : null;
   };
 
-  app.get('/api/v1/users/:id', async (req, reply) => {
+  // Every route below reads thousands of PlayEvent rows per anonymous hit, so
+  // each one carries its own limiter instead of riding the global cap.
+  app.get('/api/v1/users/:id', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const viewer = await viewerOf(req);
     const { id } = req.params as { id: string };
     const user = await prisma.user.findUnique({ where: { id } });
@@ -199,7 +201,7 @@ export async function registerUserRoutes(app: FastifyInstance) {
   });
 
   /** Listener achievement badges (public when showActivity is enabled, or for self). */
-  app.get('/api/v1/users/:id/badges', async (req, reply) => {
+  app.get('/api/v1/users/:id/badges', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const viewer = await viewerOf(req);
     const { id } = req.params as { id: string };
     const user = await prisma.user.findUnique({ where: { id }, select: { id: true, showActivity: true } });
@@ -252,8 +254,12 @@ export async function registerUserRoutes(app: FastifyInstance) {
 
   app.get('/api/v1/users/:id/followers', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+    const viewer = await viewerOf(req);
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, showActivity: true } });
     if (!user) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    // showActivity === false means the user hid their listening activity; who
+    // follows them is the same kind of fact and used to leak anyway.
+    if (!user.showActivity && viewer?.id !== user.id) return { users: [], nextCursor: null, private: true };
     const query = (req.query ?? {}) as Record<string, unknown>;
     const limit = followPageLimit(query.limit);
     if (query.cursor !== undefined && (typeof query.cursor !== 'string' || !query.cursor)) {
@@ -284,8 +290,10 @@ export async function registerUserRoutes(app: FastifyInstance) {
 
   app.get('/api/v1/users/:id/following', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+    const viewer = await viewerOf(req);
+    const user = await prisma.user.findUnique({ where: { id }, select: { id: true, showActivity: true } });
     if (!user) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    if (!user.showActivity && viewer?.id !== user.id) return { users: [], nextCursor: null, private: true };
     const query = (req.query ?? {}) as Record<string, unknown>;
     const limit = followPageLimit(query.limit);
     if (query.cursor !== undefined && (typeof query.cursor !== 'string' || !query.cursor)) {

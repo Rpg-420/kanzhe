@@ -71,7 +71,9 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
       const warm = await warmPendingStreams(Number(payload.warm) || 40).catch(() => ({ warmed: 0, failed: 0, skipped: 0 }));
       const r = await scanStreamHealth({ limit: Number(payload.limit) || 40, onlyUnmeasured: true, autoRepair: true });
       return {
-        status: 'OK',
+        // Dead streams are exactly what the monitor is for: recording the pass
+        // as OK cleared its warning while the problem was still on the board.
+        status: r.dead > 0 ? 'FAILED' : 'OK',
         message: `scanned=${r.scanned} healthy=${r.healthy} dead=${r.dead} unchecked=${r.unchecked} repaired=${r.repaired} warmed=${warm.warmed}`,
       };
     }
