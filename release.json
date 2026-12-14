@@ -1,11 +1,11 @@
 {
-  "versionCode": 101,
-  "versionName": "0.9.28",
+  "versionCode": 102,
+  "versionName": "0.9.29",
   "apkUrl": "https://kanzhe.ir/downloads/jamio-mobile.apk",
   "apkUrl32": "https://kanzhe.ir/downloads/jamio-mobile-v7a.apk",
   "apkUrlUniversal": "https://kanzhe.ir/downloads/jamio-mobile-universal.apk",
-  "sha256": "b2081d081972b9af1fbaf1774378affd20832c99e4d918f171c852f72197ef5b",
-  "sizeBytes": 22567084,
-  "notes": "پخش پایدارتر: وضعیت بافر واقعی، تایمر خواب، پخش بی‌پایان؛ دانلودها و نصب امن‌تر؛ تنظیم شبکه فقط HTTPS در نسخهٔ انتشار",
-  "publishedAt": "2026-12-14T00:15:17.911Z"
+  "sha256": "7aff9bab5d22de77aea7f56d4bff98b1c51ecec4ac166e41bf2ab778ef1bfefd",
+  "sizeBytes": 22568823,
+  "notes": "قفل کودک پایدار می‌ماند (پروفایل و پین بعد از بستن اپ از بین نمی‌رود و پس از ۵ تلاش اشتباه قفل می‌شود) و بودجهٔ تلاش دوبارهٔ پخش برای هر بار بارگذاری از نو حساب می‌شود",
+  "publishedAt": "2026-12-14T09:57:54.791Z"
 }
