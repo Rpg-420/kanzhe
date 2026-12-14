@@ -3,6 +3,8 @@ package ir.jamiomusic.mobile
 import android.app.PendingIntent
 import android.content.Intent
 import android.media.audiofx.Equalizer
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -286,12 +288,35 @@ class KanzhePlaybackService : MediaSessionService() {
     @Volatile
     private var instance: KanzhePlaybackService? = null
 
-    fun currentPositionMs(): Long = instance?.player?.currentPosition ?: 0L
-    fun currentDurationMs(): Long = instance?.player?.duration ?: 0L
-    fun isPlayingNow(): Boolean = instance?.player?.isPlaying == true
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * Media3 players are single-threaded: they may only be touched on the
+     * thread that built them, which is the main thread. React Native calls the
+     * module's methods on its native-modules queue, so an accessor read there
+     * crashed the app ("Player is accessed on the wrong thread", measured on a
+     * real device from setEqualizerBands). Every reader hops to main and waits;
+     * the 2 s ceiling makes a wedged main thread degrade to a default instead
+     * of hanging the JS thread.
+     */
+    private fun <T> onMain(block: () -> T?): T? {
+      if (Looper.myLooper() == Looper.getMainLooper()) return block()
+      var result: T? = null
+      val latch = java.util.concurrent.CountDownLatch(1)
+      mainHandler.post {
+        result = block()
+        latch.countDown()
+      }
+      if (!latch.await(2, java.util.concurrent.TimeUnit.SECONDS)) return null
+      return result
+    }
+
+    fun currentPositionMs(): Long = onMain { instance?.player?.currentPosition } ?: 0L
+    fun currentDurationMs(): Long = onMain { instance?.player?.duration } ?: 0L
+    fun isPlayingNow(): Boolean = onMain { instance?.player?.isPlaying } ?: false
     /** True while the player has nothing to play yet (a slow first byte). */
-    fun isBufferingNow(): Boolean = instance?.player?.playbackState == Player.STATE_BUFFERING
-    fun hasEnded(): Boolean = instance?.player?.playbackState == Player.STATE_ENDED
+    fun isBufferingNow(): Boolean = onMain { instance?.player?.playbackState == Player.STATE_BUFFERING } ?: false
+    fun hasEnded(): Boolean = onMain { instance?.player?.playbackState == Player.STATE_ENDED } ?: false
 
     /**
      * The playback session id, for effects the legacy module bridge creates.
@@ -300,22 +325,22 @@ class KanzhePlaybackService : MediaSessionService() {
      * the GLOBAL session -- an effect there changes every app's audio, not ours.
      * Callers must treat 0 as "not available" and do nothing.
      */
-    fun playbackSessionId(): Int = instance?.player?.audioSessionId ?: 0
+    fun playbackSessionId(): Int = onMain { instance?.player?.audioSessionId } ?: 0
 
     /** The service's own equaliser (never a session-0 one), or null before playback. */
-    fun playbackEqualizer(): Equalizer? = instance?.ensureEqualizer()
-    fun currentError(): String? = instance?.player?.playerError?.let { err ->
-      err.message ?: err.errorCodeName
+    fun playbackEqualizer(): Equalizer? = onMain { instance?.ensureEqualizer() }
+    fun currentError(): String? = onMain {
+      instance?.player?.playerError?.let { err -> err.message ?: err.errorCodeName }
     }
     /** The row the service holds right now; null when nothing was ever handed over. */
     @Volatile
     private var lastTrackId: String? = null
     fun currentTrackId(): String? = lastTrackId
     /** True while the service holds a track that is meant to be audible. */
-    fun hasActivePlayback(): Boolean {
-      val p = instance?.player ?: return false
-      return p.mediaItemCount > 0 && p.playWhenReady
-    }
+    fun hasActivePlayback(): Boolean = onMain {
+      val p = instance?.player ?: return@onMain false
+      p.mediaItemCount > 0 && p.playWhenReady
+    } ?: false
 
     /**
      * The equaliser as `enabled|bands|minMb|maxMb|freqHz:levelMb;…`, or null when
@@ -325,9 +350,9 @@ class KanzhePlaybackService : MediaSessionService() {
      * Every call can throw after an audio-server restart (the effect handle goes
      * stale), so a failure reads as "unavailable" instead of crashing the app.
      */
-    fun eqInfo(): String? {
-      val eq = instance?.ensureEqualizer() ?: return null
-      return runCatching {
+    fun eqInfo(): String? = onMain {
+      val eq = instance?.ensureEqualizer() ?: return@onMain null
+      runCatching {
         val range = eq.bandLevelRange
         val bands = (0 until eq.numberOfBands).map { i ->
           val band = i.toShort()
@@ -337,17 +362,21 @@ class KanzhePlaybackService : MediaSessionService() {
       }.getOrNull()
     }
 
-    fun eqSetEnabled(on: Boolean): Boolean = runCatching {
-      val eq = instance?.ensureEqualizer() ?: return false
-      eq.enabled = on
-      true
-    }.getOrDefault(false)
+    fun eqSetEnabled(on: Boolean): Boolean = onMain {
+      val eq = instance?.ensureEqualizer() ?: return@onMain false
+      runCatching {
+        eq.enabled = on
+        true
+      }.getOrDefault(false)
+    } ?: false
 
-    fun eqSetBand(index: Int, levelMb: Int): Boolean = runCatching {
-      val eq = instance?.ensureEqualizer() ?: return false
-      if (index < 0 || index >= eq.numberOfBands) return false
-      eq.setBandLevel(index.toShort(), levelMb.toShort())
-      true
-    }.getOrDefault(false)
+    fun eqSetBand(index: Int, levelMb: Int): Boolean = onMain {
+      val eq = instance?.ensureEqualizer() ?: return@onMain false
+      runCatching {
+        if (index < 0 || index >= eq.numberOfBands) return@runCatching false
+        eq.setBandLevel(index.toShort(), levelMb.toShort())
+        true
+      }.getOrDefault(false)
+    } ?: false
   }
 }
