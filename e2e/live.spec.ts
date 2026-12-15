@@ -111,7 +111,10 @@ test('register → create playlist → share → 404 → sign out, against the l
   });
 
   await test.step('add the first archived track when the archive has one', async () => {
-    const archive = page.locator('section').filter({ has: page.getByRole('heading', { name: /آرشیو|Archive tracks/ }) });
+    // «آرشیو موسیقی خالی است» (the empty-library hero) also contains «آرشیو»,
+    // so a bare /آرشیو/ matched two sections and tripped strict mode whenever
+    // the archive was empty. Target the track-list heading exactly.
+    const archive = page.locator('section').filter({ has: page.getByRole('heading', { name: /ترک‌های آرشیو|Archive tracks/ }) });
     await expect(archive).toBeVisible();
     const addSelects = archive.locator('li select');
     const rows = await addSelects.count();
