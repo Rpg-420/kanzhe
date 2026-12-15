@@ -92,7 +92,10 @@ test('fillDays crosses month and year boundaries without shifting a bucket', () 
 });
 
 test('groupPlayEventsByDay buckets raw instants into local days, agreeing with fillDays (non-UTC TZ)', (t) => {
-  const restoreTz = pinTimeZone(); // UTC+03:30, no DST
+  const restoreTz = pinTimeZone();
+  // Pin the zone instead of trusting the host: CI runs in UTC, where every
+  // bucket lands on the same day and the assertion below was meaningless.
+  process.env.TZ = 'Asia/Tehran'; // UTC+03:30, no DST
   t.after(restoreTz);
 
   // All three instants are 2026-05-01 in UTC; the last two cross Iranian
@@ -332,7 +335,9 @@ test('appTimeZone refuses a zone name the database cannot resolve', () => {
     assert.equal(appTimeZone(), 'Asia/Tehran');
     // `process.env.TZ = undefined` is how a sloppy restore poisons the process.
     process.env.TZ = String(undefined);
-    assert.equal(Intl.DateTimeFormat().resolvedOptions().timeZone, 'Etc/Unknown');
+    // What Intl answers for a poisoned TZ is platform-specific ('Etc/Unknown'
+    // on Windows, undefined on the Linux runners); the contract under test is
+    // that the app never passes it on.
     assert.equal(appTimeZone(), 'UTC');
     process.env.TZ = 'Europe/Nowhere';
     assert.equal(appTimeZone(), 'UTC');
