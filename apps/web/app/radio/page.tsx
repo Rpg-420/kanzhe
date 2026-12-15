@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { btnSolid, sectionTitle, surface } from '@jamiomusic/ui';
+import { btnSolid, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { toPlayerTrack, usePlayer } from '../player';
 import { useResource } from '../use-resource';
@@ -55,16 +55,28 @@ export default function RadioIndexPage() {
   }, [data]);
 
   return (
-    <main className="jm-page" style={{ paddingBlock: 24 }}>
-      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
-        <h1 style={sectionTitle}>
-          <IconRadio size={20} /> {fa ? 'رادیو کانژه' : 'Kanzhe Radio'}
-        </h1>
-        <LocaleToggle />
+    <main id="main" className="jm-page">
+      <header className="jm-page-head">
+        <div>
+          <h1 className="jm-page-title">
+            <IconRadio size={20} /> {fa ? 'رادیو کانژه' : 'Kanzhe Radio'}
+          </h1>
+          <p className="jm-page-sub">
+            {fa ? 'پخش زندهٔ ۲۴ ساعته — بدون توقف، بدون نیاز به انتخاب' : 'Live, 24/7 — no stops, nothing to choose'}
+          </p>
+        </div>
+        <span className="jm-page-actions">
+          <LocaleToggle />
+          <Link href="/" className="jm-ctl">{fa ? 'بازگشت به خانه' : 'Back home'}</Link>
+        </span>
       </header>
-      <p className="jm-page-sub" style={{ marginTop: -8, marginBottom: 16, fontSize: 13 }}>
-        {fa ? 'پخش زندهٔ ۲۴ ساعته — پنج ایستگاه، بدون توقف' : 'Live, 24/7 — five stations, no stops'}
-      </p>
+
+      <div className="jm-section-head">
+        <h2>{fa ? 'ایستگاه‌ها' : 'Stations'}</h2>
+        <span className="jm-section-count">
+          {stations.length.toLocaleString(fa ? 'fa-IR' : 'en-US')} {fa ? 'ایستگاه' : 'stations'}
+        </span>
+      </div>
 
       {loading && <p className="jm-page-sub">{fa ? 'در حال بارگذاری…' : 'Loading…'}</p>}
       {failed && (
@@ -104,7 +116,7 @@ export default function RadioIndexPage() {
               </div>
               <button
                 type="button"
-                style={{ ...btnSolid, background: st.color || undefined, borderColor: st.color || undefined }}
+                style={btnSolid}
                 disabled={queue.length === 0}
                 onClick={() => {
                   const playlist = queue.map(toPlayerTrack);

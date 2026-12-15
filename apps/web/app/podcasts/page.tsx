@@ -213,7 +213,10 @@ export default function PodcastsPage() {
 
       {selected && (
         <section aria-label={tr('podEpisodesOf', { title: selected.title })}>
-          <h2 style={{ fontSize: 18, margin: '0 0 10px' }}>{tr('podEpisodesOf', { title: selected.title })}</h2>
+          <div className="jm-section-head">
+            <h2>{tr('podEpisodesOf', { title: selected.title })}</h2>
+            <span className="jm-section-count">{num(episodes.length)} قسمت</span>
+          </div>
           {episodes.length === 0 && <p style={muted}>{tr('podNoEpisodes')}</p>}
           <ul className="jm-list">
             {episodes.map((episode) => (

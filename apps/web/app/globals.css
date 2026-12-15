@@ -899,6 +899,30 @@ html[data-theme='light'] .jm-magic-card {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
+/* ── Empty states: a dashed box that says what would be here ────────────── */
+.jm-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 26px 16px;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  color: var(--muted);
+}
+
+.jm-empty strong {
+  color: var(--fg);
+  font-size: 13.5px;
+}
+
+.jm-empty p {
+  margin: 0;
+  font-size: 12px;
+  max-width: 46ch;
+}
+
 /* ── Smart mix: two sliders that tune what gets generated ───────────────── */
 .jm-mix {
   display: flex;

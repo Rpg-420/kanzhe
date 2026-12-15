@@ -345,11 +345,14 @@ export default function RoomPage() {
   useEffect(() => () => { playerRef.current.stop(); }, []);
 
   const header = (
-    <header style={headerRow}>
-      <h1 style={{ ...sectionTitle, fontSize: 22, margin: 0 }}><IconHeadphones size={20} /> {tr('roomTitle')}</h1>
-      <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+    <header className="jm-page-head" style={{ ...headerRow, marginBottom: 0 }}>
+      <div>
+        <h1 className="jm-page-title"><IconHeadphones size={20} /> {tr('roomTitle')}</h1>
+        <p className="jm-page-sub">گوش‌دادن گروهی با صف مشترک و گفتگو</p>
+      </div>
+      <span className="jm-page-actions">
         <LocaleToggle />
-        <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
+        <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
       </span>
     </header>
   );

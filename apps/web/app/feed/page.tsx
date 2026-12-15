@@ -48,27 +48,46 @@ export default function FeedPage() {
   if (!token) {
     return (
       <main id="main" style={wrap}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-          <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
-          <LocaleToggle />
+        <header className="jm-page-head">
+          <h1 className="jm-page-title">{tr('feedTitle')}</h1>
+          <span className="jm-page-actions">
+            <LocaleToggle />
+            <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
+          </span>
+        </header>
+        <div className="jm-empty">
+          <strong>{tr('feedNeedsLogin')}</strong>
+          <p>پس از ورود، فعالیت شنونده‌هایی که دنبال می‌کنی این‌جا می‌آید.</p>
         </div>
-        <p style={{ color: 'var(--muted)' }}>{tr('feedNeedsLogin')}</p>
       </main>
     );
   }
 
   return (
     <main id="main" style={wrap}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-        <Link href="/" style={{ color: 'var(--accent)' }}>{tr('backToPlayer')}</Link>
-        <LocaleToggle />
-      </div>
-      <h1 style={{ fontSize: 26, margin: '18px 0 16px' }}>{tr('feedTitle')}</h1>
+      <header className="jm-page-head">
+        <div>
+          <h1 className="jm-page-title">{tr('feedTitle')}</h1>
+          <p className="jm-page-sub">{tr('following')} · {tr('recentPlays')}</p>
+        </div>
+        <span className="jm-page-actions">
+          <LocaleToggle />
+          <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
+        </span>
+      </header>
       {status === 'loading' ? (
         <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
       ) : status === 'ok' && (!data || data.items.length === 0) ? (
-        <p style={{ color: 'var(--muted)' }}>{tr('feedEmpty')}</p>
+        <div className="jm-empty">
+          <strong>{tr('feedEmpty')}</strong>
+          <p>با دنبال کردن شنونده‌ها و سلیقه‌هایشان، این جا پر می‌شود.</p>
+        </div>
       ) : status === 'ok' && data ? (
+        <>
+        <div className="jm-section-head">
+          <h2>تازه‌ها</h2>
+          <span className="jm-section-count">{num(data.items.length)} رویداد</span>
+        </div>
         <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 10 }}>
           {data.items.map((item, i) => (
             <li key={`${item.type}-${item.user.id}-${item.at}-${i}`} className="jm-magic-card" style={card}>
@@ -95,6 +114,7 @@ export default function FeedPage() {
             </li>
           ))}
         </ul>
+        </>
       ) : null}
       {status === 'ok' && data && <p style={footnote}>{data.following} {tr('following')}</p>}
       {status !== 'ok' && status !== 'loading' && status !== 'idle' && (

@@ -39,38 +39,43 @@ const EXEMPT = [
 ];
 
 /**
- * False positives from the markup rule: a full-screen `role="dialog"` overlay
- * with an auto-focusable close button is the correct ARIA pattern (adding
- * role="button" would be invalid), and the inner scroll box only stops click
- * propagation. Both are in the same file; keep the allowlist narrow.
+ * False positives from the markup rule, keyed by file and excerpt with an
+ * allowed count instead of a line number: a line-number allowlist breaks on
+ * every unrelated edit above it (and then the gate goes red for no reason).
+ *
+ * The pattern: a full-screen `role="dialog"` overlay with an auto-focusable
+ * close button is the correct ARIA pattern (adding role="button" would be
+ * invalid), and the inner scroll box only stops click propagation.
  */
-const MARKUP_FALSE_POSITIVES = new Set([
-  'page.tsx:927',
-  'page.tsx:938',
-  // Same pattern in the admin command palette and the lyrics dialog: the
-  // overlay div carries role="dialog" (a button role would be invalid ARIA)
-  // and the inner div only stops click propagation.
-  'admin\\AdminShell.tsx:336',
-  'admin\\AdminShell.tsx:348',
-  'home-view.tsx:1707',
-  'home-view.tsx:1718',
+const MARKUP_FALSE_POSITIVES = new Map([
+  ['page.tsx::<div', 2],
+  // Same pattern in the admin command palette and the lyrics dialog.
+  ['admin\\AdminShell.tsx::<div', 2],
+  ['home-view.tsx::<div', 2],
   // The single capture-phase listener that swaps a dead cover for the neutral
   // placeholder: it must touch the DOM node directly (there is no React render
-  // to go through for an <img> that failed after hydration), and the data flag
+  // to go through for an <img> that failed after hydration), and its data flag
   // is what stops an error loop.
-  'components\\ImageFallback.tsx:25',
+  ['components\\ImageFallback.tsx::el.src = PLACEHOLDER;', 1],
 ]);
 
 const findings = [];
 let scanned = 0;
 let rulesRun = 0;
+const allowedUses = new Map();
 for (const target of TARGETS) {
   const result = detect(target);
   scanned += result.scanned;
   rulesRun = Math.max(rulesRun, result.rulesRun);
-  findings.push(...result.findings.filter((finding) =>
-    !EXEMPT.some((re) => re.test(finding.file))
-    && !MARKUP_FALSE_POSITIVES.has(`${finding.file}:${finding.line}`)));
+  findings.push(...result.findings.filter((finding) => {
+    if (EXEMPT.some((re) => re.test(finding.file))) return false;
+    const key = `${finding.file}::${finding.excerpt}`;
+    const allowed = MARKUP_FALSE_POSITIVES.get(key) ?? 0;
+    const used = allowedUses.get(key) ?? 0;
+    if (used >= allowed) return true;
+    allowedUses.set(key, used + 1);
+    return false;
+  }));
 }
 
 findings.sort((a, b) =>

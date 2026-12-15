@@ -57,8 +57,11 @@ export default function AlbumsDirectoryPage() {
           className="jm-tbar-field"
           style={{ ...field, width: '100%' }}
         />
-        <span className="jm-tbar-spacer" />
-        <span className="jm-tbar-label">نمایش همه آلبوم‌ها (بر اساس تعداد قطعات)</span>
+      </div>
+
+      <div className="jm-section-head">
+        <h2>همهٔ آلبوم‌ها</h2>
+        <span className="jm-section-count">{num(albums.length)} آلبوم</span>
       </div>
 
       {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
@@ -66,7 +69,10 @@ export default function AlbumsDirectoryPage() {
 
       {status === 'ok' && (
         albums.length === 0 ? (
-          <p style={surface}>هنوز آلبومی در آرشیو ثبت نشده است.</p>
+          <div className="jm-empty">
+            <strong>هنوز آلبومی ثبت نشده</strong>
+            <p>با افزودن ترک از پنل مدیریت، آلبوم‌ها خودبه‌خود این‌جا دسته‌بندی می‌شوند.</p>
+          </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 14 }}>
             {albums.map((album) => (

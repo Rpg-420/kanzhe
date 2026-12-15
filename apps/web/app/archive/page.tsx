@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { formatDuration, type Track } from '@jamiomusic/core';
-import { chip as chipToken, field, sectionTitle, surface } from '@jamiomusic/ui';
+import { field, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { usePlayer } from '../player';
 import { useResource } from '../use-resource';
@@ -114,17 +114,17 @@ export default function ArchivePage() {
 
         {facets && facets.genres.length > 0 && (
           <div style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>ژانرها:</div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div className="jm-section-count" style={{ marginBottom: 6 }}>ژانرها</div>
+            <div className="jm-chips">
               {facets.genres.map((g) => (
                 <button
                   key={g.name}
                   type="button"
                   onClick={() => setGenre(genre === g.name ? '' : g.name)}
                   aria-pressed={genre === g.name}
-                  style={genre === g.name ? { ...chip, borderColor: 'var(--accent)', color: 'var(--accent-text)', cursor: 'pointer', fontFamily: 'inherit' } : chipClickable}
+                  className="jm-chip"
                 >
-                  {g.name} ({num(g.count)})
+                  {g.name} <span className="jm-section-count">{num(g.count)}</span>
                 </button>
               ))}
             </div>
@@ -133,17 +133,17 @@ export default function ArchivePage() {
 
         {facets && facets.years.length > 0 && (
           <div style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>سال انتشار:</div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div className="jm-section-count" style={{ marginBottom: 6 }}>سال انتشار</div>
+            <div className="jm-chips">
               {facets.years.map((y) => (
                 <button
                   key={y.year}
                   type="button"
                   onClick={() => setYear(year === String(y.year) ? '' : String(y.year))}
                   aria-pressed={year === String(y.year)}
-                  style={year === String(y.year) ? { ...chip, borderColor: 'var(--accent)', color: 'var(--accent-text)', cursor: 'pointer', fontFamily: 'inherit' } : chipClickable}
+                  className="jm-chip"
                 >
-                  {num(y.year)} ({num(y.count)})
+                  {num(y.year)} <span className="jm-section-count">{num(y.count)}</span>
                 </button>
               ))}
             </div>
@@ -152,17 +152,17 @@ export default function ArchivePage() {
 
         {facets && facets.sources.length > 0 && (
           <div>
-            <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>منابع:</div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div className="jm-section-count" style={{ marginBottom: 6 }}>منابع</div>
+            <div className="jm-chips">
               {facets.sources.map((src) => (
                 <button
                   key={src.source}
                   type="button"
                   onClick={() => setSource(source === src.source ? '' : src.source)}
                   aria-pressed={source === src.source}
-                  style={source === src.source ? { ...chip, borderColor: 'var(--accent)', color: 'var(--accent-text)', cursor: 'pointer', fontFamily: 'inherit' } : chipClickable}
+                  className="jm-chip"
                 >
-                  {src.source} ({num(src.count)})
+                  {src.source} <span className="jm-section-count">{num(src.count)}</span>
                 </button>
               ))}
             </div>
@@ -175,11 +175,11 @@ export default function ArchivePage() {
 
       {status === 'ok' && data && (
         <section style={card}>
-          <div className="jm-tbar">
-            <h2 style={{ ...h2, margin: 0, fontSize: 18 }}>نتایج آرشیو ({num(data.total)})</h2>
-            <span className="jm-tbar-spacer" />
+          <div className="jm-section-head">
+            <h2>نتایج آرشیو</h2>
+            <span className="jm-section-count">{num(data.total)} ترک</span>
             {tracks.length > 0 && (
-              <button type="button" className="jm-ctl" onClick={() => player.playTrack(tracks[0]!, tracks)}>
+              <button type="button" className="jm-section-more" onClick={() => player.playTrack(tracks[0]!, tracks)}>
                 <IconPlay size={15} /> {tr('playAll')}
               </button>
             )}
@@ -271,8 +271,5 @@ export default function ArchivePage() {
 }
 
 const card: React.CSSProperties = surface;
-const h2: React.CSSProperties = sectionTitle;
 const ghost: React.CSSProperties = { minHeight: 40, padding: '7px 14px', fontSize: 13 };
-const chip: React.CSSProperties = { ...chipToken, cursor: 'pointer', color: 'var(--fg)', fontSize: 12, fontFamily: 'inherit' };
-const chipClickable: React.CSSProperties = chip;
 const input: React.CSSProperties = { ...field, padding: '8px 12px', fontSize: 13 };
