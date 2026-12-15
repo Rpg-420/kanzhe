@@ -165,6 +165,12 @@ export async function buildApp(): Promise<FastifyInstance> {
       req.log.warn(`[jamio-music api] prisma ${code} → ${status}: ${why(err)}`);
       return reply.code(status).send({ error: ERROR_TEXT[status] ?? 'request failed' });
     }
+    // A NUL byte in any text value is client input, not a server fault; Postgres
+    // rejects it with 22021 and Prisma surfaces it as a connector error.
+    if (/invalid byte sequence|22021/.test((err as Error)?.message ?? '')) {
+      req.log.warn(`[jamio-music api] rejecting unencodable input: ${why(err)}`);
+      return reply.code(400).send({ error: ERROR_TEXT[400] });
+    }
     const status = (err as { statusCode?: number }).statusCode ?? 500;
     if (status >= 400 && status < 500) {
       // Fastify's own 4xx (schema validation, unsupported media type) carry a
@@ -184,6 +190,29 @@ export async function buildApp(): Promise<FastifyInstance> {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'no-referrer');
     reply.header('x-frame-options', 'DENY');
+  });
+
+  /**
+   * Query params are scalars here, whatever the client sends.
+   *
+   * Fastify's default parser turns `?search=a&search=b` into an array and
+   * `?search[x]=a` into an object; every handler reads plain strings, so a
+   * duplicated param crashed one (`q.search?.trim is not a function` → 500,
+   * reachable from any URL, no auth needed). Keep the first string occurrence
+   * and drop structured values instead of letting them reach a handler.
+   */
+  app.addHook('onRequest', async (req) => {
+    const query = req.query as Record<string, unknown> | undefined;
+    if (!query || typeof query !== 'object') return;
+    for (const [key, value] of Object.entries(query)) {
+      const first = typeof value === 'string'
+        ? value
+        : Array.isArray(value) ? value.find((v) => typeof v === 'string') : undefined;
+      if (typeof first !== 'string') { delete query[key]; continue; }
+      // Postgres text cannot hold a NUL byte (SQLSTATE 22021): `?search=%00`
+      // used to reach Prisma and come back as a 500. Drop it here.
+      query[key] = first.replaceAll('\u0000', '');
+    }
   });
 
   /**

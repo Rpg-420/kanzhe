@@ -87,6 +87,26 @@ const withDb = (name: string, fn: () => Promise<void>) =>
     await fn();
   });
 
+withDb('a repeated, bracketed or NUL-bearing query param is not a 500', async () => {
+  // Fastify parses ?search=a&search=b into an array and ?search[x]=a into an
+  // object; handlers read strings, so this used to crash with
+  // "q.search?.trim is not a function" (a 500 any anonymous URL could trigger).
+  // A NUL byte reached Postgres and came back as 22021 → 500 for the same reason.
+  for (const url of [
+    '/api/v1/archive?search=a&search=b',
+    '/api/v1/archive?search[x]=a',
+    '/api/v1/archive?limit=2&limit=5',
+    '/api/v1/archive?search=%00',
+    '/api/v1/archive?genre=%00',
+  ]) {
+    const res = await app!.inject({ method: 'GET', url });
+    assert.equal(res.statusCode, 200, `${url} → ${res.statusCode} ${res.body.slice(0, 200)}`);
+  }
+  // A NUL in a path param is rejected as a bad request, never a server error.
+  const param = await app!.inject({ method: 'GET', url: '/api/v1/tracks/%00' });
+  assert.ok(param.statusCode < 500, `/api/v1/tracks/%00 → ${param.statusCode}`);
+});
+
 withDb('GET /playlists/discover never returns an invite code', async () => {
   const owner = await ensureOwner();
   const create = await app!.inject({
