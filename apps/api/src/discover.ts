@@ -2076,7 +2076,16 @@ export async function registerDiscoverRoutes(
         }
       }, 30_000);
       startupTimer.unref?.();
-      const giveUp = () => { clearTimeout(startupTimer); if (!answered) { answered = true; resolve(false); } };
+      const giveUp = () => {
+        clearTimeout(startupTimer);
+        if (answered) return;
+        answered = true;
+        // The caller answers 502 now; drop the pipe so a late flush from the
+        // killed child cannot fire 'readable' and send a second reply
+        // (FST_ERR_REP_ALREADY_SENT, seen on the 30 s startup timeout).
+        out.destroy();
+        resolve(false);
+      };
       child.once('error', giveUp);
       // Wait for the first byte WITHOUT consuming it, then hand the stream to
       // Fastify.
@@ -2084,6 +2093,7 @@ export async function registerDiscoverRoutes(
       child.stdout.pipe(out);
       out.once('readable', () => {
         clearTimeout(startupTimer);
+        if (answered) { out.destroy(); return; }
         answered = true;
         reply.code(200);
         reply.header('content-type', contentType);
