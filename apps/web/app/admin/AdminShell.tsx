@@ -11,7 +11,7 @@
  * The API still authorizes every request; hiding an item here is presentation only
  * (see modules.ts).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { LocaleToggle, useLocale } from '../i18n';
@@ -97,8 +97,16 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
+  const [paletteIndex, setPaletteIndex] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
   const railRef = useRef<HTMLElement | null>(null);
+
+  // Closing a dialog must hand focus back to what opened it, or a keyboard
+  // user lands at the top of the document.
+  const closePalette = useCallback(() => {
+    setPaletteOpen(false);
+    requestAnimationFrame(() => document.getElementById('adm-palette-trigger')?.focus());
+  }, []);
 
   // A drawer that survives navigation covers the page you just opened.
   useEffect(() => { setNavOpen(false); }, [pathname]);
@@ -114,11 +122,16 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!paletteOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPaletteOpen(false);
+      if (e.key === 'Escape') closePalette();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [paletteOpen]);
+  }, [paletteOpen, closePalette]);
+
+  // Keep the highlighted row in view as the arrows move it.
+  useEffect(() => {
+    document.getElementById(`adm-palette-opt-${paletteIndex}`)?.scrollIntoView({ block: 'nearest' });
+  }, [paletteIndex, paletteOpen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -172,7 +185,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
       <nav aria-label={tr('adminNavLabel')} className="adm-rail" id="jm-admin-nav" ref={railRef}>
         <Link href="/admin" className="adm-brand">
-          <span className="adm-brand-mark">ج</span>
+          <span className="adm-brand-mark">ک</span>
           <span className="adm-brand-text">
             <span className="adm-brand-title">{tr('adminTitle')}</span>
             <span className="adm-brand-sub">کانژه</span>
@@ -248,21 +261,24 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <>
                 <span aria-hidden="true">/</span>
                 <span>{currentGroup}</span>
+                <span aria-hidden="true">/</span>
+                <strong aria-current="page">{currentTitle}</strong>
               </>
             )}
           </div>
           <div className="adm-topbar-actions">
             <button
               type="button"
+              id="adm-palette-trigger"
               className="adm-btn adm-search-btn"
               data-size="sm"
               data-variant="ghost"
-              onClick={() => { setPaletteOpen(true); setPaletteQuery(''); }}
+              onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteIndex(0); }}
               title="پالت دستورات (Ctrl+K)"
             >
               <IconSearch size={14} />
               <span className="adm-search-label">جست‌وجو در بخش‌ها</span>
-              <kbd className="adm-kbd">⌘K</kbd>
+              <kbd className="adm-kbd">Ctrl K</kbd>
             </button>
             <span className="adm-locale"><LocaleToggle /></span>
             {needTwoFactor && (
@@ -321,45 +337,68 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           role="dialog"
           aria-modal="true"
           aria-label="پالت دستورات ادمین"
-          onClick={() => setPaletteOpen(false)}
+          onClick={closePalette}
           style={{
-            position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(0,0,0,0.66)',
+            position: 'fixed', inset: 0, zIndex: 100,
+            background: 'color-mix(in srgb, var(--bg) 62%, transparent)',
+            backdropFilter: 'blur(3px)',
             display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: '12vh',
           }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14,
-              padding: 12, width: 'min(520px, 92vw)', boxShadow: '0 24px 70px rgba(0,0,0,0.6)',
+              background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 16,
+              padding: 12, width: 'min(560px, 92vw)', boxShadow: '0 24px 70px rgba(0, 0, 0, 0.45)',
+              display: 'grid', gap: 8,
             }}
           >
-            <div className="adm-inline" style={{ marginBottom: 8 }}>
+            <div className="adm-inline">
               <IconSearch size={15} />
               <input
                 autoFocus
                 type="text"
+                role="combobox"
+                aria-expanded="true"
+                aria-controls="adm-palette-list"
+                aria-activedescendant={filteredItems.length ? `adm-palette-opt-${paletteIndex}` : undefined}
+                aria-label="جست‌وجوی بخش مدیریت"
                 value={paletteQuery}
-                onChange={(e) => setPaletteQuery(e.target.value)}
+                onChange={(e) => { setPaletteQuery(e.target.value); setPaletteIndex(0); }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && filteredItems[0]) {
-                    setPaletteOpen(false);
-                    router.push(filteredItems[0].item.href);
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setPaletteIndex((i) => Math.min(Math.max(0, filteredItems.length - 1), i + 1));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setPaletteIndex((i) => Math.max(0, i - 1));
+                  } else if (e.key === 'Enter' && filteredItems[paletteIndex]) {
+                    e.preventDefault();
+                    closePalette();
+                    router.push(filteredItems[paletteIndex].item.href);
                   }
                 }}
-                placeholder="رفتن به بخش… (Esc برای بستن)"
+                placeholder="رفتن به بخش…"
                 className="adm-input"
                 style={{ flex: 1 }}
               />
+              <kbd className="adm-kbd">Esc</kbd>
             </div>
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 300, overflowY: 'auto', display: 'grid', gap: 2 }}>
-              {filteredItems.map(({ item, group }) => (
-                <li key={item.id}>
+            <ul
+              id="adm-palette-list"
+              role="listbox"
+              aria-label="بخش‌ها"
+              style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 320, overflowY: 'auto', display: 'grid', gap: 2 }}
+            >
+              {filteredItems.map(({ item, group }, i) => (
+                <li key={item.id} id={`adm-palette-opt-${i}`} role="option" aria-selected={i === paletteIndex}>
                   <Link
                     href={item.href}
-                    onClick={() => setPaletteOpen(false)}
+                    onClick={closePalette}
+                    onMouseEnter={() => setPaletteIndex(i)}
+                    tabIndex={-1}
                     className="adm-list-item"
-                    style={{ border: 0, background: pathname === item.href ? 'var(--accent-soft)' : 'transparent' }}
+                    style={{ border: 0, background: i === paletteIndex ? 'var(--accent-soft)' : 'transparent' }}
                   >
                     <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
                       <span className="adm-nav-icon"><NavIcon id={item.id} /></span>
@@ -371,6 +410,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               ))}
               {filteredItems.length === 0 && <li className="adm-hint" style={{ padding: '10px 12px' }}>موردی یافت نشد.</li>}
             </ul>
+            <div style={{ display: 'flex', gap: 14, color: 'var(--muted)', fontSize: 11, borderTop: '1px solid var(--border)', padding: '8px 4px 0' }}>
+              <span>↑↓ جابه‌جایی</span>
+              <span>Enter رفتن</span>
+              <span>Esc بستن</span>
+            </div>
           </div>
         </div>
       )}
