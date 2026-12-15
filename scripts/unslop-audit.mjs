@@ -50,10 +50,15 @@ const MARKUP_FALSE_POSITIVES = new Set([
   // Same pattern in the admin command palette and the lyrics dialog: the
   // overlay div carries role="dialog" (a button role would be invalid ARIA)
   // and the inner div only stops click propagation.
-  'admin\\AdminShell.tsx:319',
-  'admin\\AdminShell.tsx:329',
-  'home-view.tsx:1714',
-  'home-view.tsx:1725',
+  'admin\\AdminShell.tsx:336',
+  'admin\\AdminShell.tsx:348',
+  'home-view.tsx:1707',
+  'home-view.tsx:1718',
+  // The single capture-phase listener that swaps a dead cover for the neutral
+  // placeholder: it must touch the DOM node directly (there is no React render
+  // to go through for an <img> that failed after hydration), and the data flag
+  // is what stops an error loop.
+  'components\\ImageFallback.tsx:25',
 ]);
 
 const findings = [];

@@ -45,9 +45,12 @@ export function AiMixStudio({
   onPlayTracks: (tracks: Track[], startTrack?: Track) => void;
   currentTrack?: { title?: string; artistName?: string } | null;
 }) {
-  const { t: tr } = useLocale();
+  const { t: tr, num } = useLocale();
   const { duckAudio } = usePlayer();
   const [prompt, setPrompt] = useState('');
+  /** Two dials that shape every request: how hard, and how familiar. */
+  const [energy, setEnergy] = useState(62);
+  const [familiarity, setFamiliarity] = useState(40);
   const [loading, setLoading] = useState(false);
   const [mix, setMix] = useState<AiMixResponse | null>(null);
   const [djSpeech, setDjSpeech] = useState<DjSpeechResponse | null>(null);
@@ -66,7 +69,12 @@ export function AiMixStudio({
       const res = await fetch(`${API}/api/v1/ai/prompt-playlist`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: text, limit: 12 }),
+        // The dials are part of what the analyser reads: they are words about
+        // the request, not a client-side filter that pretends to have worked.
+        body: JSON.stringify({
+          prompt: `${text}؛ با انرژی حدود ${energy}٪ و ${familiarity >= 50 ? 'ترک‌های آشنا' : 'کشف‌های تازه'} (آشنایی ${familiarity}٪)`,
+          limit: 12,
+        }),
       });
       if (res.ok) {
         const data = (await res.json()) as AiMixResponse;
@@ -208,6 +216,37 @@ export function AiMixStudio({
             </button>
           );
         })}
+      </div>
+
+      <div className="jm-mix" style={{ marginBottom: 12 }}>
+        <h3>میکس هوشمند</h3>
+        <p>انرژی و تنوع را کوک کن؛ کانژه از آرشیو خودت می‌سازد.</p>
+        <div className="jm-mix-slider-row">
+          <label htmlFor="mix-energy">انرژی</label>
+          <span className="num" aria-live="polite">{num(energy)}٪</span>
+        </div>
+        <input
+          id="mix-energy"
+          type="range"
+          min={0}
+          max={100}
+          value={energy}
+          onChange={(e) => setEnergy(Number(e.target.value))}
+          aria-label="انرژی میکس"
+        />
+        <div className="jm-mix-slider-row">
+          <label htmlFor="mix-familiar">آشنایی</label>
+          <span className="num" aria-live="polite">{num(familiarity)}٪</span>
+        </div>
+        <input
+          id="mix-familiar"
+          type="range"
+          min={0}
+          max={100}
+          value={familiarity}
+          onChange={(e) => setFamiliarity(Number(e.target.value))}
+          aria-label="میزان آشنایی"
+        />
       </div>
 
       <form

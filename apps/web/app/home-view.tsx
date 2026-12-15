@@ -744,68 +744,59 @@ export default function PlayerPage() {
           </div>
         </header>
 
-        <section id="hero-showcase" className="jm-hero jm-liquid-glass" style={current ? accentVars(coverAccent) : undefined}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 18, minWidth: 0, flex: '1 1 320px' }}>
-            {heroTrack ? (
-              <Image
-                src={heroTrack.coverUrl ?? '/icon.svg'}
-                alt=""
-                width={96}
-                height={96}
-                unoptimized
-                style={{ borderRadius: 16, objectFit: 'cover', boxShadow: '0 14px 36px rgba(0,0,0,0.45)', flexShrink: 0 }}
-              />
-            ) : null}
-            <div style={{ minWidth: 0 }}>
-              <span className="jm-hero-badge">
-                {current ? (playing
-                  ? <><span className="jm-live-dot" /> در حال پخش زنده
-                      <span className="jm-eq-bars" aria-hidden="true">
-                        {[0, 1, 2, 3].map((i) => <span key={i} className="jm-eq-bar" style={{ animationDelay: `${i * 0.14}s` }} />)}
-                      </span>
-                    </>
-                  : <><IconPause size={14} /> آماده پخش</>)
-                : <><IconSparkles size={14} /> ویژه امروز کانژه</>}
+        <section id="hero-showcase" className="jm-lead">
+          <article className="jm-lead-card" style={current ? accentVars(coverAccent) : undefined}>
+            <div>
+              <span className="jm-live-pill">
+                <i aria-hidden="true" />
+                {current
+                  ? (playing ? tr('nowPlaying') : tr('pause'))
+                  : 'روی موج · رادیو ۲۴ ساعته'}
               </span>
-              <h2 style={{ margin: '8px 0 4px', fontSize: 22, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <h1 className="jm-lead-title">
                 {heroTrack ? heroTrack.title : (branding.brandName || tr('appName'))}
-              </h2>
-              <p style={{ margin: 0, color: 'var(--muted)', fontSize: 13.5 }}>
-                {heroTrack ? heroTrack.artistName : (branding.heroSubtitle || tr('appTagline'))}
+              </h1>
+              <p className="jm-lead-meta">
+                {heroTrack
+                  ? [heroTrack.artistName, heroTrack.albumTitle].filter(Boolean).join(' · ')
+                  : (branding.heroSubtitle || tr('appTagline'))}
               </p>
             </div>
-          </div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            {heroTrack && (
-              <button
-                type="button"
-                style={{ ...btn, padding: '10px 20px', borderRadius: 999 }}
-                onClick={() => {
-                  if (current?.id === heroTrack.id) toggle();
-                  else void play(heroTrack as Track);
-                }}
-              >
-                {current?.id === heroTrack.id && playing ? `⏸ ${tr('pause')}` : `▶ ${tr('play')}`}
-              </button>
-            )}
-            {tracks.length > 1 && (
-              <button
-                type="button"
-                style={{ ...btnGhost, padding: '10px 16px', borderRadius: 999 }}
-                onClick={() => {
-                  const shuffled = [...tracks].sort(() => Math.random() - 0.5);
-                  player.playQueue(shuffled, 0);
-                }}
-              >
-                <IconShuffle size={16} /> پخش تصادفی
-              </button>
-            )}
-            <a href="#live-radio" style={{ ...btnGhost, textDecoration: 'none', borderRadius: 999, padding: '9px 16px' }}>
-              <IconRadio size={16} /> رادیو ۲۴/۷
-            </a>
-            <a href="#ai-mix" style={{ ...btnGhost, textDecoration: 'none', borderRadius: 999, padding: '9px 16px' }}>
-              <IconSparkles size={16} /> میکس هوشمند
-            </a>
+            <div className="jm-lead-actions">
+              {heroTrack && (
+                <button
+                  type="button"
+                  style={{ ...btn, padding: '10px 20px', borderRadius: 999 }}
+                  onClick={() => {
+                    if (current?.id === heroTrack.id) toggle();
+                    else void play(heroTrack as Track);
+                  }}
+                >
+                  {current?.id === heroTrack.id && playing ? `⏸ ${tr('pause')}` : `▶ ${tr('play')}`}
+                </button>
+              )}
+              {tracks.length > 1 && (
+                <button
+                  type="button"
+                  style={{ ...btnGhost, padding: '10px 16px', borderRadius: 999 }}
+                  onClick={() => {
+                    const shuffled = [...tracks].sort(() => Math.random() - 0.5);
+                    player.playQueue(shuffled, 0);
+                  }}
+                >
+                  <IconShuffle size={16} /> پخش تصادفی
+                </button>
+              )}
+              <a href="#live-radio" style={{ ...btnGhost, textDecoration: 'none', borderRadius: 999, padding: '9px 16px' }}>
+                <IconRadio size={16} /> رادیو ۲۴/۷
+              </a>
+              <a href="#ai-mix" style={{ ...btnGhost, textDecoration: 'none', borderRadius: 999, padding: '9px 16px' }}>
+                <IconSparkles size={16} /> میکس هوشمند
+              </a>
+            </div>
+          </article>
+          <div id="live-radio" className="jm-station-stack" aria-label="ایستگاه‌های زنده">
+            <LiveRadioStrip onPlayQueue={(list, idx) => { const target = list[idx] ?? list[0]; if (target) void playFrom(list, target); }} />
           </div>
         </section>
 
@@ -1414,17 +1405,16 @@ export default function PlayerPage() {
           />
         </div>
 
-        <div id="live-radio">
-          <LiveRadioStrip onPlayQueue={(list, idx) => { const target = list[idx] ?? list[0]; if (target) void playFrom(list, target); }} />
-        </div>
-
         <div id="discover-shelves">
           <DiscoverShelves onPlay={(track) => play(track)} />
         </div>
 
         {recommended.length > 0 && (
           <section style={card}>
-            <h2 style={h2}>{tr('recommendedForYou')}</h2>
+            <div className="jm-section-head">
+              <h2>{tr('recommendedForYou')}</h2>
+              <span className="jm-section-count">{tr('trackCount', { n: num(recommended.length) })}</span>
+            </div>
             <div style={{ display: 'flex', gap: 12, overflowX: 'auto', paddingBottom: 8 }}>
               {recommended.map((track) => <TrackCard key={track.id} track={track} onPlay={play} />)}
             </div>
@@ -1433,7 +1423,10 @@ export default function PlayerPage() {
 
         {rails && rails.dailyMix.length > 0 && (
           <section style={card}>
-            <h2 style={h2}><IconHeadphones size={17} /> {tr('dailyMix')}</h2>
+            <div className="jm-section-head">
+              <h2><IconHeadphones size={17} /> {tr('dailyMix')}</h2>
+              <span className="jm-section-count">{tr('trackCount', { n: num(rails.dailyMix.length) })}</span>
+            </div>
             <ul style={{ listStyle: 'none', padding: 0 }}>
               {rails.dailyMix.slice(0, 6).map((track) => (
                 <li key={track.id}><button onClick={() => play(track)} style={{ background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', padding: '4px 0', fontFamily: 'inherit', fontSize: 13 }}>{track.title} — {track.artistName}</button></li>
@@ -1444,15 +1437,15 @@ export default function PlayerPage() {
 
         {curated.length > 0 && curated.slice(0, 6).map((p) => (
           <section key={p.id} style={card}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <h2 style={h2}>
-                {p.isAuto ? <IconSparkles size={14} /> : null} {p.title}{' '}
-                <span style={{ color: 'var(--muted)', fontSize: 12, fontWeight: 400 }}>— {tr('trackCount', { n: num(p.trackCount ?? p.items.length) })}</span>
+            <div className="jm-section-head">
+              <h2>
+                {p.isAuto ? <IconSparkles size={14} /> : null} {p.title}
               </h2>
+              <span className="jm-section-count">{tr('trackCount', { n: num(p.trackCount ?? p.items.length) })}</span>
               <button
                 type="button"
+                className="jm-section-more"
                 onClick={() => void playPlaylist(p.id)}
-                style={{ ...btnGhostToken, fontSize: 13, padding: '6px 12px', whiteSpace: 'nowrap' }}
               >
                 ▶ {tr('playAll')}
               </button>
@@ -1575,7 +1568,10 @@ export default function PlayerPage() {
         )}
 
         <section>
-          <h2 style={h2}>{tr('archiveTitle', { n: num(tracks.length) })}</h2>
+          <div className="jm-section-head">
+            <h2>{tr('archiveTitle', { n: num(tracks.length) })}</h2>
+            <Link href="/archive" className="jm-section-more">آرشیو کامل ←</Link>
+          </div>
           <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 6 }}>
             {tracks.slice(0, 24).map((track) => (
               <li key={track.id} style={{ ...row, minWidth: 0, background: current?.id === track.id ? 'var(--card)' : undefined }}>

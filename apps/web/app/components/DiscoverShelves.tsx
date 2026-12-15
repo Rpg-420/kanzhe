@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import type { Track } from '@jamiomusic/core';
-import { chip as chipToken, surface } from '@jamiomusic/ui';
+import { surface } from '@jamiomusic/ui';
 import { useResource } from '../use-resource';
 import { TrackCard } from './TrackCard';
 import { IconDisc, IconMusic, IconSparkles } from './Icons';
@@ -49,17 +49,18 @@ export function DiscoverShelves({ onPlay }: { onPlay: (track: Track) => void }) 
         const genres = sorted.slice(0, Math.max(4, Math.floor(sorted.length / 4) * 4));
         return (
         <section style={card}>
-          <h2 className="jm-rail-head">
-            <IconMusic size={18} /> مرور بر اساس سبک
-          </h2>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="jm-section-head">
+            <h2><IconMusic size={18} /> مرور بر اساس سبک</h2>
+            <span className="jm-section-count">{genres.length.toLocaleString('fa-IR')} سبک</span>
+          </div>
+          <div className="jm-chips">
             {genres.map((g) => (
               <Link
                 key={g.genre}
                 href={`/archive?genre=${encodeURIComponent(g.genre)}`}
-                style={{ ...chip, textDecoration: 'none', color: 'var(--fg)' }}
+                className="jm-chip"
               >
-                {g.genre} ({g.count})
+                {g.genre} <span className="jm-section-count">{Number(g.count).toLocaleString('fa-IR')}</span>
               </Link>
             ))}
           </div>
@@ -136,7 +137,6 @@ export function DiscoverShelves({ onPlay }: { onPlay: (track: Track) => void }) 
 }
 
 const card: React.CSSProperties = { ...surface, padding: 18, marginBottom: 16 };
-const chip = chipToken;
 const albumHref = (alb: { artistName: string; albumTitle: string }) =>
   `/album?artist=${encodeURIComponent(alb.artistName)}&title=${encodeURIComponent(alb.albumTitle)}`;
 const albumCard: React.CSSProperties = {

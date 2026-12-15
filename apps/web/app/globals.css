@@ -675,6 +675,318 @@ html[data-theme='light'] .jm-magic-card {
   .jm-hero-badge { font-size: 12px; }
 }
 
+/* ═════════════════════════════════════════════════════════════════════════
+   Home: an editorial lead strip
+   The hero is not one banner but a two-column strip: a lead card that states
+   where the listener is («روی موج») with the actions that follow from it, and
+   a stack of live stations beside it. Everything below reuses the same
+   section-head / chip vocabulary so the page reads as one publication.
+   ═════════════════════════════════════════════════════════════════════════ */
+.jm-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-bottom: 22px;
+  align-items: stretch;
+}
+
+.jm-lead-card {
+  position: relative;
+  overflow: hidden;
+  min-height: 208px;
+  padding: 22px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--accent) 20%, var(--card)) 0%, var(--card) 56%);
+}
+
+.jm-lead-card > * { position: relative; z-index: 1; }
+
+.jm-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--danger-fg);
+}
+
+.jm-live-pill > i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .jm-live-pill > i { animation: jm-pulse 1.8s ease-in-out infinite; }
+  @keyframes jm-pulse { 50% { opacity: 0.35; } }
+}
+
+.jm-lead-title {
+  margin: 10px 0 6px;
+  font-size: clamp(24px, 3.1vw, 36px);
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  text-wrap: pretty;
+}
+
+.jm-lead-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.jm-lead-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+/* The stations beside the lead: compact rows, not a second wall of cards. */
+.jm-station-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.jm-station-stack-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  padding-inline: 2px;
+}
+
+.jm-station {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--fg);
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+  min-height: 60px;
+}
+
+.jm-station:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--surface-elevated);
+}
+
+.jm-station:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.jm-station-cover {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--on-accent);
+  background: linear-gradient(140deg, var(--accent), color-mix(in srgb, var(--accent) 45%, var(--bg)));
+}
+
+.jm-station-name {
+  display: block;
+  font-weight: 700;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jm-station-now {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 34ch;
+}
+
+.jm-station-tag {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+/* ── Section heads: every rail names itself and counts what it holds ────── */
+.jm-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.jm-section-head > h2 {
+  margin: 0;
+  font-size: clamp(15px, 1.5vw, 18px);
+  font-weight: 800;
+}
+
+.jm-section-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.jm-section-more {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-decoration: none;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.jm-section-more:hover { color: var(--fg); }
+
+/* ── Chips: one filter vocabulary for the archive, genres and the mix ───── */
+.jm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.jm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.jm-chip:hover {
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.jm-chip[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--fg);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+/* ── Smart mix: two sliders that tune what gets generated ───────────────── */
+.jm-mix {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, var(--card)), var(--card));
+}
+
+.jm-mix h3 {
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.jm-mix p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.jm-mix-slider-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.jm-mix input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 22px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.jm-mix input[type='range']::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.jm-mix input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg);
+}
+
+.jm-mix input[type='range']::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.jm-mix input[type='range']::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg);
+}
+
+.jm-mix input[type='range']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@media (max-width: 900px) {
+  .jm-lead { grid-template-columns: minmax(0, 1fr); }
+  .jm-lead-card { min-height: 0; }
+}
+
+@media (max-width: 560px) {
+  .jm-lead-card { padding: 18px; border-radius: 18px; }
+  .jm-lead-actions { margin-top: 8px; }
+  .jm-station-now { max-width: 22ch; }
+}
+
+
 
 /* ═════════════════════════════════════════════════════════════════════════
    Phase 7.1 — Web expanded player visual hierarchy
