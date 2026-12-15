@@ -15,6 +15,9 @@ test.beforeAll(async ({ request }) => {
 });
 
 test('home renders and the command palette navigates', async ({ page }) => {
+  // Triples the 30 s test timeout: the first client navigation makes the dev
+  // server compile /room (~6 s measured) and the suite runs in parallel workers.
+  test.slow();
   await page.goto('/');
   // The shell renders the brand h1 on desktop and the studio tagline h1 on
   // narrow viewports, so match either rather than one exact string.
@@ -35,7 +38,7 @@ test('home renders and the command palette navigates', async ({ page }) => {
 
   // The dev server compiles /room on first hit; under parallel workers that can
   // take longer than the default 5s.
-  await expect(page).toHaveURL(/\/room$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/room$/, { timeout: 60_000 });
 });
 
 test('search box offers live suggestions and plays one', async ({ page }) => {

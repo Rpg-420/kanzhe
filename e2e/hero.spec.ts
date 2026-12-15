@@ -9,10 +9,11 @@ import type { AddressInfo } from 'node:net';
  * database. A live-stack variant lives in `live.spec.ts`.
  */
 
-test('locale choice persists across a reload', async ({ page }) => {
-  await page.addInitScript(() => {
-    try { localStorage.setItem('jm_locale', 'en'); } catch { /* storage blocked */ }
-  });
+test('locale choice persists across a reload', async ({ page, context, baseURL }) => {
+  // The locale is a COOKIE now, not localStorage: the root layout reads it on the
+  // server, so the very first paint is already in the chosen language. Seeding
+  // localStorage would only apply after hydration.
+  await context.addCookies([{ name: 'jm_locale', value: 'en', url: baseURL! }]);
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('lang', /^en/);
   await page.reload();
@@ -27,6 +28,7 @@ test('anonymous visitors cannot see admin screens', async ({ page }) => {
 });
 
 test('the player audio element survives client-side navigation', async ({ page }) => {
+  test.slow();
   await page.goto('/');
   // The shell keeps polling the API, so 'networkidle' never settles; the audio
   // element assertion below already waits for what this test needs.
@@ -40,7 +42,10 @@ test('the player audio element survives client-side navigation', async ({ page }
   await page.getByRole('link', { name: 'اتاق گوش‌دادن' }).first().click();
   // The dev server compiles /room on first hit; under parallel workers that can
   // take longer than the default 5s.
-  await expect(page).toHaveURL(/\/room$/, { timeout: 30_000 });
+  // The dev server compiles /room on first hit (~6 s measured on this machine)
+  // and the suite runs in parallel workers; 60 s keeps that from reading as a
+  // navigation bug.
+  await expect(page).toHaveURL(/\/room$/, { timeout: 60_000 });
 
   const after = page.locator('audio').first();
   await expect(after).toHaveCount(1);

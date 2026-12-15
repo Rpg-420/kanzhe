@@ -35,6 +35,10 @@ export default tseslint.config(
       'scripts/unslop/**',
       '**/.agents/**',
       '**/.opencode/**',
+      // Agent scratch probes (gitignored, throwaway): ad-hoc browser/ingest
+      // scripts are written here mid-investigation and are not project source,
+      // so they must not be able to fail the repo-wide lint gate.
+      '**/.scratch/**',
     ],
   },
 

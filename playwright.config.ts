@@ -52,7 +52,12 @@ const liveSelected = LIVE_FORCED || (answers(`${API_BASE}/api/v1/sources`) && an
 
 export default defineConfig({
   testDir: './e2e',
-  timeout: 30_000,
+  // The stub suite runs against a DEV server, which compiles a route on its
+  // first hit (6 s measured for /room alone) while several workers request
+  // different routes at once. 30 s made correct tests time out, so the budget
+  // is generous on purpose; a real regression still fails on the assertion.
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
@@ -69,7 +74,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testMatch: /(smoke|hero|features|catalog-admin|hydration)\.spec\.ts/,
+      testMatch: /(smoke|hero|features|catalog-admin|hydration|routes)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], baseURL: CANONICAL_WEB_BASE },
     },
     // Selected only when a stack is present, so plain `npx playwright test`
