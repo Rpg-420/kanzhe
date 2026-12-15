@@ -665,6 +665,16 @@ html[data-theme='light'] .jm-magic-card {
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
+/* The hero's glow is pure motion, so it answers to the OS setting; and on a
+   phone the strip tightens up instead of keeping desktop padding. */
+@media (prefers-reduced-motion: reduce) {
+  .jm-hero::before { animation: none; }
+}
+@media (max-width: 560px) {
+  .jm-hero { padding: 18px; border-radius: 18px; gap: 14px; }
+  .jm-hero-badge { font-size: 12px; }
+}
+
 
 /* ═════════════════════════════════════════════════════════════════════════
    Phase 7.1 — Web expanded player visual hierarchy
