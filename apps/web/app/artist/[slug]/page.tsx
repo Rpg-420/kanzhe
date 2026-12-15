@@ -195,7 +195,10 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
         <>
           {artistAlbums.length > 0 && (
             <section style={{ ...surface, marginBottom: 20 }}>
-              <h2 style={{ fontSize: 16, margin: '0 0 12px' }}>آلبوم‌ها ({num(artistAlbums.length)})</h2>
+              <div className="jm-section-head">
+                <h2>آلبوم‌ها</h2>
+                <span className="jm-section-count">{num(artistAlbums.length)} آلبوم</span>
+              </div>
               <div className="jm-rail-scroll">
                 {artistAlbums.map((alb) => (
                   <Link
@@ -230,7 +233,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
               type="button"
               onClick={() => setSort('recent')}
               aria-pressed={sort === 'recent'}
-              className="jm-ctl"
+              className="jm-chip"
             >
               {tr('sortRecent')}
             </button>
@@ -238,7 +241,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
               type="button"
               onClick={() => setSort('title')}
               aria-pressed={sort === 'title'}
-              className="jm-ctl"
+              className="jm-chip"
             >
               {tr('sortTitle')}
             </button>
