@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { btnSolid, sectionTitle, surface } from '@jamiomusic/ui';
+import { btnSolid, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { toPlayerTrack, usePlayer } from '../../player';
 import { useResource } from '../../use-resource';
@@ -84,10 +84,14 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
                 style={{ borderRadius: 14, objectFit: 'cover', background: 'var(--border)', flexShrink: 0, boxShadow: '0 12px 28px rgba(0,0,0,0.4)' }}
               />
               <div style={{ flex: 1, minWidth: 200 }}>
-                <div style={{ fontSize: 12, color: data.nowPlaying?.isLive ? 'var(--accent)' : 'var(--muted)', fontWeight: 700 }}>
-                  {data.nowPlaying?.isLive ? '● در حال پخش زنده' : (<><IconRadio size={16} /> ایستگاه رادیوی شخصی</>)}
-                </div>
-                <h1 style={{ margin: '4px 0', fontSize: 26 }}>رادیو {data.user.displayName}</h1>
+                {data.nowPlaying?.isLive ? (
+                  <span className="jm-live-pill">در حال پخش زنده</span>
+                ) : (
+                  <div style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 700 }}>
+                    <IconRadio size={16} /> ایستگاه رادیوی شخصی
+                  </div>
+                )}
+                <h1 className="jm-detail-title" style={{ margin: '4px 0' }}>رادیو {data.user.displayName}</h1>
                 {data.nowPlaying ? (
                   <p style={{ margin: '4px 0 12px', color: 'var(--muted)' }}>
                     آخرین قطعه: <strong style={{ color: 'var(--fg)' }}>{data.nowPlaying.title}</strong> — {data.nowPlaying.artistName}
@@ -111,7 +115,10 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
 
           {data.recentTracks.length > 0 && (
             <section style={card}>
-              <h2 style={h2}>قطعات اخیر ایستگاه</h2>
+              <div className="jm-section-head">
+                <h2>قطعات اخیر ایستگاه</h2>
+                <span className="jm-section-count">{data.recentTracks.length.toLocaleString('fa-IR')} قطعه</span>
+              </div>
               <ul className="jm-list">
                 {data.recentTracks.map((track, idx) => {
                   const active = player.current?.id === track.id;
@@ -171,5 +178,4 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
 }
 
 const card: React.CSSProperties = { ...surface, padding: 16, marginBottom: 14 };
-const h2 = sectionTitle;
 const btn = btnSolid;

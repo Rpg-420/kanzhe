@@ -73,7 +73,13 @@ function AlbumDetailContent() {
         <LocaleToggle style={btnGhost} />
       </div>
 
-      {!title && <p style={{ ...surface, marginTop: 20 }}>عنوان آلبوم مشخص نشده است.</p>}
+      {!title && (
+        <div className="jm-empty" style={{ marginTop: 20 }}>
+          <strong>عنوان آلبوم مشخص نشده</strong>
+          <p>این صفحه از لینک آلبوم باز می‌شود؛ از فهرست آلبوم‌ها یکی را انتخاب کن.</p>
+          <Link href="/albums" className="jm-ctl">همه آلبوم‌ها</Link>
+        </div>
+      )}
       {status === 'loading' && title && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
       {status !== 'ok' && status !== 'loading' && title && (
         <ResourceMessage status={status} error={error} retry={retry} />
@@ -143,6 +149,10 @@ function AlbumDetailContent() {
           </header>
 
           <section style={surface}>
+            <div className="jm-section-head">
+              <h2>قطعات آلبوم</h2>
+              <span className="jm-section-count">{num(tracks.length)} قطعه</span>
+            </div>
             <ol className="jm-list">
               {tracks.map((track, idx) => {
                 const active = currentId === track.id;

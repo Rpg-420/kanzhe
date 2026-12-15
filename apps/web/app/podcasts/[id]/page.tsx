@@ -17,6 +17,7 @@ import { useParams } from 'next/navigation';
 import { api } from '../../api';
 import { usePlayer, type PlayerTrack } from '../../player';
 import { LocaleToggle, useLocale } from '../../i18n';
+import { IconPlay } from '../../components/Icons';
 
 interface Show {
   id: string;
@@ -46,16 +47,6 @@ interface PlayData {
 const SPEEDS = [1, 1.25, 1.5, 2] as const;
 
 const wrap: CSSProperties = { maxWidth: 860, margin: '0 auto', padding: '18px 16px 120px' };
-const card: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 12,
-  padding: 12,
-  borderRadius: 14,
-  border: '1px solid var(--border)',
-  background: 'var(--card)',
-  marginBottom: 8,
-};
 const muted: CSSProperties = { color: 'var(--muted)', fontSize: 13, margin: 0 };
 
 const clock = (seconds: number | null): string => {
@@ -130,42 +121,34 @@ export default function PodcastShowPage() {
       {loading && <p style={{ ...muted, marginTop: 16 }}>{t('loading')}</p>}
 
       {show && (
-        <header style={{ display: 'flex', gap: 16, alignItems: 'center', margin: '18px 0 16px' }}>
+        <header className="jm-detail">
           {show.coverUrl ? (
             <Image
               src={show.coverUrl.startsWith('/api/') ? `${process.env.NEXT_PUBLIC_API_URL ?? ''}${show.coverUrl}` : show.coverUrl}
               alt={show.title}
-              width={96}
-              height={96}
+              width={160}
+              height={160}
               unoptimized
-              style={{ borderRadius: 16, objectFit: 'cover' }}
+              className="jm-detail-art"
             />
           ) : (
-            <div style={{ width: 96, height: 96, borderRadius: 16, background: 'var(--card)', border: '1px solid var(--border)' }} />
+            <div className="jm-detail-art" style={{ width: 160, height: 160, background: 'var(--card)' }} />
           )}
-          <div style={{ minWidth: 0 }}>
-            <h1 style={{ fontSize: 24, margin: '0 0 6px' }}>{show.title}</h1>
-            {show.description && <p style={{ ...muted, margin: 0 }}>{show.description}</p>}
-            <p style={{ ...muted, marginTop: 6 }}>{num(episodes.length)}</p>
+          <div className="jm-detail-main">
+            <p className="jm-detail-kicker">پادکست</p>
+            <h1 className="jm-detail-title">{show.title}</h1>
+            <p className="jm-detail-meta">
+              {num(episodes.length)} قسمت
+              {show.description ? ` · ${show.description}` : ''}
+            </p>
           </div>
         </header>
       )}
 
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 14 }}>
-        <span style={{ ...muted }}>{t('speed')}</span>
+      <div className="jm-chips" role="group" aria-label={t('speed')} style={{ marginBottom: 14 }}>
+        <span className="jm-section-count" style={{ alignSelf: 'center' }}>{t('speed')}</span>
         {SPEEDS.map((rate) => (
-          <button
-            key={rate}
-            onClick={() => setSpeed(rate)}
-            style={{
-              padding: '4px 10px',
-              borderRadius: 999,
-              border: '1px solid var(--border)',
-              background: speed === rate ? 'var(--accent)' : 'transparent',
-              color: speed === rate ? 'var(--on-accent)' : 'inherit',
-              cursor: 'pointer',
-            }}
-          >
+          <button key={rate} type="button" className="jm-chip" aria-pressed={speed === rate} onClick={() => setSpeed(rate)}>
             {rate}×
           </button>
         ))}
@@ -173,36 +156,42 @@ export default function PodcastShowPage() {
 
       {msg && <p style={{ ...muted, color: 'var(--accent)' }}>{msg}</p>}
 
-      {episodes.map((episode) => (
-        <div key={episode.id} style={card}>
-          <button
-            onClick={() => void play(episode)}
-            disabled={!playable(episode) || busy === episode.id}
-            title={playable(episode) ? t('podLinkedTrack') : t('podNoLinkedTrack')}
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 999,
-              border: 'none',
-              cursor: playable(episode) ? 'pointer' : 'not-allowed',
-              background: playable(episode) ? 'var(--accent)' : 'var(--border)',
-              color: playable(episode) ? 'var(--on-accent)' : 'var(--muted)',
-              fontWeight: 700,
-            }}
-          >
-            ▶
-          </button>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{episode.title}</div>
-            <div style={muted}>
-              {clock(episode.duration)}
-              {episode.description ? ` · ${episode.description}` : ''}
-            </div>
-          </div>
+      {episodes.length > 0 && (
+        <div className="jm-section-head">
+          <h2>قسمت‌ها</h2>
+          <span className="jm-section-count">{num(episodes.length)} قسمت</span>
         </div>
-      ))}
+      )}
+      <ul className="jm-list">
+        {episodes.map((episode) => (
+          <li key={episode.id} className="jm-row">
+            <button
+              type="button"
+              className="jm-ctl jm-ctl-icon"
+              onClick={() => void play(episode)}
+              disabled={!playable(episode) || busy === episode.id}
+              title={playable(episode) ? t('podLinkedTrack') : t('podNoLinkedTrack')}
+              aria-label={`${t('play')}: ${episode.title}`}
+            >
+              <IconPlay size={16} />
+            </button>
+            <div className="jm-row-main">
+              <span className="jm-row-title"><span>{episode.title}</span></span>
+              <span className="jm-row-sub">
+                {clock(episode.duration)}
+                {episode.description ? ` · ${episode.description}` : ''}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
 
-      {!loading && episodes.length === 0 && <p style={muted}>{t('podNoEpisodes')}</p>}
+      {!loading && episodes.length === 0 && (
+        <div className="jm-empty">
+          <strong>{t('podNoEpisodes')}</strong>
+          <p>وقتی قسمتی منتشر شود، همین‌جا با دکمهٔ پخش می‌آید.</p>
+        </div>
+      )}
     </main>
   );
 }

@@ -148,10 +148,7 @@ export default function TrackPage() {
               {track.releaseYear ? <> · <span>{num(track.releaseYear)}</span></> : ''}
               <span>· {track.source}</span>
               {track.genre && (
-                <Link
-                  href={`/archive?genre=${encodeURIComponent(track.genre)}`}
-                  style={{ background: 'var(--accent-soft)', color: 'var(--accent-text)', textDecoration: 'none', padding: '3px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700, marginInlineStart: 6 }}
-                >
+                <Link href={`/archive?genre=${encodeURIComponent(track.genre)}`} className="jm-chip">
                   {track.genre}
                 </Link>
               )}
@@ -182,7 +179,7 @@ export default function TrackPage() {
                   void navigator.clipboard?.writeText(code).catch(() => {});
                 }}
                 title="کپی کد iframe برای قرار دادن در سایت یا وبلاگ"
-              >&lt;/&gt; کد امبد</button>
+              >&lt;/&gt; کد جای‌گذاری</button>
             </div>
           </div>
         </div>
@@ -191,7 +188,10 @@ export default function TrackPage() {
       {/* More tracks from this artist */}
       {relatedTracks.length > 0 && (
         <section style={{ ...card, marginTop: 16 }}>
-          <h2 style={{ fontSize: 17, margin: '0 0 12px' }}>سایر آثار {track.artistName}</h2>
+          <div className="jm-section-head">
+            <h2>سایر آثار {track.artistName}</h2>
+            <span className="jm-section-count">{num(relatedTracks.length)} ترک</span>
+          </div>
           <ul className="jm-list">
             {relatedTracks.map((rel) => {
               const active = player.current?.id === rel.id;
