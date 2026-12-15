@@ -282,7 +282,7 @@ export function SiteHeader() {
           >
             <IconSearch size={17} />
             <span className="jm-desktop-wide-only">جست‌وجو</span>
-            <kbd className="jm-top-kbd jm-desktop-wide-only">Ctrl K</kbd>
+            <kbd className="jm-top-kbd jm-desktop-wide-only">Ctrl+K</kbd>
           </button>
 
           <div className="jm-top-menu-wrap" ref={userRef}>

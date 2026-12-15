@@ -442,7 +442,7 @@ html[data-theme='light'] .jm-magic-card {
   }
 
   .jm-nav-group {
-    font-size: 10px;
+    font-size: 11px;
     padding: 8px 10px 2px;
   }
 
@@ -523,14 +523,15 @@ html[data-theme='light'] .jm-magic-card {
 
 .jm-theme-swatches {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   justify-content: space-between;
   align-items: center;
 }
 
 .jm-theme-swatch {
-  width: 20px;
-  height: 20px;
+  /* 24px is the WCAG 2.2 minimum target; the dot itself stays small visually. */
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   cursor: pointer;
   border: 2px solid transparent;
