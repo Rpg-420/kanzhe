@@ -27,6 +27,25 @@
     --font: Vazirmatn, 'Segoe UI', Tahoma, sans-serif;
     --shadow: 0 18px 50px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
     --dock-h: 76px;
+    color-scheme: dark;
+  }
+  /* Light and OLED are first-class: the app ships all three palettes, so the
+     direction has to survive them. Scoped to an attribute, not to html, so the
+     components board can preview another theme inside one page. */
+  [data-theme='light'] {
+    --bg: #f4f6f9; --surface: #ffffff; --elevated: #ffffff; --raised: #e9edf2;
+    --fg: #11161d; --muted: #4a5563; --faint: #69737f;
+    --border: rgba(17, 22, 29, 0.11); --border-strong: rgba(17, 22, 29, 0.2);
+    --accent: #0f9e8b; --accent-ink: #ffffff;
+    --warm: #a15f06; --danger: #c22a3a; --ok: #0c7a4d;
+    --shadow: 0 18px 50px rgba(17, 22, 29, 0.14), 0 2px 8px rgba(17, 22, 29, 0.08);
+    color-scheme: light;
+  }
+  [data-theme='oled'] {
+    --bg: #000000; --surface: #08090b; --elevated: #0d0f12; --raised: #15181c;
+    --fg: #f2f4f7; --muted: #a3acb8; --faint: #737c88;
+    --border: rgba(255, 255, 255, 0.1); --border-strong: rgba(255, 255, 255, 0.18);
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
@@ -111,7 +130,7 @@
   .lead { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; }
   .lead-card {
     position: relative; overflow: hidden; border-radius: 20px; min-height: 208px;
-    background: radial-gradient(120% 140% at 100% 0%, #123b36 0%, #12171d 56%, #12171d 100%);
+    background: radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--accent) 20%, var(--surface)) 0%, var(--surface) 56%, var(--surface) 100%);
     border: 1px solid var(--border); padding: 22px; display: flex; flex-direction: column; justify-content: space-between;
   }
   .live-pill { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 800; color: var(--danger); }
@@ -279,7 +298,7 @@
   .dock {
     position: fixed; inset-inline: 0; bottom: 0; height: var(--dock-h); z-index: 30;
     display: grid; grid-template-columns: 1fr 1.4fr 1fr; align-items: center; gap: 18px;
-    padding: 0 18px; background: color-mix(in srgb, #0b0e12 92%, transparent);
+    padding: 0 18px; background: color-mix(in srgb, var(--bg) 90%, transparent);
     backdrop-filter: blur(16px); border-top: 1px solid var(--border);
   }
   .dock-now { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -297,6 +316,35 @@
   .dock-right input[type='range'] { width: 90px; }
   .icon-btn { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--muted); }
   .icon-btn:hover { background: var(--surface); color: var(--fg); }
+
+  /* ── Bulk actions: selection is the composition of an Operate surface ── */
+  .bulk {
+    position: fixed; z-index: 35; inset-block-end: calc(var(--dock-h) + 14px); inset-inline: 0; margin-inline: auto;
+    width: fit-content; max-width: calc(100vw - 24px);
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
+    background: var(--elevated); border: 1px solid var(--border-strong); border-radius: var(--radius-pill);
+    padding: 8px 10px 8px 14px; box-shadow: var(--shadow); font-size: 12.5px;
+  }
+  .bulk .count { font-weight: 700; }
+
+  /* The dock's equalizer only moves while something plays. */
+  .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 11px; margin-inline-start: 6px; vertical-align: middle; }
+  .eq i { width: 2px; height: 100%; background: var(--accent); border-radius: 1px; transform: scaleY(0.25); }
+  .dock[data-playing='true'] .eq i { animation: eq 900ms ease-in-out infinite; }
+  .eq i:nth-child(2) { animation-delay: 160ms; }
+  .eq i:nth-child(3) { animation-delay: 320ms; }
+  .eq i:nth-child(4) { animation-delay: 90ms; }
+  @keyframes eq { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+
+  /* Tooltip for icon-only controls that need a sentence, not a label. */
+  .tip { position: relative; display: inline-flex; }
+  .tip::after {
+    content: attr(data-tip); position: absolute; inset-block-end: calc(100% + 8px); inset-inline-start: 50%;
+    translate: 50% 0; background: var(--fg); color: var(--bg); font-size: 11px; font-weight: 600;
+    padding: 4px 8px; border-radius: 6px; white-space: nowrap; opacity: 0; pointer-events: none;
+    transition: opacity 120ms ease; z-index: 5;
+  }
+  .tip:hover::after, .tip:focus-within::after { opacity: 1; }
 
   /* ── Palette, modal, toast ─────────────────────────────────────────────── */
   .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(2px); z-index: 40; }
@@ -358,8 +406,8 @@
     .admin-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
     /* On a phone the users table keeps the columns that decide something:
        who, the role, and whether the account is alive. */
-    #users-table th:nth-child(4), #users-table td:nth-child(4),
-    #users-table th:nth-child(5), #users-table td:nth-child(5) { display: none; }
+    #users-table th:nth-child(5), #users-table td:nth-child(5),
+    #users-table th:nth-child(6), #users-table td:nth-child(6) { display: none; }
     table.data th, table.data td { padding: 8px 10px; }
     .kpi-value { font-size: 20px; }
     .dock { padding: 0 12px; }
@@ -433,6 +481,7 @@
         <button type="button" data-go="admin" aria-pressed="false">ادمین</button>
         <button type="button" data-go="system" aria-pressed="false">اجزا</button>
       </div>
+      <button class="icon-btn" type="button" id="theme-toggle" aria-label="تغییر تم" title="تغییر تم (تاریک / روشن / OLED)">◐</button>
       <div class="avatar" aria-hidden="true">م</div>
     </header>
 
@@ -640,6 +689,7 @@
         <table class="data" id="users-table">
           <thead>
             <tr>
+              <th style="width:36px"><input type="checkbox" id="select-all" aria-label="انتخاب همهٔ کاربران" /></th>
               <th aria-sort="ascending"><button type="button" data-sort="name">کاربر <span aria-hidden="true">↑</span></button></th>
               <th><button type="button" data-sort="role">نقش</button></th>
               <th><button type="button" data-sort="status">وضعیت</button></th>
@@ -649,6 +699,7 @@
           </thead>
           <tbody>
             <tr data-name="مدیر کانژه" data-role="سوپرادمین" data-status="فعال" data-joined="امروز">
+              <td><input type="checkbox" class="row-check" aria-label="انتخاب مدیر کانژه" /></td>
               <td><div class="cell-user"><span class="avatar" aria-hidden="true">م</span><span><span>مدیر کانژه</span><span class="cell-sub" style="display:block">ui-audit@kanzhe.local</span></span></div></td>
               <td><span class="badge" data-tone="accent">سوپرادمین</span></td>
               <td><span class="status ok"><i></i>فعال</span></td>
@@ -656,6 +707,7 @@
               <td><div class="row-actions"><button class="icon-btn" type="button" aria-label="ویرایش مدیر کانژه">✎</button><button class="icon-btn" type="button" aria-label="کنش‌های بیشتر">⋯</button></div></td>
             </tr>
             <tr data-name="شنوندهٔ مهمان" data-role="کاربر" data-status="فعال" data-joined="دیروز">
+              <td><input type="checkbox" class="row-check" aria-label="انتخاب شنوندهٔ مهمان" /></td>
               <td><div class="cell-user"><span class="avatar" aria-hidden="true">ش</span><span><span>شنوندهٔ مهمان</span><span class="cell-sub" style="display:block">guest@kanzhe.local</span></span></div></td>
               <td><span class="badge">کاربر</span></td>
               <td><span class="status ok"><i></i>فعال</span></td>
@@ -663,6 +715,7 @@
               <td><div class="row-actions"><button class="icon-btn" type="button" aria-label="ویرایش شنوندهٔ مهمان">✎</button><button class="icon-btn" type="button" aria-label="کنش‌های بیشتر">⋯</button></div></td>
             </tr>
             <tr data-name="اپراتور محتوا" data-role="اپراتور" data-status="بی‌فعالیت" data-joined="۳ روز پیش">
+              <td><input type="checkbox" class="row-check" aria-label="انتخاب اپراتور محتوا" /></td>
               <td><div class="cell-user"><span class="avatar" aria-hidden="true">ا</span><span><span>اپراتور محتوا</span><span class="cell-sub" style="display:block">ops@kanzhe.local</span></span></div></td>
               <td><span class="badge">اپراتور</span></td>
               <td><span class="status idle"><i></i>بی‌فعالیت</span></td>
@@ -744,6 +797,27 @@
           <button class="btn btn-ghost" type="button" id="open-palette-2">پالت دستورات <span class="kbd">Ctrl+K</span></button>
           <button class="btn btn-danger" type="button" data-open-modal>مودال تأیید</button>
           <button class="btn btn-ghost" type="button" data-toast>نمایش توست</button>
+          <span class="tip" data-tip="در صف بعدی پخش می‌شود"><button class="btn btn-ghost" type="button" aria-label="افزودن به صف">＋</button></span>
+        </div></section>
+
+        <section class="panel"><div class="panel-head"><h2>خطا و آفلاین</h2></div><div class="panel-body" style="display:flex;flex-direction:column;gap:10px">
+          <div class="empty" style="border-color:color-mix(in srgb, var(--danger) 40%, var(--border))">
+            <strong style="color:var(--danger)">بارگذاری نشد</strong>
+            <p>اتصال به سرور قطع شد یا پاسخ دیر کرد. آرشیو ذخیره‌شده در مرورگر دست‌نخورده است.</p>
+            <button class="btn btn-ghost btn-sm" type="button">تلاش دوباره</button>
+          </div>
+          <div class="warn-banner" style="border-color:var(--border); background:var(--surface)">
+            <span aria-hidden="true" class="warn">●</span>
+            <span>آفلاین هستی — ترک‌های دانلودشده پخش می‌شوند.</span>
+          </div>
+        </div></section>
+
+        <section class="panel"><div class="panel-head"><h2>تم روشن</h2><span class="count">همان اجزا، پالت دیگر</span></div><div class="panel-body">
+          <div data-theme="light" style="background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="badge" data-tone="accent">سوپرادمین</span><span class="status ok"><i></i>فعال</span><span class="kbd">Ctrl+K</span></div>
+            <div class="input" style="background:var(--surface)"><span aria-hidden="true">⌕</span><span class="hint">جست‌وجو در آرشیو</span></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn btn-primary btn-sm" type="button">پخش</button><button class="btn btn-ghost btn-sm" type="button">افزودن</button><span class="chip">پاپ</span></div>
+          </div>
         </div></section>
       </div>
     </main>
@@ -755,7 +829,7 @@
   <div class="dock-now">
     <div class="dock-cover" aria-hidden="true"></div>
     <div style="min-width:0">
-      <div class="dock-title">Man Az Rah Oumadam</div>
+      <div class="dock-title">Man Az Rah Oumadam<span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
       <div class="dock-artist">معین · پرویز</div>
     </div>
   </div>
@@ -812,6 +886,15 @@
   </div>
 </div>
 
+<div class="bulk" id="bulk" role="region" aria-label="کنش‌های گروهی" hidden>
+  <span class="count num" id="bulk-count">۰ انتخاب‌شده</span>
+  <span aria-hidden="true" style="color:var(--border-strong)">|</span>
+  <button class="btn btn-ghost btn-sm" type="button">تغییر نقش</button>
+  <button class="btn btn-ghost btn-sm" type="button">ارسال ایمیل</button>
+  <button class="btn btn-danger btn-sm" type="button">مسدود کردن</button>
+  <button class="icon-btn" type="button" id="bulk-clear" aria-label="پاک کردن انتخاب">✕</button>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden>
   <span class="status ok"><i></i></span>
   <span id="toast-text">انجام شد</span>
@@ -831,45 +914,99 @@
     localStorage.setItem('kanzhe-proposal-view', b.dataset.go);
   }));
 
+  // ── Theme: dark → light → oled, remembered (every surface must hold up) ─
+  const themeNames = { dark: 'تاریک', light: 'روشن', oled: 'OLED' };
+  const themeToggle = document.getElementById('theme-toggle');
+  let theme = localStorage.getItem('kanzhe-proposal-theme') || 'dark';
+  const applyTheme = (t) => {
+    if (t === 'dark') root.removeAttribute('data-theme'); else root.dataset.theme = t;
+    themeToggle.setAttribute('aria-label', `تغییر تم (اکنون ${themeNames[t]})`);
+    themeToggle.title = `تغییر تم — اکنون ${themeNames[t]}`;
+    themeToggle.textContent = t === 'light' ? '☀' : t === 'oled' ? '◑' : '◐';
+  };
+  applyTheme(theme);
+  themeToggle.addEventListener('click', () => {
+    const order = ['dark', 'light', 'oled'];
+    theme = order[(order.indexOf(theme) + 1) % order.length];
+    applyTheme(theme);
+    localStorage.setItem('kanzhe-proposal-theme', theme);
+  });
+
   // ── Command palette: Ctrl/Cmd+K, filter, Esc ──────────────────────────
   const palette = document.getElementById('palette');
   const paletteScrim = document.getElementById('palette-scrim');
   const paletteQ = document.getElementById('palette-q');
   const paletteItems = [...document.querySelectorAll('.palette-item')];
+  let paletteReturn = null;
+  let paletteSel = 0;
+  const visiblePaletteItems = () => paletteItems.filter((it) => !it.parentElement.hidden);
+  const paintPaletteSelection = () => {
+    const items = visiblePaletteItems();
+    if (!items.length) return;
+    paletteSel = (paletteSel + items.length) % items.length;
+    paletteItems.forEach((it) => it.setAttribute('aria-selected', 'false'));
+    items[paletteSel].setAttribute('aria-selected', 'true');
+  };
+  const filterPalette = (q) => {
+    paletteItems.forEach((it) => {
+      it.parentElement.hidden = Boolean(q) && !it.textContent.toLowerCase().includes(q.toLowerCase());
+    });
+    paletteSel = 0;
+    paintPaletteSelection();
+  };
+  const runItem = (it) => {
+    closePalette();
+    toast(`دستور «${it.textContent.replace(/\s+\S+$/, '')}» اجرا شد`);
+  };
   const openPalette = () => {
+    paletteReturn = document.activeElement;
     palette.hidden = false; paletteScrim.hidden = false;
     paletteQ.value = ''; filterPalette('');
     paletteQ.focus();
   };
-  const closePalette = () => { palette.hidden = true; paletteScrim.hidden = true; };
-  const filterPalette = (q) => {
-    let first = null;
-    paletteItems.forEach((it) => {
-      const show = !q || it.textContent.toLowerCase().includes(q.toLowerCase());
-      it.parentElement.hidden = !show;
-      it.setAttribute('aria-selected', 'false');
-      if (show && !first) first = it;
-    });
-    if (first) first.setAttribute('aria-selected', 'true');
+  const closePalette = () => {
+    if (palette.hidden) return;
+    palette.hidden = true; paletteScrim.hidden = true;
+    if (paletteReturn instanceof HTMLElement) paletteReturn.focus();
   };
   document.getElementById('open-palette').addEventListener('click', openPalette);
   document.getElementById('open-palette-2').addEventListener('click', openPalette);
   paletteScrim.addEventListener('click', closePalette);
   paletteQ.addEventListener('input', () => filterPalette(paletteQ.value));
+  paletteQ.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); paletteSel += 1; paintPaletteSelection(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); paletteSel -= 1; paintPaletteSelection(); }
+    else if (e.key === 'Enter') { e.preventDefault(); const it = visiblePaletteItems()[paletteSel]; if (it) runItem(it); }
+  });
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); palette.hidden ? openPalette() : closePalette(); }
     if (e.key === 'Escape') { closePalette(); closeModal(); }
   });
-  paletteItems.forEach((it) => it.addEventListener('click', () => {
-    closePalette();
-    toast(`دستور «${it.textContent.replace(/\s+\S+$/, '')}» اجرا شد`);
-  }));
+  paletteItems.forEach((it) => it.addEventListener('click', () => runItem(it)));
 
   // ── Confirm modal ─────────────────────────────────────────────────────
   const modal = document.getElementById('modal');
   const modalScrim = document.getElementById('modal-scrim');
-  const openModal = () => { modal.hidden = false; modalScrim.hidden = false; document.getElementById('confirm-merge').focus(); };
-  function closeModal() { modal.hidden = true; modalScrim.hidden = true; }
+  let modalReturn = null;
+  const openModal = () => {
+    modalReturn = document.activeElement;
+    modal.hidden = false; modalScrim.hidden = false;
+    document.getElementById('confirm-merge').focus();
+  };
+  function closeModal() {
+    if (modal.hidden) return;
+    modal.hidden = true; modalScrim.hidden = true;
+    if (modalReturn instanceof HTMLElement) modalReturn.focus();
+  }
+  // Tab stays inside the dialog while it is open.
+  modal.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const f = [...modal.querySelectorAll('button, [href], input')].filter((el) => !el.disabled);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   document.querySelectorAll('[data-open-modal]').forEach((b) => b.addEventListener('click', openModal));
   document.querySelectorAll('[data-close-modal]').forEach((b) => b.addEventListener('click', closeModal));
   modalScrim.addEventListener('click', closeModal);
@@ -905,6 +1042,7 @@
     play.setAttribute('aria-pressed', String(on));
     play.textContent = on ? '⏸' : '▶';
     play.setAttribute('aria-label', on ? 'توقف' : 'پخش');
+    play.closest('.dock').dataset.playing = String(on);
     clearInterval(timer);
     if (on) timer = setInterval(tick, 1000);
   });
@@ -928,7 +1066,7 @@
         const tr = document.createElement('tr');
         tr.id = 'empty-row';
         const td = document.createElement('td');
-        td.colSpan = 5;
+        td.colSpan = 6;
         const box = document.createElement('div');
         box.className = 'empty';
         const strong = document.createElement('strong');
@@ -951,6 +1089,35 @@
       render();
     }));
     render();
+  }
+
+  // ── Bulk selection: a tray appears once rows are picked ──────────────
+  const selectAll = document.getElementById('select-all');
+  const bulk = document.getElementById('bulk');
+  const bulkCount = document.getElementById('bulk-count');
+  const rowChecks = () => [...document.querySelectorAll('.row-check')];
+  const syncBulk = () => {
+    const visible = rowChecks().filter((c) => !c.closest('tr').hidden);
+    const picked = visible.filter((c) => c.checked);
+    bulk.hidden = picked.length === 0;
+    bulkCount.textContent = `${picked.length.toLocaleString('fa-IR')} انتخاب‌شده`;
+    selectAll.checked = visible.length > 0 && picked.length === visible.length;
+    selectAll.indeterminate = picked.length > 0 && picked.length < visible.length;
+  };
+  if (selectAll) {
+    selectAll.addEventListener('change', () => {
+      rowChecks().forEach((c) => { if (!c.closest('tr').hidden) c.checked = selectAll.checked; });
+      syncBulk();
+    });
+    rowChecks().forEach((c) => c.addEventListener('change', syncBulk));
+    document.getElementById('bulk-clear').addEventListener('click', () => {
+      rowChecks().forEach((c) => { c.checked = false; });
+      syncBulk();
+    });
+    bulk.querySelectorAll('button:not(#bulk-clear)').forEach((b) => b.addEventListener('click', () => {
+      toast(`«${b.textContent.trim()}» برای ${bulkCount.textContent} ثبت شد`);
+    }));
+    syncBulk();
   }
 
   // ── Mix sliders echo their value ──────────────────────────────────────
