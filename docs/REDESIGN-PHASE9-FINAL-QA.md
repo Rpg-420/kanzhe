@@ -97,7 +97,7 @@ Also verified: keyboard focus-visible rings on redesigned web controls, `accessi
 4. **TV Mode does not exist** anywhere in the repo (documented in Phase 7).
 5. **jm-media Range playback** verified by code-path reading; the live e2e is gated behind `E2E_PROD_BUILD=1`.
 6. **Desktop window size/position persistence** not implemented (would need `tauri-plugin-window-state`, a new dep).
-7. **`manifest.ts` vs `manifest.webmanifest`** — the dynamic `manifest.ts` is effectively dead config since `layout.tsx` serves the static webmanifest. Flagged for an owner decision (webmanifest was PRESERVE).
+7. ~~**`manifest.ts` vs `manifest.webmanifest`**~~ — **resolved:** there is no static `manifest.webmanifest` in the tree any more (`find apps/web -name '*manifest*'` → only `app/manifest.ts`), so the dynamic route is the single source: it is prerendered at `/manifest.webmanifest`, `layout.tsx` links to it, and the running server returns its JSON. Nothing was dead config.
 8. A few residual inline styles remain on the web now-playing bar's secondary utility controls (cosmetic).
 
 ---
