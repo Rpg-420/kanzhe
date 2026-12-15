@@ -107,7 +107,7 @@ const p: React.CSSProperties = { fontSize: 14, lineHeight: 1.9, margin: '6px 0' 
 const list: React.CSSProperties = { fontSize: 14, lineHeight: 2, paddingInlineStart: 20, margin: '8px 0' };
 const primary: React.CSSProperties = {
   background: 'var(--accent)',
-  color: '#04120f',
+  color: 'var(--on-accent)',
   fontWeight: 700,
   padding: '11px 18px',
   borderRadius: 12,

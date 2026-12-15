@@ -104,7 +104,7 @@ export function DiscoverShelves({ onPlay }: { onPlay: (track: Track) => void }) 
                       (where playback lives), so nothing nests inside it. */}
                   <article className="jm-magic-card" style={albumCard} aria-label={albumLabel}>
                     <Link href={albumHref(alb)} className="jm-mcard-cover-btn" aria-label={albumLabel}>
-                      <div className="jm-mcard-cover" style={alb.coverUrl ? undefined : { background: 'linear-gradient(140deg, #1f2a37, #12161c)' }}>
+                      <div className="jm-mcard-cover" style={alb.coverUrl ? undefined : { background: 'linear-gradient(140deg, var(--surface-elevated), var(--card))' }}>
                         {alb.coverUrl ? (
                           <Image
                             src={alb.coverUrl}

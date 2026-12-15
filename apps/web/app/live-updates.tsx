@@ -71,7 +71,7 @@ export function LiveUpdates() {
         borderRadius: 999,
         border: '1px solid var(--border)',
         background: 'var(--accent)',
-        color: '#04110f',
+        color: 'var(--on-accent)',
         font: 'inherit',
         fontWeight: 700,
         fontSize: 13,

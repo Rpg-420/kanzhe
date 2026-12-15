@@ -64,7 +64,7 @@ export function LiveRadioStrip({ onPlayQueue }: { onPlayQueue: (tracks: Track[],
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 800, color: '#ff6b78' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 800, color: 'var(--danger)' }}>
                 <span className="jm-live-dot" /> LIVE
               </span>
               <span style={{ fontSize: 11, color: st.color, fontWeight: 700 }}>24/7</span>

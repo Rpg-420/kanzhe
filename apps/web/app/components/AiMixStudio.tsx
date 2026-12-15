@@ -266,7 +266,7 @@ export function AiMixStudio({
           </div>
 
           {saveError && (
-            <div style={{ color: 'var(--danger, #e05565)', fontSize: 12, marginBottom: 10 }}>
+            <div style={{ color: 'var(--danger)', fontSize: 12, marginBottom: 10 }}>
               {saveError}
             </div>
           )}

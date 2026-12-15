@@ -26,6 +26,14 @@ const EXEMPT = [
   /global-error\.tsx$/,
   /qr[\\/]QrSvg\.tsx$/,
   /globals\.css$/,
+  // Paints a downloadable 1080x1920 share image onto a canvas, like the OG
+  // image: its colours are the exported artwork's own palette, not a themed
+  // surface that has to follow --background/--accent.
+  /wrapped[\\/]StoryCanvas\.tsx$/,
+  // Prints a standalone popup document (window.open) with its own inline
+  // stylesheet; nothing in it is part of an app surface, so there is no theme
+  // to inherit from.
+  /components[\\/]MiniPlayerButton\.tsx$/,
   // Third-party license text is quoted verbatim, not UI copy.
   /LICENSE(?:-RULES|-S[0-9]+)?\.md$/i,
 ];
@@ -39,6 +47,13 @@ const EXEMPT = [
 const MARKUP_FALSE_POSITIVES = new Set([
   'page.tsx:927',
   'page.tsx:938',
+  // Same pattern in the admin command palette and the lyrics dialog: the
+  // overlay div carries role="dialog" (a button role would be invalid ARIA)
+  // and the inner div only stops click propagation.
+  'admin\\AdminShell.tsx:319',
+  'admin\\AdminShell.tsx:329',
+  'home-view.tsx:1714',
+  'home-view.tsx:1725',
 ]);
 
 const findings = [];

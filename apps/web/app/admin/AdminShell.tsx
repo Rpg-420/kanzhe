@@ -237,6 +237,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             data-size="sm"
             aria-controls="jm-admin-nav"
             aria-expanded={navOpen}
+            aria-label="منوی مدیریت"
             onClick={() => setNavOpen((v) => !v)}
           >
             <IconMenu size={16} />

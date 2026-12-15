@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { accentPalettes } from '@jamiomusic/design-tokens';
 
 export type WebThemeMode = 'dark' | 'oled' | 'light';
 export type WebPaletteId = 'teal' | 'violet' | 'sunset' | 'rose' | 'ocean' | 'emerald';
@@ -11,14 +12,26 @@ const MODES: Array<{ id: WebThemeMode; label: string }> = [
   { id: 'light', label: 'روشن' },
 ];
 
-const PALETTES: Array<{ id: WebPaletteId; color: string; label: string }> = [
-  { id: 'teal', color: '#1db9a3', label: 'فیروزه‌ای' },
-  { id: 'violet', color: '#8b5cf6', label: 'بنفش' },
-  { id: 'sunset', color: '#f97316', label: 'نارنجی' },
-  { id: 'rose', color: '#ec4899', label: 'رز' },
-  { id: 'ocean', color: '#3b82f6', label: 'آبی' },
-  { id: 'emerald', color: '#10b981', label: 'زمردی' },
-];
+const PALETTE_LABELS: Record<WebPaletteId, string> = {
+  teal: 'فیروزه‌ای',
+  violet: 'بنفش',
+  sunset: 'نارنجی',
+  rose: 'رز',
+  ocean: 'آبی',
+  emerald: 'زمردی',
+};
+
+/**
+ * The swatch colour is read from the token package, not typed in here: this file
+ * used to carry its own copy of the six hex values, so a palette change in
+ * colors.ts silently left the picker showing the old colour.
+ */
+const PALETTES: Array<{ id: WebPaletteId; color: string; label: string }> =
+  (Object.keys(PALETTE_LABELS) as WebPaletteId[]).map((id) => ({
+    id,
+    label: PALETTE_LABELS[id],
+    color: accentPalettes[id].accent,
+  }));
 
 function applyWebTheme(mode: WebThemeMode, palette: WebPaletteId) {
   const el = document.documentElement;

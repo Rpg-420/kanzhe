@@ -879,9 +879,9 @@ export default function SourcesPage() {
                                 title={msg}
                                 style={{
                                   fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
-                                  color: 'var(--warning-fg, #e8a33d)',
-                                  background: 'color-mix(in srgb, #e8a33d 14%, transparent)',
-                                  border: '1px solid color-mix(in srgb, #e8a33d 40%, transparent)',
+                                  color: 'var(--warning)',
+                                  background: 'color-mix(in srgb, var(--warning) 14%, transparent)',
+                                  border: '1px solid color-mix(in srgb, var(--warning) 40%, transparent)',
                                 }}
                               >
                                 {src} پاسخ نداد

@@ -162,7 +162,7 @@ export default function PodcastShowPage() {
               borderRadius: 999,
               border: '1px solid var(--border)',
               background: speed === rate ? 'var(--accent)' : 'transparent',
-              color: speed === rate ? '#000' : 'inherit',
+              color: speed === rate ? 'var(--on-accent)' : 'inherit',
               cursor: 'pointer',
             }}
           >
@@ -186,7 +186,7 @@ export default function PodcastShowPage() {
               border: 'none',
               cursor: playable(episode) ? 'pointer' : 'not-allowed',
               background: playable(episode) ? 'var(--accent)' : 'var(--border)',
-              color: '#000',
+              color: playable(episode) ? 'var(--on-accent)' : 'var(--muted)',
               fontWeight: 700,
             }}
           >

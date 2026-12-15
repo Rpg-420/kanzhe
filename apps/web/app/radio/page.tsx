@@ -88,7 +88,7 @@ export default function RadioIndexPage() {
               {cover ? (
                 <Image src={cover} alt="" width={56} height={56} style={{ borderRadius: 10, objectFit: 'cover' }} />
               ) : (
-                <div style={{ width: 56, height: 56, borderRadius: 10, background: 'var(--surface-2, #1b2430)', display: 'grid', placeItems: 'center' }}>
+                <div style={{ width: 56, height: 56, borderRadius: 10, background: 'var(--surface-elevated)', display: 'grid', placeItems: 'center' }}>
                   <IconRadio size={22} />
                 </div>
               )}

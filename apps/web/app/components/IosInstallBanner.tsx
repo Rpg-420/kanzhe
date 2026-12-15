@@ -31,8 +31,8 @@ export function IosInstallBanner() {
         bottom: 82,
         insetInline: 12,
         zIndex: 45,
-        background: 'var(--card, #12181d)',
-        border: '1px solid var(--border, #26323a)',
+        background: 'var(--card)',
+        border: '1px solid var(--border)',
         borderRadius: 14,
         padding: '10px 14px',
         display: 'flex',
@@ -43,7 +43,7 @@ export function IosInstallBanner() {
         fontSize: 12.5,
       }}
     >
-      <span style={{ color: 'var(--fg, #eef2f3)', lineHeight: 1.5 }}>
+      <span style={{ color: 'var(--fg)', lineHeight: 1.5 }}>
         برای نصب جمـیو روی آیفون: در سافاری روی <b>Share</b> بزنید و <b>Add to Home Screen</b> را انتخاب کنید.
       </span>
       <button
@@ -54,8 +54,8 @@ export function IosInstallBanner() {
         }}
         style={{
           background: 'transparent',
-          border: '1px solid var(--border, #26323a)',
-          color: 'var(--muted, #9aa6ad)',
+          border: '1px solid var(--border)',
+          color: 'var(--muted)',
           borderRadius: 8,
           padding: '4px 9px',
           cursor: 'pointer',
