@@ -13,6 +13,17 @@ const nextConfig = {
   outputFileTracingRoot: path.join(here, '../..'),
   // Workspace packages ship TS source; let Next compile them.
   transpilePackages: ['@jamiomusic/core', '@jamiomusic/ui'],
+  /**
+   * Covers come from wherever a track was ingested: the API's own proxy paths
+   * for local media, and arbitrary CDNs (Apple's mzstatic, ytimg, ...) for
+   * crawled ones. The default optimizer loader rejects any host that is not
+   * listed in remotePatterns, and the throw takes the whole page down: /radio
+   * rendered «مشکلی پیش آمد» because one podcast cover lived on mzstatic.
+   * An allowlist would be whack-a-mole against every future source, so images
+   * are served as-is (they are already small, and this also drops the sharp
+   * dependency from the standalone image).
+   */
+  images: { unoptimized: true },
   poweredByHeader: false,
   /**
    * Server-side covers and streams are stored as app-relative paths
