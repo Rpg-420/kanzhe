@@ -119,7 +119,8 @@ export default function AuditPage() {
           <p style={{ ...muted, marginTop: 0 }}>{tr('auditDesc')}</p>
           <p style={{ ...muted, marginTop: 0 }}>{shownLabel}</p>
           {moreError && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>{moreError}</p>}
-          <table style={table} aria-labelledby="audit-caption">
+                    <div className="adm-table-wrap">
+<table style={table} aria-labelledby="audit-caption">
             <caption id="audit-caption" style={srOnly}>{tr('auditTitle', { n: num(total ?? entries.length) })}</caption>
             <thead><tr>
               <th scope="col" style={th}>{tr('colTime')}</th>
@@ -136,6 +137,7 @@ export default function AuditPage() {
               </tr>
             ))}</tbody>
           </table>
+          </div>
           {entries.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noAudit')}</span>}
           {hasMore && (
             <div style={{ marginTop: 10 }}>

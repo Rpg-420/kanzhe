@@ -127,7 +127,8 @@ export default function MetricsPage() {
           {data.counters.length === 0 ? (
             <p style={muted}>{tr('analyticsNoData')}</p>
           ) : (
-            <table style={table}>
+                        <div className="adm-table-wrap">
+<table style={table}>
               <caption style={srOnly}>{tr('adminNavMetrics')}</caption>
               <thead>
                 <tr>
@@ -166,6 +167,7 @@ export default function MetricsPage() {
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </AdminSection>
       )}

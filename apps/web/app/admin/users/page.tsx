@@ -1,22 +1,40 @@
 'use client';
 
 /**
- * /admin/users — the account table: roles and forced logout.
+ * /admin/users — the account list: identity, roles and forced logout.
  * Reads only `/admin/users`.
+ *
+ * The table is the whole product here, so it is built as one: a search field
+ * that filters what is already loaded, an identity cell (initials, name,
+ * email), a role control that speaks Persian while the value stays the API's
+ * own string, and the one destructive action kept small and last.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocale } from '../../i18n';
 import { api } from '../../api';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btnGhost, cellSelect, muted, srOnly, table, td, th } from '../admin-ui';
+import { useConfirm } from '../../components/confirm-dialog';
+import { AdminGate, AdminLoading, AdminSection, btnGhost, cellSelect, input, muted, srOnly, table, td, th } from '../admin-ui';
 import type { UserRow } from '../types';
+
+/** API role values with the Persian label a person reads. */
+const ROLE_LABELS: Record<string, string> = {
+  user: 'کاربر',
+  moderator: 'ناظر',
+  editor: 'ویرایشگر',
+  superadmin: 'مدیر کل',
+};
+
+/** Two initials from a display name, for the identity avatar. */
+const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('');
 
 export default function UsersPage() {
   const { t: tr, num } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const allowed = canRead('users');
   const PAGE = 50;
   const users = useResource<{ users?: UserRow[]; total?: number }>(allowed ? `/admin/users?limit=${PAGE}` : null);
@@ -26,6 +44,7 @@ export default function UsersPage() {
   const [total, setTotal] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState('');
+  const [q, setQ] = useState('');
 
   useEffect(() => {
     if (!users.data) return;
@@ -47,6 +66,17 @@ export default function UsersPage() {
     if (typeof res.data.total === 'number') setTotal(res.data.total);
   }
 
+  // Client-side filter over what is loaded; the server has no search here.
+  const visible = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    if (!needle) return rows;
+    return rows.filter((u) =>
+      u.displayName.toLowerCase().includes(needle)
+      || u.email.toLowerCase().includes(needle)
+      || u.role.toLowerCase().includes(needle)
+      || (ROLE_LABELS[u.role] ?? '').includes(needle));
+  }, [rows, q]);
+
   const shownLabel = tr('adminShownOfTotal', { shown: num(rows.length), total: num(total ?? rows.length) });
   const moreLabel = tr('loadMore');
   const hasMore = total !== null ? rows.length < total : rows.length >= PAGE;
@@ -54,7 +84,7 @@ export default function UsersPage() {
   async function changeRole(user: UserRow, role: string, select: HTMLSelectElement) {
     if (role === user.role) return;
     // A role change can grant or remove every admin permission in one select.
-    if (!window.confirm(tr('adminRoleChangeConfirm', { name: user.displayName, role }))) {
+    if (!(await confirm(tr('adminRoleChangeConfirm', { name: user.displayName, role })))) {
       // Nothing re-renders on cancel, so put the control back where it was.
       select.value = user.role;
       return;
@@ -70,7 +100,7 @@ export default function UsersPage() {
   }
 
   async function forceLogout(user: UserRow) {
-    if (!window.confirm(tr('adminForceLogoutConfirm', { name: user.displayName }))) return;
+    if (!(await confirm(tr('adminForceLogoutConfirm', { name: user.displayName })))) return;
     setBusy(user.id);
     setMsg('');
     const res = await adminRequest<{ revoked?: number }>(`/admin/users/${user.id}/force-logout`, { method: 'POST' });
@@ -86,54 +116,88 @@ export default function UsersPage() {
       <AdminLoading status={users.status} hasData={users.data !== null} />
       <ResourceMessage status={users.status} error={users.error} retry={users.retry} />
       {users.data !== null && (
-        <AdminSection title={tr('usersTitle', { n: num(total ?? rows.length) })}>
-          <p style={{ ...muted, marginTop: -6 }}>{shownLabel}</p>
+        <AdminSection
+          title={tr('usersTitle', { n: num(total ?? rows.length) })}
+          actions={<span className="adm-hint">{shownLabel}</span>}
+        >
+          <div className="adm-toolbar">
+            <input
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="جست‌وجو با نام، ایمیل یا نقش…"
+              aria-label="جست‌وجوی کاربران"
+              style={{ ...input, maxWidth: 320 }}
+            />
+            {q && (
+              <button type="button" className="adm-btn" data-size="sm" data-variant="ghost" onClick={() => setQ('')}>
+                پاک کردن
+              </button>
+            )}
+          </div>
           {moreError && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>{moreError}</p>}
-          <table style={table} aria-labelledby="users-caption">
-            <caption id="users-caption" style={srOnly}>{tr('usersTitle', { n: num(total ?? rows.length) })}</caption>
-            <thead><tr>
-              <th scope="col" style={th}>{tr('colName')}</th>
-              <th scope="col" style={th}>{tr('colEmail')}</th>
-              <th scope="col" style={th}>{tr('colRole')}</th>
-              <th scope="col" style={th}>{tr('colFollowers')}</th>
-              <th scope="col" style={th}>{tr('colFollowing')}</th>
-              {canWrite('users') && <th scope="col" style={th}>{tr('colActions')}</th>}
-            </tr></thead>
-            <tbody>{rows.map((u) => (
-              <tr key={u.id}>
-                <td style={td}>{u.displayName}</td>
-                <td style={{ ...td, direction: 'ltr' }}>{u.email}</td>
-                <td style={td}>
-                  {canWrite('users') ? (
-                    <select
-                      value={u.role}
-                      onChange={(e) => void changeRole(u, e.target.value, e.currentTarget)}
-                      aria-label={`${tr('adminUserRoleAction')}: ${u.displayName}`}
-                      disabled={busy === u.id}
-                      style={cellSelect}
-                    >
-                      {['user', 'moderator', 'editor', 'superadmin'].map((r) => (
-                        <option key={r} value={r}>{r}</option>
-                      ))}
-                    </select>
-                  ) : <span style={{ direction: 'ltr' }}>{u.role}</span>}
-                </td>
-                <td style={td}>{num(u.followers)}</td>
-                <td style={td}>{num(u.following)}</td>
-                {canWrite('users') && (
-                  <td style={td}>
-                    <button
-                      className="adm-btn"
-                      data-size="sm"
-                      data-variant="danger"
-                      disabled={busy === u.id}
-                      onClick={() => void forceLogout(u)}
-                    >{tr('adminForceLogout')}</button>
-                  </td>
+          <div className="adm-table-wrap">
+            <table style={table} aria-labelledby="users-caption">
+              <caption id="users-caption" style={srOnly}>{tr('usersTitle', { n: num(total ?? rows.length) })}</caption>
+              <thead><tr>
+                <th scope="col" style={th}>{tr('colName')}</th>
+                <th scope="col" style={th}>{tr('colRole')}</th>
+                <th scope="col" style={th}>{tr('colFollowers')}</th>
+                <th scope="col" style={th}>{tr('colFollowing')}</th>
+                {canWrite('users') && <th scope="col" style={th}>{tr('colActions')}</th>}
+              </tr></thead>
+              <tbody>
+                {visible.length === 0 && (
+                  <tr><td colSpan={canWrite('users') ? 5 : 4} style={{ ...td, ...muted, textAlign: 'center' }}>
+                    کاربری با این جست‌وجو پیدا نشد.
+                  </td></tr>
                 )}
-              </tr>
-            ))}</tbody>
-          </table>
+                {visible.map((u) => (
+                  <tr key={u.id}>
+                    <td style={td}>
+                      <span className="adm-identity">
+                        <span className="adm-avatar" aria-hidden="true">{initials(u.displayName)}</span>
+                        <span className="adm-identity-text">
+                          <span className="adm-identity-name">{u.displayName}</span>
+                          <span className="adm-identity-sub" dir="ltr">{u.email}</span>
+                        </span>
+                      </span>
+                    </td>
+                    <td style={td}>
+                      {canWrite('users') ? (
+                        <select
+                          value={u.role}
+                          onChange={(e) => void changeRole(u, e.target.value, e.currentTarget)}
+                          aria-label={`${tr('adminUserRoleAction')}: ${u.displayName}`}
+                          disabled={busy === u.id}
+                          style={cellSelect}
+                        >
+                          {['user', 'moderator', 'editor', 'superadmin'].map((r) => (
+                            <option key={r} value={r}>{ROLE_LABELS[r] ?? r}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="adm-badge">{ROLE_LABELS[u.role] ?? u.role}</span>
+                      )}
+                    </td>
+                    <td style={td} className="adm-num">{num(u.followers)}</td>
+                    <td style={td} className="adm-num">{num(u.following)}</td>
+                    {canWrite('users') && (
+                      <td style={td}>
+                        <button
+                          className="adm-btn"
+                          data-size="sm"
+                          data-variant="danger"
+                          disabled={busy === u.id}
+                          onClick={() => void forceLogout(u)}
+                        >{tr('adminForceLogout')}</button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {hasMore && (
             <div style={{ marginTop: 10 }}>
               <button style={btnGhost} disabled={loadingMore} onClick={() => void loadMore()}>
@@ -143,6 +207,7 @@ export default function UsersPage() {
           )}
         </AdminSection>
       )}
+      {dialog}
     </AdminGate>
   );
 }

@@ -118,7 +118,8 @@ export default function DuplicatesPage() {
           {dups.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noDuplicates')}</span>}
           {dups.map((c) => (
             <div key={c.key} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, marginBottom: 10 }}>
-              <table style={table}>
+                            <div className="adm-table-wrap">
+<table style={table}>
                 <caption style={srOnly}>{tr('duplicatesTitle', { n: num(c.tracks.length) })}</caption>
                 <thead><tr>
                   <th scope="col" style={th}>{tr('colTitle')}</th>
@@ -145,6 +146,7 @@ export default function DuplicatesPage() {
                   </tr>
                 ))}</tbody>
               </table>
+              </div>
             </div>
           ))}
         </AdminSection>

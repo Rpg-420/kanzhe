@@ -44,7 +44,9 @@ export const td: React.CSSProperties = {
   borderBottom: '1px solid color-mix(in srgb, var(--border) 60%, transparent)',
 };
 export const cellSelect: React.CSSProperties = { background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '4px 8px', fontFamily: 'inherit', fontSize: 12.5 };
-export const row: React.CSSProperties = { display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', padding: '10px 0' };
+// Wraps: on a phone the text and its buttons no longer fit on one line, and a
+// row that refuses to wrap pushes the whole page sideways.
+export const row: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between', padding: '10px 0' };
 export const formGrid: React.CSSProperties = { display: 'grid', gap: 10 };
 export const statGrid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: 12 };
 export const statCard: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14, padding: '14px 16px' };

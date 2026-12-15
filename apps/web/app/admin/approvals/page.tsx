@@ -106,7 +106,8 @@ export default function ApprovalsPage() {
         <p style={muted}>{`${tr('colItems')}: ${num(approvals.length)} / ${num(total)}`}</p>
         {res.data !== null && approvals.length === 0 && <p style={muted}>{tr('noResults')}</p>}
         {visible.length > 0 && (
-          <table style={table}>
+                    <div className="adm-table-wrap">
+<table style={table}>
             <caption style={srOnly}>{tr('adminNavApprovals')}</caption>
             <thead>
               <tr>
@@ -151,6 +152,7 @@ export default function ApprovalsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
         {pageCount > 1 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>

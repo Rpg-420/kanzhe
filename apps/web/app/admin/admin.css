@@ -620,3 +620,112 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   outline-offset: 1px;
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
+
+/* ── Users list ─────────────────────────────────────────────────────────── */
+/* One row per account: identity on the start side, role and actions after it.
+   The table scrolls inside .adm-table-wrap, never the page. */
+.adm-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+
+.adm-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.adm-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.adm-identity-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.adm-identity-name { color: var(--fg); font-weight: 650; }
+
+.adm-identity-sub {
+  color: var(--muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 26ch;
+}
+
+/* A number in a table cell lines up with the numbers above it. */
+.adm-num { font-variant-numeric: tabular-nums; }
+
+/* Motion is decoration here: a reader who asked for less of it gets none. */
+@media (prefers-reduced-motion: reduce) {
+  .admin-app *,
+  .admin-app *::before,
+  .admin-app *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ── Command palette ────────────────────────────────────────────────────── */
+/* A dialog that floats over the panel: one blurred backdrop, one card, a list
+   that scrolls on its own so the shortcut footer never leaves the screen. */
+.adm-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+.adm-palette {
+  display: grid;
+  gap: 8px;
+  width: min(560px, 92vw);
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+}
+
+.adm-palette-list {
+  display: grid;
+  gap: 2px;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.adm-palette-foot {
+  display: flex;
+  gap: 14px;
+  padding: 8px 4px 0;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}

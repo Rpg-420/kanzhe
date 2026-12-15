@@ -417,7 +417,8 @@ export default function SourcesPage() {
           </AdminSection>
 
           <AdminSection title={tr('ledgerTitle')}>
-            <table style={table} aria-labelledby="ledger-caption">
+                        <div className="adm-table-wrap">
+<table style={table} aria-labelledby="ledger-caption">
               <caption id="ledger-caption" style={srOnly}>{tr('ledgerTitle')}</caption>
               <thead><tr>
                 <th scope="col" style={th}>{tr('colSource')}</th>
@@ -438,6 +439,7 @@ export default function SourcesPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </AdminSection>
 
           <AdminSection title={tr('rateLimitsTitle')}>
@@ -445,7 +447,8 @@ export default function SourcesPage() {
             <ResourceMessage status={health.status} error={health.error} retry={health.retry} />
             {health.status === 'loading' && health.data === null && <p style={muted}>{tr('loading')}</p>}
             {health.data !== null && (
-              <table style={table} aria-labelledby="rate-limits-caption">
+                            <div className="adm-table-wrap">
+<table style={table} aria-labelledby="rate-limits-caption">
                 <caption id="rate-limits-caption" style={srOnly}>{tr('rateLimitsTitle')}</caption>
                 <thead><tr>
                   <th scope="col" style={th}>{tr('colSource')}</th>
@@ -488,6 +491,7 @@ export default function SourcesPage() {
                   })}
                 </tbody>
               </table>
+              </div>
             )}
           </AdminSection>
           <AdminSection title={tr('streamHealthTitle')}>

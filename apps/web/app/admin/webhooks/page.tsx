@@ -157,7 +157,8 @@ export default function WebhooksPage() {
               <button style={btn}>{tr('add')}</button>
             </form>
           )}
-          <table style={table} aria-labelledby="webhooks-caption">
+                    <div className="adm-table-wrap">
+<table style={table} aria-labelledby="webhooks-caption">
             <caption id="webhooks-caption" style={srOnly}>{tr('webhooksTitle')}</caption>
             <thead><tr>
               <th scope="col" style={th}>{tr('colUrl')}</th>
@@ -191,13 +192,15 @@ export default function WebhooksPage() {
               </tr>
             ))}</tbody>
           </table>
+          </div>
 
           <div style={{ marginTop: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <b>{tr('dlqTitle', { n: num(deadDeliveries.length) })}</b>
               {writable && <button style={btnGhost} disabled={deadDeliveries.length === 0} onClick={() => void retryDueDeliveries()}>{tr('retryAllDue')}</button>}
             </div>
-            <table style={table} aria-labelledby="dlq-caption">
+                        <div className="adm-table-wrap">
+<table style={table} aria-labelledby="dlq-caption">
               <caption id="dlq-caption" style={srOnly}>{tr('dlqTitle', { n: num(deadDeliveries.length) })}</caption>
               <thead><tr>
                 <th scope="col" style={th}>{tr('colEvent')}</th>
@@ -216,6 +219,7 @@ export default function WebhooksPage() {
                 </tr>
               ))}</tbody>
             </table>
+            </div>
             {deadDeliveries.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noDeadDeliveries')}</span>}
           </div>
         </AdminSection>

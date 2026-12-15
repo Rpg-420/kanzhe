@@ -441,7 +441,8 @@ export default function RulesPage() {
       {res.data !== null && (
         <AdminSection title={tr('rulePlaylistsTitle')}>
           <p style={{ ...muted, marginTop: 0 }}>{tr('rulePlaylistsDesc')}</p>
-          <table style={table} aria-labelledby="rules-caption">
+                    <div className="adm-table-wrap">
+<table style={table} aria-labelledby="rules-caption">
             <caption id="rules-caption" style={srOnly}>{tr('rulePlaylistsTitle')}</caption>
             <thead>
               <tr>
@@ -492,6 +493,7 @@ export default function RulesPage() {
               })}
             </tbody>
           </table>
+          </div>
           {rules.length === 0 && <p style={{ ...muted, marginBottom: 0 }}>{tr('ruleNoRules')}</p>}
 
           {/* The last run is kept on screen: an operator needs to see how many

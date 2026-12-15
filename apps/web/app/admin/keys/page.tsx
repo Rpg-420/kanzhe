@@ -87,7 +87,8 @@ export default function KeysPage() {
               <button style={btn}>{tr('createKey')}</button>
             </form>
           )}
-          <table style={table} aria-labelledby="keys-caption">
+                    <div className="adm-table-wrap">
+<table style={table} aria-labelledby="keys-caption">
             <caption id="keys-caption" style={srOnly}>{tr('keysTitle')}</caption>
             <thead><tr>
               <th scope="col" style={th}>{tr('colName')}</th>
@@ -108,6 +109,7 @@ export default function KeysPage() {
               </tr>
             ))}</tbody>
           </table>
+          </div>
         </AdminSection>
       )}
     </AdminGate>

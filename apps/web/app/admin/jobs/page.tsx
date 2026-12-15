@@ -79,7 +79,8 @@ export default function JobsPage() {
               <button style={btn}>{tr('add')}</button>
             </form>
           )}
-          <table style={table} aria-labelledby="jobs-caption">
+                    <div className="adm-table-wrap">
+<table style={table} aria-labelledby="jobs-caption">
             <caption id="jobs-caption" style={srOnly}>{tr('jobsTitle', { n: num(jobs.length) })}</caption>
             <thead><tr>
               <th scope="col" style={th}>{tr('colName')}</th>
@@ -110,6 +111,7 @@ export default function JobsPage() {
               </tr>
             ))}</tbody>
           </table>
+          </div>
           {jobs.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noJobs')}</span>}
           {failed.length > 0 && (
             <div style={{ marginTop: 16 }}>

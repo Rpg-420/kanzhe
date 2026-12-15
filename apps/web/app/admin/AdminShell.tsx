@@ -317,6 +317,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           {session.anonymous ? (
             <div className="adm-empty">
               <strong>{tr('adminNeedsLogin')}</strong>
+              <span>برای دیدن این بخش با حساب مدیر وارد شو؛ نشست تو فقط در همین مرورگر می‌ماند.</span>
+              <Link href="/" className="adm-btn" data-size="sm">رفتن به صفحهٔ ورود</Link>
             </div>
           ) : session.checking ? (
             <div style={{ display: 'grid', gap: 10 }}>
@@ -338,20 +340,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           aria-modal="true"
           aria-label="پالت دستورات ادمین"
           onClick={closePalette}
-          style={{
-            position: 'fixed', inset: 0, zIndex: 100,
-            background: 'color-mix(in srgb, var(--bg) 62%, transparent)',
-            backdropFilter: 'blur(3px)',
-            display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: '12vh',
-          }}
+          className="adm-palette-backdrop"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            style={{
-              background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 16,
-              padding: 12, width: 'min(560px, 92vw)', boxShadow: '0 24px 70px rgba(0, 0, 0, 0.45)',
-              display: 'grid', gap: 8,
-            }}
+            className="adm-palette"
           >
             <div className="adm-inline">
               <IconSearch size={15} />
@@ -388,7 +381,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               id="adm-palette-list"
               role="listbox"
               aria-label="بخش‌ها"
-              style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 320, overflowY: 'auto', display: 'grid', gap: 2 }}
+              className="adm-palette-list"
             >
               {filteredItems.map(({ item, group }, i) => (
                 <li key={item.id} id={`adm-palette-opt-${i}`} role="option" aria-selected={i === paletteIndex}>
@@ -410,7 +403,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               ))}
               {filteredItems.length === 0 && <li className="adm-hint" style={{ padding: '10px 12px' }}>موردی یافت نشد.</li>}
             </ul>
-            <div style={{ display: 'flex', gap: 14, color: 'var(--muted)', fontSize: 11, borderTop: '1px solid var(--border)', padding: '8px 4px 0' }}>
+            <div className="adm-palette-foot">
               <span>↑↓ جابه‌جایی</span>
               <span>Enter رفتن</span>
               <span>Esc بستن</span>

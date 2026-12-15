@@ -188,7 +188,8 @@ export default function PodcastsPage() {
       <AdminSection title={tr('adminNavPodcasts')} actions={<span style={muted}>{num(shows.length)}</span>}>
         {res.data !== null && shows.length === 0 && <p style={muted}>{tr('noResults')}</p>}
         {shows.length > 0 && (
-          <table style={table}>
+                    <div className="adm-table-wrap">
+<table style={table}>
             <thead>
               <tr>
                 <th scope="col" style={th}>{tr('colTitle')}</th>
@@ -210,6 +211,7 @@ export default function PodcastsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </AdminSection>
 
@@ -286,7 +288,8 @@ export default function PodcastsPage() {
       <AdminSection title={episodeLabel} actions={<span style={muted}>{num(episodes.length)}</span>}>
         {res.data !== null && episodes.length === 0 && <p style={muted}>{tr('noResults')}</p>}
         {episodes.length > 0 && (
-          <table style={table}>
+                    <div className="adm-table-wrap">
+<table style={table}>
             <thead>
               <tr>
                 <th scope="col" style={th}>{tr('adminNavPodcasts')}</th>
@@ -319,6 +322,7 @@ export default function PodcastsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </AdminSection>
     </AdminGate>

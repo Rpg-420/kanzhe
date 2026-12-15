@@ -123,7 +123,8 @@ export default function BackupsPage() {
           )}
         >
           <p style={{ ...muted, marginTop: 0 }}>{tr('backupsDesc')}</p>
-          <table style={table} aria-labelledby="backups-caption">
+                    <div className="adm-table-wrap">
+<table style={table} aria-labelledby="backups-caption">
             <caption id="backups-caption" style={srOnly}>{tr('backupsTitle', { n: num(backups.length) })}</caption>
             <thead><tr>
               <th scope="col" style={th}>{tr('colFile')}</th>
@@ -152,6 +153,7 @@ export default function BackupsPage() {
               </tr>
             ))}</tbody>
           </table>
+          </div>
           {backups.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noBackups')}</span>}
         </AdminSection>
       )}

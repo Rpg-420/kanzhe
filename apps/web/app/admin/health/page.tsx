@@ -153,7 +153,8 @@ export default function CatalogueHealthPage() {
           <AdminSection title="ترکیب منابع">
             <div style={card}>
               <h3 style={h3}>پرتکرارترین منابع</h3>
-              <table style={table}>
+                            <div className="adm-table-wrap">
+<table style={table}>
                 <thead>
                   <tr>
                     <th style={th}>منبع</th>
@@ -169,6 +170,7 @@ export default function CatalogueHealthPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </AdminSection>
         </div>
