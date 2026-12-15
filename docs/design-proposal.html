@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="fa" dir="rtl" data-view="site">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>کانژه — جهت بازطراحی (پیشنهاد)</title>
+<style>
+  /* Tokens lifted from packages/design-tokens (dark, default palette). */
+  :root {
+    --bg: #0f1216;
+    --surface: #151a20;
+    --elevated: #181c23;
+    --fg: #eef1f5;
+    --muted: #aeb7c2;
+    --border: rgba(255, 255, 255, 0.09);
+    --accent: #1db9a3;
+    --accent-ink: #04110f;
+    --warm: #e8a33d;
+    --danger: #ff6b78;
+    --radius: 14px;
+    --radius-sm: 10px;
+    --font: Vazirmatn, 'Segoe UI', Tahoma, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg); color: var(--fg); font-family: var(--font);
+    font-size: 14.5px; line-height: 1.6; -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; text-decoration: none; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+  /* ── Shell ─────────────────────────────────────────────────────────── */
+  .shell { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
+  .rail {
+    border-inline-start: 0; border-inline-end: 1px solid var(--border);
+    padding: 18px 14px; display: flex; flex-direction: column; gap: 22px;
+    position: sticky; top: 0; height: 100vh;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; }
+  .brand-mark {
+    width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+    background: var(--accent); color: var(--accent-ink); font-weight: 800;
+  }
+  .brand-name { font-weight: 800; letter-spacing: -0.01em; }
+  .brand-sub { color: var(--muted); font-size: 11.5px; margin-top: -4px; }
+  .nav-group { display: flex; flex-direction: column; gap: 2px; }
+  .nav-label { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; padding: 0 8px 6px; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--radius-sm);
+    color: var(--muted); font-size: 13.5px;
+  }
+  .nav-item:hover { background: var(--surface); color: var(--fg); }
+  .nav-item[aria-current='page'] { background: var(--elevated); color: var(--fg); font-weight: 700; }
+  .nav-item .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-inline-start: auto; }
+  .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+  .now {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 10px; display: grid; grid-template-columns: 40px 1fr; gap: 10px; align-items: center;
+  }
+  .now-cover { width: 40px; height: 40px; border-radius: 8px; background: linear-gradient(140deg, var(--accent), #0b6f61); }
+  .now-title { font-size: 12.5px; font-weight: 700; }
+  .now-artist { font-size: 11.5px; color: var(--muted); }
+  .now-bars { grid-column: 1 / -1; display: flex; gap: 3px; align-items: end; height: 14px; }
+  .now-bars i { width: 3px; background: var(--accent); border-radius: 2px; opacity: 0.75; }
+
+  .main { min-width: 0; }
+  .topbar {
+    position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px;
+    padding: 14px 26px; background: color-mix(in srgb, var(--bg) 82%, transparent);
+    backdrop-filter: blur(12px); border-bottom: 1px solid var(--border);
+  }
+  .search {
+    flex: 1; max-width: 520px; display: flex; align-items: center; gap: 10px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 8px 14px;
+    color: var(--muted);
+  }
+  .kbd { font-size: 11px; border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; color: var(--muted); }
+  .seg { margin-inline-start: auto; display: flex; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 3px; }
+  .seg button { padding: 5px 14px; border-radius: 999px; font-size: 12.5px; color: var(--muted); }
+  .seg button[aria-pressed='true'] { background: var(--elevated); color: var(--fg); font-weight: 700; }
+  .avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--elevated); border: 1px solid var(--border); display: grid; place-items: center; font-size: 12px; }
+
+  .content { padding: 22px 26px 90px; display: flex; flex-direction: column; gap: 30px; }
+
+  /* ── Home: an Explore surface. The lead is a wide editorial strip, not a
+       centered hero; everything under it is a rail or a ranked list. ────── */
+  .lead {
+    display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; align-items: stretch;
+  }
+  .lead-card {
+    position: relative; overflow: hidden; border-radius: 20px; min-height: 210px;
+    background: radial-gradient(120% 140% at 100% 0%, #123b36 0%, #12171d 55%, #12171d 100%);
+    border: 1px solid var(--border); padding: 22px; display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .live-pill { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 800; color: var(--danger); }
+  .live-pill i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.8s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .live-pill i { animation: none; } }
+  .lead-title { font-size: clamp(24px, 3.2vw, 38px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.25; margin: 10px 0 6px; }
+  .lead-meta { color: var(--muted); font-size: 13px; }
+  .lead-actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; }
+  .btn-primary { background: var(--accent); color: var(--accent-ink); }
+  .btn-ghost { border: 1px solid var(--border); color: var(--fg); }
+
+  .station-stack { display: flex; flex-direction: column; gap: 10px; }
+  .station {
+    flex: 1; display: grid; grid-template-columns: 44px 1fr auto; gap: 12px; align-items: center;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px;
+  }
+  .station-cover { width: 44px; height: 44px; border-radius: 10px; }
+  .station-name { font-weight: 700; font-size: 13.5px; }
+  .station-now { color: var(--muted); font-size: 12px; }
+  .station-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; }
+
+  .section-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+  .section-head h2 { font-size: 17px; margin: 0; letter-spacing: -0.01em; }
+  .section-head .more { margin-inline-start: auto; font-size: 12.5px; color: var(--muted); }
+  .section-head .more:hover { color: var(--fg); }
+
+  .rail-scroll { display: grid; grid-auto-flow: column; grid-auto-columns: 148px; gap: 14px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+  .tile-cover { aspect-ratio: 1; border-radius: 12px; border: 1px solid var(--border); }
+  .tile-title { font-size: 12.5px; font-weight: 700; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .split { display: grid; grid-template-columns: 1.55fr 1fr; gap: 22px; align-items: start; }
+  .ranked { display: flex; flex-direction: column; }
+  .rank {
+    display: grid; grid-template-columns: 26px 40px 1fr auto; gap: 12px; align-items: center;
+    padding: 8px 6px; border-radius: 10px;
+  }
+  .rank:hover { background: var(--surface); }
+  .rank-n { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .rank-cover { width: 40px; height: 40px; border-radius: 8px; }
+  .rank-title { font-size: 13.5px; font-weight: 600; }
+  .rank-artist { font-size: 11.5px; color: var(--muted); }
+  .rank-dur { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; font-size: 12.5px; color: var(--muted); }
+  .chip:hover { color: var(--fg); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+
+  .mix {
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 14px;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, var(--surface)), var(--surface));
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .mix h3 { margin: 0; font-size: 13.5px; }
+  .mix p { margin: 0; color: var(--muted); font-size: 12px; }
+  .mix-slider { height: 6px; border-radius: 999px; background: var(--elevated); position: relative; }
+  .mix-slider b { position: absolute; inset-block: 0; inset-inline-start: 0; width: 62%; border-radius: 999px; background: var(--accent); }
+
+  /* ── Admin: an Operate/Monitor surface. Dense, no hero, one attention
+       queue as the primary object, tables for the rest. ─────────────────── */
+  .admin-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+  .kpi-label { font-size: 11.5px; color: var(--muted); }
+  .kpi-value { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; margin-top: 2px; }
+  .kpi-delta { font-size: 11.5px; color: var(--muted); }
+  .kpi[data-tone='warn'] .kpi-value { color: var(--warm); }
+
+  .warn-banner {
+    display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--radius);
+    border: 1px solid color-mix(in srgb, var(--warm) 35%, var(--border));
+    background: color-mix(in srgb, var(--warm) 8%, var(--surface)); font-size: 12.5px;
+  }
+  .warn-banner .btn { margin-inline-start: auto; }
+
+  .panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+  .panel-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .panel-head h2 { font-size: 14px; margin: 0; }
+  .panel-head .count { font-size: 11.5px; color: var(--muted); }
+  .panel-head .btn { margin-inline-start: auto; }
+  .queue { list-style: none; margin: 0; padding: 4px; }
+  .queue li { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 10px; border-radius: 10px; }
+  .queue li + li { border-top: 1px solid var(--border); }
+  .queue li:hover { background: var(--elevated); }
+  .queue .what { font-size: 13px; }
+  .queue .why { font-size: 11.5px; color: var(--muted); }
+  .queue .n { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--warm); font-weight: 700; }
+  .queue .go { font-size: 12px; color: var(--accent); }
+
+  table.data { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.data th { text-align: start; font-weight: 600; color: var(--muted); font-size: 11.5px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  table.data td { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  table.data tr:last-child td { border-bottom: 0; }
+  table.data tbody tr:hover { background: var(--elevated); }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; }
+  .status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .ok { color: var(--accent); } .warn { color: var(--warm); } .bad { color: var(--danger); } .idle { color: var(--muted); }
+
+  .health { display: flex; gap: 10px; flex-wrap: wrap; }
+  .health div { border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+
+  @media (max-width: 1100px) {
+    .shell { grid-template-columns: 1fr; }
+    .rail { position: static; height: auto; flex-direction: row; overflow-x: auto; align-items: center; }
+    .rail .nav-group, .rail-foot { display: none; }
+    .lead, .split { grid-template-columns: 1fr; }
+    .admin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  /* Two views in one file: the shell is shared, the content swaps. */
+  html[data-view='site'] .admin-only, html[data-view='admin'] .site-only { display: none; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- ── Rail (shared shell; its items change with the view) ─────────── -->
+  <aside class="rail" aria-label="ناوبری">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">ک</span>
+      <div>
+        <div class="brand-name">کانژه</div>
+        <div class="brand-sub">رادیو و آرشیو شخصی</div>
+      </div>
+    </div>
+
+    <nav class="nav-group site-only" aria-label="کتابخانه">
+      <div class="nav-label">پخش و کشف</div>
+      <a class="nav-item" href="#" aria-current="page">خانه</a>
+      <a class="nav-item" href="#">رادیو ۲۴ ساعته <span class="dot" aria-hidden="true"></span></a>
+      <a class="nav-item" href="#">میکس هوشمند</a>
+      <div class="nav-label" style="margin-top:12px">کتابخانه</div>
+      <a class="nav-item" href="#">آرشیو موسیقی</a>
+      <a class="nav-item" href="#">آلبوم‌ها</a>
+      <a class="nav-item" href="#">پادکست‌ها</a>
+      <a class="nav-item" href="#">کارائوکه</a>
+      <div class="nav-label" style="margin-top:12px">با هم</div>
+      <a class="nav-item" href="#">اتاق گوش‌دادن</a>
+      <a class="nav-item" href="#">تازه‌ها</a>
+    </nav>
+
+    <nav class="nav-group admin-only" aria-label="مدیریت">
+      <div class="nav-label">نمای کلی</div>
+      <a class="nav-item" href="#" aria-current="page">پنل مدیریت</a>
+      <div class="nav-label" style="margin-top:12px">محتوا و کاتالوگ</div>
+      <a class="nav-item" href="#">ترک‌ها</a>
+      <a class="nav-item" href="#">آلبوم‌ها و هنرمندان</a>
+      <a class="nav-item" href="#">پلی‌لیست‌ها</a>
+      <div class="nav-label" style="margin-top:12px">جذب و منابع</div>
+      <a class="nav-item" href="#">منابع <span class="dot" aria-hidden="true"></span></a>
+      <a class="nav-item" href="#">دانلودها</a>
+      <div class="nav-label" style="margin-top:12px">کاربران و تعامل</div>
+      <a class="nav-item" href="#">کاربران</a>
+      <a class="nav-item" href="#">نظرات</a>
+      <a class="nav-item" href="#">اتاق‌های زنده</a>
+      <div class="nav-label" style="margin-top:12px">سیستم</div>
+      <a class="nav-item" href="#">تنظیمات</a>
+      <a class="nav-item" href="#">هویت سایت</a>
+      <a class="nav-item" href="#">گزارش رویدادها</a>
+    </nav>
+
+    <div class="rail-foot site-only">
+      <div class="now">
+        <div class="now-cover" aria-hidden="true"></div>
+        <div>
+          <div class="now-title">Man Az Rah Oumadam</div>
+          <div class="now-artist">معین</div>
+        </div>
+        <div class="now-bars" aria-hidden="true">
+          <i style="height:6px"></i><i style="height:12px"></i><i style="height:9px"></i><i style="height:14px"></i><i style="height:7px"></i><i style="height:11px"></i>
+        </div>
+      </div>
+    </div>
+    <div class="rail-foot admin-only">
+      <div class="now">
+        <div class="avatar" aria-hidden="true">م</div>
+        <div>
+          <div class="now-title">مدیر کانژه</div>
+          <div class="now-artist">دسترسی کامل</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="search" role="search">
+        <span aria-hidden="true">⌕</span>
+        <span style="font-size:13px">جست‌وجوی ترک، آلبوم، هنرمند…</span>
+        <span class="kbd" style="margin-inline-start:auto">Ctrl+K</span>
+      </div>
+      <div class="seg" role="group" aria-label="نمایش">
+        <button type="button" data-go="site" aria-pressed="true">سایت</button>
+        <button type="button" data-go="admin" aria-pressed="false">ادمین</button>
+      </div>
+      <div class="avatar" aria-hidden="true">م</div>
+    </header>
+
+    <!-- ── Home ─────────────────────────────────────────────────────── -->
+    <main class="content site-only">
+      <section class="lead" aria-label="اکنون">
+        <article class="lead-card">
+          <div>
+            <span class="live-pill"><i aria-hidden="true"></i> روی موج · رادیو ۲۴ ساعته</span>
+            <h1 class="lead-title">رادیو پاپ فارسی، بدون توقف</h1>
+            <p class="lead-meta">پنج ایستگاه · پخش زنده · بدون نیاز به انتخاب</p>
+          </div>
+          <div class="lead-actions">
+            <button class="btn btn-primary" type="button">▶ پخش</button>
+            <button class="btn btn-ghost" type="button">ایستگاه‌ها</button>
+          </div>
+        </article>
+        <div class="station-stack" aria-label="ایستگاه‌ها">
+          <div class="station">
+            <div class="station-cover" style="background:linear-gradient(135deg,#1db9a3,#0b4f46)" aria-hidden="true"></div>
+            <div><div class="station-name">رادیو پاپ فارسی</div><div class="station-now">Man Az Rah Oumadam — معین</div></div>
+            <span class="station-tag">۲۴/۷</span>
+          </div>
+          <div class="station">
+            <div class="station-cover" style="background:linear-gradient(135deg,#e8a33d,#7a4b12)" aria-hidden="true"></div>
+            <div><div class="station-name">رپ و هیپ‌هاپ</div><div class="station-now">Shahrivare Bad — asadi</div></div>
+            <span class="station-tag">۲۴/۷</span>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="cont">
+        <div class="section-head"><h2 id="cont">ادامه بده</h2><a class="more" href="#">همه</a></div>
+        <div class="rail-scroll">
+          <div><div class="tile-cover" style="background:linear-gradient(135deg,#2b3a4a,#12171d)"></div><div class="tile-title">میکس صبحگاهی</div><div class="tile-sub">۱۵ ترک · هوشمند</div></div>
+          <div><div class="tile-cover" style="background:linear-gradient(135deg,#3a2b4a,#12171d)"></div><div class="tile-title">ماهانه — برترین‌ها</div><div class="tile-sub">۲۰ ترک</div></div>
+          <div><div class="tile-cover" style="background:linear-gradient(135deg,#4a3a2b,#12171d)"></div><div class="tile-title">هفتگی — برترین‌ها</div><div class="tile-sub">۱۸ ترک</div></div>
+          <div><div class="tile-cover" style="background:linear-gradient(135deg,#2b4a3a,#12171d)"></div><div class="tile-title">برترین‌های اپل موزیک</div><div class="tile-sub">۹۰ ترک</div></div>
+          <div><div class="tile-cover" style="background:linear-gradient(135deg,#4a2b3a,#12171d)"></div><div class="tile-title">ترند آدیوس</div><div class="tile-sub">۵۰ ترک · جهانی</div></div>
+        </div>
+      </section>
+
+      <div class="split">
+        <section aria-labelledby="hot">
+          <div class="section-head"><h2 id="hot">داغ‌ترین‌های هفته</h2><a class="more" href="#">صف کامل</a></div>
+          <div class="ranked">
+            <div class="rank"><span class="rank-n">۱</span><div class="rank-cover" style="background:#243040"></div><div><div class="rank-title">Shabaye Raftane Tou</div><div class="rank-artist">Ebi</div></div><span class="rank-dur">۴:۱۲</span></div>
+            <div class="rank"><span class="rank-n">۲</span><div class="rank-cover" style="background:#302440"></div><div><div class="rank-title">Man Az Rah Oumadam</div><div class="rank-artist">معین</div></div><span class="rank-dur">۵:۰۱</span></div>
+            <div class="rank"><span class="rank-n">۳</span><div class="rank-cover" style="background:#403024"></div><div><div class="rank-title">Dasta</div><div class="rank-artist">asadi · dsharp · erfan</div></div><span class="rank-dur">۳:۳۸</span></div>
+            <div class="rank"><span class="rank-n">۴</span><div class="rank-cover" style="background:#244030"></div><div><div class="rank-title">Sogoli</div><div class="rank-artist">شهره · martik · moein</div></div><span class="rank-dur">۴:۴۵</span></div>
+          </div>
+        </section>
+
+        <div style="display:flex;flex-direction:column;gap:22px">
+          <section aria-labelledby="genre">
+            <div class="section-head"><h2 id="genre">مرور بر اساس سبک</h2></div>
+            <div class="chips">
+              <a class="chip" href="#">پاپ</a><a class="chip" href="#">سنتی</a><a class="chip" href="#">رپ</a>
+              <a class="chip" href="#">الکترونیک</a><a class="chip" href="#">راک</a><a class="chip" href="#">لوفای</a>
+              <a class="chip" href="#">کلاسیک</a><a class="chip" href="#">جاز</a>
+            </div>
+          </section>
+          <section class="mix" aria-labelledby="mix">
+            <h3 id="mix">میکس هوشمند</h3>
+            <p>انرژی، آرامش و تنوع را با هم کوک کن؛ کانژه از آرشیو خودت می‌سازد.</p>
+            <div class="mix-slider" role="img" aria-label="انرژی ۶۲ درصد"><b></b></div>
+            <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted)"><span>آرام</span><span>پرانرژی</span></div>
+            <button class="btn btn-primary" type="button" style="align-self:flex-start">بساز و پخش کن</button>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <!-- ── Admin ────────────────────────────────────────────────────── -->
+    <main class="content admin-only">
+      <div>
+        <h1 style="font-size:22px;margin:0 0 4px;letter-spacing:-0.02em">پنل مدیریت</h1>
+        <p style="margin:0;color:var(--muted);font-size:13px">آنچه باز مانده، و سلامت وابستگی‌ها در یک نگاه.</p>
+      </div>
+
+      <div class="warn-banner" role="status">
+        <span aria-hidden="true" class="warn">▲</span>
+        <span>رمز دو مرحله‌ای حساب شما فعّال نیست. حساب‌های دارای نقش مدیریتی باید آن را فعّال کنند.</span>
+        <button class="btn btn-ghost" type="button">تنظیمات امنیتی</button>
+      </div>
+
+      <div class="admin-grid">
+        <div class="kpi" data-tone="warn"><div class="kpi-label">جاب‌های ناموفق</div><div class="kpi-value">۶</div><div class="kpi-delta">۲ تا امروز</div></div>
+        <div class="kpi"><div class="kpi-label">ترک در قرنطینه</div><div class="kpi-value">۸</div><div class="kpi-delta">در انتظار بازبینی</div></div>
+        <div class="kpi" data-tone="warn"><div class="kpi-label">خوشه‌های تکراری</div><div class="kpi-value">۱۶۴</div><div class="kpi-delta">آمادهٔ ادغام</div></div>
+        <div class="kpi"><div class="kpi-label">تحویل‌های مردهٔ وبهوک</div><div class="kpi-value">۰</div><div class="kpi-delta">۲۴ ساعت اخیر</div></div>
+      </div>
+
+      <section class="panel" aria-labelledby="attn">
+        <div class="panel-head">
+          <h2 id="attn">نیاز به توجه</h2>
+          <span class="count">۱۷۸ مورد</span>
+          <button class="btn btn-ghost" type="button">همه را تازه کن</button>
+        </div>
+        <ul class="queue">
+          <li>
+            <div><div class="what">جاب‌های ناموفق را بررسی کن</div><div class="why">پردازش صف پس از خطای ffmpeg متوقف شده</div></div>
+            <span class="n">۶</span><a class="go" href="#">برو →</a>
+          </li>
+          <li>
+            <div><div class="what">خوشه‌های تکراری را ادغام کن</div><div class="why">۱۶۴ خوشه بیش از یک ترک دارند</div></div>
+            <span class="n">۱۶۴</span><a class="go" href="#">برو →</a>
+          </li>
+          <li>
+            <div><div class="what">ترک‌های قرنطینه را بازبینی کن</div><div class="why">فایل خراب یا جلد گم‌شده</div></div>
+            <span class="n">۸</span><a class="go" href="#">برو →</a>
+          </li>
+        </ul>
+      </section>
+
+      <div class="split">
+        <section class="panel" aria-labelledby="recent">
+          <div class="panel-head"><h2 id="recent">کاربران اخیر</h2><span class="count">۱۲</span><a class="btn btn-ghost" href="#">همه</a></div>
+          <table class="data">
+            <thead><tr><th>کاربر</th><th>نقش</th><th>وضعیت</th><th>عضویت</th></tr></thead>
+            <tbody>
+              <tr><td>مدیر کانژه</td><td>سوپرادمین</td><td><span class="status ok"><i></i>فعال</span></td><td>امروز</td></tr>
+              <tr><td>شنوندهٔ مهمان</td><td>کاربر</td><td><span class="status ok"><i></i>فعال</span></td><td>دیروز</td></tr>
+              <tr><td>اپراتور محتوا</td><td>اپراتور</td><td><span class="status idle"><i></i>بی‌فعالیت</span></td><td>۳ روز پیش</td></tr>
+            </tbody>
+          </table>
+        </section>
+        <section class="panel" aria-labelledby="sys">
+          <div class="panel-head"><h2 id="sys">سلامت سیستم</h2></div>
+          <div style="padding:14px;display:flex;flex-direction:column;gap:10px">
+            <div class="health">
+              <div><span class="status ok"><i></i>پایگاه‌داده</span> · ۳ms</div>
+              <div><span class="status warn"><i></i>ffmpeg</span></div>
+              <div><span class="status ok"><i></i>yt-dlp</span></div>
+            </div>
+            <div style="font-size:12px;color:var(--muted);display:flex;justify-content:space-between"><span>حافظهٔ فرآیند</span><span>۲۱۲ مگابایت</span></div>
+            <div style="font-size:12px;color:var(--muted);display:flex;justify-content:space-between"><span>مدت فعالیت</span><span>۳ روز</span></div>
+            <div style="font-size:12px;color:var(--muted);display:flex;justify-content:space-between"><span>فضای imports</span><span>۱۸ گیگابایت</span></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+  // One file, two surfaces: the segmented control swaps the view and keeps it
+  // across reloads so the proposal can be reviewed section by section.
+  const root = document.documentElement;
+  const paint = (view) => {
+    root.dataset.view = view;
+    document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.go === view)));
+  };
+  paint(localStorage.getItem('kanzhe-proposal-view') || 'site');
+  document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
+    paint(b.dataset.go);
+    localStorage.setItem('kanzhe-proposal-view', b.dataset.go);
+  }));
+</script>
+</body>
+</html>
