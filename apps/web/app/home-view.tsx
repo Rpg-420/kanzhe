@@ -1447,7 +1447,7 @@ export default function PlayerPage() {
                 className="jm-section-more"
                 onClick={() => void playPlaylist(p.id)}
               >
-                ▶ {tr('playAll')}
+                <IconPlay size={12} /> {tr('playAll')}
               </button>
             </div>
             {p.description && <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>{p.description}</p>}

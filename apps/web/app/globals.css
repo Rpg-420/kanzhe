@@ -2060,6 +2060,9 @@ html[data-theme='light'] .jm-row:hover {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  /* Reserve both lines so artists line up across a shelf row. */
+  min-height: calc(2 * 1.38em);
+  line-height: 1.38;
   font-size: 13px;
   font-weight: 700;
   color: var(--fg);
