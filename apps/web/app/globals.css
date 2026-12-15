@@ -2975,3 +2975,9 @@ body::before {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent),
               0 10px 30px color-mix(in srgb, var(--accent) 26%, transparent);
 }
+
+/* Shapes for the home shell's pre-mount skeleton: the existing .jm-skeleton
+   does the shimmer, these give it the real page's blocks and rhythm so the
+   swap to the mounted view does not move anything. */
+.jm-skeleton-hero { height: 132px; border-radius: 22px; }
+.jm-skeleton-card { width: 148px; height: 190px; border-radius: 14px; }
