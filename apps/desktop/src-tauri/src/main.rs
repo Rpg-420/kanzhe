@@ -70,10 +70,14 @@ const MENU_MODIFIER: &str = "Ctrl";
 /// global-shortcut plugin registers below; `Ctrl/Cmd+Alt` was chosen so they
 /// never collide with the web player's in-window keys (Space, arrows, Shift+N/P,
 /// M, L, Ctrl+K).
-const ACC_SHOW: &str = concat!(env!("MENU_MODIFIER"), "+Alt+J");
-const ACC_PLAY: &str = concat!(env!("MENU_MODIFIER"), "+Alt+Space");
-const ACC_NEXT: &str = concat!(env!("MENU_MODIFIER"), "+Alt+Right");
-const ACC_PREV: &str = concat!(env!("MENU_MODIFIER"), "+Alt+Left");
+///
+/// A function rather than `concat!(env!("MENU_MODIFIER"), ...)`: `env!` reads
+/// the COMPILER's environment, not the const above, so any machine (CI runners
+/// included) without that variable exported failed to build with
+/// "environment variable `MENU_MODIFIER` not defined at compile time".
+fn accelerator(key: &str) -> String {
+    format!("{MENU_MODIFIER}+Alt+{key}")
+}
 /// One menu shared by the native menubar and the system tray, so a control
 /// behaves the same regardless of where the listener clicks it.
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -82,10 +86,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // window (and also available in the menubar, where it is equally harmless).
     // Accelerators mirror the global media/shortcut set below, so the menubar
     // documents the same bindings the OS-level shortcuts already provide.
-    let show_window = MenuItem::with_id(app, SHOW_WINDOW, "نمایش پنجره", true, Some(ACC_SHOW))?;
-    let play_pause = MenuItem::with_id(app, PLAY_PAUSE, "پخش / توقف", true, Some(ACC_PLAY))?;
-    let next = MenuItem::with_id(app, NEXT_TRACK, "آهنگ بعدی", true, Some(ACC_NEXT))?;
-    let prev = MenuItem::with_id(app, PREV_TRACK, "آهنگ قبلی", true, Some(ACC_PREV))?;
+    let show_window = MenuItem::with_id(app, SHOW_WINDOW, "نمایش پنجره", true, Some(accelerator("J")))?;
+    let play_pause = MenuItem::with_id(app, PLAY_PAUSE, "پخش / توقف", true, Some(accelerator("Space")))?;
+    let next = MenuItem::with_id(app, NEXT_TRACK, "آهنگ بعدی", true, Some(accelerator("Right")))?;
+    let prev = MenuItem::with_id(app, PREV_TRACK, "آهنگ قبلی", true, Some(accelerator("Left")))?;
     let quality = MenuItem::with_id(app, CYCLE_QUALITY, "تغییر کیفیت پخش", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT, "خروج", true, None::<&str>)?;
     let player_menu = Submenu::with_items(app, "پخش", true, &[&play_pause, &next, &prev, &quality])?;
