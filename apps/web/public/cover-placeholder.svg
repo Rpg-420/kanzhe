@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" role="img" aria-label="">
+  <g fill="none" stroke="#8b93a1" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" opacity="0.5">
+    <path d="M84 132V66l52-12v66" />
+    <circle cx="70" cy="134" r="14" fill="#8b93a1" stroke="none" />
+    <circle cx="122" cy="122" r="14" fill="#8b93a1" stroke="none" />
+  </g>
+</svg>

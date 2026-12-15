@@ -19,6 +19,7 @@ import { PlayerDock } from './player-dock';
 import { CommandPalette } from './command-palette';
 import { LiveUpdates } from './live-updates';
 import { BrandingProvider } from './components/BrandingProvider';
+import { ImageFallback } from './components/ImageFallback';
 import { SiteFooter } from './components/SiteFooter';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { SiteHeader, SiteSecondaryNav } from './components/SiteHeader';
@@ -136,6 +137,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           }}
         />
         <LocaleProvider initial={locale}>
+          {/* Every cover is hotlinked; swap a dead one for a placeholder. */}
+          <ImageFallback />
           <SkipLink />
           <BrandingProvider>
             {/* Desktop top navigation (Phase 5 §3): primary row + search action
