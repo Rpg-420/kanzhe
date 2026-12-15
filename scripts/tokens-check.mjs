@@ -24,10 +24,27 @@ function norm(v) {
   return String(v).replace(/\s+/g, '').toLowerCase();
 }
 
+/**
+ * `--accent-text` / `--accent-soft` are intentionally DERIVED from `--accent`
+ * with `color-mix()` in globals.css so a runtime accent (admin branding, the
+ * palette picker) carries its readable text and tint with it. Exact equality
+ * with colors.ts is therefore not the right assertion for those two: accept a
+ * well-formed derivation that references `--accent`, and keep exact matching
+ * for every literal token.
+ */
+// NOTE: matched against norm(value), i.e. whitespace-stripped and lowercased.
+const DERIVED_FROM_ACCENT = /^color-mix\(insrgb,var\(--accent\)/;
+function isAccentDerived(cssVar, value) {
+  return (cssVar === '--accent-text' || cssVar === '--accent-soft')
+    && DERIVED_FROM_ACCENT.test(norm(value));
+}
+
 /** Pull the --var: value; declarations out of a `selector { ... }` block. */
 function cssBlock(text, selector) {
   const i = text.indexOf(selector);
-  if (i === -1) throw new Error(`selector not found in globals.css: ${selector}`);
+  // A missing block is DRIFT, not a crash: return null so the caller reports it
+  // as a problem and the check keeps scanning the remaining palettes.
+  if (i === -1) return null;
   const open = text.indexOf('{', i);
   let depth = 0;
   let end = open;
@@ -109,6 +126,7 @@ const problems = [];
 
 // 1. The default :root must equal the canonical dark + teal block.
 const root = cssBlock(css, ':root');
+if (!root) problems.push(':root block not found in globals.css');
 const teal = palettes.teal;
 const tealAccent = accentFor('dark', 'teal');
 const rootExpected = {
@@ -131,6 +149,7 @@ for (const [cssVar, value] of Object.entries(rootExpected)) {
     problems.push(`:root is missing canonical token ${cssVar}`);
     continue;
   }
+  if (isAccentDerived(cssVar, root[cssVar])) continue;
   if (norm(root[cssVar]) !== norm(value)) {
     problems.push(`:root ${cssVar}: globals.css=${root[cssVar]} but colors.ts=${value}`);
   }
@@ -144,7 +163,8 @@ for (const [cssVar, value] of Object.entries(rootExpected)) {
 const lightTeal = accentFor('light', 'teal');
 for (const theme of ['oled', 'light']) {
   const sel = `html[data-theme='${theme}']`;
-  const block = cssBlock(css, sel);
+  const block = cssBlock(css, sel) ?? {};
+  if (!Object.keys(block).length) problems.push(`${sel} block not found in globals.css`);
   const overrides = theme === 'light'
     ? { '--accent': lightTeal.accent, '--accent-soft': lightTeal.accentSoft }
     : {};
@@ -167,18 +187,21 @@ for (const name of Object.keys(palettes)) {
   const p = palettes[name];
 
   const baseSel = `html[data-palette='${name}']`;
-  const base = cssBlock(css, baseSel);
+  const base = cssBlock(css, baseSel) ?? {};
+  if (!Object.keys(base).length) problems.push(`${baseSel} block not found in globals.css`);
+  // Only the two literal accents belong to a palette block: --accent-text and
+  // --accent-soft are DERIVED from --accent in :root (see isAccentDerived), so a
+  // palette rule must not pin them to one palette's literal value.
   const baseExpected = {
     '--accent': p.accent,
-    '--accent-text': p.accentText.dark,
     '--on-accent': p.onAccent,
-    '--accent-soft': p.accentSoft,
   };
   for (const [cssVar, value] of Object.entries(baseExpected)) {
     if (!(cssVar in base)) {
       problems.push(`${baseSel} is missing ${cssVar}`);
       continue;
     }
+    if (isAccentDerived(cssVar, base[cssVar])) continue;
     if (norm(base[cssVar]) !== norm(value)) {
       problems.push(`${baseSel} ${cssVar}: globals.css=${base[cssVar]} but colors.ts=${value}`);
     }
@@ -186,9 +209,15 @@ for (const name of Object.keys(palettes)) {
 
   const light = accentFor('light', name);
   const lightSel = `html[data-theme='light'][data-palette='${name}']`;
-  const lb = cssBlock(css, lightSel);
+  const lb = cssBlock(css, lightSel) ?? {};
+  if (!Object.keys(lb).length) {
+    problems.push(`${lightSel} block not found in globals.css`);
+    continue;
+  }
   if (!('--accent-text' in lb)) {
     problems.push(`${lightSel} is missing --accent-text`);
+  } else if (isAccentDerived('--accent-text', lb['--accent-text'])) {
+    // Derived from --accent on purpose (see isAccentDerived); nothing to compare.
   } else if (norm(lb['--accent-text']) !== norm(p.accentText.light)) {
     problems.push(`${lightSel} --accent-text: globals.css=${lb['--accent-text']} but colors.ts=${p.accentText.light}`);
   }

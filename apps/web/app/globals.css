@@ -1,7 +1,7 @@
 :root {
   --bg: #0b0d10;
   --fg: #f2f4f8;
-  --muted: #9aa3ad;
+  --muted: #aeb7c2;
   --accent: #1db9a3;
   --card: #14171c;
   --border: #23282f;
@@ -23,7 +23,7 @@
   --accent-text: color-mix(in srgb, var(--accent) 80%, #ffffff);
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --jm-cover-accent: var(--accent);
-  --surface-elevated: #191d23;
+  --surface-elevated: #181c23;
   --card-bg: var(--card);
   --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.35);
   /* Dark-only palette: tells the browser to paint form controls, scrollbars and
@@ -38,7 +38,7 @@
 html[data-theme='oled'] {
   --bg: #000000;
   --fg: #f2f4f8;
-  --muted: #8b949e;
+  --muted: #9aa3ad;
   --accent: #1db9a3;
   --card: #080808;
   --border: #1a1a1a;
@@ -47,7 +47,7 @@ html[data-theme='oled'] {
   --on-accent: #04211d;
   --warning: #e8a33d;
   --qr-bg: #ffffff;
-  --surface-elevated: #0e0e0e;
+  --surface-elevated: #0f1115;
   --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.6);
 }
 
@@ -72,14 +72,23 @@ html[data-theme='light'] {
   --shadow-card: 0 8px 24px rgba(16, 24, 40, 0.08);
 }
 
+/* Accent palettes. Dark/OLED base values, then the light-theme override for
+   every palette: on a near-white page the accent must be DARKENED to stay AA as
+   text, so each light block publishes the measured `--accent-text` (and a
+   darker fill where the palette defines one). `--on-accent` is theme-level in
+   light (#ffffff, set above) by design. */
 html[data-palette='teal'] { --accent: #1db9a3; --on-accent: #04211d; }
-html[data-palette='violet'] { --accent: #8b5cf6; --on-accent: #ffffff; }
-html[data-palette='sunset'] { --accent: #f97316; --on-accent: #ffffff; }
-html[data-palette='rose'] { --accent: #ec4899; --on-accent: #ffffff; }
-html[data-palette='ocean'] { --accent: #3b82f6; --on-accent: #ffffff; }
+html[data-palette='violet'] { --accent: #8b5cf6; --on-accent: #0f0720; }
+html[data-palette='sunset'] { --accent: #f97316; --on-accent: #04211d; }
+html[data-palette='rose'] { --accent: #ec4899; --on-accent: #04211d; }
+html[data-palette='ocean'] { --accent: #3b82f6; --on-accent: #04211d; }
 html[data-palette='emerald'] { --accent: #10b981; --on-accent: #032219; }
-html[data-theme='light'][data-palette='teal'] { --accent: #0d9488; --on-accent: #ffffff; }
-html[data-theme='light'][data-palette='emerald'] { --accent: #059669; --on-accent: #ffffff; }
+html[data-theme='light'][data-palette='teal'] { --accent: #0d9488; --accent-text: #0f766e; --on-accent: #ffffff; }
+html[data-theme='light'][data-palette='violet'] { --accent-text: #6d3fe0; --on-accent: #ffffff; }
+html[data-theme='light'][data-palette='sunset'] { --accent-text: #b4530c; --on-accent: #ffffff; }
+html[data-theme='light'][data-palette='rose'] { --accent-text: #b3245f; --on-accent: #ffffff; }
+html[data-theme='light'][data-palette='ocean'] { --accent-text: #1d4ed8; --on-accent: #ffffff; }
+html[data-theme='light'][data-palette='emerald'] { --accent: #059669; --accent-text: #047857; --on-accent: #ffffff; }
 
 * { box-sizing: border-box; }
 

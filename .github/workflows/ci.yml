@@ -42,6 +42,12 @@ jobs:
         run: npm run typecheck
       - name: Lint
         run: npm run lint
+      # globals.css is a materialised copy of the canonical tokens in
+      # packages/design-tokens/src/colors.ts; without this gate the two drift
+      # silently (they had: :root --muted held the OLED value and five accent
+      # palettes had no light-theme override at all).
+      - name: Design token parity
+        run: npm run tokens:check
       # docs/STATUS.md is generated from the tree; a stale copy means a route,
       # migration, env var or i18n key changed without anyone noticing.
       - name: docs/STATUS.md is current
