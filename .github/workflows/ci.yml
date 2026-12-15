@@ -264,6 +264,15 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           chmod +x gradlew
+          # The debug signing config points at app/debug.keystore, which is a
+          # throwaway key (androiddebugkey / android) and is gitignored, so a
+          # fresh checkout has none and :app:validateSigningDebug fails. Create
+          # the standard one instead of committing a keystore.
+          if [ ! -f app/debug.keystore ]; then
+            keytool -genkeypair -v -keystore app/debug.keystore -storepass android \
+              -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
           ./gradlew assembleDebug --console=plain
 
   docker:
