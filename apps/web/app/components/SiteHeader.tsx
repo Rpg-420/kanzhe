@@ -22,7 +22,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LOCALE_STORAGE_KEY, type Locale } from '@jamiomusic/core';
+import { LOCALE_STORAGE_KEY, type Locale, type MessageKey } from '@jamiomusic/core';
 import { api } from '../api';
 import { storageGet } from '../storage';
 import { useLocale } from '../i18n';
@@ -155,6 +155,24 @@ const STAFF_LINKS = [
   { href: '/admin/sources', label: 'خزنده‌ها', Icon: IconGlobe },
 ];
 
+/** Message catalog key for each known destination (labels follow the locale). */
+const NAV_LABEL_KEYS: Record<string, MessageKey> = {
+  '/': 'home',
+  '/archive': 'topNavArchive',
+  '/albums': 'topNavAlbums',
+  '/podcasts': 'navPodcasts',
+  '/radio': 'topNavRadio',
+  '/profile': 'topNavLibrary',
+  '/feed': 'navUpdates',
+  '/room': 'room',
+  '/karaoke': 'navKaraoke',
+  '/wrapped': 'wrapped',
+  '/podcasts/offline': 'topNavOffline',
+  '/install': 'topNavInstall',
+  '/admin': 'admin',
+  '/admin/sources': 'topNavCrawlers',
+};
+
 /** Breakpoints at which the tail of the primary row moves into the More menu. */
 /** How many of the five primary links fit inline at this width. */
 function overflowCount(width: number): number {
@@ -178,7 +196,7 @@ function useViewportWidth(): number {
 export function SiteHeader() {
   const pathname = usePathname() ?? '/';
   const width = useViewportWidth();
-  const { locale } = useLocale();
+  const { locale, t: tr } = useLocale();
 
   // embed / car / admin keep their own focused shells, like SiteFooter.
   const hidden =
@@ -242,7 +260,7 @@ export function SiteHeader() {
 
   return (
     <header className="jm-top-header">
-      <nav className="jm-top-nav" aria-label="ناوبری اصلی">
+      <nav className="jm-top-nav" aria-label={tr('mainNavLabel')}>
         <ul className="jm-top-primary" role="list">
           {inline.map((item) => (
             <li key={item.href}>
@@ -252,7 +270,7 @@ export function SiteHeader() {
                 aria-current={isActive(item) ? 'page' : undefined}
               >
                 <item.Icon size={17} />
-                <span>{item.label}</span>
+                <span>{tr(NAV_LABEL_KEYS[item.href] ?? 'home')}</span>
               </Link>
             </li>
           ))}
@@ -269,7 +287,7 @@ export function SiteHeader() {
                 }}
               >
                 <IconList size={17} />
-                <span>بیشتر</span>
+                <span>{tr('topNavMore')}</span>
                 <IconChevronDown size={14} />
               </button>
               {moreOpen && (
@@ -283,14 +301,14 @@ export function SiteHeader() {
                       onClick={() => setMoreOpen(false)}
                     >
                       <item.Icon size={16} />
-                      <span>{item.label}</span>
+                      <span>{tr(NAV_LABEL_KEYS[item.href] ?? 'home')}</span>
                     </Link>
                   ))}
                   {isStaff && (
                     <>
                       <div className="jm-top-menu-sep" />
-                      <p className="jm-top-menu-label">مدیریت</p>
-                      {STAFF_LINKS.map(({ href, label, Icon }) => (
+                      {tr('navGroupAdmin')}
+                      {STAFF_LINKS.map(({ href, Icon }) => (
                         <Link
                           key={href}
                           href={href}
@@ -299,7 +317,7 @@ export function SiteHeader() {
                           onClick={() => setMoreOpen(false)}
                         >
                           <Icon size={16} />
-                          <span>{label}</span>
+                          <span>{tr(NAV_LABEL_KEYS[href] ?? 'home')}</span>
                         </Link>
                       ))}
                     </>
@@ -353,32 +371,32 @@ export function SiteHeader() {
             >
               <IconUser size={17} />
               <span className="jm-desktop-wide-only">
-                {signedIn ? me?.displayName || 'حساب من' : 'ورود'}
+                {signedIn ? me?.displayName || tr('menuAccountName') : tr('login')}
               </span>
               <IconChevronDown size={14} />
             </button>
             {userOpen && (
               <div className="jm-top-menu jm-top-user-menu" role="menu">
-                <p className="jm-top-menu-label">حساب</p>
+                {tr('menuAccount')}
                 <Link href="/profile" role="menuitem" className="jm-top-menu-item" onClick={() => setUserOpen(false)}>
                   <IconUser size={16} />
-                  <span>{signedIn ? me?.displayName || 'حساب من' : 'ورود / ساخت حساب'}</span>
+                  <span>{signedIn ? me?.displayName || tr('menuAccountName') : tr('menuSignIn')}</span>
                 </Link>
                 <Link href="/profile" role="menuitem" className="jm-top-menu-item" onClick={() => setUserOpen(false)}>
                   <IconList size={16} />
-                  <span>کتابخانه، پلی‌لیست‌ها و لایک‌ها</span>
+                  <span>{tr('menuLibrary')}</span>
                 </Link>
                 <Link href="/profile/security" role="menuitem" className="jm-top-menu-item" onClick={() => setUserOpen(false)}>
                   <IconLock size={16} />
-                  <span>امنیت حساب و رمز یک‌بارمصرف</span>
+                  <span>{tr('menuSecurity')}</span>
                 </Link>
 
                 <div className="jm-top-menu-sep" />
-                <p className="jm-top-menu-label">زبان</p>
+                {tr('menuLanguage')}
                 <LocaleSwitch locale={locale} />
 
                 <div className="jm-top-menu-sep" />
-                <p className="jm-top-menu-label">پوسته و رنگ</p>
+                {tr('menuAppearance')}
                 <WebThemePicker />
 
                 {signedIn && (
@@ -391,7 +409,7 @@ export function SiteHeader() {
                       onClick={logout}
                     >
                       <IconUser size={16} />
-                      <span>خروج از حساب</span>
+                      <span>{tr('menuLogout')}</span>
                     </button>
                   </>
                 )}
@@ -443,6 +461,7 @@ function LocaleSwitch({ locale }: { locale: Locale }) {
  */
 export function SiteSecondaryNav() {
   const pathname = usePathname() ?? '/';
+  const { t: tr } = useLocale();
   const { me } = useHeaderMe(pathname);
 
   const isStaff = Boolean(me?.role && STAFF_ROLES.includes(me.role));
@@ -462,10 +481,10 @@ export function SiteSecondaryNav() {
   ];
 
   return (
-    <aside className="jm-side-nav" aria-label="میان‌برهای فرعی">
-      <p className="jm-side-title">میان‌برها</p>
+    <aside className="jm-side-nav" aria-label={tr('sidebarShortcutsLabel')}>
+      <p className="jm-side-title">{tr('sidebarShortcutsTitle')}</p>
       <ul role="list">
-        {links.map(({ href, label, Icon }) => (
+        {links.map(({ href, Icon }) => (
           <li key={href}>
             <Link
               href={href}
@@ -473,7 +492,7 @@ export function SiteSecondaryNav() {
               aria-current={pathname === href ? 'page' : undefined}
             >
               <Icon size={16} />
-              <span>{label}</span>
+              <span>{tr(NAV_LABEL_KEYS[href] ?? 'home')}</span>
             </Link>
           </li>
         ))}

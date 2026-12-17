@@ -110,10 +110,10 @@ export default function RadioIndexPage() {
                 </div>
               )}
               <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ fontWeight: 700, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <p style={{ fontWeight: 700, margin: 0, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.4 }}>
                   {fa ? st.nameFa : st.nameEn}
                 </p>
-                <p className="jm-page-sub" style={{ margin: 0, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <p className="jm-page-sub" style={{ margin: 0, fontSize: 12, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.4 }}>
                   {st.currentTrack
                     ? `${st.currentTrack.title} — ${st.currentTrack.artistName}`
                     : fa ? st.subtitleFa : st.subtitleEn}

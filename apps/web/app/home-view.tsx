@@ -678,25 +678,25 @@ export default function PlayerPage() {
         </button>
 
         <nav className="jm-nav-list">
-          <div className="jm-nav-group">پخش و کشف</div>
-          <a href="#hero-showcase" className="jm-nav-item" data-active={pathname === '/' ? 'true' : undefined}><IconHome size={18} /><span>خانه</span></a>
-          <Link href="/radio" className="jm-nav-item" data-active={navActive('/radio') ? 'true' : undefined}><IconRadio size={18} /><span>رادیو ۲۴ ساعته</span></Link>
-          <a href="#ai-mix" className="jm-nav-item"><IconSparkles size={18} /><span>میکس هوشمند</span></a>
-          <div className="jm-nav-group">کتابخانه</div>
-          <Link href="/archive" className="jm-nav-item" data-active={navActive('/archive') ? 'true' : undefined}><IconMusic size={18} /><span>آرشیو موسیقی</span></Link>
-          <Link href="/albums" className="jm-nav-item" data-active={navActive('/albums') ? 'true' : undefined}><IconDisc size={18} /><span>آلبوم‌ها</span></Link>
+          <div className="jm-nav-group">{tr('navGroupDiscover')}</div>
+          <a href="#hero-showcase" className="jm-nav-item" data-active={pathname === '/' ? 'true' : undefined}><IconHome size={18} /><span>{tr('home')}</span></a>
+          <Link href="/radio" className="jm-nav-item" data-active={navActive('/radio') ? 'true' : undefined}><IconRadio size={18} /><span>{tr('navRadio24')}</span></Link>
+          <a href="#ai-mix" className="jm-nav-item"><IconSparkles size={18} /><span>{tr('navSmartMix')}</span></a>
+          <div className="jm-nav-group">{tr('navGroupLibrary')}</div>
+          <Link href="/archive" className="jm-nav-item" data-active={navActive('/archive') ? 'true' : undefined}><IconMusic size={18} /><span>{tr('navArchiveMusic')}</span></Link>
+          <Link href="/albums" className="jm-nav-item" data-active={navActive('/albums') ? 'true' : undefined}><IconDisc size={18} /><span>{tr('topNavAlbums')}</span></Link>
           <Link href="/podcasts" className="jm-nav-item" data-active={navActive('/podcasts') ? 'true' : undefined}><IconMic size={18} /><span>{tr('navPodcasts')}</span></Link>
           <Link href="/karaoke" className="jm-nav-item" data-active={navActive('/karaoke') ? 'true' : undefined}><IconLyrics size={18} /><span>{tr('navKaraoke')}</span></Link>
-          <div className="jm-nav-group">تعامل</div>
+          <div className="jm-nav-group">{tr('navGroupEngage')}</div>
           <Link href="/room" className="jm-nav-item" data-active={navActive('/room') ? 'true' : undefined}><IconHeadphones size={18} /><span>{tr('room')}</span></Link>
-          <Link href="/feed" className="jm-nav-item" data-active={navActive('/feed') ? 'true' : undefined}><IconBell size={18} /><span>تازه‌ها</span></Link>
+          <Link href="/feed" className="jm-nav-item" data-active={navActive('/feed') ? 'true' : undefined}><IconBell size={18} /><span>{tr('navUpdates')}</span></Link>
           <Link href="/wrapped" className="jm-nav-item" data-active={navActive('/wrapped') ? 'true' : undefined}><IconChart size={18} /><span>{tr('wrapped')}</span></Link>
           <Link href="/profile" className="jm-nav-item" data-active={navActive('/profile') ? 'true' : undefined}><IconUser size={18} /><span>{tr('profile')}</span></Link>
           {me && me.role && ['superadmin', 'editor', 'moderator', 'viewer'].includes(me.role) && (
             <>
-              <div className="jm-nav-group">مدیریت</div>
+              <div className="jm-nav-group">{tr('navGroupAdmin')}</div>
               <Link href="/admin" className="jm-nav-item" data-active={navActive('/admin') ? 'true' : undefined}><IconSettings size={18} /><span>{tr('admin')}</span></Link>
-              <Link href="/admin/sources" className="jm-nav-item"><IconGlobe size={18} /><span>خزنده‌ها و تلگرام</span></Link>
+              <Link href="/admin/sources" className="jm-nav-item"><IconGlobe size={18} /><span>{tr('navCrawlers')}</span></Link>
             </>
           )}
         </nav>
@@ -784,14 +784,14 @@ export default function PlayerPage() {
             <button
               type="button"
               style={btnGhost}
-              title="تغییر تم (تاریک / OLED / روشن)"
+              title={tr('themeChangeTitle')}
               onClick={() => {
                 const cur = document.documentElement.getAttribute('data-theme') || 'dark';
                 const next = cur === 'dark' ? 'oled' : cur === 'oled' ? 'light' : 'dark';
                 setWebThemeMode(next);
               }}
             >
-              <IconPalette size={16} /> تم
+              <IconPalette size={16} /> {tr('themeLabel')}
             </button>
             {me ? (
               <>
@@ -811,7 +811,7 @@ export default function PlayerPage() {
                 <i aria-hidden="true" />
                 {current
                   ? (playing ? tr('nowPlaying') : tr('pause'))
-                  : 'روی موج · رادیو ۲۴ ساعته'}
+                  : tr('liveOnAirRadio')}
               </span>
               <h1 className="jm-lead-title">
                 {heroTrack ? heroTrack.title : (branding.brandName || tr('appName'))}
@@ -846,18 +846,18 @@ export default function PlayerPage() {
                     player.playQueue(shuffled, 0);
                   }}
                 >
-                  <IconShuffle size={16} /> پخش تصادفی
+                  <IconShuffle size={16} /> {tr('shuffle')}
                 </button>
               )}
               <a href="#live-radio" style={{ ...btnGhost, textDecoration: 'none', borderRadius: 999, padding: '9px 16px' }}>
-                <IconRadio size={16} /> رادیو ۲۴/۷
+                <IconRadio size={16} /> {tr('navRadio247')}
               </a>
               <a href="#ai-mix" style={{ ...btnGhost, textDecoration: 'none', borderRadius: 999, padding: '9px 16px' }}>
-                <IconSparkles size={16} /> میکس هوشمند
+                <IconSparkles size={16} /> {tr('navSmartMix')}
               </a>
             </div>
           </article>
-          <div id="live-radio" className="jm-station-stack" aria-label="ایستگاه‌های زنده">
+          <div id="live-radio" className="jm-station-stack" aria-label={tr('stationStackLabel')}>
             <LiveRadioStrip onPlayQueue={(list, idx) => { const target = list[idx] ?? list[0]; if (target) void playFrom(list, target); }} />
           </div>
         </section>
@@ -903,14 +903,14 @@ export default function PlayerPage() {
             <button
               type="button"
               style={btnGhost}
-              title="تغییر تم (تاریک / OLED / روشن)"
+              title={tr('themeChangeTitle')}
               onClick={() => {
                 const cur = document.documentElement.getAttribute('data-theme') || 'dark';
                 const next = cur === 'dark' ? 'oled' : cur === 'oled' ? 'light' : 'dark';
                 setWebThemeMode(next);
               }}
             >
-              <IconPalette size={16} /> تم
+              <IconPalette size={16} /> {tr('themeLabel')}
             </button>
               {me ? (
                 <button onClick={logout} style={btnGhost}>{tr('logout')} ({me.displayName})</button>

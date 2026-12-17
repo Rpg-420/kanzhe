@@ -15,8 +15,8 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Route source files | 58    |
 | Migrations         | 32    |
 | Env var names      | 80    |
-| i18n keys (fa)     | 879   |
-| i18n keys (en)     | 879   |
+| i18n keys (fa)     | 923   |
+| i18n keys (en)     | 923   |
 | i18n drift         | 0     |
 
 ## Workspaces
@@ -709,7 +709,7 @@ the English catalog must match it key-for-key.
 
 | Catalog                | Keys |
 | ---------------------- | ---- |
-| `fa` (source of truth) | 879  |
-| `en`                   | 879  |
+| `fa` (source of truth) | 923  |
+| `en`                   | 923  |
 
-Parity: **clean** — both catalogs hold the same 879 keys.
+Parity: **clean** — both catalogs hold the same 923 keys.

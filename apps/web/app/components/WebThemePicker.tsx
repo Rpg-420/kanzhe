@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { accentPalettes } from '@jamiomusic/design-tokens';
+import { useLocale } from '../i18n';
 
 export type WebThemeMode = 'dark' | 'oled' | 'light';
 export type WebPaletteId = 'teal' | 'violet' | 'sunset' | 'rose' | 'ocean' | 'emerald';
@@ -11,6 +12,10 @@ const MODES: Array<{ id: WebThemeMode; label: string }> = [
   { id: 'oled', label: 'OLED' },
   { id: 'light', label: 'روشن' },
 ];
+
+const PALETTE_KEY: Record<WebPaletteId, 'paletteTeal' | 'paletteViolet' | 'paletteSunset' | 'paletteRose' | 'paletteOcean' | 'paletteEmerald'> = {
+  teal: 'paletteTeal', violet: 'paletteViolet', sunset: 'paletteSunset', rose: 'paletteRose', ocean: 'paletteOcean', emerald: 'paletteEmerald',
+};
 
 const PALETTE_LABELS: Record<WebPaletteId, string> = {
   teal: 'فیروزه‌ای',
@@ -75,6 +80,7 @@ function applyWebTheme(mode: WebThemeMode, palette: WebPaletteId) {
 }
 
 export function WebThemePicker() {
+  const { t: tr } = useLocale();
   const [mode, setMode] = useState<WebThemeMode>('dark');
   const [palette, setPalette] = useState<WebPaletteId>('teal');
 
@@ -107,7 +113,7 @@ export function WebThemePicker() {
 
   return (
     <div className="jm-theme-picker">
-      <div className="jm-theme-modes" role="group" aria-label="حالت نمایش">
+      <div className="jm-theme-modes" role="group" aria-label={tr('displayModeLabel')}>
         {MODES.map((m) => (
           <button
             key={m.id}
@@ -116,17 +122,17 @@ export function WebThemePicker() {
             data-active={mode === m.id ? 'true' : undefined}
             className="jm-theme-mode"
           >
-            {m.label}
+            {m.id === 'oled' ? 'OLED' : tr(m.id === 'dark' ? 'themeDark' : 'themeLight')}
           </button>
         ))}
       </div>
-      <div className="jm-theme-swatches" role="group" aria-label="رنگ اصلی">
+      <div className="jm-theme-swatches" role="group" aria-label={tr('accentColorLabel')}>
         {PALETTES.map((p) => (
           <button
             key={p.id}
             type="button"
-            title={p.label}
-            aria-label={p.label}
+            title={tr(PALETTE_KEY[p.id])}
+            aria-label={tr(PALETTE_KEY[p.id])}
             aria-pressed={palette === p.id}
             onClick={() => choosePalette(p.id)}
             data-active={palette === p.id ? 'true' : undefined}

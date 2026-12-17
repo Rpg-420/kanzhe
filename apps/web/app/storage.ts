@@ -44,3 +44,9 @@ export function storageJson<T>(key: string, fallback: T): T {
     return fallback;
   }
 }
+
+/** Send the visitor home and open the login dialog there on arrival. */
+export function openAuthHome(): void {
+  try { sessionStorage.setItem('jm_auth_open', '1'); } catch { /* storage blocked */ }
+  window.location.assign('/');
+}

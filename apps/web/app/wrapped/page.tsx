@@ -10,7 +10,7 @@ import { LocaleToggle, useLocale } from '../i18n';
 import { ResourceMessage } from '../resource-state';
 import { useResource } from '../use-resource';
 import { jalaliYearOfTehran } from '@jamiomusic/core';
-import { storageGet } from '../storage';
+import { openAuthHome, storageGet } from '../storage';
 import { btnSolid, btnGhost as btnGhostToken, headerRow as headerRowToken, pageWrap, surface } from '@jamiomusic/ui';
 import { StoryCardModal } from './StoryCanvas';
 import { IconImage } from '../components/Icons';
@@ -206,7 +206,14 @@ export default function WrappedPage() {
         </>
       )}
 
-      {authReady && !token && <p style={card}>{tr('wrappedNeedsLogin')}</p>}
+      {authReady && !token && (
+        <div style={{ ...card, display: 'grid', gap: 12, justifyItems: 'start' }}>
+          <p style={{ margin: 0 }}>{tr('wrappedNeedsLogin')}</p>
+          <button type="button" onClick={openAuthHome} style={btn}>
+            {tr('login')}
+          </button>
+        </div>
+      )}
 
       {showStory && data && (
         <StoryCardModal

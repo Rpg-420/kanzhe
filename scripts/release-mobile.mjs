@@ -80,7 +80,7 @@ function sh(command) {
 function sdkTool(name) {
   const home = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || `${process.env.LOCALAPPDATA}/Android/Sdk`;
   const buildTools = process.env.ANDROID_BUILD_TOOLS || '35.0.0';
-  const exe = name.startsWith('apksigner') ? `${name}.bat` : name;
+  const exe = process.platform === 'win32' && name.startsWith('apksigner') ? `${name}.bat` : name;
   const path = `${home}/build-tools/${buildTools}/${exe}`;
   if (!existsSync(path)) throw new Error(`ابزار اندروید پیدا نشد: ${path}`);
   return path;

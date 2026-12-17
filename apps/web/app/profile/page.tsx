@@ -19,7 +19,7 @@ import { LocaleToggle, useLocale } from '../i18n';
 import { EqualizerBars, IconBell, IconCheck, IconDownload, IconMedal, IconPin, IconPlay, IconStar } from '../components/Icons';
 import { usePlayer } from '../player';
 import { api } from '../api';
-import { storageGet, storageRemove, storageSet } from '../storage';
+import { openAuthHome, storageGet, storageRemove, storageSet } from '../storage';
 import { ExportCard } from './export-card';
 import { LastfmCard } from './lastfm-card';
 
@@ -447,6 +447,13 @@ export default function ProfilePage() {
       <main id="main" className="jm-page">
         {header(tr('profileTitle'))}
         <p style={mutedText}>{tr('profileLoginRequired')}</p>
+        <button
+          type="button"
+          onClick={openAuthHome}
+          style={{ background: 'var(--accent)', color: 'var(--on-accent)', border: 0, borderRadius: 999, padding: '10px 22px', fontWeight: 700, cursor: 'pointer', marginBottom: 18 }}
+        >
+          {tr('login')}
+        </button>
         {/* The account cards still render signed out — their own copy says what
             a signed-out visitor sees instead of a button that can only 401. */}
         <ExportCard signedIn={false} />
