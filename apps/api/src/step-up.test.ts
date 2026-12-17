@@ -36,3 +36,15 @@ test('step-up accepts a current TOTP code only when 2FA is enabled', async () =>
 test('step-up rejects a missing user record', async () => {
   assert.equal(await stepUpValid({ password: 'anything' }, null), false);
 });
+
+test('step-up refuses a TOTP code whose step was already spent', async () => {
+  const code = totpCode(secret);
+  const r = await record();
+  const { matchTotpStep } = await import('./totp');
+  const step = matchTotpStep(code, secret);
+  assert.ok(step !== null);
+  assert.equal(await stepUpValid({ code }, { ...r, totpLastStep: step }), false);
+  const { stepUpResult } = await import('./step-up');
+  const result = await stepUpResult({ code }, r);
+  assert.deepEqual(result, { ok: true, totpStep: step });
+});

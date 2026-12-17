@@ -12,6 +12,7 @@ import { toPlayerTrack, usePlayer } from '../player';
 import { ResourceMessage } from '../resource-state';
 import { useResource } from '../use-resource';
 import { storageGet } from '../storage';
+import { IconPlay } from '../components/Icons';
 
 interface FeedTrack {
   id: string;
@@ -35,15 +36,42 @@ export default function FeedPage() {
   const player = usePlayer();
   const { t: tr, num, dateTime } = useLocale();
   const [token, setToken] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
 
   const { data, status, error, retry } = useResource<FeedData>(token ? '/feed' : null);
 
-  useEffect(() => { setToken(storageGet('jm_token')); }, []);
+  useEffect(() => {
+    const sync = () => {
+      setToken(storageGet('jm_token'));
+      setAuthReady(true);
+    };
+    sync();
+    window.addEventListener('jm-auth-changed', sync);
+    return () => window.removeEventListener('jm-auth-changed', sync);
+  }, []);
 
   const play = (track: FeedTrack) => {
     const t = toPlayerTrack(track);
     player.playTrack(t, [t]);
   };
+
+  if (!authReady) {
+    return (
+      <main id="main" style={wrap}>
+        <header className="jm-page-head">
+          <h1 className="jm-page-title">{tr('feedTitle')}</h1>
+          <span className="jm-page-actions">
+            <LocaleToggle />
+            <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
+          </span>
+        </header>
+        <div style={{ display: 'grid', gap: 10 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 84 }} />
+          <div className="jm-skeleton" style={{ height: 84 }} />
+        </div>
+      </main>
+    );
+  }
 
   if (!token) {
     return (
@@ -76,7 +104,11 @@ export default function FeedPage() {
         </span>
       </header>
       {status === 'loading' ? (
-        <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
+        <div style={{ display: 'grid', gap: 10 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 84 }} />
+          <div className="jm-skeleton" style={{ height: 84 }} />
+          <div className="jm-skeleton" style={{ height: 84 }} />
+        </div>
       ) : status === 'ok' && (!data || data.items.length === 0) ? (
         <div className="jm-empty">
           <strong>{tr('feedEmpty')}</strong>
@@ -96,9 +128,26 @@ export default function FeedPage() {
                 <div style={{ flex: 1 }}>
                   {item.type === 'playlist' && item.playlist ? (
                     <>
-                      <b>{item.playlist.title}</b>
-                      <span style={{ color: 'var(--muted)' }}> — {item.user.displayName}</span>
-                      <div style={{ color: 'var(--muted)', fontSize: 12, marginTop: 2 }}>{tr('addedToPlaylist')} · {num(item.playlist.trackCount)} {tr('analyticsTracks')}</div>
+                      <Link href={`/playlist/${encodeURIComponent(item.playlist.id)}`} style={{ fontWeight: 700, color: 'var(--fg)', textDecoration: 'none' }}>
+                        {item.playlist.title}
+                      </Link>
+                      <span style={{ color: 'var(--muted)' }}> · {item.user.displayName}</span>
+                      <div style={{ color: 'var(--muted)', fontSize: 12, marginTop: 2 }}>
+                        {tr('addedToPlaylist')} · {num(item.playlist.trackCount)} {tr('analyticsTracks')} · {dateTime(item.at)}
+                      </div>
+                      {item.playlist.preview && (
+                        <button
+                          type="button"
+                          onClick={() => void play(item.playlist!.preview!)}
+                          style={{ ...inlineBtn, marginTop: 6 }}
+                          aria-label={`${tr('play')}: ${item.playlist.preview.title}`}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                            <IconPlay size={13} /> {item.playlist.preview.title}
+                          </span>
+                          <span style={{ color: 'var(--muted)', fontSize: 12 }}>{item.playlist.preview.artistName}</span>
+                        </button>
+                      )}
                     </>
                   ) : item.track ? (
                     <>
@@ -116,7 +165,7 @@ export default function FeedPage() {
         </ul>
         </>
       ) : null}
-      {status === 'ok' && data && <p style={footnote}>{data.following} {tr('following')}</p>}
+      {status === 'ok' && data && <p style={footnote}>{tr('following')}: {num(data.following)}</p>}
       {status !== 'ok' && status !== 'loading' && status !== 'idle' && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}

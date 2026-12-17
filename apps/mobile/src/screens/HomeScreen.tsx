@@ -66,7 +66,8 @@ export interface HomeScreenProps {
   onOpenAlbum?: (artist: string, title: string) => void;
   onOpenArtist?: (artistName: string, artistId?: string | null) => void;
   onOpenPlaylist?: (playlistId: string, playlistName: string) => void;
-  onRefresh?: () => Promise<void>;
+  /** Resolves false when the server refresh failed. */
+  onRefresh?: () => Promise<boolean | void>;
   /** Present when signed in: the personal rails are read from the listener's history. */
   token?: string | null;
 }
@@ -195,6 +196,7 @@ export function HomeScreen({
   const [aiStatus, setAiStatus] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNote, setRefreshNote] = useState('');
+  const [refreshFailed, setRefreshFailed] = useState(false);
   // The shelf reload replaces the `tracks` prop asynchronously; a ref lets the
   // refresh handler diff the list it started from against the list that arrived.
   const tracksRef = useRef<Track[]>(tracks);
@@ -241,10 +243,17 @@ export function HomeScreen({
   async function handleRefresh() {
     setRefreshing(true);
     setRefreshNote('');
+    setRefreshFailed(false);
     const before = new Set(tracksRef.current.map((t) => t.id));
     const startedAt = new Date();
     try {
-      await Promise.all([onRefresh?.(), loadHomeShelves()]);
+      const [refreshed] = await Promise.all([onRefresh?.(), loadHomeShelves()]);
+      if (refreshed === false) {
+        setRefreshFailed(true);
+        setRefreshNote(m.refreshCatalogFailed);
+        setTimeout(() => { setRefreshNote(''); setRefreshFailed(false); }, 3000);
+        return;
+      }
       // Wait one frame so the parent's new list has landed in `tracksRef`.
       await new Promise((r) => setTimeout(r, 400));
       const added = tracksRef.current.filter((t) => !before.has(t.id)).length;
@@ -254,8 +263,8 @@ export function HomeScreen({
       });
       // The old line appended `tracks.length` — the size of the page, not the
       // refresh — so it always claimed "(100 قطعه)" and read like a lie.
-      const base = lang === 'fa' ? 'کاتالوگ بروزرسانی شد' : 'Catalog refreshed';
-      const delta = added > 0 ? (lang === 'fa' ? ` · +${num(added)} قطعه` : ` · +${added} tracks`) : '';
+      const base = m.catalogRefreshed;
+      const delta = added > 0 ? ` · +${num(added)} ${m.tracksUnit}` : '';
       setRefreshNote(`${base}${delta} · ${time}`);
       setTimeout(() => setRefreshNote(''), 3000);
     } finally {
@@ -306,7 +315,7 @@ export function HomeScreen({
       const shuffled = [...poolForMood].sort(() => Math.random() - 0.5).slice(0, 15);
       if (shuffled.length > 0) {
         onPlayQueue(shuffled);
-        setAiStatus(`${label} · ${lang === 'fa' ? 'میکس محلی' : 'Local mix'} (${num(shuffled.length)})`);
+        setAiStatus(`${label} · ${m.localMix} (${num(shuffled.length)})`);
       } else {
         setAiStatus('—');
       }
@@ -314,7 +323,7 @@ export function HomeScreen({
       const shuffled = [...tracks].sort(() => Math.random() - 0.5).slice(0, 15);
       if (shuffled.length > 0) {
         onPlayQueue(shuffled);
-        setAiStatus(`${label} · ${lang === 'fa' ? 'میکس محلی' : 'Local mix'} (${num(shuffled.length)})`);
+        setAiStatus(`${label} · ${m.localMix} (${num(shuffled.length)})`);
       }
     } finally {
       setAiBusy(false);
@@ -390,8 +399,8 @@ export function HomeScreen({
         </View>
 
         {refreshNote ? (
-          <Text style={[typeStyle(TYPE.caption), { color: theme.accent, fontFamily: FONT.semi, textAlign: dynAlign }]}>
-            ✓ {refreshNote}
+          <Text style={[typeStyle(TYPE.caption), { color: refreshFailed ? theme.danger : theme.accent, fontFamily: FONT.semi, textAlign: dynAlign }]}>
+            {refreshFailed ? refreshNote : `✓ ${refreshNote}`}
           </Text>
         ) : null}
 
@@ -458,14 +467,14 @@ export function HomeScreen({
                 <View style={{ flex: 1, minWidth: 0, gap: SPACE.xs, alignItems: 'flex-start' }}>
                   <View style={[styles.heroBadge, { flexDirection: rowDir, backgroundColor: 'rgba(0,0,0,0.38)' }]}>
                     <Ionicons name="sparkles" size={12} color={theme.onAccent} />
-                    <Text style={[typeStyle(TYPE.micro), { color: '#fff', fontFamily: FONT.bold }]}>
-                      {lang === 'fa' ? 'پیشنهاد ویژه امروز' : 'Featured Pick'}
+                    <Text style={[typeStyle(TYPE.micro), { color: theme.onOverlay, fontFamily: FONT.bold }]}>
+                      {m.featuredPick}
                     </Text>
                   </View>
-                  <Text numberOfLines={2} style={[typeStyle(TYPE.heading), { color: '#fff', textAlign: dynAlign }]}>
+                  <Text numberOfLines={2} style={[typeStyle(TYPE.heading), { color: theme.onOverlay, textAlign: dynAlign }]}>
                     {text(featuredTrack.title)}
                   </Text>
-                  <Text numberOfLines={1} style={[typeStyle(TYPE.caption), { color: 'rgba(255,255,255,0.80)', textAlign: dynAlign }]}>
+                  <Text numberOfLines={1} style={[typeStyle(TYPE.caption), { color: theme.onOverlay, opacity: 0.8, textAlign: dynAlign }]}>
                     {text(featuredTrack.artistName)}
                   </Text>
                 </View>
@@ -487,9 +496,9 @@ export function HomeScreen({
             </View>
             <EmptyState
               icon="musical-notes-outline"
-              title={lang === 'fa' ? 'در حال دریافت کاتالوگ...' : 'Loading catalog...'}
-              hint={lang === 'fa' ? 'لطفاً چند لحظه صبر کنید یا صفحه را به پایین بکشید.' : 'Pull down to refresh if this takes a moment.'}
-              action={lang === 'fa' ? 'بروزرسانی' : 'Refresh'}
+              title={m.loadingCatalog}
+              hint={m.loadingCatalogHint}
+              action={m.refreshAction}
               onAction={() => { void handleRefresh(); }}
             />
           </View>
@@ -509,7 +518,7 @@ export function HomeScreen({
                   Latin title renders at the opposite side of its Persian siblings. */}
               <View style={{ flex: 1, minWidth: 0, alignItems: dynAlign === 'right' ? 'flex-end' : 'flex-start', gap: SPACE.xxs }}>
                 <Text style={[typeStyle(TYPE.micro), { color: theme.accent, fontFamily: FONT.bold }]}>
-                  {lang === 'fa' ? 'ادامه شنیدن' : 'Continue Listening'}
+                  {m.continueListening}
                 </Text>
                 <Text numberOfLines={1} style={[typeStyle(TYPE.bodyStrong), { color: recentHistory[0].id === currentTrackId ? theme.accent : theme.fg, textAlign: dynAlign }]}>
                   {text(recentHistory[0].title)}
@@ -523,7 +532,7 @@ export function HomeScreen({
                 size={48}
                 iconSize={32}
                 tone="ghost"
-                accessibilityLabel={lang === 'fa' ? 'ادامه پخش' : 'Continue playing'}
+                accessibilityLabel={m.continuePlaying}
                 onPress={() => onPlayTrack(recentHistory[0]!, recentHistory)}
               />
             </View>
@@ -640,7 +649,7 @@ export function HomeScreen({
         {showPlaylists && radioStations.length > 0 && (
           <View style={styles.section}>
             <SectionHeader
-              title={lang === 'fa' ? 'رادیو ۲۴ ساعته زنده' : '24/7 Live Radio'}
+              title={m.liveRadioTitle}
               icon="radio-outline"
             />
             <Rail>
@@ -682,7 +691,7 @@ export function HomeScreen({
         {showMusic && continueRails.length > 0 && (
           <View style={styles.section}>
             <SectionHeader
-              title={lang === 'fa' ? 'ادامه بده' : 'Pick up where you left'}
+              title={m.pickUpWhereLeft}
               icon="play-circle-outline"
             />
             <Rail>
@@ -702,7 +711,7 @@ export function HomeScreen({
 
         {showMusic && forYou.length > 0 && (
           <View style={styles.section}>
-            <SectionHeader title={lang === 'fa' ? 'برای تو' : 'For you'} icon="sparkles" />
+            <SectionHeader title={m.forYou} icon="sparkles" />
             <Rail>
               {forYou.map((t) => (
                 <CoverCard
@@ -722,7 +731,7 @@ export function HomeScreen({
         {showMusic && tracks.length > 0 && (
           <View style={styles.section}>
             <SectionHeader
-              title={lang === 'fa' ? 'تازه‌ترین‌های اضافه‌شده' : 'Recently Added'}
+              title={m.recentlyAdded}
               icon="sparkles-outline"
             />
             <Rail>

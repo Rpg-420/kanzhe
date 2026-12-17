@@ -17,6 +17,9 @@ import {
   oauthStatus,
   randomUnusablePassword,
   selectGithubEmail,
+  safeClientRedirect,
+  safeWidgetRedirect,
+  inlineScriptJson,
   type GithubFetch,
   type GithubHttpResponse,
 } from './oauth';
@@ -149,11 +152,11 @@ test('fetchGithubIdentity exchanges the code at the fixed URL and reads a verifi
       { email: 'SECOND@Example.test', verified: true, primary: false },
       { email: 'First@Example.test', verified: true, primary: true },
     ]);
-    if (url === GITHUB_USER_URL) return jsonResponse({ name: 'Ada', login: 'ada' });
+    if (url === GITHUB_USER_URL) return jsonResponse({ id: 4242, name: 'Ada', login: 'ada' });
     throw new Error(`unexpected URL ${url}`);
   });
   const result = await fetchGithubIdentity({ clientId: 'cid', clientSecret: 'sec', redirectUri: null }, 'code-1', impl);
-  assert.deepEqual(result, { ok: true, email: 'first@example.test', displayName: 'Ada' });
+  assert.deepEqual(result, { ok: true, email: 'first@example.test', displayName: 'Ada', githubId: '4242' });
   assert.equal(calls[0]!.url, GITHUB_TOKEN_URL);
   assert.deepEqual(JSON.parse(calls[0]!.init!.body as string), { client_id: 'cid', client_secret: 'sec', code: 'code-1' });
   assert.deepEqual(calls.slice(1).map((call) => call.url).sort(), [GITHUB_EMAILS_URL, GITHUB_USER_URL].sort());
@@ -194,4 +197,69 @@ test('fetchGithubIdentity refuses an unverified profile email (account-takeover 
   assert.deepEqual(await fetchGithubIdentity({ clientId: 'c', clientSecret: 's', redirectUri: null }, 'x', none.impl), {
     ok: false, status: 400, error: 'GitHub account has no email we can use',
   });
+});
+
+test('fetchGithubIdentity refuses a profile without a provider id', async () => {
+  const noId = fakeFetch((url) => {
+    if (url === GITHUB_TOKEN_URL) return jsonResponse({ access_token: 't' });
+    if (url === GITHUB_EMAILS_URL) return jsonResponse([{ email: 'ok@example.test', verified: true, primary: true }]);
+    return jsonResponse({ login: 'no-id', name: 'No Id' });
+  });
+  assert.deepEqual(await fetchGithubIdentity({ clientId: 'c', clientSecret: 's', redirectUri: null }, 'x', noId.impl), {
+    ok: false, status: 400, error: 'GitHub account has no usable id',
+  });
+});
+
+// ── redirect safety (open redirect + widget XSS) ────────────────────────────
+
+test('safeClientRedirect accepts only relative paths, app schemes and allowlisted origins', () => {
+  const env = { CORS_ORIGINS: 'https://app.example.test', PUBLIC_ORIGIN: 'https://music.example.test' };
+  assert.equal(safeClientRedirect('/profile', env), '/profile');
+  assert.equal(safeClientRedirect('/room/1?x=1#y', env), '/room/1?x=1#y');
+  assert.equal(safeClientRedirect('jamiomusic://auth', env), 'jamiomusic://auth');
+  assert.equal(safeClientRedirect('kanzhe://auth', env), 'kanzhe://auth');
+  assert.equal(safeClientRedirect('https://app.example.test/u/1', env), 'https://app.example.test/u/1');
+  assert.equal(safeClientRedirect('https://music.example.test/', env), 'https://music.example.test/');
+  for (const bad of [
+    '//evil.test',
+    '/\\evil.test',
+    '/\\/evil.test',
+    '/\tevil',
+    '/\r\nevil',
+    'https://evil.test/',
+    'http:/\\evil.test',
+    'javascript:alert(1)',
+    'kanzhe://auth evil',
+    '',
+    null,
+    42,
+  ]) {
+    assert.equal(safeClientRedirect(bad, env), undefined, `must reject ${JSON.stringify(bad)}`);
+  }
+});
+
+test('safeWidgetRedirect rejects markup, quotes, backslashes and control chars', () => {
+  const origin = 'https://kanzhe.ir';
+  assert.equal(safeWidgetRedirect('/profile', origin), '/profile');
+  assert.equal(safeWidgetRedirect('https://kanzhe.ir/room', origin), 'https://kanzhe.ir/room');
+  for (const bad of [
+    '/</script><script>alert(1)</script>',
+    '/x"><script>',
+    "/x'><img>",
+    '/\\evil.test',
+    '//evil.test',
+    '/\nevil',
+    'https://evil.test/',
+    'https://kanzhe.ir.evil.test/',
+  ]) {
+    assert.equal(safeWidgetRedirect(bad, origin), '/', `must reject ${JSON.stringify(bad)}`);
+  }
+});
+
+test('inlineScriptJson cannot break out of a script tag', () => {
+  const encoded = inlineScriptJson('/</script><script>alert(1)</script>');
+  assert.ok(!encoded.includes('<'));
+  assert.ok(!encoded.includes('>'));
+  assert.ok(encoded.includes('\\u003c'));
+  assert.equal(JSON.parse(encoded.replace(/\\u003c/g, '<').replace(/\\u003e/g, '>')), '/</script><script>alert(1)</script>');
 });

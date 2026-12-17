@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { type PlayerTrack, usePlayer } from './player';
 import { useLocale } from './i18n';
+import { IconDots, IconNext, IconPlus } from './components/Icons';
 
 export function TrackQueueMenu({ track, style }: { track: PlayerTrack; style?: React.CSSProperties }) {
   const player = usePlayer();
@@ -82,7 +83,7 @@ export function TrackQueueMenu({ track, style }: { track: PlayerTrack; style?: R
           openMenu(e.key === 'ArrowUp' ? 1 : 0);
         }}
         onClick={() => (open ? setOpen(false) : openMenu(0))}
-      >⋮</button>
+      ><IconDots size={16} /></button>
       {open && (
         <span role="menu" aria-label={t('queueAddAction')} onKeyDown={onMenuKeyDown} style={menu}>
           <button
@@ -94,7 +95,7 @@ export function TrackQueueMenu({ track, style }: { track: PlayerTrack; style?: R
             style={item}
             onClick={() => { player.queueNext(track); setOpen(false); triggerRef.current?.focus(); }}
           >
-            ⏭＋ {t('queueNextAction')}
+            <IconNext size={15} /> {t('queueNextAction')}
           </button>
           <button
             ref={(el) => { itemRefs.current[1] = el; }}
@@ -105,7 +106,7 @@ export function TrackQueueMenu({ track, style }: { track: PlayerTrack; style?: R
             style={item}
             onClick={() => { player.enqueue(track); setOpen(false); triggerRef.current?.focus(); }}
           >
-            ＋ {t('queueAddAction')}
+            <IconPlus size={15} /> {t('queueAddAction')}
           </button>
         </span>
       )}
@@ -114,16 +115,19 @@ export function TrackQueueMenu({ track, style }: { track: PlayerTrack; style?: R
 }
 
 const trigger: React.CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
   background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)',
-  borderRadius: 8, padding: '5px 9px', cursor: 'pointer', fontFamily: 'inherit', lineHeight: 1,
+  borderRadius: 8, padding: '5px 9px', minWidth: 44, minHeight: 44,
+  cursor: 'pointer', fontFamily: 'inherit', lineHeight: 1,
 };
 const menu: React.CSSProperties = {
   position: 'absolute', insetBlockStart: '100%', insetInlineEnd: 0, zIndex: 40,
   display: 'flex', flexDirection: 'column', minWidth: 160,
   background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8,
-  boxShadow: '0 8px 24px rgba(0,0,0,.45)', padding: 4,
+  boxShadow: 'var(--shadow-card)', padding: 4,
 };
 const item: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 8,
   background: 'transparent', color: 'var(--fg)', border: 'none', borderRadius: 6,
   padding: '7px 10px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13,
   textAlign: 'start', whiteSpace: 'nowrap',

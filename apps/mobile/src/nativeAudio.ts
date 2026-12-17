@@ -273,6 +273,8 @@ export interface NativeDeckOptions {
   shouldPlay: boolean;
   /** The catalogue row; lets a reopened app adopt what the service is playing. */
   trackId: string;
+  /** Retry after a load error: stop the failed deck instead of adopting it. */
+  restart?: boolean;
 }
 
 /**
@@ -283,15 +285,22 @@ export interface NativeDeckOptions {
 export async function createNativeDeck(opts: NativeDeckOptions): Promise<NativeDeck | null> {
   const play = media?.audioPlay;
   if (!nativeAudioAvailable || !play) return null;
-  // The app was reopened while the service kept playing this very row: adopt it
-  // instead of re-handing it, because a second hand-off resets the media item
-  // and cuts the audio. The poll then feeds the real position back to the UI.
-  const serviceTrackId = await audioCurrentTrackId();
-  const ended = await audioEnded();
-  if (serviceTrackId && serviceTrackId === opts.trackId && !ended) {
-    const deck = new ServiceDeck();
-    activeDeck = deck;
-    return deck;
+  if (opts.restart) {
+    // An error retry must not adopt the deck that just failed: stop it so the
+    // fresh hand-off creates a new ExoPlayer instance instead of re-attaching
+    // to the broken one.
+    await audioStop().catch(() => false);
+  } else {
+    // The app was reopened while the service kept playing this very row: adopt it
+    // instead of re-handing it, because a second hand-off resets the media item
+    // and cuts the audio. The poll then feeds the real position back to the UI.
+    const serviceTrackId = await audioCurrentTrackId();
+    const ended = await audioEnded();
+    if (serviceTrackId && serviceTrackId === opts.trackId && !ended) {
+      const deck = new ServiceDeck();
+      activeDeck = deck;
+      return deck;
+    }
   }
   const started = await play(
     opts.uri, opts.title, opts.artist, opts.artwork, opts.positionMs, opts.shouldPlay, opts.trackId,

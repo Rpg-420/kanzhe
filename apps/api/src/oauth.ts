@@ -23,6 +23,7 @@ import { createSession, hashPassword } from './auth';
 import { requirePermission } from './acl';
 import { safeRequestOrigin } from './lib/origin';
 import { getConfigFlag } from './config';
+import { auditFromReq } from './audit';
 import { openSecretSafe, sealSecret, secretsAtRestEnabled } from './lib/secrets';
 
 /**
@@ -197,7 +198,7 @@ export function randomUnusablePassword(): string {
 }
 
 export type GithubIdentityResult =
-  | { ok: true; email: string; displayName: string }
+  | { ok: true; email: string; displayName: string; githubId: string }
   | { ok: false; status: number; error: string };
 
 /**
@@ -249,8 +250,12 @@ export async function fetchGithubIdentity(
     if (emailsRes.ok) email = selectGithubEmail(await emailsRes.json());
 
     let displayName = 'GitHub User';
+    let githubId = '';
     if (userRes.ok) {
-      const profile = (await userRes.json()) as { name?: unknown; login?: unknown; email?: unknown } | null;
+      const profile = (await userRes.json()) as { id?: unknown; name?: unknown; login?: unknown; email?: unknown } | null;
+      if (typeof profile?.id === 'string' || typeof profile?.id === 'number') {
+        githubId = String(profile.id).trim();
+      }
       const name = typeof profile?.name === 'string' ? profile.name.trim()
         : typeof profile?.login === 'string' ? profile.login.trim() : '';
       if (name) displayName = name.slice(0, 80);
@@ -259,7 +264,8 @@ export async function fetchGithubIdentity(
       // by setting that field. Only the /user/emails endpoint proves ownership.
     }
     if (!email) return { ok: false, status: 400, error: 'GitHub account has no email we can use' };
-    return { ok: true, email, displayName };
+    if (!githubId) return { ok: false, status: 400, error: 'GitHub account has no usable id' };
+    return { ok: true, email, displayName, githubId };
   } catch {
     return { ok: false, status: 502, error: 'GitHub profile lookup failed' };
   }
@@ -267,29 +273,109 @@ export async function fetchGithubIdentity(
 
 // ── routes ─────────────────────────────────────────────────────────────────
 
+const CLIENT_SCHEME_RE = /^(?:jamiomusic|kanzhe):\/\/[a-z0-9._-]+$/i;
+const DEFAULT_REDIRECT_ORIGINS = 'http://localhost:3000,http://localhost:3100,http://127.0.0.1:3000,http://127.0.0.1:3100';
+
+/**
+ * Reject control characters and backslashes without a regex literal containing
+ * control-character ranges (a char-code loop keeps the lint rule `no-control-regex`
+ * quiet and is exact about what is refused).
+ */
+function hasControlOrBackslash(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || value.charCodeAt(i) === 0x5c) return true;
+  }
+  return false;
+}
+
+/** Markup/quote/control characters that would break out of the widget page. */
+function hasWidgetForbidden(value: string): boolean {
+  return /[<>"']/.test(value) || hasControlOrBackslash(value);
+}
+
+function redirectAllowedOrigins(env: Record<string, string | undefined>): string[] {
+  const allowed = (env.CORS_ORIGINS ?? DEFAULT_REDIRECT_ORIGINS)
+    .split(',')
+    .map((o) => o.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+  const publicOrigin = env.PUBLIC_ORIGIN?.trim().replace(/\/$/, '');
+  const webOrigin = env.NEXT_PUBLIC_WEB_URL?.trim().replace(/\/$/, '');
+  if (publicOrigin) allowed.push(publicOrigin);
+  if (webOrigin) allowed.push(webOrigin);
+  return allowed;
+}
+
+/**
+ * Validate a client-supplied post-login redirect. Pure so the open-redirect
+ * matrix is unit-testable: only our app schemes, a single-slash relative path,
+ * or an absolute URL whose origin is allowlisted may pass.
+ */
+export function safeClientRedirect(
+  raw: unknown,
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const val = raw.trim();
+  if (!val) return undefined;
+  if (hasControlOrBackslash(val)) return undefined;
+  if (CLIENT_SCHEME_RE.test(val)) return val;
+  if (val.startsWith('/')) {
+    if (val.startsWith('//')) return undefined;
+    try {
+      const base = 'https://client.invalid';
+      const parsed = new URL(val, base);
+      if (parsed.origin !== base) return undefined;
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    const parsed = new URL(val);
+    if (redirectAllowedOrigins(env).includes(parsed.origin)) return parsed.toString();
+  } catch { /* ignore */ }
+  return undefined;
+}
+
+/** Widget-page redirect: default `/`, reject markup/quotes/control chars. */
+export function safeWidgetRedirect(raw: unknown, publicOrigin?: string): string {
+  if (typeof raw !== 'string') return '/';
+  const val = raw.trim();
+  if (!val) return '/';
+  if (hasWidgetForbidden(val)) return '/';
+  if (val.startsWith('/')) {
+    if (val.startsWith('//')) return '/';
+    try {
+      const base = 'https://client.invalid';
+      const parsed = new URL(val, base);
+      if (parsed.origin !== base) return '/';
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return '/';
+    }
+  }
+  let allowedOrigin = 'https://kanzhe.ir';
+  try {
+    if (publicOrigin) allowedOrigin = new URL(publicOrigin).origin;
+  } catch { /* keep canonical */ }
+  try {
+    const parsed = new URL(val);
+    if (parsed.origin === allowedOrigin) return parsed.toString();
+  } catch { /* ignore */ }
+  return '/';
+}
+
+/** JSON safe to inline inside `<script>`: `<` cannot close the tag. */
+export function inlineScriptJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+}
+
 export async function registerOAuthRoutes(app: FastifyInstance) {
   const seenTelegramAuths = new Map<string, number>();
-
-  function safeClientRedirect(raw: unknown): string | undefined {
-    if (typeof raw !== 'string') return undefined;
-    const val = raw.trim();
-    if (!val) return undefined;
-    if (/^jamiomusic:\/\/[a-z0-9._-]+$/i.test(val)) return val;
-    if (val.startsWith('/') && !val.startsWith('//')) return val;
-    try {
-      const parsed = new URL(val);
-      const allowed = (process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3100,http://127.0.0.1:3000,http://127.0.0.1:3100')
-        .split(',')
-        .map((o) => o.trim().replace(/\/$/, ''))
-        .filter(Boolean);
-      const publicOrigin = process.env.PUBLIC_ORIGIN?.trim().replace(/\/$/, '');
-      const webOrigin = process.env.NEXT_PUBLIC_WEB_URL?.trim().replace(/\/$/, '');
-      if (publicOrigin) allowed.push(publicOrigin);
-      if (webOrigin) allowed.push(webOrigin);
-      if (allowed.includes(parsed.origin)) return parsed.toString();
-    } catch { /* ignore */ }
-    return undefined;
-  }
 
   function appendToken(target: string, token: string): string {
     const sep = target.includes('?') ? '&' : '?';
@@ -344,7 +430,28 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     if (!identity.ok) return reply.code(identity.status).send({ error: identity.error });
 
     const email = identity.email.toLowerCase();
-    let user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    const githubId = identity.githubId;
+    // Match the provider subject first. Email is NOT sufficient to attach to an
+    // existing password account: anyone could pre-register the victim's address
+    // with their own password and later ride the victim's GitHub sign-in.
+    let user = await prisma.user.findUnique({ where: { githubId }, select: { id: true } });
+    if (!user) {
+      const byEmail = await prisma.user.findUnique({
+        where: { email },
+        select: { id: true, githubId: true },
+      });
+      if (byEmail) {
+        if (byEmail.githubId && byEmail.githubId !== githubId) {
+          return reply.code(409).send({ error: 'این ایمیل به حساب گیت‌هاب دیگری وصل است.' });
+        }
+        if (!byEmail.githubId) {
+          return reply.code(409).send({
+            error: 'این ایمیل قبلاً با رمز عبور ثبت شده است. ابتدا با رمز وارد شوید.',
+          });
+        }
+        user = byEmail;
+      }
+    }
     if (!user) {
       if (!(await getConfigFlag('registrationEnabled', true))) {
         return reply.code(403).send({ error: 'ثبت‌نام در حال حاضر غیرفعال است.' });
@@ -359,6 +466,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
           data: {
             email,
             displayName: identity.displayName,
+            githubId,
             passwordHash: await hashPassword(randomUnusablePassword()),
             role: 'user',
           },
@@ -366,8 +474,23 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
         });
       } catch (err) {
         if ((err as { code?: string }).code !== 'P2002') throw err;
-        user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-        if (!user) throw err;
+        user = await prisma.user.findUnique({ where: { githubId }, select: { id: true } });
+        if (!user) {
+          const byEmail = await prisma.user.findUnique({
+            where: { email },
+            select: { id: true, githubId: true },
+          });
+          if (byEmail && byEmail.githubId && byEmail.githubId !== githubId) {
+            return reply.code(409).send({ error: 'این ایمیل به حساب گیت‌هاب دیگری وصل است.' });
+          }
+          if (byEmail && !byEmail.githubId) {
+            return reply.code(409).send({
+              error: 'این ایمیل قبلاً با رمز عبور ثبت شده است. ابتدا با رمز وارد شوید.',
+            });
+          }
+          if (!byEmail) throw err;
+          user = byEmail;
+        }
       }
     }
     const { token, expiresAt } = await createSession(user.id);
@@ -487,6 +610,22 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
         }),
       ),
     );
+    // Field names only: secrets never enter the audit trail.
+    const changedFields = fields.filter(([prop, dbKey]) => {
+      if (typeof body[prop] !== 'string') return false;
+      if ((body[prop] as string).trim() === '••••••••') return false;
+      return updates.some(([key]) => key === dbKey);
+    }).map(([prop]) => prop);
+    if (changedFields.length > 0) {
+      await auditFromReq(
+        req,
+        'admin.auth_settings.update',
+        { type: 'config', id: 'auth-settings' },
+        undefined,
+        undefined,
+        { fields: changedFields },
+      );
+    }
     return { ok: true, updated: updates.length };
   });
 
@@ -580,6 +719,11 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
           error: 'این ایمیل قبلاً با رمز عبور ثبت شده است. ابتدا با رمز وارد شوید و از تنظیمات، ورود گوگل را وصل کنید.',
         });
       }
+      if (byEmail && byEmail.googleId !== profile.id) {
+        return reply.code(409).send({
+          error: 'این ایمیل به حساب گوگل دیگری وصل است.',
+        });
+      }
       if (byEmail) user = byEmail;
     }
     if (!user) {
@@ -634,18 +778,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     const { redirect } = (req.query ?? {}) as { redirect?: string };
     const rawRedirect = typeof redirect === 'string' ? redirect.trim() : '';
     const isMobile = rawRedirect === 'mobile';
-    let safeWebRedirect = '/';
-    if (!isMobile && rawRedirect) {
-      if (rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')) {
-        safeWebRedirect = rawRedirect;
-      } else {
-        try {
-          const parsedRedir = new URL(rawRedirect);
-          const allowedOrigin = new URL(process.env.PUBLIC_ORIGIN || 'https://kanzhe.ir').origin;
-          if (parsedRedir.origin === allowedOrigin) safeWebRedirect = parsedRedir.toString();
-        } catch { /* ignore invalid redirect */ }
-      }
-    }
+    const safeWebRedirect = isMobile ? '/' : safeWidgetRedirect(rawRedirect, process.env.PUBLIC_ORIGIN);
     const bot = s.telegramBotUsername.replace(/[^a-zA-Z0-9_]/g, '');
 
     const html = `<!doctype html>
@@ -679,8 +812,8 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     <div id="fallback">اگر دکمه‌ی تلگرام نمایش داده نشد: ۱) در ایران برای لود شدن اسکریپت <code>telegram.org</code> فیلترشکن را روشن کنید، ۲) در <code>@BotFather</code> با دستور <code>/setdomain</code> دامنه‌ی <code>kanzhe.ir</code> را برای ربات <code>@${bot}</code> ثبت کنید.</div>
   </div>
   <script>
-    var isMobile = ${JSON.stringify(isMobile)};
-    var webRedirect = ${JSON.stringify(safeWebRedirect)};
+    var isMobile = ${inlineScriptJson(isMobile)};
+    var webRedirect = ${inlineScriptJson(safeWebRedirect)};
     setTimeout(function(){
       var iframe = document.querySelector('#widget-wrap iframe');
       if (!iframe) document.getElementById('fallback').style.display = 'block';

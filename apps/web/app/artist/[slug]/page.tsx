@@ -6,7 +6,7 @@
  * The route param may be a slug or an id, so the load tries both; a 404 on both
  * is a real "not found" screen now instead of an endless "loading…".
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { formatDuration, type Track } from '@jamiomusic/core';
@@ -54,6 +54,14 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
   const [sort, setSort] = useState<'recent' | 'title'>('recent');
   const [extraTracks, setExtraTracks] = useState<Track[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
+  const slugRef = useRef(slug);
+  slugRef.current = slug;
+  const sortRef = useRef(sort);
+  sortRef.current = sort;
+  const followSeq = useRef(0);
+  const followBusyRef = useRef(false);
+  const loadingMoreRef = useRef(false);
 
   const { data, status, error, retry } = useResource<ArtistData>(
     slug ? [`/artists/by-slug/${encodeURIComponent(slug)}?sort=${sort}`, `/artists/by-id/${encodeURIComponent(slug)}?sort=${sort}`] : null,
@@ -91,22 +99,31 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
   useEffect(() => {
     if (!token || !artistId) return;
     let cancelled = false;
+    const seq = followSeq.current;
     void api.get<{ artists?: { id: string }[] }>('/follows').then((res) => {
       if (cancelled || !res.ok || !res.data) return;
+      // A click made while this read was in flight wins over the stale list.
+      if (followSeq.current !== seq) return;
       setFollowing((res.data.artists ?? []).some((a) => a.id === artistId));
     });
     return () => { cancelled = true; };
   }, [token, artistId]);
 
   const toggleFollow = async () => {
-    if (!data) return;
+    if (!data || followBusyRef.current) return;
     if (!token) { setMsg(tr('followNeedsLogin')); return; }
-    const res = following
+    const wasFollowing = following;
+    followSeq.current += 1;
+    followBusyRef.current = true;
+    setFollowBusy(true);
+    const res = wasFollowing
       ? await api.del(`/artists/${data.artist.id}/follow`)
       : await api.post(`/artists/${data.artist.id}/follow`);
+    followBusyRef.current = false;
+    setFollowBusy(false);
     if (res.ok) {
-      setFollowing(!following);
-      setMsg(following ? tr('artistUnfollowed') : tr('artistFollowedToast'));
+      setFollowing(!wasFollowing);
+      setMsg(wasFollowing ? tr('artistUnfollowed') : tr('artistFollowedToast'));
     } else {
       setMsg(res.error ?? tr('msgGenericError'));
     }
@@ -123,16 +140,31 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
   };
 
   const loadMore = async () => {
-    if (!slug || loadingMore) return;
+    if (!slug || loadingMoreRef.current) return;
+    const reqSlug = slug;
+    const reqSort = sort;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
+    setMsg('');
     const offset = allTracks.length;
     const endpoint = data?.artist?.id
-      ? `/artists/by-id/${encodeURIComponent(data.artist.id)}?sort=${sort}&offset=${offset}&limit=60`
-      : `/artists/by-slug/${encodeURIComponent(slug)}?sort=${sort}&offset=${offset}&limit=60`;
+      ? `/artists/by-id/${encodeURIComponent(data.artist.id)}?sort=${reqSort}&offset=${offset}&limit=60`
+      : `/artists/by-slug/${encodeURIComponent(reqSlug)}?sort=${reqSort}&offset=${offset}&limit=60`;
     const res = await api.get<ArtistData>(endpoint);
+    loadingMoreRef.current = false;
     setLoadingMore(false);
-    if (res.ok && res.data?.tracks?.length) {
-      setExtraTracks((prev) => [...prev, ...res.data!.tracks]);
+    // The artist or sort order changed while this page was in flight; drop it.
+    if (slugRef.current !== reqSlug || sortRef.current !== reqSort) return;
+    if (!res.ok || !res.data) {
+      setMsg(res.error ?? tr('msgGenericError'));
+      return;
+    }
+    const incoming = res.data.tracks ?? [];
+    if (incoming.length > 0) {
+      setExtraTracks((prev) => {
+        const seen = new Set(prev.map((track) => track.id));
+        return [...prev, ...incoming.filter((track) => !seen.has(track.id))];
+      });
     }
   };
 
@@ -179,7 +211,8 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
                 <IconPlay size={16} /> {tr('playAll')}
               </button>
               <button
-                onClick={toggleFollow}
+                onClick={() => void toggleFollow()}
+                disabled={followBusy}
                 aria-pressed={following}
                 style={following ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)', borderRadius: 999 } : { ...btnGhost, borderRadius: 999 }}
               >
@@ -332,7 +365,13 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
           )}
         </>
       )}
-      {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {status === 'loading' && (
+        <div style={{ display: 'grid', gap: 10, marginTop: 14 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 120, borderRadius: 14 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+        </div>
+      )}
       {status !== 'ok' && status !== 'loading' && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}

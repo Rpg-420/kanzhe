@@ -1,8 +1,8 @@
 /**
  * GENERATED FILE — DO NOT EDIT BY HAND.
  * Produced by `node scripts/generate-api-types.mjs` from the running API's
- * /openapi.json endpoint (http://127.0.0.1:4001/docs/json).
- * API: Jamio Music API v0.1.0
+ * /openapi.json endpoint (http://127.0.0.1:4011/docs/json).
+ * API: Kanzhe Radio API v0.1.0
  * Regenerate with: node scripts/generate-api-types.mjs
  * A minimal fallback is checked in so typechecks pass with no server running.
  */
@@ -35,6 +35,11 @@ export interface GetApiV1AdminBackupsNamePathParams {
 /** POST /api/v1/admin/backups/{name}/restore — path parameters */
 export interface PostApiV1AdminBackupsNameRestorePathParams {
   name: string;
+}
+
+/** POST /api/v1/admin/charts/{source}/run — path parameters */
+export interface PostApiV1AdminChartsSourceRunPathParams {
+  source: string;
 }
 
 /** DELETE /api/v1/admin/comments/{id} — path parameters */
@@ -339,6 +344,8 @@ export interface PostApiV1AdminWebhooksIdTestPathParams {
 export interface PostApiV1AiPromptPlaylistRequestBody {
   prompt: string;
   limit?: number;
+  mood?: string;
+  genres?: string[];
 }
 
 /** GET /api/v1/artists — query parameters */
@@ -346,6 +353,7 @@ export interface GetApiV1ArtistsQuery {
   q?: string;
   limit?: number;
   offset?: number;
+  sort?: "name" | "popular";
 }
 
 /** GET /api/v1/artists/by-id/{id} — path parameters */
@@ -374,6 +382,11 @@ export interface DeleteApiV1AuthAccountRequestBody {
   confirm: string;
 }
 
+/** POST /api/v1/auth/forgot — request body */
+export interface PostApiV1AuthForgotRequestBody {
+  email: string;
+}
+
 /** POST /api/v1/auth/login — request body */
 export interface PostApiV1AuthLoginRequestBody {
   email?: string;
@@ -392,8 +405,16 @@ export interface PostApiV1AuthPasswordRequestBody {
 /** POST /api/v1/auth/register — request body */
 export interface PostApiV1AuthRegisterRequestBody {
   email: string;
+  username?: string;
   password: string;
   displayName: string;
+}
+
+/** POST /api/v1/auth/reset — request body */
+export interface PostApiV1AuthResetRequestBody {
+  email: string;
+  code: string;
+  password: string;
 }
 
 /** GET /api/v1/config — 200 response */
@@ -405,6 +426,7 @@ export interface GetApiV1Config200Response {
     mode: string;
     hosts: string[];
   };
+  streamCdnUrl?: string | null;
   announcement: {
     [key: string]: unknown;
   } | null;
@@ -428,6 +450,11 @@ export interface GetApiV1Config200Response {
       website: string;
     };
   };
+}
+
+/** GET /api/v1/covers/{file} — path parameters */
+export interface GetApiV1CoversFilePathParams {
+  file: string;
 }
 
 /** GET /api/v1/discover/albums/{source}/{id} — path parameters */
@@ -592,6 +619,12 @@ export interface GetApiV1PodcastsIdEpisodesEpisodeIdPlayPathParams {
   episodeId: string;
 }
 
+/** GET /api/v1/podcasts/{id}/episodes/{episodeId}/stream — path parameters */
+export interface GetApiV1PodcastsIdEpisodesEpisodeIdStreamPathParams {
+  id: string;
+  episodeId: string;
+}
+
 /** GET /api/v1/podcasts/{id}/offline-manifest — path parameters */
 export interface GetApiV1PodcastsIdOfflineManifestPathParams {
   id: string;
@@ -664,6 +697,11 @@ export interface PostApiV1RoomsQueueItemIdVotePathParams {
   itemId: string;
 }
 
+/** POST /api/v1/stream/{id}/prefetch — path parameters */
+export interface PostApiV1StreamIdPrefetchPathParams {
+  id: string;
+}
+
 /** GET /api/v1/stream/{trackId} — path parameters */
 export interface GetApiV1StreamTrackIdPathParams {
   trackId: string;
@@ -675,6 +713,11 @@ export interface GetApiV1TracksQuery {
   ids?: string;
   limit?: number;
   offset?: number;
+}
+
+/** GET /api/v1/tracks/by-slug/{slug} — path parameters */
+export interface GetApiV1TracksBySlugSlugPathParams {
+  slug: string;
 }
 
 /** GET /api/v1/tracks/{id} — path parameters */
@@ -781,4 +824,20 @@ export interface GetApiV1UsersIdFollowingPathParams {
 /** GET /api/v1/users/{id}/radio — path parameters */
 export interface GetApiV1UsersIdRadioPathParams {
   id: string;
+}
+
+/** GET /api/v1/whats-new — 200 response */
+export interface GetApiV1WhatsNew200Response {
+  serverTime: string;
+  since: string;
+  total: number;
+  items: Array<{
+    id: string;
+    title: string;
+    artistName: string;
+    source: string;
+    coverUrl?: string;
+    duration?: number;
+    createdAt: string;
+  }>;
 }

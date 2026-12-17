@@ -59,7 +59,7 @@ html[data-theme='light'] {
   --border: #dde2e9;
   --danger: #c62828;
   --danger-fg: #b71c1c;
-  --on-accent: #ffffff;
+  --on-accent: #04211d;
   --warning: #b26a00;
   --qr-bg: #ffffff;
   color-scheme: light;
@@ -72,23 +72,21 @@ html[data-theme='light'] {
   --shadow-card: 0 8px 24px rgba(16, 24, 40, 0.08);
 }
 
-/* Accent palettes. Dark/OLED base values, then the light-theme override for
-   every palette: on a near-white page the accent must be DARKENED to stay AA as
-   text, so each light block publishes the measured `--accent-text` (and a
-   darker fill where the palette defines one). `--on-accent` is theme-level in
-   light (#ffffff, set above) by design. */
+/* Accent palettes. Each palette carries its own `--on-accent` (a dark label)
+   because white on every accent fill failed WCAG AA (2.8–4.2:1) — the label
+   stays the same in light too, where the fills are identical or darker. */
 html[data-palette='teal'] { --accent: #1db9a3; --on-accent: #04211d; }
 html[data-palette='violet'] { --accent: #8b5cf6; --on-accent: #0f0720; }
 html[data-palette='sunset'] { --accent: #f97316; --on-accent: #04211d; }
 html[data-palette='rose'] { --accent: #ec4899; --on-accent: #04211d; }
 html[data-palette='ocean'] { --accent: #3b82f6; --on-accent: #04211d; }
-html[data-palette='emerald'] { --accent: #10b981; --on-accent: #032219; }
-html[data-theme='light'][data-palette='teal'] { --accent: #0d9488; --accent-text: #0f766e; --on-accent: #ffffff; }
-html[data-theme='light'][data-palette='violet'] { --accent-text: #6d3fe0; --on-accent: #ffffff; }
-html[data-theme='light'][data-palette='sunset'] { --accent-text: #b4530c; --on-accent: #ffffff; }
-html[data-theme='light'][data-palette='rose'] { --accent-text: #b3245f; --on-accent: #ffffff; }
-html[data-theme='light'][data-palette='ocean'] { --accent-text: #1d4ed8; --on-accent: #ffffff; }
-html[data-theme='light'][data-palette='emerald'] { --accent: #059669; --accent-text: #047857; --on-accent: #ffffff; }
+html[data-palette='emerald'] { --accent: #10b981; --on-accent: #01110d; }
+html[data-theme='light'][data-palette='teal'] { --accent: #0d9488; --accent-text: #0f766e; --on-accent: #04211d; }
+html[data-theme='light'][data-palette='violet'] { --accent-text: #6d3fe0; --on-accent: #0f0720; }
+html[data-theme='light'][data-palette='sunset'] { --accent-text: #b4530c; --on-accent: #04211d; }
+html[data-theme='light'][data-palette='rose'] { --accent-text: #b3245f; --on-accent: #04211d; }
+html[data-theme='light'][data-palette='ocean'] { --accent-text: #1d4ed8; --on-accent: #04211d; }
+html[data-theme='light'][data-palette='emerald'] { --accent: #059669; --accent-text: #047857; --on-accent: #01110d; }
 
 * { box-sizing: border-box; }
 
@@ -148,9 +146,9 @@ img { max-width: 100%; height: auto; }
 
   /* Both bars are fixed with inline `inset-inline: 12–16px`; tighten them and
      let the control row scroll sideways instead of blowing past the edge. */
-  .jm-nowplaying {
+  .jm-nowplaying,
+  .jm-player {
     inset-inline: 8px !important;
-    bottom: 8px !important;
     padding: 10px !important;
     gap: 10px !important;
   }
@@ -163,7 +161,8 @@ img { max-width: 100%; height: auto; }
   }
   /* The compact dock is anchored to the inline start only. The shorthand above
      would otherwise force a second offset on the far edge and stretch it. */
-  .jm-dock-mini { inset-inline-end: auto !important; }
+  .jm-dock-mini,
+  .jm-player-mini { inset-inline-end: auto !important; }
 }
 
 /* ── tablets (≤1024px): wide reading columns use the whole viewport ─────── */
@@ -267,11 +266,17 @@ img { max-width: 100%; height: auto; }
     justify-content: space-around;
     align-items: center;
   }
-  .jm-nowplaying, .jm-dock {
-    bottom: 64px !important;
+  /* The mobile dock sits above the bottom navigation (and its safe-area pad),
+     and stacks above it too so the seek row and the more-menu are never
+     covered by the nav bar. */
+  .jm-nowplaying,
+  .jm-dock,
+  .jm-player {
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+    z-index: 50;
   }
   body {
-    padding-bottom: 120px;
+    padding-bottom: 168px;
     /* Safety net: no descendant may widen the layout viewport on phones
        (a wide grid column once made the whole page render at ~921px). */
     overflow-x: clip;
@@ -1028,7 +1033,7 @@ html[data-theme='light'] .jm-magic-card {
   position: fixed;
   inset-inline: 16px;
   bottom: 16px;
-  z-index: 20;
+  z-index: 50;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
@@ -1146,8 +1151,8 @@ html[data-theme='light'] .jm-magic-card {
 .jm-tbtn {
   display: inline-grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -1220,8 +1225,8 @@ html[data-theme='light'] .jm-magic-card {
    lets prev/play/next sit inside the compact card instead of overflowing it. */
 .jm-player-mini .jm-tbtn-alt { display: none; }
 .jm-player-mini .jm-player-transport { gap: 2px; }
-.jm-player-mini .jm-tbtn { width: 34px; height: 34px; }
-.jm-player-mini .jm-tbtn-play { width: 40px; height: 40px; }
+.jm-player-mini .jm-tbtn { width: 44px; height: 44px; }
+.jm-player-mini .jm-tbtn-play { width: 46px; height: 46px; }
 
 /* Frosted surface (queue drawer / floating panels). */
 .jm-glass-card {
@@ -1532,8 +1537,8 @@ html[data-theme='light'] .jm-magic-card {
   .jm-player-cover { width: 44px; height: 44px; border-radius: 10px; }
   .jm-fs-body { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; padding-top: 4px; }
   .jm-fs-side { height: auto; max-height: 40vh; }
-  .jm-player .jm-tbtn { width: 36px; height: 36px; }
-  .jm-player .jm-tbtn-play { width: 46px; height: 46px; }
+  .jm-player .jm-tbtn { width: 44px; height: 44px; }
+  .jm-player .jm-tbtn-play { width: 48px; height: 48px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1547,7 +1552,7 @@ html[data-theme='light'] .jm-magic-card {
   position: fixed;
   inset-inline: 16px;
   bottom: 150px;
-  z-index: 45;
+  z-index: 60;
   max-height: 46vh;
   overflow-y: auto;
   border-radius: 14px;
@@ -3330,3 +3335,27 @@ body::before {
    swap to the mounted view does not move anything. */
 .jm-skeleton-hero { height: 132px; border-radius: 22px; }
 .jm-skeleton-card { width: 148px; height: 190px; border-radius: 14px; }
+
+
+/* ── Coarse-pointer (phone) hit areas + overflow containment ────────────── */
+html, body { overflow-x: clip; }
+@media (pointer: coarse) {
+  .jm-top-search,
+  .jm-top-account,
+  .jm-top-link,
+  .jm-mobile-only button,
+  .jm-mobile-only a {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .jm-section-more {
+    min-height: 44px;
+    padding-block: 10px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .jm-mix-preset { min-height: 44px; padding-block: 8px; }
+  .jm-mix-submit { min-height: 44px; }
+  .jm-mix-range { height: 40px; }
+  .jm-chip { min-height: 44px; }
+}

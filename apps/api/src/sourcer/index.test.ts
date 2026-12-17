@@ -12,6 +12,7 @@ import {
   clampLimit,
   POSTS_STRATEGY_MAX,
   mediaFilename,
+  mediaArtistTitle,
   ingestEventForStatus,
   runStatus,
   sourceRunHttpStatus,
@@ -223,6 +224,17 @@ test('mediaFilename drops query and fragment before the filename is parsed', () 
   assert.equal(mediaFilename('https://cdn.test/mp3/Artist%20-%20Song.mp3?token=abc#frag'), 'Artist%20-%20Song.mp3');
   assert.equal(mediaFilename('https://cdn.test/mp3/Song.mp3#x'), 'Song.mp3');
   assert.equal(mediaFilename('/relative/Song.mp3?dl=1'), 'Song.mp3');
+});
+
+test('inline fallback keeps display case instead of the lowercased song key', () => {
+  assert.deepEqual(
+    mediaArtistTitle('https://cdn.test/mp3/My%20Artist%20-%20My%20Song%20(128).mp3?token=abc'),
+    { artist: 'My Artist', title: 'My Song' },
+  );
+  assert.deepEqual(
+    mediaArtistTitle('https://cdn.test/mp3/Solo%20Title.mp3'),
+    { artist: 'Unknown Artist', title: 'Solo Title' },
+  );
 });
 
 test('ingest events announce the ledger status, not a blanket success', () => {
@@ -450,6 +462,33 @@ test('a full crawl is COMPLETED and a lossy one is PARTIAL', () => {
   assert.equal(runStatus(10, 8, 0), 'PARTIAL');
   assert.equal(runStatus(10, 10, 1), 'PARTIAL');
   assert.equal(runStatus(10, 10, 0, true), 'PARTIAL');
-  // Once a source has hard-failed it stays failed until an operator resets it.
+  // Once a source has hard-failed it stays FAILED until an operator resets it.
   assert.equal(runStatus(10, 10, 0, false, 'FAILED'), 'FAILED');
+});
+
+test('persist normalises the artist before the artist lookup/create', async () => {
+  const lookups: Array<Record<string, unknown>> = [];
+  const upserts: Array<Record<string, unknown>> = [];
+  const db = {
+    artist: {
+      findFirst: async (args: { where: Record<string, unknown> }) => {
+        lookups.push(args.where);
+        return { id: 'artist-1' };
+      },
+      create: async () => { throw new Error('must not create when the normalised artist exists'); },
+    },
+    track: {
+      findFirst: async () => null,
+      upsert: async (args: Record<string, unknown>) => { upserts.push(args); return { id: 'track-1' }; },
+    },
+    trackVariant: { upsert: async () => ({}) },
+  } as unknown as typeof prisma;
+
+  const saved = await persist(
+    { ...clickOpts, title: '  Song  ', artist: '  Artist\u00A0Name  ' },
+    { probe: async () => true, db },
+  );
+  assert.equal(saved, true);
+  assert.deepEqual(lookups[0]?.name, { equals: 'Artist Name', mode: 'insensitive' });
+  assert.equal((upserts[0]?.create as { artistName?: string })?.artistName, 'Artist Name');
 });

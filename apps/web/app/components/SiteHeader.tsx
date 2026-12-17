@@ -52,6 +52,71 @@ import { WebThemePicker } from './WebThemePicker';
 /** Roles the app already treats as staff (home-view + admin shell gate). */
 const STAFF_ROLES = ['superadmin', 'editor', 'moderator', 'viewer'];
 
+interface MeUser {
+  displayName?: string;
+  role?: string;
+}
+
+/**
+ * Shared `/auth/me` cache for the two header components: one request per token
+ * instead of one per component per route change. `jm-auth-changed` (login,
+ * logout, 2FA) clears it so both bars refresh together.
+ */
+let meCache: { token: string; ok: boolean; user: MeUser | null } | null = null;
+let meInflight: { token: string; promise: Promise<{ ok: boolean; user: MeUser | null }> } | null = null;
+
+function loadMe(token: string): Promise<{ ok: boolean; user: MeUser | null }> {
+  if (meCache?.token === token) return Promise.resolve({ ok: meCache.ok, user: meCache.user });
+  if (meInflight?.token === token) return meInflight.promise;
+  const promise = api
+    .get<{ user?: MeUser }>('/auth/me')
+    .then((res) => {
+      const user = res.ok ? (res.data?.user ?? null) : null;
+      meCache = { token, ok: res.ok, user };
+      return { ok: res.ok, user };
+    })
+    .catch(() => ({ ok: false, user: null }))
+    .finally(() => {
+      if (meInflight?.promise === promise) meInflight = null;
+    });
+  meInflight = { token, promise };
+  return promise;
+}
+
+function useHeaderMe(pathname: string): { me: MeUser | null; signedIn: boolean } {
+  const [state, setState] = useState<{ me: MeUser | null; signedIn: boolean }>({ me: null, signedIn: false });
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      const token = storageGet('jm_token');
+      if (!token) {
+        setState({ me: null, signedIn: false });
+        return;
+      }
+      void loadMe(token).then((res) => {
+        if (cancelled) return;
+        setState({ me: res.ok ? res.user : null, signedIn: res.ok });
+      });
+    };
+    const onAuth = () => {
+      meCache = null;
+      load();
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'jm_token' || event.key === null) onAuth();
+    };
+    load();
+    window.addEventListener('jm-auth-changed', onAuth);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('jm-auth-changed', onAuth);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [pathname]);
+  return state;
+}
+
 interface Primary {
   href: string;
   label: string;
@@ -119,39 +184,12 @@ export function SiteHeader() {
   const hidden =
     pathname.startsWith('/embed') || pathname.startsWith('/car') || pathname.startsWith('/admin');
 
-  const [me, setMe] = useState<{ displayName?: string; role?: string } | null>(null);
-  const [signedIn, setSignedIn] = useState(false);
+  const { me, signedIn } = useHeaderMe(pathname);
   const [userOpen, setUserOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
 
   const userRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLLIElement>(null);
-
-  // Staff gate: only ask the API when a token exists, so anonymous visitors
-  // never fire an authenticated request from the shell.
-  useEffect(() => {
-    if (!storageGet('jm_token')) {
-      setSignedIn(false);
-      setMe(null);
-      return;
-    }
-    let cancelled = false;
-    void api
-      .get<{ user?: { displayName?: string; role?: string } }>('/auth/me')
-      .then((res) => {
-        if (cancelled) return;
-        setSignedIn(res.ok);
-        setMe(res.data?.user ?? null);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setSignedIn(false);
-        setMe(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [pathname]);
 
   // Click-outside closes the two dropdowns; Escape too.
   useEffect(() => {
@@ -297,7 +335,15 @@ export function SiteHeader() {
                 // not a dead "account" menu. Home listens for this event; on any
                 // other route we send the visitor there first.
                 if (!signedIn) {
-                  if (window.location.pathname !== '/') window.location.assign('/');
+                  // From another route the dialog lives on "/": carry a one-shot
+                  // flag across the navigation, otherwise the dispatched event
+                  // fired before unload and the visitor landed on home with
+                  // nothing opened (had to press "ورود" a second time).
+                  if (window.location.pathname !== '/') {
+                    try { sessionStorage.setItem('jm_auth_open', '1'); } catch { /* storage blocked */ }
+                    window.location.assign('/');
+                    return;
+                  }
                   window.dispatchEvent(new Event('jm-auth-open'));
                   return;
                 }
@@ -314,7 +360,7 @@ export function SiteHeader() {
             {userOpen && (
               <div className="jm-top-menu jm-top-user-menu" role="menu">
                 <p className="jm-top-menu-label">حساب</p>
-                <Link href={signedIn ? '/profile' : '/profile'} role="menuitem" className="jm-top-menu-item" onClick={() => setUserOpen(false)}>
+                <Link href="/profile" role="menuitem" className="jm-top-menu-item" onClick={() => setUserOpen(false)}>
                   <IconUser size={16} />
                   <span>{signedIn ? me?.displayName || 'حساب من' : 'ورود / ساخت حساب'}</span>
                 </Link>
@@ -397,28 +443,7 @@ function LocaleSwitch({ locale }: { locale: Locale }) {
  */
 export function SiteSecondaryNav() {
   const pathname = usePathname() ?? '/';
-  const [me, setMe] = useState<{ role?: string } | null>(null);
-
-  useEffect(() => {
-    if (!storageGet('jm_token')) {
-      setMe(null);
-      return;
-    }
-    let cancelled = false;
-    void api
-      .get<{ user?: { role?: string } }>('/auth/me')
-      .then((res) => {
-        if (cancelled) return;
-        setMe(res.data?.user ?? null);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setMe(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [pathname]);
+  const { me } = useHeaderMe(pathname);
 
   const isStaff = Boolean(me?.role && STAFF_ROLES.includes(me.role));
 

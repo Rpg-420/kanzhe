@@ -32,7 +32,7 @@ interface UserRadioData {
 
 export default function PersonalRadioPage({ params }: { params: Promise<{ id: string }> }) {
   const player = usePlayer();
-  const { locale, t: tr } = useLocale();
+  const { locale, t: tr, num } = useLocale();
   const [id, setId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -61,12 +61,17 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
     <main id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
         <Link href={id ? `/u/${encodeURIComponent(id)}` : '/'} className="jm-ctl">
-          ← بازگشت به پروفایل
+          {locale === 'fa' ? '→' : '←'} {locale === 'fa' ? 'بازگشت به پروفایل' : 'Back to profile'}
         </Link>
         <LocaleToggle />
       </div>
 
-      {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {status === 'loading' && (
+        <div style={{ display: 'grid', gap: 10 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 120, borderRadius: 14 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+        </div>
+      )}
       {status !== 'ok' && status !== 'loading' && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}
@@ -106,7 +111,7 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
                 )}
                 {data.recentTracks.length > 0 && (
                   <button type="button" style={{ ...btn, borderRadius: 999 }} onClick={tuneIn}>
-                    <IconPlay size={16} /> هم‌شنوایی و پخش ایستگاه ({data.recentTracks.length})
+                    <IconPlay size={16} /> {locale === 'fa' ? 'هم‌شنوایی و پخش ایستگاه' : 'Listen together'} ({num(data.recentTracks.length)})
                   </button>
                 )}
               </div>
@@ -117,7 +122,7 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
             <section style={card}>
               <div className="jm-section-head">
                 <h2>قطعات اخیر ایستگاه</h2>
-                <span className="jm-section-count">{data.recentTracks.length.toLocaleString('fa-IR')} قطعه</span>
+                <span className="jm-section-count">{num(data.recentTracks.length)} {locale === 'fa' ? 'قطعه' : 'tracks'}</span>
               </div>
               <ul className="jm-list">
                 {data.recentTracks.map((track, idx) => {

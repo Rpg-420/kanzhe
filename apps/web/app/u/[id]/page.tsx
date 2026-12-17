@@ -15,7 +15,7 @@ import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { api } from '../../api';
 import { storageGet } from '../../storage';
-import { EqualizerBars, IconList, IconMedal, IconPlay, IconRadio, IconSparkles } from '../../components/Icons';
+import { EqualizerBars, IconCheck, IconList, IconMedal, IconPlay, IconRadio, IconSparkles } from '../../components/Icons';
 import Image from 'next/image';
 
 interface PublicUser {
@@ -75,9 +75,10 @@ interface MinimalTrack {
 
 export default function UserProfilePage({ params }: { params: Promise<{ id: string }> }) {
   const player = usePlayer();
-  const { t: tr, num } = useLocale();
+  const { locale, t: tr, num, date } = useLocale();
   const [id, setId] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [following, setFollowing] = useState(false);
   const [blending, setBlending] = useState(false);
   const [blendResult, setBlendResult] = useState<{ id: string; title: string; match: number } | null>(null);
@@ -89,7 +90,15 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
 
   useEffect(() => { params.then((p) => setId(p.id)); }, [params]);
 
-  useEffect(() => { setToken(storageGet('jm_token')); }, []);
+  useEffect(() => {
+    const sync = () => {
+      setToken(storageGet('jm_token'));
+      setAuthReady(true);
+    };
+    sync();
+    window.addEventListener('jm-auth-changed', sync);
+    return () => window.removeEventListener('jm-auth-changed', sync);
+  }, []);
 
   // The follow button starts from whatever the server said about this viewer.
   const isFollowing = data?.isFollowing;
@@ -154,7 +163,12 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
   return (
     <main id="main" className="jm-page">
       {header}
-      {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {status === 'loading' && (
+        <div style={{ display: 'grid', gap: 10, marginTop: 14 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 110, borderRadius: 14 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+        </div>
+      )}
       {status !== 'ok' && status !== 'loading' && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}
@@ -166,38 +180,42 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
             </div>
             <div>
               <h1 style={{ margin: 0, fontSize: 30 }}>{data.user.displayName}</h1>
-              <p style={{ color: 'var(--muted)', margin: '6px 0' }}>{tr('userJoined')}</p>
+              <p style={{ color: 'var(--muted)', margin: '6px 0' }}>
+                {tr('userJoined')}: {data.user.joinedAt ? date(data.user.joinedAt) : '-'}
+              </p>
               <p style={{ color: 'var(--muted)', margin: '0 0 12px', fontSize: 13 }}>
                 {tr('colFollowers')}: {num(data.user.counts.followers)} · {tr('colFollowing')}: {num(data.user.counts.following)} · {tr('playlists')}: {num(data.user.counts.publicPlaylists)}
               </p>
-              {token ? (
+              {!authReady ? null : token ? (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <button
-                    onClick={() => void toggleFollow()}
-                    aria-pressed={following}
-                    style={following ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btn}
-                  >
-                    {following ? tr('followed') : tr('followCta')}
-                  </button>
+                  {!data.isMe && (
+                    <button
+                      onClick={() => void toggleFollow()}
+                      aria-pressed={following}
+                      style={following ? { ...btnGhost, color: 'var(--accent)', borderColor: 'var(--accent)' } : btn}
+                    >
+                      {following ? tr('followed') : tr('followCta')}
+                    </button>
+                  )}
                   {!data.isMe && (
                     <button
                       onClick={() => void createBlend()}
                       disabled={blending}
                       style={btnGhost}
-                      title="ایجاد پلی‌لیست مشترک ۵۰-۵۰ با این کاربر"
+                      title={locale === 'fa' ? 'ایجاد پلی‌لیست مشترک ۵۰-۵۰ با این کاربر' : 'Create a 50-50 blend playlist with this listener'}
                     >
-                      {blending ? tr('loading') : (<><IconSparkles size={16} /> میکس مشترک (Blend)</>)}
+                      {blending ? tr('loading') : (<><IconSparkles size={16} /> {locale === 'fa' ? 'میکس مشترک (Blend)' : 'Blend playlist'}</>)}
                     </button>
                   )}
                   <Link href={`/radio/${encodeURIComponent(data.user.id)}`} style={btnGhost}>
-                    <IconRadio size={16} /> رادیوی شخصی
+                    <IconRadio size={16} /> {locale === 'fa' ? 'رادیوی شخصی' : 'Personal radio'}
                   </Link>
                 </div>
               ) : (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <Link href="/" style={{ ...btnGhost, textAlign: 'center' }}>{tr('followNeedsLogin')}</Link>
+                  {!data.isMe && <Link href="/" style={{ ...btnGhost, textAlign: 'center' }}>{tr('followNeedsLogin')}</Link>}
                   <Link href={`/radio/${encodeURIComponent(data.user.id)}`} style={btnGhost}>
-                    <IconRadio size={16} /> رادیوی شخصی
+                    <IconRadio size={16} /> {locale === 'fa' ? 'رادیوی شخصی' : 'Personal radio'}
                   </Link>
                 </div>
               )}
@@ -206,15 +224,17 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
           {msg && <p style={msgStyle} role="status" aria-live="polite">{msg}</p>}
 
           {blendResult && (
-            <div style={{ ...card, background: 'rgba(232,163,61,.1)', border: '1px solid var(--accent)', margin: '14px 0' }}>
+            <div style={{ ...card, background: 'var(--accent-soft)', border: '1px solid var(--accent)', margin: '14px 0' }}>
               <div style={{ fontWeight: 700, color: 'var(--accent)', fontSize: 16 }}>
-                میکس مشترک ساخته شد! ({blendResult.match}٪ تشابه سلیقه موسیقی)
+                {locale === 'fa'
+                  ? `میکس مشترک ساخته شد! (${num(blendResult.match)}٪ تشابه سلیقه موسیقی)`
+                  : `Blend playlist created! (${num(blendResult.match)}% taste match)`}
               </div>
               <div style={{ margin: '6px 0 12px', fontSize: 13, color: 'var(--muted)' }}>
                 {blendResult.title}
               </div>
               <Link href={`/playlist/${blendResult.id}`} style={btn}>
-                مشاهده و پخش پلی‌لیست مشترک →
+                {locale === 'fa' ? 'مشاهده و پخش پلی‌لیست مشترک ←' : 'Open and play the blend playlist →'}
               </Link>
             </div>
           )}
@@ -231,14 +251,18 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
                       borderRadius: 10,
                       padding: '10px 12px',
                       opacity: b.unlocked ? 1 : 0.6,
-                      background: b.unlocked ? 'rgba(232,163,61,.08)' : 'transparent',
+                      background: b.unlocked ? 'var(--accent-soft)' : 'transparent',
                     }}
                   >
                     <div style={{ fontSize: 22 }}>{b.icon}</div>
                     <div style={{ fontWeight: 700, marginTop: 4 }}>{b.title}</div>
                     <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{b.description}</div>
                     <div style={{ fontSize: 11, color: b.unlocked ? 'var(--accent)' : 'var(--muted)', marginTop: 6 }}>
-                      {b.unlocked ? '✓ باز شده' : `${num(b.progress)} / ${num(b.target)}`}
+                      {b.unlocked ? (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <IconCheck size={13} /> {locale === 'fa' ? 'باز شده' : 'Unlocked'}
+                        </span>
+                      ) : `${num(b.progress)} / ${num(b.target)}`}
                     </div>
                   </div>
                 ))}

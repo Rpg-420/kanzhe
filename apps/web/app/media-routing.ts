@@ -18,7 +18,7 @@
  * When the read fails the cached table is kept (proxy/empty at cold start).
  */
 import { useEffect, useState } from 'react';
-import { normaliseRoutingHosts } from '@jamiomusic/core';
+import { normaliseRoutingHosts, resolvePlaybackUrl, streamProxyUrl } from '@jamiomusic/core';
 import { api } from './api';
 
 export type PlaybackMode = 'proxy' | 'direct';
@@ -75,6 +75,30 @@ function same(a: RoutingConfig, b: RoutingConfig): boolean {
 /** Last known dedicated stream/download CDN origin (null when using API origin). */
 export function cachedStreamCdn(): string | null {
   return cached?.streamCdnUrl ?? readEnvCdn();
+}
+
+/** The cached table, or the safe proxy default when `/config` has not answered yet. */
+export function routingOrDefault(): RoutingConfig {
+  return cached ?? { mode: 'proxy', hosts: [], streamCdnUrl: cachedStreamCdn() };
+}
+
+/**
+ * Resolve the URL an `<audio>` element will request for a track. The player's
+ * `sourceFor` and the offline-pin handler both go through this function, so the
+ * key the service worker caches is always the URL playback actually uses —
+ * including the stream CDN and `direct` routing table.
+ */
+export function resolveTrackSource(
+  track: { id: string; streamUrl?: string | null },
+  routing: RoutingConfig,
+  apiBase: string,
+  options?: { variantId?: string | null; fallback?: boolean },
+): string {
+  const streamBase = !options?.fallback && routing.streamCdnUrl ? routing.streamCdnUrl : apiBase;
+  if (options?.variantId) return streamProxyUrl(track.id, streamBase, options.variantId);
+  if (routing.mode !== 'direct') return streamProxyUrl(track.id, streamBase);
+  if (options?.fallback) return streamProxyUrl(track.id, apiBase);
+  return resolvePlaybackUrl(track, routing.hosts, streamBase);
 }
 
 /** The last known table, or null before the first successful read. */

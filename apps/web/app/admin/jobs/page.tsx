@@ -22,10 +22,13 @@ export default function JobsPage() {
   const failed = jobs.filter((j) => j.lastStatus === 'FAILED');
 
   async function createJob(name: string, type: string, key: string, intervalMinutes: number) {
+    if (busy === 'create') return;
+    setBusy('create');
     const payload = type === 'source.run' ? { key: key.trim(), limit: 15 } : undefined;
     setMsg('');
     const out = await adminRequest('/admin/jobs', { method: 'POST', body: { name, type, payload, intervalMinutes } });
-    setMsg(out.ok ? tr('msgJobCreated') : (out.error ?? tr('error')));
+    setBusy('');
+    setMsg(out.ok ? tr('msgJobCreated') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
@@ -33,22 +36,27 @@ export default function JobsPage() {
     setBusy(id);
     const out = await adminRequest<{ outcome?: { message?: string } }>(`/admin/jobs/${id}/run`, { method: 'POST' });
     setBusy('');
-    setMsg(out.ok ? tr('msgJobRan', { message: out.data?.outcome?.message ?? '' }) : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('msgJobRan', { message: out.data?.outcome?.message ?? '' }) : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
   async function toggleJob(id: string, enabled: boolean) {
+    if (busy === id) return;
+    setBusy(id);
     setMsg('');
     const out = await adminRequest(`/admin/jobs/${id}/toggle`, { method: 'POST', body: { enabled } });
-    if (!out.ok) setMsg(out.error ?? tr('error'));
+    setBusy('');
+    if (!out.ok) setMsg(out.error ?? tr('error'), 'error');
     res.retry();
   }
 
   async function deleteJob(job: ScheduledJobRow) {
     if (!window.confirm(tr('confirmDeleteJob', { name: job.name }))) return;
+    setBusy(job.id);
     setMsg('');
     const out = await adminRequest(`/admin/jobs/${job.id}`, { method: 'DELETE' });
-    setMsg(out.ok ? tr('msgJobDeleted') : (out.error ?? tr('error')));
+    setBusy('');
+    setMsg(out.ok ? tr('msgJobDeleted') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
@@ -76,7 +84,7 @@ export default function JobsPage() {
               </select>
               <input name="key" aria-label={tr('sourceKeyPlaceholder')} placeholder={tr('sourceKeyPlaceholder')} dir="ltr" style={input} />
               <input name="interval" type="number" aria-label={tr('colInterval')} min={5} defaultValue={360} style={{ ...input, maxWidth: 150 }} />
-              <button style={btn}>{tr('add')}</button>
+              <button style={btn} disabled={busy === 'create'}>{busy === 'create' ? '…' : tr('add')}</button>
             </form>
           )}
                     <div className="adm-table-wrap">
@@ -103,8 +111,8 @@ export default function JobsPage() {
                   {writable && (
                     <>
                       <button style={btnGhost} disabled={busy === j.id} onClick={() => void runJob(j.id)}>{busy === j.id ? '…' : tr('runAction')}</button>{' '}
-                      <button style={btnGhost} onClick={() => void toggleJob(j.id, !j.enabled)}>{j.enabled ? tr('disableSource') : tr('enableSource')}</button>{' '}
-                      <button style={btnGhost} onClick={() => void deleteJob(j)}>{tr('deleteAction')}</button>
+                      <button style={btnGhost} disabled={busy === j.id} onClick={() => void toggleJob(j.id, !j.enabled)}>{j.enabled ? tr('disableSource') : tr('enableSource')}</button>{' '}
+                      <button style={btnGhost} disabled={busy === j.id} onClick={() => void deleteJob(j)}>{tr('deleteAction')}</button>
                     </>
                   )}
                 </td>

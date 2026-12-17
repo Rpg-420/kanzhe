@@ -21,20 +21,37 @@ export function useDeviceSync({
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSyncKey = useRef('');
 
+  // Clear a pending timer only when the component unmounts.
+  useEffect(() => () => {
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    syncTimer.current = null;
+  }, []);
+
+  // Keyed on the snapshot key itself. The old effect tore down its cleanup on
+  // every dependency change (profileHeaders identity, etc.), which cleared a
+  // pending push even when the key had not changed — the debounce dropped it.
+  const snapshot = engine.snapshot();
+  const key = token && serverReady
+    ? JSON.stringify([profileId, snapshot.trackId, snapshot.playing, snapshot.shuffle, snapshot.repeat, snapshot.queueIds])
+    : '';
+
   useEffect(() => {
-    if (!token || !serverReady) return;
-    const snapshot = engine.snapshot();
-    const key = JSON.stringify([profileId, snapshot.trackId, snapshot.playing, snapshot.shuffle, snapshot.repeat, snapshot.queueIds]);
-    if (key === lastSyncKey.current) return;
+    if (!token || !serverReady) {
+      if (syncTimer.current) clearTimeout(syncTimer.current);
+      lastSyncKey.current = '';
+      return;
+    }
+    if (!key || key === lastSyncKey.current) return;
     lastSyncKey.current = key;
     if (syncTimer.current) clearTimeout(syncTimer.current);
+    const next = engine.snapshot();
     syncTimer.current = setTimeout(() => {
+      syncTimer.current = null;
       void fetch(apiUrl('/api/v1/sync'), {
         method: 'PUT',
         headers: { ...profileHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...snapshot, profileId }),
+        body: JSON.stringify({ ...next, profileId }),
       }).catch(() => undefined);
     }, 800);
-    return () => { if (syncTimer.current) clearTimeout(syncTimer.current); };
-  }, [serverReady, player.queue, player.index, player.playing, player.shuffle, player.repeat, token, profileId, engine, profileHeaders]);
+  }, [key, token, serverReady, profileId, engine, profileHeaders, player.queue, player.index, player.playing, player.shuffle, player.repeat]);
 }

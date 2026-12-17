@@ -10,7 +10,7 @@ It is short, and it exists because three habits already broke this product once.
    The 5.x redesign shipped 117 classes with no CSS: the home rails collapsed into
    vertical lists and the page grew to 22 000 px. Run `npm run check:classes`
    (wired into `npm run lint:design`) before shipping — it must print
-   `159 jm-* classes used, all defined in CSS`.
+   `206 jm-* classes used, all defined in CSS`.
 2. **No emoji as UI icons.** OS emoji render differently on every device and
    cannot take the theme colour. Web icons live in
    `apps/web/app/components/Icons.tsx` (24×24, `strokeWidth={1.85}`); mobile uses

@@ -46,13 +46,38 @@ function AlbumDetailContent() {
   const tracks = data?.tracks ?? [];
   const [albumNotice, setAlbumNotice] = useState('');
 
-  const pinAlbumOffline = () => {
+  const pinAlbumOffline = async () => {
     if (tracks.length === 0) return;
+    const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+    if (!sw) {
+      setAlbumNotice(locale === 'fa' ? 'این مرورگر از ذخیره آفلاین پشتیبانی نمی‌کند.' : 'This browser does not support offline saving.');
+      return;
+    }
+    let worker = sw.controller;
+    if (!worker) {
+      try {
+        const reg = await Promise.race([
+          sw.ready,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+        ]);
+        worker = reg?.active ?? null;
+      } catch {
+        worker = null;
+      }
+    }
+    if (!worker) {
+      setAlbumNotice(locale === 'fa' ? 'سرویس آفلاین هنوز آماده نیست؛ کمی بعد دوباره تلاش کنید.' : 'The offline service is not ready yet; try again in a moment.');
+      return;
+    }
     for (const t of tracks) {
       const url = streamProxyUrl(t.id, API);
-      navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url });
+      worker.postMessage({ type: 'jm-pin', url });
     }
-    setAlbumNotice(`${num(tracks.length)} قطعه آلبوم برای پخش آفلاین در کش ذخیره شد ✓`);
+    setAlbumNotice(
+      locale === 'fa'
+        ? `${num(tracks.length)} قطعه آلبوم برای پخش آفلاین در کش ارسال شد.`
+        : `${num(tracks.length)} album tracks were sent for offline caching.`,
+    );
   };
 
   const enqueueAlbum = () => {
@@ -60,7 +85,9 @@ function AlbumDetailContent() {
     for (const t of tracks) {
       if (player.enqueue(t)) added += 1;
     }
-    setAlbumNotice(added > 0 ? `${num(added)} قطعه به صف پخش اضافه شد ✓` : 'همه قطعات آلبوم از قبل در صف هستند.');
+    setAlbumNotice(added > 0
+      ? (locale === 'fa' ? `${num(added)} قطعه به صف پخش اضافه شد.` : `${num(added)} tracks were added to the queue.`)
+      : (locale === 'fa' ? 'همه قطعات آلبوم از قبل در صف هستند.' : 'All album tracks are already in the queue.'));
   };
 
   return (
@@ -80,7 +107,12 @@ function AlbumDetailContent() {
           <Link href="/albums" className="jm-ctl">همه آلبوم‌ها</Link>
         </div>
       )}
-      {status === 'loading' && title && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {status === 'loading' && title && (
+        <div style={{ display: 'grid', gap: 10, marginTop: 14 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 120, borderRadius: 14 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+        </div>
+      )}
       {status !== 'ok' && status !== 'loading' && title && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}
@@ -135,7 +167,7 @@ function AlbumDetailContent() {
                   type="button"
                   className="jm-ctl"
                   disabled={tracks.length === 0}
-                  onClick={pinAlbumOffline}
+                  onClick={() => void pinAlbumOffline()}
                 >
                   <IconPin size={15} /> ذخیره آفلاین آلبوم
                 </button>
@@ -211,7 +243,16 @@ function AlbumDetailContent() {
 
 export default function AlbumDetailPage() {
   return (
-    <Suspense fallback={<main id="main" className="jm-page"><p style={{ color: 'var(--muted)' }}>…</p></main>}>
+    <Suspense
+      fallback={(
+        <main id="main" className="jm-page">
+          <div style={{ display: 'grid', gap: 10 }} role="status" aria-live="polite">
+            <div className="jm-skeleton" style={{ height: 120, borderRadius: 14 }} />
+            <div className="jm-skeleton" style={{ height: 52 }} />
+          </div>
+        </main>
+      )}
+    >
       <AlbumDetailContent />
     </Suspense>
   );

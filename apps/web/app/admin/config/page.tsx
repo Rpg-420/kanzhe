@@ -12,6 +12,7 @@
 import { useEffect, useState } from 'react';
 import { isBareHostname } from '@jamiomusic/core';
 import { useLocale } from '../../i18n';
+import { IconClose } from '../../components/Icons';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
@@ -46,9 +47,16 @@ interface ApplyResult {
   deleted?: Record<string, number>;
 }
 
+const stacked: React.CSSProperties = { display: 'grid', gap: 5 };
+const belowLabel: React.CSSProperties = {
+  fontSize: 12.5,
+  fontWeight: 700,
+  color: 'color-mix(in srgb, var(--fg) 82%, transparent)',
+};
+
 export default function ConfigPage() {
   const { t: tr, num } = useLocale();
-  const { canRead, canWrite, setMsg } = useAdmin();
+  const { canRead, canWrite, setMsg, busy, setBusy } = useAdmin();
   const allowed = canRead('config');
   const res = useResource<{ flags?: Record<string, boolean> }>(allowed ? '/admin/config' : null);
   const routing = useResource<ConfigPayload>(allowed ? '/config' : null);
@@ -150,9 +158,12 @@ export default function ConfigPage() {
   }
 
   async function toggleFlag(key: string, value: boolean) {
+    if (busy === `flag-${key}`) return;
+    setBusy(`flag-${key}`);
     setMsg('');
     const out = await adminRequest(`/admin/config/${key}`, { method: 'POST', body: { value } });
-    setMsg(out.ok ? tr('msgFlagUpdated', { key }) : (out.error ?? tr('error')));
+    setBusy('');
+    setMsg(out.ok ? tr('msgFlagUpdated', { key }) : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
@@ -224,7 +235,9 @@ export default function ConfigPage() {
   }
 
   async function applyRetention(confirm: boolean) {
-    if (confirm && !window.confirm(tr('confirmPurgeAudit'))) return;
+    // Retention purges play/search rows, not the audit ledger — the audit copy
+    // named the wrong table.
+    if (confirm && !window.confirm(tr('confirmRetentionPurge'))) return;
     setRetentionBusy(true);
     const out = await adminRequest<ApplyResult>('/admin/retention/apply', {
       method: 'POST',
@@ -273,15 +286,16 @@ export default function ConfigPage() {
   const [mobFeedback, setMobFeedback] = useState<string | null>(null);
 
   async function saveMobileApp() {
+    if (mobSaving || mobileRes.status === 'loading' || mobileRes.status === 'idle' || mobileRes.data === null) return;
     setMobSaving(true);
     setMobFeedback(null);
     const cur = mobileRes.data?.mobileApp;
     const out = await adminRequest('/admin/config/mobile-app', {
       method: 'PATCH',
       body: {
-        versionCode: Number(mobCode ?? cur?.versionCode ?? 6),
+        versionCode: Number(mobCode ?? cur?.versionCode ?? 1),
         minSupportedVersionCode: Number(mobMinCode ?? cur?.minSupportedVersionCode ?? 1),
-        versionName: (mobName ?? cur?.versionName ?? '0.1.5').trim(),
+        versionName: (mobName ?? cur?.versionName ?? '1.0.0').trim(),
         downloadUrl: (mobUrl ?? cur?.downloadUrl ?? 'https://kanzhe.ir/downloads/jamio-mobile.apk').trim(),
         releaseNotes: (mobNotes ?? cur?.releaseNotes ?? '').trim(),
       },
@@ -304,7 +318,7 @@ export default function ConfigPage() {
           <div style={row}>
             <span>{tr('registrationFlag', { state: flags.registrationEnabled ? tr('enabled') : tr('disabled') })}</span>
             {writable && (
-              <button style={btnGhost} onClick={() => void toggleFlag('registrationEnabled', !flags.registrationEnabled)}>
+              <button style={btnGhost} disabled={busy === 'flag-registrationEnabled'} onClick={() => void toggleFlag('registrationEnabled', !flags.registrationEnabled)}>
                 {flags.registrationEnabled ? tr('disableSource') : tr('enableSource')}
               </button>
             )}
@@ -312,7 +326,7 @@ export default function ConfigPage() {
           <div style={row}>
             <span>{tr('releaseRadarFlag', { state: flags.releaseRadarEnabled ? tr('enabled') : tr('disabled') })}</span>
             {writable && (
-              <button style={btnGhost} onClick={() => void toggleFlag('releaseRadarEnabled', !flags.releaseRadarEnabled)}>
+              <button style={btnGhost} disabled={busy === 'flag-releaseRadarEnabled'} onClick={() => void toggleFlag('releaseRadarEnabled', !flags.releaseRadarEnabled)}>
                 {flags.releaseRadarEnabled ? tr('disableSource') : tr('enableSource')}
               </button>
             )}
@@ -323,7 +337,9 @@ export default function ConfigPage() {
       <AdminSection title={tr('mediaRoutingTitle')}>
         <p style={{ ...muted, marginTop: 0 }}>{tr('mediaRoutingDesc')}</p>
         <ResourceMessage status={routing.status} error={routing.error} retry={routing.retry} />
-        {routing.status === 'loading' && routing.data === null && <p style={muted}>{tr('loading')}</p>}
+        {routing.status === 'loading' && routing.data === null && (
+          <div className="adm-skeleton" style={{ height: 120, borderRadius: 12 }} />
+        )}
         {routing.data !== null && (
           <>
             <div style={row}>
@@ -355,7 +371,7 @@ export default function ConfigPage() {
                           title={tr('removeHostAction')}
                           aria-label={`${tr('removeHostAction')}: ${host}`}
                         >
-                          ✕
+                          <IconClose size={14} />
                         </button>
                       )}
                     </li>
@@ -493,52 +509,77 @@ export default function ConfigPage() {
           با وارد کردن کلیدهای گوگل و ربات تلگرام، دکمه‌های ورود و عضویت سریع در وب و موبایل فعال می‌شوند.
         </p>
         <div style={{ display: 'grid', gap: 10 }}>
-          <input
-            type="text"
-            value={googleClientId ?? authSettingsRes.data?.googleClientId ?? ''}
-            onChange={(e) => setGoogleClientId(e.target.value)}
-            disabled={!writable}
-            placeholder="Google OAuth Client ID (مثلاً ...apps.googleusercontent.com)"
-            style={input}
-          />
-          <input
-            type="password"
-            value={googleClientSecret}
-            onChange={(e) => setGoogleClientSecret(e.target.value)}
-            disabled={!writable}
-            placeholder={authSettingsRes.data?.googleClientSecretSet ? 'Google Client Secret (تنظیم شده — برای تغییر وارد کنید)' : 'Google Client Secret'}
-            style={input}
-          />
-          <input
-            type="text"
-            value={googleRedirectUri ?? authSettingsRes.data?.googleRedirectUri ?? ''}
-            onChange={(e) => setGoogleRedirectUri(e.target.value)}
-            disabled={!writable}
-            placeholder="Google Redirect URI (اختیاری — پیش‌فرض خودکار دامنه)"
-            style={input}
-          />
-          <input
-            type="text"
-            value={telegramBotUsername ?? authSettingsRes.data?.telegramBotUsername ?? ''}
-            onChange={(e) => setTelegramBotUsername(e.target.value)}
-            disabled={!writable}
-            placeholder="نام کاربری ربات تلگرام بدون @ (مثلاً JamioMusicBot)"
-            style={input}
-          />
-          <input
-            type="password"
-            value={telegramBotToken}
-            onChange={(e) => setTelegramBotToken(e.target.value)}
-            disabled={!writable}
-            placeholder={authSettingsRes.data?.telegramBotTokenSet ? 'Telegram Bot Token (تنظیم شده — برای تغییر وارد کنید)' : 'Telegram Bot Token'}
-            style={input}
-          />
+          <label style={stacked}>
+            <span style={belowLabel}>شناسهٔ کلاینت Google OAuth</span>
+            <input
+              type="text"
+              id="jm-google-client-id"
+              value={googleClientId ?? authSettingsRes.data?.googleClientId ?? ''}
+              onChange={(e) => setGoogleClientId(e.target.value)}
+              disabled={!writable}
+              placeholder="Google OAuth Client ID (مثلاً ...apps.googleusercontent.com)"
+              dir="ltr"
+              style={input}
+            />
+          </label>
+          <label style={stacked}>
+            <span style={belowLabel}>رمز کلاینت Google OAuth</span>
+            <input
+              type="password"
+              id="jm-google-client-secret"
+              value={googleClientSecret}
+              onChange={(e) => setGoogleClientSecret(e.target.value)}
+              disabled={!writable}
+              placeholder={authSettingsRes.data?.googleClientSecretSet ? 'تنظیم شده — برای تغییر وارد کنید' : 'Google Client Secret'}
+              dir="ltr"
+              style={input}
+            />
+          </label>
+          <label style={stacked}>
+            <span style={belowLabel}>نشانی بازگشت Google (Redirect URI)</span>
+            <input
+              type="text"
+              id="jm-google-redirect-uri"
+              value={googleRedirectUri ?? authSettingsRes.data?.googleRedirectUri ?? ''}
+              onChange={(e) => setGoogleRedirectUri(e.target.value)}
+              disabled={!writable}
+              placeholder="اختیاری — پیش‌فرض خودکار دامنه"
+              dir="ltr"
+              style={input}
+            />
+          </label>
+          <label style={stacked}>
+            <span style={belowLabel}>نام کاربری ربات تلگرام (بدون @)</span>
+            <input
+              type="text"
+              id="jm-telegram-bot-username"
+              value={telegramBotUsername ?? authSettingsRes.data?.telegramBotUsername ?? ''}
+              onChange={(e) => setTelegramBotUsername(e.target.value)}
+              disabled={!writable}
+              placeholder="مثلاً JamioMusicBot"
+              dir="ltr"
+              style={input}
+            />
+          </label>
+          <label style={stacked}>
+            <span style={belowLabel}>توکن ربات تلگرام</span>
+            <input
+              type="password"
+              id="jm-telegram-bot-token"
+              value={telegramBotToken}
+              onChange={(e) => setTelegramBotToken(e.target.value)}
+              disabled={!writable}
+              placeholder={authSettingsRes.data?.telegramBotTokenSet ? 'تنظیم شده — برای تغییر وارد کنید' : 'Telegram Bot Token'}
+              dir="ltr"
+              style={input}
+            />
+          </label>
           {writable && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               <button style={btn} disabled={authSaving} onClick={() => void saveAuthSettings()}>
                 {authSaving ? tr('loading') : 'ذخیره تنظیمات گوگل و تلگرام'}
               </button>
-              {authFeedback && <span style={{ color: 'var(--accent)', fontSize: 13 }}>{authFeedback}</span>}
+              {authFeedback && <span role="status" style={{ color: 'var(--accent)', fontSize: 13 }}>{authFeedback}</span>}
             </div>
           )}
         </div>
@@ -548,14 +589,16 @@ export default function ConfigPage() {
         <p style={{ ...muted, marginTop: 0 }}>
           انتشار نسخه جدید برای کاربران اپلیکیشن (نسخه‌هایی که پایین‌تر از Version Code باشند اعلان آپدیت درون‌برنامه‌ای می‌گیرند).
         </p>
+        <ResourceMessage status={mobileRes.status} error={mobileRes.error} retry={mobileRes.retry} />
         <div style={{ display: 'grid', gap: 10 }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
             <input
               type="number"
-              value={mobCode ?? String(mobileRes.data?.mobileApp?.versionCode ?? 6)}
+              value={mobCode ?? String(mobileRes.data?.mobileApp?.versionCode ?? 1)}
               onChange={(e) => setMobCode(e.target.value)}
               disabled={!writable}
-              placeholder="Version Code (مثلاً 6)"
+              placeholder="Version Code (مثلاً 1)"
+              aria-label="Version Code"
               style={input}
             />
             <input
@@ -564,15 +607,17 @@ export default function ConfigPage() {
               onChange={(e) => setMobMinCode(e.target.value)}
               disabled={!writable}
               placeholder="حداقل نسخه مجاز (اجباری)"
+              aria-label="حداقل نسخه مجاز"
               title="کاربرانی که Version Code پایین‌تر از این عدد دارند مجبور به آپدیت می‌شوند"
               style={input}
             />
             <input
               type="text"
-              value={mobName ?? mobileRes.data?.mobileApp?.versionName ?? '0.1.5'}
+              value={mobName ?? mobileRes.data?.mobileApp?.versionName ?? '1.0.0'}
               onChange={(e) => setMobName(e.target.value)}
               disabled={!writable}
-              placeholder="Version Name (مثلاً 0.1.5)"
+              placeholder="Version Name (مثلاً 1.0.0)"
+              aria-label="Version Name"
               style={input}
             />
           </div>
@@ -582,6 +627,7 @@ export default function ConfigPage() {
             onChange={(e) => setMobUrl(e.target.value)}
             disabled={!writable}
             placeholder="لینک دانلود مستقیم APK"
+            aria-label="لینک دانلود مستقیم APK"
             dir="ltr"
             style={input}
           />
@@ -591,19 +637,25 @@ export default function ConfigPage() {
             onChange={(e) => setMobNotes(e.target.value)}
             disabled={!writable}
             placeholder="توضیحات تغییرات نسخه جدید برای نمایش به کاربر..."
+            aria-label="توضیحات تغییرات نسخه جدید"
             style={input}
           />
           {writable && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <button style={btn} disabled={mobSaving} onClick={() => void saveMobileApp()}>
+              <button
+                style={btn}
+                disabled={mobSaving || mobileRes.status === 'loading' || mobileRes.status === 'idle' || mobileRes.data === null}
+                onClick={() => void saveMobileApp()}
+              >
                 {mobSaving ? tr('loading') : 'ذخیره تنظیمات نسخه موبایل'}
               </button>
-              {mobFeedback && <span style={{ color: 'var(--accent)', fontSize: 13 }}>{mobFeedback}</span>}
+              {mobFeedback && <span role="status" style={{ color: 'var(--accent)', fontSize: 13 }}>{mobFeedback}</span>}
             </div>
           )}
         </div>
       </AdminSection>
       <AdminSection title="وضعیت سلامت رله استریم (EU Relay Health)">
+        <ResourceMessage status={relayRes.status} error={relayRes.error} retry={relayRes.retry} />
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <div style={{ display: 'grid', gap: 4 }}>
             {relayRes.data ? (
@@ -619,11 +671,11 @@ export default function ConfigPage() {
                   <div dir="ltr" style={{ fontSize: 12, color: 'var(--muted)' }}>{relayRes.data.url}</div>
                 )}
               </>
-            ) : (
+            ) : (relayRes.status === 'loading' || relayRes.status === 'idle') ? (
               <span style={muted}>در حال بررسی وضعیت رله...</span>
-            )}
+            ) : null}
           </div>
-          <button style={btnGhost} type="button" onClick={() => relayRes.retry()}>
+          <button style={btnGhost} type="button" disabled={relayRes.status === 'loading'} onClick={() => relayRes.retry()}>
             بررسی مجدد اتصال رله
           </button>
         </div>

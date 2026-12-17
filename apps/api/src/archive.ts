@@ -10,6 +10,13 @@ import { prisma } from './db';
 import { publicTracks } from './lib';
 import { foldConsonants, trackSearchArms } from './lib/search-core';
 
+/** Truncate page arguments to integers before they reach Prisma take/skip. */
+function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
+  const parsed = Math.trunc(Number(raw) || fallback);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
 export async function registerArchiveRoutes(app: FastifyInstance) {
   /** Faceted archive catalog browser with genre, year, source, and text filters. */
   app.get('/api/v1/archive', async (req) => {
@@ -23,8 +30,8 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
       offset?: string;
     };
 
-    const take = Math.min(Math.max(Number(q.limit) || 30, 1), 100);
-    const skip = Math.max(Number(q.offset) || 0, 0);
+    const take = clampInt(q.limit, 30, 1, 100);
+    const skip = clampInt(q.offset, 0, 0, Number.MAX_SAFE_INTEGER);
 
     // Never surface a quarantined row, and search with the same folded arms the
     // catalogue search uses — a plain `contains` misses Persian/Latin spellings.
@@ -139,32 +146,42 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
   /** Aggregated Albums Directory grouped by (albumTitle, artistName). */
   app.get('/api/v1/albums', async (req) => {
     const q = (req.query ?? {}) as { search?: string; limit?: string; offset?: string };
-    const take = Math.min(Math.max(Number(q.limit) || 30, 1), 100);
-    const skip = Math.max(Number(q.offset) || 0, 0);
+    const take = clampInt(q.limit, 30, 1, 100);
+    const skip = clampInt(q.offset, 0, 0, Number.MAX_SAFE_INTEGER);
 
     const where: Prisma.TrackWhereInput = { albumTitle: { not: null }, hiddenFromPublic: false };
-    if (q.search?.trim()) {
-      const term = q.search.trim();
+    const searchTerm = q.search?.trim() ?? '';
+    if (searchTerm) {
       where.OR = [
-        { albumTitle: { contains: term, mode: 'insensitive' } },
-        { artistName: { contains: term, mode: 'insensitive' } },
+        { albumTitle: { contains: searchTerm, mode: 'insensitive' } },
+        { artistName: { contains: searchTerm, mode: 'insensitive' } },
       ];
     }
 
     // The client shows a count next to the shelf; it needs the real total, not the
-    // length of the page it happened to request.
-    const totalRows = await prisma.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*)::bigint AS n FROM (
-        SELECT DISTINCT "albumTitle", "artistName" FROM "Track"
-        WHERE "albumTitle" IS NOT NULL AND "hiddenFromPublic" = false
-      ) AS albums
-    `;
+    // length of the page it happened to request. The count uses the same filter
+    // and the same (albumTitle, artistName) grouping as the page query below.
+    const pattern = `%${searchTerm}%`;
+    const totalRows = searchTerm
+      ? await prisma.$queryRaw<Array<{ n: bigint }>>`
+          SELECT count(*)::bigint AS n FROM (
+            SELECT DISTINCT "albumTitle", "artistName" FROM "Track"
+            WHERE "albumTitle" IS NOT NULL AND "hiddenFromPublic" = false
+              AND ("albumTitle" ILIKE ${pattern} OR "artistName" ILIKE ${pattern})
+          ) AS albums
+        `
+      : await prisma.$queryRaw<Array<{ n: bigint }>>`
+          SELECT count(*)::bigint AS n FROM (
+            SELECT DISTINCT "albumTitle", "artistName" FROM "Track"
+            WHERE "albumTitle" IS NOT NULL AND "hiddenFromPublic" = false
+          ) AS albums
+        `;
 
     const grouped = await prisma.track.groupBy({
-      by: ['albumTitle', 'artistName', 'artistId'],
+      by: ['albumTitle', 'artistName'],
       where,
       _count: { id: true },
-      _max: { coverUrl: true, releaseYear: true, createdAt: true },
+      _max: { coverUrl: true, releaseYear: true, createdAt: true, artistId: true },
       _sum: { duration: true },
       orderBy: { _count: { id: 'desc' } },
       take,
@@ -176,7 +193,7 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
       .map((g) => ({
         albumTitle: g.albumTitle,
         artistName: g.artistName,
-        artistId: g.artistId,
+        artistId: g._max.artistId ?? null,
         coverUrl: g._max.coverUrl ?? null,
         releaseYear: g._max.releaseYear ?? null,
         trackCount: g._count.id,

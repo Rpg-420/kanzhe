@@ -11,6 +11,7 @@ const DEV_ORIGINS = [
   'http://localhost:3000', 'http://localhost:3100',
   'http://127.0.0.1:3000', 'http://127.0.0.1:3100',
 ];
+const CANONICAL_PROD_ORIGIN = 'https://kanzhe.ir';
 
 function first(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? '';
@@ -53,13 +54,20 @@ export function safeRequestOrigin(input: {
   }
 
   const allowed = allowedOrigins();
+  const configuredAllowlist = Boolean(process.env.CORS_ORIGINS?.trim());
+  const isProduction = process.env.NODE_ENV === 'production';
   const host = first(input.forwardedHost) || first(input.host);
   if (host && validHost(host)) {
     const hinted = first(input.forwardedProto) || first(input.protocol);
     const proto = hinted === 'https' ? 'https' : 'http';
     const candidate = `${proto}://${host}`;
-    if (!process.env.CORS_ORIGINS?.trim() || allowed.includes(candidate)) return candidate;
+    // In production an undeclared Host header is attacker-controlled: only
+    // accept it when it matches CORS_ORIGINS. Development keeps the local
+    // header-derived origin so localhost ports just work.
+    if (!isProduction && !configuredAllowlist) return candidate;
+    if (configuredAllowlist && allowed.includes(candidate)) return candidate;
   }
   // A hostile or absent header must never become a URL: use a known origin.
+  if (isProduction) return CANONICAL_PROD_ORIGIN;
   return allowed[0] ?? 'http://localhost:3100';
 }

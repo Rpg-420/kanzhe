@@ -94,11 +94,24 @@ function dsn(): string {
 
 let listenClient: Client | null = null;
 let publishClient: Client | null = null;
+let publishConnecting: Promise<Client> | null = null;
 let started = false;
 let generation = 0;
 let retryTimer: NodeJS.Timeout | null = null;
 let retryWake: (() => void) | null = null;
 let stopCurrent: (() => void) | null = null;
+let supervisor: Promise<void> | null = null;
+let wakeListen: (() => void) | null = null;
+const pendingEnds: Promise<void>[] = [];
+
+function endInBackground(client: Client | null): void {
+  if (!client) return;
+  const ending = client.end().catch(() => undefined).finally(() => {
+    const index = pendingEnds.indexOf(ending);
+    if (index >= 0) pendingEnds.splice(index, 1);
+  });
+  pendingEnds.push(ending);
+}
 
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
@@ -127,13 +140,24 @@ export async function publishRoomEvent(event: RoomBusEvent): Promise<void> {
   if (!connection) return;
   try {
     if (!publishClient) {
-      const client = new Client({ connectionString: connection });
-      publishClient = client;
-      client.on('error', () => {
-        if (publishClient === client) publishClient = null;
-        void client.end().catch(() => {});
-      });
-      await client.connect();
+      if (!publishConnecting) {
+        const client = new Client({ connectionString: connection });
+        client.on('error', () => {
+          if (publishClient === client) publishClient = null;
+          void client.end().catch(() => {});
+        });
+        publishConnecting = client.connect()
+          .then(() => client)
+          .catch((err) => {
+            void client.end().catch(() => {});
+            throw err;
+          })
+          .finally(() => {
+            publishConnecting = null;
+          });
+      }
+      const client = await publishConnecting!;
+      if (!publishClient) publishClient = client;
     }
     await publishClient.query('SELECT pg_notify($1, $2)', [CHANNEL, JSON.stringify({ ...event, origin: ORIGIN })]);
   } catch (err) {
@@ -142,7 +166,7 @@ export async function publishRoomEvent(event: RoomBusEvent): Promise<void> {
     console.warn('[room-bus] publish failed; this replica is local-only for now:', (err as Error)?.message ?? err);
     const failed = publishClient;
     publishClient = null;
-    if (failed) void failed.end().catch(() => {});
+    if (failed) endInBackground(failed);
   }
 }
 
@@ -153,13 +177,18 @@ export async function publishRoomEvent(event: RoomBusEvent): Promise<void> {
  * graceful shutdown (and any test that touches a room) never settled.
  */
 export async function closeRoomBus(): Promise<void> {
+  const loop = supervisor;
   if (stopCurrent) {
     stopCurrent();
-    return;
+  } else {
+    const client = publishClient;
+    publishClient = null;
+    endInBackground(client);
   }
-  const client = publishClient;
-  publishClient = null;
-  if (client) await client.end().catch(() => {});
+  // Wait for the supervisor to finish closing a connection that was still
+  // connecting when stop() ran (the old code leaked that client).
+  if (loop) await loop.catch(() => undefined);
+  await Promise.allSettled([...pendingEnds]);
 }
 
 async function superviseListen(connection: string, runId: number, isActive: () => boolean): Promise<void> {
@@ -174,9 +203,14 @@ async function superviseListen(connection: string, runId: number, isActive: () =
       loseConnection();
     });
     client.once('end', loseConnection);
+    wakeListen = loseConnection;
     try {
       await client.connect();
+      // stop() may have run while connect() was in flight; do not leave this
+      // connection listening after the bus was stopped.
+      if (!isActive()) break;
       await client.query(`LISTEN ${CHANNEL}`);
+      if (!isActive()) break;
       listenClient = client;
       connectedAt = Date.now();
       client.on('notification', (message) => {
@@ -192,7 +226,8 @@ async function superviseListen(connection: string, runId: number, isActive: () =
       loseConnection();
     } finally {
       if (listenClient === client) listenClient = null;
-      void client.end().catch(() => {});
+      if (wakeListen === loseConnection) wakeListen = null;
+      await client.end().catch(() => {});
     }
     if (!isActive()) break;
     // Do not hammer Postgres when a connection drops immediately. A connection
@@ -230,12 +265,18 @@ export async function startRoomBus(): Promise<() => void> {
     const wake = retryWake;
     retryWake = null;
     wake?.();
-    if (listenClient) void listenClient.end().catch(() => {});
-    if (publishClient) void publishClient.end().catch(() => {});
+    wakeListen?.();
+    wakeListen = null;
+    if (listenClient) endInBackground(listenClient);
+    if (publishClient) endInBackground(publishClient);
     listenClient = null;
     publishClient = null;
   };
   stopCurrent = stop;
-  void superviseListen(connection, runId, isActive);
+  const run = superviseListen(connection, runId, isActive);
+  supervisor = run;
+  void run.then(() => {
+    if (supervisor === run) supervisor = null;
+  });
   return stop;
 }

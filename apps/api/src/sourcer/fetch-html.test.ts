@@ -97,3 +97,29 @@ test('an operator session can also override the User-Agent it was issued to', as
     else process.env.JAMIO_IMPORT_USER_AGENT = previous;
   }
 });
+
+test('the operator cookie is sent on same-origin hops but never forwarded cross-origin', async () => {
+  const seen: Array<{ url: string; cookie: string | undefined }> = [];
+  const fetchOk: FetchLike = async (url, init) => {
+    seen.push({ url, cookie: init.headers.Cookie });
+    if (url === 'https://pub.test/start') return res(302, { location: '/same' });
+    if (url === 'https://pub.test/same') return res(302, { location: 'https://evil.test/steal' });
+    return res(200, { text: 'ok' });
+  };
+  const previous = process.env.JAMIO_IMPORT_COOKIE;
+  try {
+    process.env.JAMIO_IMPORT_COOKIE = 'cf_clearance=secret';
+    await fetchHtml('https://pub.test/start', fetchOk);
+    assert.deepEqual(seen.map((s) => s.url), [
+      'https://pub.test/start',
+      'https://pub.test/same',
+      'https://evil.test/steal',
+    ]);
+    assert.equal(seen[0]?.cookie, 'cf_clearance=secret');
+    assert.equal(seen[1]?.cookie, 'cf_clearance=secret', 'same-origin hop keeps the cookie');
+    assert.equal(seen[2]?.cookie, undefined, 'cross-origin hop must not receive the cookie');
+  } finally {
+    if (previous === undefined) delete process.env.JAMIO_IMPORT_COOKIE;
+    else process.env.JAMIO_IMPORT_COOKIE = previous;
+  }
+});

@@ -40,10 +40,12 @@ interface Wrapped {
 export default function WrappedPage() {
   const { t: tr, num } = useLocale();
   const [token, setToken] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [showStory, setShowStory] = useState(false);
   // The Jalali year depends on the current clock. Computing it during render
   // would make the server and the browser disagree across a year boundary (and
   // whenever their clocks/timezones differ), so set it after hydration.
+  const [currentYear, setCurrentYear] = useState<number | null>(null);
   const [year, setYear] = useState<number | null>(null);
 
   // Year is part of the path, so switching the year chip is a new request.
@@ -52,11 +54,19 @@ export default function WrappedPage() {
   );
 
   useEffect(() => {
-    setYear(jalaliYearOfTehran(new Date()));
+    const now = jalaliYearOfTehran(new Date());
+    setCurrentYear(now);
+    setYear(now);
   }, []);
 
   useEffect(() => {
-    setToken(storageGet('jm_token'));
+    const sync = () => {
+      setToken(storageGet('jm_token'));
+      setAuthReady(true);
+    };
+    sync();
+    window.addEventListener('jm-auth-changed', sync);
+    return () => window.removeEventListener('jm-auth-changed', sync);
   }, []);
 
   const chooseYear = (y: number) => {
@@ -75,15 +85,28 @@ export default function WrappedPage() {
         </span>
       </header>
 
-      {year !== null && (
+      {currentYear !== null && (
         <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-          {[year, year - 1, year - 2].map((y) => (
+          {[currentYear, currentYear - 1, currentYear - 2].map((y) => (
             <button key={y} onClick={() => chooseYear(y)} aria-pressed={y === year} style={y === year ? btn : btnGhost}>{num(y)}</button>
           ))}
         </div>
       )}
 
-      {status === 'loading' && <p style={card}>{tr('loading')}</p>}
+      {!authReady && (
+        <div style={{ ...card, display: 'grid', gap: 10 }} role="status" aria-live="polite">
+          <div className="jm-skeleton" style={{ height: 28, width: '40%' }} />
+          <div className="jm-skeleton" style={{ height: 72 }} />
+          <div className="jm-skeleton" style={{ height: 140 }} />
+        </div>
+      )}
+      {status === 'loading' && (
+        <div style={{ ...card, display: 'grid', gap: 10 }} role="status" aria-live="polite">
+          <div className="jm-skeleton" style={{ height: 24, width: '35%' }} />
+          <div className="jm-skeleton" style={{ height: 72 }} />
+          <div className="jm-skeleton" style={{ height: 140 }} />
+        </div>
+      )}
       <ResourceMessage
         status={status}
         error={error}
@@ -183,7 +206,7 @@ export default function WrappedPage() {
         </>
       )}
 
-      {!token && <p style={card}>{tr('wrappedNeedsLogin')}</p>}
+      {authReady && !token && <p style={card}>{tr('wrappedNeedsLogin')}</p>}
 
       {showStory && data && (
         <StoryCardModal

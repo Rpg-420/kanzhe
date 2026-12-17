@@ -44,13 +44,12 @@ import {
 import { CoverArt } from './CoverArt';
 import { downloadTrackDirect } from './direct-downloads';
 import { EqualizerBars } from './EqualizerBars';
-import { directionStyle, useAppLang } from './i18n';
-import { formatPersianTime, normalizePersian, toPersianDigits } from './persian';
+import { formatAppString, directionStyle, useAppLang, type AppStrings } from './i18n';
+import { normalizePersian } from './persian';
 import { splitCreditLine } from './credits';
 import { QueueSheetModal } from './QueueSheetModal';
 import { getAppSettings, subscribeAppSettings } from './settings-store';
 import { ShareCardModal } from './ShareCardModal';
-import { LOCALE, MOBILE_STRINGS, tr } from './strings';
 import { TOUCH_TARGET, useAppTheme, type Theme } from './theme';
 import { ELEVATION, FONT, RADIUS, SPACE, TYPE, typeStyle } from './ui/tokens';
 import type { PositionStore, Store } from './usePlayback';
@@ -109,26 +108,17 @@ interface TimedComment {
   author?: { displayName?: string };
 }
 
-const AMBIENT_PALETTES: Array<[string, string, string]> = [
-  ['#12272c', '#0b0e13', '#07090c'],
-  ['#2b1628', '#110b14', '#07080b'],
-  ['#16223d', '#0b0e17', '#07090c'],
-  ['#2b2212', '#120f0a', '#07080a'],
-  ['#112e24', '#0a120f', '#07090b'],
-];
-
-function ambientPaletteFor(seed: string, theme: Theme): [string, string, string] {
+function ambientPaletteFor(_seed: string, theme: Theme): [string, string, string] {
+  // One palette from the active theme tokens: per-track colour literals made
+  // the same sheet look like a different app on every song and ignored the
+  // listener's accent/theme choice.
   if (theme.mode === 'light') {
     return [theme.accentSoft, theme.bg, theme.bg];
   }
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
-  }
-  return AMBIENT_PALETTES[Math.abs(hash) % AMBIENT_PALETTES.length]!;
+  return [theme.accentSoft, theme.bg, theme.card];
 }
 
-export function NowPlayingModal({
+function NowPlayingModalComponent({
   visible,
   onClose,
   track,
@@ -160,19 +150,20 @@ export function NowPlayingModal({
   onAnnounce,
 }: NowPlayingModalProps) {
   const { lang, isRTL, rowDir, alignStart: dynAlign, m, num, text } = useAppLang();
+  const mRef = useRef(m);
+  mRef.current = m;
   const { theme } = useAppTheme();
   // One player, one accent: a per-track colour made the same screen look like a
   // different app on every song (and fought the app's own accent elsewhere).
   const trackAccent = theme.accent;
   const styles = useMemo(() => createStyles({ ...theme, accent: trackAccent }, rowDir, dynAlign), [theme, trackAccent, rowDir, dynAlign]);
-  const [clock, setClock] = useState(() => position.getSnapshot());
-  useEffect(() => position.subscribe(() => setClock(position.getSnapshot())), [position]);
   const [isBuffering, setIsBuffering] = useState(() => buffering?.getSnapshot() ?? false);
   useEffect(() => {
     if (!buffering) return;
+    if (!visible) return;
     setIsBuffering(buffering.getSnapshot());
     return buffering.subscribe(() => setIsBuffering(buffering.getSnapshot()));
-  }, [buffering]);
+  }, [buffering, visible]);
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const artSize = Math.min(308, Math.max(186, Math.min(winWidth - 52, Math.round(winHeight * 0.36))));
   const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) + 8 : 52;
@@ -191,7 +182,6 @@ export function NowPlayingModal({
   const hadSleepRef = useRef(false);
   const trackIdRef = useRef(track.id);
   trackIdRef.current = track.id;
-  const dragTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const playlistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onNextRef = useRef(onNext);
   const onPrevRef = useRef(onPrev);
@@ -208,7 +198,6 @@ export function NowPlayingModal({
     [],
   );
   useEffect(() => () => {
-    if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
     if (playlistTimerRef.current) clearTimeout(playlistTimerRef.current);
   }, []);
   const isCatalogTrack = !track.id.startsWith('pod-') && !track.id.startsWith('dl-') && !track.id.startsWith('preview-');
@@ -232,7 +221,7 @@ export function NowPlayingModal({
   const [reverbPreset, setReverbPreset] = useState<'none' | 'smallroom' | 'mediumhall' | 'largehall'>('none');
   const [audioRoute, setAudioRoute] = useState<{ route: 'bluetooth' | 'wired' | 'speaker'; name: string; isCarLikely?: boolean }>({
     route: 'speaker',
-    name: 'اسپیکر گوشی',
+    name: m.audioPhoneSpeaker,
   });
   const carSwipeXRef = useRef<number | null>(null);
 
@@ -268,7 +257,7 @@ export function NowPlayingModal({
 
     const sub = DeviceEventEmitter.addListener('jamioAudioRoute', (info: { route?: AudioRouteType; name?: string; isCarLikely?: boolean } | null) => {
       if (!info?.route) return;
-      setAudioRoute({ route: info.route, name: info.name ?? 'اسپیکر', isCarLikely: info.isCarLikely });
+      setAudioRoute({ route: info.route, name: info.name ?? mRef.current.audioSpeaker, isCarLikely: info.isCarLikely });
       applyRouteProfile(info.route);
       if (info.isCarLikely && getAppSettings().autoCarMode) setCarMode(true);
     });
@@ -350,7 +339,6 @@ export function NowPlayingModal({
     setTranslatedLines(null);
     setShowTranslation(false);
     setDownloadDone(false);
-    setDragMs(null);
     setComments([]);
     if (!isCatalogTrack) {
       setLoadingLyrics(false);
@@ -376,7 +364,6 @@ export function NowPlayingModal({
   }, [visible, track.id, isCatalogTrack, authHeaders]);
 
   const cues = useMemo<LrcLine[]>(() => (lyricsText ? parseLrc(lyricsText) : []), [lyricsText]);
-  const activeIndex = useMemo(() => activeLrcIndex(cues, clock.positionMs / 1000), [cues, clock.positionMs]);
 
   // "Lyrics on cover art": the current synced line floats over the artwork while
   // the art panel is the one on screen. The setting is read through a
@@ -386,80 +373,13 @@ export function NowPlayingModal({
     () => subscribeAppSettings(() => setLyricsOnCover(getAppSettings().showLyricsOnCover)),
     [],
   );
-  const coverLyricLine = lyricsOnCover && panelMode === 'art' && activeIndex >= 0
-    ? cues[activeIndex]?.text?.trim() ?? ''
-    : '';
-  const flatListRef = useRef<FlatList<LrcLine>>(null);
-
-  useEffect(() => {
-    if (showLyrics && activeIndex >= 0 && flatListRef.current && cues.length > activeIndex) {
-      try {
-        flatListRef.current.scrollToIndex({ index: activeIndex, animated: true, viewPosition: 0.45 });
-      } catch { /* ignore */ }
-    }
-  }, [showLyrics, activeIndex, cues.length]);
-
-  const totalMs = clock.durationMs > 0 ? clock.durationMs : Math.max(0, (track.duration ?? 0) * 1000);
-  const progress = totalMs > 0 ? Math.max(0, Math.min(1, clock.positionMs / totalMs)) : 0;
-  const barMetricsRef = useRef<{ left: number | null; width: number }>({ left: null, width: 300 });
-  const barRef = useRef<View>(null);
-  const measureBar = () => {
-    barRef.current?.measureInWindow((x, _y, w) => {
-      if (w > 0) {
-        barMetricsRef.current = { left: x, width: w };
-      }
-    });
-  };
-  useEffect(() => {
-    if (!visible) return;
-    const t1 = setTimeout(measureBar, 60);
-    const t2 = setTimeout(measureBar, 380);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-    };
-  }, [visible, carMode, panelMode]);
-  // While a finger is down the bar follows the finger; the engine is only told on
-  // release, otherwise every pixel of travel would be a seek round-trip.
-  const [dragMs, setDragMs] = useState<number | null>(null);
-  const shownProgress = dragMs !== null && totalMs > 0
-    ? Math.max(0, Math.min(1, dragMs / totalMs))
-    : progress;
-  const shownMs = dragMs ?? clock.positionMs;
   const handleNext = () => {
-    setDragMs(null);
     if (onNext) onNext();
     else { engine.next(); engine.play(); }
   };
   const handlePrev = () => {
-    setDragMs(null);
     if (onPrev) onPrev();
     else { engine.prev(); engine.play(); }
-  };
-  /**
-   * Maps window `pageX` onto the track in the active reading direction (`isRTL`
-   * fills and scrubs right-to-left; LTR left-to-right), previewing locally on
-   * drag and committing once on release.
-   */
-  const seekFromPageX = (pageX: number, locationX: number, commit: boolean) => {
-    const { left, width } = barMetricsRef.current;
-    const trackPad = 8;
-    const trackW = Math.max(1, width - trackPad * 2);
-    const rawRatio = left !== null && width > 0
-      ? Math.max(0, Math.min(1, (pageX - (left + trackPad)) / trackW))
-      : Math.max(0, Math.min(1, (locationX - trackPad) / trackW));
-    const ratio = isRTL ? 1 - rawRatio : rawRatio;
-    if (totalMs <= 0) return;
-    const ms = Math.round(ratio * totalMs);
-    if (!commit) {
-      setDragMs(ms);
-      return;
-    }
-    setDragMs(ms);
-    onSeekTo(ms);
-    // Let the engine report the new position before the preview is released.
-    if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
-    dragTimerRef.current = setTimeout(() => setDragMs(null), 500);
   };
 
   const nextRepeatMode = (current: RepeatMode): RepeatMode => {
@@ -469,9 +389,9 @@ export function NowPlayingModal({
   };
 
   const repeatLabel = (mode: RepeatMode): string => {
-    if (mode === 'all') return MOBILE_STRINGS.repeatAll;
-    if (mode === 'one') return MOBILE_STRINGS.repeatOne;
-    return MOBILE_STRINGS.repeatOff;
+    if (mode === 'all') return m.repeatAllLabel;
+    if (mode === 'one') return m.repeatOneLabel;
+    return m.repeatOffLabel;
   };
 
   const toggleRate = () => {
@@ -484,7 +404,7 @@ export function NowPlayingModal({
     if (!isCatalogTrack) return;
     const body = commentInput.trim();
     if (!body) return;
-    const atSeconds = Math.max(0, Math.floor(clock.positionMs / 1000));
+    const atSeconds = Math.max(0, Math.floor(position.getSnapshot().positionMs / 1000));
     try {
       const res = await fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(track.id)}/comments`), {
         method: 'POST',
@@ -496,10 +416,10 @@ export function NowPlayingModal({
         if (d.comment) setComments((prev) => [d.comment!, ...prev]);
         setCommentInput('');
       } else {
-        onAnnounce?.(lang === 'fa' ? 'ارسال نظر ناموفق بود' : 'Failed to post comment');
+        onAnnounce?.(m.commentFailed);
       }
     } catch {
-      onAnnounce?.(lang === 'fa' ? 'خطا در اتصال به سرور' : 'Network error');
+      onAnnounce?.(m.networkError);
     }
   }
 
@@ -520,13 +440,13 @@ export function NowPlayingModal({
           setTranslatedLines(arr);
           setShowTranslation(true);
         } else {
-          onAnnounce?.(lang === 'fa' ? 'ترجمه‌ای برای این متن یافت نشد' : 'No translation available');
+          onAnnounce?.(m.translationMissing);
         }
       } else {
-        onAnnounce?.(lang === 'fa' ? 'ترجمه متن ناموفق بود' : 'Translation failed');
+        onAnnounce?.(m.translationFailed);
       }
     } catch {
-      onAnnounce?.(lang === 'fa' ? 'خطا در دریافت ترجمه' : 'Translation error');
+      onAnnounce?.(m.translationError);
     }
   }
 
@@ -538,13 +458,13 @@ export function NowPlayingModal({
         headers: { ...authHeaders(), 'content-type': 'application/json' },
         body: JSON.stringify({ trackId: track.id }),
       });
-      setPlaylistStatus(res.ok ? `به «${playlistName}» اضافه شد` : 'افزودن ناموفق بود');
+      setPlaylistStatus(res.ok ? formatAppString(m.addedToPlaylistNamed, { name: playlistName }) : m.addToPlaylistFailed);
       if (res.ok) {
         if (playlistTimerRef.current) clearTimeout(playlistTimerRef.current);
         playlistTimerRef.current = setTimeout(() => { setShowPlaylistPicker(false); setPlaylistStatus(''); }, 900);
       }
     } catch {
-      setPlaylistStatus('خطا در اتصال');
+      setPlaylistStatus(m.networkErrorShort);
     }
   }
 
@@ -616,7 +536,7 @@ export function NowPlayingModal({
             <Text style={styles.carTitle} numberOfLines={2}>{normalizePersian(track.title)}</Text>
             <Text style={styles.carArtist} numberOfLines={1}>{normalizePersian(track.artistName)}</Text>
             <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: 'center' }]}>
-              {lang === 'fa' ? 'برای تعویض آهنگ به چپ یا راست بکشید' : 'Swipe left or right to skip'}
+              {m.swipeToSkip}
             </Text>
             <View style={[styles.carControls, { flexDirection: 'row' }]}>
               <Pressable onPress={isRTL ? handleNext : handlePrev} style={styles.carBtn}>
@@ -639,97 +559,48 @@ export function NowPlayingModal({
             </View>
           </View>
         ) : panelMode === 'comments' ? (
-          <View style={styles.glassCard}>
-            <View style={styles.cardHeaderRow}>
-              <Text style={styles.cardHeading}>نظرات لحظه‌ای ({toPersianDigits(comments.length)})</Text>
-              <Pressable onPress={() => setPanelMode('art')}>
-                <Ionicons name="close" size={20} color={theme.muted} />
-              </Pressable>
-            </View>
-            <View style={styles.commentInputRow}>
-              <TextInput
-                style={styles.commentInput}
-                placeholder={`نظر روی ${formatPersianTime(clock.positionMs)}...`}
-                placeholderTextColor={theme.placeholder}
-                value={commentInput}
-                onChangeText={setCommentInput}
-                onSubmitEditing={() => void postTimedComment()}
-              />
-              <Pressable onPress={() => void postTimedComment()} style={styles.commentSendBtn}>
-                <Ionicons name="send" size={16} color={theme.onAccent} />
-              </Pressable>
-            </View>
-            <FlatList
-              data={comments}
-              keyExtractor={(c) => c.id}
-              ListEmptyComponent={<Text style={styles.emptyText}>هنوز نظری ثبت نشده است</Text>}
-              renderItem={({ item }) => (
-                <Pressable onPress={() => onSeekTo(item.atSeconds * 1000)} style={styles.commentRow}>
-                  <Text style={styles.commentTime}>{formatPersianTime(item.atSeconds * 1000)}</Text>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.commentAuthor}>{item.author?.displayName ?? 'شنونده'}</Text>
-                    <Text style={styles.commentBody}>{normalizePersian(item.body)}</Text>
-                  </View>
-                </Pressable>
-              )}
-            />
-          </View>
+          <CommentsPanel
+            visible={visible}
+            position={position}
+            lang={lang}
+            m={m}
+            num={num}
+            comments={comments}
+            commentInput={commentInput}
+            onChangeInput={setCommentInput}
+            onPost={() => void postTimedComment()}
+            onClose={() => setPanelMode('art')}
+            onSeekTo={onSeekTo}
+            styles={styles}
+            theme={theme}
+          />
         ) : showLyrics ? (
-          <View style={styles.glassCard}>
-            <View style={styles.cardHeaderRow}>
-              <Text style={styles.cardHeading}>متن آهنگ</Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <Pressable
-                  onPress={() => void toggleTranslateLyrics()}
-                  style={[styles.miniPill, showTranslation && styles.miniPillOn]}
-                >
-                  <Ionicons name="language-outline" size={14} color={showTranslation ? theme.onAccent : theme.accent} />
-                  <Text style={[styles.miniPillText, showTranslation && { color: theme.onAccent }]}>ترجمه</Text>
-                </Pressable>
-                <Pressable onPress={() => setPanelMode('art')}>
-                  <Ionicons name="close" size={20} color={theme.muted} />
-                </Pressable>
-              </View>
-            </View>
-            {loadingLyrics ? (
-              <Text style={styles.emptyText}>{tr('loading')}</Text>
-            ) : cues.length > 0 ? (
-              <FlatList
-                ref={flatListRef}
-                data={cues}
-                keyExtractor={(_, i) => String(i)}
-                getItemLayout={(_, index) => ({ length: 42, offset: 42 * index, index })}
-                onScrollToIndexFailed={() => { }}
-                renderItem={({ item, index }) => (
-                  <Pressable onPress={() => onSeekTo(item.at * 1000)} style={{ marginVertical: 4 }}>
-                    <Text style={[styles.lyricsLine, index === activeIndex && styles.lyricsActiveLine]}>
-                      {item.text}
-                    </Text>
-                    {showTranslation && translatedLines?.[index] ? (
-                      <Text style={styles.translatedLine}>{translatedLines[index]}</Text>
-                    ) : null}
-                  </Pressable>
-                )}
-              />
-            ) : lyricsText ? (
-              <FlatList
-                data={lyricsText.split('\n')}
-                keyExtractor={(_, i) => String(i)}
-                renderItem={({ item }) => <Text style={styles.lyricsLine}>{item}</Text>}
-              />
-            ) : (
-              <Text style={styles.emptyText}>{MOBILE_STRINGS.lyricsMissing}</Text>
-            )}
-          </View>
+          <LyricsPanel
+            visible={visible}
+            position={position}
+            m={m}
+            cues={cues}
+            lyricsText={lyricsText}
+            translatedLines={translatedLines}
+            showTranslation={showTranslation}
+            loading={loadingLyrics}
+            onToggleTranslate={() => void toggleTranslateLyrics()}
+            onClose={() => setPanelMode('art')}
+            onSeekTo={onSeekTo}
+            styles={styles}
+            theme={theme}
+          />
         ) : (
           <View style={styles.artworkWrap}>
             <View style={styles.artworkShadow} {...artPanResponder.panHandlers}>
               <CoverArt uri={coverUri} size={artSize} radius={24} />
-              {coverLyricLine ? (
-                <View pointerEvents="none" style={styles.coverLyricWrap}>
-                  <Text style={styles.coverLyricText} numberOfLines={2}>{coverLyricLine}</Text>
-                </View>
-              ) : null}
+              <CoverLyricOverlay
+                visible={visible}
+                enabled={lyricsOnCover && panelMode === 'art'}
+                position={position}
+                cues={cues}
+                styles={styles}
+              />
             </View>
             {(playing && isBuffering) || PLAYBACK_RATES[rateIndex] !== 1 ? (
               <View style={[styles.statusPillsRow, { flexDirection: rowDir }]}>
@@ -761,7 +632,7 @@ export function NowPlayingModal({
                           {normalizePersian(name)}
                         </Text>
                       </Pressable>
-                      {index < all.length - 1 ? <Text style={styles.artistName}>، </Text> : null}
+                      {index < all.length - 1 ? <Text style={styles.artistName}>{m.creditSeparator}</Text> : null}
                     </React.Fragment>
                   ))}
                 </View>
@@ -781,90 +652,41 @@ export function NowPlayingModal({
 
         {/* Scrubber + Primary Controls + Bottom Dock */}
         <View style={styles.bottomBlock}>
-          <View style={styles.scrubberBlock}>
-            {dragMs !== null && (
-              <View style={styles.dragPillWrap}>
-                <View style={styles.dragPill}>
-                  <Text style={styles.dragPillText}>{formatDuration(Math.floor(dragMs / 1000), LOCALE)}</Text>
-                </View>
-              </View>
-            )}
-            <View
-              ref={barRef}
-              style={styles.scrubberHit}
-              onLayout={({ nativeEvent }) => {
-                barMetricsRef.current.width = nativeEvent.layout.width;
-                measureBar();
-              }}
-              onStartShouldSetResponder={() => true}
-              onMoveShouldSetResponder={() => true}
-              onResponderTerminationRequest={() => false}
-              onResponderGrant={(event) => {
-                measureBar();
-                seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, false);
-              }}
-              onResponderMove={(event) => seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, false)}
-              onResponderRelease={(event) => seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, true)}
-              accessibilityRole="adjustable"
-              accessibilityLabel={lang === 'fa' ? 'نوار پخش' : 'Playback position'}
-              accessibilityValue={{
-                min: 0,
-                max: Math.round(totalMs / 1000),
-                now: Math.round(shownMs / 1000),
-              }}
-            >
-              {/* Pure-flex track and thumb overlay: `row` on forceRTL lays out right-to-left,
-                  `row-reverse` lays out left-to-right, matching seekFromPageX identically. */}
-              <View
-                pointerEvents="none"
-                style={[styles.scrubberTrack, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}
-              >
-                <View style={[styles.scrubberFill, { flex: shownProgress }]} />
-                <View style={{ flex: Math.max(0, 1 - shownProgress) }} />
-              </View>
-              <View
-                pointerEvents="none"
-                style={[styles.scrubberThumbRow, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}
-              >
-                <View style={{ flex: shownProgress }} />
-                <View style={[styles.scrubberThumb, dragMs !== null && styles.scrubberThumbActive]} />
-                <View style={{ flex: Math.max(0, 1 - shownProgress) }} />
-              </View>
-            </View>
-            <View style={[styles.timeRow, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}>
-              <Text style={[styles.timeText, dragMs !== null && { color: theme.accent, fontFamily: FONT.black }]}>
-                {formatDuration(Math.floor(shownMs / 1000), LOCALE)}
-              </Text>
-              {(sleepMinutes > 0 || stopAfterTrack) && (
-                <Text style={styles.sleepBadge}>
-                  {stopAfterTrack
-                    ? (lang === 'fa' ? 'توقف بعد این ترک' : 'Stop after track')
-                    : `${lang === 'fa' ? 'خواب:' : 'Sleep:'} ${toPersianDigits(sleepMinutes)}${lang === 'fa' ? 'د' : 'm'}`}
-                </Text>
-              )}
-              <Text style={styles.timeText}>{formatDuration(Math.floor(totalMs / 1000), LOCALE)}</Text>
-            </View>
-          </View>
+          <PlaybackProgress
+            visible={visible}
+            position={position}
+            fallbackDurationMs={Math.max(0, (track.duration ?? 0) * 1000)}
+            measureKey={`${carMode ? 1 : 0}-${panelMode}`}
+            isRTL={isRTL}
+            lang={lang}
+            m={m}
+            num={num}
+            sleepMinutes={sleepMinutes}
+            stopAfterTrack={stopAfterTrack}
+            onSeekTo={onSeekTo}
+            styles={styles}
+            theme={theme}
+          />
 
           {/* direction is iOS-only: on Android an RTL container lays `row` out
               right-to-left, so the children are mirrored for fa to keep the
               RIGHT button as "next". */}
           <View style={[styles.controlsRow, { flexDirection: 'row' }]}>
             {track.id.startsWith('pod-') ? (
-              <Pressable accessibilityLabel="-15s" onPress={() => onSeekTo(Math.max(0, clock.positionMs - 15_000))} style={styles.secondaryIcon}>
+              <Pressable accessibilityLabel="-15s" onPress={() => onSeekTo(Math.max(0, position.getSnapshot().positionMs - 15_000))} style={styles.secondaryIcon}>
                 <Ionicons name="play-back-outline" size={20} color={theme.accent} />
                 <Text style={[typeStyle(TYPE.micro), { color: theme.accent }]}>-15s</Text>
               </Pressable>
             ) : (
-              <Pressable accessibilityLabel={tr('shuffle')} onPress={() => engine.toggleShuffle()} style={styles.secondaryIcon}>
+              <Pressable accessibilityLabel={m.shuffleA11y} onPress={() => engine.toggleShuffle()} style={styles.secondaryIcon}>
                 <Ionicons name="shuffle" size={22} color={shuffle ? theme.accent : theme.muted} />
               </Pressable>
             )}
-            <Pressable accessibilityLabel={isRTL ? tr('next') : tr('previous')} onPress={isRTL ? handleNext : handlePrev} style={styles.transportBtn}>
+            <Pressable accessibilityLabel={isRTL ? m.nextA11y : m.previousA11y} onPress={isRTL ? handleNext : handlePrev} style={styles.transportBtn}>
               <Ionicons name={isRTL ? 'play-skip-forward' : 'play-skip-back'} size={30} color={theme.fg} />
             </Pressable>
             <Pressable
-              accessibilityLabel={playing ? tr('pause') : tr('play')}
+              accessibilityLabel={playing ? m.pauseA11y : m.playA11y}
               onPress={() => {
                 if (playing) { engine.pause(); return; }
                 if (onResume) { onResume(); return; }
@@ -878,11 +700,15 @@ export function NowPlayingModal({
                 <Ionicons name={playing ? 'pause' : 'play'} size={32} color={theme.onAccent} />
               )}
             </Pressable>
-            <Pressable accessibilityLabel={isRTL ? tr('previous') : tr('next')} onPress={isRTL ? handlePrev : handleNext} style={styles.transportBtn}>
+            <Pressable accessibilityLabel={isRTL ? m.previousA11y : m.nextA11y} onPress={isRTL ? handlePrev : handleNext} style={styles.transportBtn}>
               <Ionicons name={isRTL ? 'play-skip-back' : 'play-skip-forward'} size={30} color={theme.fg} />
             </Pressable>
             {track.id.startsWith('pod-') ? (
-              <Pressable accessibilityLabel="+30s" onPress={() => onSeekTo(Math.min(totalMs, clock.positionMs + 30_000))} style={styles.secondaryIcon}>
+              <Pressable accessibilityLabel="+30s" onPress={() => {
+                const snap = position.getSnapshot();
+                const dur = snap.durationMs > 0 ? snap.durationMs : Math.max(0, (track.duration ?? 0) * 1000);
+                onSeekTo(Math.min(dur, snap.positionMs + 30_000));
+              }} style={styles.secondaryIcon}>
                 <Ionicons name="play-forward-outline" size={20} color={theme.accent} />
                 <Text style={[typeStyle(TYPE.micro), { color: theme.accent }]}>+30s</Text>
               </Pressable>
@@ -922,7 +748,7 @@ export function NowPlayingModal({
                     })
                     .catch((e: unknown) => {
                       console.info('[download] failed', String(e));
-                      onAnnounce?.(`${lang === 'fa' ? 'دانلود ناموفق بود' : 'Download failed'}: ${String((e as Error)?.message ?? e).slice(0, 60)}`);
+                      onAnnounce?.(formatAppString(m.downloadFailed, { detail: String((e as Error)?.message ?? e).slice(0, 60) }));
                     })
                     .finally(() => setDownloadingDirect(false));
                 }}
@@ -969,7 +795,7 @@ export function NowPlayingModal({
               </Pressable>
               <Pressable onPress={() => { onToggleStopAfterTrack?.(); setShowToolsSheet(false); }} style={styles.toolTile}>
                 <Ionicons name="stop-circle-outline" size={20} color={stopAfterTrack ? theme.accent : theme.fg} />
-                <Text style={styles.toolText}>{lang === 'fa' ? 'توقف بعد این ترک' : 'Stop After Track'}</Text>
+                <Text style={styles.toolText}>{m.stopAfterTrackTool}</Text>
               </Pressable>
               <Pressable onPress={toggleRate} style={styles.toolTile}>
                 <Ionicons name="speedometer-outline" size={20} color={rateIndex > 0 ? theme.accent : theme.fg} />
@@ -989,7 +815,7 @@ export function NowPlayingModal({
                 style={styles.toolTile}
               >
                 <Ionicons name="link-outline" size={20} color={theme.accent} />
-                <Text style={styles.toolText}>{lang === 'fa' ? 'لینک آهنگ' : 'Share Link'}</Text>
+                <Text style={styles.toolText}>{m.shareLink}</Text>
               </Pressable>
               {canDirectDownload && (
                 <Pressable
@@ -1005,7 +831,7 @@ export function NowPlayingModal({
                     })
                       .catch((e: unknown) => {
                       console.info('[download] failed', String(e));
-                      onAnnounce?.(`${lang === 'fa' ? 'دانلود ناموفق بود' : 'Download failed'}: ${String((e as Error)?.message ?? e).slice(0, 60)}`);
+                      onAnnounce?.(formatAppString(m.downloadFailed, { detail: String((e as Error)?.message ?? e).slice(0, 60) }));
                     })
                       .finally(() => setDownloadingDirect(false));
                   }}
@@ -1038,15 +864,15 @@ export function NowPlayingModal({
                           engine.setQueue([track, ...d.tracks], 0);
                           engine.play();
                         } else {
-                          onAnnounce?.(lang === 'fa' ? 'قطعه مشابهی یافت نشد' : 'No similar tracks found');
+                          onAnnounce?.(m.noSimilarTracks);
                         }
                       })
-                      .catch(() => onAnnounce?.(lang === 'fa' ? 'خطا در دریافت رادیو' : 'Radio load failed'));
+                      .catch(() => onAnnounce?.(m.radioLoadFailed));
                   }}
                   style={styles.toolTile}
                 >
                   <Ionicons name="radio-outline" size={20} color={theme.accent} />
-                  <Text style={styles.toolText}>{lang === 'fa' ? 'رادیو این آهنگ' : 'Track Radio'}</Text>
+                  <Text style={styles.toolText}>{m.trackRadio}</Text>
                 </Pressable>
               )}
             </View>
@@ -1063,7 +889,7 @@ export function NowPlayingModal({
             <View style={{ gap: 8 }}>
               <View style={{ flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' }}>
                 <Text style={[typeStyle(TYPE.caption), { color: theme.muted }]}>
-                  {lang === 'fa' ? 'پروفایل اکولایزر' : 'Equalizer Profile'}
+                  {m.eqProfile}
                 </Text>
                 <Pressable
                   onPress={() => {
@@ -1081,19 +907,17 @@ export function NowPlayingModal({
               </View>
               {!(NativeModules as { JamioMedia?: { setEqualizerBands?: unknown } }).JamioMedia?.setEqualizerBands ? (
                 <Text style={[typeStyle(TYPE.micro), { color: theme.muted, textAlign: dynAlign }]}>
-                  {lang === 'fa'
-                    ? 'اکولایزر سخت‌افزاری فقط در اپلیکیشن نیتیو اندروید فعال است.'
-                    : 'Hardware EQ is only active in the native Android app.'}
+                  {m.hardwareEqNote}
                 </Text>
               ) : null}
               <View style={{ flexDirection: rowDir, justifyContent: 'center', flexWrap: 'wrap', gap: 6 }}>
                 {(
                   [
-                    { key: 'flat', label: 'عادی' },
-                    { key: 'bass', label: 'بیس قوی' },
-                    { key: 'pop', label: 'پاپ' },
-                    { key: 'vocal', label: 'وکال' },
-                    { key: 'classic', label: 'سنتی' },
+                    { key: 'flat', label: m.eqFlat },
+                    { key: 'bass', label: m.eqBass },
+                    { key: 'pop', label: m.eqPop },
+                    { key: 'vocal', label: m.eqVocal },
+                    { key: 'classic', label: m.eqClassic },
                   ] as const
                 ).map((eq) => (
                   <Pressable
@@ -1147,10 +971,10 @@ export function NowPlayingModal({
               <View style={{ flexDirection: rowDir, justifyContent: 'center', flexWrap: 'wrap', gap: 6, paddingTop: 2 }}>
                 {(
                   [
-                    { key: 'none', label: 'فضای عادی' },
-                    { key: 'smallroom', label: 'اتاق' },
-                    { key: 'mediumhall', label: 'سالن' },
-                    { key: 'largehall', label: 'کنسرت' },
+                    { key: 'none', label: m.reverbNone },
+                    { key: 'smallroom', label: m.reverbSmall },
+                    { key: 'mediumhall', label: m.reverbMedium },
+                    { key: 'largehall', label: m.reverbLarge },
                   ] as const
                 ).map((rev) => (
                   <Pressable
@@ -1180,7 +1004,7 @@ export function NowPlayingModal({
                 <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>{audioRoute.name}</Text>
               </View>
               <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>
-                {lang === 'fa' ? 'کیفیت' : 'Quality'}: {num(track.qualityBitrate || 128)} kbps
+                {m.quality}: {num(track.qualityBitrate || 128)} kbps
               </Text>
             </View>
             </ScrollView>
@@ -1189,11 +1013,12 @@ export function NowPlayingModal({
       </Modal>
 
       <QueueSheetModal visible={showQueueSheet} engine={engine} trackById={trackById} onClose={() => setShowQueueSheet(false)} />
-      <ShareCardModal
+      <ShareCardLayer
         visible={showShareCard}
         track={track}
         coverUri={coverUri ?? undefined}
-        lyricLine={activeIndex >= 0 ? cues[activeIndex]?.text : undefined}
+        cues={cues}
+        position={position}
         onClose={() => setShowShareCard(false)}
       />
 
@@ -1201,7 +1026,7 @@ export function NowPlayingModal({
         <View style={styles.pickerBackdrop}>
           <View style={[styles.pickerCard, directionStyle(isRTL)]}>
             <View style={styles.cardHeaderRow}>
-              <Text style={styles.cardHeading}>افزودن به پلی‌لیست</Text>
+              <Text style={styles.cardHeading}>{m.addToPlaylist}</Text>
               <Pressable onPress={() => setShowPlaylistPicker(false)}>
                 <Ionicons name="close" size={20} color={theme.muted} />
               </Pressable>
@@ -1219,6 +1044,8 @@ export function NowPlayingModal({
     </Modal>
   );
 }
+
+export const NowPlayingModal = React.memo(NowPlayingModalComponent);
 
 const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: 'left' | 'right') => StyleSheet.create({
   // Cinematic Dark: the ambient gradient carries the mood, the type and rhythm
@@ -1312,7 +1139,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     paddingVertical: SPACE.sm,
     backgroundColor: 'rgba(0,0,0,0.58)',
   },
-  coverLyricText: { ...typeStyle(TYPE.bodyStrong), color: '#FFFFFF', textAlign: 'center' },
+  coverLyricText: { ...typeStyle(TYPE.bodyStrong), color: theme.onOverlay, textAlign: 'center' },
   lyricsActiveLine: { ...typeStyle(TYPE.heading), color: theme.fg, textAlign: 'center' },
   translatedLine: { ...typeStyle(TYPE.caption), color: theme.accent, textAlign: 'center' },
   emptyText: { ...typeStyle(TYPE.body), color: theme.muted, textAlign: 'center', marginTop: SPACE.xxxl },
@@ -1500,4 +1327,402 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     alignItems: 'center',
   },
   pickerName: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
+});
+
+type NowPlayingStyles = ReturnType<typeof createStyles>;
+
+const PlaybackProgress = React.memo(function PlaybackProgress({
+  visible,
+  position,
+  fallbackDurationMs,
+  measureKey,
+  isRTL,
+  lang,
+  m,
+  num,
+  sleepMinutes,
+  stopAfterTrack,
+  onSeekTo,
+  styles,
+  theme,
+}: {
+  visible: boolean;
+  position: PositionStore;
+  fallbackDurationMs: number;
+  measureKey: string;
+  isRTL: boolean;
+  lang: 'fa' | 'en';
+  m: AppStrings;
+  num: (v: string | number) => string;
+  sleepMinutes: number;
+  stopAfterTrack: boolean;
+  onSeekTo: (positionMs: number) => void;
+  styles: NowPlayingStyles;
+  theme: Theme;
+}) {
+  const [clock, setClock] = useState(() => position.getSnapshot());
+  useEffect(() => {
+    if (!visible) return;
+    setClock(position.getSnapshot());
+    return position.subscribe(() => setClock(position.getSnapshot()));
+  }, [position, visible]);
+  const totalMs = clock.durationMs > 0 ? clock.durationMs : fallbackDurationMs;
+  const progress = totalMs > 0 ? Math.max(0, Math.min(1, clock.positionMs / totalMs)) : 0;
+  const barMetricsRef = useRef<{ left: number | null; width: number }>({ left: null, width: 300 });
+  const barRef = useRef<View>(null);
+  const dragTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [dragMs, setDragMs] = useState<number | null>(null);
+  const shownProgress = dragMs !== null && totalMs > 0
+    ? Math.max(0, Math.min(1, dragMs / totalMs))
+    : progress;
+  const shownMs = dragMs ?? clock.positionMs;
+
+  const measureBar = () => {
+    barRef.current?.measureInWindow((x, _y, w) => {
+      if (w > 0) {
+        barMetricsRef.current = { left: x, width: w };
+      }
+    });
+  };
+  useEffect(() => {
+    if (!visible) return;
+    const t1 = setTimeout(measureBar, 60);
+    const t2 = setTimeout(measureBar, 380);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, measureKey]);
+  useEffect(() => () => {
+    if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
+  }, []);
+
+  /**
+   * Maps window `pageX` onto the track in the active reading direction (`isRTL`
+   * fills and scrubs right-to-left; LTR left-to-right), previewing locally on
+   * drag and committing once on release.
+   */
+  const seekFromPageX = (pageX: number, locationX: number, commit: boolean) => {
+    const { left, width } = barMetricsRef.current;
+    const trackPad = 8;
+    const trackW = Math.max(1, width - trackPad * 2);
+    const rawRatio = left !== null && width > 0
+      ? Math.max(0, Math.min(1, (pageX - (left + trackPad)) / trackW))
+      : Math.max(0, Math.min(1, (locationX - trackPad) / trackW));
+    const ratio = isRTL ? 1 - rawRatio : rawRatio;
+    if (totalMs <= 0) return;
+    const ms = Math.round(ratio * totalMs);
+    if (!commit) {
+      setDragMs(ms);
+      return;
+    }
+    setDragMs(ms);
+    onSeekTo(ms);
+    // Let the engine report the new position before the preview is released.
+    if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
+    dragTimerRef.current = setTimeout(() => setDragMs(null), 500);
+  };
+
+  return (
+    <View style={styles.scrubberBlock}>
+      {dragMs !== null && (
+        <View style={styles.dragPillWrap}>
+          <View style={styles.dragPill}>
+            <Text style={styles.dragPillText}>{formatDuration(Math.floor(dragMs / 1000), lang)}</Text>
+          </View>
+        </View>
+      )}
+      <View
+        ref={barRef}
+        style={styles.scrubberHit}
+        onLayout={({ nativeEvent }) => {
+          barMetricsRef.current.width = nativeEvent.layout.width;
+          measureBar();
+        }}
+        onStartShouldSetResponder={() => true}
+        onMoveShouldSetResponder={() => true}
+        onResponderTerminationRequest={() => false}
+        onResponderGrant={(event) => {
+          measureBar();
+          seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, false);
+        }}
+        onResponderMove={(event) => seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, false)}
+        onResponderRelease={(event) => seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, true)}
+        accessibilityRole="adjustable"
+        accessibilityLabel={m.playbackPosition}
+        accessibilityValue={{
+          min: 0,
+          max: Math.round(totalMs / 1000),
+          now: Math.round(shownMs / 1000),
+        }}
+      >
+        {/* Pure-flex track and thumb overlay: `row` on forceRTL lays out right-to-left,
+            `row-reverse` lays out left-to-right, matching seekFromPageX identically. */}
+        <View
+          pointerEvents="none"
+          style={[styles.scrubberTrack, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}
+        >
+          <View style={[styles.scrubberFill, { flex: shownProgress }]} />
+          <View style={{ flex: Math.max(0, 1 - shownProgress) }} />
+        </View>
+        <View
+          pointerEvents="none"
+          style={[styles.scrubberThumbRow, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}
+        >
+          <View style={{ flex: shownProgress }} />
+          <View style={[styles.scrubberThumb, dragMs !== null && styles.scrubberThumbActive]} />
+          <View style={{ flex: Math.max(0, 1 - shownProgress) }} />
+        </View>
+      </View>
+      <View style={[styles.timeRow, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}>
+        <Text style={[styles.timeText, dragMs !== null && { color: theme.accent, fontFamily: FONT.black }]}>
+          {formatDuration(Math.floor(shownMs / 1000), lang)}
+        </Text>
+        {(sleepMinutes > 0 || stopAfterTrack) && (
+          <Text style={styles.sleepBadge}>
+            {stopAfterTrack
+              ? m.stopAfterTrackShort
+              : formatAppString(m.sleepBadge, { n: num(sleepMinutes) })}
+          </Text>
+        )}
+        <Text style={styles.timeText}>{formatDuration(Math.floor(totalMs / 1000), lang)}</Text>
+      </View>
+    </View>
+  );
+});
+
+const LyricsPanel = React.memo(function LyricsPanel({
+  visible,
+  position,
+  m,
+  cues,
+  lyricsText,
+  translatedLines,
+  showTranslation,
+  loading,
+  onToggleTranslate,
+  onClose,
+  onSeekTo,
+  styles,
+  theme,
+}: {
+  visible: boolean;
+  position: PositionStore;
+  m: AppStrings;
+  cues: LrcLine[];
+  lyricsText: string | null;
+  translatedLines: string[] | null;
+  showTranslation: boolean;
+  loading: boolean;
+  onToggleTranslate: () => void;
+  onClose: () => void;
+  onSeekTo: (positionMs: number) => void;
+  styles: NowPlayingStyles;
+  theme: Theme;
+}) {
+  const [pos, setPos] = useState(() => position.getSnapshot());
+  useEffect(() => {
+    if (!visible) return;
+    setPos(position.getSnapshot());
+    return position.subscribe(() => setPos(position.getSnapshot()));
+  }, [position, visible]);
+  const activeIndex = useMemo(() => activeLrcIndex(cues, pos.positionMs / 1000), [cues, pos.positionMs]);
+  const flatListRef = useRef<FlatList<LrcLine>>(null);
+  useEffect(() => {
+    if (visible && activeIndex >= 0 && flatListRef.current && cues.length > activeIndex) {
+      try {
+        flatListRef.current.scrollToIndex({ index: activeIndex, animated: true, viewPosition: 0.45 });
+      } catch { /* ignore */ }
+    }
+  }, [visible, activeIndex, cues.length]);
+
+  return (
+    <View style={styles.glassCard}>
+      <View style={styles.cardHeaderRow}>
+        <Text style={styles.cardHeading}>{m.lyricsHeading}</Text>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Pressable
+            onPress={onToggleTranslate}
+            style={[styles.miniPill, showTranslation && styles.miniPillOn]}
+          >
+            <Ionicons name="language-outline" size={14} color={showTranslation ? theme.onAccent : theme.accent} />
+            <Text style={[styles.miniPillText, showTranslation && { color: theme.onAccent }]}>{m.translateShort}</Text>
+          </Pressable>
+          <Pressable onPress={onClose}>
+            <Ionicons name="close" size={20} color={theme.muted} />
+          </Pressable>
+        </View>
+      </View>
+      {loading ? (
+        <Text style={styles.emptyText}>{m.loadingApp}</Text>
+      ) : cues.length > 0 ? (
+        <FlatList
+          ref={flatListRef}
+          data={cues}
+          keyExtractor={(_, i) => String(i)}
+          getItemLayout={(_, index) => ({ length: 42, offset: 42 * index, index })}
+          onScrollToIndexFailed={() => { }}
+          renderItem={({ item, index }) => (
+            <Pressable onPress={() => onSeekTo(item.at * 1000)} style={{ marginVertical: 4 }}>
+              <Text style={[styles.lyricsLine, index === activeIndex && styles.lyricsActiveLine]}>
+                {item.text}
+              </Text>
+              {showTranslation && translatedLines?.[index] ? (
+                <Text style={styles.translatedLine}>{translatedLines[index]}</Text>
+              ) : null}
+            </Pressable>
+          )}
+        />
+      ) : lyricsText ? (
+        <FlatList
+          data={lyricsText.split('\n')}
+          keyExtractor={(_, i) => String(i)}
+          renderItem={({ item }) => <Text style={styles.lyricsLine}>{item}</Text>}
+        />
+      ) : (
+        <Text style={styles.emptyText}>{m.lyricsUnavailable}</Text>
+      )}
+    </View>
+  );
+});
+
+const CommentsPanel = React.memo(function CommentsPanel({
+  visible,
+  position,
+  lang,
+  m,
+  num,
+  comments,
+  commentInput,
+  onChangeInput,
+  onPost,
+  onClose,
+  onSeekTo,
+  styles,
+  theme,
+}: {
+  visible: boolean;
+  position: PositionStore;
+  lang: 'fa' | 'en';
+  m: AppStrings;
+  num: (v: string | number) => string;
+  comments: TimedComment[];
+  commentInput: string;
+  onChangeInput: (value: string) => void;
+  onPost: () => void;
+  onClose: () => void;
+  onSeekTo: (positionMs: number) => void;
+  styles: NowPlayingStyles;
+  theme: Theme;
+}) {
+  const [pos, setPos] = useState(() => position.getSnapshot());
+  useEffect(() => {
+    if (!visible) return;
+    setPos(position.getSnapshot());
+    return position.subscribe(() => setPos(position.getSnapshot()));
+  }, [position, visible]);
+  const placeholder = formatAppString(m.commentPlaceholder, {
+    time: formatDuration(Math.floor(pos.positionMs / 1000), lang),
+  });
+  return (
+    <View style={styles.glassCard}>
+      <View style={styles.cardHeaderRow}>
+        <Text style={styles.cardHeading}>{formatAppString(m.commentsHeading, { n: num(comments.length) })}</Text>
+        <Pressable onPress={onClose}>
+          <Ionicons name="close" size={20} color={theme.muted} />
+        </Pressable>
+      </View>
+      <View style={styles.commentInputRow}>
+        <TextInput
+          style={styles.commentInput}
+          placeholder={placeholder}
+          placeholderTextColor={theme.placeholder}
+          value={commentInput}
+          onChangeText={onChangeInput}
+          onSubmitEditing={onPost}
+        />
+        <Pressable onPress={onPost} style={styles.commentSendBtn}>
+          <Ionicons name="send" size={16} color={theme.onAccent} />
+        </Pressable>
+      </View>
+      <FlatList
+        data={comments}
+        keyExtractor={(c) => c.id}
+        ListEmptyComponent={<Text style={styles.emptyText}>{m.noComments}</Text>}
+        renderItem={({ item }) => (
+          <Pressable onPress={() => onSeekTo(item.atSeconds * 1000)} style={styles.commentRow}>
+            <Text style={styles.commentTime}>{formatDuration(item.atSeconds, lang)}</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.commentAuthor}>{item.author?.displayName ?? m.listenerAnon}</Text>
+              <Text style={styles.commentBody}>{normalizePersian(item.body)}</Text>
+            </View>
+          </Pressable>
+        )}
+      />
+    </View>
+  );
+});
+
+const CoverLyricOverlay = React.memo(function CoverLyricOverlay({
+  visible,
+  enabled,
+  position,
+  cues,
+  styles,
+}: {
+  visible: boolean;
+  enabled: boolean;
+  position: PositionStore;
+  cues: LrcLine[];
+  styles: NowPlayingStyles;
+}) {
+  const [pos, setPos] = useState(() => position.getSnapshot());
+  useEffect(() => {
+    if (!visible || !enabled) return;
+    setPos(position.getSnapshot());
+    return position.subscribe(() => setPos(position.getSnapshot()));
+  }, [position, visible, enabled]);
+  if (!enabled) return null;
+  const activeIndex = activeLrcIndex(cues, pos.positionMs / 1000);
+  const line = activeIndex >= 0 ? cues[activeIndex]?.text?.trim() ?? '' : '';
+  if (!line) return null;
+  return (
+    <View pointerEvents="none" style={styles.coverLyricWrap}>
+      <Text style={styles.coverLyricText} numberOfLines={2}>{line}</Text>
+    </View>
+  );
+});
+
+const ShareCardLayer = React.memo(function ShareCardLayer({
+  visible,
+  track,
+  coverUri,
+  cues,
+  position,
+  onClose,
+}: {
+  visible: boolean;
+  track: Track;
+  coverUri?: string;
+  cues: LrcLine[];
+  position: PositionStore;
+  onClose: () => void;
+}) {
+  const [pos, setPos] = useState(() => position.getSnapshot());
+  useEffect(() => {
+    if (!visible) return;
+    setPos(position.getSnapshot());
+    return position.subscribe(() => setPos(position.getSnapshot()));
+  }, [position, visible]);
+  const activeIndex = activeLrcIndex(cues, pos.positionMs / 1000);
+  return (
+    <ShareCardModal
+      visible={visible}
+      track={track}
+      coverUri={coverUri}
+      lyricLine={activeIndex >= 0 ? cues[activeIndex]?.text : undefined}
+      onClose={onClose}
+    />
+  );
 });

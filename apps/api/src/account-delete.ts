@@ -127,13 +127,19 @@ export async function registerAccountDeleteRoutes(app: FastifyInstance) {
     // The confirmation phrase stops a stray DELETE; step-up stops a stolen
     // session from erasing the account. Bot keys carry personal:write already.
     if (user.kind === 'session' && !(await requireStepUp(user.id, req.body))) {
-      return reply.code(403).send({ error: 'برای حذف حساب، رمز عبور یا کد فعلی لازم است.' });
+      return reply.code(403).send({
+        error: 'برای حذف حساب، رمز عبور یا کد فعلی لازم است.',
+        stepUpRequired: true,
+      });
     }
 
     const plan = buildDeletionPlan(user.id);
     // Explicit (non-cascading) purges and the User deletion are one atomic
     // unit: either everything for this account is gone, or nothing is.
     const removed = await prisma.$transaction(async (tx) => {
+      // Serialise the last-superadmin check with every other account deletion:
+      // two concurrent requests could otherwise both count 2 and delete both.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('jamio:last-superadmin'))`;
       const row = await tx.user.findUnique({ where: { id: plan.userId }, select: { role: true } });
       if (row?.role === 'superadmin') {
         const superadmins = await tx.user.count({ where: { role: 'superadmin' } });

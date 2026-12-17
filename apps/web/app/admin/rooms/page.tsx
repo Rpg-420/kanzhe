@@ -38,10 +38,10 @@ export default function AdminRoomsPage() {
     const out = await adminRequest(`/admin/rooms/${room.id}`, { method: 'DELETE' });
     setBusy('');
     if (out.ok) {
-      setMsg(`اتاق «${room.title}» بسته شد ✓`);
+      setMsg(`اتاق «${room.title}» بسته شد`);
       res.retry();
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 

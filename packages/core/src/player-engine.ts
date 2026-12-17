@@ -116,7 +116,8 @@ export class PlayerEngine {
   // ── mutations ──────────────────────────────────────────────────────────
   setQueue(tracks: EngineTrack[], startIndex = 0): void {
     this.queue = [...tracks];
-    const clipped = Math.max(0, Math.min(startIndex, this.queue.length - 1));
+    const start = Number.isFinite(startIndex) ? Math.trunc(startIndex) : 0;
+    const clipped = Math.max(0, Math.min(start, this.queue.length - 1));
     this.order = this.shuffle ? shuffleOrder(this.queue.length) : range(this.queue.length);
     // Put the requested track first under shuffle so it plays immediately.
     if (this.shuffle && this.queue.length > 0) {
@@ -208,28 +209,13 @@ export class PlayerEngine {
     this.emit();
   }
 
-  /** Reorder a queued item while keeping the currently playing track active. */
+  /**
+   * Backwards-compatible alias for `move()`: mobile still calls `moveQueue`,
+   * web calls `move`. One implementation keeps the order/pos logic in a single
+   * place (the two copies had already drifted once).
+   */
   moveQueue(fromIndex: number, toIndex: number): void {
-    if (
-      fromIndex < 0 || fromIndex >= this.queue.length ||
-      toIndex < 0 || toIndex >= this.queue.length ||
-      fromIndex === toIndex
-    ) {
-      return;
-    }
-    const nextQueue = [...this.queue];
-    const [moved] = nextQueue.splice(fromIndex, 1);
-    if (!moved) return;
-    nextQueue.splice(toIndex, 0, moved);
-    const remap = (idx: number): number => {
-      if (idx === fromIndex) return toIndex;
-      if (fromIndex < toIndex && idx > fromIndex && idx <= toIndex) return idx - 1;
-      if (toIndex < fromIndex && idx >= toIndex && idx < fromIndex) return idx + 1;
-      return idx;
-    };
-    this.queue = nextQueue;
-    this.order = this.order.map(remap);
-    this.emit();
+    this.move(fromIndex, toIndex);
   }
 
   /**

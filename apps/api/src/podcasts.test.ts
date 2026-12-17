@@ -10,6 +10,7 @@ import {
   parseDurationSeconds,
   parsePodcastRss,
   stableEpisodeExternalId,
+  publicShow,
   type EpisodeForOrdering,
 } from './podcasts';
 
@@ -218,4 +219,21 @@ test('episode dedupe key survives a re-import of the same feed', () => {
     'ep:قسمت ۱|' + new Date('2026-10-15T12:00:00Z'),
   );
   assert.equal(stableEpisodeExternalId({}), 'ep:episode|');
+});
+
+test('publicShow hides the upstream externalId/feed URL', () => {
+  const show = publicShow({
+    id: 'show-1',
+    title: 'نمایش',
+    description: 'توضیح',
+    coverUrl: null,
+    source: 'RSS',
+    externalId: 'https://private.example/feed.xml',
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+    episodeCount: 3,
+  });
+  assert.equal('externalId' in show, false);
+  assert.deepEqual(Object.keys(show).sort(), [
+    'coverUrl', 'createdAt', 'description', 'episodeCount', 'id', 'source', 'title',
+  ]);
 });

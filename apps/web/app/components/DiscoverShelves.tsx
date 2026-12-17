@@ -5,6 +5,7 @@ import Image from 'next/image';
 import type { Track } from '@jamiomusic/core';
 import { surface } from '@jamiomusic/ui';
 import { useResource } from '../use-resource';
+import { useLocale } from '../i18n';
 import { TrackCard } from './TrackCard';
 import { IconDisc, IconMusic, IconSparkles } from './Icons';
 
@@ -15,6 +16,7 @@ interface DiscoverHomeData {
 }
 
 export function DiscoverShelves({ onPlay }: { onPlay: (track: Track) => void }) {
+  const { num, t: tr } = useLocale();
   const { data } = useResource<DiscoverHomeData>('/discover/home');
   if (!data) return null;
 
@@ -50,8 +52,8 @@ export function DiscoverShelves({ onPlay }: { onPlay: (track: Track) => void }) 
         return (
         <section style={card}>
           <div className="jm-section-head">
-            <h2><IconMusic size={18} /> مرور بر اساس سبک</h2>
-            <span className="jm-section-count">{genres.length.toLocaleString('fa-IR')} سبک</span>
+            <h2><IconMusic size={18} /> {tr('browseByGenre')}</h2>
+            <span className="jm-section-count">{tr('genreCount', { n: num(genres.length) })}</span>
           </div>
           <div className="jm-chips">
             {genres.map((g) => (
@@ -60,7 +62,7 @@ export function DiscoverShelves({ onPlay }: { onPlay: (track: Track) => void }) 
                 href={`/archive?genre=${encodeURIComponent(g.genre)}`}
                 className="jm-chip"
               >
-                {g.genre} <span className="jm-section-count">{Number(g.count).toLocaleString('fa-IR')}</span>
+                {g.genre} <span className="jm-section-count">{num(Number(g.count))}</span>
               </Link>
             ))}
           </div>
@@ -71,7 +73,7 @@ export function DiscoverShelves({ onPlay }: { onPlay: (track: Track) => void }) 
       {trending.length > 0 && (
         <section style={card}>
           <h2 className="jm-rail-head">
-            <IconSparkles size={18} /> داغ‌ترین‌های هفته
+            <IconSparkles size={18} /> {tr('trendingWeek')}
           </h2>
           <ul className="jm-rail-scroll" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
             {trending.map((track) => (
@@ -87,18 +89,18 @@ export function DiscoverShelves({ onPlay }: { onPlay: (track: Track) => void }) 
         <section style={card}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <h2 className="jm-rail-head" style={{ marginInlineEnd: 'auto' }}>
-              <IconDisc size={18} /> تازه‌ترین آلبوم‌ها
+              <IconDisc size={18} /> {tr('newAlbums')}
             </h2>
             <Link
               href="/albums"
               style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--accent-text)', textDecoration: 'none', whiteSpace: 'nowrap' }}
             >
-              مشاهده همه →
+              {tr('seeAll')} ←
             </Link>
           </div>
           <ul className="jm-rail-scroll" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
             {newAlbums.map((alb) => {
-              const albumLabel = `${alb.albumTitle} از ${alb.artistName}`;
+              const albumLabel = tr('albumByArtist', { album: alb.albumTitle, artist: alb.artistName });
               return (
                 <li key={`${alb.artistName}-${alb.albumTitle}`} style={{ flex: '0 0 auto' }}>
                   {/* Album card: the artwork is a single link to the album page
@@ -144,5 +146,5 @@ const albumCard: React.CSSProperties = {
   flex: '0 0 auto',
   textDecoration: 'none',
   color: 'inherit',
-  background: 'rgba(255,255,255,.02)',
+  background: 'color-mix(in srgb, var(--fg) 3%, transparent)',
 };

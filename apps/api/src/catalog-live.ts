@@ -63,8 +63,12 @@ export function sseResponseHeaders(rawOrigin: unknown): Record<string, string> {
 /** Accept an ISO string or epoch milliseconds; null when unusable. */
 export function parseSince(raw: unknown, now: Date = new Date()): Date | null {
   if (typeof raw !== 'string' || !raw.trim()) return null;
-  const asNumber = Number(raw);
-  const date = Number.isFinite(asNumber) && raw.trim().length <= 15 ? new Date(asNumber) : new Date(raw);
+  const trimmed = raw.trim();
+  const asNumber = Number(trimmed);
+  // A bare year ("2026") is a date string, not epoch milliseconds: only treat
+  // numeric strings long enough to be a plausible millisecond timestamp as ms.
+  const isEpochMs = Number.isFinite(asNumber) && asNumber >= 1e11 && trimmed.length <= 15;
+  const date = isEpochMs ? new Date(asNumber) : new Date(raw);
   if (Number.isNaN(date.getTime())) return null;
   // A cursor from the future (clock skew) must not hide everything after it.
   if (date.getTime() > now.getTime()) return now;
@@ -148,16 +152,28 @@ export async function registerCatalogLiveRoutes(app: FastifyInstance) {
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, sseResponseHeaders(req.headers.origin));
-    res.write('retry: 15000\n\n');
 
     let closed = false;
+    let paused = false;
     let cursor: Date | null = null;
     let ticks = 0;
 
+    const initial = res.write('retry: 15000\n\n');
+    if (!initial) {
+      paused = true;
+      res.once('drain', () => { paused = false; });
+    }
+
     const send = (event: string, data: unknown) => {
-      if (closed) return;
+      if (closed || paused) return;
       try {
-        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        const writable = res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        if (!writable) {
+          // The client's socket buffer is full: pause this stream instead of
+          // piling an unbounded queue into memory. `drain` resumes it.
+          paused = true;
+          res.once('drain', () => { paused = false; });
+        }
       } catch {
         closed = true;
       }
@@ -173,6 +189,7 @@ export async function registerCatalogLiveRoutes(app: FastifyInstance) {
 
     const tick = async () => {
       ticks += 1;
+      if (closed || paused) return;
       try {
         const newest = await prisma.track.findFirst({ where: { hiddenFromPublic: false }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
         const at = newest?.createdAt ?? null;

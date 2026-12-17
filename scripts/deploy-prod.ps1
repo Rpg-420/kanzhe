@@ -25,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 scp $archive "${ServerHost}:/tmp/jamio-deploy.tar.gz"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-ssh $ServerHost "tar -xzf /tmp/jamio-deploy.tar.gz -C $RemoteDir && rm -f /tmp/jamio-deploy.tar.gz && docker compose -f $RemoteDir/docker-compose.prod.yml --env-file $RemoteDir/.env -p music run --rm migrate && docker compose -f $RemoteDir/docker-compose.prod.yml --env-file $RemoteDir/.env -p music up -d --build api web"
+ssh $ServerHost "tar -xzf /tmp/jamio-deploy.tar.gz -C $RemoteDir && rm -f /tmp/jamio-deploy.tar.gz && docker compose -f $RemoteDir/docker-compose.prod.yml --env-file $RemoteDir/.env -p music build migrate && docker compose -f $RemoteDir/docker-compose.prod.yml --env-file $RemoteDir/.env -p music run --rm migrate && docker compose -f $RemoteDir/docker-compose.prod.yml --env-file $RemoteDir/.env -p music up -d --build api web"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Remove-Item -Force $archive -ErrorAction SilentlyContinue

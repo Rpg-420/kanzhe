@@ -6,6 +6,7 @@
  */
 import Link from 'next/link';
 import { useLocale } from '../../i18n';
+import { IconHeart, IconPlay } from '../../components/Icons';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
@@ -140,8 +141,8 @@ export default function AnalyticsPage() {
                   {retentionData.engagementTop.map((t) => (
                     <li key={t.id} style={{ marginBottom: 4 }}>
                       <Link href={`/track/${t.id}`} style={{ color: 'var(--fg)' }}>{t.title}</Link>
-                      <span style={{ color: 'var(--muted)' }}>
-                        {' '}— {t.artistName} · {num(t.likeRatioPercent)}٪ ({num(t.likes)}♥ / {num(t.plays)}▶)
+                      <span style={{ color: 'var(--muted)', display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                        {' '}— {t.artistName} · {num(t.likeRatioPercent)}٪ ({num(t.likes)} <IconHeart size={12} /> / {num(t.plays)} <IconPlay size={12} />)
                       </span>
                     </li>
                   ))}

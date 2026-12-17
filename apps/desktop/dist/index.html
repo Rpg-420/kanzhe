@@ -63,7 +63,28 @@
         input.value = saved || 'http://localhost:3100';
         // Auto-connect only for a normal launch. The native "change server"
         // action navigates here with ?change=1 so a broken saved URL is editable.
-        if (saved && !changing) { window.location.replace(saved); }
+        // Probe first: navigating straight to a dead server left a blank window
+        // with no way back to this form.
+        if (saved && !changing) {
+          probe(saved).then(function (ok) {
+            if (ok) { window.location.replace(saved); }
+            else {
+              input.value = saved;
+              error.textContent = 'سرور پاسخ نداد؛ آدرس را بررسی کن یا سرور دیگری وارد کن.';
+            }
+          });
+        }
+
+        function probe(url) {
+          return new Promise(function (resolve) {
+            if (typeof fetch !== 'function') { resolve(true); return; }
+            var ctrl = new AbortController();
+            var timer = setTimeout(function () { ctrl.abort(); resolve(false); }, 4000);
+            fetch(url, { method: 'GET', mode: 'no-cors', cache: 'no-store', signal: ctrl.signal })
+              .then(function () { clearTimeout(timer); resolve(true); })
+              .catch(function () { clearTimeout(timer); resolve(false); });
+          });
+        }
 
         function normalize(raw) {
           var value = String(raw || '').trim();

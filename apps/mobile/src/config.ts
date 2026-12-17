@@ -75,6 +75,12 @@ export async function loadRuntimeApiUrl(): Promise<string> {
   return activeBase;
 }
 
+/** Forget a saved server override (logout on a shared device). */
+export async function clearRuntimeApiUrl(): Promise<void> {
+  activeBase = rawEnv.replace(/\/+$/, '');
+  await SecureStore.deleteItemAsync(SERVER_URL_KEY).catch(() => undefined);
+}
+
 export async function setRuntimeApiUrl(nextUrl: string): Promise<string> {
   const clean = nextUrl.trim().replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(clean)) {
@@ -129,9 +135,13 @@ export function getStreamCdnUrl(): string {
 export function trackStreamUrl(track: { id: string; streamUrl: string }): string {
   if (track.streamUrl.startsWith('file://')) return track.streamUrl;
   const isPodcast = track.id.startsWith('pod-');
+  // Online Discover hits are synthetic `preview-<id>` rows: they have no
+  // catalogue row behind them, so `/stream/preview-...` can only 404. Their
+  // streamUrl is either a resolver path or a direct preview URL — play that.
+  const isPreview = track.id.startsWith('preview-');
   const isResolver = track.streamUrl.startsWith('/api/v1/discover/');
   if (activeStreamCdn) {
-    if (isPodcast || isResolver) {
+    if (isPodcast || isResolver || isPreview) {
       return track.streamUrl.startsWith('/') ? `${activeStreamCdn}${track.streamUrl}` : track.streamUrl;
     }
     return `${activeStreamCdn}/api/v1/stream/${encodeURIComponent(track.id)}`;
@@ -142,7 +152,7 @@ export function trackStreamUrl(track: { id: string; streamUrl: string }): string
   // Relay through our own /stream/:id instead: it forwards Range, retries, and
   // caches the file on the server after the second play, so repeat listens never
   // touch the remote host again.
-  if (!isPodcast && !isResolver && /^https?:\/\//i.test(track.streamUrl)) {
+  if (!isPodcast && !isResolver && !isPreview && /^https?:\/\//i.test(track.streamUrl)) {
     return apiUrl(`/api/v1/stream/${encodeURIComponent(track.id)}`);
   }
   return absoluteUrl(track.streamUrl);

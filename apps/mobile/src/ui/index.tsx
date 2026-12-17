@@ -22,6 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAppLang } from '../i18n';
 import { useAppTheme, type Theme } from '../theme';
 import { ELEVATION, FONT, GUTTER, MOTION, RADIUS, SPACE, TYPE, typeStyle } from './tokens';
+import { useReducedMotion } from './reduced-motion';
 
 /** A screen body: vertical scroll, consistent gutters, optional header slot. */
 export function Screen({
@@ -83,11 +84,14 @@ export function PressableScale({
   /** Forwarded so a tab can report `selected` to screen readers. */
   accessibilityState?: { selected?: boolean; disabled?: boolean; expanded?: boolean };
 }) {
+  const reduceMotion = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
   const flat = StyleSheet.flatten(style);
   const outerFlex = flat?.flex !== undefined ? { flex: flat.flex } : undefined;
-  const animate = (to: number) =>
+  const animate = (to: number) => {
+    if (reduceMotion) return;
     Animated.timing(scale, { toValue: to, duration: MOTION.press, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+  };
   return (
     <Pressable
       onPress={onPress}
@@ -211,7 +215,7 @@ export function Chip({
 export function IconButton({
   name,
   onPress,
-  size = 40,
+  size = 44,
   iconSize = 19,
   tone = 'ghost',
   disabled,
@@ -279,8 +283,13 @@ export function StatTile({ value, label, icon }: { value: string; label: string;
 /** Loading placeholder with a soft pulse. */
 export function Skeleton({ height = 16, width = '100%', radius = RADIUS.xs }: { height?: number; width?: number | `${number}%`; radius?: number }) {
   const { theme } = useAppTheme();
+  const reduceMotion = useReducedMotion();
   const pulse = useRef(new Animated.Value(0.45)).current;
   useEffect(() => {
+    if (reduceMotion) {
+      pulse.setValue(0.6);
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, { toValue: 0.85, duration: 700, useNativeDriver: true }),
@@ -289,7 +298,7 @@ export function Skeleton({ height = 16, width = '100%', radius = RADIUS.xs }: { 
     );
     loop.start();
     return () => loop.stop();
-  }, [pulse]);
+  }, [pulse, reduceMotion]);
   return <Animated.View style={{ height, width, borderRadius: radius, backgroundColor: theme.surfaceElevated, opacity: pulse }} />;
 }
 

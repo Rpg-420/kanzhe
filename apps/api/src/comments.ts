@@ -35,18 +35,18 @@ export type CommentValidation = CommentValidationOk | CommentValidationFail;
  * track. `duration` is the track's `duration` column (0 = unknown).
  */
 export function validateComment(input: { atSeconds: unknown; body: unknown }, duration: number): CommentValidation {
-  if (typeof input.body !== 'string') return { ok: false, error: 'The comment body must be text.' };
+  if (typeof input.body !== 'string') return { ok: false, error: 'متن کامنت باید رشته باشد.' };
   const body = input.body.trim();
-  if (!body) return { ok: false, error: 'The comment body is empty.' };
+  if (!body) return { ok: false, error: 'متن کامنت خالی است.' };
   // Count Unicode code points, not UTF-16 code units: an emoji must not cost two.
   if ([...body].length > COMMENT_MAX_LENGTH) {
-    return { ok: false, error: `The comment body is longer than ${COMMENT_MAX_LENGTH} characters.` };
+    return { ok: false, error: `متن کامنت بیشتر از ${COMMENT_MAX_LENGTH} نویسه است.` };
   }
   const raw = input.atSeconds;
   if (typeof raw !== 'number' || !Number.isFinite(raw) || !Number.isInteger(raw)) {
-    return { ok: false, error: 'atSeconds must be a whole number of seconds.' };
+    return { ok: false, error: 'atSeconds باید عدد صحیح از ثانیه باشد.' };
   }
-  if (raw < 0) return { ok: false, error: 'atSeconds cannot be negative.' };
+  if (raw < 0) return { ok: false, error: 'atSeconds نمی‌تواند منفی باشد.' };
   const ceiling = Number.isInteger(duration) && duration > 0 ? duration : COMMENT_MAX_AT_SECONDS;
   return { ok: true, atSeconds: Math.min(raw, ceiling), body };
 }
@@ -94,32 +94,37 @@ export function commentPage<T extends { id: string }>(input: T[], limit: number)
 }
 
 export async function registerCommentRoutes(app: FastifyInstance) {
+  // The POST rate-limit keyGenerator already authenticates the request; reuse
+  // that result in the handler so a comment POST does not hit the DB twice.
+  type CommentUser = Awaited<ReturnType<typeof userFromRequest>>;
+  const postAuthCache = new WeakMap<object, CommentUser>();
+
   /** Public: the timeline of a track, oldest-position first, optional window. */
   app.get('/api/v1/tracks/:id/comments', async (req, reply) => {
     const { id } = req.params as { id: string };
     const track = await prisma.track.findUnique({ where: { id }, select: { id: true } });
-    if (!track) return reply.code(404).send({ error: 'Track not found.' });
+    if (!track) return reply.code(404).send({ error: 'ترک پیدا نشد.' });
 
     const query = (req.query ?? {}) as Record<string, unknown>;
     const from = querySeconds(query.from);
     const to = querySeconds(query.to);
     if (query.from !== undefined && query.from !== '' && from === null) {
-      return reply.code(400).send({ error: 'from must be a whole number of seconds.' });
+      return reply.code(400).send({ error: 'from باید عدد صحیح از ثانیه باشد.' });
     }
     if (query.to !== undefined && query.to !== '' && to === null) {
-      return reply.code(400).send({ error: 'to must be a whole number of seconds.' });
+      return reply.code(400).send({ error: 'to باید عدد صحیح از ثانیه باشد.' });
     }
     const requested = Number(query.limit);
     const limit = Number.isFinite(requested) && requested > 0
       ? Math.min(Math.floor(requested), COMMENT_MAX_LIMIT)
       : COMMENT_DEFAULT_LIMIT;
     if (query.cursor !== undefined && (typeof query.cursor !== 'string' || !query.cursor)) {
-      return reply.code(400).send({ error: 'Invalid cursor.' });
+      return reply.code(400).send({ error: 'cursor نامعتبر است.' });
     }
     const cursor = typeof query.cursor === 'string' ? query.cursor : null;
     if (cursor) {
       const anchor = await prisma.trackComment.findUnique({ where: { id: cursor }, select: { trackId: true } });
-      if (!anchor || anchor.trackId !== id) return reply.code(400).send({ error: 'Invalid cursor.' });
+      if (!anchor || anchor.trackId !== id) return reply.code(400).send({ error: 'cursor نامعتبر است.' });
     }
 
     const comments = await prisma.trackComment.findMany({
@@ -149,16 +154,20 @@ export async function registerCommentRoutes(app: FastifyInstance) {
         timeWindow: '1 minute',
         keyGenerator: async (req: { headers: Record<string, string | string[] | undefined>; ip: string }) => {
           const user = await userFromRequest(req);
+          postAuthCache.set(req, user);
           return user ? `comment:${user.id}` : `comment-ip:${req.ip}`;
         },
       },
     },
   }, async (req, reply) => {
-    const user = await userFromRequest(req);
-    if (!user || !hasPersonalWrite(user)) return reply.code(401).send({ error: 'unauthenticated' });
+    const cached = postAuthCache.get(req);
+    postAuthCache.delete(req);
+    const user = cached !== undefined ? cached : await userFromRequest(req);
+    if (!user) return reply.code(401).send({ error: 'وارد حساب نشده‌ای.' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'این کلید به دسترسی personal:write نیاز دارد.' });
     const { id } = req.params as { id: string };
     const track = await prisma.track.findUnique({ where: { id }, select: { id: true, duration: true } });
-    if (!track) return reply.code(404).send({ error: 'Track not found.' });
+    if (!track) return reply.code(404).send({ error: 'ترک پیدا نشد.' });
 
     const body = (req.body ?? {}) as { atSeconds?: unknown; body?: unknown };
     const result = validateComment({ atSeconds: body.atSeconds, body: body.body }, track.duration);
@@ -174,7 +183,7 @@ export async function registerCommentRoutes(app: FastifyInstance) {
   /** The author, or anyone holding `tracks:write` (editor/superadmin). */
   app.delete('/api/v1/tracks/:id/comments/:commentId', async (req, reply) => {
     const user = await userFromRequest(req);
-    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!user) return reply.code(401).send({ error: 'وارد حساب نشده‌ای.' });
     const { id, commentId } = req.params as { id: string; commentId: string };
     const comment = await prisma.trackComment.findUnique({
       where: { id: commentId },
@@ -182,12 +191,12 @@ export async function registerCommentRoutes(app: FastifyInstance) {
     });
     // A comment on another track is "not found" here, never a 403: the pair is
     // the resource, and guessing ids must not confirm they exist.
-    if (!comment || comment.trackId !== id) return reply.code(404).send({ error: 'Comment not found.' });
+    if (!comment || comment.trackId !== id) return reply.code(404).send({ error: 'کامنت پیدا نشد.' });
     if (comment.userId === user.id) {
-      if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal:write is required.' });
+      if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'این کلید به دسترسی personal:write نیاز دارد.' });
     } else {
       const moderator = await requirePermission(req, 'tracks', 'write');
-      if (!moderator) return reply.code(403).send({ error: 'You can only delete your own comments.' });
+      if (!moderator) return reply.code(403).send({ error: 'فقط کامنت خودت را می‌توانی حذف کنی.' });
     }
     await prisma.trackComment.delete({ where: { id: commentId } });
     return { deleted: true };

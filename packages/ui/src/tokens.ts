@@ -22,8 +22,8 @@ export const surface: CSSProperties = {
   backdropFilter: 'blur(18px) saturate(150%)',
   WebkitBackdropFilter: 'blur(18px) saturate(150%)',
   border: '1px solid color-mix(in srgb, var(--fg) 9%, transparent)',
-  borderRadius: 22,
-  padding: '20px 22px',
+  borderRadius: 20,
+  padding: '20px',
   marginBottom: 18,
   boxShadow: 'var(--shadow-card, 0 8px 24px rgba(0, 0, 0, 0.16))',
 };
@@ -32,7 +32,7 @@ export const surface: CSSProperties = {
 export const mutedText: CSSProperties = { color: 'var(--muted)' };
 
 /** A section heading inside a panel. */
-export const sectionTitle: CSSProperties = { fontSize: 21, fontWeight: 900, margin: '0 0 16px', letterSpacing: '-0.02em' };
+export const sectionTitle: CSSProperties = { fontSize: 21, fontWeight: 900, margin: '0 0 16px', letterSpacing: 0 };
 
 /** Header row: title on one side, actions on the other. */
 export const headerRow: CSSProperties = {
@@ -67,7 +67,7 @@ export const btnGhost: CSSProperties = {
   color: 'var(--fg)',
   border: '1px solid var(--border)',
   borderRadius: 10,
-  padding: '8px 13px',
+  padding: '8px 14px',
   cursor: 'pointer',
   fontFamily: 'inherit',
   display: 'inline-flex',
@@ -93,13 +93,13 @@ export const chip: CSSProperties = {
   background: 'var(--accent-soft, rgba(29, 185, 163, 0.12))',
   border: '1px solid color-mix(in srgb, var(--accent) 30%, var(--border))',
   borderRadius: 999,
-  padding: '5px 14px',
+  padding: '6px 14px',
   fontSize: 13.5,
   fontWeight: 600,
 };
 
 /** A row in a list. */
 export const listRow: CSSProperties = {
-  padding: '6px 0',
+  padding: '8px 0',
   borderBottom: '1px solid var(--border)',
 };

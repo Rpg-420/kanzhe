@@ -35,3 +35,13 @@ test('a station never plays an import artefact or a genre billed as an artist', 
   assert.equal(isUnairableTrack({ title: 'عشق دور', artistName: 'پارسا' }), false);
   assert.equal(isUnairableTrack({ title: 'Cherka Be Cherka', artistName: 'Pishro Howrami' }), false);
 });
+
+test('the junk-title guard uses a Unicode-aware word boundary', () => {
+  assert.equal(isUnairableTrack({ title: 'دانلود', artistName: 'پارسا' }), true);
+  assert.equal(isUnairableTrack({ title: 'دانلود ریمیکس سلامتی چشات', artistName: 'پارسا' }), true);
+  assert.equal(isUnairableTrack({ title: '  دانلود  آهنگ', artistName: 'پارسا' }), true);
+  assert.equal(isUnairableTrack({ title: 'Download Now', artistName: 'پارسا' }), true);
+  assert.equal(isUnairableTrack({ title: 'دانلودر', artistName: 'پارسا' }), false);
+  assert.equal(isUnairableTrack({ title: 'dl', artistName: 'پارسا' }), true);
+  assert.equal(isUnairableTrack({ title: 'dlove', artistName: 'پارسا' }), false);
+});

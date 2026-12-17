@@ -26,6 +26,7 @@ import {
   parseRadioJavanPost,
   decodeEntities,
   safeDecode,
+  displayKey,
   songKey,
   splitArtistTitle,
   type InlineTrackHint,
@@ -74,6 +75,17 @@ export function mediaFilename(url: string): string {
     pathname = url.split(/[?#]/, 1)[0] ?? '';
   }
   return pathname.split('/').pop() ?? '';
+}
+
+/**
+ * Display-case artist/title fallback from a media URL.
+ *
+ * `songKey` lowercases the filename for identity/dedupe; using it for the
+ * stored title/artist saved all-lowercase metadata ("artist - song"). Re-derive
+ * the fallback from the original URL with `displayKey` so case is preserved.
+ */
+export function mediaArtistTitle(url: string): { artist: string; title: string } {
+  return splitArtistTitle(displayKey(url));
 }
 
 /** Collision suffix kept pure so the P2002 fallback is testable. */
@@ -149,38 +161,6 @@ export async function persist(opts: {
     duration = Math.round(probedBytes / ((opts.bitrate * 1000) / 8));
   }
 
-  const db = deps.db ?? prisma;
-  // Case-insensitive: the artist directory import title-cases a slug ("Mehdi
-  // Darabi") while the song page spells it its own way ("Mehdi darabi"), and
-  // `findFirst({ name })` on the unique index is byte-exact — every such track
-  // created a second artist row and the first one stayed empty forever.
-  let a = await db.artist.findFirst({ where: { name: { equals: artist, mode: 'insensitive' } } });
-  if (!a) {
-    const baseSlug = slugify(artist, 'artist');
-    try {
-      a = await db.artist.create({ data: { name: artist, slug: baseSlug, avatarUrl: opts.coverUrl ?? null } });
-    } catch (err) {
-      if ((err as { code?: string }).code !== 'P2002') throw err;
-      // Two different display names can slugify to the same slug. Only reuse
-      // the owner when the names match; otherwise append a short suffix so
-      // unrelated artists are never merged by slug collision.
-      const owner = await db.artist.findFirst({ where: { slug: baseSlug } });
-      if (owner && owner.name.toLowerCase() === artist.toLowerCase()) a = owner;
-      else {
-        for (let attempt = 2; attempt <= 10 && !a; attempt += 1) {
-          try {
-            a = await db.artist.create({
-              data: { name: artist, slug: `${baseSlug}-${attempt}`, avatarUrl: opts.coverUrl ?? null },
-            });
-          } catch (retryErr) {
-            if ((retryErr as { code?: string }).code !== 'P2002') throw retryErr;
-          }
-        }
-      }
-    }
-  }
-  if (!a) return false;
-
   // Defensive: a source that forgets to decode leaves "&amp;" in the catalogue,
   // where it poisons artist lookups and every URL built from the name.
   // Also strip trailing bitrate suffixes ("- 128", "(320)") and normalize NBSP
@@ -191,6 +171,39 @@ export async function persist(opts: {
     .replace(/\s+/g, ' ')
     .trim();
   const normalizedArtist = decodeEntities(artist).replace(/\u00A0/g, ' ').replace(/\s+/g, ' ').trim();
+
+  const db = deps.db ?? prisma;
+  // Case-insensitive: the artist directory import title-cases a slug ("Mehdi
+  // Darabi") while the song page spells it its own way ("Mehdi darabi"), and
+  // `findFirst({ name })` on the unique index is byte-exact — every such track
+  // created a second artist row and the first one stayed empty forever.
+  let a = await db.artist.findFirst({ where: { name: { equals: normalizedArtist, mode: 'insensitive' } } });
+  if (!a) {
+    const baseSlug = slugify(normalizedArtist, 'artist');
+    try {
+      a = await db.artist.create({ data: { name: normalizedArtist, slug: baseSlug, avatarUrl: opts.coverUrl ?? null } });
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'P2002') throw err;
+      // Two different display names can slugify to the same slug. Only reuse
+      // the owner when the names match; otherwise append a short suffix so
+      // unrelated artists are never merged by slug collision.
+      const owner = await db.artist.findFirst({ where: { slug: baseSlug } });
+      if (owner && owner.name.toLowerCase() === normalizedArtist.toLowerCase()) a = owner;
+      else {
+        for (let attempt = 2; attempt <= 10 && !a; attempt += 1) {
+          try {
+            a = await db.artist.create({
+              data: { name: normalizedArtist, slug: `${baseSlug}-${attempt}`, avatarUrl: opts.coverUrl ?? null },
+            });
+          } catch (retryErr) {
+            if ((retryErr as { code?: string }).code !== 'P2002') throw retryErr;
+          }
+        }
+      }
+    }
+  }
+  if (!a) return false;
+
   const resolvedCover = !deps.db
     ? (await resolveAndMirrorCover(opts.coverUrl, normalizedArtist, normalizedTitle, 6000).catch(() => null)) ?? opts.coverUrl ?? null
     : (opts.coverUrl ?? null);
@@ -635,7 +648,7 @@ export async function runSourceInner(key: string, limit = DEFAULT_LIMIT, deps: C
         if (!best) { failed += 1; return; }
         const matchedHint = hints.find((h) => h.url === best.url) ?? hints[0];
         const coverUrl = matchedHint?.coverUrl ?? hints.find((h) => h.coverUrl)?.coverUrl;
-        const fallback = splitArtistTitle(k);
+        const fallback = mediaArtistTitle(matchedHint?.url ?? best.url);
         const artist = matchedHint?.artist || hints.find((h) => h.artist)?.artist || fallback.artist;
         const title = matchedHint?.title || hints.find((h) => h.title)?.title || fallback.title;
         // One bad item (probe failure, slug collision, DB hiccup) must not abort

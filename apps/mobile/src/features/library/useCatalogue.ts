@@ -28,7 +28,8 @@ export interface Catalogue {
   setTracks: React.Dispatch<React.SetStateAction<Track[]>>;
   tracksRef: React.MutableRefObject<Track[]>;
   curated: CuratedRail[];
-  reloadTracks: (force?: boolean) => Promise<void>;
+  /** Resolves true when the server answered with a list, false on failure. */
+  reloadTracks: (force?: boolean) => Promise<boolean>;
   loadCatalogue: () => Promise<void>;
 }
 
@@ -54,24 +55,28 @@ export function useCatalogue({
 
   useEffect(() => { tracksRef.current = tracks; }, [tracks]);
 
-  const reloadTracks = useCallback(async (force = false) => {
-    if (!isApiConfigured()) return;
+  const reloadTracks = useCallback(async (force = false): Promise<boolean> => {
+    if (!isApiConfigured()) return false;
     const now = Date.now();
-    if (!force && now - lastReloadAtRef.current < 30_000) return;
+    if (!force && now - lastReloadAtRef.current < 30_000) return true;
     lastReloadAtRef.current = now;
     try {
       const res = await fetch(apiUrl(`/api/v1/tracks?ts=${Date.now()}`), {
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache' },
       });
-      if (res.ok) {
-        const d = (await res.json()) as { tracks?: Track[] };
-        if (Array.isArray(d.tracks)) {
-          setTracks(d.tracks);
-          void writeCache('tracks', d.tracks);
-        }
+      if (!res.ok) return false;
+      const d = (await res.json()) as { tracks?: Track[] };
+      if (Array.isArray(d.tracks)) {
+        setTracks(d.tracks);
+        void writeCache('tracks', d.tracks);
+        return true;
       }
-    } catch { /* ignore */ }
+      return false;
+    } catch {
+      // Report failure instead of letting pull-to-refresh claim success.
+      return false;
+    }
   }, []);
 
   const loadCatalogue = useCallback(async () => {

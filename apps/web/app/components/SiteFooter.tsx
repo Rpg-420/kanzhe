@@ -3,10 +3,12 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useBranding } from './BrandingProvider';
+import { useLocale } from '../i18n';
 
 export function SiteFooter() {
   const pathname = usePathname() ?? '/';
   const b = useBranding();
+  const { t: tr } = useLocale();
 
   // Keep embed, car mode, and admin shell focused without footer clutter.
   if (pathname.startsWith('/embed') || pathname.startsWith('/car') || pathname.startsWith('/admin')) {
@@ -38,7 +40,7 @@ export function SiteFooter() {
     >
       <div>
         <strong style={{ color: 'var(--fg)' }}>{b.brandName}</strong>
-        {b.footerText ? ` — ${b.footerText}` : ''}
+        {b.footerText ? ` · ${b.footerText}` : ''}
       </div>
       <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
         <Link href="/archive" style={{ color: 'var(--muted)' }}>آرشیو</Link>
@@ -55,7 +57,7 @@ export function SiteFooter() {
             fontSize: 11.5,
           }}
         >
-          دانلود اپلیکیشن اندروید
+          {tr('downloadAndroidApp')}
         </a>
         {socials.map((s) => (
           <a key={s.key} href={s.href} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>

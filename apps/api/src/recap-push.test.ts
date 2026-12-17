@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recapMonthWindow, recapSentKey, truncateMessage, pushMonthlyRecaps } from './recap-push';
+import { recapMonthWindow, recapSentKey, truncateMessage, pushMonthlyRecaps, claimRecapMonth } from './recap-push';
 import { prisma } from './db';
 
 test('recapSentKey is stable per month key', () => {
@@ -31,9 +31,10 @@ test('an existing monthly claim wins atomically before any delivery', async () =
     findUnique: async () => null,
     create: async () => { throw Object.assign(new Error('claimed'), { code: 'P2002' }); },
   });
-  Object.assign(prisma.telegramLink, { findMany: async () => [{ chatId: 'chat-1' }] });
+  Object.assign(prisma.telegramLink, { findMany: async () => [{ chatId: 'chat-1', userId: 'u1' }] });
   Object.assign(prisma.playEvent, {
     findMany: async () => [{
+      userId: 'u1',
       trackId: 'track-1',
       playedAt: new Date('2026-11-15T12:00:00.000Z'),
       track: { title: 'Track', artistName: 'Artist', duration: 180 },
@@ -57,24 +58,53 @@ test('an existing monthly claim wins atomically before any delivery', async () =
   }
 });
 
-test('the recap window follows the local calendar month', () => {
-  // Local Sept 1st, 00:30 in Tehran is Aug 31st in UTC. The window used to start
-  // at the UTC 1st (03:30 Tehran), so this month's earliest plays fell outside it.
-  const justPastMidnight = new Date(2026, 8, 1, 0, 30);
-  const window = recapMonthWindow(justPastMidnight);
-  assert.equal(window.month, '2026-09');
-  assert.equal(window.start.getFullYear(), 2026);
-  assert.equal(window.start.getMonth(), 8);
-  assert.equal(window.start.getDate(), 1);
-  assert.equal(window.start.getHours(), 0);
-  assert.equal(window.end.getMonth(), 9);
-  assert.equal(window.end.getDate(), 1);
-  assert.ok(window.start.getTime() < justPastMidnight.getTime());
-  // The window is half-open: the 1st of next month belongs to the next recap.
-  assert.ok(window.end.getTime() > justPastMidnight.getTime());
-  // A year boundary rolls over correctly (Dey 1405 → Farvardin 1406).
-  const jan = recapMonthWindow(new Date(2026, 0, 15, 10, 0));
-  assert.equal(jan.month, '2026-01');
-  assert.equal(jan.end.getFullYear(), 2026);
-  assert.equal(jan.end.getMonth(), 1);
+test('a stale sending claim is reclaimed conditionally; a fresh one blocks', async () => {
+  const originals = {
+    create: prisma.config.create,
+    findUnique: prisma.config.findUnique,
+    updateMany: prisma.config.updateMany,
+  };
+  let updates = 0;
+  Object.assign(prisma.config, {
+    create: async () => { throw Object.assign(new Error('exists'), { code: 'P2002' }); },
+    findUnique: async () => ({ value: 'sending:old', updatedAt: new Date('2026-01-01T00:00:00Z') }),
+    updateMany: async () => { updates += 1; return { count: 1 }; },
+  });
+  try {
+    const claim = await claimRecapMonth('2026-11', Date.parse('2026-01-01T01:00:00Z'));
+    assert.ok(claim?.startsWith('sending:'));
+    assert.equal(updates, 1);
+
+    Object.assign(prisma.config, {
+      findUnique: async () => ({ value: 'sending:new', updatedAt: new Date('2026-01-01T00:55:00Z') }),
+    });
+    updates = 0;
+    const blocked = await claimRecapMonth('2026-11', Date.parse('2026-01-01T01:00:00Z'));
+    assert.equal(blocked, null);
+    assert.equal(updates, 0);
+  } finally {
+    Object.assign(prisma.config, originals);
+  }
+});
+
+test('recapMonthWindow starts at local midnight in Asia/Tehran', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = 'Asia/Tehran';
+    const localMidnight = new Date(2026, 8, 1, 0, 0, 0);
+    const window = recapMonthWindow(localMidnight);
+    assert.equal(window.month, '2026-09');
+    assert.equal(window.start.getTime(), localMidnight.getTime());
+    assert.equal(window.start.toISOString(), '2026-08-31T20:30:00.000Z');
+    assert.equal(window.end.toISOString(), '2026-09-30T20:30:00.000Z');
+    // The instant 30 minutes after local midnight belongs to September.
+    const localJustAfter = new Date(2026, 8, 1, 0, 30);
+    const recapped = recapMonthWindow(localJustAfter);
+    assert.equal(recapped.month, '2026-09');
+    assert.ok(recapped.start.getTime() < localJustAfter.getTime());
+    assert.ok(recapped.end.getTime() > localJustAfter.getTime());
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
 });

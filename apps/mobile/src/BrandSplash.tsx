@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { useAppTheme } from './theme';
+import { useReducedMotion } from './ui/reduced-motion';
 
 // Metro resolves image assets at build time and only understands `require`:
 // an `import` here would ship a broken bundle, not a lint fix.
@@ -23,7 +24,13 @@ const OUT_MS = 320;
 
 export function BrandSplash({ onDone }: { onDone: () => void }) {
   const { theme } = useAppTheme();
+  const reduceMotion = useReducedMotion();
   const [gone, setGone] = useState(false);
+  // The parent re-renders for unrelated state every few hundred ms; a new
+  // `onDone` identity per render used to re-run the effect and restart the
+  // splash. Keep the latest callback in a ref and key the effect on motion only.
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
 
   const overlay = useRef(new Animated.Value(1)).current;
   const logoScale = useRef(new Animated.Value(0.78)).current;
@@ -39,6 +46,13 @@ export function BrandSplash({ onDone }: { onDone: () => void }) {
   const accent = theme.accent;
 
   useEffect(() => {
+    if (reduceMotion) {
+      const still = setTimeout(() => {
+        setGone(true);
+        onDoneRef.current();
+      }, 250);
+      return () => clearTimeout(still);
+    }
     const ring = (v: Animated.Value, delay: number) =>
       Animated.loop(
         Animated.sequence([
@@ -94,12 +108,12 @@ export function BrandSplash({ onDone }: { onDone: () => void }) {
       Animated.timing(overlay, { toValue: 0, duration: OUT_MS, easing: Easing.in(Easing.quad), useNativeDriver: true })
         .start(() => {
           setGone(true);
-          onDone();
+          onDoneRef.current();
         });
     }, HOLD_MS);
 
     return () => clearTimeout(timer);
-  }, [overlay, logoScale, logoOpacity, glow, wordY, wordOpacity, barOpacity, ringA, ringB, bars, onDone]);
+  }, [overlay, logoScale, logoOpacity, glow, wordY, wordOpacity, barOpacity, ringA, ringB, bars, reduceMotion]);
 
   if (gone) return null;
 

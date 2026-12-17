@@ -8,7 +8,9 @@
  * buckets. The panel is presentation only; the API enforces `analytics:read`.
  * The refresh button re-runs the same read via `useResource.retry()`.
  */
+import { useState } from 'react';
 import { useLocale } from '../../i18n';
+import { IconRefresh } from '../../components/Icons';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
@@ -58,6 +60,9 @@ export default function MetricsPage() {
   const allowed = canRead('analytics');
   const res = useResource<MetricsDashboard>(allowed ? '/admin/metrics/dashboard' : null);
   const data = res.data;
+  const [counterLimit, setCounterLimit] = useState(50);
+  const counters = data?.counters ?? [];
+  const visibleCounters = counters.slice(0, counterLimit);
   const series = data?.byDay ?? [];
   const chartMax = Math.max(...series.map((point) => point.plays), 1);
   const noPlays = series.every((point) => point.plays === 0);
@@ -85,7 +90,7 @@ export default function MetricsPage() {
               title={tr('retryAction')}
               aria-label={tr('retryAction')}
             >
-              ↻ {tr('retryAction')}
+              <IconRefresh size={14} /> {tr('retryAction')}
             </button>
           )}
         >
@@ -124,7 +129,7 @@ export default function MetricsPage() {
           {noPlays && <p style={muted}>{tr('analyticsNoData')}</p>}
 
           <h3 style={h3}>{tr('adminNavMetrics')}</h3>
-          {data.counters.length === 0 ? (
+          {counters.length === 0 ? (
             <p style={muted}>{tr('analyticsNoData')}</p>
           ) : (
                         <div className="adm-table-wrap">
@@ -132,13 +137,13 @@ export default function MetricsPage() {
               <caption style={srOnly}>{tr('adminNavMetrics')}</caption>
               <thead>
                 <tr>
-                  <th style={th}>{tr('colName')}</th>
-                  <th style={th}>{tr('colItems')}</th>
-                  <th style={th}>{tr('colMessage')}</th>
+                  <th scope="col" style={th}>{tr('colName')}</th>
+                  <th scope="col" style={th}>{tr('colItems')}</th>
+                  <th scope="col" style={th}>{tr('colMessage')}</th>
                 </tr>
               </thead>
               <tbody>
-                {data.counters.map((counter) => {
+                {visibleCounters.map((counter) => {
                   const labels = Object.entries(counter.byLabel).sort(([a], [b]) => a.localeCompare(b));
                   return (
                     <tr key={counter.name}>
@@ -167,6 +172,17 @@ export default function MetricsPage() {
                 })}
               </tbody>
             </table>
+            </div>
+          )}
+          {counters.length > visibleCounters.length && (
+            <div style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                style={btnGhost}
+                onClick={() => setCounterLimit((n) => n + 50)}
+              >
+                {tr('loadMore')}
+              </button>
             </div>
           )}
         </AdminSection>

@@ -95,15 +95,23 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
       select: { id: true, title: true, streamUrl: true },
     });
     const self = `http://127.0.0.1:${process.env.PORT ?? '4001'}`;
+    const WARM_REQUEST_BUDGET_MS = 90_000;
+    const startedAt = Date.now();
     let warmed = 0;
+    let processed = 0;
     const failed: string[] = [];
     // Sequential on purpose: YouTube bot-checks a burst of resolves, and the
-    // whole point is to fill the cache quietly between plays.
+    // whole point is to fill the cache quietly between plays. A hard wall-clock
+    // budget keeps one request from occupying the API for 40 × 75 s.
     for (const row of rows) {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed >= WARM_REQUEST_BUDGET_MS) break;
+      processed += 1;
       try {
+        const remaining = Math.max(1_000, WARM_REQUEST_BUDGET_MS - elapsed);
         const res = await fetch(`${self}${row.streamUrl}`, {
           headers: { Range: 'bytes=0-65535' },
-          signal: AbortSignal.timeout(75_000),
+          signal: AbortSignal.timeout(Math.min(75_000, remaining)),
         });
         await res.body?.cancel().catch(() => undefined);
         if (res.ok || res.status === 206) warmed += 1;
@@ -111,10 +119,12 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
       } catch {
         failed.push(row.id);
       }
-      await new Promise((r) => setTimeout(r, 700));
+      if (Date.now() - startedAt + 700 < WARM_REQUEST_BUDGET_MS) {
+        await new Promise((r) => setTimeout(r, 700));
+      }
     }
-    await auditFromReq(req, 'streams.warm', { type: 'track' }, undefined, { requested: take, warmed });
-    return { ok: true, requested: take, warmed, failed };
+    await auditFromReq(req, 'streams.warm', { type: 'track' }, undefined, { requested: take, processed, warmed });
+    return { ok: true, requested: take, processed, warmed, failed, skipped: rows.length - processed };
   });
 
 
@@ -274,9 +284,16 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
       select: { id: true, title: true, artistName: true, albumTitle: true, coverUrl: true, duration: true },
     });
 
+    const ENRICH_BATCH_BUDGET_MS = 60_000;
+    const startedAt = Date.now();
+    let scanned = 0;
     let updated = 0;
     for (const track of candidates) {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed >= ENRICH_BATCH_BUDGET_MS) break;
+      scanned += 1;
       try {
+        const remaining = Math.max(1_000, ENRICH_BATCH_BUDGET_MS - elapsed);
         const patch: Record<string, unknown> = {};
         const needsCover = !track.coverUrl || track.coverUrl === '/icon.svg' || track.coverUrl.startsWith('http');
         if (needsCover) {
@@ -284,13 +301,15 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
             track.coverUrl && track.coverUrl.startsWith('http') ? track.coverUrl : null,
             track.artistName,
             track.title,
-            6000,
+            Math.min(6000, remaining),
           );
           if (mirrored) patch.coverUrl = mirrored;
         }
         if (!track.albumTitle || !track.duration || track.duration === 0) {
           const q = encodeURIComponent(`${track.artistName} ${track.title}`);
-          const res = await fetch(`https://api.deezer.com/search?q=${q}&limit=1`, { signal: AbortSignal.timeout(5000) });
+          const res = await fetch(`https://api.deezer.com/search?q=${q}&limit=1`, {
+            signal: AbortSignal.timeout(Math.min(5000, Math.max(1_000, ENRICH_BATCH_BUDGET_MS - (Date.now() - startedAt)))),
+          });
           if (res.ok) {
             const json = (await res.json()) as {
               data?: Array<{ duration?: number; album?: { title?: string } }>;
@@ -313,10 +332,11 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
     }
 
     await auditFromReq(req, 'metadata.enrich_batch', { type: 'system', id: 'metadata' }, undefined, {
-      scanned: candidates.length,
+      scanned,
+      skipped: candidates.length - scanned,
       updated,
     });
 
-    return { scanned: candidates.length, updated };
+    return { scanned, updated };
   });
 }

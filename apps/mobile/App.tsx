@@ -562,6 +562,39 @@ export default function App() {
   positionStoreRef.current = position;
   seekToFnRef.current = seekTo;
 
+  // Stable handlers for the memoized NowPlayingModal: inline arrows here made
+  // every App render (theme, toast, catalogue) re-render the whole sheet.
+  const closeNowPlayingModal = useCallback(() => setShowNowPlayingModal(false), []);
+  const openNowPlayingModal = useCallback(() => setShowNowPlayingModal(true), []);
+  const handleSeekBy = useCallback((seconds: number) => { void seekBy(seconds); }, [seekBy]);
+  const handleSeekTo = useCallback((ms: number) => { void seekTo(ms); }, [seekTo]);
+  const handleSetRate = useCallback((rate: number) => { void setRate(rate); }, [setRate]);
+  const handleSetVolume = useCallback((vol: number) => { void setVolume(vol); }, [setVolume]);
+  const handleSleepDuck = useCallback((vol: number) => { void duckVolume(vol); }, [duckVolume]);
+  const handleSleepRestore = useCallback(() => { void restoreVolume(); }, [restoreVolume]);
+  const handleToggleLike = useCallback(() => {
+    // A podcast episode (`pod-<uuid>`) is not a catalogue track, so the
+    // likes route would only 404; nothing to like.
+    if (!current || current.id.startsWith('pod-')) return;
+    const isLiked = likedIds.includes(current.id);
+    setLikedIds((prev) => (isLiked ? prev.filter((id) => id !== current.id) : [...prev, current.id]));
+    void queueOrSend({
+      key: `${isLiked ? 'unlike' : 'like'}:${current.id}`,
+      path: `/api/v1/tracks/${encodeURIComponent(current.id)}/like`,
+      method: isLiked ? 'DELETE' : 'POST',
+      headers: authHeaders(),
+    });
+  }, [current, likedIds, setLikedIds, queueOrSend, authHeaders]);
+  const handleOpenArtist = useCallback(
+    (artistName: string, artistId?: string | null) => setDetailTarget({ kind: 'artist', artistName, artistId }),
+    [],
+  );
+  const handleOpenAlbum = useCallback(
+    (artistName: string, albumTitle: string) => setDetailTarget({ kind: 'album', artistName, albumTitle }),
+    [],
+  );
+  const handleToggleStopAfterTrack = useCallback(() => setStopAfterTrack((v) => !v), []);
+
   useDeepLinks({
     engine,
     tracksRef,
@@ -835,25 +868,13 @@ export default function App() {
                 onNext={playNext}
                 onPrev={playPrev}
                 onResume={resumePlayback}
-                onPressBar={() => setShowNowPlayingModal(true)}
-                onToggleLike={() => {
-                  // A podcast episode (`pod-<uuid>`) is not a catalogue track, so the
-                  // likes route would only 404; nothing to like.
-                  if (current.id.startsWith('pod-')) return;
-                  const isLiked = likedIds.includes(current.id);
-                  setLikedIds((prev) => (isLiked ? prev.filter((id) => id !== current.id) : [...prev, current.id]));
-                  void queueOrSend({
-                    key: `${isLiked ? 'unlike' : 'like'}:${current.id}`,
-                    path: `/api/v1/tracks/${encodeURIComponent(current.id)}/like`,
-                    method: isLiked ? 'DELETE' : 'POST',
-                    headers: authHeaders(),
-                  });
-                }}
+                onPressBar={openNowPlayingModal}
+                onToggleLike={handleToggleLike}
               />
               <NowPlayingModal
                 onResume={resumePlayback}
                 visible={showNowPlayingModal}
-                onClose={() => setShowNowPlayingModal(false)}
+                onClose={closeNowPlayingModal}
                 track={current}
                 playing={player.playing}
                 shuffle={player.shuffle}
@@ -863,34 +884,22 @@ export default function App() {
                 position={position}
                 buffering={buffering}
                 coverUri={currentCoverUri}
-                onSeekBy={(seconds) => { void seekBy(seconds); }}
-                onSeekTo={(ms) => { void seekTo(ms); }}
+                onSeekBy={handleSeekBy}
+                onSeekTo={handleSeekTo}
                 onNext={playNext}
                 onPrev={playPrev}
-                onSetRate={(rate) => { void setRate(rate); }}
-                onSetVolume={(vol) => { void setVolume(vol); }}
-                onSleepDuck={(vol) => { void duckVolume(vol); }}
-                onSleepRestore={() => { void restoreVolume(); }}
-                onToggleLike={() => {
-                  // A podcast episode (`pod-<uuid>`) is not a catalogue track, so the
-                  // likes route would only 404; nothing to like.
-                  if (current.id.startsWith('pod-')) return;
-                  const isLiked = likedIds.includes(current.id);
-                  setLikedIds((prev) => (isLiked ? prev.filter((id) => id !== current.id) : [...prev, current.id]));
-                  void queueOrSend({
-                    key: `${isLiked ? 'unlike' : 'like'}:${current.id}`,
-                    path: `/api/v1/tracks/${encodeURIComponent(current.id)}/like`,
-                    method: isLiked ? 'DELETE' : 'POST',
-                    headers: authHeaders(),
-                  });
-                }}
-                onOpenArtist={(artistName, artistId) => setDetailTarget({ kind: 'artist', artistName, artistId })}
-                onOpenAlbum={(artistName, albumTitle) => setDetailTarget({ kind: 'album', artistName, albumTitle })}
+                onSetRate={handleSetRate}
+                onSetVolume={handleSetVolume}
+                onSleepDuck={handleSleepDuck}
+                onSleepRestore={handleSleepRestore}
+                onToggleLike={handleToggleLike}
+                onOpenArtist={handleOpenArtist}
+                onOpenAlbum={handleOpenAlbum}
                 trackById={trackById}
                 playlists={playlists}
                 authHeaders={authHeaders}
                 stopAfterTrack={stopAfterTrack}
-                onToggleStopAfterTrack={() => setStopAfterTrack((v) => !v)}
+                onToggleStopAfterTrack={handleToggleStopAfterTrack}
                 onAnnounce={setMsg}
               />
             </>

@@ -8,6 +8,8 @@ import { csvCell } from './lib';
 
 /** Settings key for the audit retention window (days; 0 = keep forever). */
 export const AUDIT_RETENTION_KEY = 'auditRetentionDays';
+/** Upper bound (~100 years): larger values overflow Date maths and 500. */
+export const MAX_RETENTION_DAYS = 36500;
 
 /** Shared by audit and data-retention writes: blank, null and fractions are invalid. */
 export function validateRetentionDays(raw: unknown): { ok: true; days: number } | { ok: false; error: string } {
@@ -16,6 +18,9 @@ export function validateRetentionDays(raw: unknown): { ok: true; days: number } 
   const days = Number(raw);
   if (!Number.isFinite(days) || days < 0 || !Number.isInteger(days)) {
     return { ok: false, error: 'days باید عددی صحیح و ≥ ۰ باشد.' };
+  }
+  if (days > MAX_RETENTION_DAYS) {
+    return { ok: false, error: `days نباید بیشتر از ${MAX_RETENTION_DAYS} باشد.` };
   }
   return { ok: true, days };
 }
@@ -141,7 +146,9 @@ export async function auditFromReq(
  */
 export async function purgeOldAudit(days: number): Promise<number> {
   if (!Number.isFinite(days) || days <= 0) return 0;
-  const cutoff = new Date(Date.now() - days * 86_400_000);
+  const safeDays = Math.min(days, MAX_RETENTION_DAYS);
+  const cutoff = new Date(Date.now() - safeDays * 86_400_000);
+  if (Number.isNaN(cutoff.getTime())) return 0;
   const res = await prisma.auditLog.deleteMany({ where: { createdAt: { lt: cutoff } } });
   return res.count;
 }

@@ -76,7 +76,7 @@ export function LiveUpdates() {
         fontWeight: 700,
         fontSize: 13,
         cursor: 'pointer',
-        boxShadow: '0 8px 24px rgba(0,0,0,.35)',
+        boxShadow: 'var(--shadow-card)',
       }}
       aria-live="polite"
       aria-busy={refreshing}

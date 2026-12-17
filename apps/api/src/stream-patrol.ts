@@ -45,7 +45,9 @@ export interface PatrolResult {
   results: PatrolRow[];
 }
 
-const LOCAL_PREFIXES = ['/api/v1/media/', '/media/'];
+// Must match stream.ts's LOCAL_MEDIA_PREFIX: stream.ts answers 403 for any
+// other root-relative target (including legacy `/media/...` rows).
+export const LOCAL_PREFIXES = ['/api/v1/media/'];
 const RESOLVER_PREFIX = '/api/v1/discover/';
 
 /** The direct URL behind a resolver path, when the cache already knows one. */
@@ -148,6 +150,7 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
           if (!(await probeStreamDetails(match.streamUrl).catch(() => null))?.ok) continue;
           const candidateSourceId = `${sourceIdPrefix('JIOSAAVN')}-${match.id}`;
           const conflict = await prisma.track.findUnique({ where: { sourceId: candidateSourceId }, select: { id: true } });
+          if (conflict && conflict.id !== track.id) continue;
           await prisma.track
             .update({
               where: { id: track.id },
@@ -158,7 +161,7 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
                 duration: match.duration || track.duration,
                 qualityBitrate: match.bitrate || track.qualityBitrate,
                 source: 'JIOSAAVN',
-                ...(conflict && conflict.id !== track.id ? {} : { sourceId: candidateSourceId }),
+                sourceId: candidateSourceId,
               },
             })
             .catch(() => {});

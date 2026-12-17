@@ -11,14 +11,17 @@
  */
 import { useLocale } from '../i18n';
 
-const APK = 'https://kanzhe.ir/downloads/jamio-mobile.apk';
-const APK_32 = 'https://edge14.425015.ir.cdn.ir/downloads/jamio-mobile-v7a.apk';
+// Both APKs live under the same release directory so a release never points
+// one architecture at an unrelated mirror.
+const APK_BASE = 'https://kanzhe.ir/downloads';
+const APK = `${APK_BASE}/jamio-mobile.apk`;
+const APK_32 = `${APK_BASE}/jamio-mobile-v7a.apk`;
 
 export default function InstallPage() {
   const { t } = useLocale();
 
   return (
-    <main style={{ maxWidth: 820, margin: '0 auto', padding: '32px 20px 72px' }}>
+    <main id="main" style={{ maxWidth: 820, margin: '0 auto', padding: '32px 20px 72px' }}>
       <h1 style={{ fontSize: 26, marginBottom: 6 }}>نصب کانژه</h1>
       <p style={{ color: 'var(--muted)', marginTop: 0 }}>
         دو راه دارید: نصب سبک بدون هیچ هشدار (وب‌اپ)، یا اپ کامل اندروید که امکانات بیشتری دارد.
@@ -47,8 +50,8 @@ export default function InstallPage() {
           را نصب کنید.
         </p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '14px 0' }}>
-          <a href={APK} style={primary}>دریافت APK (۶۴ بیتی)</a>
-          <a href={APK_32} style={secondary}>نسخهٔ ۳۲ بیتی</a>
+          <a href={APK} download style={primary}>دریافت APK (۶۴ بیتی)</a>
+          <a href={APK_32} download style={secondary}>نسخهٔ ۳۲ بیتی</a>
         </div>
         <ol style={list}>
           <li>فایل را دانلود کنید و روی آن بزنید.</li>

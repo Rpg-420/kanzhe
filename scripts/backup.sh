@@ -34,10 +34,12 @@ fi
 echo "→ checksums"
 ( cd "$OUT" && shasum -a 256 jamio-*-"$STAMP".* > "jamio-$STAMP.sha256" 2>/dev/null || sha256sum jamio-*-"$STAMP".* > "jamio-$STAMP.sha256" )
 
-# Keep the last N archives; anything older is deleted oldest-first.
+# Keep the last N archives; anything older is deleted oldest-first (the db
+# dump, its media archive and the per-stamp checksum file together).
 ls -1t "$OUT"/jamio-db-*.sql.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
   echo "  pruning $(basename "$old")"
-  rm -f "$old" "${old/jamio-db-/jamio-media-}" || true
+  stamp="${old##*/jamio-db-}"; stamp="${stamp%.sql.gz}"
+  rm -f "$old" "${old/jamio-db-/jamio-media-}" "$OUT/jamio-$stamp.sha256" || true
 done
 
 echo "done → $OUT"

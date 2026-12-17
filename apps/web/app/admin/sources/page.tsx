@@ -51,7 +51,7 @@ interface ExternalResultItem {
 }
 
 export default function SourcesPage() {
-  const { t: tr, num, dateTime, locale } = useLocale();
+  const { t: tr, num, dateTime, locale, dir } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
   const allowed = canRead('sources');
   const res = useResource<{ sources?: SourceRow[]; recentJobs?: JobRow[] }>(allowed ? '/admin/sources' : null);
@@ -100,10 +100,11 @@ export default function SourcesPage() {
   const [albumResults, setAlbumResults] = useState<Array<{ id: string; title: string; artist: string; trackCount?: number; source: string; coverUrl?: string }>>([]);
 
   useEffect(() => {
+    if (!allowed) return;
     void adminRequest<{ genres?: Array<{ id: string; fa: string; en: string; pages: number; catalogCount: number }> }>(
       '/discover/genres',
     ).then((out) => { if (out.ok && out.data?.genres) setGenreCatalog(out.data.genres); });
-  }, []);
+  }, [allowed]);
 
   const sources = res.data?.sources ?? [];
   const jobs = res.data?.recentJobs ?? [];
@@ -315,11 +316,14 @@ export default function SourcesPage() {
   }
 
   async function toggleSource(key: string, enabled: boolean) {
+    if (busy === `toggle-${key}`) return;
+    setBusy(`toggle-${key}`);
     setMsg('');
     const out = await adminRequest(`/admin/source-config/${key}`, { method: 'POST', body: { enabled } });
+    setBusy('');
     setMsg(out.ok
       ? tr('msgSourceToggled', { key, state: enabled ? tr('enabled') : tr('disabled') })
-      : (out.error ?? tr('error')));
+      : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
@@ -329,11 +333,18 @@ export default function SourcesPage() {
     const out = await adminRequest(`/admin/sources/breakers/${key}/reset`, { method: 'POST' });
     setBusy('');
     setMsg(out.ok
-      ? tr('msgFormOk', { label: `${key}: circuit` })
-      : (out.error ?? tr('error')));
+      ? tr('msgFormOk', { label: `قطع‌کنندهٔ ${key}` })
+      : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     breakers.retry();
     res.retry();
   }
+
+  const breakerLabel = (state: BreakerState | undefined) => {
+    if (state === 'open') return 'باز';
+    if (state === 'half-open') return 'نیمه‌باز';
+    if (state === 'closed') return 'بسته';
+    return tr('dash');
+  };
 
   return (
     <AdminGate allow={allowed}>
@@ -373,18 +384,12 @@ export default function SourcesPage() {
                       })}
                     </div>
                     <div style={{ ...muted, fontSize: 12 }}>
-                      {'Circuit: '}
+                      {'قطع‌کننده: '}
                       <span style={{
                         color: breakerRows[s.key]?.state === 'closed' ? 'var(--accent)' : breakerRows[s.key] ? 'var(--warning)' : 'var(--muted)',
                         fontWeight: breakerRows[s.key]?.state === 'closed' ? undefined : 700,
                       }}>
-                        {breakerRows[s.key]?.state === 'open'
-                          ? `${tr('disabled')} (open)`
-                          : breakerRows[s.key]?.state === 'half-open'
-                            ? 'half-open'
-                            : breakerRows[s.key]
-                              ? breakerRows[s.key].state
-                              : tr('dash')}
+                        {breakerLabel(breakerRows[s.key]?.state)}
                         {(breakerRows[s.key]?.failures ?? 0) > 0
                           ? ` · ${num(breakerRows[s.key]?.failures ?? 0)} ${tr('colError')}`
                           : ''}
@@ -393,7 +398,7 @@ export default function SourcesPage() {
                   </div>
                   {canWrite('sources') && (
                     <>
-                      <button style={btnGhost} onClick={() => void toggleSource(s.key, !s.enabled)}>
+                      <button style={btnGhost} disabled={busy === `toggle-${s.key}`} onClick={() => void toggleSource(s.key, !s.enabled)}>
                         {s.enabled ? tr('disableSource') : tr('enableSource')}
                       </button>
                       {breakerRows[s.key] && (
@@ -402,7 +407,7 @@ export default function SourcesPage() {
                           disabled={busy === `breaker-${s.key}`}
                           onClick={() => void resetBreaker(s.key)}
                         >
-                          {busy === `breaker-${s.key}` ? tr('loading') : 'Reset circuit'}
+                          {busy === `breaker-${s.key}` ? tr('loading') : 'بازنشانی قطع‌کننده'}
                         </button>
                       )}
                       <button style={btn} disabled={busy === s.key || !s.enabled} onClick={() => void runSource(s.key)}>
@@ -445,7 +450,9 @@ export default function SourcesPage() {
           <AdminSection title={tr('rateLimitsTitle')}>
             <p style={{ ...muted, marginTop: 0 }}>{tr('rateLimitsCaption')}</p>
             <ResourceMessage status={health.status} error={health.error} retry={health.retry} />
-            {health.status === 'loading' && health.data === null && <p style={muted}>{tr('loading')}</p>}
+            {health.status === 'loading' && health.data === null && (
+              <div className="adm-skeleton" style={{ height: 140, borderRadius: 12 }} />
+            )}
             {health.data !== null && (
                             <div className="adm-table-wrap">
 <table style={table} aria-labelledby="rate-limits-caption">
@@ -463,7 +470,7 @@ export default function SourcesPage() {
                     const throttled = s.throttled24h > 0;
                     const lastRun = s.lastRunAt ? relativeTime(s.lastRunAt, localeTag(locale), now) : null;
                     return (
-                      <tr key={s.key} style={throttled ? { background: 'rgba(232,163,61,.08)' } : undefined}>
+                      <tr key={s.key} style={throttled ? { background: 'color-mix(in srgb, var(--warning) 10%, transparent)' } : undefined}>
                         <td style={td}>{s.label}</td>
                         <td style={td}>
                           {lastRun ?? tr('dash')}
@@ -526,6 +533,7 @@ export default function SourcesPage() {
 
                 <div
                   style={{
+                    position: 'relative',
                     height: 8,
                     background: 'var(--border)',
                     borderRadius: 4,
@@ -534,11 +542,14 @@ export default function SourcesPage() {
                 >
                   <div
                     style={{
-                      height: '100%',
-                      width: `${healthData.healthPercent}%`,
+                      position: 'absolute',
+                      insetBlock: 0,
+                      insetInlineStart: 0,
+                      width: '100%',
+                      transform: `scaleX(${Math.min(100, Math.max(0, healthData.healthPercent)) / 100})`,
+                      transformOrigin: dir === 'rtl' ? '100% 50%' : '0 50%',
                       background: healthData.healthPercent > 80 ? 'var(--accent)' : 'var(--warning)',
-                      borderRadius: 4,
-                      transition: 'width 0.3s ease',
+                      transition: 'transform 0.3s ease',
                     }}
                   />
                 </div>
@@ -748,20 +759,31 @@ export default function SourcesPage() {
                     })}
                   </div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      style={btnGhost}
-                      disabled={busy !== ''}
-                      title="ترک‌های resolver را در پس‌زمینه حل و کش کن تا اولین پخش سریع باشد"
-                      onClick={async () => {
-                        setBusy('warm');
-                        const out = await adminRequest<{ warmed?: number; requested?: number }>('/admin/streams/warm', { method: 'POST', body: { limit: 10 } });
-                        setBusy('');
-                        setMsg(out.ok && out.data ? `${num(out.data.warmed ?? 0)} ترک گرم شد` : (out.error ?? tr('error')));
-                      }}
-                    >
-                      گرم‌کردن استریم‌های resolver
-                    </button>
+                    {canWrite('ingest') && (
+                      <button
+                        type="button"
+                        style={btnGhost}
+                        disabled={busy !== ''}
+                        title="ترک‌های resolver را در پس‌زمینه حل و کش کن تا اولین پخش سریع باشد"
+                        onClick={async () => {
+                          setBusy('warm');
+                          const out = await adminRequest<{
+                            warmed?: number;
+                            requested?: number;
+                            processed?: number;
+                            skipped?: number;
+                          }>('/admin/streams/warm', { method: 'POST', body: { limit: 10 } });
+                          setBusy('');
+                          setMsg(out.ok && out.data
+                            ? `${num(out.data.warmed ?? 0)} ترک گرم شد`
+                              + (out.data.processed !== undefined ? ` · ${num(out.data.processed)} پردازش` : '')
+                              + (out.data.skipped ? ` · ${num(out.data.skipped)} ردشده` : '')
+                            : (out.error ?? tr('error')), out.ok && out.data ? 'ok' : 'error');
+                        }}
+                      >
+                        گرم‌کردن استریم‌های resolver
+                      </button>
+                    )}
                     <button type="button" style={btnGhost} disabled={playlistsBusy} onClick={() => void searchGenrePlaylists()}>
                       {playlistsBusy ? 'در حال جستجو…' : 'جستجوی پلی‌لیست‌های این ژانر'}
                     </button>
@@ -1065,14 +1087,16 @@ export default function SourcesPage() {
                 </ul>
               )}
 
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <button style={btnGhost} type="button" disabled={busy !== ''} onClick={() => void refreshSmartPlaylistsWeb()}>
-                  ساخت / به‌روزرسانی پلی‌لیست‌های هوشمند
-                </button>
-                <button style={btnGhost} type="button" disabled={busy !== ''} onClick={() => void backfillLyricsWeb()}>
-                  تکمیل خودکار متن همگام (LRCLIB)
-                </button>
-              </div>
+              {canWrite('tracks') && (
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <button style={btnGhost} type="button" disabled={busy !== ''} onClick={() => void refreshSmartPlaylistsWeb()}>
+                    ساخت / به‌روزرسانی پلی‌لیست‌های هوشمند
+                  </button>
+                  <button style={btnGhost} type="button" disabled={busy !== ''} onClick={() => void backfillLyricsWeb()}>
+                    تکمیل خودکار متن همگام (LRCLIB)
+                  </button>
+                </div>
+              )}
             </div>
           </AdminSection>
         </>

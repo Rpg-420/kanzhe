@@ -261,7 +261,7 @@ const menu: React.CSSProperties = {
   background: 'var(--card)',
   border: '1px solid var(--border)',
   borderRadius: 10,
-  boxShadow: '0 12px 32px rgba(0, 0, 0, 0.35)',
+  boxShadow: 'var(--shadow-card)',
   overflow: 'hidden',
 };
 const menuTitle: React.CSSProperties = { fontSize: 11, color: 'var(--muted)', padding: '8px 12px 4px' };

@@ -21,7 +21,7 @@ import {
   TOTP_PERIOD_SECONDS,
   buildOtpauthUri,
   generateTotpSecret,
-  verifyTotp,
+  matchTotpStep,
 } from './totp';
 
 export const ACCOUNT_EXPORT_VERSION = 1;
@@ -201,19 +201,36 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
 
+    const current = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { totpEnabled: true },
+    });
+    if (!current) return reply.code(401).send({ error: 'unauthenticated' });
+    // Replacing the seed of an already-enabled 2FA is as sensitive as disabling
+    // it: a stolen session could swap the secret and then confirm their own
+    // code. Require the password or a current code first in that case.
+    if (current.totpEnabled && !(await requireStepUp(user.id, req.body))) {
+      return reply.code(403).send({
+        error: 'برای تغییر تنظیمات دو مرحله‌ای، رمز عبور یا کد فعلی لازم است.',
+        stepUpRequired: true,
+      });
+    }
+
     const secret = generateTotpSecret();
     await prisma.user.update({
       where: { id: user.id },
       // Stored sealed, returned in the clear below: the response is the one and
-      // only time the user needs the raw secret, the column does not.
-      data: { totpSecret: sealSecret(secret), totpEnabled: false },
+      // only time the user needs the raw secret, the column does not. Never
+      // clear totpEnabled here — an existing enrolment stays active until the
+      // new secret is confirmed, so a setup call cannot weaken 2FA.
+      data: { totpSecret: sealSecret(secret), totpLastStep: null },
     });
     return {
       otpauthUri: buildOtpauthUri(secret, { issuer: ISSUER, accountName: user.email }),
       // Plaintext secret is shown once so it can be typed into an app that
       // cannot scan the URI; it is the user's own newly generated secret.
       secret,
-      enabled: false,
+      enabled: current.totpEnabled,
       digits: TOTP_DIGITS,
       period: TOTP_PERIOD_SECONDS,
     };
@@ -226,13 +243,23 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     if (typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) {
       return reply.code(400).send({ error: 'کد شش رقمی لازم است' });
     }
-    const record = await prisma.user.findUnique({ where: { id: user.id }, select: { totpSecret: true } });
+    const record = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { totpSecret: true, totpLastStep: true },
+    });
     if (!record?.totpSecret) {
       return reply.code(400).send({ error: 'ابتدا تنظیم رمز دو مرحله‌ای را آغاز کنید' });
     }
-    // A wrong code never mutates state — retries are allowed for clock drift.
-    if (!verifyTotp(code, openSecretSafe(record.totpSecret) ?? '')) return reply.code(400).send({ error: 'کد نامعتبر است' });
-    await prisma.user.update({ where: { id: user.id }, data: { totpEnabled: true } });
+    // A wrong or reused code never mutates state — retries are allowed for
+    // clock drift, but one step's code can only be accepted once.
+    const matchedStep = matchTotpStep(code, openSecretSafe(record.totpSecret) ?? '', {
+      lastStep: record.totpLastStep,
+    });
+    if (matchedStep === null) return reply.code(400).send({ error: 'کد نامعتبر است' });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { totpEnabled: true, totpLastStep: matchedStep },
+    });
     return { ok: true, enabled: true };
   });
 
@@ -242,9 +269,15 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     // A stolen session must not be able to defeat 2FA in one request. Bot keys
     // already carry the `personal:write` grant and have no password to re-enter.
     if (user.kind === 'session' && !(await requireStepUp(user.id, req.body))) {
-      return reply.code(403).send({ error: 'برای غیرفعال کردن دو مرحلهای، رمز عبور یا کد فعلی لازم است.' });
+      return reply.code(403).send({
+        error: 'برای غیرفعال کردن دو مرحلهای، رمز عبور یا کد فعلی لازم است.',
+        stepUpRequired: true,
+      });
     }
-    await prisma.user.update({ where: { id: user.id }, data: { totpSecret: null, totpEnabled: false } });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { totpSecret: null, totpEnabled: false, totpLastStep: null },
+    });
     return { ok: true, enabled: false };
   });
 

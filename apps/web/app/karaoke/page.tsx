@@ -45,11 +45,16 @@ import { CatalogPicker, RecorderControls, SavedTakes, type CatalogState, type Re
 type LyricStatus = 'idle' | 'loading' | 'ok' | 'missing' | 'error';
 
 export default function KaraokePage() {
-  const { locale, t: tr } = useLocale();
+  const { locale, t: tr, num } = useLocale();
   const [catalog, setCatalog] = useState<CatalogState>('loading');
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [catalogTotal, setCatalogTotal] = useState<number | null>(null);
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState('');
   const [filter, setFilter] = useState('');
   const [selectedId, setSelectedId] = useState('');
+  const [selectedTrack, setSelectedTrack] = useState<Track | null>(null);
   const [lyricStatus, setLyricStatus] = useState<LyricStatus>('idle');
   const [rawLyrics, setRawLyrics] = useState<string | null>(null);
   const [recStatus, setRecStatus] = useState<RecStatus>('idle');
@@ -79,6 +84,8 @@ export default function KaraokePage() {
   const player = usePlayer();
   const playerRef = useRef(player);
   playerRef.current = player;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
 
   /** Page-level callbacks stay stable so LyricStage's position effects don't churn. */
   const trackPosition = useCallback((value: number) => { positionRef.current = value; }, []);
@@ -109,21 +116,56 @@ export default function KaraokePage() {
     return recorderRef.current;
   }, []);
 
-  const loadTracks = useCallback(async () => {
+  const loadTracks = useCallback(async (query: string) => {
     setCatalog('loading');
+    setMoreError('');
     // Public endpoint; the shared client adds /api/v1 and handles retries.
-    const res = await api.get<{ tracks: Track[] }>('/tracks', { limit: 100 });
+    const res = await api.get<{ tracks: Track[]; total?: number }>('/tracks', {
+      limit: 50,
+      q: query || undefined,
+    });
     if (res.ok && res.data) {
       setTracks(res.data.tracks ?? []);
+      setCatalogTotal(typeof res.data.total === 'number' ? res.data.total : null);
       setCatalog('ok');
     } else {
+      setCatalogTotal(null);
       setCatalog('error');
     }
   }, []);
 
+  // Server-backed search: only ask again after typing pauses. The catalogue can
+  // be far larger than one page, so the query goes to the API with paging.
   useEffect(() => {
-    void loadTracks();
-  }, [loadTracks]);
+    const id = setTimeout(() => setCatalogQuery(filter.trim()), 300);
+    return () => clearTimeout(id);
+  }, [filter]);
+
+  useEffect(() => {
+    void loadTracks(catalogQuery);
+  }, [catalogQuery, loadTracks]);
+
+  const loadMoreTracks = useCallback(async () => {
+    if (loadingMore || catalog !== 'ok') return;
+    setLoadingMore(true);
+    setMoreError('');
+    const res = await api.get<{ tracks: Track[]; total?: number }>('/tracks', {
+      limit: 50,
+      offset: tracks.length,
+      q: catalogQuery || undefined,
+    });
+    setLoadingMore(false);
+    if (!res.ok || !res.data) {
+      setMoreError(res.error ?? tr('errLoad'));
+      return;
+    }
+    const incoming = res.data.tracks ?? [];
+    setTracks((prev) => {
+      const seen = new Set(prev.map((track) => track.id));
+      return [...prev, ...incoming.filter((track) => !seen.has(track.id))];
+    });
+    if (typeof res.data.total === 'number') setCatalogTotal(res.data.total);
+  }, [catalog, catalogQuery, loadingMore, tracks.length, tr]);
 
   // One hidden element plays the recorded take; its src is swapped per take.
   useEffect(() => {
@@ -179,16 +221,22 @@ export default function KaraokePage() {
     return () => { cancelled = true; };
   }, [selectedId]);
 
-  const selectedTrack = tracks.find((track) => track.id === selectedId) ?? null;
   const cues = useMemo(() => parseLrc(rawLyrics), [rawLyrics]);
   const filtered = useMemo(() => {
     const q = filter.trim().toLocaleLowerCase();
     if (!q) return tracks;
+    // Once the server answered this exact query its result is the authority
+    // (phonetic matches need not contain the literal substring).
+    if (q === catalogQuery.toLocaleLowerCase()) return tracks;
     return tracks.filter((track) => `${track.title} ${track.artistName}`.toLocaleLowerCase().includes(q));
-  }, [filter, tracks]);
+  }, [filter, tracks, catalogQuery]);
 
   const choose = (id: string) => {
+    const picked = tracks.find((track) => track.id === id) ?? null;
+    selectedIdRef.current = id;
+    setSelectedTrack(id ? picked : null);
     setSelectedId(id);
+    setLoadingTrans(false);
     setRecError('');
     playerRef.current.stop();
     // A stale take must never be downloadable under a different song.
@@ -346,7 +394,6 @@ export default function KaraokePage() {
 
   const canStart = (recStatus === 'idle' || recStatus === 'ready') && !!selectedId;
 
-  const selectedIdRef = useRef(selectedId);
     return (
       <main id="main" style={wrap} className="jm-karaoke-page">
       <header style={headerRow} className="jm-karaoke-focus-ring">
@@ -366,9 +413,14 @@ export default function KaraokePage() {
         filtered={filtered}
         selectedTrack={selectedTrack}
         catalog={catalog}
+        loadedCount={tracks.length}
+        total={catalogTotal}
+        loadingMore={loadingMore}
+        moreError={moreError}
         onChoose={choose}
         onFilter={setFilter}
-        onRetry={() => void loadTracks()}
+        onRetry={() => void loadTracks(catalogQuery)}
+        onLoadMore={() => void loadMoreTracks()}
       />
 
       {selectedId && selectedTrack && (
@@ -388,7 +440,7 @@ export default function KaraokePage() {
                 <div className="jm-karaoke-track-meta">{selectedTrack.albumTitle}</div>
               )}
               {selectedTrack.releaseYear && (
-                <div className="jm-karaoke-track-meta">{String(selectedTrack.releaseYear)}</div>
+                <div className="jm-karaoke-track-meta">{num(selectedTrack.releaseYear)}</div>
               )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
@@ -416,16 +468,23 @@ export default function KaraokePage() {
                     if (nextOn && selectedId && translations.length === 0) {
                       const reqId = selectedId;
                       setLoadingTrans(true);
-                      void api.get<{ translations?: string[] }>(`/tracks/${encodeURIComponent(reqId)}/lyrics/translate`).then((r) => {
-                        if (selectedIdRef.current !== reqId) return;
-                        if (r.ok && r.data?.translations) setTranslations(r.data.translations);
-                        setLoadingTrans(false);
-                      });
+                      void api
+                        .get<{ translations?: string[] }>(`/tracks/${encodeURIComponent(reqId)}/lyrics/translate`)
+                        .then((r) => {
+                          if (selectedIdRef.current !== reqId) return;
+                          if (r.ok && r.data?.translations) setTranslations(r.data.translations);
+                        })
+                        .catch(() => {
+                          /* keep the pane usable; finally clears the loading flag */
+                        })
+                        .finally(() => {
+                          if (selectedIdRef.current === reqId) setLoadingTrans(false);
+                        });
                     }
                   }}
                   className="jm-karaoke-focus-ring"
                 >
-                  {loadingTrans ? tr('loading') : (<><IconGlobe size={16} /> ترجمه فارسی</>)}
+                  {loadingTrans ? tr('loading') : (<><IconGlobe size={16} /> {locale === 'fa' ? 'ترجمه فارسی' : 'Persian translation'}</>)}
                 </button>
               )}
             </div>
@@ -454,6 +513,7 @@ export default function KaraokePage() {
         )}
         {lyricStatus === 'ok' && cues.length > 0 && (
           <LyricStage
+            trackId={selectedTrack?.id ?? ''}
             cues={cues}
             translations={bilingualOn ? translations : undefined}
             duration={selectedTrack?.duration ?? 0}
@@ -465,8 +525,12 @@ export default function KaraokePage() {
 
       <section style={{ ...card, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }} className="jm-karaoke-focus-ring">
         <div>
-          <strong style={{ fontSize: 14 }}>{'تغییر گام صدا (Pitch Shift)'}</strong>
-          <div style={{ color: 'var(--muted)', fontSize: 12 }}>{'تنظیم گام موزیک بین ۶- تا ۶+ نیم‌پرده متناسب با صدای شما'}</div>
+          <strong style={{ fontSize: 14 }}>{locale === 'fa' ? 'تغییر گام صدا (Pitch Shift)' : 'Pitch shift'}</strong>
+          <div style={{ color: 'var(--muted)', fontSize: 12 }}>
+            {locale === 'fa'
+              ? `تنظیم گام موزیک بین ${num(6)}- تا ${num(6)}+ نیم‌پرده متناسب با صدای شما`
+              : `Shift the backing track between -${num(6)} and +${num(6)} semitones to match your voice`}
+          </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button
@@ -476,10 +540,10 @@ export default function KaraokePage() {
             onClick={() => player.setPitchSemitones(player.pitchSemitones - 1)}
             className="jm-karaoke-focus-ring"
           >
-            −۱
+            −{num(1)}
           </button>
           <span className="jm-karaoke-pitch-value" dir="ltr">
-            {player.pitchSemitones > 0 ? `+${player.pitchSemitones}` : player.pitchSemitones} st
+            {player.pitchSemitones > 0 ? `+${num(player.pitchSemitones)}` : num(player.pitchSemitones)} st
           </span>
           <button
             type="button"
@@ -488,11 +552,11 @@ export default function KaraokePage() {
             onClick={() => player.setPitchSemitones(player.pitchSemitones + 1)}
             className="jm-karaoke-focus-ring"
           >
-            +۱
+            +{num(1)}
           </button>
           {player.pitchSemitones !== 0 && (
             <button type="button" style={btnGhost} onClick={() => player.setPitchSemitones(0)} className="jm-karaoke-focus-ring">
-              بازنشانی
+              {locale === 'fa' ? 'بازنشانی' : 'Reset'}
             </button>
           )}
         </div>
@@ -552,23 +616,29 @@ function usePrefersReducedMotion(): boolean {
  * backing track's real playhead. Kept in its own component so the 4×/second
  * position tick does not re-render the catalog and recorder controls. */
 function LyricStage({
+  trackId,
   cues,
   translations,
   duration,
   onActiveChange,
   onPosition,
 }: {
+  trackId: string;
   cues: LrcLine[];
   translations?: string[];
   duration: number;
   onActiveChange?: (index: number) => void;
   onPosition?: (seconds: number) => void;
 }) {
-  const position = usePlayerPosition();
+  const rawPosition = usePlayerPosition();
   const player = usePlayer();
   const { locale, t: tr } = useLocale();
   const reducedMotion = usePrefersReducedMotion();
-  const active = activeLrcIndex(cues, position);
+  // Only follow the playhead while THIS song is the one loaded in the player;
+  // otherwise another track's clock would highlight and seek our lyrics.
+  const isActiveTrack = player.current?.id === trackId;
+  const position = isActiveTrack ? rawPosition : 0;
+  const active = isActiveTrack ? activeLrcIndex(cues, position) : -1;
   const boxRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLDivElement>(null);
   const max = Math.max(duration || 0, 1);
@@ -604,7 +674,6 @@ function LyricStage({
               key={index}
               ref={on ? activeRef : undefined}
               dir="auto"
-              className={on ? 'jm-karaoke-lyric-line-active' : undefined}
               style={{
                 ...lyricLine,
                 transition: reducedMotion ? 'none' : lyricLine.transition,
@@ -644,7 +713,10 @@ function LyricStage({
           max={max}
           step={0.1}
           value={Math.min(position, max)}
-          onChange={(event) => player.seek(Number(event.target.value))}
+          disabled={!isActiveTrack}
+          onChange={(event) => {
+            if (isActiveTrack) player.seek(Number(event.target.value));
+          }}
           aria-label={tr('seekPosition')}
           style={{ flex: 1, minWidth: 120, accentColor: 'var(--accent)' }}
         />

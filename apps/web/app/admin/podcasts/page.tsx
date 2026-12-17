@@ -9,6 +9,7 @@
  * sends only an id, and the API refuses any id that is not a real Track.
  */
 import { useState, type FormEvent } from 'react';
+import { formatDuration } from '@jamiomusic/core';
 import { useResource } from '../../use-resource';
 import { useLocale } from '../../i18n';
 import { ResourceMessage } from '../../resource-state';
@@ -23,6 +24,7 @@ import {
   formGrid,
   input,
   muted,
+  srOnly,
   table,
   td,
   th,
@@ -73,20 +75,15 @@ function textBody(fd: FormData, keys: readonly string[]): Record<string, string>
   return out;
 }
 
-function fmtDuration(seconds: number | null): string {
-  if (seconds === null) return '—';
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
 function shortId(id: string | null): string {
-  if (!id) return '—';
+  if (!id) return '-';
   return id.length > 10 ? `${id.slice(0, 10)}…` : id;
 }
 
+const EPISODE_PAGE_SIZE = 25;
+
 export default function PodcastsPage() {
-  const { t: tr, num, date } = useLocale();
+  const { t: tr, num, date, locale } = useLocale();
   const { canRead, canWrite, setMsg, busy, setBusy } = useAdmin();
   const allowed = canRead('ingest');
   const writable = canWrite('ingest');
@@ -94,26 +91,35 @@ export default function PodcastsPage() {
   const shows = res.data?.shows ?? [];
   const episodes = res.data?.episodes ?? [];
   const [showId, setShowId] = useState('');
+  const [episodePage, setEpisodePage] = useState(0);
   const episodeLabel = tr('podEpisode');
   const showTitle = (id: string) => shows.find((s) => s.id === id)?.title ?? shortId(id);
+  const episodePageCount = Math.max(1, Math.ceil(episodes.length / EPISODE_PAGE_SIZE));
+  const currentEpisodePage = Math.min(episodePage, episodePageCount - 1);
+  const visibleEpisodes = episodes.slice(
+    currentEpisodePage * EPISODE_PAGE_SIZE,
+    (currentEpisodePage + 1) * EPISODE_PAGE_SIZE,
+  );
 
   async function addShow(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const body = textBody(new FormData(e.currentTarget), ['title', 'description', 'coverUrl', 'source', 'externalId']);
+    const form = e.currentTarget;
+    const body = textBody(new FormData(form), ['title', 'description', 'coverUrl', 'source', 'externalId']);
     setBusy('show');
     setMsg('');
     const out = await adminRequest<{ show?: Show }>('/admin/podcasts', { method: 'POST', body });
     setBusy('');
-    setMsg(out.ok ? tr('msgFormOk', { label: tr('adminNavPodcasts') }) : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('msgFormOk', { label: tr('adminNavPodcasts') }) : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     if (out.ok) {
-      e.currentTarget.reset();
+      form.reset();
       res.retry();
     }
   }
 
   async function importRss(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const feedUrl = fdValue(new FormData(e.currentTarget), 'feedUrl');
+    const form = e.currentTarget;
+    const feedUrl = fdValue(new FormData(form), 'feedUrl');
     if (!feedUrl) return;
     setBusy('rss');
     setMsg('');
@@ -124,19 +130,21 @@ export default function PodcastsPage() {
     setBusy('');
     if (out.ok) {
       setMsg(tr('importRssSuccess', { n: num(out.data?.importedEpisodes ?? 0) }));
-      e.currentTarget.reset();
+      form.reset();
+      setEpisodePage(0);
       res.retry();
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
   async function addEpisode(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     const chosenShow = fdValue(fd, 'showId');
     if (!chosenShow) {
-      setMsg(tr('podChooseShow'));
+      setMsg(tr('podChooseShow'), 'error');
       return;
     }
     const body: Record<string, unknown> = textBody(fd, ['title', 'description', 'coverUrl', 'streamUrl', 'trackId', 'externalId']);
@@ -152,18 +160,20 @@ export default function PodcastsPage() {
       body,
     });
     setBusy('');
-    setMsg(out.ok ? tr('msgFormOk', { label: episodeLabel }) : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('msgFormOk', { label: episodeLabel }) : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     if (out.ok) {
-      e.currentTarget.reset();
+      form.reset();
+      setEpisodePage(0);
       res.retry();
     }
   }
 
   async function attach(episodeId: string, e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const trackId = fdValue(new FormData(e.currentTarget), 'trackId');
+    const form = e.currentTarget;
+    const trackId = fdValue(new FormData(form), 'trackId');
     if (!trackId) {
-      setMsg(tr('podTrackIdRequired'));
+      setMsg(tr('podTrackIdRequired'), 'error');
       return;
     }
     setBusy(episodeId);
@@ -173,9 +183,9 @@ export default function PodcastsPage() {
       body: { trackId },
     });
     setBusy('');
-    setMsg(out.ok ? tr('msgStreamAttached') : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('msgStreamAttached') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     if (out.ok) {
-      e.currentTarget.reset();
+      form.reset();
       res.retry();
     }
   }
@@ -188,8 +198,9 @@ export default function PodcastsPage() {
       <AdminSection title={tr('adminNavPodcasts')} actions={<span style={muted}>{num(shows.length)}</span>}>
         {res.data !== null && shows.length === 0 && <p style={muted}>{tr('noResults')}</p>}
         {shows.length > 0 && (
-                    <div className="adm-table-wrap">
+          <div className="adm-table-wrap">
 <table style={table}>
+            <caption style={srOnly}>{tr('adminNavPodcasts')}</caption>
             <thead>
               <tr>
                 <th scope="col" style={th}>{tr('colTitle')}</th>
@@ -288,8 +299,9 @@ export default function PodcastsPage() {
       <AdminSection title={episodeLabel} actions={<span style={muted}>{num(episodes.length)}</span>}>
         {res.data !== null && episodes.length === 0 && <p style={muted}>{tr('noResults')}</p>}
         {episodes.length > 0 && (
-                    <div className="adm-table-wrap">
+          <div className="adm-table-wrap">
 <table style={table}>
+            <caption style={srOnly}>{episodeLabel}</caption>
             <thead>
               <tr>
                 <th scope="col" style={th}>{tr('adminNavPodcasts')}</th>
@@ -301,12 +313,12 @@ export default function PodcastsPage() {
               </tr>
             </thead>
             <tbody>
-              {episodes.map((ep) => (
+              {visibleEpisodes.map((ep) => (
                 <tr key={ep.id}>
                   <td style={td}>{showTitle(ep.showId)}</td>
                   <td style={td}>{ep.title}</td>
                   <td style={td}>{ep.publishedAt ? date(ep.publishedAt) : tr('dash')}</td>
-                  <td style={{ ...td, direction: 'ltr' }}>{fmtDuration(ep.duration)}</td>
+                  <td style={{ ...td, direction: 'ltr' }}>{ep.duration === null ? tr('dash') : formatDuration(ep.duration, locale)}</td>
                   <td style={{ ...td, direction: 'ltr' }}>{shortId(ep.trackId)}</td>
                   <td style={td}>
                     {writable ? (
@@ -315,13 +327,24 @@ export default function PodcastsPage() {
                         <button type="submit" style={btnGhost} disabled={busy === ep.id}>{tr('save')}</button>
                       </form>
                     ) : (
-                      <span style={muted}>—</span>
+                      <span style={muted}>{tr('dash')}</span>
                     )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
+        )}
+        {episodePageCount > 1 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
+            <button type="button" style={btnGhost} disabled={currentEpisodePage === 0} onClick={() => setEpisodePage(currentEpisodePage - 1)}>
+              {tr('previous')}
+            </button>
+            <span style={muted}>{`${num(currentEpisodePage + 1)} / ${num(episodePageCount)}`}</span>
+            <button type="button" style={btnGhost} disabled={currentEpisodePage >= episodePageCount - 1} onClick={() => setEpisodePage(currentEpisodePage + 1)}>
+              {tr('next')}
+            </button>
           </div>
         )}
       </AdminSection>

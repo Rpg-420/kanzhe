@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import type { Track } from '@prisma/client';
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions, revokeApiKeys } from './auth';
@@ -69,7 +70,7 @@ export async function registerRoutes(app: FastifyInstance) {
     const [topPlays, genreGroups, albumTracks] = await Promise.all([
       prisma.playEvent.groupBy({
         by: ['trackId'],
-        where: { playedAt: { gte: weekAgo } },
+        where: { playedAt: { gte: weekAgo }, track: { hiddenFromPublic: false } },
         _count: { trackId: true },
         orderBy: { _count: { trackId: 'desc' } },
         take: 10,
@@ -92,18 +93,37 @@ export async function registerRoutes(app: FastifyInstance) {
       }),
     ]);
 
+    const trendingSelect = { id: true, slug: true, title: true, artistName: true, albumTitle: true, genre: true, releaseYear: true, coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true, source: true } as const;
+    const latestTrending = (take: number, exclude: string[] = []) => prisma.track.findMany({
+      where: {
+        hasMeasuredStream: true,
+        hiddenFromPublic: false,
+        ...(exclude.length > 0 ? { id: { notIn: exclude } } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take,
+      select: trendingSelect,
+    });
     const trendingIds = topPlays.map((p) => p.trackId);
-    const trendingRows = trendingIds.length > 0
-      ? await prisma.track.findMany({
-          where: { id: { in: trendingIds }, hasMeasuredStream: true, hiddenFromPublic: false },
-          select: { id: true, slug: true, title: true, artistName: true, albumTitle: true, genre: true, releaseYear: true, coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true, source: true },
-        })
-      : await prisma.track.findMany({
-          where: { hasMeasuredStream: true, hiddenFromPublic: false },
-          orderBy: { createdAt: 'desc' },
-          take: 8,
-          select: { id: true, slug: true, title: true, artistName: true, albumTitle: true, genre: true, releaseYear: true, coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true, source: true },
-        });
+    let trendingRows: Awaited<ReturnType<typeof latestTrending>>;
+    if (trendingIds.length > 0) {
+      const rows = await prisma.track.findMany({
+        where: { id: { in: trendingIds }, hasMeasuredStream: true, hiddenFromPublic: false },
+        select: trendingSelect,
+      });
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      trendingRows = trendingIds
+        .map((id) => byId.get(id))
+        .filter((row): row is NonNullable<typeof row> => row !== undefined);
+      // A hidden/quarantined or unmeasured row drops out of the ranked set;
+      // backfill so the rail is never short.
+      if (trendingRows.length < 8) {
+        const fill = await latestTrending(8 - trendingRows.length, trendingRows.map((row) => row.id));
+        trendingRows = [...trendingRows, ...fill];
+      }
+    } else {
+      trendingRows = await latestTrending(8);
+    }
 
     const albumsMap = new Map<string, { albumTitle: string; artistName: string; coverUrl: string | null; trackCount: number }>();
     for (const t of albumTracks) {
@@ -387,14 +407,16 @@ export async function registerRoutes(app: FastifyInstance) {
 
     // Queue hydration: DeviceSync stores only track ids, so the player asks for
     // exactly those rows and relies on the response order to rebuild its queue.
-    const wanted = ids ? [...new Set(ids.split(',').map((id) => id.trim()).filter(Boolean))] : [];
+    const wanted = ids ? ids.split(',').map((id) => id.trim()).filter(Boolean) : [];
     if (wanted.length > 0) {
       if (wanted.length > 100) return reply.code(400).send({ error: 'حداکثر ۱۰۰ شناسه در هر درخواست.' });
+      const uniqueWanted = [...new Set(wanted)];
       // Quarantined rows stay in the table but must never reach a client: this list
-      // is what the player hydrates a synced queue from.
-      const rows = await prisma.track.findMany({ where: { id: { in: wanted }, hiddenFromPublic: false }, select });
+      // is what the player hydrates a synced queue from. Duplicates in the queue
+      // are kept: the response must preserve one entry per requested id.
+      const rows = await prisma.track.findMany({ where: { id: { in: uniqueWanted }, hiddenFromPublic: false }, select });
       const byId = new Map(rows.map((row) => [row.id, row]));
-      return { tracks: publicTracks(wanted.map((id) => byId.get(id)).filter((row) => row !== undefined)) };
+      return { tracks: publicTracks(wanted.map((id) => byId.get(id)).filter((row): row is NonNullable<typeof row> => row !== undefined)) };
     }
 
     const raw = q?.trim();
@@ -437,29 +459,36 @@ export async function registerRoutes(app: FastifyInstance) {
     // skeleton arm matches loosely ("Jack Beats" answers a BTS query). Ranking the
     // bounded page puts an exact artist/title hit first instead of insertion order.
     const strictArms = trackSearchArms(raw, 'strict');
-    let rows = await prisma.track.findMany({
-      where: { hiddenFromPublic: false, OR: strictArms },
-      select,
-      orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
-      take: Math.min(take, 200),
-      skip,
-    });
-    // Only when the literal arms found nothing do we widen to the phonetic arms.
-    // Wide-first was the bug: one skeleton hit dragged in rows that merely
-    // rhymed in consonants and pushed the real matches down the page.
-    if (rows.length === 0 && skip === 0) {
-      rows = await prisma.track.findMany({
-        where: { hiddenFromPublic: false, OR: or },
-        select,
-        orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
-        take: Math.min(take, 200),
-        skip,
-      });
+    const pageSize = Math.min(take, 200);
+    const orderBy = [{ isFeatured: 'desc' as const }, { createdAt: 'desc' as const }];
+    // Pick ONE arm set for the whole query, not just the first page: using the
+    // strict arms only when page 1 was empty meant a phonetic (loose) match set
+    // vanished from page 2 onward because every later offset stayed strict.
+    const strictWhere = { hiddenFromPublic: false, OR: strictArms };
+    let total = await prisma.track.count({ where: strictWhere });
+    let searchArms = strictArms;
+    // Only when the literal arms have no hits anywhere do we widen to the
+    // phonetic arms. Wide-first was the bug: one skeleton hit dragged in rows
+    // that merely rhymed in consonants and pushed real matches down the page.
+    if (total === 0) {
+      searchArms = or;
+      total = await prisma.track.count({ where: { hiddenFromPublic: false, OR: or } });
     }
+    const rows = total > 0
+      ? await prisma.track.findMany({
+          where: { hiddenFromPublic: false, OR: searchArms },
+          select,
+          orderBy,
+          take: pageSize,
+          skip,
+        })
+      : [];
     const tracks = rankSearchResults(rows, raw);
     // A zero-hit query is a product signal: group them in the admin panel and
     // decide which source/artist to add next. Never block the response on it.
-    if (tracks.length === 0 && skip === 0) {
+    // Tested against the total, not the current page, so the logging and
+    // suggestion are independent of `skip`.
+    if (total === 0) {
       const now = Date.now();
       const lastLogged = zeroHitSeenAt.get(raw) ?? 0;
       if (now - lastLogged > ZERO_HIT_TTL_MS) {
@@ -473,6 +502,7 @@ export async function registerRoutes(app: FastifyInstance) {
         const candidates = await prisma.track.findMany({
           where: { hiddenFromPublic: false },
           select: { title: true },
+          orderBy: { createdAt: 'desc' },
           take: 500,
         });
         suggestionTitles = { at: now, titles: candidates.map((row) => row.title) };
@@ -563,11 +593,22 @@ export async function registerRoutes(app: FastifyInstance) {
     // other track write: editors/superadmins pass, and a `tracks:write` API key
     // is honoured too — the old check denied a correctly scoped bot.
     if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
-    const body = (req.body ?? {}) as { title?: string; artistName?: string; streamUrl?: string; coverUrl?: string; albumTitle?: string; source?: string };
-    const title = body.title?.trim();
-    const artistName = body.artistName?.trim();
-    const streamUrl = body.streamUrl?.trim();
+    const rawBody = (req.body ?? {}) as Record<string, unknown>;
+    for (const field of ['title', 'artistName', 'streamUrl', 'coverUrl', 'albumTitle', 'source'] as const) {
+      if (rawBody[field] !== undefined && rawBody[field] !== null && typeof rawBody[field] !== 'string') {
+        return reply.code(400).send({ error: `فیلد ${field} باید متن باشد.` });
+      }
+    }
+    const title = typeof rawBody.title === 'string' ? rawBody.title.trim() : '';
+    const artistName = typeof rawBody.artistName === 'string' ? rawBody.artistName.trim() : '';
+    const streamUrl = typeof rawBody.streamUrl === 'string' ? rawBody.streamUrl.trim() : '';
     if (!title || !artistName || !streamUrl) return reply.code(400).send({ error: 'title, artistName, streamUrl لازم است.' });
+    const albumTitle = typeof rawBody.albumTitle === 'string' && rawBody.albumTitle.trim()
+      ? rawBody.albumTitle.trim()
+      : null;
+    const source = typeof rawBody.source === 'string' && rawBody.source.trim()
+      ? rawBody.source.trim()
+      : 'LOCAL';
 
     const ok = await probeStream(streamUrl);
     if (!ok) return reply.code(422).send({ error: 'استریم پروب نشد (۲xx/۲۰۶ لازم است) — ذخیره نشد.' });
@@ -575,10 +616,10 @@ export async function registerRoutes(app: FastifyInstance) {
     // Same policy as the admin edit route: only a well-formed http(s) cover URL
     // may be stored. `httpx://…` and schemeless junk used to reach the DB here.
     let coverUrl: string | null = null;
-    if (typeof body.coverUrl === 'string' && body.coverUrl.trim()) {
+    if (typeof rawBody.coverUrl === 'string' && rawBody.coverUrl.trim()) {
       try {
-        const parsed = new URL(body.coverUrl.trim());
-        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') coverUrl = body.coverUrl.trim();
+        const parsed = new URL(rawBody.coverUrl.trim());
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') coverUrl = rawBody.coverUrl.trim();
       } catch { /* ignore a malformed cover URL instead of storing it */ }
     }
 
@@ -601,7 +642,14 @@ export async function registerRoutes(app: FastifyInstance) {
     const identity = { title: normalizedTitle, artistName: normalizedArtist };
     const searchText = buildTrackSearchText(normalizedTitle, normalizedArtist);
     const searchFold = foldConsonants(`${normalizedTitle} ${normalizedArtist}`);
-    const update = { streamUrl, coverUrl, hasMeasuredStream: true, searchText, searchFold };
+    const update = {
+      streamUrl,
+      coverUrl,
+      ...(albumTitle ? { albumTitle } : {}),
+      hasMeasuredStream: true,
+      searchText,
+      searchFold,
+    };
     const create = {
       slug: baseSlug,
       title: normalizedTitle,
@@ -610,14 +658,14 @@ export async function registerRoutes(app: FastifyInstance) {
       coverUrl,
       streamUrl,
       qualityBitrate: 320,
-      source: body.source ?? 'LOCAL',
+      source,
       sourceId: `manual-${baseSlug}`,
       hasMeasuredStream: true,
-      albumTitle: body.albumTitle ?? null,
+      albumTitle,
       searchText,
       searchFold,
     };
-    let track: { id: string; qualityBitrate: number };
+    let track: Track;
     try {
       track = await prisma.track.upsert({ where: { title_artistName: identity }, update, create });
     } catch (err) {
@@ -631,8 +679,8 @@ export async function registerRoutes(app: FastifyInstance) {
         create: { ...create, slug, sourceId: `manual-${slug}` },
       });
     }
-    await recordVariant(track.id, streamUrl, track.qualityBitrate, body.source ?? 'LOCAL').catch(() => null);
-    return { track };
+    await recordVariant(track.id, streamUrl, track.qualityBitrate, source).catch(() => null);
+    return { track: publicTrack(track) };
   });
 
   app.post('/api/v1/tracks/:id/plays', {
@@ -688,7 +736,7 @@ export async function registerRoutes(app: FastifyInstance) {
    */
   const rotatingFeatured = async (): Promise<Array<Record<string, unknown>>> => {
     const pool = await prisma.track.findMany({
-      where: { coverUrl: { not: null }, hasMeasuredStream: true },
+      where: { coverUrl: { not: null }, hasMeasuredStream: true, hiddenFromPublic: false },
       orderBy: { createdAt: 'desc' },
       take: 400,
       select: TRACK_PUBLIC_SELECT,
@@ -717,30 +765,30 @@ export async function registerRoutes(app: FastifyInstance) {
     const [topRows, recent, featured] = await Promise.all([
       prisma.playEvent.groupBy({
         by: ['trackId'],
-        where: { playedAt: { gte: weekAgo } },
+        where: { playedAt: { gte: weekAgo }, track: { hiddenFromPublic: false } },
         _count: true,
         orderBy: { _count: { trackId: 'desc' } },
         take: 10,
       }),
       user
         ? prisma.playEvent.findMany({
-            where: { userId: user.id },
+            where: { userId: user.id, track: { hiddenFromPublic: false } },
             orderBy: { playedAt: 'desc' },
             take: 30,
             include: { track: { select: { artistName: true } } },
           })
         : Promise.resolve([] as never[]),
-      prisma.track.findMany({ where: { isFeatured: true }, take: 12, orderBy: { createdAt: 'asc' } }),
+      prisma.track.findMany({ where: { isFeatured: true, hiddenFromPublic: false }, take: 12, orderBy: { createdAt: 'asc' } }),
     ]);
 
     // Round 2: hydrate the two rails that depend on round-1 ids, again in parallel.
     const topIds = topRows.map((r) => r.trackId);
     const artists = [...new Set(recent.map((e) => e.track.artistName))].slice(0, 5);
     const [weeklyRows, dailyMix] = await Promise.all([
-      topIds.length ? prisma.track.findMany({ where: { id: { in: topIds } } }) : Promise.resolve([]),
+      topIds.length ? prisma.track.findMany({ where: { id: { in: topIds }, hiddenFromPublic: false } }) : Promise.resolve([]),
       artists.length
         ? prisma.track.findMany({
-            where: { artistName: { in: artists }, NOT: { id: { in: recent.map((e) => e.trackId) } } },
+            where: { artistName: { in: artists }, hiddenFromPublic: false, NOT: { id: { in: recent.map((e) => e.trackId) } } },
             take: 12,
           })
         : Promise.resolve([]),
@@ -756,7 +804,10 @@ export async function registerRoutes(app: FastifyInstance) {
     // An explicit pin wins; with nothing pinned the rail rotates once a day.
     // `findMany({ isFeatured: true })` alone meant one flagged row — including a
     // row a test flagged — stayed at the top of the app forever, looking stuck.
-    const featuredRows = featured.length > 0 ? featured : await rotatingFeatured();
+    // Check visibility again after filtering so an all-hidden pin set still
+    // falls back to the rotating rail instead of an empty shelf.
+    const visibleFeatured = featured.filter((track) => (track as { hiddenFromPublic?: boolean }).hiddenFromPublic !== true);
+    const featuredRows = visibleFeatured.length > 0 ? visibleFeatured : await rotatingFeatured();
 
     return {
       weeklyTop: publicTracks(weeklyTracks),
@@ -791,7 +842,7 @@ export async function registerRoutes(app: FastifyInstance) {
     // of empty profiles is worse than a shorter list — enrichment turns them up
     // here automatically once a track lands.
     const where = {
-      tracks: { some: {} },
+      tracks: { some: { hiddenFromPublic: false } },
       ...(raw
         ? { OR: [{ name: { contains: raw, mode: 'insensitive' as const } }, { name: { contains: normalizeFa(raw) } }] }
         : {}),
@@ -804,7 +855,7 @@ export async function registerRoutes(app: FastifyInstance) {
           name: true,
           slug: true,
           avatarUrl: true,
-          _count: { select: { tracks: true, follows: true } },
+          _count: { select: { tracks: { where: { hiddenFromPublic: false } }, follows: true } },
         },
         orderBy: sort === 'popular'
           ? [{ follows: { _count: 'desc' } }, { tracks: { _count: 'desc' } }, { name: 'asc' }]
@@ -823,16 +874,16 @@ export async function registerRoutes(app: FastifyInstance) {
       const matched = await prisma.artist.findMany({
         where: {
           id: { not: artistId },
-          tracks: { some: { genre: { in: genres } } },
+          tracks: { some: { genre: { in: genres }, hiddenFromPublic: false } },
         },
-        select: { id: true, name: true, slug: true, avatarUrl: true, verified: true, _count: { select: { tracks: true } } },
+        select: { id: true, name: true, slug: true, avatarUrl: true, verified: true, _count: { select: { tracks: { where: { hiddenFromPublic: false } } } } },
         take: 6,
       });
       if (matched.length > 0) return matched;
     }
     return prisma.artist.findMany({
-      where: { id: { not: artistId }, tracks: { some: {} } },
-      select: { id: true, name: true, slug: true, avatarUrl: true, verified: true, _count: { select: { tracks: true } } },
+      where: { id: { not: artistId }, tracks: { some: { hiddenFromPublic: false } } },
+      select: { id: true, name: true, slug: true, avatarUrl: true, verified: true, _count: { select: { tracks: { where: { hiddenFromPublic: false } } } } },
       take: 6,
     });
   }
@@ -996,10 +1047,9 @@ async function artistAlbums(artistId: string) {
         where,
         select: { trackId: true, track: { select: { id: true, title: true, artistName: true, coverUrl: true, duration: true } } },
         orderBy: { playedAt: 'desc' },
-        take: 5000,
       }),
       prisma.$queryRaw<Array<{ hour: number; n: bigint }>>`
-        SELECT EXTRACT(HOUR FROM "playedAt")::int AS hour, count(*)::bigint AS n
+        SELECT EXTRACT(HOUR FROM ("playedAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Tehran'))::int AS hour, count(*)::bigint AS n
         FROM "PlayEvent" WHERE "userId" = ${user.id} AND "playedAt" >= ${since}
         GROUP BY 1 ORDER BY 1
       `,
@@ -1086,12 +1136,19 @@ async function artistAlbums(artistId: string) {
       if (!seen.includes(event.trackId)) seen.push(event.trackId);
     }
 
-    const continueTracks = seen.length > 0
+    const continueIds = seen.slice(0, 10);
+    const continueRows = continueIds.length > 0
       ? await prisma.track.findMany({
-          where: { id: { in: seen.slice(0, 10) }, hiddenFromPublic: false },
+          where: { id: { in: continueIds }, hiddenFromPublic: false },
           take: 10,
         })
       : [];
+    // `findMany({ in })` loses the play order; restore the most-recent-first
+    // order the Continue rail is supposed to show.
+    const continueById = new Map(continueRows.map((track) => [track.id, track]));
+    const continueTracks = continueIds
+      .map((id) => continueById.get(id))
+      .filter((track): track is NonNullable<typeof track> => track !== undefined);
 
     // The artists behind those plays, in the order they were played.
     const creditRows = continueTracks.length > 0
@@ -1166,10 +1223,11 @@ async function artistAlbums(artistId: string) {
         // metadata: a library of 200 playlists used to load tens of thousands of
         // full rows just to draw tiles.
         items: {
+          where: { track: { hiddenFromPublic: false } },
           orderBy: { position: 'asc' },
           select: { id: true, position: true, track: { select: { id: true, coverUrl: true, hiddenFromPublic: true } } },
         },
-        _count: { select: { items: true } },
+        _count: { select: { items: { where: { track: { hiddenFromPublic: false } } } } },
         members: { include: { user: { select: { id: true, displayName: true } } } },
       },
       orderBy: { updatedAt: 'desc' },
@@ -1235,7 +1293,7 @@ async function artistAlbums(artistId: string) {
 
   app.get('/api/v1/playlists/discover', async () => {
     const playlists = await prisma.playlist.findMany({
-      where: { isPublic: true, items: { some: {} } },
+      where: { isPublic: true, items: { some: { track: { hiddenFromPublic: false } } } },
       // Explicit select: the raw row carries `inviteCode`, and a leaked invite
       // code let an anonymous visitor join any public playlist as `editor`.
       select: {
@@ -1252,11 +1310,12 @@ async function artistAlbums(artistId: string) {
         // A preview, not the playlist: with 12 genre rails of 250 tracks each this
         // route was returning megabytes and the home page tried to render every
         // item — it froze on the loading shell. `trackCount` carries the real size.
-        _count: { select: { items: true } },
+        _count: { select: { items: { where: { track: { hiddenFromPublic: false } } } } },
         items: {
+          where: { track: { hiddenFromPublic: false } },
           orderBy: { position: 'asc' },
           take: 6,
-          select: { id: true, position: true, track: { select: { id: true, slug: true, title: true, artistName: true, coverUrl: true, duration: true } } },
+          select: { id: true, position: true, track: { select: { id: true, slug: true, title: true, artistName: true, coverUrl: true, duration: true, hiddenFromPublic: true } } },
         },
       },
       // Fetch a wider window, then rank it: ordering purely by `updatedAt` gave the
@@ -1278,7 +1337,14 @@ async function artistAlbums(artistId: string) {
       .sort((a, b) => a.rank - b.rank || a.index - b.index)
       .slice(0, 20)
       .map((entry) => entry.p);
-    return { playlists: ordered };
+    return {
+      playlists: ordered.map((playlist) => ({
+        ...playlist,
+        items: playlist.items
+          .filter((item) => item.track?.hiddenFromPublic !== true)
+          .map((item) => ({ ...item, track: publicTrack(item.track) })),
+      })),
+    };
   });
 
   /** Resolve a playlist plus the caller's role; null when the playlist is gone. */
@@ -1360,7 +1426,13 @@ async function artistAlbums(artistId: string) {
     }
     if (typeof body.isPublic === 'boolean') data.isPublic = body.isPublic;
     const playlist = await prisma.playlist.update({ where: { id }, data });
-    return { playlist };
+    const { inviteCode, inviteRole, ...rest } = playlist;
+    return {
+      playlist: {
+        ...rest,
+        ...(user.kind === 'session' ? { inviteCode, inviteRole } : {}),
+      },
+    };
   });
 
   app.delete('/api/v1/playlists/:id', async (req, reply) => {
@@ -1568,19 +1640,30 @@ async function artistAlbums(artistId: string) {
 
     const matched: Array<{ line: string; trackId: string; title: string; artistName: string }> = [];
     const unmatched: string[] = [];
+    const duplicates: string[] = [];
     const seen = new Set<string>();
-    for (const line of lines) {
-      const cleaned = line.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim();
-      const track = cleaned ? await matchLine(cleaned) : null;
-      if (track && !seen.has(track.id)) {
-        seen.add(track.id);
-        matched.push({ line, trackId: track.id, title: track.title, artistName: track.artistName });
-      } else if (!track) {
-        unmatched.push(line);
+    // Bounded concurrency: 20 lines per batch instead of up to 200 serial
+    // round-trips, while still keeping the database load flat.
+    const BATCH_SIZE = 20;
+    for (let offset = 0; offset < lines.length; offset += BATCH_SIZE) {
+      const batch = lines.slice(offset, offset + BATCH_SIZE);
+      const resolved = await Promise.all(batch.map(async (line) => {
+        const cleaned = line.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim();
+        return { line, track: cleaned ? await matchLine(cleaned) : null };
+      }));
+      for (const { line, track } of resolved) {
+        if (!track) {
+          unmatched.push(line);
+        } else if (seen.has(track.id)) {
+          duplicates.push(line);
+        } else {
+          seen.add(track.id);
+          matched.push({ line, trackId: track.id, title: track.title, artistName: track.artistName });
+        }
       }
     }
 
-    if (matched.length === 0) return reply.code(422).send({ error: 'هیچ تِرکی تطبیق داده نشد.', unmatched, matched: [] });
+    if (matched.length === 0) return reply.code(422).send({ error: 'هیچ تِرکی تطبیق داده نشد.', unmatched, duplicates, matched: [] });
     const title = (typeof body.title === 'string' && body.title.trim() ? body.title.trim() : `ورودی ${new Date().toISOString().slice(0, 10)}`).slice(0, 80);
     // One unit of work: a failed item insert used to leave an empty playlist behind.
     const playlist = await prisma.$transaction(async (tx) => {
@@ -1593,7 +1676,7 @@ async function artistAlbums(artistId: string) {
       });
       return created;
     });
-    return { playlist, matched, unmatched };
+    return { playlist, matched, unmatched, duplicates };
   });
 
   app.post('/api/v1/playlists/:id/items', async (req, reply) => {
@@ -1609,16 +1692,21 @@ async function artistAlbums(artistId: string) {
     if (!found) return reply.code(404).send({ error: 'not found' });
     if (!found.role) return reply.code(404).send({ error: 'not found' });
     if (!canEditPlaylist(found.role)) return reply.code(403).send({ error: 'این پلی‌لیست برای تو فقط خواندنی است.' });
-    const exists = await prisma.track.findUnique({ where: { id: trackId }, select: { id: true } });
+    const exists = await prisma.track.findFirst({ where: { id: trackId, hiddenFromPublic: false }, select: { id: true } });
     if (!exists) return reply.code(404).send({ error: 'track not found' });
     // `count()` reuses a position after a delete, so two rows could share one
-    // and the rendered order became non-deterministic.
-    const last = await prisma.playlistItem.aggregate({ where: { playlistId: id }, _max: { position: true } });
-    const position = (last._max.position ?? -1) + 1;
-    const item = await prisma.playlistItem.upsert({
-      where: { playlistId_trackId: { playlistId: id, trackId } },
-      update: {},
-      create: { playlistId: id, trackId, position },
+    // and the rendered order became non-deterministic. Serialize max+insert per
+    // playlist so concurrent adds cannot claim the same position.
+    const lockId = [...`playlist-items:${id}`].reduce((hash, ch) => (hash * 31 + ch.charCodeAt(0)) | 0, 0);
+    const item = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockId})`;
+      const last = await tx.playlistItem.aggregate({ where: { playlistId: id }, _max: { position: true } });
+      const position = (last._max.position ?? -1) + 1;
+      return tx.playlistItem.upsert({
+        where: { playlistId_trackId: { playlistId: id, trackId } },
+        update: {},
+        create: { playlistId: id, trackId, position },
+      });
     });
     return { item };
   });
@@ -1686,12 +1774,14 @@ async function artistAlbums(artistId: string) {
       forwardedHost: req.headers['x-forwarded-host'],
       forwardedProto: req.headers['x-forwarded-proto'],
     });
-    const entries = playlist.items.map((item) => ({
-      title: item.track.title,
-      artistName: item.track.artistName,
-      duration: item.track.duration,
-      streamUrl: /^https?:\/\//i.test(item.track.streamUrl) ? item.track.streamUrl : `${origin}${item.track.streamUrl}`,
-    }));
+    const entries = playlist.items
+      .filter((item) => item.track?.hiddenFromPublic !== true)
+      .map((item) => ({
+        title: item.track.title,
+        artistName: item.track.artistName,
+        duration: item.track.duration,
+        streamUrl: /^https?:\/\//i.test(item.track.streamUrl) ? item.track.streamUrl : `${origin}${item.track.streamUrl}`,
+      }));
     const safeName = playlist.title.replace(/[\\/:*?"<>|\r\n]+/g, '').trim().slice(0, 60) || 'playlist';
     const ext = format === 'json' ? 'json' : 'm3u';
     const disposition = `attachment; filename="playlist.${ext}"; filename*=UTF-8''${encodeURIComponent(`${safeName}.${ext}`)}`;
@@ -1716,7 +1806,7 @@ async function artistAlbums(artistId: string) {
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal:read scope required for API keys' });
     const events = await prisma.playEvent.findMany({
-      where: { userId: user.id },
+      where: { userId: user.id, track: { hiddenFromPublic: false } },
       orderBy: { playedAt: 'desc' },
       take: 20,
       distinct: ['trackId'],
@@ -1749,7 +1839,7 @@ async function artistAlbums(artistId: string) {
     const tehran = (d: Date) => new Date(d.getTime() + TEHRAN_OFFSET_MS);
 
     const events = await prisma.playEvent.findMany({
-      where: { userId: user.id, playedAt: { gte: start, lt: end } },
+      where: { userId: user.id, playedAt: { gte: start, lt: end }, track: { hiddenFromPublic: false } },
       include: { track: { select: { id: true, artistName: true, duration: true, source: true } } },
     });
 
@@ -1773,7 +1863,7 @@ async function artistAlbums(artistId: string) {
 
     const topIds = [...byTrack.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
     const topRows = topIds.length
-      ? await prisma.track.findMany({ where: { id: { in: topIds.map((x) => x[0]) } } })
+      ? await prisma.track.findMany({ where: { id: { in: topIds.map((x) => x[0]) }, hiddenFromPublic: false } })
       : [];
     const rank = new Map(topIds.map((x, i) => [x[0], i]));
     const topTracks = topRows

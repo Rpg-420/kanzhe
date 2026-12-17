@@ -26,7 +26,7 @@ import type { Track } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import { downloadTrackDirect } from '../direct-downloads';
-import { directionStyle, useAppLang } from '../i18n';
+import { directionStyle, formatAppString, useAppLang } from '../i18n';
 import { normalizePersian, toPersianDigits } from '../persian';
 import { splitCreditLine } from '../credits';
 import { useAppTheme } from '../theme';
@@ -59,11 +59,12 @@ export interface DetailSheetModalProps {
   onOpenTarget: (next: DetailTarget) => void;
 }
 
-const clock = (seconds: number): string => {
+const clock = (seconds: number, fa = true): string => {
   if (!seconds || seconds <= 0) return '';
   const m = Math.floor(seconds / 60);
   const s = Math.floor(seconds % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
+  const text = `${m}:${String(s).padStart(2, '0')}`;
+  return fa ? toPersianDigits(text) : text;
 };
 
 export function DetailSheetModal({
@@ -76,7 +77,7 @@ export function DetailSheetModal({
   onPlayShuffle,
   onOpenTarget,
 }: DetailSheetModalProps) {
-  const { isRTL, rowDir, alignStart } = useAppLang();
+  const { lang, isRTL, rowDir, alignStart, m, num } = useAppLang();
   const { theme } = useAppTheme();
   const [loading, setLoading] = useState(false);
   const [artistInfo, setArtistInfo] = useState<ArtistInfo | null>(null);
@@ -85,6 +86,7 @@ export function DetailSheetModal({
   const [radioBusy, setRadioBusy] = useState(false);
   const [following, setFollowing] = useState(false);
   const [dlProgress, setDlProgress] = useState<string | null>(null);
+  const [dlNote, setDlNote] = useState('');
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [albumMeta, setAlbumMeta] = useState<{ releaseYear?: number | null; totalDuration?: number } | null>(null);
   /** The artist's own albums — a discography shelf, not a filter over loaded tracks. */
@@ -237,18 +239,18 @@ export function DetailSheetModal({
     return normalizePersian(target.playlistName);
   }, [artistInfo?.name, target]);
 
-  const kindLabel = target?.kind === 'artist' ? 'هنرمند' : target?.kind === 'album' ? 'آلبوم' : 'پلی‌لیست';
+  const kindLabel = target?.kind === 'artist' ? m.kindArtist : target?.kind === 'album' ? m.kindAlbum : m.kindPlaylist;
 
   const headerSubtitle = useMemo(() => {
     if (!target) return '';
     const count = target.kind === 'artist' ? artistInfo?.totalTracks ?? list.length : list.length;
     const minutes = Math.round((albumMeta?.totalDuration ?? list.reduce((sum, t) => sum + (t.duration || 0), 0)) / 60);
-    const bits = [`${toPersianDigits(count)} قطعه`];
-    if (minutes > 0) bits.push(`${toPersianDigits(minutes)} دقیقه`);
-    if (albumMeta?.releaseYear) bits.push(toPersianDigits(albumMeta.releaseYear));
+    const bits = [`${num(count)} ${m.tracksUnit}`];
+    if (minutes > 0) bits.push(`${num(minutes)} ${m.minutesUnit}`);
+    if (albumMeta?.releaseYear) bits.push(num(albumMeta.releaseYear));
     if (target.kind === 'album') bits.push(normalizePersian(target.artistName));
     return bits.join(' · ');
-  }, [albumMeta, artistInfo?.totalTracks, list, target]);
+  }, [albumMeta, artistInfo?.totalTracks, list, target, m, num]);
 
   const coverUri = useMemo(() => {
     if (target?.kind === 'artist' && artistInfo?.avatarUrl) return absoluteUrl(artistInfo.avatarUrl);
@@ -281,11 +283,23 @@ export function DetailSheetModal({
   async function downloadAll() {
     if (dlProgress !== null || list.length === 0) return;
     const headers: Record<string, string> = token ? { ...authHeader(token) } : {};
+    let done = 0;
+    let failed = 0;
+    setDlNote('');
     for (let i = 0; i < list.length; i += 1) {
-      setDlProgress(`${toPersianDigits(i + 1)}/${toPersianDigits(list.length)}`);
-      await downloadTrackDirect(list[i]!, headers).catch(() => {});
+      setDlProgress(`${num(i + 1)}/${num(list.length)}`);
+      try {
+        await downloadTrackDirect(list[i]!, headers);
+        done += 1;
+      } catch {
+        failed += 1;
+      }
     }
     setDlProgress(null);
+    setDlNote(failed === 0
+      ? formatAppString(m.savedAll, { n: num(done) })
+      : formatAppString(m.savedPartial, { done: num(done), total: num(list.length), failed: num(failed) }));
+    setTimeout(() => setDlNote(''), 5000);
   }
 
   return (
@@ -295,12 +309,12 @@ export function DetailSheetModal({
 
         {/* Header */}
         <View style={{ flexDirection: rowDir, alignItems: 'center', paddingHorizontal: SPACE.sm, paddingTop: safeTopInset(6), paddingBottom: SPACE.xs }}>
-          <IconButton name="chevron-down" size={48} iconSize={22} tone="ghost" onPress={onClose} accessibilityLabel="بستن" />
+          <IconButton name="chevron-down" size={48} iconSize={22} tone="ghost" onPress={onClose} accessibilityLabel={m.close} />
           <Text style={{ flex: 1, textAlign: 'center', ...typeStyle(TYPE.micro), color: theme.muted, fontFamily: FONT.semi }}>
             {kindLabel}
           </Text>
           {target?.kind === 'playlist' && token ? (
-            <IconButton name="person-add-outline" size={48} iconSize={19} tone="ghost" onPress={() => void shareInvite()} accessibilityLabel="کد دعوت" />
+            <IconButton name="person-add-outline" size={48} iconSize={19} tone="ghost" onPress={() => void shareInvite()} accessibilityLabel={m.inviteCode} />
           ) : (
             <View style={{ width: 48 }} />
           )}
@@ -323,7 +337,7 @@ export function DetailSheetModal({
               <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6, paddingHorizontal: SPACE.md, paddingVertical: 6, borderRadius: RADIUS.pill, backgroundColor: theme.accentSoft }}>
                 <Ionicons name="key-outline" size={13} color={theme.accent} />
                 <Text style={{ ...typeStyle(TYPE.micro), color: theme.accent, fontFamily: FONT.semi }}>
-                  کد دعوت: <Text style={{ fontFamily: FONT.bold }}>{inviteCode}</Text>
+                  {m.inviteCodeLabel}<Text style={{ fontFamily: FONT.bold }}>{inviteCode}</Text>
                 </Text>
               </View>
             ) : null}
@@ -345,14 +359,14 @@ export function DetailSheetModal({
                 }}
               >
                 <Ionicons name="play" size={17} color={theme.onAccent} />
-                <Text style={{ ...typeStyle(TYPE.bodyStrong), color: theme.onAccent }}>پخش</Text>
+                <Text style={{ ...typeStyle(TYPE.bodyStrong), color: theme.onAccent }}>{m.playAction}</Text>
               </Pressable>
               <Pressable
                 onPress={() => { if (list.length > 0) { onPlayShuffle(list); onClose(); } }}
                 style={[styles.ghostPill, { borderColor: theme.border }]}
               >
                 <Ionicons name="shuffle" size={17} color={theme.fg} />
-                <Text style={{ ...typeStyle(TYPE.caption), color: theme.fg }}>تصادفی</Text>
+                <Text style={{ ...typeStyle(TYPE.caption), color: theme.fg }}>{m.shuffleAction}</Text>
               </Pressable>
             </View>
 
@@ -365,7 +379,7 @@ export function DetailSheetModal({
                 >
                   <Ionicons name={following ? 'person-remove-outline' : 'person-add-outline'} size={15} color={following ? theme.accent : theme.fg} />
                   <Text style={{ ...typeStyle(TYPE.micro), color: following ? theme.accent : theme.fg }}>
-                    {following ? 'دنبال‌شده' : 'دنبال کردن'}
+                    {following ? m.followingState : m.followAction}
                   </Text>
                 </Pressable>
               ) : null}
@@ -374,14 +388,14 @@ export function DetailSheetModal({
               {list.length > 0 ? (
                 <Pressable onPress={() => void startArtistRadio()} style={[styles.ghostPill, { borderColor: theme.border }]}>
                   {radioBusy ? <ActivityIndicator size="small" color={theme.accent} /> : <Ionicons name="radio-outline" size={15} color={theme.accent} />}
-                  <Text style={{ ...typeStyle(TYPE.micro), color: theme.accent }}>رادیو</Text>
+                  <Text style={{ ...typeStyle(TYPE.micro), color: theme.accent }}>{m.radioAction}</Text>
                 </Pressable>
               ) : null}
               {list.length > 0 ? (
                 <Pressable onPress={() => void downloadAll()} style={[styles.ghostPill, { borderColor: theme.border }]}>
                   <Ionicons name="cloud-download-outline" size={15} color={theme.muted} />
                   <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>
-                    {dlProgress ? `دانلود ${dlProgress}` : 'آفلاین'}
+                    {dlProgress ? formatAppString(m.downloading, { progress: dlProgress }) : (dlNote || m.offline)}
                   </Text>
                 </Pressable>
               ) : null}
@@ -391,7 +405,7 @@ export function DetailSheetModal({
           {/* Discography — the shelf that makes an artist look like an artist */}
           {artistAlbums.length > 0 ? (
             <View style={{ marginBottom: SPACE.md }}>
-              <SectionHeader title="آلبوم‌ها" icon="disc-outline" />
+              <SectionHeader title={m.albums} icon="disc-outline" />
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -409,7 +423,7 @@ export function DetailSheetModal({
                       {normalizePersian(album.title)}
                     </Text>
                     <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted, textAlign: alignStart }}>
-                      {toPersianDigits(album.trackCount)} قطعه
+                      {num(album.trackCount)} {m.tracksUnit}
                     </Text>
                   </Pressable>
                 ))}
@@ -423,7 +437,7 @@ export function DetailSheetModal({
           ) : list.length === 0 ? (
             <View style={{ alignItems: 'center', paddingTop: SPACE.xxl, gap: 6 }}>
               <Ionicons name="disc-outline" size={30} color={theme.muted} />
-              <Text style={{ ...typeStyle(TYPE.caption), color: theme.muted }}>قطعه‌ای یافت نشد</Text>
+              <Text style={{ ...typeStyle(TYPE.caption), color: theme.muted }}>{m.noTracksFound}</Text>
             </View>
           ) : (
             <View style={styles.rowList}>
@@ -436,8 +450,8 @@ export function DetailSheetModal({
                     style={({ pressed }) => [
                       styles.trackRow,
                       { flexDirection: rowDir },
-                      active && styles.trackRowActive,
-                      pressed && !active && styles.trackRowPressed,
+                      active && { backgroundColor: theme.accentSoft },
+                      pressed && !active && { backgroundColor: theme.surfaceElevated },
                     ]}
                   >
                     {/* A `▶` glyph is clipped by its own advance width in the number
@@ -448,7 +462,7 @@ export function DetailSheetModal({
                       </View>
                     ) : (
                       <Text style={{ width: 20, ...typeStyle(TYPE.micro), color: theme.muted, textAlign: 'center' }}>
-                        {toPersianDigits(idx + 1)}
+                        {num(idx + 1)}
                       </Text>
                     )}
                     <CoverArt uri={absoluteUrl(item.coverUrl)} size={44} radius={RADIUS.xs} />
@@ -465,13 +479,13 @@ export function DetailSheetModal({
                               </Text>
                             </Pressable>
                             {creditIndex < all.length - 1 ? (
-                              <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>، </Text>
+                              <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>{m.creditSeparator}</Text>
                             ) : null}
                           </React.Fragment>
                         ))}
                       </View>
                     </View>
-                    <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>{clock(item.duration)}</Text>
+                    <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>{clock(item.duration, lang === 'fa')}</Text>
                   </Pressable>
                 );
               })}
@@ -481,7 +495,7 @@ export function DetailSheetModal({
           {/* Similar artists */}
           {similarArtists.length > 0 ? (
             <View style={{ marginTop: SPACE.xl }}>
-              <SectionHeader title="هنرمندان مشابه" icon="people-outline" />
+              <SectionHeader title={m.similarArtists} icon="people-outline" />
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACE.md, paddingHorizontal: SPACE.lg, paddingTop: SPACE.sm }}>
                 {similarArtists.map((sim) => (
                   <Pressable
@@ -520,12 +534,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACE.sm,
     borderRadius: RADIUS.sm,
     minHeight: 52,
-  },
-  trackRowActive: {
-    backgroundColor: '#ffffff22',
-  },
-  trackRowPressed: {
-    backgroundColor: '#ffffff11',
   },
   ghostPill: {
     flexDirection: 'row',

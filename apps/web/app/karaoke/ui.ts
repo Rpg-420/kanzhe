@@ -24,5 +24,5 @@ export const btn: React.CSSProperties = { ...btnSolid, padding: '8px 14px' };
 export const btnGhost: React.CSSProperties = { ...btnGhostToken, padding: '7px 12px' };
 export const btnDanger: React.CSSProperties = { ...btnGhost, borderColor: 'var(--danger)', color: 'var(--danger-fg)' };
 export const linkBtn: React.CSSProperties = { background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontFamily: 'inherit', padding: 0 };
-export const lyricBox: React.CSSProperties = { maxHeight: 340, overflowY: 'auto', padding: '8px 4px', textAlign: 'center' };
+export const lyricBox: React.CSSProperties = { position: 'relative', maxHeight: 340, overflowY: 'auto', padding: '8px 4px', textAlign: 'center' };
 export const lyricLine: React.CSSProperties = { padding: '7px 4px', transition: 'all .2s ease', lineHeight: 1.6 };

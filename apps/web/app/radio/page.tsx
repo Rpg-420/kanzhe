@@ -43,7 +43,7 @@ interface Station {
 
 export default function RadioIndexPage() {
   const player = usePlayer();
-  const { locale } = useLocale();
+  const { locale, num } = useLocale();
   const fa = locale === 'fa';
   const { data, status, error, retry } = useResource<{ stations?: Station[] }>('/api/v1/radio/stations');
   const loading = status === 'loading';
@@ -74,16 +74,21 @@ export default function RadioIndexPage() {
       <div className="jm-section-head">
         <h2>{fa ? 'ایستگاه‌ها' : 'Stations'}</h2>
         <span className="jm-section-count">
-          {stations.length.toLocaleString(fa ? 'fa-IR' : 'en-US')} {fa ? 'ایستگاه' : 'stations'}
+          {num(stations.length)} {fa ? 'ایستگاه' : 'stations'}
         </span>
       </div>
 
-      {loading && <p className="jm-page-sub">{fa ? 'در حال بارگذاری…' : 'Loading…'}</p>}
+      {loading && (
+        <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))' }} role="status" aria-live="polite" aria-label={fa ? 'در حال بارگذاری' : 'Loading'}>
+          <div className="jm-skeleton" style={{ height: 80, borderRadius: 14 }} />
+          <div className="jm-skeleton" style={{ height: 80, borderRadius: 14 }} />
+        </div>
+      )}
       {failed && (
         <ResourceMessage status={status} error={error} retry={retry} />
       )}
 
-      {!loading && !error && stations.length === 0 && (
+      {status === 'ok' && stations.length === 0 && (
         <p className="jm-page-sub">
           {fa
             ? 'هنوز ایستگاهی ثبت نشده است. از پنل مدیریت می‌توانید ایستگاه بسازید.'

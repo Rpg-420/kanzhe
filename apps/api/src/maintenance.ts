@@ -2,6 +2,7 @@
  * Scheduled maintenance that is not tied to a request: data retention and the
  * weekly zero-hit search digest. Both are no-ops on a fresh install.
  */
+import crypto from 'node:crypto';
 import { prisma } from './db';
 import { currentRetentionWindows, retentionCutoff, type RetentionTargetKey } from './retention';
 import { metric } from './observability';
@@ -9,6 +10,35 @@ import { normalizeFa } from './lib/search-core';
 
 const DIGEST_FLAG = 'searchDigestEnabled';
 const DIGEST_KEY = 'search.digest.latest';
+const DIGEST_CLAIM_KEY = 'search.digest.claim';
+/** A `sending:` digest claim older than this is reclaimed after a crash. */
+const DIGEST_STALE_CLAIM_MS = 15 * 60 * 1000;
+
+/**
+ * Cross-replica digest claim: a unique Config insert; stale `sending:` rows are
+ * reclaimed with a conditional update so only one replica wins the send.
+ */
+async function claimDigest(now: Date): Promise<string | null> {
+  const claim = `sending:${crypto.randomUUID()}`;
+  try {
+    await prisma.config.create({ data: { key: DIGEST_CLAIM_KEY, value: claim } });
+    return claim;
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'P2002') throw err;
+    const existing = await prisma.config.findUnique({
+      where: { key: DIGEST_CLAIM_KEY },
+      select: { value: true, updatedAt: true },
+    });
+    if (!existing || !existing.value.startsWith('sending:')) return null;
+    const staleBefore = new Date(now.getTime() - DIGEST_STALE_CLAIM_MS);
+    if (!existing.updatedAt || existing.updatedAt.getTime() >= staleBefore.getTime()) return null;
+    const res = await prisma.config.updateMany({
+      where: { key: DIGEST_CLAIM_KEY, value: existing.value, updatedAt: { lt: staleBefore } },
+      data: { value: claim },
+    });
+    return res.count > 0 ? claim : null;
+  }
+}
 
 /**
  * Fold zero-hit queries with THE search canonical form before counting. A
@@ -56,40 +86,56 @@ export async function runSearchDigest(now = new Date()): Promise<{ sent: number;
       return { sent: 0, text: '', skipped: true };
     }
   }
-  const since = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-  const rows = await prisma.searchQuery.findMany({
-    where: { createdAt: { gte: since }, resultCount: 0 },
-    select: { query: true },
-    take: 5000,
-  });
-  const top = rankDigestQueries(rows);
-  const text = buildDigestText(top);
-  metric('maintenance.search-digest').inc({ queries: String(top.length) });
-  await prisma.config.upsert({ where: { key: DIGEST_KEY }, update: { value: text }, create: { key: DIGEST_KEY, value: text } });
-  await prisma.config.upsert({
-    where: { key: 'search.digest.sentAt' },
-    update: { value: now.toISOString() },
-    create: { key: 'search.digest.sentAt', value: now.toISOString() },
-  });
+  // Claim BEFORE computing/sending so two replicas cannot both deliver the digest.
+  const claim = await claimDigest(now);
+  if (!claim) return { sent: 0, text: '', skipped: true };
+  try {
+    const since = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const rows = await prisma.searchQuery.findMany({
+      where: { createdAt: { gte: since }, resultCount: 0 },
+      select: { query: true },
+      take: 5000,
+    });
+    const top = rankDigestQueries(rows);
+    const text = buildDigestText(top);
+    metric('maintenance.search-digest').inc({ queries: String(top.length) });
+    await prisma.config.upsert({ where: { key: DIGEST_KEY }, update: { value: text }, create: { key: DIGEST_KEY, value: text } });
 
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  if (!token) return { sent: 0, text, skipped: true };
-  const links = await prisma.telegramLink.findMany({
-    where: { user: { role: 'superadmin' } },
-    select: { chatId: true },
-    take: 20,
-  });
-  let sent = 0;
-  for (const link of links) {
-    try {
-      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ chat_id: link.chatId, text }),
-        signal: AbortSignal.timeout(8000),
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+    if (!token) {
+      await prisma.config.upsert({
+        where: { key: 'search.digest.sentAt' },
+        update: { value: now.toISOString() },
+        create: { key: 'search.digest.sentAt', value: now.toISOString() },
       });
-      if (res.ok) sent += 1;
-    } catch { /* one dead chat must not stop the sweep */ }
+      return { sent: 0, text, skipped: true };
+    }
+    const links = await prisma.telegramLink.findMany({
+      where: { user: { role: 'superadmin' } },
+      select: { chatId: true },
+      take: 20,
+    });
+    let sent = 0;
+    for (const link of links) {
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ chat_id: link.chatId, text }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) sent += 1;
+      } catch { /* one dead chat must not stop the sweep */ }
+    }
+    if (sent > 0) {
+      await prisma.config.upsert({
+        where: { key: 'search.digest.sentAt' },
+        update: { value: now.toISOString() },
+        create: { key: 'search.digest.sentAt', value: now.toISOString() },
+      });
+    }
+    return { sent, text, skipped: sent === 0 };
+  } finally {
+    await prisma.config.deleteMany({ where: { key: DIGEST_CLAIM_KEY, value: claim } }).catch(() => undefined);
   }
-  return { sent, text, skipped: sent === 0 };
 }

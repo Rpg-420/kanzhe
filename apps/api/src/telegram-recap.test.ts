@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildMonthlyRecap,
   formatRecapMessage,
+  monthWindow,
   yearMonthKey,
   type RecapEvent,
   type RecapTrackLookup,
@@ -22,11 +23,36 @@ const event = (trackId: string, playedAt: string, extra: Partial<RecapEvent> = {
 });
 
 // ── yearMonthKey (pure) ───────────────────────────────────────────────────
-test('yearMonthKey pads the month and uses UTC, not the host timezone', () => {
+test('yearMonthKey pads the month and follows the Tehran calendar, not UTC', () => {
   assert.equal(yearMonthKey(new Date('2026-01-15T23:30:00Z')), '2026-01');
   assert.equal(yearMonthKey(new Date('2026-11-02T00:10:00Z')), '2026-11');
-  assert.equal(yearMonthKey('2026-11-30T22:00:00Z'), '2026-11');
+  // 20:29:59Z is 23:59:59 in Tehran on Nov 30; 20:30Z is local midnight Dec 1.
+  assert.equal(yearMonthKey('2026-11-30T20:29:59Z'), '2026-11');
+  assert.equal(yearMonthKey('2026-11-30T20:30:00Z'), '2026-12');
   assert.equal(yearMonthKey(Date.UTC(2025, 6, 1)), '2025-07');
+});
+
+test('monthWindow starts at local midnight in Asia/Tehran and matches yearMonthKey', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = 'Asia/Tehran';
+    const justPastLocalMidnight = new Date(2026, 8, 1, 0, 30); // 00:30 local Sept 1
+    assert.equal(justPastLocalMidnight.toISOString(), '2026-08-31T21:00:00.000Z');
+    const win = monthWindow('2026-09')!;
+    assert.equal(win.month, '2026-09');
+    assert.equal(win.start.toISOString(), '2026-08-31T20:30:00.000Z');
+    assert.equal(win.end.toISOString(), '2026-09-30T20:30:00.000Z');
+    assert.equal(yearMonthKey(justPastLocalMidnight), '2026-09');
+    const recap = buildMonthlyRecap(
+      [event('t1', justPastLocalMidnight.toISOString())],
+      { monthKey: '2026-09', month: justPastLocalMidnight },
+    );
+    assert.equal(recap?.key, '2026-09');
+    assert.equal(recap?.totalPlays, 1);
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
 });
 
 test('yearMonthKey is stable for the same instant regardless of input form', () => {

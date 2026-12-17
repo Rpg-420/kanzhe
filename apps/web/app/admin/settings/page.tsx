@@ -96,9 +96,11 @@ export default function AdminSettingsPage() {
   const [mode, setMode] = useState<'proxy' | 'direct'>('proxy');
   const [busy, setBusy] = useState<string | null>(null);
 
+  // Sync whenever a fresh response arrives — including the «بازخوانی» reload —
+  // so the form reflects the server instead of freezing the first payload.
   useEffect(() => {
-    if (brandingRes.data?.branding && !branding) setBranding(brandingRes.data.branding);
-  }, [brandingRes.data, branding]);
+    if (brandingRes.data?.branding) setBranding(brandingRes.data.branding);
+  }, [brandingRes.data]);
 
   useEffect(() => {
     const res = appRes.data;
@@ -268,7 +270,7 @@ export default function AdminSettingsPage() {
                 <button type="submit" style={btn} disabled={busy === 'branding'}>
                   <IconSave size={16} /> {busy === 'branding' ? 'در حال ذخیره…' : 'ذخیرهٔ هویت'}
                 </button>
-                <button type="button" style={btnGhost} onClick={() => brandingRes.retry()}>
+                <button type="button" style={btnGhost} disabled={brandingRes.status === 'loading'} onClick={() => brandingRes.retry()}>
                   <IconRefresh size={16} /> بازخوانی
                 </button>
               </div>
@@ -287,7 +289,10 @@ export default function AdminSettingsPage() {
           <p style={{ ...muted, marginBottom: 10 }}>هنوز نسخه‌ای در تنظیمات ثبت نشده؛ اولین ذخیره آن را ایجاد می‌کند.</p>
         )}
         {!app ? (
-          <AdminLoading status={appRes.status} />
+          <>
+            <AdminLoading status={appRes.status} />
+            <ResourceMessage status={appRes.status} error={appRes.error} retry={appRes.retry} />
+          </>
         ) : (
           <form onSubmit={saveApp} style={{ display: 'grid', gap: 12 }}>
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
@@ -367,7 +372,7 @@ export default function AdminSettingsPage() {
 
       <AdminSection title="مسیر رسانه و CDN">
         <p style={{ ...muted, marginBottom: 10 }}>
-          کلاینت‌ها وقتی به فایل صوتی می‌رسند، اول این میزبان‌ها را امتحان می‌کنند. در حالت «direction» دامنهٔ خود سایت
+          کلاینت‌ها وقتی به فایل صوتی می‌رسند، اول این میزبان‌ها را امتحان می‌کنند. در حالت «direct» دامنهٔ خود سایت
           استفاده می‌شود.
         </p>
         <form onSubmit={saveRouting} style={{ display: 'grid', gap: 12 }}>

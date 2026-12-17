@@ -10,13 +10,13 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 9     |
-| Test files         | 113   |
+| Test files         | 119   |
 | API routes         | 301   |
 | Route source files | 58    |
-| Migrations         | 30    |
-| Env var names      | 75    |
-| i18n keys (fa)     | 862   |
-| i18n keys (en)     | 862   |
+| Migrations         | 31    |
+| Env var names      | 80    |
+| i18n keys (fa)     | 879   |
+| i18n keys (en)     | 879   |
 | i18n drift         | 0     |
 
 ## Workspaces
@@ -25,7 +25,7 @@ From the root `package.json` `workspaces` globs.
 
 | Path                     | Package                     | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                                     |
 | ------------------------ | --------------------------- | ------- | ---- | ------ | ---------- | ---------- | ------------------------------------------------------------------------------------------- |
-| `apps/api`               | `@jamiomusic/api`           | 0.1.0   | yes  | yes    | yes        | 82         | `build`, `dev`, `restore`, `secrets:seal`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`               | `@jamiomusic/api`           | 0.1.0   | yes  | yes    | yes        | 88         | `build`, `dev`, `restore`, `secrets:seal`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`           | `@jamiomusic/desktop`       | 0.1.0   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                                 |
 | `apps/mobile`            | `@jamiomusic/mobile`        | 0.1.0   | yes  | no     | no         | 0          | `android`, `ios`, `setup`, `start`, `typecheck`                                             |
 | `apps/web`               | `@jamiomusic/web`           | 0.1.0   | no   | no     | yes        | 0          | `build`, `dev`, `start`, `typecheck`                                                        |
@@ -38,11 +38,11 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx`, `*.test.mjs` or `*.spec.ts` outside dependency, build and
-test-output directories. Listed, not executed — `113` file(s) in total, including Playwright E2E specs.
+test-output directories. Listed, not executed — `119` file(s) in total, including Playwright E2E specs.
 
 | Workspace                | Test files |
 | ------------------------ | ---------- |
-| `apps/api`               | 82         |
+| `apps/api`               | 88         |
 | `apps/desktop`           | 3          |
 | `apps/mobile`            | 0          |
 | `apps/web`               | 0          |
@@ -53,7 +53,7 @@ test-output directories. Listed, not executed — `113` file(s) in total, includ
 | `packages/ui`            | 1          |
 | _repo root / other_      | 8          |
 
-<details><summary><code>apps/api</code> — 82 file(s)</summary>
+<details><summary><code>apps/api</code> — 88 file(s)</summary>
 
 - apps/api/src/account-delete.test.ts
 - apps/api/src/account.test.ts
@@ -64,6 +64,8 @@ test-output directories. Listed, not executed — `113` file(s) in total, includ
 - apps/api/src/approval-gate.test.ts
 - apps/api/src/approvals.test.ts
 - apps/api/src/archive.test.ts
+- apps/api/src/audio-cache.test.ts
+- apps/api/src/audit.test.ts
 - apps/api/src/auth.test.ts
 - apps/api/src/auto-ingest.test.ts
 - apps/api/src/backup.integration.test.ts
@@ -74,6 +76,8 @@ test-output directories. Listed, not executed — `113` file(s) in total, includ
 - apps/api/src/charts.test.ts
 - apps/api/src/comments-routes.test.ts
 - apps/api/src/comments.test.ts
+- apps/api/src/covers.test.ts
+- apps/api/src/credits.test.ts
 - apps/api/src/dashboard-streak.test.ts
 - apps/api/src/discover.test.ts
 - apps/api/src/duplicates.test.ts
@@ -87,6 +91,7 @@ test-output directories. Listed, not executed — `113` file(s) in total, includ
 - apps/api/src/lib/loudness.test.ts
 - apps/api/src/lib/media-file.test.ts
 - apps/api/src/lib/media-routing.test.ts
+- apps/api/src/lib/origin.test.ts
 - apps/api/src/lib/resolution-key.test.ts
 - apps/api/src/lib/safe-fetch.test.ts
 - apps/api/src/lib/search-core.test.ts
@@ -130,6 +135,7 @@ test-output directories. Listed, not executed — `113` file(s) in total, includ
 - apps/api/src/spotify-crawler.test.ts
 - apps/api/src/step-up.test.ts
 - apps/api/src/stream-cache.test.ts
+- apps/api/src/stream.test.ts
 - apps/api/src/telegram-recap.test.ts
 - apps/api/src/telegram.test.ts
 - apps/api/src/totp.test.ts
@@ -539,6 +545,7 @@ across 58 file(s).
 | `20261210220000_backfill_cursors`                 | 7     | Rotation cursors so the backfill jobs advance instead of re-scanning the newest window on every run (covers, lyrics, warm, artist refresh).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `20261214030000_backfill_cursors_per_pass`        | 17    | One rotation cursor per backfill pass. A single shared "backfillAt" column was rewritten by every pass (covers, lyrics, warm), so each run reset the other two passes' position and a large catalogue rotated in circles instead of advancing. Existing values are copied into all three so nothing restarts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `20261214041500_ingest_job_heartbeat`             | 9     | The sourcer's stale-run watchdog used createdAt, which never moves during a run: a long, alive crawl looked crashed after 15 minutes. The run now heartbeats this column (Prisma @updatedAt), so the watchdog can tell the two apart. Existing rows start from their createdAt; no DB default afterwards, because Prisma writes the value on every update.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `20261217000000_user_github_id`                   | 17    | GitHub identity column + TOTP replay step (2026-12-17). `User.githubId` lets the GitHub callback match an account by provider subject (pre-hijack guard) before ever looking at email. `User.totpLastStep` records the last accepted TOTP time step so a code cannot be replayed inside its validity window. Both are nullable; existing rows are unaffected. Every statement is guarded so this is a no-op over a `prisma db push` baseline, matching the migration convention in 20261129000000_user_identity.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ## Environment variables
 
@@ -558,9 +565,12 @@ in `apps/api/prisma`.
 | `DIRECT_URL`                      | —            | code-only             | `apps/api/src/room-bus.ts`                                                                                                                                                                                                                            |
 | `DST`                             | —            | code-only             | `apps/api/scripts/merge-db.ts`                                                                                                                                                                                                                        |
 | `EU_RELAY_FALLBACK_URL`           | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                            |
-| `EU_RELAY_SECRET`                 | —            | code-only             | `apps/api/src/charts.ts`, `apps/api/src/covers.ts`, `apps/api/src/discover.ts`, `apps/api/src/monitor.ts`, `apps/api/src/stream.ts`                                                                                                                   |
+| `EU_RELAY_SECRET`                 | —            | code-only             | `apps/api/src/charts.ts`, `apps/api/src/covers.ts`, `apps/api/src/discover.ts`, `apps/api/src/stream.ts`                                                                                                                                              |
 | `EU_RELAY_URL`                    | —            | code-only             | `apps/api/src/charts.ts`, `apps/api/src/config.ts`, `apps/api/src/covers.ts`, `apps/api/src/discover.ts`, `apps/api/src/monitor.ts`, `apps/api/src/stream.ts`                                                                                         |
 | `FFMPEG_PATH`                     | commented    | documented (optional) | `apps/api/scripts/fix-album-tracks.ts`, `apps/api/src/admin-ops.ts`, `apps/api/src/audio-cache.ts`, `apps/api/src/discover.ts`, `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts`                                                   |
+| `GITHUB_CLIENT_ID`                | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                               |
+| `GITHUB_CLIENT_SECRET`            | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                               |
+| `GITHUB_OAUTH_REDIRECT_URI`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                               |
 | `GOOGLE_CLIENT_ID`                | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                               |
 | `GOOGLE_CLIENT_SECRET`            | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                               |
 | `GOOGLE_OAUTH_REDIRECT_URI`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                               |
@@ -571,6 +581,7 @@ in `apps/api/prisma`.
 | `JAMIO_AUTO_INGEST_MINUTES`       | commented    | documented (optional) | `apps/api/src/auto-ingest.ts`                                                                                                                                                                                                                         |
 | `JAMIO_BACKUP_KEY`                | commented    | documented (optional) | `apps/api/src/backup.ts`, `apps/api/src/password-reset.ts`, `apps/api/src/telegram.ts`                                                                                                                                                                |
 | `JAMIO_COVER_DIR`                 | —            | code-only             | `apps/api/src/covers.ts`                                                                                                                                                                                                                              |
+| `JAMIO_COVER_STORE_MAX_MB`        | —            | code-only             | `apps/api/src/covers.ts`                                                                                                                                                                                                                              |
 | `JAMIO_EMAIL`                     | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                                                                                        |
 | `JAMIO_ENABLE_DOCS`               | commented    | documented (optional) | `apps/api/src/server.ts`                                                                                                                                                                                                                              |
 | `JAMIO_GUEST_ALLOW_REGISTER`      | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                                                                                                                                                         |
@@ -588,7 +599,7 @@ in `apps/api/prisma`.
 | `JAMIO_PASSWORD`                  | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                                                                                        |
 | `JAMIO_SCHEDULER`                 | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                                                                                           |
 | `JAMIO_SCHEDULER_MS`              | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                                                                                           |
-| `JAMIO_SECRET_KEY`                | commented    | example only (unused) | —                                                                                                                                                                                                                                                     |
+| `JAMIO_SECRET_KEY`                | commented    | documented (optional) | `apps/api/src/lib/secrets.ts`, `apps/api/src/password-reset.ts`                                                                                                                                                                                       |
 | `JAMIO_SLOW_QUERY_MS`             | commented    | documented (optional) | `apps/api/src/db.ts`                                                                                                                                                                                                                                  |
 | `JAMIO_STREAM_BITRATE`            | commented    | documented (optional) | `apps/api/src/discover.ts`                                                                                                                                                                                                                            |
 | `JAMIO_STREAM_FORMAT`             | commented    | example only (unused) | —                                                                                                                                                                                                                                                     |
@@ -603,12 +614,12 @@ in `apps/api/prisma`.
 | `MOBILE_ANDROID_VERSION_CODE`     | —            | code-only             | `apps/api/src/server.ts`                                                                                                                                                                                                                              |
 | `MOBILE_ANDROID_VERSION_NAME`     | —            | code-only             | `apps/api/src/server.ts`                                                                                                                                                                                                                              |
 | `NEXT_PUBLIC_WEB_URL`             | —            | code-only             | `apps/api/src/lib/origin.ts`, `apps/api/src/oauth.ts`                                                                                                                                                                                                 |
-| `NODE_ENV`                        | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/server.ts`, `apps/api/src/telegram.ts`                                                                                                                                                                   |
+| `NODE_ENV`                        | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/lib/origin.ts`, `apps/api/src/server.ts`, `apps/api/src/telegram.ts`                                                                                                                                     |
 | `NODE_TEST_CONTEXT`               | —            | code-only             | `apps/api/src/db.ts`, `apps/api/src/server.ts`                                                                                                                                                                                                        |
 | `PORT`                            | active       | documented            | `apps/api/src/admin-ops.ts`, `apps/api/src/routes.ts`, `apps/api/src/server.ts`, `apps/api/src/stream-patrol.ts`, `apps/api/src/warm-queue.ts`                                                                                                        |
 | `PUBLIC_ORIGIN`                   | commented    | documented (optional) | `apps/api/src/lib/origin.ts`, `apps/api/src/oauth.ts`, `apps/api/src/telegram.ts`                                                                                                                                                                     |
-| `SMOKE_ALLOW_AUDIT_PURGE`         | commented    | example only (unused) | —                                                                                                                                                                                                                                                     |
-| `SMOKE_ALLOW_LIVE`                | commented    | example only (unused) | —                                                                                                                                                                                                                                                     |
+| `SMOKE_ALLOW_AUDIT_PURGE`         | commented    | documented (optional) | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                      |
+| `SMOKE_ALLOW_LIVE`                | commented    | documented (optional) | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                      |
 | `SMOKE_API`                       | —            | code-only             | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                      |
 | `SOURCE_DB_URL`                   | commented    | documented (optional) | `apps/api/scripts/seed.ts`                                                                                                                                                                                                                            |
 | `SRC`                             | —            | code-only             | `apps/api/scripts/merge-db.ts`                                                                                                                                                                                                                        |
@@ -623,8 +634,9 @@ in `apps/api/prisma`.
 | `YTDLP_PATH`                      | commented    | documented (optional) | `apps/api/src/admin-ops.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                                                                                           |
 | `YTDLP_PROXY`                     | —            | code-only             | `apps/api/src/discover.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                                                                                            |
 | `YT_MAX_INFLIGHT_TOTAL`           | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                            |
+| `YT_MAX_QUEUE`                    | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                            |
 
-- documented: 28 · code-only: 43 · optional (commented in the example): 24 · example-only/unused: 4
+- documented: 31 · code-only: 48 · optional (commented in the example): 27 · example-only/unused: 1
 
 Code-only variables (referenced but missing from `.env.example`):
 
@@ -637,6 +649,9 @@ Code-only variables (referenced but missing from `.env.example`):
 - `EU_RELAY_FALLBACK_URL`
 - `EU_RELAY_SECRET`
 - `EU_RELAY_URL`
+- `GITHUB_CLIENT_ID`
+- `GITHUB_CLIENT_SECRET`
+- `GITHUB_OAUTH_REDIRECT_URI`
 - `GOOGLE_CLIENT_ID`
 - `GOOGLE_CLIENT_SECRET`
 - `GOOGLE_OAUTH_REDIRECT_URI`
@@ -644,6 +659,7 @@ Code-only variables (referenced but missing from `.env.example`):
 - `JAMIO_AUDIO_CACHE`
 - `JAMIO_AUDIO_CACHE_MAX_MB`
 - `JAMIO_COVER_DIR`
+- `JAMIO_COVER_STORE_MAX_MB`
 - `JAMIO_EMAIL`
 - `JAMIO_GUEST_ALLOW_REGISTER`
 - `JAMIO_GUEST_EMAIL`
@@ -671,13 +687,11 @@ Code-only variables (referenced but missing from `.env.example`):
 - `WEB_BASE`
 - `YTDLP_PROXY`
 - `YT_MAX_INFLIGHT_TOTAL`
+- `YT_MAX_QUEUE`
 
 Documented but never read by the API or its scripts (Prisma-invisible or stale):
 
-- `JAMIO_SECRET_KEY` (commented)
 - `JAMIO_STREAM_FORMAT` (commented)
-- `SMOKE_ALLOW_AUDIT_PURGE` (commented)
-- `SMOKE_ALLOW_LIVE` (commented)
 
 Notes on individual variables:
 
@@ -693,7 +707,7 @@ the English catalog must match it key-for-key.
 
 | Catalog                | Keys |
 | ---------------------- | ---- |
-| `fa` (source of truth) | 862  |
-| `en`                   | 862  |
+| `fa` (source of truth) | 879  |
+| `en`                   | 879  |
 
-Parity: **clean** — both catalogs hold the same 862 keys.
+Parity: **clean** — both catalogs hold the same 879 keys.

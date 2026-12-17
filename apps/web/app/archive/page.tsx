@@ -170,7 +170,13 @@ export default function ArchivePage() {
         )}
       </section>
 
-      {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {status === 'loading' && (
+        <div style={{ display: 'grid', gap: 12 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 140, borderRadius: 12 }} />
+          <div className="jm-skeleton" style={{ height: 110, borderRadius: 12 }} />
+          <div className="jm-skeleton" style={{ height: 110, borderRadius: 12 }} />
+        </div>
+      )}
       <ResourceMessage status={status} error={error} retry={retry} />
 
       {status === 'ok' && data && (

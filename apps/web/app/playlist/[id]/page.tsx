@@ -18,7 +18,7 @@ import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { api, API, authHeaders } from '../../api';
 import { PulseHeart } from '../../components/pulse-heart';
-import { IconDownload, IconList, IconPlay } from '../../components/Icons';
+import { IconChevronDown, IconChevronUp, IconClose, IconDownload, IconList, IconPlay } from '../../components/Icons';
 
 type PlaylistRole = 'owner' | 'editor' | 'viewer';
 
@@ -62,10 +62,12 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
   const [addQuery, setAddQuery] = useState('');
   const [addResults, setAddResults] = useState<Track[]>([]);
   const [addSearched, setAddSearched] = useState(false);
-  const [undoItem, setUndoItem] = useState<{ id: string; trackId: string } | null>(null);
+  const [addError, setAddError] = useState('');
+  const [undoItem, setUndoItem] = useState<{ id: string; trackId: string; index: number } | null>(null);
   const [undoDeleted, setUndoDeleted] = useState<{
     title: string; description: string | null; isPublic: boolean; trackIds: string[];
   } | null>(null);
+  const [partialUndo, setPartialUndo] = useState<{ id: string; added: number; failed: number } | null>(null);
 
   const { data: loaded, status, error, retry: reload } = useResource<{ playlist: PlaylistData }>(
     id ? `/playlists/${encodeURIComponent(id)}` : null,
@@ -208,28 +210,60 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
       setMsg(created.error ?? tr('error'));
       return;
     }
+    let added = 0;
+    let failed = 0;
     for (const trackId of undoDeleted.trackIds) {
-      await api.post(`/playlists/${created.data.playlist.id}/items`, { trackId });
+      const res = await api.post(`/playlists/${created.data.playlist.id}/items`, { trackId });
+      if (res.ok) added += 1;
+      else failed += 1;
+    }
+    setUndoDeleted(null);
+    if (failed > 0) {
+      // Report the partial restore instead of claiming a clean undo.
+      setPartialUndo({ id: created.data.playlist.id, added, failed });
+      setMsg('');
+      return;
     }
     setMsg(tr('deleteUndone'));
-    setUndoDeleted(null);
     window.location.href = `/playlist/${created.data.playlist.id}`;
   };
 
   const removeItem = async (itemId: string) => {
     if (!data) return;
     const item = data.items.find((entry) => entry.id === itemId);
+    const index = data.items.findIndex((entry) => entry.id === itemId);
     const res = await api.del(`/playlists/${data.id}/items/${itemId}`);
     if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
-    if (item) setUndoItem({ id: item.id, trackId: item.track.id });
+    if (item) setUndoItem({ id: item.id, trackId: item.track.id, index: Math.max(0, index) });
     setMsg('');
     reload();
   };
 
   const undoItemRemove = async () => {
     if (!undoItem || !data) return;
-    const res = await api.post(`/playlists/${data.id}/items`, { trackId: undoItem.trackId });
-    if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+    const added = await api.post<{ item?: { id?: string } }>(
+      `/playlists/${data.id}/items`,
+      { trackId: undoItem.trackId },
+    );
+    if (!added.ok) { setMsg(added.error ?? tr('error')); return; }
+    const newItemId = added.data?.item?.id;
+    if (newItemId) {
+      // Re-adding puts the track at the end; restore the original slot with reorder.
+      const currentIds = data.items.filter((entry) => entry.id !== undoItem.id).map((entry) => entry.id);
+      const at = Math.max(0, Math.min(undoItem.index, currentIds.length));
+      const itemIds = [...currentIds.slice(0, at), newItemId, ...currentIds.slice(at)];
+      const reordered = await api.post(`/playlists/${data.id}/reorder`, { itemIds });
+      if (!reordered.ok) {
+        setUndoItem(null);
+        setMsg(
+          locale === 'fa'
+            ? `قطعه بازگردانده شد اما جای قبلی آن برنگشت: ${reordered.error ?? tr('error')}`
+            : `The track was restored but its previous position could not be restored: ${reordered.error ?? tr('error')}`,
+        );
+        reload();
+        return;
+      }
+    }
     setMsg(tr('deleteUndone'));
     setUndoItem(null);
     reload();
@@ -253,15 +287,28 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
     event.preventDefault();
     const q = addQuery.trim();
     if (!q) return;
+    setAddError('');
     const res = await api.get<{ tracks: Track[] }>('/tracks', { q, limit: 20 });
-    setAddResults(res.data?.tracks ?? []);
+    if (!res.ok || !res.data) {
+      setAddResults([]);
+      setAddSearched(false);
+      setAddError(res.error ?? tr('errLoad'));
+      return;
+    }
+    setAddResults(res.data.tracks ?? []);
     setAddSearched(true);
   };
 
   const addTrack = async (track: Track) => {
     const res = await api.post(`/playlists/${encodeURIComponent(id ?? '')}/items`, { trackId: track.id });
     setMsg(res.ok ? tr('trackAddedToPlaylist') : (res.error ?? tr('error')));
-    if (res.ok) reload();
+    if (res.ok) {
+      // The chosen track has been added; a stale result list invites duplicate taps.
+      setAddResults([]);
+      setAddSearched(false);
+      setAddQuery('');
+      reload();
+    }
   };
 
   /** Download the list as a file — M3U for any player, JSON for porting. */
@@ -298,6 +345,15 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
           <p style={{ marginTop: 0 }}>{tr('undoDeletePrompt')} «{undoDeleted.title}»</p>
           <button style={btn} onClick={() => void undoDeletedPlaylist()}>{tr('undo')}</button>{' '}
           <button style={btnGhost} onClick={() => { setUndoDeleted(null); window.location.href = '/'; }}>{tr('close')}</button>
+        </section>
+      )}
+      {partialUndo && (
+        <section style={panel} aria-live="polite" role="status">
+          <p style={{ marginTop: 0 }}>
+            {tr('playlistRestorePartial', { added: num(partialUndo.added), failed: num(partialUndo.failed) })}
+          </p>
+          <Link href={`/playlist/${partialUndo.id}`} style={btn}>{locale === 'fa' ? 'رفتن به پلی‌لیست' : 'Open playlist'}</Link>
+          <button type="button" style={{ ...btnGhost, marginInlineStart: 8 }} onClick={() => setPartialUndo(null)}>{tr('close')}</button>
         </section>
       )}
       {undoItem && (
@@ -377,7 +433,7 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
                       <option value="editor">{tr('collabRoleEditor')}</option>
                       <option value="viewer">{tr('collabRoleViewer')}</option>
                     </select>
-                    <button style={btnGhost} onClick={() => void removeMember(m.userId)} aria-label={`${tr('remove')}: ${m.user.displayName}`}>✕</button>
+                    <button style={{ ...iconBtn, minWidth: 44, minHeight: 44 }} onClick={() => void removeMember(m.userId)} aria-label={`${tr('remove')}: ${m.user.displayName}`}><IconClose size={16} /></button>
                   </li>
                 ))}
                 {data.members.length === 0 && <li style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('collabMembers', { n: num(0) })}</li>}
@@ -447,7 +503,10 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
                 />
                 <button type="submit" style={btn}>{tr('search')}</button>
               </form>
-              {addSearched && addResults.length === 0 && (
+              {addError && (
+                <p style={{ color: 'var(--danger-fg)', fontSize: 13 }} role="alert">{addError}</p>
+              )}
+              {!addError && addSearched && addResults.length === 0 && (
                 <p style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('noAddResults')}</p>
               )}
               {addResults.length > 0 && (
@@ -487,9 +546,9 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
                 <RadioButton track={item.track} style={{ ...iconBtn, padding: '4px 10px', fontSize: 12 }} />
                 {data.canEdit && (
                   <span style={{ display: 'inline-flex', gap: 4 }}>
-                    <button style={{ ...iconBtn, opacity: index === 0 ? 0.4 : 1 }} onClick={() => void moveItem(index, -1)} disabled={index === 0} aria-label={tr('moveUp')}>↑</button>
-                    <button style={{ ...iconBtn, opacity: index === data.items.length - 1 ? 0.4 : 1 }} onClick={() => void moveItem(index, 1)} disabled={index === data.items.length - 1} aria-label={tr('moveDown')}>↓</button>
-                    <button style={iconBtn} onClick={() => void removeItem(item.id)} aria-label={`${tr('remove')}: ${item.track.title}`}>✕</button>
+                    <button style={{ ...iconBtn, opacity: index === 0 ? 0.4 : 1 }} onClick={() => void moveItem(index, -1)} disabled={index === 0} aria-label={tr('moveUp')}><IconChevronUp size={16} /></button>
+                    <button style={{ ...iconBtn, opacity: index === data.items.length - 1 ? 0.4 : 1 }} onClick={() => void moveItem(index, 1)} disabled={index === data.items.length - 1} aria-label={tr('moveDown')}><IconChevronDown size={16} /></button>
+                    <button style={iconBtn} onClick={() => void removeItem(item.id)} aria-label={`${tr('remove')}: ${item.track.title}`}><IconClose size={16} /></button>
                   </span>
                 )}
               </li>
@@ -499,7 +558,13 @@ export default function PlaylistPage({ params }: { params: Promise<{ id: string 
         </>
       )}
 
-      {status === 'loading' && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {status === 'loading' && (
+        <div style={{ display: 'grid', gap: 10, marginTop: 14 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 120, borderRadius: 14 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+        </div>
+      )}
       {status !== 'ok' && status !== 'loading' && (
         <ResourceMessage
           status={status}
@@ -516,7 +581,7 @@ const hero: React.CSSProperties = { display: 'flex', gap: 18, alignItems: 'flex-
 const panel: React.CSSProperties = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: '12px 16px', marginBottom: 18 };
 const btn: React.CSSProperties = { background: 'var(--accent)', color: 'var(--on-accent)', border: 'none', borderRadius: 8, padding: '8px 18px', fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
 const btnGhost: React.CSSProperties = { background: 'transparent', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 14px', cursor: 'pointer', fontFamily: 'inherit' };
-const iconBtn: React.CSSProperties = { background: 'transparent', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--fg)', cursor: 'pointer', padding: '2px 8px', fontFamily: 'inherit' };
+const iconBtn: React.CSSProperties = { background: 'transparent', border: '1px solid var(--border)', borderRadius: 8, color: 'var(--fg)', cursor: 'pointer', padding: 0, fontFamily: 'inherit', minWidth: 44, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' };
 const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, padding: '8px 14px' };
 const codeChip: React.CSSProperties = { background: 'var(--bg)', border: '1px dashed var(--accent)', color: 'var(--accent)', borderRadius: 8, padding: '2px 8px', fontSize: 12 };
 const input: React.CSSProperties = { background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--border)', borderRadius: 8, padding: '7px 10px', fontFamily: 'inherit', fontSize: 14 };

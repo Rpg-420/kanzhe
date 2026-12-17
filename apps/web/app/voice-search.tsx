@@ -146,17 +146,22 @@ export function VoiceSearchButton({ onTranscript, onError, style }: VoiceSearchB
       title={listening ? t('voiceListening') : t('voiceSearch')}
       style={{ ...mic, ...(listening ? micLive : null), ...style }}
     >
-      <span aria-hidden>{listening ? '●' : <IconMic size={16} />}</span>
+      <IconMic size={16} />
     </button>
   );
 }
 
 const mic: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
   background: 'transparent',
   color: 'var(--fg)',
   border: '1px solid var(--border)',
   borderRadius: 8,
   padding: '8px 12px',
+  minWidth: 44,
+  minHeight: 44,
   cursor: 'pointer',
   fontFamily: 'inherit',
   lineHeight: 1,

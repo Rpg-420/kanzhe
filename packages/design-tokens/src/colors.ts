@@ -84,7 +84,7 @@ export const accentPalettes: Record<string, AccentPalette> = {
     accent: '#1db9a3',
     // light was #0d9488 (3.46:1 — FAILED AA as text); #0f766e is 5.06:1 — AA.
     accentText: { dark: '#1db9a3', oled: '#1db9a3', light: '#0f766e' },
-    onAccent: '#04211d',   // 6.87:1 on teal — AA
+    onAccent: '#04211d',   // 6.87:1 on teal — AA (also 4.52:1 on the light fill)
     accentSoft: 'rgba(29, 185, 163, 0.14)',
     // Light theme needs a darker fill to read against a near-white surface.
     lightAccent: '#0d9488',
@@ -117,7 +117,7 @@ export const accentPalettes: Record<string, AccentPalette> = {
   emerald: {
     accent: '#10b981',
     accentText: { dark: '#10b981', oled: '#10b981', light: '#047857' },
-    onAccent: '#032219',   // passes AA
+    onAccent: '#01110d',   // white on the dark fill was 3.77; dark label = 6.9:1 — AA (5.13:1 on light fill)
     accentSoft: 'rgba(16, 185, 129, 0.15)',
     lightAccent: '#059669',                    // darker fill for light
     lightAccentSoft: 'rgba(5, 150, 105, 0.12)',
@@ -126,20 +126,17 @@ export const accentPalettes: Record<string, AccentPalette> = {
 
 /** Resolve the accent fill + tint for a theme, applying the light variant when present. */
 /**
- * Resolve the accent fill + tint for a theme, applying the light variant when
- * present. Single source for the web light-theme `--accent` / `--accent-soft`.
- *
- * NOTE: `--on-accent` is intentionally NOT resolved here. On the web, light
- * `--on-accent` is a THEME-level value (#ffffff): the light accent fills are pale
- * and a light label on them is the AA-measured choice, whereas dark/OLED use the
- * per-palette `onAccent` (a dark label, e.g. #04211d = 6.87:1 on teal). Light
- * on-accent therefore stays theme-level in globals.css.
+ * Resolve the accent fill + tint + label for a theme. `onAccent` is the
+ * per-palette dark label in every theme: white on any accent fill was below
+ * WCAG AA as normal-size text (measured 2.8–4.2:1), so the light theme keeps
+ * the dark label too (teal 4.52:1, emerald 5.13:1 on the darker light fills).
  */
-export function accentFor(theme: ThemeName, palette: AccentPaletteName): { accent: string; accentSoft: string } {
+export function accentFor(theme: ThemeName, palette: AccentPaletteName): { accent: string; accentSoft: string; onAccent: string } {
   const p = accentPalettes[palette];
   return {
     accent: theme === 'light' && p.lightAccent ? p.lightAccent : p.accent,
     accentSoft: theme === 'light' && p.lightAccentSoft ? p.lightAccentSoft : p.accentSoft,
+    onAccent: p.onAccent,
   };
 }
 

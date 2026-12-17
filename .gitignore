@@ -97,3 +97,8 @@ blob-report/
 # agent scratch and ad-hoc android build variants
 /.scratch/
 /apps/mobile/android/app/build-j8/
+
+# generated mobile release metadata (scripts/release-mobile.mjs)
+release.json
+# deploy bundle artifact
+jamio-deploy.tar.gz

@@ -142,16 +142,23 @@ export async function registerProfileRoutes(app: FastifyInstance) {
       if (name.length < 1 || name.length > 40) {
         return reply.code(400).send({ error: 'نام پروفایل باید بین ۱ تا ۴۰ کاراکتر باشد.' });
       }
-      if (name !== profile.name) {
-        const taken = await prisma.profile.findFirst({ where: { userId: user.id, name } });
-        if (taken) return reply.code(409).send({ error: 'پروفایلی با این نام وجود دارد.' });
-      }
-      data.name = name;
+      if (name !== profile.name) data.name = name;
     }
-    if ('avatarUrl' in body) data.avatarUrl = sanitizeAvatar(body.avatarUrl);
-    if ('kidMode' in body) data.kidMode = asBool(body.kidMode);
+    if ('avatarUrl' in body) {
+      const avatarUrl = sanitizeAvatar(body.avatarUrl);
+      if (avatarUrl !== profile.avatarUrl) data.avatarUrl = avatarUrl;
+    }
+    if ('kidMode' in body) {
+      const kidMode = asBool(body.kidMode);
+      if (kidMode !== profile.kidMode) data.kidMode = kidMode;
+    }
+    if (Object.keys(data).length === 0) return { profile };
 
     try {
+      if (data.name) {
+        const taken = await prisma.profile.findFirst({ where: { userId: user.id, name: data.name, id: { not: id } } });
+        if (taken) return reply.code(409).send({ error: 'پروفایلی با این نام وجود دارد.' });
+      }
       const updated = await prisma.profile.update({ where: { id }, data });
       return { profile: updated };
     } catch (err) {
@@ -182,10 +189,17 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const profile = await own(user.id, id);
     if (!profile) return reply.code(404).send({ error: 'not found' });
-    await prisma.$transaction([
-      prisma.profile.updateMany({ where: { userId: user.id }, data: { isDefault: false } }),
-      prisma.profile.update({ where: { id }, data: { isDefault: true } }),
-    ]);
+    const promoted = await prisma.$transaction(async (tx) => {
+      // Switching default is a read-modify-write over all of the account's
+      // profiles; serialize it under the same lock as profile creation.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${profileLockKey(user.id)})`;
+      const target = await tx.profile.findUnique({ where: { id }, select: { id: true, userId: true } });
+      if (!target || target.userId !== user.id) return false;
+      await tx.profile.updateMany({ where: { userId: user.id }, data: { isDefault: false } });
+      await tx.profile.update({ where: { id }, data: { isDefault: true } });
+      return true;
+    });
+    if (!promoted) return reply.code(404).send({ error: 'not found' });
     return { profiles: await listProfiles(user.id) };
   });
 
@@ -208,8 +222,8 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id, trackId } = req.params as { id: string; trackId: string };
     if (!(await own(user.id, id))) return reply.code(404).send({ error: 'not found' });
-    const track = await prisma.track.findUnique({ where: { id: trackId } });
-    if (!track) return reply.code(404).send({ error: 'track not found' });
+    const track = await prisma.track.findFirst({ where: { id: trackId, hiddenFromPublic: false }, select: { id: true } });
+    if (!track) return reply.code(404).send({ error: 'ترک پیدا نشد.' });
     await prisma.profileLike.upsert({
       where: { profileId_trackId: { profileId: id, trackId } },
       update: {},
@@ -252,10 +266,15 @@ export async function registerProfileRoutes(app: FastifyInstance) {
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const { id } = req.params as { id: string };
     if (!(await own(user.id, id))) return reply.code(404).send({ error: 'not found' });
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const trackId = typeof body.trackId === 'string' ? body.trackId : '';
-    const track = trackId ? await prisma.track.findUnique({ where: { id: trackId } }) : null;
-    if (!track) return reply.code(404).send({ error: 'track not found' });
+    const rawBody = req.body;
+    const body = rawBody !== null && typeof rawBody === 'object' && !Array.isArray(rawBody)
+      ? rawBody as Record<string, unknown>
+      : null;
+    if (!body) return reply.code(400).send({ error: 'بدن درخواست باید شیء JSON باشد.' });
+    const trackId = typeof body.trackId === 'string' ? body.trackId.trim() : '';
+    if (!trackId || trackId.length > 200) return reply.code(400).send({ error: 'trackId باید متن معتبر باشد.' });
+    const track = await prisma.track.findUnique({ where: { id: trackId } });
+    if (!track) return reply.code(404).send({ error: 'ترک پیدا نشد.' });
     // Profile history and the global analytics row are one event: a failure
     // halfway through used to leave them disagreeing forever.
     await prisma.$transaction([

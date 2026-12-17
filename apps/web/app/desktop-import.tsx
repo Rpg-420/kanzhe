@@ -28,6 +28,20 @@ function tauriInvoke(): Invoke | null {
   return internals?.invoke ?? null;
 }
 
+/**
+ * The native picker only works from an origin the shell's `authorize_import_origin`
+ * accepts: the bundled app (tauri:// / file://) or the local dev server on 3100.
+ * A hosted page that merely has the Tauri bridge injected must not show a button
+ * that always fails with «فقط از صفحه محلی».
+ */
+function desktopImportAvailable(): boolean {
+  if (tauriInvoke() === null) return false;
+  const { protocol, hostname, port } = window.location;
+  if (protocol === 'tauri:' || protocol === 'file:') return true;
+  const local = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1';
+  return local && port === '3100';
+}
+
 export default function DesktopImport() {
   const [available, setAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -35,7 +49,7 @@ export default function DesktopImport() {
 
   // Reading `window` during render would break Next's server pre-render.
   useEffect(() => {
-    setAvailable(tauriInvoke() !== null);
+    setAvailable(desktopImportAvailable());
   }, []);
 
   const onImport = useCallback(async () => {

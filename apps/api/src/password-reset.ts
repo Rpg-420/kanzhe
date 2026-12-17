@@ -46,16 +46,31 @@ export function generateResetCode(): string {
 
 /**
  * Keyed hash of a code. The key comes from the deployment secrets, so a leaked
- * database dump alone cannot be replayed against the eight-digit space; if no
- * secret is configured the hash still works (empty key) because the code expires
- * in minutes either way.
+ * database dump alone cannot be replayed against the eight-digit space; a
+ * fixed domain fallback keeps the key non-empty even on a bare install.
  */
 export function hashResetCode(code: string, key = resetPepper()): string {
   return crypto.createHmac('sha256', key).update(normalizeResetCode(code)).digest('hex');
 }
 
+/**
+ * Never hash with an empty key: with `sha256(code)` the eight-digit space is
+ * trivially brute-forced offline from a database dump. Prefer the at-rest
+ * encryption key, then the backup key, then the bot token, and only then a
+ * fixed domain string.
+ */
+const FALLBACK_RESET_PEPPER = 'jamio-music:password-reset-pepper:v1';
+
 function resetPepper(): string {
-  return (process.env.TELEGRAM_BOT_TOKEN || process.env.JAMIO_BACKUP_KEY || '').trim();
+  for (const candidate of [
+    process.env.JAMIO_SECRET_KEY,
+    process.env.JAMIO_BACKUP_KEY,
+    process.env.TELEGRAM_BOT_TOKEN,
+  ]) {
+    const trimmed = candidate?.trim();
+    if (trimmed) return trimmed;
+  }
+  return FALLBACK_RESET_PEPPER;
 }
 
 /** Constant-time compare of two hex digests. */
@@ -133,25 +148,38 @@ export async function registerPasswordResetRoutes(app: FastifyInstance) {
             data: { userId: user.id, tokenHash: hashResetCode(code), expiresAt },
           }),
         ]);
-        const delivered = await sendTelegramMessage(chatId, resetCodeMessage(code));
-        await recordAudit({
-          actorId: user.id,
-          actorEmail: user.email,
-          action: delivered ? 'auth.password_reset_requested' : 'auth.password_reset_undeliverable',
-          targetType: 'user',
-          targetId: user.id,
-          meta: { delivered },
+        // Telegram can take up to 5 seconds; deliver and audit off the request
+        // path so a known address does not take measurably longer than an
+        // unknown one.
+        const deliver = async () => {
+          let delivered = false;
+          try {
+            delivered = await sendTelegramMessage(chatId, resetCodeMessage(code));
+          } catch {
+            delivered = false;
+          }
+          await recordAudit({
+            actorId: user.id,
+            actorEmail: user.email,
+            action: delivered ? 'auth.password_reset_requested' : 'auth.password_reset_undeliverable',
+            targetType: 'user',
+            targetId: user.id,
+            meta: { delivered },
+          });
+        };
+        void deliver().catch((err) => {
+          console.warn('[password-reset] background delivery failed:', (err as Error)?.message ?? err);
         });
       } else {
         // No channel: record the attempt so an operator can see why nobody gets
         // a code, but say nothing different to the requester.
-        await recordAudit({
+        void recordAudit({
           actorId: user.id,
           actorEmail: user.email,
           action: 'auth.password_reset_no_channel',
           targetType: 'user',
           targetId: user.id,
-        });
+        }).catch(() => undefined);
       }
     }
 
@@ -244,7 +272,12 @@ export async function registerPasswordResetRoutes(app: FastifyInstance) {
     // Same resolution order as delivery (env, then the sealed admin row): a
     // channel the login page advertises must be one the sender can actually use.
     const configured = Boolean(await resolveBotToken());
-    const botUsername = (process.env.TELEGRAM_BOT_USERNAME || '@JamioMusicBot').trim();
+    const storedUsername = await prisma.config
+      .findUnique({ where: { key: 'auth.telegramBotUsername' }, select: { value: true } })
+      .then((row) => row?.value?.trim() ?? '')
+      .catch(() => '');
+    const rawUsername = storedUsername || (process.env.TELEGRAM_BOT_USERNAME || '').trim() || '@JamioMusicBot';
+    const botUsername = rawUsername.startsWith('@') ? rawUsername : `@${rawUsername}`;
     return { channel: configured ? 'telegram' : 'none', botUsername };
   });
 }

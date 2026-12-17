@@ -13,7 +13,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   PlayerEngine,
-  resolvePlaybackUrl,
   resolveStreamUrl,
   streamProxyUrl,
   sanitizeAudioPrefs,
@@ -39,7 +38,14 @@ import { cachedWaveform } from './waveform-cache';
 import { createPlaybackOwnership, type PlaybackOwnership } from './playback-owner';
 import { useLocale } from './i18n';
 import { api as client, authHeaders } from './api';
-import { useRoutingConfig } from './media-routing';
+import { resolveTrackSource, useRoutingConfig } from './media-routing';
+import {
+  WEB_THEME_EVENT,
+  applyWebThemeMode,
+  readWebThemeMode,
+  setWebThemeMode,
+  type WebThemeMode,
+} from './components/WebThemePicker';
 
 /** Start preloading the next deck this far from the end (crossfade window may be longer). */
 const PRELOAD_SECONDS = 20;
@@ -522,6 +528,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [prefs, setPrefs] = useState<AudioPrefs>(DEFAULT_AUDIO_PREFS);
   /** Opt-in sample-accurate handover; hydrated on mount from localStorage. */
   const [gapless, setGaplessState] = useState<boolean>(false);
+  /** Canonical web appearance (`jm_web_mode`); always wins over legacy prefs.theme. */
+  const [webMode, setWebMode] = useState<WebThemeMode>('dark');
   /** Quality tier chosen for the current track, tied to the track it was picked for. */
   const [tier, setTier] = useState<{ trackId: string; variantId: string } | null>(null);
   /**
@@ -569,10 +577,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /** Deliberate track changes clear the previous stream's sticky failure. */
   const next = useCallback(() => {
     setError(null);
+    gaplessResumeRef.current = null;
     engine.next();
   }, [engine]);
   const prev = useCallback(() => {
     setError(null);
+    gaplessResumeRef.current = null;
     engine.prev();
   }, [engine]);
 
@@ -605,6 +615,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    */
   useEffect(() => {
     setVariantReadyFor(null);
+    // A paused gapless resume point belongs to the track it was paused on.
+    if (gaplessResumeRef.current && gaplessResumeRef.current.track.id !== currentId) {
+      gaplessResumeRef.current = null;
+    }
   }, [currentId]);
 
   /** The audible track, for effects/callbacks that must not re-bind on every render. */
@@ -649,21 +663,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const automatic = adaptive?.trackId === track.id ? adaptive.variantId : null;
       const variantId = pinned ?? automatic;
       const useFallback = gatewayFallback.current.has(track.id);
-      const streamBase = !useFallback && routing.streamCdnUrl ? routing.streamCdnUrl : client.baseUrl;
-      if (variantId) {
-        return streamProxyUrl(track.id, streamBase, variantId);
-      }
-      // Otherwise the operator's routing table decides. `proxy` — the default,
-      // and what every deployment did before routing existed — keeps every
-      // stream on our gateway (a CDN without CORS headers would break the audio
-      // graph otherwise); `direct` hands out the CDN URL except for the hosts
-      // the operator listed.
-      if (routing.mode !== 'direct') return streamProxyUrl(track.id, streamBase);
-      // A track we already had to rescue plays from the gateway from then on.
-      if (useFallback) return streamProxyUrl(track.id, client.baseUrl);
-      return resolvePlaybackUrl(track, routing.hosts, streamBase);
+      // The shared resolver also powers offline pins, so the service worker
+      // caches exactly the URL the deck requests (including CDN/direct routing).
+      return resolveTrackSource(track, routing, client.baseUrl, { variantId, fallback: useFallback });
     },
-    [tier, adaptive, routing.mode, routing.hosts, routing.streamCdnUrl]);
+    [tier, adaptive, routing]);
   /**
    * Tracks that failed to play straight from their CDN and were retried through
    * `/stream/:id`. The audio graph needs CORS, so a CDN that sends no
@@ -1683,17 +1687,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    * from storage before the first paint; this keeps it in step afterwards.
    */
   useEffect(() => {
-    const el = document.documentElement;
-    let webMode: string | null = null;
-    try { webMode = localStorage.getItem('jm_web_mode'); } catch { /* ignore */ }
-    if (webMode === 'dark' || webMode === 'light' || webMode === 'oled') return;
-    if (prefs.theme === 'oled') el.setAttribute('data-theme', 'oled');
-    else if (el.getAttribute('data-theme') === 'oled') el.removeAttribute('data-theme');
+    const sync = () => {
+      const mode = readWebThemeMode();
+      applyWebThemeMode(mode);
+      setWebMode(mode);
+    };
+    sync();
+    window.addEventListener(WEB_THEME_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(WEB_THEME_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
   }, [prefs.theme]);
 
   const setTheme = useCallback((next: ThemePref) => {
+    const value: ThemePref = THEMES.includes(next) ? next : DEFAULT_THEME;
+    const current = readWebThemeMode();
+    const mode: WebThemeMode = value === 'oled' ? 'oled' : current === 'light' ? 'light' : 'dark';
+    setWebThemeMode(mode);
     setPrefs((prev) => {
-      const value: ThemePref = THEMES.includes(next) ? next : DEFAULT_THEME;
       if (value === prev.theme) return prev;
       const updated: AudioPrefs = { ...prev, theme: value };
       writePrefs(updated);
@@ -1743,6 +1756,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         gaplessActiveRef.current = rebuilt;
         recordListen(rebuilt.track.id);
       }
+      engine.setPosition(target);
+      tickRef.current();
+      return;
+    }
+    // Paused on a buffer voice: the source is stopped and the resume point is
+    // held in gaplessResumeRef, so a seek must move that point (not the parked deck).
+    const paused = gaplessResumeRef.current;
+    if (paused && paused.track.id === current?.id) {
+      const target = Math.max(0, Math.min(seconds, paused.buffer.duration));
+      gaplessResumeRef.current = { ...paused, at: target };
       engine.setPosition(target);
       tickRef.current();
       return;
@@ -1872,12 +1895,47 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         case 'stop': api.stop(); break;
         case 'playTrack': api.playTrack(command.track as PlayerTrack, command.list as PlayerTrack[] | undefined); break;
         case 'playAt': api.playAt(command.index); break;
+        case 'shuffle': engine.setShuffle(command.on); break;
+        case 'repeat': engine.setRepeat(command.mode as RepeatMode); break;
+        case 'queueNext': {
+          const track = command.track as PlayerTrack;
+          if (engine.insertNext(track)) setNotice(tRef.current('queuedNext', { title: track.title }));
+          break;
+        }
+        case 'enqueue': {
+          const track = command.track as PlayerTrack;
+          if (engine.enqueue(track)) setNotice(tRef.current('queuedLast', { title: track.title }));
+          break;
+        }
+        case 'moveQueue': {
+          const queueNow = engine.getState().queue;
+          const from = queueNow.findIndex((t) => t.id === command.fromId);
+          const to = queueNow.findIndex((t) => t.id === command.toId);
+          if (from >= 0 && to >= 0) engine.move(from, to);
+          break;
+        }
+        case 'nudgeQueue': {
+          const from = engine.getState().queue.findIndex((t) => t.id === command.id);
+          if (from >= 0) engine.move(from, from + command.dir);
+          break;
+        }
+        case 'removeQueue': {
+          const index = engine.getState().queue.findIndex((t) => t.id === command.id);
+          if (index >= 0) engine.removeAt(index);
+          break;
+        }
       }
     });
     own.onLost(() => {
-      // Another tab took the audio over. Release the source, not just the pause:
+      // Another tab took the audio over. Release every source, not just the pause:
       // a paused element keeps its buffered connection, and the whole point of the
-      // election is that exactly one tab is streaming.
+      // election is that exactly one tab is streaming. The Web Audio gapless voices
+      // must be silenced too — they are not attached to the decks.
+      gaplessStop(gaplessActiveRef.current);
+      gaplessStop(gaplessArmedRef.current);
+      gaplessActiveRef.current = null;
+      gaplessArmedRef.current = null;
+      gaplessResumeRef.current = null;
       for (const deck of [deckARef.current, deckBRef.current]) {
         if (!deck) continue;
         try {
@@ -1901,7 +1959,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       window.clearInterval(heartbeat);
       own.dispose();
     };
-  }, [engine]);
+  }, [engine, gaplessStop]);
 
   /** Pull the owner's state into this tab's engine (no audio: the guards above). */
   useEffect(() => {
@@ -1918,6 +1976,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           engine.select(snapshot.index);
         }
         if (snapshot.shuffle !== here.shuffle) engine.setShuffle(snapshot.shuffle);
+        if (snapshot.repeat && snapshot.repeat !== here.repeat) engine.setRepeat(snapshot.repeat as RepeatMode);
         if (snapshot.playing) engine.play();
         else engine.pause();
       }
@@ -2009,8 +2068,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'skip', delta });
         skipBy(delta);
       },
-      setShuffle: (on) => engine.setShuffle(on),
-      setRepeat: (mode) => engine.setRepeat(mode),
+      setShuffle: (on) => {
+        if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'shuffle', on });
+        engine.setShuffle(on);
+      },
+      setRepeat: (mode) => {
+        if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'repeat', mode });
+        engine.setRepeat(mode);
+      },
       setRate: (value) => setRateState(value),
       setQualityTier: (variantId) => {
         const id = engine.current()?.id;
@@ -2023,7 +2088,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       adaptiveQuality: !(tier?.trackId === currentId) && adaptive && adaptive.trackId === currentId
         ? { variantId: adaptive.variantId, bitrate: adaptive.bitrate }
         : null,
-      theme: prefs.theme,
+      theme: webMode === 'oled' ? 'oled' : 'default',
       setTheme,
       crossfade: prefs.crossfade,
       setCrossfade,
@@ -2042,25 +2107,34 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       moveInQueue: (fromId, toId) => {
         const from = indexOf(fromId);
         const to = indexOf(toId);
-        if (from >= 0 && to >= 0) engine.move(from, to);
+        if (from >= 0 && to >= 0) {
+          if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'moveQueue', fromId, toId });
+          engine.move(from, to);
+        }
       },
       nudgeInQueue: (id, dir) => {
         const from = indexOf(id);
-        if (from >= 0) engine.move(from, from + dir);
+        if (from >= 0) {
+          if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'nudgeQueue', id, dir });
+          engine.move(from, from + dir);
+        }
       },
       removeFromQueue: (id) => {
         const index = indexOf(id);
         if (index >= 0) {
+          if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'removeQueue', id });
           engine.removeAt(index);
           tickRef.current();
         }
       },
       queueNext: (track) => {
+        if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'queueNext', track });
         const added = engine.insertNext(track);
         if (added) setNotice(tRef.current('queuedNext', { title: track.title }));
         return added;
       },
       enqueue: (track) => {
+        if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'enqueue', track });
         const added = engine.enqueue(track);
         if (added) setNotice(tRef.current('queuedLast', { title: track.title }));
         return added;
@@ -2089,7 +2163,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       spatialOn,
       setSpatialOn,
     };
-  }, [state, queue, current, currentId, adaptive, tier, notice, error, preparingStream, prefs, gapless, pitchSemitones, endlessRadio, spatialOn, playQueue, playTrack, next, prev, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, setPitchSemitones, setEndlessRadio, setSpatialOn, engine]);
+  }, [state, queue, current, currentId, adaptive, tier, notice, error, preparingStream, prefs, webMode, gapless, pitchSemitones, endlessRadio, spatialOn, playQueue, playTrack, next, prev, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, setPitchSemitones, setEndlessRadio, setSpatialOn, engine]);
 
   // The command bridge from the remote tabs reaches the same functions the UI calls.
   apiRef.current = player;
@@ -2124,6 +2198,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Global Spotify-grade keyboard shortcuts (Space, ArrowLeft/Right, Shift+N/P, M).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
@@ -2131,6 +2206,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!engine.current()) return;
 
       if (e.code === 'Space') {
+        // Space must not hijack a focused button/link/menu item or a dialog
+        // (auth modal, fullscreen player, command palette, confirm dialog...).
+        const interactive = target?.closest?.(
+          'button, a, input, select, textarea, [role="menuitem"], [role="menuitemcheckbox"], [role="option"], [contenteditable="true"], [contenteditable=""]',
+        );
+        const dialogOpen = typeof document !== 'undefined' && document.querySelector(
+          '[aria-modal="true"], dialog[open], [role="dialog"][aria-modal="true"], [role="combobox"][aria-expanded="true"]',
+        );
+        if (interactive || dialogOpen) return;
         e.preventDefault();
         if (engine.getState().playing) engine.pause();
         else engine.play();

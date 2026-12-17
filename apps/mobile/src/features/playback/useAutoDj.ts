@@ -18,7 +18,9 @@ export function useAutoDj({ serverReady, engine, player, current }: AutoDjOption
   const autoDjFetchedRef = useRef(new Set<string>());
 
   useEffect(() => {
-    if (!serverReady || !player.playing || player.repeat !== 'off' || !current?.id || player.queue.length === 0) return;
+    // The engine defaults to repeat:'all', which used to disable Auto-DJ entirely.
+    // Radio only makes no sense in repeat-one (the same track loops on purpose).
+    if (!serverReady || !player.playing || player.repeat === 'one' || !current?.id || player.queue.length === 0) return;
     if (player.index < player.queue.length - 1) return;
     if (current.id.startsWith('pod-')) return;
     if (autoDjFetchedRef.current.has(current.id)) return;

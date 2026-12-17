@@ -11,29 +11,49 @@ import { formatDuration } from '@jamiomusic/core';
 import { usePlayer, usePlayerPosition } from '../player';
 import { useLocale } from '../i18n';
 import { SpectrumVisualizer } from '../components/SpectrumVisualizer';
+import { IconForward15, IconNext, IconPause, IconPlay, IconPrev, IconRewind15, IconClose, IconCheck } from '../components/Icons';
 
 export default function CarModePage() {
   const { current, state, toggle, next, prev, skipBy } = usePlayer();
   const position = usePlayerPosition();
-  const { locale, num } = useLocale();
+  const { locale, t: tr, num } = useLocale();
   const [wakeLocked, setWakeLocked] = useState(false);
 
-  // Request screen wake lock so the driver's display does not sleep
+  // Request screen wake lock so the driver's display does not sleep, and take
+  // it again whenever the tab becomes visible (the browser drops it on hide).
   useEffect(() => {
-    let sentinel: { release: () => Promise<void> } | null = null;
+    type Sentinel = {
+      release: () => Promise<void>;
+      addEventListener?: (type: string, listener: () => void) => void;
+    };
+    let sentinel: Sentinel | null = null;
+    let disposed = false;
     const requestLock = async () => {
+      if (document.visibilityState !== 'visible') return;
       try {
-        if ('wakeLock' in navigator && (navigator as unknown as { wakeLock: { request: (type: string) => Promise<{ release: () => Promise<void> }> } }).wakeLock) {
-          sentinel = await (navigator as unknown as { wakeLock: { request: (type: string) => Promise<{ release: () => Promise<void> }> } }).wakeLock.request('screen');
-          setWakeLocked(true);
+        const wakeLock = (navigator as unknown as { wakeLock?: { request: (type: string) => Promise<Sentinel> } }).wakeLock;
+        if (!wakeLock) return;
+        const lock = await wakeLock.request('screen');
+        if (disposed) {
+          await lock.release().catch(() => undefined);
+          return;
         }
+        sentinel = lock;
+        lock.addEventListener?.('release', () => setWakeLocked(false));
+        setWakeLocked(true);
       } catch {
-        /* WakeLock not supported or denied */
+        setWakeLocked(false);
       }
     };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void requestLock();
+    };
     void requestLock();
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      void sentinel?.release().catch(() => {});
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      void sentinel?.release().catch(() => undefined);
     };
   }, []);
 
@@ -66,13 +86,19 @@ export default function CarModePage() {
             padding: '10px 16px',
             border: '1px solid var(--border)',
             borderRadius: '999px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            minHeight: 44,
           }}
         >
-          ✕ خروج از حالت رانندگی
+          <IconClose size={18} />
+          {locale === 'fa' ? 'خروج از حالت رانندگی' : 'Exit car mode'}
         </Link>
         {wakeLocked && (
           <span style={{ fontSize: '0.85rem', color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 6 }}>
-            ● صفحه روشن
+            <IconCheck size={16} />
+            {locale === 'fa' ? 'صفحه روشن' : 'Screen on'}
           </span>
         )}
       </header>
@@ -90,7 +116,7 @@ export default function CarModePage() {
         </div>
 
         <h1 style={{ fontSize: '2rem', fontWeight: 800, margin: '0 0 10px', lineHeight: 1.2, maxWidth: '90%' }}>
-          {current?.title || 'هیچ ترانه‌ای در حال پخش نیست'}
+          {current?.title || (locale === 'fa' ? 'هیچ ترانه‌ای در حال پخش نیست' : 'Nothing playing')}
         </h1>
         <p style={{ fontSize: '1.3rem', color: 'var(--muted)', margin: 0, fontWeight: 500 }}>
           {current?.artistName || 'Kanzhe Radio'}
@@ -121,7 +147,7 @@ export default function CarModePage() {
           <button
             type="button"
             onClick={prev}
-            aria-label="آهنگ قبلی"
+            aria-label={tr('previous')}
             style={{
               width: 80,
               height: 80,
@@ -136,14 +162,14 @@ export default function CarModePage() {
               cursor: 'pointer',
             }}
           >
-            ⏮
+            <IconPrev size={30} />
           </button>
 
           {/* Giant Play/Pause */}
           <button
             type="button"
             onClick={toggle}
-            aria-label={state.playing ? 'توقف' : 'پخش'}
+            aria-label={state.playing ? tr('pause') : tr('play')}
             style={{
               width: 105,
               height: 105,
@@ -159,14 +185,14 @@ export default function CarModePage() {
               boxShadow: '0 4px 20px rgba(29, 185, 163, 0.35)',
             }}
           >
-            {state.playing ? '⏸' : '▶'}
+            {state.playing ? <IconPause size={38} /> : <IconPlay size={38} />}
           </button>
 
           {/* Next Track */}
           <button
             type="button"
             onClick={next}
-            aria-label="آهنگ بعدی"
+            aria-label={tr('next')}
             style={{
               width: 80,
               height: 80,
@@ -181,7 +207,7 @@ export default function CarModePage() {
               cursor: 'pointer',
             }}
           >
-            ⏭
+            <IconNext size={30} />
           </button>
         </div>
 
@@ -201,9 +227,16 @@ export default function CarModePage() {
               fontSize: '1rem',
               fontWeight: 600,
               cursor: 'pointer',
+              fontFamily: 'inherit',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              minHeight: 48,
             }}
           >
-            ⏪ {num(15)}- ثانیه
+            <IconRewind15 size={20} />
+            {locale === 'fa' ? `${num(15)} ثانیه به عقب` : `Back ${num(15)}s`}
           </button>
           <button
             type="button"
@@ -219,9 +252,16 @@ export default function CarModePage() {
               fontSize: '1rem',
               fontWeight: 600,
               cursor: 'pointer',
+              fontFamily: 'inherit',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              minHeight: 48,
             }}
           >
-            ⏩ {num(15)}+ ثانیه
+            <IconForward15 size={20} />
+            {locale === 'fa' ? `${num(15)} ثانیه به جلو` : `Forward ${num(15)}s`}
           </button>
         </div>
       </footer>

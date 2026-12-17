@@ -48,6 +48,11 @@ test('rjStream is the measured deterministic 320 path', () => {
 
 test('stripQuality drops [..]/(..) decorations and collapses space', () => {
   assert.equal(stripQuality('Song [128] (2024)  Name'), 'Song Name');
+  // Version words are identity, not quality: a live take must not collapse onto
+  // the studio recording's songKey.
+  assert.equal(stripQuality('Song (Live) [320]'), 'Song (Live)');
+  assert.equal(stripQuality('Song (Remix) (2020)'), 'Song (Remix)');
+  assert.notEqual(songKey('https://x/a/S-%20Song%20(Live).mp3'), songKey('https://x/a/S-%20Song.mp3'));
 });
 
 test('songKey decodes, strips the extension and lowercases', () => {
@@ -671,16 +676,20 @@ test('parseDeezerItem parses title, artist, album and 30s preview stream', () =>
 
   const parsed = parseDeezerItem(item);
   assert.ok(parsed);
+  if (!parsed) return;
   assert.equal(parsed.id, '998877');
   assert.equal(parsed.title, 'Instant Crush');
   assert.equal(parsed.artist, 'Daft Punk');
   assert.equal(parsed.album, 'Random Access Memories');
-  assert.equal(parsed.duration, 337);
+  // The stream is Deezer's 30-second preview, so duration is clamped to 30.
+  assert.equal(parsed.duration, 30);
   assert.equal(parsed.streamUrl, 'https://cdns-preview-d.dzcdn.net/stream.mp3');
   assert.equal(parsed.coverUrl, 'https://e-cdns-images.dzcdn.net/xl.jpg');
   assert.equal(parsed.source, 'deezer');
 
   assert.equal(parseDeezerItem(null), null);
+  // No preview URL means the row cannot play: return null instead of streamUrl ''.
+  assert.equal(parseDeezerItem({ ...item, preview: undefined }), null);
 });
 
 test('extractInlineTracks reads data-image/data-artist/data-track and nearby img fallbacks', () => {

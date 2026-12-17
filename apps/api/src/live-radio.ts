@@ -8,7 +8,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { dayKey } from './metrics-detail';
-import { publicTrack } from './lib';
+import { publicTrack, TRACK_PUBLIC_SELECT } from './lib';
 import { userFromRequest } from './auth';
 
 export interface LiveRadioStationDef {
@@ -74,7 +74,9 @@ export const LIVE_RADIO_STATIONS: LiveRadioStationDef[] = [
  * own caption ("دانلود ریمیکس …") and some rows carry a genre in `artistName`
  * ("rock"), which reads on the radio card as a track by an artist named "rock".
  */
-const JUNK_TITLE = /^\s*(دانلود|download|dl)\b|https?:\/\/|\.(mp3|m4a|wav)\s*$/i;
+// Unicode-aware boundary: JS `\b` treats Persian letters as non-word chars, so
+// «دانلود ریمیکس …» slipped through the old ASCII word-boundary pattern.
+const JUNK_TITLE = /^\s*(?:دانلود|download|dl)(?:\s|$)|https?:\/\/|\.(?:mp3|m4a|wav)\s*$/i;
 const GENRE_AS_ARTIST = new Set([
   'rock', 'pop', 'rap', 'hip hop', 'hiphop', 'hip-hop', 'remix', 'mix', 'music', 'dance', 'edm',
   'سنتی', 'پاپ', 'رپ', 'میکس', 'ریمیکس', 'موسیقی', 'آهنگ', 'ترانه',
@@ -140,6 +142,7 @@ export async function registerLiveRadioRoutes(app: FastifyInstance) {
     // A wider window plus a per-station offset keeps them independent.
     const recent = await prisma.track.findMany({
       where: { hasMeasuredStream: true, hiddenFromPublic: false },
+      select: TRACK_PUBLIC_SELECT,
       orderBy: { createdAt: 'desc' },
       take: 600,
     });
@@ -192,7 +195,7 @@ export async function registerLiveRadioRoutes(app: FastifyInstance) {
         where: { userId: user.id },
         orderBy: { playedAt: 'desc' },
         take: 120,
-        include: { track: true },
+        select: { playedAt: true, track: { select: TRACK_PUBLIC_SELECT } },
       }),
       prisma.like.count({ where: { userId: user.id } }),
       prisma.playlist.count({ where: { ownerId: user.id } }),

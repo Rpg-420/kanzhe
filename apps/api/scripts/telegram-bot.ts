@@ -61,11 +61,12 @@ async function getUpdates(): Promise<Array<{ update_id: number; message?: { chat
 }
 
 /** Why a key was refused, in Persian. The library hands back a code + a plain-English reason. */
-const LINK_ERRORS: Record<'malformed' | 'unknown' | 'revoked' | 'expired', string> = {
+const LINK_ERRORS: Record<'malformed' | 'unknown' | 'revoked' | 'expired' | 'claimed', string> = {
   malformed: 'این کلید ربات نیست — کلید باید با jamk_ شروع شود.',
   unknown: 'این کلید شناخته نشد — از پنل مدیریت یک کلید تازه بساز.',
   revoked: 'این کلید لغو شده — یک کلید تازه بساز.',
   expired: 'این کلید منقضی شده — یک کلید تازه بساز.',
+  claimed: 'این چت قبلاً به حساب دیگری وصل است — اول با /unlink آزادش کن.',
 };
 
 const START_TEXT = [

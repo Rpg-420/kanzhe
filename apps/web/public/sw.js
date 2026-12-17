@@ -55,9 +55,10 @@ async function sweepExpiredApi(cache) {
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(SHELL_CACHE)
-      // One failed asset must not block the whole install.
-      .then((c) => Promise.allSettled(SHELL.map((u) => c.add(u))))
-      .then(() => self.skipWaiting()),
+      // One failed asset must not block the whole install. The worker stays
+      // waiting (no automatic skipWaiting): the page asks it to take over only
+      // when audio is not playing, so an update never cuts playback.
+      .then((c) => Promise.allSettled(SHELL.map((u) => c.add(u)))),
   );
 });
 

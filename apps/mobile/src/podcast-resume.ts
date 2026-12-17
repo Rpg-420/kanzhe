@@ -35,6 +35,15 @@ export async function getAllPodcastResumeMs(): Promise<Record<string, number>> {
   return { ...(await loadMap()) };
 }
 
+/** Forget every saved episode position (logout / account switch). */
+export async function clearPodcastResume(): Promise<void> {
+  cache = null;
+  lastWriteAt = 0;
+  try {
+    await FileSystem.deleteAsync(RESUME_FILE, { idempotent: true });
+  } catch { /* ignore */ }
+}
+
 export async function savePodcastResumeMs(trackId: string, positionMs: number): Promise<void> {
   if (!trackId.startsWith('pod-')) return;
   const map = await loadMap();

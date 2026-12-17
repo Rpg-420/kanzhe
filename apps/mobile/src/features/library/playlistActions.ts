@@ -8,12 +8,13 @@ import { apiUrl } from '../../config';
 import { mapApiPlaylist, type ApiPlaylistLike } from '../../api';
 import type { Playlist } from '../../types';
 import type { Track } from '@jamiomusic/core';
+import { toPersianDigits } from '../../persian';
 
 export interface PlaylistActionDeps {
   authHeaders: () => Record<string, string>;
   setPlaylists: React.Dispatch<React.SetStateAction<Playlist[]>>;
   announce: (message: string) => void;
-  reloadTracks: (force?: boolean) => Promise<void>;
+  reloadTracks: (force?: boolean) => Promise<unknown>;
 }
 
 /** Import a public user playlist by URL into the listener's account. */
@@ -52,12 +53,20 @@ export async function downloadPlaylist(p: { id: string; name: string }, deps: Pl
     const list = (d?.playlist?.items ?? []).map((it) => it.track).filter(Boolean) as Track[];
     const { downloadTrackDirect } = await import('../../direct-downloads');
     let done = 0;
-    for (const t of list) {
-      announce(`دانلود آفلاین ${done + 1} از ${list.length}: ${t.title}`);
-      await downloadTrackDirect(t, authHeaders()).catch(() => { });
-      done += 1;
+    let failed = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const t = list[i]!;
+      announce(`دانلود آفلاین ${toPersianDigits(i + 1)} از ${toPersianDigits(list.length)}: ${t.title}`);
+      try {
+        await downloadTrackDirect(t, authHeaders());
+        done += 1;
+      } catch {
+        failed += 1;
+      }
     }
-    announce(`دانلود آفلاین «${p.name}» کامل شد (${done} قطعه)`);
+    announce(failed === 0
+      ? `دانلود آفلاین «${p.name}» کامل شد (${toPersianDigits(done)} قطعه)`
+      : `دانلود آفلاین «${p.name}»: ${toPersianDigits(done)} از ${toPersianDigits(list.length)} قطعه دانلود شد (${toPersianDigits(failed)} ناموفق)`);
   } catch {
     announce('خطا در دانلود آفلاین پلی‌لیست');
   }

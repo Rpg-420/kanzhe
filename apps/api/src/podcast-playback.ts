@@ -128,13 +128,13 @@ function publicShow(row: {
   createdAt: Date;
   episodeCount: number;
 }) {
+  // externalId identifies the upstream feed; listeners only need catalogue fields.
   return {
     id: row.id,
     title: row.title,
     description: row.description,
     coverUrl: row.coverUrl,
     source: row.source,
-    externalId: row.externalId,
     createdAt: row.createdAt,
     episodeCount: row.episodeCount,
   };
@@ -191,13 +191,17 @@ export async function registerPodcastPlaybackRoutes(app: FastifyInstance) {
    * reason their cover art did not load. The play route hands out this path so the
    * bytes come from the API the app already talks to.
    */
-  app.get('/api/v1/podcasts/:id/episodes/:episodeId/stream', async (req, reply) => {
+  app.get('/api/v1/podcasts/:id/episodes/:episodeId/stream', { exposeHeadRoute: false }, async (req, reply) => {
     const { id, episodeId } = req.params as { id: string; episodeId: string };
     const episode = await prisma.podcastEpisode.findFirst({
       where: { id: episodeId, showId: id },
-      select: { streamUrl: true },
+      select: { streamUrl: true, streamCheckedAt: true },
     });
-    if (!episode?.streamUrl) return reply.code(404).send({ error: 'قسمت یافت نشد.' });
+    if (!episode) return reply.code(404).send({ error: 'قسمت یافت نشد.' });
+    // Same gate as /play: an unchecked upstream URL is metadata, not proof of audio.
+    if (!episode.streamUrl || !episode.streamCheckedAt) {
+      return reply.code(409).send({ error: 'این قسمت هنوز آهنگ قابل پخش ندارد.' });
+    }
     return streamRemote(reply, episode.streamUrl, req.headers.range, req.ip);
   });
 
@@ -219,7 +223,7 @@ export async function registerPodcastPlaybackRoutes(app: FastifyInstance) {
     // after the file answered a probe. An attached Track always wins; a probed
     // stream of the episode's own is the second honest source. Anything else is
     // still refused rather than 404-ing in the player.
-    if (episode.track) {
+    if (episode.track && !episode.track.hiddenFromPublic) {
       return {
         episode: { id: episode.id, showId: episode.showId, title: episode.title },
         track: toPlayableTrack(episode.track),

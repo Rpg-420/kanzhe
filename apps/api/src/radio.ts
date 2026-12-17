@@ -142,7 +142,7 @@ export async function registerRadioRoutes(app: FastifyInstance) {
       where: { id },
       select: { ...TRACK_PUBLIC_SELECT, searchText: true },
     });
-    if (!seed) return reply.code(404).send({ error: 'not found' });
+    if (!seed || seed.hiddenFromPublic) return reply.code(404).send({ error: 'not found' });
 
     const arms: Prisma.TrackWhereInput[] = [];
     if (seed.artistId) arms.push({ artistId: seed.artistId });
@@ -164,7 +164,7 @@ export async function registerRadioRoutes(app: FastifyInstance) {
     if (arms.length === 0) return { seed: publicTrack(seed), tracks: [] };
 
     const candidates = await prisma.track.findMany({
-      where: { id: { not: seed.id }, OR: arms },
+      where: { id: { not: seed.id }, hiddenFromPublic: false, OR: arms },
       select: { ...TRACK_PUBLIC_SELECT, searchText: true },
       orderBy: { createdAt: 'desc' },
       take: RADIO_CANDIDATE_CAP,

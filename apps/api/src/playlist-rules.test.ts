@@ -81,7 +81,8 @@ test('buildRuleQuery maps filters, ordering and the take bound', () => {
   if (!parsed.ok) return;
 
   const q = buildRuleQuery(parsed.rule, now);
-  assert.deepEqual(q.where.source, 'radiojavan');
+  assert.deepEqual(q.where.hiddenFromPublic, false);
+  assert.deepEqual(q.where.source, { equals: 'radiojavan', mode: 'insensitive' });
   assert.deepEqual(q.where.artistName, { equals: 'Hamed', mode: 'insensitive' });
   assert.deepEqual(q.take, 40);
   assert.equal(q.byPlayCount, true);
@@ -104,4 +105,13 @@ test('title sort is alphabetical and recent sort is newest-first', () => {
   assert.deepEqual(buildRuleQuery(none.rule).orderBy, [{ createdAt: 'desc' }, { id: 'asc' }], 'default is recent');
   assert.equal(buildRuleQuery(none.rule).playsSince, null, 'no window means all time');
   assert.equal(buildRuleQuery(none.rule).byPlayCount, false);
+});
+
+test('rules always exclude quarantined tracks and match source case-insensitively', () => {
+  const parsed = parseRule({ source: 'radiojavan', limit: 10, sort: 'title' });
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const q = buildRuleQuery(parsed.rule);
+  assert.deepEqual(q.where.hiddenFromPublic, false);
+  assert.deepEqual(q.where.source, { equals: 'radiojavan', mode: 'insensitive' });
 });

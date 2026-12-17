@@ -93,10 +93,11 @@ test('t() fills {placeholders} and keeps unknown ones visible', () => {
 });
 
 test('formatNumber speaks the locale’s digits', () => {
-  assert.equal(formatNumber('fa', 1234), '۱۲۳۴');
-  assert.equal(formatNumber('en', 1234), '1234');
+  assert.equal(formatNumber('fa', 1234), '۱٬۲۳۴');
+  assert.equal(formatNumber('en', 1234), '1,234');
   assert.equal(formatNumber('fa', 0.75), '۰٫۷۵'); // Persian decimal separator
-  assert.equal(formatNumber('en', 1234, { useGrouping: true }), '1,234');
+  assert.equal(formatNumber('en', 1234, { useGrouping: false }), '1234');
+  assert.equal(formatNumber('fa', 1234, { useGrouping: false }), '۱۲۳۴');
   assert.equal(formatNumber('fa', 1234, { useGrouping: true }), '۱٬۲۳۴');
 });
 
@@ -104,7 +105,8 @@ test('formatDate renders Jalali for fa and Gregorian for en', () => {
   const iso = '2026-10-28T12:00:00Z';
   assert.equal(formatDate('fa', iso), '۱۴۰۵/۰۸/۰۶');
   assert.equal(formatDate('en', iso), '10/28/2026');
-  assert.equal(formatDate('fa', 'not-a-date'), '—');
+  assert.equal(formatDate('fa', 'not-a-date'), 'تاریخ نامعتبر');
+  assert.equal(formatDate('en', 'not-a-date'), 'Invalid date');
   assert.ok(formatDateTime('en', iso).includes('2026'));
 });
 

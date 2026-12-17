@@ -4,6 +4,7 @@ import path from 'node:path';
 import { prisma } from './db';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
+import { asBool } from './lib';
 import { normalizeFa, skeleton } from './lib/search-core';
 import {
   approvalRequiredNow,
@@ -200,7 +201,7 @@ export async function mergeTracks(keepId: string, mergeIds: string[], opts: { dr
   const mergedIds = merged.map((m) => m.id);
 
   if (opts.dryRun) {
-    const [plays, likes, playlistItems, roomQueue, profileLikes, profilePlays, variants, downloads] = await Promise.all([
+    const [plays, likes, playlistItems, roomQueue, profileLikes, profilePlays, variants, downloads, trackArtists, trackComments, scrobbles, podcastEpisodes, deviceSyncs] = await Promise.all([
       prisma.playEvent.count({ where: { trackId: { in: mergedIds } } }),
       prisma.like.count({ where: { trackId: { in: mergedIds } } }),
       prisma.playlistItem.count({ where: { trackId: { in: mergedIds } } }),
@@ -209,12 +210,20 @@ export async function mergeTracks(keepId: string, mergeIds: string[], opts: { dr
       prisma.profilePlay.count({ where: { trackId: { in: mergedIds } } }),
       prisma.trackVariant.count({ where: { trackId: { in: mergedIds } } }),
       prisma.downloadTask.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.trackArtist.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.trackComment.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.scrobble.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.podcastEpisode.count({ where: { trackId: { in: mergedIds } } }),
+      prisma.deviceSync.count({ where: { trackId: { in: mergedIds } } }),
     ]);
     return {
       keep: { id: keep.id, title: keep.title, artistName: keep.artistName },
       merged: merged.length,
       dryRun: true,
-      moved: { plays, likes, playlistItems, roomQueue, profileLikes, profilePlays, variants, downloads },
+      moved: {
+        plays, likes, playlistItems, roomQueue, profileLikes, profilePlays, variants, downloads,
+        trackArtists, trackComments, scrobbles, podcastEpisodes, deviceSyncs,
+      },
     };
   }
 
@@ -222,6 +231,7 @@ export async function mergeTracks(keepId: string, mergeIds: string[], opts: { dr
   // references moved and the rest cascade-deleted when the row went away.
   const moved = await prisma.$transaction(async (tx) => {
     let plays = 0, likes = 0, items = 0, rooms = 0, profileLikes = 0, profilePlays = 0, variants = 0, downloads = 0;
+    let trackArtists = 0, trackComments = 0, scrobbles = 0, podcastEpisodes = 0, deviceSyncs = 0;
     for (const id of mergedIds) {
       plays += (await tx.playEvent.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
 
@@ -263,6 +273,28 @@ export async function mergeTracks(keepId: string, mergeIds: string[], opts: { dr
 
       rooms += (await tx.roomQueueItem.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
       downloads += (await tx.downloadTask.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
+      trackComments += (await tx.trackComment.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
+      scrobbles += (await tx.scrobble.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
+      podcastEpisodes += (await tx.podcastEpisode.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
+      deviceSyncs += (await tx.deviceSync.updateMany({ where: { trackId: id }, data: { trackId: keepId } })).count;
+
+      // TrackArtist has a composite (trackId, artistId) primary key: re-pointing
+      // blindly would collide when the canonical row already credits the artist.
+      const mCredits = await tx.trackArtist.findMany({ where: { trackId: id } });
+      for (const credit of mCredits) {
+        const exists = await tx.trackArtist.findUnique({
+          where: { trackId_artistId: { trackId: keepId, artistId: credit.artistId } },
+        });
+        if (exists) {
+          await tx.trackArtist.delete({ where: { trackId_artistId: { trackId: id, artistId: credit.artistId } } });
+        } else {
+          await tx.trackArtist.update({
+            where: { trackId_artistId: { trackId: id, artistId: credit.artistId } },
+            data: { trackId: keepId },
+          });
+        }
+      }
+      trackArtists += mCredits.length;
 
       // A merge is destructive: keep the full row in the same quarantine the
       // single-track delete uses, so the admin panel can restore it later.
@@ -275,7 +307,10 @@ export async function mergeTracks(keepId: string, mergeIds: string[], opts: { dr
 
       await tx.track.delete({ where: { id } });
     }
-    return { plays, likes, playlistItems: items, roomQueue: rooms, profileLikes, profilePlays, variants, downloads };
+    return {
+      plays, likes, playlistItems: items, roomQueue: rooms, profileLikes, profilePlays, variants, downloads,
+      trackArtists, trackComments, scrobbles, podcastEpisodes, deviceSyncs,
+    };
   });
 
   return {
@@ -297,14 +332,15 @@ export function registerDuplicateRoutes(app: FastifyInstance) {
     const admin = await requirePermission(req, 'tracks', 'write');
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const { keepId, mergeIds, dryRun, approvalId } = (req.body ?? {}) as {
-      keepId?: string; mergeIds?: string[]; dryRun?: boolean; approvalId?: unknown;
+      keepId?: string; mergeIds?: string[]; dryRun?: unknown; approvalId?: unknown;
     };
     if (!keepId || !Array.isArray(mergeIds) || mergeIds.length === 0) return reply.code(400).send({ error: 'keepId و mergeIds لازم است.' });
     const plan = duplicateMergePlan(keepId, mergeIds);
     if (plan.mergeIds.length === 0) return reply.code(400).send({ error: 'ادغام نیاز به حداقل یک آهنگ متفاوت دارد.' });
 
-    const isDryRun = dryRun === true;
+    const isDryRun = asBool(dryRun, false);
     let consumedApprovalId: string | undefined;
+    let pendingApprovalId: string | undefined;
 
     // A dry run writes nothing, so previewing a merge never needs approval.
     // A real merge follows the same propose → approve → echo-approvalId flow.
@@ -328,14 +364,19 @@ export function registerDuplicateRoutes(app: FastifyInstance) {
         hash: expected.hash,
       });
       if (!gate.ok) return reply.code(gate.status).send({ error: gate.error });
-      if (!(await consumeExecutionApproval(gate.approvalId))) {
-        return reply.code(409).send({ error: 'تأییدیه قبلاً استفاده شده است.' });
-      }
-      consumedApprovalId = gate.approvalId;
+      // Consume only after mergeTracks returns a real result: a 404 from a
+      // missing/empty plan must not burn the operator's approval.
+      pendingApprovalId = gate.approvalId;
     }
 
     const result = await mergeTracks(plan.keepId, plan.mergeIds, { dryRun: isDryRun });
     if (!result) return reply.code(404).send({ error: 'تِرکی برای ادغام پیدا نشد.' });
+    if (pendingApprovalId) {
+      if (!(await consumeExecutionApproval(pendingApprovalId))) {
+        return reply.code(409).send({ error: 'تأییدیه قبلاً استفاده شده است.' });
+      }
+      consumedApprovalId = pendingApprovalId;
+    }
     // A dry run must not claim the merge happened in the audit trail.
     if (!result.dryRun) await auditFromReq(req, 'track.merge', { type: 'track', id: plan.keepId }, undefined, result, {
       approvalId: consumedApprovalId,

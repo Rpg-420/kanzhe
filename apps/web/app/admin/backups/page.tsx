@@ -88,7 +88,12 @@ export default function BackupsPage() {
     setBusy(name);
     const real = await adminRequest<RestoreReport>(`/admin/backups/${encodeURIComponent(name)}/restore`, {
       method: 'POST',
-      body: { dryRun: false, mode: report.mode, confirm: name },
+      body: {
+        dryRun: false,
+        mode: report.mode,
+        confirm: name,
+        ...(report.mode === 'replace' ? { confirmReplace: true } : {}),
+      },
     });
     setBusy('');
     setMsg(real.ok
@@ -96,9 +101,11 @@ export default function BackupsPage() {
         + (real.data?.usersNeedingReset?.length
           ? ` ${tr('restoreNeedsReset', { n: num(real.data.usersNeedingReset.length) })}`
           : '')
-      : (real.error ?? tr('error')));
+      : (real.error ?? tr('error')), real.ok ? 'ok' : 'error');
     res.retry();
   }
+
+  const modeLabel = (value: 'merge' | 'replace') => (value === 'replace' ? tr('restoreModeReplace') : tr('restoreModeMerge'));
 
   function confirmRestore() {
     if (!restoreTarget || !dryReport) return;
@@ -135,7 +142,7 @@ export default function BackupsPage() {
             <tbody>{backups.map((b) => (
               <tr key={b.name}>
                 <td style={{ ...td, direction: 'ltr' }}>{b.name}</td>
-                <td style={td} className="adm-mono">{(Math.max(1, Math.round(b.bytes / 1024))).toLocaleString('en-US')} KB</td>
+                <td style={td} className="adm-mono">{`${num(Math.max(1, Math.round(b.bytes / 1024)))} کیلوبایت`}</td>
                 <td style={td}>{dateTime(b.createdAt)}</td>
                 <td style={td}>
                   <button style={btnGhost} onClick={() => void downloadBackup(b.name)}>{tr('download')}</button>{' '}
@@ -145,7 +152,7 @@ export default function BackupsPage() {
                         {busy === b.name ? '…' : tr('restoreAction')}
                       </button>{' '}
                       <button style={{ ...btnGhost, color: 'var(--danger-fg)' }} onClick={() => void restoreSnapshot(b.name, 'replace')} disabled={busy === b.name}>
-                        {`${tr('restoreAction')}: replace`}
+                        {`${tr('restoreAction')}: ${modeLabel('replace')}`}
                       </button>
                     </>
                   )}
@@ -163,11 +170,11 @@ export default function BackupsPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="restore-dialog-title"
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'grid', placeItems: 'center', zIndex: 50 }}
+          style={{ position: 'fixed', inset: 0, background: 'color-mix(in srgb, var(--bg) 70%, transparent)', display: 'grid', placeItems: 'center', zIndex: 50 }}
         >
           <div style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: 18, maxWidth: 440 }}>
             <h2 id="restore-dialog-title" style={{ ...h2, marginTop: 0 }}>
-              {`${tr('restoreAction')}: ${dryReport.mode}`}
+              {`${tr('restoreAction')}: ${modeLabel(dryReport.mode)}`}
             </h2>
             <p style={muted}>
               {dryReport.mode === 'replace'
@@ -195,7 +202,7 @@ export default function BackupsPage() {
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button style={btnGhost} onClick={() => setRestoreTarget(null)}>{tr('cancel')}</button>
               <button
-                style={{ ...btn, ...(dryReport.mode === 'replace' ? { background: 'var(--danger)', color: 'var(--fg)' } : {}) }}
+                style={{ ...btn, ...(dryReport.mode === 'replace' ? { background: 'var(--danger)', color: 'var(--danger-fg)' } : {}) }}
                 disabled={confirmName !== restoreTarget || (dryReport.mode === 'replace' && replacePhrase !== 'REPLACE')}
                 onClick={confirmRestore}
               >

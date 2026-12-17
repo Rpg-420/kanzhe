@@ -49,14 +49,16 @@ const EXEMPT = [
  */
 const MARKUP_FALSE_POSITIVES = new Map([
   ['page.tsx::<div', 2],
-  // Same pattern in the admin command palette and the lyrics dialog.
-  ['admin\\AdminShell.tsx::<div', 2],
+  // Same pattern in the admin command palette and the lyrics dialog. Keys use
+  // forward slashes: `detect()` reports POSIX paths on every platform, so the
+  // old backslash keys never matched on Linux and the gate stayed red.
+  ['admin/AdminShell.tsx::<div', 2],
   ['home-view.tsx::<div', 2],
   // The single capture-phase listener that swaps a dead cover for the neutral
   // placeholder: it must touch the DOM node directly (there is no React render
   // to go through for an <img> that failed after hydration), and its data flag
   // is what stops an error loop.
-  ['components\\ImageFallback.tsx::el.src = PLACEHOLDER;', 1],
+  ['components/ImageFallback.tsx::el.src = PLACEHOLDER;', 1],
 ]);
 
 const findings = [];

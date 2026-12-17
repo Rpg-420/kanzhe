@@ -199,10 +199,22 @@ test('linkChat refuses revoked and expired keys', async () => {
   assert.equal(!r2.ok && r2.code, 'expired');
 });
 
-test('linkChat binds the chat to the key owner and replaces an older binding', async () => {
+test('linkChat refuses to steal a chat already linked to another account', async () => {
   const state = memoryDb({
     keys: [{ keyHash: hashApiKey(KEY), userId: 'u1', displayName: 'Sara' }],
     links: [{ chatId: '42', userId: 'someone-else' }],
+  });
+  const res = await linkChat(42, KEY, { db: state.db });
+  assert.equal(res.ok, false);
+  assert.equal(!res.ok && res.code, 'claimed');
+  assert.match(!res.ok ? res.reason : '', /another account/);
+  assert.equal(state.links.get('42'), 'someone-else', 'ownership must not change');
+});
+
+test('linkChat lets the same owner re-bind their own chat', async () => {
+  const state = memoryDb({
+    keys: [{ keyHash: hashApiKey(KEY), userId: 'u1', displayName: 'Sara' }],
+    links: [{ chatId: '42', userId: 'u1' }],
   });
   const res = await linkChat(42, KEY, { db: state.db });
   assert.deepEqual(res, { ok: true, username: 'Sara' });

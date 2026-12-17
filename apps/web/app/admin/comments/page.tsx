@@ -3,6 +3,7 @@
 /**
  * /admin/comments — moderation queue for recent timed track comments.
  */
+import { useState } from 'react';
 import Link from 'next/link';
 import { formatDuration } from '@jamiomusic/core';
 import { useLocale } from '../../i18n';
@@ -21,14 +22,22 @@ interface AdminCommentRow {
   track: { id: string; title: string; artistName: string };
 }
 
+const PAGE_SIZE = 50;
+
 export default function AdminCommentsPage() {
   const { t: tr, num, dateTime, locale } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
   const allowed = canRead('tracks');
   const writable = canWrite('tracks');
+  const [page, setPage] = useState(0);
 
-  const res = useResource<{ comments?: AdminCommentRow[]; total?: number }>(allowed ? '/admin/comments?limit=50' : null);
+  const res = useResource<{ comments?: AdminCommentRow[]; total?: number }>(
+    allowed ? `/admin/comments?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}` : null,
+  );
   const comments = res.data?.comments ?? [];
+  const total = res.data?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(Math.max(total, comments.length) / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
 
   async function deleteComment(id: string) {
     if (!window.confirm(tr('confirmDeleteComment'))) return;
@@ -37,10 +46,10 @@ export default function AdminCommentsPage() {
     const out = await adminRequest(`/admin/comments/${id}`, { method: 'DELETE' });
     setBusy('');
     if (out.ok) {
-      setMsg('نظر حذف شد ✓');
+      setMsg('نظر حذف شد');
       res.retry();
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
@@ -49,7 +58,10 @@ export default function AdminCommentsPage() {
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {res.data !== null && (
-        <AdminSection title={`${tr('adminNavComments')} (${num(res.data.total ?? comments.length)})`}>
+        <AdminSection
+          title={`${tr('adminNavComments')} (${num(res.data.total ?? comments.length)})`}
+          actions={<span style={muted}>{tr('adminShownOfTotal', { shown: num(comments.length), total: num(total || comments.length) })}</span>}
+        >
           {comments.length === 0 ? (
             <p style={{ ...muted, margin: 0 }}>هنوز نظری ثبت نشده است.</p>
           ) : (
@@ -85,6 +97,17 @@ export default function AdminCommentsPage() {
                 </li>
               ))}
             </ul>
+          )}
+          {pageCount > 1 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
+              <button type="button" style={btnGhost} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>
+                {tr('previous')}
+              </button>
+              <span style={muted}>{`${num(currentPage + 1)} / ${num(pageCount)}`}</span>
+              <button type="button" style={btnGhost} disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>
+                {tr('next')}
+              </button>
+            </div>
           )}
         </AdminSection>
       )}

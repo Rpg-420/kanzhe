@@ -7,10 +7,15 @@ import { formatDuration, type Track } from '@jamiomusic/core';
 import { API } from '../../../api';
 import { ResourceMessage } from '../../../resource-state';
 import { useResource } from '../../../use-resource';
+import { useLocale } from '../../../i18n';
+import { IconPause, IconPlay } from '../../../components/Icons';
 
 export default function EmbedTrackPage({ params }: { params: Promise<{ id: string }> }) {
+  const { locale, t: tr } = useLocale();
   const [id, setId] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [loadingAudio, setLoadingAudio] = useState(false);
+  const [audioError, setAudioError] = useState(false);
   const [pos, setPos] = useState(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -27,9 +32,21 @@ export default function EmbedTrackPage({ params }: { params: Promise<{ id: strin
     if (playing) {
       audio.pause();
       setPlaying(false);
-    } else {
-      void audio.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+      return;
     }
+    setAudioError(false);
+    setLoadingAudio(true);
+    void audio
+      .play()
+      .then(() => {
+        setPlaying(true);
+        setLoadingAudio(false);
+      })
+      .catch(() => {
+        setPlaying(false);
+        setLoadingAudio(false);
+        setAudioError(true);
+      });
   }
 
   return (
@@ -47,7 +64,13 @@ export default function EmbedTrackPage({ params }: { params: Promise<{ id: strin
       {status !== 'ok' && status !== 'idle' && status !== 'loading' ? (
         <ResourceMessage status={status} error={error} retry={retry} />
       ) : !track ? (
-        <div style={{ color: 'var(--muted)', fontSize: 13 }}>در حال بارگذاری قطعه...</div>
+        <div
+          className="jm-skeleton"
+          role="status"
+          aria-live="polite"
+          aria-label={tr('loading')}
+          style={{ width: '100%', maxWidth: 520, height: 104, borderRadius: 14 }}
+        />
       ) : (
         <div
           style={{
@@ -76,33 +99,51 @@ export default function EmbedTrackPage({ params }: { params: Promise<{ id: strin
               {track.title}
             </div>
             <div style={{ fontSize: 13, color: 'var(--muted)', marginTop: 2 }}>{track.artistName}</div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 onClick={togglePlay}
+                disabled={loadingAudio}
+                aria-busy={loadingAudio}
                 style={playBtn}
               >
-                {playing ? '⏸ توقف' : '▶ پخش'}
+                {loadingAudio ? (
+                  <span>{tr('loading')}</span>
+                ) : playing ? (
+                  <><IconPause size={16} /> {tr('pause')}</>
+                ) : (
+                  <><IconPlay size={16} /> {tr('play')}</>
+                )}
               </button>
-              <span style={{ fontSize: 12, color: 'var(--muted)', direction: 'ltr' }}>
-                {formatDuration(pos, 'fa')} / {formatDuration(track.duration || 0, 'fa')}
+              <span style={{ fontSize: 12, color: 'var(--muted)', direction: 'ltr' }} dir="ltr">
+                {formatDuration(pos, locale)} / {formatDuration(track.duration || 0, locale)}
               </span>
               <Link
                 href={`/track/${encodeURIComponent(track.id)}`}
                 target="_blank"
                 style={{ marginInlineStart: 'auto', fontSize: 12, color: 'var(--accent)', textDecoration: 'none' }}
               >
-                Kanzhe Radio ↗
+                Kanzhe Radio
               </Link>
             </div>
+            {audioError && (
+              <p role="alert" style={{ margin: '8px 0 0', color: 'var(--danger-fg)', fontSize: 12 }}>
+                {tr('streamPlayFailed')}
+              </p>
+            )}
           </div>
           <audio
             ref={audioRef}
+            preload="metadata"
             src={`${API}/api/v1/stream/${encodeURIComponent(track.id)}`}
             onTimeUpdate={(e) => setPos(e.currentTarget.currentTime)}
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
-            onEnded={() => setPlaying(false)}
+            onPlay={() => { setPlaying(true); setAudioError(false); }}
+            onPlaying={() => { setPlaying(true); setLoadingAudio(false); setAudioError(false); }}
+            onWaiting={() => setLoadingAudio(true)}
+            onCanPlay={() => setLoadingAudio(false)}
+            onPause={() => { setPlaying(false); setLoadingAudio(false); }}
+            onEnded={() => { setPlaying(false); setLoadingAudio(false); }}
+            onError={() => { setPlaying(false); setLoadingAudio(false); setAudioError(true); }}
           />
         </div>
       )}
@@ -115,7 +156,13 @@ const playBtn: React.CSSProperties = {
   color: 'var(--on-accent)',
   border: 'none',
   borderRadius: 999,
-  padding: '6px 14px',
+  padding: '10px 18px',
+  minHeight: 44,
+  minWidth: 44,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 6,
   fontWeight: 700,
   cursor: 'pointer',
   fontFamily: 'inherit',

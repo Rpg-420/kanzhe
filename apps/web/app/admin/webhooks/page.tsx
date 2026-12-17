@@ -38,12 +38,14 @@ export default function WebhooksPage() {
   }
 
   async function createWebhook(url: string, secret: string, events: string) {
+    setBusy('create');
     setMsg('');
     const out = await adminRequest('/admin/webhooks', {
       method: 'POST',
       body: { url, secret, events: events.split(',').map((s) => s.trim()).filter(Boolean) },
     });
-    setMsg(out.ok ? tr('msgWebhookCreated') : (out.error ?? tr('error')));
+    setBusy('');
+    setMsg(out.ok ? tr('msgWebhookCreated') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     reload();
   }
 
@@ -91,8 +93,10 @@ export default function WebhooksPage() {
 
   async function saveWebhookEvents(id: string, eventsCsv: string) {
     const events = eventsCsv.split(',').map((s) => s.trim()).filter(Boolean);
+    setBusy(id);
     const out = await adminRequest(`/admin/webhooks/${id}`, { method: 'PATCH', body: { events } });
-    setMsg(out.ok ? tr('msgWebhookUpdated') : (out.error ?? tr('error')));
+    setBusy('');
+    setMsg(out.ok ? tr('msgWebhookUpdated') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     if (out.ok) {
       // Drop the draft and close the editor — a stale CSV edits the wrong row.
       setWebhookEvents((prev) => {
@@ -154,7 +158,7 @@ export default function WebhooksPage() {
               <input name="url" aria-label={tr('colUrl')} placeholder="https://example.com/hook" dir="ltr" style={input} required />
               <input name="secret" aria-label={tr('secretPlaceholder')} placeholder={tr('secretPlaceholder')} dir="ltr" style={{ ...input, maxWidth: 200 }} />
               <input name="events" aria-label={tr('eventsPlaceholder')} placeholder={tr('eventsPlaceholder')} defaultValue="ingest.completed,download.fulfilled" dir="ltr" style={{ ...input, maxWidth: 320 }} />
-              <button style={btn}>{tr('add')}</button>
+              <button style={btn} disabled={busy === 'create'}>{busy === 'create' ? '…' : tr('add')}</button>
             </form>
           )}
                     <div className="adm-table-wrap">
@@ -176,18 +180,24 @@ export default function WebhooksPage() {
                   {writable && <button style={btnGhost} disabled={busy === w.id} onClick={() => void rotateWebhookSecret(w.id)}>{tr('rotateSecretAction')}</button>}{' '}
                   {writable && <button style={btnGhost} onClick={() => setEditHookId(w.id)}>{tr('edit')}</button>}{' '}
                   {writable && <button style={btnGhost} onClick={() => void deleteWebhook(w)}>{tr('deleteAction')}</button>}
-                  {writable && editHookId === w.id && (
-                    <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', marginInlineStart: 8 }}>
-                      <input
-                        value={webhookEvents[w.id] ?? w.events.join(',')}
-                        onChange={(e) => setWebhookEvents({ ...webhookEvents, [w.id]: e.target.value })}
-                        placeholder={tr('eventsPlaceholder')}
-                        dir="ltr"
-                        style={{ ...input, width: 240 }}
-                      />
-                      <button style={btnGhost} disabled={busy === w.id} onClick={() => void saveWebhookEvents(w.id, webhookEvents[w.id] ?? '')}>{busy === w.id ? '…' : tr('runAction')}</button>
-                    </span>
-                  )}
+                  {writable && editHookId === w.id && (() => {
+                    const shownEvents = webhookEvents[w.id] ?? w.events.join(',');
+                    const changed = shownEvents !== w.events.join(',');
+                    return (
+                      <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', marginInlineStart: 8 }}>
+                        <input
+                          value={shownEvents}
+                          onChange={(e) => setWebhookEvents({ ...webhookEvents, [w.id]: e.target.value })}
+                          placeholder={tr('eventsPlaceholder')}
+                          dir="ltr"
+                          style={{ ...input, width: 240 }}
+                        />
+                        <button style={btnGhost} disabled={busy === w.id || !changed} onClick={() => void saveWebhookEvents(w.id, shownEvents)}>
+                          {busy === w.id ? '…' : tr('runAction')}
+                        </button>
+                      </span>
+                    );
+                  })()}
                 </td>
               </tr>
             ))}</tbody>

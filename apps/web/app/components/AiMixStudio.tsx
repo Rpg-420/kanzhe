@@ -7,7 +7,7 @@ import { API } from '../api';
 import { useLocale } from '../i18n';
 import { usePlayer } from '../player';
 import { TrackCard } from './TrackCard';
-import { IconCar, IconCoffee, IconDumbbell, IconMic, IconParty, IconRadio, IconSparkles } from './Icons';
+import { IconCar, IconCheck, IconCoffee, IconDumbbell, IconMic, IconParty, IconPlay, IconRadio, IconSparkles } from './Icons';
 
 interface AiMixResponse {
   prompt: string;
@@ -57,6 +57,7 @@ export function AiMixStudio({
   const [loadingDj, setLoadingDj] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [mixError, setMixError] = useState('');
 
   async function generateMix(customPrompt?: string) {
     const text = (customPrompt ?? prompt).trim();
@@ -65,6 +66,7 @@ export function AiMixStudio({
     setDjSpeech(null);
     setSaveSuccess(false);
     setSaveError('');
+    setMixError('');
     try {
       const res = await fetch(`${API}/api/v1/ai/prompt-playlist`, {
         method: 'POST',
@@ -79,9 +81,12 @@ export function AiMixStudio({
       if (res.ok) {
         const data = (await res.json()) as AiMixResponse;
         setMix(data);
+      } else {
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setMixError(data?.error ?? 'ساخت میکس ناموفق بود.');
       }
     } catch {
-      // ignore
+      setMixError('خطا در ارتباط با سرور برای ساخت میکس.');
     } finally {
       setLoading(false);
     }
@@ -129,9 +134,11 @@ export function AiMixStudio({
             duckAudio(false);
           }
         }
+      } else {
+        setMixError('ساخت کلام دی‌جی ناموفق بود.');
       }
     } catch {
-      // ignore
+      setMixError('ساخت کلام دی‌جی ناموفق بود.');
     } finally {
       setLoadingDj(false);
     }
@@ -155,20 +162,30 @@ export function AiMixStudio({
       });
       if (res.ok) {
         const data = (await res.json()) as { playlist: { id: string } };
+        const trackIds = mix.tracks.map((track) => track.id);
         let added = 0;
-        for (let i = 0; i < mix.tracks.length; i++) {
-          const itemRes = await fetch(`${API}/api/v1/playlists/${data.playlist.id}/items`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ trackId: mix.tracks[i]!.id }),
-          });
-          if (itemRes.ok) added += 1;
+        // Bounded concurrency: the route serialises inserts with an advisory
+        // lock, so a small batch cuts round-trips without hammering the API.
+        const BATCH = 4;
+        for (let i = 0; i < trackIds.length; i += BATCH) {
+          const batch = trackIds.slice(i, i + BATCH);
+          const results = await Promise.all(batch.map((trackId) =>
+            fetch(`${API}/api/v1/playlists/${data.playlist.id}/items`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ trackId }),
+            }).then((r) => r.ok).catch(() => false),
+          ));
+          added += results.filter(Boolean).length;
         }
         if (added > 0) {
           setSaveSuccess(true);
+          if (added < trackIds.length) {
+            setSaveError(`${num(trackIds.length - added)} قطعه اضافه نشد.`);
+          }
         } else {
           setSaveError('افزودن قطعات به پلی‌لیست ناموفق بود.');
         }
@@ -187,7 +204,7 @@ export function AiMixStudio({
           <IconSparkles size={18} />
           <span>استودیوی هوش مصنوعی (AI Mix Studio)</span>
         </h2>
-        <span style={{ fontSize: 12, color: 'var(--accent)', background: 'rgba(232,163,61,.12)', padding: '2px 8px', borderRadius: 12 }}>
+        <span style={{ fontSize: 12, color: 'var(--accent)', background: 'color-mix(in srgb, var(--warning) 12%, transparent)', padding: '2px 8px', borderRadius: 12 }}>
           نسل جدید
         </span>
       </div>
@@ -199,6 +216,7 @@ export function AiMixStudio({
             <button
               key={p.label}
               type="button"
+              className="jm-mix-preset"
               onClick={() => {
                 setPrompt(p.prompt);
                 void generateMix(p.prompt);
@@ -227,6 +245,7 @@ export function AiMixStudio({
         </div>
         <input
           id="mix-energy"
+          className="jm-mix-range"
           type="range"
           min={0}
           max={100}
@@ -240,6 +259,7 @@ export function AiMixStudio({
         </div>
         <input
           id="mix-familiar"
+          className="jm-mix-range"
           type="range"
           min={0}
           max={100}
@@ -263,10 +283,16 @@ export function AiMixStudio({
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
         />
-        <button style={btn} type="submit" disabled={loading || !prompt.trim()}>
+        <button style={btn} className="jm-mix-submit" type="submit" disabled={loading || !prompt.trim()}>
           {loading ? tr('loading') : 'تولید پلی‌لیست'}
         </button>
       </form>
+
+      {mixError && (
+        <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12, margin: '0 0 10px' }}>
+          {mixError}
+        </p>
+      )}
 
       {mix && (
         <div style={{ marginTop: 12, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
@@ -281,7 +307,7 @@ export function AiMixStudio({
                 style={btn}
                 onClick={() => onPlayTracks(mix.tracks)}
               >
-                ▶ پخش قطعات ({mix.tracks.length})
+                <IconPlay size={14} /> پخش قطعات ({num(mix.tracks.length)})
               </button>
               <button
                 type="button"
@@ -298,7 +324,7 @@ export function AiMixStudio({
                   disabled={saveSuccess}
                   onClick={() => void saveAsPlaylist()}
                 >
-                  {saveSuccess ? '✓ ذخیره شد' : 'ذخیره در کتابخانه'}
+                  {saveSuccess ? <><IconCheck size={14} /> ذخیره شد</> : 'ذخیره در کتابخانه'}
                 </button>
               )}
             </div>
@@ -313,7 +339,7 @@ export function AiMixStudio({
           {djSpeech && (
             <div
               style={{
-                background: 'linear-gradient(135deg, rgba(232,163,61,.12), var(--card))',
+                background: 'linear-gradient(135deg, color-mix(in srgb, var(--warning) 12%, transparent), var(--card))',
                 border: '1px solid var(--accent)',
                 borderRadius: 12,
                 padding: '12px 16px',
@@ -323,7 +349,7 @@ export function AiMixStudio({
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--accent)', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
                 <span><IconRadio size={16} /> رادیو دی‌جی هوش مصنوعی</span>
                 <span>·</span>
-                <span style={{ color: 'var(--muted)', fontWeight: 400 }}>{djSpeech.estimatedDurationSec} ثانیه</span>
+                <span style={{ color: 'var(--muted)', fontWeight: 400 }}>{num(djSpeech.estimatedDurationSec)} ثانیه</span>
               </div>
               <div style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--fg)' }}>
                 {djSpeech.script}

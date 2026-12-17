@@ -1,10 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { Prisma } from '@prisma/client';
 import {
   BACKUP_TABLES, BACKUP_EXCLUDED_MODELS, BACKUP_VERSION, DELEGATES,
   backupKey, decryptBackup, parseBackupBody, sanitizeRestoredUsers,
+  restoreBackup, writeChunk,
 } from './backup';
 
 // Offline coverage invariant: the snapshot used to cover 13 of 29 models, so a
@@ -161,4 +165,40 @@ test('sanitizeRestoredUsers keeps real hashes and marks stripped ones for reset'
   assert.deepEqual(needingReset, ['reset@example.com', 'blank@example.com']);
   // A fixed placeholder would give every stripped account the same password.
   assert.notEqual(out[1].passwordHash, out[2].passwordHash);
+});
+
+test('writeChunk writes sequentially and leaves no per-chunk error listeners', async () => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'jamio-backup-test-'));
+  const file = path.join(dir, 'out.txt');
+  const stream = fs.createWriteStream(file, { encoding: 'utf8', mode: 0o600 });
+  try {
+    await writeChunk(stream, 'hello ');
+    assert.equal(stream.listenerCount('error'), 0);
+    await writeChunk(stream, 'world');
+    assert.equal(stream.listenerCount('error'), 0);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      stream.end((err?: Error | null) => (err ? reject(err) : resolve()));
+    });
+  }
+  const content = await fs.promises.readFile(file, 'utf8');
+  await fs.promises.rm(dir, { recursive: true, force: true });
+  assert.equal(content, 'hello world');
+});
+
+test('writeChunk rejects when the stream write fails', async () => {
+  const failing = {
+    write: (_chunk: string, cb?: (err?: Error | null) => void) => {
+      cb?.(new Error('disk full'));
+      return false;
+    },
+  } as unknown as fs.WriteStream;
+  await assert.rejects(() => writeChunk(failing, 'x'), /disk full/);
+});
+
+test('replace restore requires the explicit confirmReplace flag', async () => {
+  await assert.rejects(
+    () => restoreBackup('any.json', { dryRun: false, mode: 'replace' }),
+    /confirmReplace/,
+  );
 });

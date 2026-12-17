@@ -16,6 +16,99 @@
 
 export type RecapDate = Date | string | number;
 
+/** The recap calendar is Tehran's wall clock, matching the listener's month. */
+export const RECAP_TIME_ZONE = 'Asia/Tehran';
+
+export interface ZonedClock {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
+function zoneFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = zoneFormatters.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    zoneFormatters.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
+/** Wall-clock parts of one instant in a zone (default Tehran). */
+export function zonedParts(date: Date, timeZone = RECAP_TIME_ZONE): ZonedClock {
+  const parts: Record<string, number> = {};
+  for (const part of zoneFormatter(timeZone).formatToParts(date)) {
+    if (part.type !== 'literal') parts[part.type] = Number(part.value);
+  }
+  return {
+    year: parts.year ?? 1970,
+    month: parts.month ?? 1,
+    day: parts.day ?? 1,
+    hour: parts.hour ?? 0,
+    minute: parts.minute ?? 0,
+    second: parts.second ?? 0,
+  };
+}
+
+/**
+ * The UTC instant of local midnight for one calendar date in a zone. Iterating
+ * twice settles the zone offset, including historical DST in the zone.
+ */
+export function zonedMidnight(
+  year: number,
+  month: number,
+  day: number,
+  timeZone = RECAP_TIME_ZONE,
+): Date {
+  const target = Date.UTC(year, month - 1, day);
+  let ts = target;
+  for (let i = 0; i < 3; i += 1) {
+    const p = zonedParts(new Date(ts), timeZone);
+    const wall = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    const offset = wall - ts;
+    const next = target - offset;
+    if (next === ts) break;
+    ts = next;
+  }
+  return new Date(ts);
+}
+
+export interface RecapMonthWindow {
+  /** `YYYY-MM` in the recap zone. */
+  month: string;
+  /** First instant of the month (local midnight). */
+  start: Date;
+  /** First instant of the next month (exclusive). */
+  end: Date;
+}
+
+/** Half-open calendar-month window for a `YYYY-MM` key, on the Tehran clock. */
+export function monthWindow(monthKeyValue: string, timeZone = RECAP_TIME_ZONE): RecapMonthWindow | null {
+  const match = /^(\d{4})-(\d{2})$/.exec(String(monthKeyValue ?? '').trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12 || year < 2000 || year > 2200) return null;
+  return {
+    month: `${match[1]}-${match[2]}`,
+    start: zonedMidnight(year, month, 1, timeZone),
+    end: zonedMidnight(year, month + 1, 1, timeZone),
+  };
+}
+
 /** The only PlayEvent fields the recap needs (extra columns are ignored). */
 export interface RecapEvent {
   trackId: string;
@@ -49,10 +142,10 @@ export interface TopArtist {
 }
 
 export interface MonthlyRecap {
-  /** `YYYY-MM` (UTC) — the grouping key and the scheduler's idempotency key. */
+  /** `YYYY-MM` in the recap zone (Tehran) — the grouping key and dedupe key. */
   key: string;
   year: number;
-  /** 1-12, UTC. */
+  /** 1-12, in the recap zone. */
   month: number;
   totalPlays: number;
   distinctTracks: number;
@@ -65,6 +158,8 @@ export interface MonthlyRecap {
 export interface BuildRecapOptions {
   /** Month to report; defaults to the current month. */
   month?: RecapDate;
+  /** Explicit `YYYY-MM` key (wins over `month`; same Tehran calendar). */
+  monthKey?: string;
   tracks?: RecapTrackLookup;
   /** Rows per top list (default 5, clamped to >= 0). */
   limit?: number;
@@ -90,28 +185,40 @@ function dateOf(value: RecapDate): Date | null {
 }
 
 /**
- * UTC month key so a listener in Tehran and one in London group a play into the
- * same bucket. Invalid dates produce an empty key and are skipped by callers.
+ * Tehran-calendar month key so a play just after local midnight on the 1st
+ * belongs to the new month, matching `recapMonthWindow` / `monthWindow`.
+ * Invalid dates produce an empty key and are skipped by callers.
  */
 export function yearMonthKey(value: RecapDate): string {
   const date = dateOf(value);
   if (!date) return '';
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+  const parts = zonedParts(date, RECAP_TIME_ZONE);
+  return `${parts.year}-${String(parts.month).padStart(2, '0')}`;
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * Aggregate one UTC month of play events into a ranked recap, or `null` when
- * there were no valid plays in that month (so a scheduler can skip sending).
+ * Aggregate one Tehran-calendar month of play events into a ranked recap, or
+ * `null` when there were no valid plays in that month (so a scheduler can skip
+ * sending).
  */
 export function buildMonthlyRecap(
   events: readonly RecapEvent[],
   options: BuildRecapOptions = {},
 ): MonthlyRecap | null {
-  const month = dateOf(options.month ?? new Date());
-  if (!month) return null;
-  const key = yearMonthKey(month);
+  let key: string;
+  if (options.monthKey !== undefined) {
+    const win = monthWindow(options.monthKey);
+    if (!win) return null;
+    key = win.month;
+  } else {
+    const month = dateOf(options.month ?? new Date());
+    if (!month) return null;
+    key = yearMonthKey(month);
+    if (!key) return null;
+  }
+  const [recapYear, recapMonth] = key.split('-').map(Number) as [number, number];
   const limitRaw = options.limit;
   const limit = Math.max(0, Math.floor(Number.isFinite(limitRaw) ? Number(limitRaw) : DEFAULT_LIMIT));
   const lookup = options.tracks ?? {};
@@ -173,8 +280,8 @@ export function buildMonthlyRecap(
 
   return {
     key,
-    year: month.getUTCFullYear(),
-    month: month.getUTCMonth() + 1,
+    year: recapYear,
+    month: recapMonth,
     totalPlays,
     distinctTracks: byTrack.size,
     distinctArtists: byArtist.size,

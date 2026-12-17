@@ -208,6 +208,21 @@ async function sessionUser(req: { headers: Record<string, string | string[] | un
   return user?.kind === 'session' ? user : null;
 }
 
+/** Serialise per-user writes so two parallel uploads cannot both pass the quota check. */
+const userWriteLocks = new Map<string, Promise<unknown>>();
+
+async function withUserWriteLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const previous = userWriteLocks.get(userId) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(fn);
+  const tail = run.catch(() => undefined);
+  userWriteLocks.set(userId, tail);
+  try {
+    return await run;
+  } finally {
+    if (userWriteLocks.get(userId) === tail) userWriteLocks.delete(userId);
+  }
+}
+
 export async function registerKaraokeRoutes(app: FastifyInstance) {
   /** My takes only: the listing is metadata, never another user's blob. */
   app.get('/api/v1/karaoke/takes', async (req, reply) => {
@@ -231,32 +246,37 @@ export async function registerKaraokeRoutes(app: FastifyInstance) {
     const parsed = parseTakeBody(req.body);
     if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
 
-    if (fs.existsSync(KARAOKE_DIR)) {
-      const names = fs.readdirSync(KARAOKE_DIR).filter((name) => /^[A-Za-z0-9_-]+\.json$/.test(name));
-      const loaded = await Promise.all(names.map((name) => readMeta(name.slice(0, -5))));
-      const userTakes = loaded.filter((m): m is TakeMetadata => !!m && m.ownerId === user.id);
-      if (userTakes.length >= MAX_TAKES_PER_USER) {
-        return reply.code(400).send({ error: `سقف تعداد ضبط‌های کارائوکه (${MAX_TAKES_PER_USER}) پر شده است. لطفاً فایل‌های قدیمی را حذف کنید.` });
+    const meta = await withUserWriteLock(user.id, async () => {
+      if (fs.existsSync(KARAOKE_DIR)) {
+        const names = fs.readdirSync(KARAOKE_DIR).filter((name) => /^[A-Za-z0-9_-]+\.json$/.test(name));
+        const loaded = await Promise.all(names.map((name) => readMeta(name.slice(0, -5))));
+        const userTakes = loaded.filter((m): m is TakeMetadata => !!m && m.ownerId === user.id);
+        if (userTakes.length >= MAX_TAKES_PER_USER) return null;
       }
-    }
 
-    const id = crypto.randomUUID();
-    const meta: TakeMetadata = {
-      id,
-      ownerId: user.id,
-      trackId: parsed.value.trackId,
-      mimeType: parsed.value.mimeType,
-      durationMs: parsed.value.durationMs,
-      lyricHash: parsed.value.lyricHash,
-      timingScore: parsed.value.timingScore,
-      bytes: parsed.value.bytes.length,
-      createdAt: new Date().toISOString(),
-    };
-    fs.mkdirSync(KARAOKE_DIR, { recursive: true });
-    // Blob first, metadata last: a crash mid-write can leave an orphan blob,
-    // but never a listed take whose audio is missing.
-    await fs.promises.writeFile(takeFilePath(id, 'bin'), parsed.value.bytes);
-    await fs.promises.writeFile(takeFilePath(id, 'json'), JSON.stringify(meta));
+      const id = crypto.randomUUID();
+      const take: TakeMetadata = {
+        id,
+        ownerId: user.id,
+        trackId: parsed.value.trackId,
+        mimeType: parsed.value.mimeType,
+        durationMs: parsed.value.durationMs,
+        lyricHash: parsed.value.lyricHash,
+        timingScore: parsed.value.timingScore,
+        bytes: parsed.value.bytes.length,
+        createdAt: new Date().toISOString(),
+      };
+      fs.mkdirSync(KARAOKE_DIR, { recursive: true });
+      // Blob first, metadata last: a crash mid-write can leave an orphan blob,
+      // but never a listed take whose audio is missing.
+      await fs.promises.writeFile(takeFilePath(id, 'bin'), parsed.value.bytes);
+      await fs.promises.writeFile(takeFilePath(id, 'json'), JSON.stringify(take));
+      return take;
+    });
+
+    if (!meta) {
+      return reply.code(400).send({ error: `سقف تعداد ضبط‌های کارائوکه (${MAX_TAKES_PER_USER}) پر شده است. لطفاً فایل‌های قدیمی را حذف کنید.` });
+    }
     return reply.code(201).send({ take: publicTake(meta) });
   });
 
@@ -321,6 +341,25 @@ export async function pruneOldKaraokeTakes(retentionDays = 30): Promise<number> 
       await fs.promises.unlink(takeFilePath(id, 'json')).catch(() => {});
       await fs.promises.unlink(takeFilePath(id, 'bin')).catch(() => {});
       pruned += 1;
+    }
+  }
+  // A crash between blob and metadata writes leaves an orphan .bin that no
+  // metadata sweep will ever see; delete old ones that have no metadata pair.
+  const binNames = fs.readdirSync(KARAOKE_DIR).filter((name) => /^[A-Za-z0-9_-]+\.bin$/.test(name));
+  for (const name of binNames) {
+    const id = name.slice(0, -4);
+    if (!isValidTakeId(id)) continue;
+    const metaFile = takeFilePath(id, 'json');
+    if (fs.existsSync(metaFile)) continue;
+    const blobFile = takeFilePath(id, 'bin');
+    try {
+      const info = await fs.promises.stat(blobFile);
+      if (info.mtimeMs < cutoff) {
+        await fs.promises.unlink(blobFile).catch(() => {});
+        pruned += 1;
+      }
+    } catch {
+      /* vanished mid-sweep */
     }
   }
   return pruned;

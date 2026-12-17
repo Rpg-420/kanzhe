@@ -12,13 +12,14 @@
  */
 import { prisma } from './db';
 import { verifyPassword } from './auth';
-import { verifyTotp } from './totp';
+import { matchTotpStep } from './totp';
 import { openSecretSafe } from './lib/secrets';
 
 export interface StepUpRecord {
   passwordHash: string;
   totpSecret: string | null;
   totpEnabled: boolean;
+  totpLastStep?: number | null;
 }
 
 export interface StepUpBody {
@@ -29,28 +30,49 @@ export interface StepUpBody {
 }
 
 /**
- * Verify a step-up attempt against a user record. Returns false for a missing
+ * Verify a step-up attempt against a user record. Returns the matched result
+ * (including a freshly matched TOTP step, when one was used) for a missing
  * record, a wrong password and a wrong/expired code — never throws on bad input.
  */
-export async function stepUpValid(input: unknown, record: StepUpRecord | null): Promise<boolean> {
-  if (!record) return false;
+export async function stepUpResult(
+  input: unknown,
+  record: StepUpRecord | null,
+): Promise<{ ok: boolean; totpStep: number | null }> {
+  if (!record) return { ok: false, totpStep: null };
   const body = (input ?? {}) as StepUpBody;
   const password = typeof body.password === 'string' ? body.password : '';
-  if (password && await verifyPassword(password, record.passwordHash)) return true;
+  if (password && await verifyPassword(password, record.passwordHash)) return { ok: true, totpStep: null };
   const code = typeof body.code === 'string' ? body.code.trim() : '';
   if (record.totpEnabled && record.totpSecret && /^\d{6}$/.test(code)) {
     // The column may hold a sealed secret; a value that will not open fails the
     // step-up (fail closed) instead of ever matching a code by accident.
-    return verifyTotp(code, openSecretSafe(record.totpSecret) ?? '');
+    const step = matchTotpStep(code, openSecretSafe(record.totpSecret) ?? '', {
+      lastStep: record.totpLastStep ?? null,
+    });
+    if (step !== null) return { ok: true, totpStep: step };
   }
-  return false;
+  return { ok: false, totpStep: null };
 }
 
-/** Fetch the caller's secrets and verify the step-up attempt. */
+/** Boolean form for pure callers/tests. */
+export async function stepUpValid(input: unknown, record: StepUpRecord | null): Promise<boolean> {
+  return (await stepUpResult(input, record)).ok;
+}
+
+/**
+ * Fetch the caller's secrets and verify the step-up attempt. A code that
+ * succeeds burns its time step so the same 6 digits cannot be replayed.
+ */
 export async function requireStepUp(userId: string, body: unknown): Promise<boolean> {
   const record = await prisma.user.findUnique({
     where: { id: userId },
-    select: { passwordHash: true, totpSecret: true, totpEnabled: true },
+    select: { passwordHash: true, totpSecret: true, totpEnabled: true, totpLastStep: true },
   });
-  return stepUpValid(body, record);
+  const result = await stepUpResult(body, record);
+  if (result.ok && result.totpStep !== null) {
+    await prisma.user
+      .update({ where: { id: userId }, data: { totpLastStep: result.totpStep } })
+      .catch(() => undefined);
+  }
+  return result.ok;
 }

@@ -17,14 +17,9 @@ import type { Track } from '@jamiomusic/core';
 import { CoverArt } from './CoverArt';
 import { directionStyle, useAppLang } from './i18n';
 import { normalizePersian } from './persian';
-import { useAppTheme, type Theme } from './theme';
+import { COLOR_PALETTES, useAppTheme, type Theme } from './theme';
 
-const CARD_THEMES: Array<{ label: string; colors: [string, string, string] }> = [
-  { label: 'زمردی', colors: ['#0f3d37', '#132229', '#0b0d10'] },
-  { label: 'غروب', colors: ['#4a1d32', '#26142c', '#0b0d10'] },
-  { label: 'نیلی', colors: ['#1b2354', '#121830', '#0b0d10'] },
-  { label: 'طلایی', colors: ['#4a3412', '#231a0d', '#0b0d10'] },
-];
+const CARD_THEME_LABELS = ['زمردی', 'غروب', 'نیلی', 'طلایی'] as const;
 
 export function ShareCardModal({
   visible,
@@ -43,7 +38,16 @@ export function ShareCardModal({
   const { lang, isRTL, rowDir, alignStart } = useAppLang();
   const styles = useMemo(() => createStyles(theme, rowDir, alignStart), [theme, rowDir, alignStart]);
   const [themeIdx, setThemeIdx] = useState(0);
-  const palette = CARD_THEMES[themeIdx] ?? CARD_THEMES[0]!;
+  // Card gradients come from the canonical palette tokens (accentSoft/card/bg)
+  // instead of four hard-coded hex triples, so light/OLED mode stays legible.
+  const cardThemes = useMemo<Array<{ label: string; colors: [string, string, string] }>>(
+    () => CARD_THEME_LABELS.map((label, i) => {
+      const pal = COLOR_PALETTES[i % COLOR_PALETTES.length] ?? COLOR_PALETTES[0]!;
+      return { label, colors: [pal.accentSoft, theme.card, theme.bg] as [string, string, string] };
+    }),
+    [theme],
+  );
+  const palette = cardThemes[themeIdx] ?? cardThemes[0]!;
 
   async function handleShare() {
     const quote = lyricLine ? `\n«${normalizePersian(lyricLine)}»\n` : '\n';
@@ -85,7 +89,7 @@ export function ShareCardModal({
           </LinearGradient>
 
           <View style={styles.paletteRow}>
-            {CARD_THEMES.map((item, idx) => (
+            {cardThemes.map((item, idx) => (
               <Pressable
                 key={item.label}
                 onPress={() => setThemeIdx(idx)}

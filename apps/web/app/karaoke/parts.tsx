@@ -6,6 +6,7 @@
  * the 4×/second lyric position tick from re-rendering the picker and the take
  * list.
  */
+import { useEffect, useState } from 'react';
 import { formatDuration, type Track } from '@jamiomusic/core';
 import { useLocale } from '../i18n';
 import { IconDownload } from '../components/Icons';
@@ -32,16 +33,22 @@ export type CatalogState = 'loading' | 'ok' | 'error';
 export type RecStatus = 'idle' | 'requesting' | 'recording' | 'stopping' | 'ready';
 
 export function CatalogPicker({
-  selectedId, filter, filtered, selectedTrack, catalog, onChoose, onFilter, onRetry,
+  selectedId, filter, filtered, selectedTrack, catalog, loadedCount, total, loadingMore, moreError,
+  onChoose, onFilter, onRetry, onLoadMore,
 }: {
   selectedId: string;
   filter: string;
   filtered: Track[];
   selectedTrack: Track | null;
   catalog: CatalogState;
+  loadedCount: number;
+  total: number | null;
+  loadingMore: boolean;
+  moreError: string;
   onChoose: (id: string) => void;
   onFilter: (value: string) => void;
   onRetry: () => void;
+  onLoadMore: () => void;
 }) {
   const { t: tr } = useLocale();
   return (
@@ -65,7 +72,12 @@ export function CatalogPicker({
         style={input}
         className="jm-karaoke-focus-ring"
       />
-      {catalog === 'loading' && <p style={muted}>{tr('loading')}</p>}
+      {catalog === 'loading' && (
+        <div style={{ display: 'grid', gap: 8, marginTop: 10 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 16, width: '55%' }} />
+          <div className="jm-skeleton" style={{ height: 44 }} />
+        </div>
+      )}
       {catalog === 'error' && (
         <p style={errorStyle} role="alert">
           {tr('errLoad')}{' '}
@@ -73,6 +85,14 @@ export function CatalogPicker({
         </p>
       )}
       {catalog === 'ok' && filtered.length === 0 && <p style={muted}>{tr('noResults')}</p>}
+      {catalog === 'ok' && total !== null && total > loadedCount && (
+        <div style={{ marginTop: 10 }}>
+          <button type="button" style={linkBtn} onClick={onLoadMore} disabled={loadingMore}>
+            {loadingMore ? tr('loading') : tr('loadMore')}
+          </button>
+          {moreError && <p style={errorStyle} role="alert">{moreError}</p>}
+        </div>
+      )}
     </section>
   );
 }
@@ -100,6 +120,18 @@ export function RecorderControls({
   const { locale, t: tr, num } = useLocale();
   const isRecording = recStatus === 'recording';
   const isReady = recStatus === 'ready';
+  // While capturing there is no finished Recording yet (recording stays null),
+  // so the live elapsed clock has to tick on its own.
+  const [elapsedMs, setElapsedMs] = useState(0);
+  useEffect(() => {
+    if (!isRecording) {
+      setElapsedMs(0);
+      return;
+    }
+    const started = Date.now();
+    const id = window.setInterval(() => setElapsedMs(Date.now() - started), 250);
+    return () => window.clearInterval(id);
+  }, [isRecording]);
   return (
     <section style={card} className="jm-karaoke-focus-ring">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
@@ -108,14 +140,14 @@ export function RecorderControls({
           <span className={`jm-karaoke-record-chip jm-karaoke-record-chip--${recStatus}`}>
             <span className="jm-karaoke-record-dot" aria-hidden="true" />
             {recStatus === 'recording' && tr('karaokeRecording')}
-            {recStatus === 'ready' && 'آماده'}
-            {recStatus === 'idle' && 'بسته'}
+            {recStatus === 'ready' && (locale === 'fa' ? 'آماده' : 'Ready')}
+            {recStatus === 'idle' && (locale === 'fa' ? 'بسته' : 'Idle')}
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {isRecording && recording && (
+          {isRecording && (
             <span className="jm-karaoke-timer" aria-label={tr('karaokeDuration')}>
-              {formatDuration(recording.durationMs / 1000, locale)}
+              {formatDuration(elapsedMs / 1000, locale)}
             </span>
           )}
         </div>
@@ -130,7 +162,8 @@ export function RecorderControls({
           disabled={!isRecording}
           className="jm-karaoke-focus-ring"
         >
-          ⏹ {tr('karaokeRecordStop')}
+          <span aria-hidden="true" style={{ display: 'inline-block', width: 10, height: 10, background: 'currentColor', borderRadius: 2, marginInlineEnd: 4 }} />
+          {tr('karaokeRecordStop')}
         </button>
         <button style={{ ...btnGhost, opacity: recording ? 1 : 0.5 }} onClick={onToggleTake} disabled={!recording} className="jm-karaoke-focus-ring">
           {playingTake ? tr('karaokePauseRecording') : tr('karaokePlayRecording')}

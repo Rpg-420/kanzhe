@@ -8,11 +8,24 @@
  * a lockout grows each time the limit is hit again.
  */
 import * as SecureStore from 'expo-secure-store';
-import { getAppSettings } from './settings-store';
+import { getAppSettings, loadAppSettings } from './settings-store';
 
 const ATTEMPTS_KEY = 'jm_kid_pin_attempts_v1';
 const MAX_TRIES = 5;
 const LOCK_MS = 5 * 60_000;
+/** How long a successful PIN entry authorises leaving kid mode. */
+export const KID_UNLOCK_TTL_MS = 60_000;
+
+let unlockedAt = 0;
+
+/** True right after a successful PIN entry, so chooseProfile can trust the UI flow. */
+export function kidUnlockFresh(now: number = Date.now()): boolean {
+  return now - unlockedAt >= 0 && now - unlockedAt < KID_UNLOCK_TTL_MS;
+}
+
+export function clearKidUnlock(): void {
+  unlockedAt = 0;
+}
 
 interface AttemptState { count: number; until: number }
 
@@ -47,6 +60,9 @@ export async function kidPinLockRemainingMs(): Promise<number> {
  * is a UI preference, not a lock.
  */
 export async function verifyKidPin(input: string): Promise<KidPinResult> {
+  // The cached settings may still be defaults on a cold start: load the
+  // persisted PIN before deciding the gate is open.
+  await loadAppSettings();
   const pin = getAppSettings().kidPin;
   if (!pin) return { ok: true };
   const state = await readState();
@@ -54,6 +70,7 @@ export async function verifyKidPin(input: string): Promise<KidPinResult> {
   if (state.until > now) return { ok: false, lockedForMs: state.until - now };
   if (input === pin) {
     await writeState({ count: 0, until: 0 });
+    unlockedAt = now;
     return { ok: true };
   }
   const count = state.count + 1;

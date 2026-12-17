@@ -15,7 +15,8 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { requirePermission } from './acl';
-import { safeFetch } from './lib/safe-fetch';
+import { safeFetch, ResponseTooLargeError } from './lib/safe-fetch';
+import { assertPublicRedirect, assertPublicUrl } from './lib/url-guard';
 
 /** The permission module that gates the whole podcast admin surface. */
 export const PODCAST_MODULE = 'ingest' as const;
@@ -290,7 +291,7 @@ function isUniqueViolation(error: unknown): boolean {
   return !!error && typeof error === 'object' && (error as { code?: unknown }).code === 'P2002';
 }
 
-function publicShow(row: {
+export function publicShow(row: {
   id: string;
   title: string;
   description: string | null;
@@ -300,13 +301,13 @@ function publicShow(row: {
   createdAt: Date;
   episodeCount: number;
 }) {
+  // externalId is the upstream feed URL for RSS shows; keep it internal.
   return {
     id: row.id,
     title: row.title,
     description: row.description,
     coverUrl: row.coverUrl,
     source: row.source,
-    externalId: row.externalId,
     createdAt: row.createdAt,
     episodeCount: row.episodeCount,
   };
@@ -320,7 +321,7 @@ function publicShow(row: {
  * reading "۰ اپیزود" with nothing behind them. The admin list passes `false` and
  * still sees them.
  */
-async function listShows(onlyPlayable = true, take = 200, skip = 0) {
+async function listShows(onlyPlayable = true, take = 200, skip = 0, includeExternalId = false) {
   const rows = await prisma.podcastShow.findMany({
     ...(onlyPlayable ? { where: { episodes: { some: {} } } } : {}),
     include: { _count: { select: { episodes: true } } },
@@ -328,7 +329,10 @@ async function listShows(onlyPlayable = true, take = 200, skip = 0) {
     take,
     skip,
   });
-  return rows.map((row) => publicShow({ ...row, episodeCount: row._count.episodes }));
+  return rows.map((row) => {
+    const base = publicShow({ ...row, episodeCount: row._count.episodes });
+    return includeExternalId ? { ...base, externalId: row.externalId } : base;
+  });
 }
 
 /**
@@ -347,6 +351,33 @@ export function stableEpisodeExternalId(ep: {
   if (guid) return guid;
   if (ep.streamUrl?.trim()) return `url:${ep.streamUrl.trim()}`;
   return `ep:${ep.title ?? 'episode'}|${ep.publishedAt ?? ''}`;
+}
+
+/**
+ * Fetch an RSS feed through the SSRF-guarded egress, following up to four
+ * redirects manually and re-checking every hop. Mirrors `probeStreamDetails`.
+ */
+async function fetchPodcastFeed(feedUrl: string): Promise<Response> {
+  let current = await assertPublicUrl(feedUrl);
+  for (let hop = 0; hop <= 4; hop += 1) {
+    const res = await safeFetch(current, {
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'JamioMusic/0.6 (+self-hosted)',
+        Accept: 'application/rss+xml, application/xml, text/xml, */*',
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      await res.body?.cancel().catch(() => undefined);
+      if (!location) throw new Error('redirect without a target');
+      current = await assertPublicRedirect(current, location);
+      continue;
+    }
+    return res;
+  }
+  throw new Error('too many redirects');
 }
 
 export async function registerPodcastRoutes(app: FastifyInstance) {
@@ -385,13 +416,13 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
       playable: Boolean(row.streamUrl && row.streamCheckedAt),
       streamPath: row.streamUrl ? `/api/v1/podcasts/${encodeURIComponent(id)}/episodes/${encodeURIComponent(row.id)}/stream` : null,
     }));
-    return { show, episodes };
+    return { show: publicShow({ ...show, episodeCount: rows.length }), episodes };
   });
 
   /* Admin read — one guarded call for the management screen. */
   app.get('/api/v1/admin/podcasts', async (req, reply) => {
     if (!(await requirePermission(req, PODCAST_MODULE, 'read'))) return reply.code(403).send({ error: 'unauthorized' });
-    const shows = await listShows(false);
+    const shows = await listShows(false, 200, 0, true);
     const rows = await prisma.podcastEpisode.findMany({ take: 1000 });
     return { shows, episodes: orderEpisodes(rows) };
   });
@@ -461,8 +492,11 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
     const cleanFeedUrl = feedUrl.trim();
     let res: Response;
     try {
-      res = await safeFetch(cleanFeedUrl);
+      res = await fetchPodcastFeed(cleanFeedUrl);
     } catch (err: unknown) {
+      if (err instanceof ResponseTooLargeError) {
+        return reply.code(422).send({ error: 'حجم فید بیش از حد مجاز است.' });
+      }
       return reply.code(422).send({ error: `دریافت فید ناموفق بود: ${(err as Error)?.message}` });
     }
 
@@ -471,7 +505,16 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
       return reply.code(422).send({ error: `پاسخ فید نامعتبر بود (کد وضعیت: ${res.status}).` });
     }
 
-    const xml = await res.text();
+    let xml: string;
+    try {
+      xml = await res.text();
+    } catch (err: unknown) {
+      await res.body?.cancel().catch(() => undefined);
+      if (err instanceof ResponseTooLargeError) {
+        return reply.code(422).send({ error: 'حجم فید بیش از حد مجاز است.' });
+      }
+      return reply.code(422).send({ error: `دریافت فید ناموفق بود: ${(err as Error)?.message}` });
+    }
     const { show: showInput, episodes: episodeInputs } = parsePodcastRss(xml, cleanFeedUrl);
     const safeHttpUrl = (raw?: string | null): string | null => {
       if (!raw) return null;

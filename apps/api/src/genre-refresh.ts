@@ -26,7 +26,7 @@ import { searchYtdlp } from './ytdlp-worker';
 import { resolveOrCreateArtist } from './lib/artist-match';
 import { resolveAndMirrorCover } from './covers';
 import { slugify } from './lib';
-import { buildTrackSearchText } from './lib/search-core';
+import { buildTrackSearchText, foldConsonants } from './lib/search-core';
 import { enqueueWarm } from './warm-queue';
 
 export interface GenreRefreshOptions {
@@ -183,6 +183,7 @@ export async function refreshGenres(opts: GenreRefreshOptions = {}): Promise<Gen
               sourceId,
               hasMeasuredStream: false,
               searchText: buildTrackSearchText(title, artistRow.name),
+              searchFold: foldConsonants(`${title} ${artistRow.name}`),
             },
           });
           enqueueWarm(streamUrl);

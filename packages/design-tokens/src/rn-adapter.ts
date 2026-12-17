@@ -5,7 +5,7 @@
  * Native font scaling is respected — sizes are base logical px and are NOT
  * multiplied by PixelRatio.getFontScale() (that would double-scale).
  */
-import { accentPalettes, themes, type AccentPaletteName, type ThemeName } from './colors';
+import { accentFor, accentPalettes, themes, type AccentPaletteName, type ThemeName } from './colors';
 import { fontSize, fontWeight, radius, space, motionMs, zIndex } from './primitives';
 
 
@@ -22,7 +22,8 @@ export const rn = {
 /** Semantic colour set for a given theme + accent palette (no duplicated literals). */
 export function rnColors(theme: ThemeName, palette: AccentPaletteName) {
   const t = themes[theme];
-  const p = accentPalettes[palette];
+  const p = accentFor(theme, palette);
+  const base = accentPalettes[palette]!;
   return {
     bg: t.bg,
     fg: t.fg,
@@ -34,7 +35,7 @@ export function rnColors(theme: ThemeName, palette: AccentPaletteName) {
     dangerFg: t.dangerFg,
     warning: t.warning,
     accent: p.accent,
-    accentText: p.accentText[theme],
+    accentText: base.accentText[theme],
     onAccent: p.onAccent,
     accentSoft: p.accentSoft,
   };

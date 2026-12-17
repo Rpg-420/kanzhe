@@ -11,7 +11,7 @@ import {
   useCallback, useEffect, useMemo, useRef, useState,
   type Dispatch, type MutableRefObject, type SetStateAction,
 } from 'react';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, DeviceEventEmitter, type AppStateStatus } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import {
   actionIsDeferred, applyConflictResolution, clearConflicts, dismissConflict, enqueueOfflineAction,
@@ -110,6 +110,12 @@ export function useOfflineSync({
         announce(MOBILE_STRINGS.actionFailed);
         return 'failed';
       }
+      // Personal rows (like / play) need an owner: queueing them anonymously
+      // produced rows that can only ever 401 on replay and used to look like
+      // an expired session for whoever was signed in on the device.
+      if (!ownerId && /^(like:|unlike:|play:)/.test(spec.key)) {
+        return 'failed';
+      }
       const result = await enqueueOfflineAction({ ...spec, userId: ownerId });
       if (result === 'error') {
         announce(MOBILE_STRINGS.actionFailed);
@@ -131,7 +137,9 @@ export function useOfflineSync({
       });
       if (res.ok) return 'sent';
       if (res.status === 401) {
-        requestReauth();
+        // A guest has no session to renew; never sign out an unrelated account
+        // because an anonymous action was rejected.
+        if (ownerId) requestReauth();
         return 'reauth';
       }
       if (res.status === 429 || res.status >= 500) return queueIt();
@@ -210,7 +218,9 @@ export function useOfflineSync({
   }, [replayOffline]);
 
   // Connectivity can come back while the app is backgrounded, so replay on
-  // resume as well as on the browser-style 'online' event and on startup.
+  // resume as well as on the native transport change, the browser-style
+  // 'online' event and on startup. React Native has no window `online` event;
+  // the native JamioMedia module emits `jamioConnection` on every handover.
   useEffect(() => {
     if (!isApiConfigured()) return;
     const onAppState = (state: AppStateStatus) => {
@@ -223,12 +233,22 @@ export function useOfflineSync({
       removeEventListener?: (type: string, listener: () => void) => void;
     };
     net.addEventListener?.('online', onlineHandler);
+    const connectionSub = DeviceEventEmitter.addListener('jamioConnection', (info?: { type?: string }) => {
+      if (info?.type && info.type !== 'none') void replayOffline();
+    });
     void replayOffline();
     return () => {
       subscription.remove();
+      connectionSub.remove();
       net.removeEventListener?.('online', onlineHandler);
     };
   }, [replayOffline]);
+
+  // Signing in must replay what the same account queued while signed out.
+  useEffect(() => {
+    if (!userId || !isApiConfigured()) return;
+    void replayOffline();
+  }, [userId, replayOffline]);
 
   /** Read the persisted switch back, then hydrate both panels and replay. */
   const finishRestore = useCallback(async () => {

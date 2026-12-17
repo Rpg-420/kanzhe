@@ -14,6 +14,7 @@ import {
   createBulkConfirmToken,
   verifyBulkConfirmToken,
   bulkDeletePlan,
+  bulkDeletePlanFromFound,
   BULK_DELETE_APPROVAL_KIND,
   type CsvTrackRow,
 } from './bulk';
@@ -218,4 +219,16 @@ test('bulkDeletePlan is canonical and order-independent', () => {
   // A different selection is a different plan, hence a different approval.
   const other = buildApprovalRequest(BULK_DELETE_APPROVAL_KIND, bulkDeletePlan(['a', 'c']));
   assert.notEqual(first.resourceId, other.resourceId);
+});
+
+test('bulkDeletePlanFromFound binds the plan to the ids echoed in the 202 response', () => {
+  const found = [{ id: 'b' }, { id: 'a' }];
+  assert.deepEqual(bulkDeletePlanFromFound(found), { ids: ['a', 'b'] });
+  // An id the request sent but the DB did not find must not enter the plan.
+  const requested = bulkDeletePlan(['a', 'b', 'missing']);
+  assert.notDeepEqual(bulkDeletePlanFromFound(found), requested);
+  // Same set in another order is still the same approval plan.
+  const first = buildApprovalRequest(BULK_DELETE_APPROVAL_KIND, bulkDeletePlanFromFound(found));
+  const second = buildApprovalRequest(BULK_DELETE_APPROVAL_KIND, bulkDeletePlanFromFound([{ id: 'a' }, { id: 'b' }]));
+  assert.equal(first.hash, second.hash);
 });

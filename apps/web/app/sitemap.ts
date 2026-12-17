@@ -3,7 +3,8 @@ import type { MetadataRoute } from 'next';
 export const dynamic = 'force-dynamic';
 
 const WEB_BASE = (process.env.NEXT_PUBLIC_WEB_URL ?? 'https://kanzhe.ir').replace(/\/+$/, '');
-const API_BASE = (process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:4000').replace(/\/+$/, '');
+// Keep in step with apps/api's default port (4001) and next.config.mjs rewrites.
+const API_BASE = (process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:4001').replace(/\/+$/, '');
 
 async function fetchJson<T>(path: string): Promise<T | null> {
   try {
@@ -28,16 +29,36 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${WEB_BASE}/install`, lastModified: now, changeFrequency: 'monthly', priority: 0.8 },
   ];
 
-  // The catalogue is far larger than 200 rows; paging keeps every track reachable by
-  // search engines instead of only the newest slice.
-  const trackPages = await Promise.all(
-    [0, 100, 200, 300, 400, 500, 600, 700, 800, 900].map((offset) =>
-      fetchJson<{ tracks?: Array<{ id: string; slug?: string; updatedAt?: string }> }>(
-        `/api/v1/tracks?limit=100&offset=${offset}`,
-      ),
-    ),
-  );
-  const tracksRes = { tracks: trackPages.flatMap((page) => page?.tracks ?? []) };
+  // Paginate the catalogue with a modest ceiling: a fixed 10-page slice silently
+  // dropped everything past 1000 tracks, while an unbounded loop could crawl the
+  // whole archive on every request. 3000 covers the catalogue with 5 pages per
+  // round; the loop stops at the first short page.
+  const PAGE = 100;
+  const MAX_TRACKS = 3000;
+  const ROUND = 5;
+  const trackList: Array<{ id: string; slug?: string; updatedAt?: string }> = [];
+  for (let offset = 0; offset < MAX_TRACKS; offset += PAGE * ROUND) {
+    const offsets = Array.from(
+      { length: Math.min(ROUND, Math.ceil((MAX_TRACKS - offset) / PAGE)) },
+      (_, i) => offset + i * PAGE,
+    );
+    const pages = await Promise.all(
+      offsets.map((o) => fetchJson<{ tracks?: Array<{ id: string; slug?: string; updatedAt?: string }> }>(
+        `/api/v1/tracks?limit=${PAGE}&offset=${o}`,
+      )),
+    );
+    let reachedEnd = false;
+    for (const page of pages) {
+      const rows = page?.tracks ?? [];
+      trackList.push(...rows);
+      if (rows.length < PAGE) { reachedEnd = true; break; }
+    }
+    if (reachedEnd) break;
+  }
+  const seenTracks = new Set<string>();
+  const tracksRes = {
+    tracks: trackList.filter((t) => (seenTracks.has(t.id) ? false : (seenTracks.add(t.id), true))),
+  };
   const [artistsRes, playlistsRes] = await Promise.all([
     fetchJson<{ artists?: { slug: string }[] }>('/api/v1/artists?limit=150'),
     fetchJson<{ playlists?: { id: string }[] }>('/api/v1/playlists/public'),

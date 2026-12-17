@@ -65,10 +65,38 @@ services:
       # so auth rate limiting is per client, not shared by all users.
       TRUST_PROXY: '1'
       ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:?set ADMIN_BOOTSTRAP_EMAIL in .env}
+      PUBLIC_ORIGIN: https://${DOMAIN:?set DOMAIN in .env}
+      NEXT_PUBLIC_WEB_URL: https://${DOMAIN:?set DOMAIN in .env}
+      # Feature envs the API reads: without these forward lines a self-hoster's
+      # .env was silently ignored (secrets stayed plaintext, Telegram/OAuth/Last.fm
+      # and CDN/relay settings never reached the container).
+      JAMIO_SECRET_KEY: ${JAMIO_SECRET_KEY:-}
+      JAMIO_BACKUP_KEY: ${JAMIO_BACKUP_KEY:-}
+      BULK_CONFIRM_SECRET: ${BULK_CONFIRM_SECRET:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_ALERT_CHAT_ID: ${TELEGRAM_ALERT_CHAT_ID:-}
+      LASTFM_API_KEY: ${LASTFM_API_KEY:-}
+      LASTFM_SHARED_SECRET: ${LASTFM_SHARED_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      STREAM_CDN_URL: ${STREAM_CDN_URL:-}
+      EU_RELAY_URL: ${EU_RELAY_URL:-}
+      EU_RELAY_FALLBACK_URL: ${EU_RELAY_FALLBACK_URL:-}
+      EU_RELAY_SECRET: ${EU_RELAY_SECRET:-}
+      YTDLP_PROXY: ${YTDLP_PROXY:-}
+      YTDLP_PATH: ${YTDLP_PATH:-}
+      FFMPEG_PATH: ${FFMPEG_PATH:-}
+      ACOUSTID_API_KEY: ${ACOUSTID_API_KEY:-}
+      APP_RELEASE_FILE: /media/release.json
+      JAMIO_AUDIO_CACHE: /app/apps/api/.media/audio-cache
+      JAMIO_AUDIO_CACHE_MAX_MB: ${JAMIO_AUDIO_CACHE_MAX_MB:-4096}
       # The import route only reads inside this root; the volume below is /media.
       JAMIO_IMPORT_DIR: /media
-      # Optional: set in .env to encrypt backups (AES-256-GCM).
-      JAMIO_BACKUP_KEY: ${JAMIO_BACKUP_KEY:-}
     volumes:
       - quarantine:/app/apps/api/.quarantine
       - backups:/app/apps/api/backups

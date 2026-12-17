@@ -68,8 +68,13 @@ export function WaveformSeekBar({ trackId, max, label, height = 30, style }: {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const styles = typeof window === 'undefined' ? null : getComputedStyle(canvas);
-    const accent = styles?.getPropertyValue('--accent').trim() || 'var(--accent)';
-    const muted = styles?.getPropertyValue('--muted').trim() || '#9aa3ad';
+    const rootStyles = typeof window === 'undefined' ? null : getComputedStyle(document.documentElement);
+    const accent = styles?.getPropertyValue('--accent').trim()
+      || rootStyles?.getPropertyValue('--accent').trim()
+      || (typeof window === 'undefined' ? '' : getComputedStyle(document.body).color);
+    const muted = styles?.getPropertyValue('--muted').trim()
+      || rootStyles?.getPropertyValue('--muted').trim()
+      || (typeof window === 'undefined' ? '' : getComputedStyle(document.body).color);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssWidth, height);

@@ -5,7 +5,8 @@
  * gate and the one generic POST form. Everything here is layout only — the
  * visual design is unchanged from the single-page panel.
  */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import {
   btnSolid,
   btnGhost as btnGhostToken,
@@ -35,7 +36,7 @@ export const msgStyle: React.CSSProperties = { color: 'var(--accent)', backgroun
 export const table: React.CSSProperties = { width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13 };
 export const th: React.CSSProperties = {
   textAlign: 'start', color: 'var(--muted)', padding: '10px 12px', fontWeight: 700, fontSize: 11,
-  letterSpacing: '0.04em', borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap',
+  borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap',
   position: 'sticky', top: 0, zIndex: 1,
   background: 'color-mix(in srgb, var(--card) 92%, var(--bg))',
 };
@@ -97,7 +98,13 @@ export function AdminLoading({ status, hasData = false }: { status: ResourceStat
   // has nothing to show yet.
   if (hasData) return null;
   if (status !== 'loading' && status !== 'idle') return null;
-  return <p style={muted}>{t('loading')}</p>;
+  return (
+    <div aria-busy="true" style={{ display: 'grid', gap: 10, marginBottom: 12 }}>
+      <span style={srOnly}>{t('loading')}</span>
+      <div className="adm-skeleton" style={{ height: 18, width: '30%' }} />
+      <div className="adm-skeleton" style={{ height: 112, borderRadius: 16 }} />
+    </div>
+  );
 }
 
 /**
@@ -112,19 +119,26 @@ export function AdminPostForm({ path, fields, label }: {
 }) {
   const { t: tr, num } = useLocale();
   const { setMsg } = useAdmin();
+  const [busy, setBusy] = useState(false);
   return (
     <form onSubmit={async (e) => {
       e.preventDefault();
-      const body = Object.fromEntries(new FormData(e.currentTarget));
+      if (busy) return;
+      const form = e.currentTarget;
+      const body = Object.fromEntries(new FormData(form));
+      setBusy(true);
+      setMsg('');
       const res = await adminRequest<{ saved?: number }>(path, { method: 'POST', body });
+      setBusy(false);
       const saved = res.ok ? res.data?.saved : undefined;
       setMsg(res.ok
         ? tr('msgFormOk', { label }) + (saved !== undefined ? tr('msgFormSaved', { n: num(saved) }) : '')
-        : (res.error ?? tr('error')));
+        : (res.error ?? tr('error')), res.ok ? 'ok' : 'error');
+      if (res.ok) form.reset();
     }} style={formGrid}>
       <b>{label}</b>
       {fields.map((f) => <input key={f.name} name={f.name} aria-label={f.ph} placeholder={f.ph} type={f.type ?? 'text'} required style={input} />)}
-      <button style={btn}>{tr('runAction')}</button>
+      <button type="submit" style={btn} disabled={busy} data-busy={busy}>{tr('runAction')}</button>
     </form>
   );
 }
@@ -181,6 +195,6 @@ export function Kpi({ label, value, hint, tone, href }: {
       {hint && <span className="adm-kpi-hint">{hint}</span>}
     </>
   );
-  if (href) return <a className="adm-kpi" data-tone={tone} href={href}>{inner}</a>;
+  if (href) return <Link className="adm-kpi" data-tone={tone} href={href}>{inner}</Link>;
   return <div className="adm-kpi" data-tone={tone}>{inner}</div>;
 }

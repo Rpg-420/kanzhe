@@ -154,8 +154,8 @@ export async function sourceHealthBoard(
   db: SourceHealthDb = prismaSourceHealthDb,
 ): Promise<SourceHealthRow[]> {
   const since = new Date(now.getTime() - WINDOW_MS);
-  const board: SourceHealthRow[] = [];
-  for (const source of SOURCES) {
+  const board: SourceHealthRow[] = new Array(SOURCES.length);
+  const loadOne = async (source: (typeof SOURCES)[number]): Promise<SourceHealthRow> => {
     // The third query is independent of the capped 24h window: a source with
     // thousands of runs must still report when it was last actually throttled.
     const [recent, newest, candidates] = await Promise.all([
@@ -176,8 +176,24 @@ export async function sourceHealthBoard(
     const capped =
       recent.length >= MAX_RUNS_PER_SOURCE || candidates.length >= MAX_RUNS_PER_SOURCE;
 
-    board.push({ key: source.key, label: source.label, ...summary, lastThrottleAt, capped });
-  }
+    return { key: source.key, label: source.label, ...summary, lastThrottleAt, capped };
+  };
+
+  // Bounded concurrency across sources: parallel enough to hide query latency,
+  // small enough not to exhaust the DB pool when many sources are registered.
+  const CONCURRENCY = 4;
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      if (index >= SOURCES.length) return;
+      board[index] = await loadOne(SOURCES[index]!);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, SOURCES.length) }, () => worker()),
+  );
   return board;
 }
 

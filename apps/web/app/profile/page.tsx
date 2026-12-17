@@ -1,7 +1,7 @@
 'use client';
 
 /** Public profile & insights — family profiles, follows, release radar, all from real tables. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { formatDuration, type Track } from '@jamiomusic/core';
 import {
@@ -16,7 +16,7 @@ import {
 } from '@jamiomusic/ui';
 import Image from 'next/image';
 import { LocaleToggle, useLocale } from '../i18n';
-import { EqualizerBars, IconBell, IconDownload, IconMedal, IconPin, IconPlay, IconStar } from '../components/Icons';
+import { EqualizerBars, IconBell, IconCheck, IconDownload, IconMedal, IconPin, IconPlay, IconStar } from '../components/Icons';
 import { usePlayer } from '../player';
 import { api } from '../api';
 import { storageGet, storageRemove, storageSet } from '../storage';
@@ -44,12 +44,36 @@ type PlaylistSummary = {
   members?: Array<{ userId: string; role: string; user: { id: string; displayName: string } }>;
 };
 
+type SectionKey = 'me' | 'playlists' | 'profiles' | 'likes' | 'recent' | 'follows' | 'notifs' | 'badges';
+type SectionStatus = 'idle' | 'loading' | 'ok' | 'error' | 'unauthorized';
+const IDLE_SECTIONS: Record<SectionKey, SectionStatus> = {
+  me: 'idle', playlists: 'idle', profiles: 'idle', likes: 'idle',
+  recent: 'idle', follows: 'idle', notifs: 'idle', badges: 'idle',
+};
+
+/** Account roles are stored as English enum codes; show a localized label. */
+function accountRoleLabel(role: string, locale: 'fa' | 'en'): string {
+  const labels: Record<string, { fa: string; en: string }> = {
+    superadmin: { fa: 'مدیر کل', en: 'Superadmin' },
+    admin: { fa: 'مدیر', en: 'Admin' },
+    moderator: { fa: 'ناظر', en: 'Moderator' },
+    user: { fa: 'کاربر', en: 'Listener' },
+  };
+  return labels[role]?.[locale] ?? role;
+}
+
 const iconBtn: React.CSSProperties = {
   background: 'transparent',
   color: 'var(--muted)',
   border: 'none',
   cursor: 'pointer',
   fontSize: 14,
+  minWidth: 44,
+  minHeight: 44,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: 0,
 };
 
 const miniBtn: React.CSSProperties = {
@@ -61,6 +85,7 @@ const miniBtn: React.CSSProperties = {
   cursor: 'pointer',
   fontSize: 12,
   fontFamily: 'inherit',
+  minHeight: 44,
 };
 
 const codeChip: React.CSSProperties = {
@@ -75,6 +100,11 @@ const codeChip: React.CSSProperties = {
 export default function ProfilePage() {
   const { locale, t: tr, num, date } = useLocale();
   const [token, setToken] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
+  const [sections, setSections] = useState<Record<SectionKey, SectionStatus>>(IDLE_SECTIONS);
+  const loadSeq = useRef(0);
+  const [followMsg, setFollowMsg] = useState('');
   const [me, setMe] = useState<{ id: string; displayName: string; email: string; role: string } | null>(null);
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
   const [joinCode, setJoinCode] = useState('');
@@ -99,49 +129,99 @@ export default function ProfilePage() {
   const [badges, setBadges] = useState<Array<{ id: string; icon: string; title: string; description: string; unlocked: boolean; progress: number; target: number }>>([]);
   const [pins, setPins] = useState<OfflinePin[]>([]);
 
-  useEffect(() => {
-    if (!me?.id) return;
-    void api.get<{ badges?: typeof badges }>(`/users/${encodeURIComponent(me.id)}/badges`).then((res) => {
-      if (res.ok && res.data?.badges) setBadges(res.data.badges);
-    });
-  }, [me?.id]);
-
   const load = useCallback(async () => {
     if (!token) return;
-    const meR = await api.get<{ user: { id: string; displayName: string; email: string; role: string } }>('/auth/me');
-    if (meR.ok && meR.data) setMe(meR.data.user);
+    const seq = loadSeq.current + 1;
+    loadSeq.current = seq;
+    setSignedOut(false);
+    setFollowMsg('');
+    setSections(Object.fromEntries(Object.keys(IDLE_SECTIONS).map((key) => [key, 'loading'])) as Record<SectionKey, SectionStatus>);
 
-    // Owned + shared playlists; the API adds the caller's role and hides invite
-    // codes from everyone but the owner.
-    const plR = await api.get<{ playlists: PlaylistSummary[] }>('/playlists');
-    if (plR.ok) setPlaylists(plR.data?.playlists ?? []);
+    // Phase 1: account, playlists, family profiles, follows and notifications in parallel.
+    const [meS, plS, profS, folS, nS] = await Promise.allSettled([
+      api.get<{ user: { id: string; displayName: string; email: string; role: string } }>('/auth/me'),
+      api.get<{ playlists: PlaylistSummary[] }>('/playlists'),
+      api.get<{ profiles: Profile[] }>('/profiles'),
+      api.get<{ artists: { id: string; name: string }[] }>('/follows'),
+      api.get<{ notifications: { trackId: string; title: string; artistName: string; at: string }[] }>('/notifications'),
+    ] as const);
+    if (loadSeq.current !== seq) return;
 
-    // Family profiles: resolve the active one (saved pick → default → first).
-    const profR = await api.get<{ profiles: Profile[] }>('/profiles');
-    const profs = profR.ok ? (profR.data?.profiles ?? []) : [];
-    if (profR.ok) setProfiles(profs);
+    const meR = meS.status === 'fulfilled' ? meS.value : null;
+    const plR = plS.status === 'fulfilled' ? plS.value : null;
+    const profR = profS.status === 'fulfilled' ? profS.value : null;
+    const folR = folS.status === 'fulfilled' ? folS.value : null;
+    const nR = nS.status === 'fulfilled' ? nS.value : null;
+
+    // An expired session is a signed-out state, not a broken page.
+    if (meR && meR.status === 401) {
+      storageRemove('jm_token');
+      setToken(null);
+      setSignedOut(true);
+      setSections(IDLE_SECTIONS);
+      window.dispatchEvent(new Event('jm-auth-changed'));
+      return;
+    }
+
+    const meUser = meR?.ok && meR.data ? meR.data.user : null;
+    if (meUser) setMe(meUser);
+
+    if (plR?.ok) setPlaylists(plR.data?.playlists ?? []);
+    const profs = profR?.ok ? (profR.data?.profiles ?? []) : [];
+    if (profR?.ok) setProfiles(profs);
+    if (folR?.ok) setFollows(folR.data?.artists ?? []);
+    if (nR?.ok) setNotifs(nR.data?.notifications ?? []);
+
     const saved = storageGet('jm_profile');
     const pick = profs.find((p) => p.id === saved)?.id ?? profs.find((p) => p.isDefault)?.id ?? profs[0]?.id ?? null;
     setActiveProfile(pick);
     if (pick) storageSet('jm_profile', pick);
 
-    // Likes/history come from the active profile when there is one.
-    const likeR = await api.get<{ tracks: Track[] }>(pick ? `/profiles/${pick}/likes` : '/likes');
-    if (likeR.ok) setLikes(likeR.data?.tracks ?? []);
-    const recR = await api.get<{ tracks: Track[] }>(pick ? `/profiles/${pick}/history` : '/recent');
-    if (recR.ok) setRecent(recR.data?.tracks ?? []);
-    const folR = await api.get<{ artists: { id: string; name: string }[] }>('/follows');
-    if (folR.ok) setFollows(folR.data?.artists ?? []);
-    const nR = await api.get<{ notifications: { trackId: string; title: string; artistName: string; at: string }[] }>('/notifications');
-    if (nR.ok) setNotifs(nR.data?.notifications ?? []);
+    // Phase 2: likes/history for the active profile and badges in parallel.
+    const [likeS, recS, badgeS] = await Promise.allSettled([
+      api.get<{ tracks: Track[] }>(pick ? `/profiles/${pick}/likes` : '/likes'),
+      api.get<{ tracks: Track[] }>(pick ? `/profiles/${pick}/history` : '/recent'),
+      meUser
+        ? api.get<{ badges?: typeof badges }>(`/users/${encodeURIComponent(meUser.id)}/badges`)
+        : Promise.resolve(null),
+    ] as const);
+    if (loadSeq.current !== seq) return;
+
+    const likeR = likeS.status === 'fulfilled' ? likeS.value : null;
+    const recR = recS.status === 'fulfilled' ? recS.value : null;
+    const badgeR = badgeS.status === 'fulfilled' ? badgeS.value : null;
+    if (likeR?.ok) setLikes(likeR.data?.tracks ?? []);
+    if (recR?.ok) setRecent(recR.data?.tracks ?? []);
+    if (badgeR?.ok && badgeR.data?.badges) setBadges(badgeR.data.badges);
+
+    const next: Record<SectionKey, SectionStatus> = {
+      me: meR?.ok ? 'ok' : (meR?.status === 401 ? 'unauthorized' : 'error'),
+      playlists: plR?.ok ? 'ok' : (plR?.status === 401 ? 'unauthorized' : 'error'),
+      profiles: profR?.ok ? 'ok' : (profR?.status === 401 ? 'unauthorized' : 'error'),
+      likes: likeR?.ok ? 'ok' : (likeR?.status === 401 ? 'unauthorized' : 'error'),
+      recent: recR?.ok ? 'ok' : (recR?.status === 401 ? 'unauthorized' : 'error'),
+      follows: folR?.ok ? 'ok' : (folR?.status === 401 ? 'unauthorized' : 'error'),
+      notifs: nR?.ok ? 'ok' : (nR?.status === 401 ? 'unauthorized' : 'error'),
+      badges: !meUser || badgeR === null ? (meUser ? 'error' : 'ok') : badgeR.ok ? 'ok' : 'error',
+    };
+    setSections(next);
   }, [token]);
 
   useEffect(() => {
-    const saved = storageGet('jm_token');
-    if (!saved) return;
-    setToken(saved);
-    load();
-  }, [load]);
+    const sync = () => {
+      const saved = storageGet('jm_token');
+      setToken(saved);
+      setSignedOut(!saved);
+      setAuthReady(true);
+    };
+    sync();
+    window.addEventListener('jm-auth-changed', sync);
+    return () => window.removeEventListener('jm-auth-changed', sync);
+  }, []);
+
+  useEffect(() => {
+    if (authReady && token && !signedOut) void load();
+  }, [authReady, token, signedOut, load]);
 
   /** Offline pins live in localStorage and the service-worker cache, so they
    *  need no network call — read them on mount and after the tab regains focus
@@ -175,8 +255,14 @@ export default function ProfilePage() {
   };
 
   const unfollow = async (id: string) => {
+    setFollowMsg('');
     const res = await api.del(`/artists/${id}/follow`);
-    if (res.ok) load();
+    if (res.ok) {
+      setFollows((prev) => prev.filter((artist) => artist.id !== id));
+      void load();
+    } else {
+      setFollowMsg(res.error ?? tr('msgGenericError'));
+    }
   };
 
   const switchProfile = (id: string) => {
@@ -251,7 +337,12 @@ export default function ProfilePage() {
 
   const makeDefault = async (id: string) => {
     const res = await api.post(`/profiles/${id}/default`);
-    if (res.ok) load();
+    if (res.ok) {
+      setProfMsg('');
+      void load();
+    } else {
+      setProfMsg(res.error ?? tr('msgGenericError'));
+    }
   };
 
   const deleteProfile = async (id: string) => {
@@ -312,6 +403,8 @@ export default function ProfilePage() {
     );
     setImpText('');
     setImpTitle('');
+    // The new playlist lives in the collab card; refresh it immediately.
+    void load();
   };
 
   const player = usePlayer();
@@ -336,7 +429,20 @@ export default function ProfilePage() {
     />
   );
 
-  if (!token) {
+  if (!authReady) {
+    return (
+      <main id="main" className="jm-page">
+        {header(tr('profileTitle'))}
+        <div style={{ display: 'grid', gap: 12 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 140, borderRadius: 20 }} />
+          <div className="jm-skeleton" style={{ height: 72 }} />
+          <div className="jm-skeleton" style={{ height: 160 }} />
+        </div>
+      </main>
+    );
+  }
+
+  if (!token || signedOut) {
     return (
       <main id="main" className="jm-page">
         {header(tr('profileTitle'))}
@@ -393,7 +499,7 @@ export default function ProfilePage() {
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>{me.displayName}</h2>
-                <span className="jm-hero-badge">{me.role}</span>
+                <span className="jm-hero-badge">{accountRoleLabel(me.role, locale)}</span>
               </div>
               <div style={{ color: 'var(--muted)', fontSize: 13, marginTop: 4 }} dir="ltr">{me.email}</div>
             </div>
@@ -401,48 +507,59 @@ export default function ProfilePage() {
           <div className="jm-bento-grid">
             <div className="jm-stat-bento">
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('likes')}</div>
-              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: 'var(--accent)' }}>{num(likes.length)}</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: 'var(--accent)' }}>{sections.likes === 'ok' ? num(likes.length) : '…'}</div>
             </div>
             <div className="jm-stat-bento">
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>پخش‌های اخیر</div>
-              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{num(recent.length)}</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{sections.recent === 'ok' ? num(recent.length) : '…'}</div>
             </div>
             <div className="jm-stat-bento">
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('following')}</div>
-              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{num(follows.length)}</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{sections.follows === 'ok' ? num(follows.length) : '…'}</div>
             </div>
             <div className="jm-stat-bento">
               <div style={{ fontSize: 12, color: 'var(--muted)' }}>نشان‌های بازشده</div>
-              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{num(badges.filter((b) => b.unlocked).length)}</div>
+              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{sections.badges === 'ok' ? num(badges.filter((b) => b.unlocked).length) : '…'}</div>
             </div>
           </div>
         </section>
       )}
 
-      {badges.length > 0 && (
+      {(sections.badges === 'loading' || badges.length > 0) && (
         <Card>
-          <SectionTitle><IconMedal size={18} /> نشان‌ها و دستاوردهای شنیداری</SectionTitle>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 10 }}>
-            {badges.map((b) => (
-              <div
-                key={b.id}
-                style={{
-                  border: b.unlocked ? '1px solid var(--accent)' : '1px solid var(--border)',
-                  borderRadius: 10,
-                  padding: '10px 12px',
-                  opacity: b.unlocked ? 1 : 0.65,
-                  background: b.unlocked ? 'rgba(232,163,61,.08)' : 'transparent',
-                }}
-              >
-                <div style={{ fontSize: 20 }}>{b.icon}</div>
-                <div style={{ fontWeight: 700, marginTop: 4 }}>{b.title}</div>
-                <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{b.description}</div>
-                <div style={{ fontSize: 11, color: b.unlocked ? 'var(--accent)' : 'var(--muted)', marginTop: 6 }}>
-                  {b.unlocked ? '✓ باز شده' : `${num(b.progress)} / ${num(b.target)}`}
+          <SectionTitle><IconMedal size={18} /> {locale === 'fa' ? 'نشان‌ها و دستاوردهای شنیداری' : 'Listening badges and achievements'}</SectionTitle>
+          {sections.badges === 'loading' ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 10 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+              <div className="jm-skeleton" style={{ height: 92 }} />
+              <div className="jm-skeleton" style={{ height: 92 }} />
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 10 }}>
+              {badges.map((b) => (
+                <div
+                  key={b.id}
+                  style={{
+                    border: b.unlocked ? '1px solid var(--accent)' : '1px solid var(--border)',
+                    borderRadius: 10,
+                    padding: '10px 12px',
+                    opacity: b.unlocked ? 1 : 0.65,
+                    background: b.unlocked ? 'var(--accent-soft)' : 'transparent',
+                  }}
+                >
+                  <div style={{ fontSize: 20 }}>{b.icon}</div>
+                  <div style={{ fontWeight: 700, marginTop: 4 }}>{b.title}</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{b.description}</div>
+                  <div style={{ fontSize: 11, color: b.unlocked ? 'var(--accent)' : 'var(--muted)', marginTop: 6 }}>
+                    {b.unlocked ? (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <IconCheck size={13} /> {locale === 'fa' ? 'باز شده' : 'Unlocked'}
+                      </span>
+                    ) : `${num(b.progress)} / ${num(b.target)}`}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </Card>
       )}
 
@@ -538,7 +655,11 @@ export default function ProfilePage() {
               )}
             </li>
           ))}
-          {profiles.length === 0 && <li style={mutedText}>{tr('noProfiles')}</li>}
+          {sections.profiles === 'loading' && (
+            <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 32, width: 180 }} /></li>
+          )}
+          {sections.profiles === 'error' && <li style={mutedText} role="alert">{tr('errLoad')}</li>}
+          {sections.profiles === 'ok' && profiles.length === 0 && <li style={mutedText}>{tr('noProfiles')}</li>}
         </ul>
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
           <input
@@ -587,7 +708,11 @@ export default function ProfilePage() {
               </div>
             </li>
           ))}
-          {playlists.length === 0 && <li style={mutedText}>{tr('collabEmpty')}</li>}
+          {sections.playlists === 'loading' && (
+            <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 58 }} /></li>
+          )}
+          {sections.playlists === 'error' && <li style={mutedText} role="alert">{tr('errLoad')}</li>}
+          {sections.playlists === 'ok' && playlists.length === 0 && <li style={mutedText}>{tr('collabEmpty')}</li>}
         </ul>
         <form
           onSubmit={(e) => { e.preventDefault(); void joinPlaylist(); }}
@@ -615,7 +740,11 @@ export default function ProfilePage() {
               <span style={{ ...mutedText, fontSize: 12, marginInlineStart: 8 }}>{date(n.at)}</span>
             </li>
           ))}
-          {notifs.length === 0 && <li style={mutedText}>{tr('noReleases')}</li>}
+          {sections.notifs === 'loading' && (
+            <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 40 }} /></li>
+          )}
+          {sections.notifs === 'error' && <li style={mutedText} role="alert">{tr('errLoad')}</li>}
+          {sections.notifs === 'ok' && notifs.length === 0 && <li style={mutedText}>{tr('noReleases')}</li>}
         </ul>
       </Card>
 
@@ -626,8 +755,8 @@ export default function ProfilePage() {
             <li key={a.id} style={{ ...chip, display: 'flex', alignItems: 'center' }}>
               {a.name}
               <button
-                onClick={() => unfollow(a.id)}
-                style={{ background: 'transparent', color: 'var(--muted)', border: 'none', cursor: 'pointer', fontSize: 14, marginInlineStart: 6 }}
+                onClick={() => void unfollow(a.id)}
+                style={{ background: 'transparent', color: 'var(--muted)', border: 'none', cursor: 'pointer', fontSize: 14, marginInlineStart: 6, minWidth: 44, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}
                 title={tr('unfollow')}
                 aria-label={`${tr('unfollow')} ${a.name}`}
               >
@@ -635,8 +764,13 @@ export default function ProfilePage() {
               </button>
             </li>
           ))}
-          {follows.length === 0 && <li style={mutedText}>{tr('noFollows')}</li>}
+          {sections.follows === 'loading' && (
+            <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 32, width: 140 }} /></li>
+          )}
+          {sections.follows === 'error' && <li style={mutedText} role="alert">{tr('errLoad')}</li>}
+          {sections.follows === 'ok' && follows.length === 0 && <li style={mutedText}>{tr('noFollows')}</li>}
         </ul>
+        {followMsg && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 13, marginBottom: 0 }}>{followMsg}</p>}
       </Card>
 
       <Card>
@@ -710,7 +844,11 @@ export default function ProfilePage() {
               </li>
             );
           })}
-          {likes.length === 0 && <li className="jm-row" style={mutedText}>{tr('nothingLiked')}</li>}
+          {sections.likes === 'loading' && (
+            <li className="jm-row" aria-hidden="true"><div className="jm-skeleton" style={{ height: 44, width: '100%' }} /></li>
+          )}
+          {sections.likes === 'error' && <li className="jm-row" style={mutedText} role="alert">{tr('errLoad')}</li>}
+          {sections.likes === 'ok' && likes.length === 0 && <li className="jm-row" style={mutedText}>{tr('nothingLiked')}</li>}
         </ul>
       </Card>
 
@@ -743,7 +881,11 @@ export default function ProfilePage() {
               </li>
             );
           })}
-          {recent.length === 0 && <li className="jm-row" style={mutedText}>{tr('noHistory')}</li>}
+          {sections.recent === 'loading' && (
+            <li className="jm-row" aria-hidden="true"><div className="jm-skeleton" style={{ height: 44, width: '100%' }} /></li>
+          )}
+          {sections.recent === 'error' && <li className="jm-row" style={mutedText} role="alert">{tr('errLoad')}</li>}
+          {sections.recent === 'ok' && recent.length === 0 && <li className="jm-row" style={mutedText}>{tr('noHistory')}</li>}
         </ul>
       </Card>
       <Card>

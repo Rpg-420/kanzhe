@@ -65,6 +65,6 @@ const backdrop: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  background: 'rgba(0, 0, 0, 0.65)',
+  background: 'color-mix(in srgb, var(--bg) 78%, transparent)',
   padding: 16,
 };

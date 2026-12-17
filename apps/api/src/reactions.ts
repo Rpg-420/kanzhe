@@ -44,7 +44,7 @@ export async function registerReactionRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const user = await viewer(req);
     const playlist = await visiblePlaylist(id, user?.id ?? null);
-    if (!playlist) return reply.code(404).send({ error: 'not found' });
+    if (!playlist) return reply.code(404).send({ error: 'پلی‌لیست پیدا نشد.' });
     const rows = await prisma.playlistReaction.findMany({
       where: { playlistId: id },
       select: { userId: true, kind: true },
@@ -54,11 +54,15 @@ export async function registerReactionRoutes(app: FastifyInstance) {
 
   app.post('/api/v1/playlists/:id/reactions', async (req, reply) => {
     const auth = await writer(req);
-    if (!auth.user) return reply.code(auth.status).send({ error: auth.status === 401 ? 'unauthenticated' : 'personal:write scope required' });
+    if (!auth.user) {
+      return reply.code(auth.status).send({
+        error: auth.status === 401 ? 'وارد حساب نشده‌ای.' : 'این کلید به دسترسی personal:write نیاز دارد.',
+      });
+    }
     const user = auth.user;
     const { id } = req.params as { id: string };
     const playlist = await visiblePlaylist(id, user.id);
-    if (!playlist) return reply.code(404).send({ error: 'not found' });
+    if (!playlist) return reply.code(404).send({ error: 'پلی‌لیست پیدا نشد.' });
     const { kind } = (req.body ?? {}) as { kind?: unknown };
     if (!isReactionKind(kind)) return reply.code(400).send({ error: 'واکنش نامعتبر است' });
     await prisma.playlistReaction.upsert({
@@ -72,9 +76,17 @@ export async function registerReactionRoutes(app: FastifyInstance) {
 
   app.delete('/api/v1/playlists/:id/reactions', async (req, reply) => {
     const auth = await writer(req);
-    if (!auth.user) return reply.code(auth.status).send({ error: auth.status === 401 ? 'unauthenticated' : 'personal:write scope required' });
+    if (!auth.user) {
+      return reply.code(auth.status).send({
+        error: auth.status === 401 ? 'وارد حساب نشده‌ای.' : 'این کلید به دسترسی personal:write نیاز دارد.',
+      });
+    }
     const user = auth.user;
     const { id } = req.params as { id: string };
+    // Same visibility gate as GET/POST: deleting on a private or missing
+    // playlist must not reveal whether it exists.
+    const playlist = await visiblePlaylist(id, user.id);
+    if (!playlist) return reply.code(404).send({ error: 'پلی‌لیست پیدا نشد.' });
     await prisma.playlistReaction.deleteMany({ where: { playlistId: id, userId: user.id } });
     const rows = await prisma.playlistReaction.findMany({ where: { playlistId: id }, select: { kind: true } });
     return { counts: countReactions(rows), mine: null };

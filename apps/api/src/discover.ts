@@ -27,6 +27,8 @@ import { resolveOrCreateArtist } from './lib/artist-match';
 import { safeFetch } from './lib/safe-fetch';
 import { assertPublicRedirect, assertPublicUrl } from './lib/url-guard';
 import { fetchSyncedLyricsFromLrclib } from './lyrics-lrclib';
+import { backfillLyrics } from './lyrics-backfill';
+import { backfillCovers } from './catalogue-health';
 import { generateSmartCatalogPlaylists } from './playlists-auto';
 import {
   TELEGRAM_CRAWL_SOURCES,
@@ -136,6 +138,47 @@ export function sourceIdPrefix(source: string): string {
     case 'JIOSAAVN': return 'saavn';
     default: return String(source ?? '').trim().toLowerCase().slice(0, 6) || 'crawl';
   }
+}
+
+/** Provider result with a case-preserving provider source tag (e.g. 'audius'). */
+export type DiscoverStreamTrack = Omit<ExternalStreamTrack, 'source'> & { source: string };
+
+/** Legacy/short id prefixes a discovery result may already carry, per source. */
+const SOURCE_ID_ALIASES: Record<string, string[]> = {
+  JIOSAAVN: ['saavn'],
+  AUDIUS: ['audius'],
+  DEEZER: ['deezer'],
+  ITUNES: ['itunes'],
+  SPOTIFY: ['spalb', 'sp'],
+  YOUTUBE: ['youtube', 'yt'],
+  SOUNDCLOUD: ['soundcloud', 'soundc', 'sc'],
+};
+
+/**
+ * Stable dedupe key for an imported discovery item.
+ *
+ * A `Date.now()` suffix made every batch row look new, so the `findUnique`
+ * dedupe check could never hit. The id is `prefix + upstream id` when we have
+ * an upstream id (stripping any provider prefix the preview already added, so
+ * `yt-…` normalises to `youtube-…`); the random suffix is only a fallback for
+ * items with no id at all.
+ */
+export function sourceIdForItem(source: string, itemId?: string | null): string {
+  const sourceUpper = String(source ?? '').trim().toUpperCase();
+  const prefix = sourceIdPrefix(sourceUpper);
+  let raw = typeof itemId === 'string' ? itemId.trim() : '';
+  if (raw) {
+    const aliases = new Set([prefix, ...(SOURCE_ID_ALIASES[sourceUpper] ?? [])]);
+    for (const alias of aliases) {
+      if (!alias) continue;
+      if (raw.toLowerCase().startsWith(`${alias.toLowerCase()}-`)) {
+        raw = raw.slice(alias.length + 1);
+        break;
+      }
+    }
+  }
+  if (raw) return `${prefix}-${raw}`;
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
 /**
@@ -263,6 +306,14 @@ function providerTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promi
   });
 }
 
+/** Kick the smart-playlist rebuild off the request path; failures are logged, never fatal. */
+function scheduleSmartPlaylists(): void {
+  void generateSmartCatalogPlaylists().catch((err) => {
+    console.warn(`[discover] smart catalog playlists failed: ${why(err)}`);
+    return [];
+  });
+}
+
 export async function searchJioSaavn(query: string, limit = 20): Promise<ExternalStreamTrack[]> {
   const url = `https://saavn.dev/api/search/songs?query=${encodeURIComponent(query)}&limit=${Math.min(Math.max(limit, 1), 50)}`;
   try {
@@ -275,7 +326,7 @@ export async function searchJioSaavn(query: string, limit = 20): Promise<Externa
 }
 
 /** Search Audius for FULL-LENGTH keyless MP3/AAC tracks (no 30s demo cap). */
-export async function searchAudius(query: string, limit = 20): Promise<ExternalStreamTrack[]> {
+export async function searchAudius(query: string, limit = 20): Promise<DiscoverStreamTrack[]> {
   const url = `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(query)}&limit=${Math.min(Math.max(limit, 1), 40)}&app_name=JamioMusic`;
   try {
     const data = await getJson<{
@@ -298,7 +349,7 @@ export async function searchAudius(query: string, limit = 20): Promise<ExternalS
         coverUrl: t.artwork?.['480x480'] ?? t.artwork?.['1000x1000'] ?? t.artwork?.['150x150'],
         duration: Math.max(0, Math.round(Number(t.duration) || 0)),
         bitrate: 320,
-        source: 'jiosaavn' as const,
+        source: 'audius',
       }));
   } catch {
     return [];
@@ -482,7 +533,7 @@ export async function searchDeezerAlbums(query: string, limit = 15): Promise<Dis
 export async function fetchAlbumTracks(
   albumId: string,
   source: 'JIOSAAVN' | 'DEEZER' | 'AUDIUS',
-): Promise<{ albumTitle?: string; artist?: string; coverUrl?: string; tracks: ExternalStreamTrack[] }> {
+): Promise<{ albumTitle?: string; artist?: string; coverUrl?: string; tracks: DiscoverStreamTrack[] }> {
   if (source === 'AUDIUS') {
     const url = `https://api.audius.co/v1/playlists/${encodeURIComponent(albumId)}/tracks?app_name=JamioMusic`;
     const data = await getJson<{
@@ -494,7 +545,7 @@ export async function fetchAlbumTracks(
         user?: { name?: string };
       }>;
     }>(url);
-    const tracks: ExternalStreamTrack[] = (data.data ?? [])
+    const tracks: DiscoverStreamTrack[] = (data.data ?? [])
       .filter((t) => Boolean(t.id && t.title && (!t.duration || t.duration >= 45)))
       .map((t) => ({
         id: String(t.id),
@@ -504,7 +555,7 @@ export async function fetchAlbumTracks(
         coverUrl: t.artwork?.['480x480'] ?? t.artwork?.['150x150'],
         duration: Math.max(0, Math.round(Number(t.duration) || 0)),
         bitrate: 320,
-        source: 'jiosaavn' as const,
+        source: 'audius',
       }));
     return {
       artist: tracks[0]?.artist,
@@ -631,7 +682,7 @@ export async function registerDiscoverRoutes(
   app: FastifyInstance,
   options?: { streamFetch?: (url: string, headers: Record<string, string>) => Promise<Response | null> },
 ) {
-  app.get('/api/v1/discover/tracks', async (req, reply) => {
+  app.get('/api/v1/discover/tracks', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { limit } = (req.query ?? {}) as { limit?: string };
     try {
       return { items: await fetchDeezerChart(Number(limit) || 30) };
@@ -643,7 +694,7 @@ export async function registerDiscoverRoutes(
     }
   });
 
-  app.get('/api/v1/discover/podcasts', async (req, reply) => {
+  app.get('/api/v1/discover/podcasts', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { q, limit } = (req.query ?? {}) as { q?: string; limit?: string };
     if (!q?.trim()) return reply.code(400).send({ error: 'پارامتر q لازم است' });
     try {
@@ -655,7 +706,7 @@ export async function registerDiscoverRoutes(
   });
 
   /** Search external providers (JioSaavn / Deezer) for keyless streams and discovery. */
-  app.get('/api/v1/discover/search', async (req, reply) => {
+  app.get('/api/v1/discover/search', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { q, source, limit } = (req.query ?? {}) as { q?: string; source?: string; limit?: string };
     if (!q?.trim()) return reply.code(400).send({ error: 'پارامتر q لازم است' });
     const count = Math.min(Math.max(Number(limit) || 20, 1), 50);
@@ -670,7 +721,11 @@ export async function registerDiscoverRoutes(
         return { items: await searchDeezer(term, count) };
       }
       if (src === 'youtube' || src === 'youtube_music') {
-        const yt = await searchYtdlp(`${term} audio`, count);
+        const ytResult = await withYtSlot(req.ip, () => searchYtdlp(`${term} audio`, count), { waitMs: 0 });
+        if (ytResult === 'rate-limited') {
+          return reply.code(429).send({ error: 'درخواست‌های یوتیوب بیش از حد مجاز است.' });
+        }
+        const yt = ytResult;
         return {
           items: yt.map((e) => ({
             id: `yt-${e.id}`,
@@ -808,10 +863,7 @@ export async function registerDiscoverRoutes(
     // A discovery hit already carries its prefixed id (`saavn-123`), so strip it
     // before re-prefixing: importing a search result used to store
     // `saavn-saavn-123`, and every re-import added another duplicate row.
-    const rawSourceId = typeof body.id === 'string' ? body.id.trim().replace(new RegExp(`^${prefix}-`), '') : '';
-    const candidateSourceId = rawSourceId
-      ? `${prefix}-${rawSourceId}`
-      : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const candidateSourceId = sourceIdForItem(requestedSource, typeof body.id === 'string' ? body.id : undefined);
 
     const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
     if (bySourceId) {
@@ -843,7 +895,7 @@ export async function registerDiscoverRoutes(
   });
 
   /** Search external providers for full albums. */
-  app.get('/api/v1/discover/albums', async (req, reply) => {
+  app.get('/api/v1/discover/albums', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { q, source, limit } = (req.query ?? {}) as { q?: string; source?: string; limit?: string };
     if (!q?.trim()) return reply.code(400).send({ error: 'پارامتر q لازم است' });
     const count = Math.min(Math.max(Number(limit) || 15, 1), 30);
@@ -867,7 +919,7 @@ export async function registerDiscoverRoutes(
   });
 
   /** Fetch tracks inside a discovered album. */
-  app.get('/api/v1/discover/albums/:source/:id', async (req, reply) => {
+  app.get('/api/v1/discover/albums/:source/:id', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { source, id } = req.params as { source: string; id: string };
     const norm = source.trim().toUpperCase();
     if (norm !== 'JIOSAAVN' && norm !== 'DEEZER' && norm !== 'AUDIUS') {
@@ -875,7 +927,8 @@ export async function registerDiscoverRoutes(
     }
     try {
       return await fetchAlbumTracks(id, norm);
-    } catch {
+    } catch (err) {
+      console.warn(`[discover] album tracks fetch failed (${norm}:${id}): ${why(err)}`);
       return reply.code(502).send({ error: 'دریافت ترک‌های آلبوم ناموفق بود' });
     }
   });
@@ -926,7 +979,8 @@ export async function registerDiscoverRoutes(
         fetched = await fetchAlbumTracks(id, norm);
       }
     } catch (err) {
-      return reply.code(502).send({ error: 'دریافت آلبوم ناموفق بود', detail: (err as Error)?.message });
+      console.warn(`[discover] album fetch failed (${norm}:${id}): ${why(err)}`);
+      return reply.code(502).send({ error: 'دریافت آلبوم ناموفق بود' });
     }
 
     let imported = 0;
@@ -977,7 +1031,7 @@ export async function registerDiscoverRoutes(
     }
 
     const prefix = sourceIdPrefix(norm);
-    const candidateSourceId = `${prefix}-${item.id}`;
+    const candidateSourceId = sourceIdForItem(norm, item.id);
     const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
     if (bySourceId) { skipped += 1; savedTracks.push(publicTrack(bySourceId)); return; }
 
@@ -1000,7 +1054,15 @@ export async function registerDiscoverRoutes(
         searchText: buildTrackSearchText(title, artistRow.name),
         searchFold: foldConsonants(`${title} ${artistRow.name}`),
       },
+    }).catch((err: { code?: string }) => {
+      // Two workers (or two concurrent imports) can pass the find-then-create
+      // check together; P2002 means the row already exists, not a failed import.
+      if (err?.code === 'P2002') { skipped += 1; return null; }
+      failed += 1;
+      console.warn(`[discover] album item failed for "${title}": ${why(err)}`);
+      return null;
     });
+    if (!created) return;
     imported += 1;
     savedTracks.push(publicTrack(created));
     void fetchSyncedLyricsFromLrclib(artistRow.name, title)
@@ -1021,12 +1083,18 @@ export async function registerDiscoverRoutes(
       Array.from({ length: Math.min(ALBUM_CONCURRENCY, fetched.tracks.length) }, async () => {
         while (cursor < fetched.tracks.length) {
           const item = fetched.tracks[cursor++];
-          if (item) await processAlbumItem(item);
+          if (!item) continue;
+          try {
+            await processAlbumItem(item);
+          } catch (err) {
+            failed += 1;
+            console.warn(`[discover] album item crashed for "${item.title}": ${why(err)}`);
+          }
         }
       }),
     );
 
-    await generateSmartCatalogPlaylists().catch(() => []);
+    scheduleSmartPlaylists();
     return { ok: true, albumTitle: fetched.albumTitle, imported, skipped, failed, tracks: savedTracks };
   });
 
@@ -1046,6 +1114,12 @@ export async function registerDiscoverRoutes(
 
     const albumLimit = Math.min(Math.max(Number(body?.albumLimit) || 3, 1), 6);
     const songLimit = Math.min(Math.max(Number(body?.songLimit) || 8, 1), 20);
+    // Bound the work one request can create: fetchAlbumTracks returns whole
+    // tracklists, and probing every candidate serially could hold the request for
+    // minutes. Cap the candidate list and stop starting new work past the budget.
+    const ARTIST_IMPORT_MAX_CANDIDATES = 80;
+    const ARTIST_IMPORT_BUDGET_MS = 45_000;
+    const startedAt = Date.now();
 
     const [audiusAlbums, saavnAlbums, audiusSongs, saavnSongs] = await Promise.all([
       searchAudiusAlbums(query, albumLimit),
@@ -1054,61 +1128,80 @@ export async function registerDiscoverRoutes(
       searchJioSaavn(query, songLimit),
     ]);
 
-    const albumTracks: ExternalStreamTrack[] = [];
+    const albumTracks: DiscoverStreamTrack[] = [];
     for (const alb of [...audiusAlbums, ...saavnAlbums].slice(0, albumLimit)) {
+      if (Date.now() - startedAt > ARTIST_IMPORT_BUDGET_MS) break;
       try {
         const fetched = await fetchAlbumTracks(alb.id, alb.source);
-        for (const t of fetched.tracks) {
+        for (const t of fetched.tracks.slice(0, 25)) {
           albumTracks.push({ ...t, album: fetched.albumTitle ?? alb.title });
         }
-      } catch { /* skip failing album */ }
+      } catch (err) {
+        console.warn(`[discover] artist album fetch failed (${alb.source}:${alb.id}): ${why(err)}`);
+      }
     }
 
-    const candidates = [...albumTracks, ...audiusSongs, ...saavnSongs];
+    const candidates = [...albumTracks, ...audiusSongs, ...saavnSongs].slice(0, ARTIST_IMPORT_MAX_CANDIDATES);
     let imported = 0;
     let skipped = 0;
+    const seenTitles = new Set<string>();
     for (const item of candidates) {
+      if (Date.now() - startedAt > ARTIST_IMPORT_BUDGET_MS) break;
       const title = item.title.trim();
       if (!title || !item.streamUrl || isPreviewDemoUrl(item.streamUrl, item.duration)) continue;
+      const titleKey = title.toLowerCase();
+      if (seenTitles.has(titleKey)) { skipped += 1; continue; }
+      seenTitles.add(titleKey);
 
-      const existing = await prisma.track.findUnique({
-        where: { title_artistName: { title, artistName: canonicalArtist.name } },
-      });
-      if (existing) { skipped += 1; continue; }
+      try {
+        const existing = await prisma.track.findUnique({
+          where: { title_artistName: { title, artistName: canonicalArtist.name } },
+        });
+        if (existing) { skipped += 1; continue; }
 
-      const isLive = await probeStream(item.streamUrl).catch(() => false);
-      if (!isLive) continue;
+        const srcUpper = String(item.source ?? '').toUpperCase();
+        const prefix = sourceIdPrefix(srcUpper);
+        const candidateSourceId = sourceIdForItem(srcUpper, item.id);
+        const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
+        if (bySourceId) { skipped += 1; continue; }
 
-      const srcUpper = String(item.source ?? '').toUpperCase();
-      const prefix = sourceIdPrefix(srcUpper);
-      const candidateSourceId = `${prefix}-${item.id}`;
-      const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
-      if (bySourceId) { skipped += 1; continue; }
+        const isLive = await probeStreamWithin(item.streamUrl, 8000);
+        if (!isLive) continue;
 
-      const mirroredAutoCover = await resolveAndMirrorCover(item.coverUrl, canonicalArtist.name, title, 5000).catch(() => null);
-      await prisma.track.create({
-        data: {
-          slug: `${slugify(`${canonicalArtist.name}-${title}`, prefix)}-${Date.now().toString(36)}`,
-          title,
-          artistName: canonicalArtist.name,
-          artistId: canonicalArtist.id,
-          albumTitle: item.album ?? null,
-          coverUrl: mirroredAutoCover ?? item.coverUrl ?? '/icon.svg',
-          streamUrl: item.streamUrl,
-          duration: Math.max(0, Math.round(Number(item.duration) || 0)),
-          qualityBitrate: Number(item.bitrate) || (srcUpper === 'DEEZER' ? 128 : 320),
-          source: srcUpper === 'DEEZER' ? 'DEEZER' : 'JIOSAAVN',
-          sourceId: candidateSourceId,
-          hasMeasuredStream: true,
-          searchText: buildTrackSearchText(title, canonicalArtist.name),
-          searchFold: foldConsonants(`${title} ${canonicalArtist.name}`),
-        },
-      });
-      imported += 1;
+        const mirroredAutoCover = await resolveAndMirrorCover(item.coverUrl, canonicalArtist.name, title, 5000).catch(() => null);
+        const sourceLabel = ['DEEZER', 'AUDIUS', 'JIOSAAVN', 'YOUTUBE', 'SPOTIFY', 'SOUNDCLOUD', 'ITUNES'].includes(srcUpper)
+          ? srcUpper
+          : 'JIOSAAVN';
+        await prisma.track.create({
+          data: {
+            slug: `${slugify(`${canonicalArtist.name}-${title}`, prefix)}-${Date.now().toString(36)}`,
+            title,
+            artistName: canonicalArtist.name,
+            artistId: canonicalArtist.id,
+            albumTitle: item.album ?? null,
+            coverUrl: mirroredAutoCover ?? item.coverUrl ?? '/icon.svg',
+            streamUrl: item.streamUrl,
+            duration: Math.max(0, Math.round(Number(item.duration) || 0)),
+            qualityBitrate: Number(item.bitrate) || (srcUpper === 'DEEZER' ? 128 : 320),
+            source: sourceLabel,
+            sourceId: candidateSourceId,
+            hasMeasuredStream: true,
+            searchText: buildTrackSearchText(title, canonicalArtist.name),
+            searchFold: foldConsonants(`${title} ${canonicalArtist.name}`),
+          },
+        });
+        imported += 1;
+      } catch (err) {
+        if ((err as { code?: string })?.code === 'P2002') {
+          skipped += 1;
+        } else {
+          console.warn(`[discover] artist import item failed for "${title}": ${why(err)}`);
+        }
+      }
     }
 
-    const playlists = await generateSmartCatalogPlaylists().catch(() => []);
-    return { ok: true, artist: canonicalArtist, imported, skipped, smartPlaylists: playlists.length };
+    scheduleSmartPlaylists();
+    return { ok: true, artist: canonicalArtist, imported, skipped, smartPlaylists: 0 };
   });
 
   /** Crawl a YouTube / YouTube Music channel or playlist URL via yt-dlp. */
@@ -1124,11 +1217,20 @@ export async function registerDiscoverRoutes(
 
     let listed;
     try {
-      listed = await listChannelOrPlaylistWithYtdlp(rawUrl, Math.min(Math.max(Number(body?.limit) || 50, 1), 150));
+      const listResult = await withYtSlot(
+        req.ip,
+        () => listChannelOrPlaylistWithYtdlp(rawUrl, Math.min(Math.max(Number(body?.limit) || 50, 1), 150)),
+        { waitMs: 15_000 },
+      );
+      if (listResult === 'rate-limited') {
+        return reply.code(429).send({ error: 'درخواست‌های یوتیوب بیش از حد مجاز است.' });
+      }
+      listed = listResult;
     } catch (err) {
       if (err instanceof InvalidMediaUrlError) return reply.code(400).send({ error: err.message });
       if (err instanceof YtdlpUnavailableError) return reply.code(503).send({ error: 'yt-dlp روی سرور نصب نیست' });
-      return reply.code(502).send({ error: (err as Error)?.message ?? 'خطا در خواندن کانال' });
+      console.warn(`[discover] import-channel failed: ${why(err)}`);
+      return reply.code(502).send({ error: 'خطا در خواندن کانال' });
     }
 
     let imported = 0;
@@ -1146,7 +1248,7 @@ export async function registerDiscoverRoutes(
         });
         if (existing) { skipped += 1; continue; }
 
-        const candidateSourceId = `yt-${entry.id}`;
+        const candidateSourceId = sourceIdForItem('YOUTUBE', entry.id);
         const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
         if (bySourceId) { skipped += 1; continue; }
 
@@ -1170,12 +1272,13 @@ export async function registerDiscoverRoutes(
           },
         });
         imported += 1;
-      } catch {
-        failed += 1;
+      } catch (err) {
+        if ((err as { code?: string })?.code === 'P2002') skipped += 1;
+        else failed += 1;
       }
     }
 
-    const playlists = await generateSmartCatalogPlaylists().catch(() => []);
+    scheduleSmartPlaylists();
     return {
       ok: true,
       channel: listed.channelTitle,
@@ -1183,7 +1286,7 @@ export async function registerDiscoverRoutes(
       imported,
       skipped,
       failed,
-      smartPlaylists: playlists.length,
+      smartPlaylists: 0,
     };
   });
 
@@ -1194,22 +1297,11 @@ export async function registerDiscoverRoutes(
     }
     const body = (req.body ?? {}) as { limit?: number } | null;
     const take = Math.min(Math.max(Number(body?.limit) || 20, 1), 50);
-    const missing = await prisma.track.findMany({
-      where: { syncedLyrics: null },
-      select: { id: true, title: true, artistName: true },
-      orderBy: { createdAt: 'desc' },
-      take,
-    });
-    let updated = 0;
-    for (const t of missing) {
-      const lrc = await fetchSyncedLyricsFromLrclib(t.artistName, t.title).catch(() => null);
-      const text = lrc?.syncedLyrics ?? null;
-      if (text) {
-        await prisma.track.update({ where: { id: t.id }, data: { syncedLyrics: text } }).catch(() => null);
-        updated += 1;
-      }
-    }
-    return { ok: true, scanned: missing.length, updated };
+    // Delegate to the shared job: it skips quarantined rows, rotates by
+    // lyricsCheckedAt (so unfillable rows do not block the queue) and remembers
+    // recent misses. The response keeps `scanned`/`updated` for the admin UI.
+    const r = await backfillLyrics({ limit: take });
+    return { ok: true, scanned: r.scanned, updated: r.filled, missed: r.missed, finished: r.finished };
   });
 
   /**
@@ -1307,7 +1399,7 @@ export async function registerDiscoverRoutes(
    * Preview-First Multi-Source Crawler (`artist`, `genre`, `channel`, `spotify`, `telegram`, `search`).
    * Scans sources in parallel and checks existing DB duplicates WITHOUT importing anything.
    */
-  app.post('/api/v1/discover/preview', async (req, reply) => {
+  app.post('/api/v1/discover/preview', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthorized' });
     if (!(await requirePermission(req, 'sources', 'read'))) {
@@ -1385,7 +1477,8 @@ export async function registerDiscoverRoutes(
     const sourceErrors: Record<string, string> = {};
     const noteSourceError = (name: string, err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err ?? '');
-      sourceErrors[name] = msg.slice(0, 160) || 'خطای نامشخص';
+      console.warn(`[discover] preview source ${name} failed: ${msg.slice(0, 300) || 'unknown error'}`);
+      sourceErrors[name] = 'منبع پاسخ نداد — جزئیات در لاگ سرور';
     };
     let notice: string | undefined;
 
@@ -1415,7 +1508,11 @@ export async function registerDiscoverRoutes(
         }
       } else if (/^https?:\/\/(?:www\.|m\.)?soundcloud\.com\//i.test(query)) {
         sourcesChecked.push('SOUNDCLOUD');
-        const listed = await listChannelOrPlaylistWithYtdlp(query, limit);
+        const listResult = await withYtSlot(req.ip, () => listChannelOrPlaylistWithYtdlp(query, limit), { waitMs: 0 });
+        if (listResult === 'rate-limited') {
+          return reply.code(429).send({ error: 'درخواست‌های یوتیوب بیش از حد مجاز است.' });
+        }
+        const listed = listResult;
         for (const e of listed.entries) {
           tracks.push({
             id: `sc-${e.id}`,
@@ -1459,7 +1556,11 @@ export async function registerDiscoverRoutes(
         }
       } else if (mode === 'channel') {
         sourcesChecked.push('YOUTUBE');
-        const listed = await listChannelOrPlaylistWithYtdlp(query, limit);
+        const listResult = await withYtSlot(req.ip, () => listChannelOrPlaylistWithYtdlp(query, limit), { waitMs: 0 });
+        if (listResult === 'rate-limited') {
+          return reply.code(429).send({ error: 'درخواست‌های یوتیوب بیش از حد مجاز است.' });
+        }
+        const listed = listResult;
         for (const e of listed.entries) {
           tracks.push({
             id: `yt-${e.id}`,
@@ -1573,7 +1674,19 @@ export async function registerDiscoverRoutes(
         if (activeSources.has('youtube_music') || mode === 'search') {
           sourcesChecked.push('YOUTUBE_MUSIC');
           tasks.push((async () => {
-            const yt = await providerTimeout(searchYtdlp(`${term} official audio`, Math.min(perLimit, 18)).catch((e) => { noteSourceError('YOUTUBE', e); return []; }), 7000, []);
+            const yt = await withYtSlot(
+              req.ip,
+              () => providerTimeout(
+                searchYtdlp(`${term} official audio`, Math.min(perLimit, 18)).catch((e) => { noteSourceError('YOUTUBE', e); return []; }),
+                7000,
+                [] as Awaited<ReturnType<typeof searchYtdlp>>,
+              ),
+              { waitMs: 0 },
+            );
+            if (yt === 'rate-limited') {
+              noteSourceError('YOUTUBE', new Error('rate-limited'));
+              return;
+            }
             for (const e of yt) {
               tracks.push({
                 id: `yt-${e.id}`,
@@ -1673,11 +1786,12 @@ export async function registerDiscoverRoutes(
       // channel URL and a provider block. A raw "Command failed: yt-dlp --proxy …"
       // tells them nothing and reads as a broken button.
       const rawErr = (err as Error)?.message ?? '';
+      console.warn(`[discover] preview failed: ${rawErr.slice(0, 300) || 'unknown error'}`);
       const friendly = /not found|404|does not exist|Unsupported URL/i.test(rawErr)
         ? 'کانال یا پلی‌لیست پیدا نشد — آدرس را بررسی کنید'
         : /403|forbidden|sign in to confirm/i.test(rawErr)
           ? 'یوتیوب دسترسی این سرور را بست (نیاز به رله یا کوکی تازه)'
-          : rawErr.slice(0, 160) || 'خطای ناشناخته';
+          : 'خطای ناشناخته';
       notice = `${notice ? notice + ' · ' : ''}این منبع پاسخ نداد: ${friendly}`;
       sourcesChecked.push('FAILED');
     }
@@ -1858,7 +1972,11 @@ export async function registerDiscoverRoutes(
         resolvedStream = true;
       } else if (!streamUrl && item.resolveUrl) {
         try {
-          const resolved = await resolveMediaWithYtdlp(item.resolveUrl);
+          const resolved = await withYtSlot(req.ip, () => resolveMediaWithYtdlp(item.resolveUrl!), { waitMs: 20_000 });
+          if (resolved === 'rate-limited') {
+            failed += 1;
+            return;
+          }
           streamUrl = resolved.streamUrl;
           if (!coverUrl && resolved.coverUrl) coverUrl = resolved.coverUrl;
           if (!duration && resolved.duration) duration = resolved.duration;
@@ -1899,7 +2017,7 @@ export async function registerDiscoverRoutes(
       }
 
       const prefix = sourceIdPrefix(sourceNorm);
-      const candidateSourceId = `${prefix}-${item.id ?? Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const candidateSourceId = sourceIdForItem(sourceNorm, item.id);
       const bySourceId = await prisma.track.findUnique({ where: { sourceId: candidateSourceId } });
       if (bySourceId) {
         skipped += 1;
@@ -1975,13 +2093,13 @@ export async function registerDiscoverRoutes(
       }),
     );
 
-    const playlists = await generateSmartCatalogPlaylists().catch(() => []);
+    scheduleSmartPlaylists();
     return {
       ok: true,
       imported,
       skipped,
       failed,
-      smartPlaylists: playlists.length,
+      smartPlaylists: 0,
     };
   });
 
@@ -2014,6 +2132,8 @@ export async function registerDiscoverRoutes(
    */
   let ytGlobalInflight = 0;
   const YT_MAX_INFLIGHT_TOTAL = Math.max(1, Number(process.env.YT_MAX_INFLIGHT_TOTAL) || 6);
+  const YT_MAX_QUEUE = Math.max(1, Number(process.env.YT_MAX_QUEUE) || 24);
+  const ytQueue: Array<{ ip: string; resolve: (granted: boolean) => void; timer?: NodeJS.Timeout }> = [];
 
   function claimYtSlot(ip: string): boolean {
     if (ytGlobalInflight >= YT_MAX_INFLIGHT_TOTAL) return false;
@@ -2024,11 +2144,63 @@ export async function registerDiscoverRoutes(
     return true;
   }
 
+  /** Hand freed slots to waiters (bounded FIFO, skipping IPs still at their own cap). */
+  function drainYtQueue(): void {
+    for (let i = 0; i < ytQueue.length && ytGlobalInflight < YT_MAX_INFLIGHT_TOTAL;) {
+      const waiter = ytQueue[i]!;
+      if ((ytInflight.get(waiter.ip) ?? 0) >= YT_MAX_INFLIGHT_PER_IP) {
+        i += 1;
+        continue;
+      }
+      ytQueue.splice(i, 1);
+      if (waiter.timer) clearTimeout(waiter.timer);
+      if (claimYtSlot(waiter.ip)) {
+        waiter.resolve(true);
+      } else {
+        ytQueue.push(waiter);
+        break;
+      }
+    }
+  }
+
   function releaseYtSlot(ip: string): void {
     const current = ytInflight.get(ip) ?? 0;
     if (current <= 1) ytInflight.delete(ip);
     else ytInflight.set(ip, current - 1);
     ytGlobalInflight = Math.max(0, ytGlobalInflight - 1);
+    drainYtQueue();
+  }
+
+  /**
+   * Every yt-dlp spawn in discover goes through the same global gate as the
+   * stream routes. Public search/preview refuse immediately when saturated
+   * (`waitMs: 0`); authenticated imports may queue briefly for a slot.
+   */
+  async function withYtSlot<T>(
+    ip: string,
+    run: () => Promise<T>,
+    opts?: { waitMs?: number },
+  ): Promise<T | 'rate-limited'> {
+    if (!claimYtSlot(ip)) {
+      const waitMs = Math.max(0, Number(opts?.waitMs) || 0);
+      if (waitMs <= 0 || ytQueue.length >= YT_MAX_QUEUE) return 'rate-limited';
+      const granted = await new Promise<boolean>((resolve) => {
+        const waiter: { ip: string; resolve: (granted: boolean) => void; timer?: NodeJS.Timeout } = { ip, resolve };
+        waiter.timer = setTimeout(() => {
+          const idx = ytQueue.indexOf(waiter);
+          if (idx >= 0) ytQueue.splice(idx, 1);
+          resolve(false);
+        }, waitMs);
+        waiter.timer.unref?.();
+        ytQueue.push(waiter);
+      });
+      if (!granted) return 'rate-limited';
+    }
+    try {
+      return await run();
+    } finally {
+      releaseYtSlot(ip);
+    }
   }
 
   /**
@@ -2465,7 +2637,7 @@ export async function registerDiscoverRoutes(
     return true;
   }
 
-  app.get('/api/v1/discover/yt-stream/:videoId', async (req, reply) => {
+  app.get('/api/v1/discover/yt-stream/:videoId', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { videoId } = req.params as { videoId: string };
     const cleanId = videoId.replace(/[^A-Za-z0-9_-]/g, '');
     if (!cleanId || cleanId.length < 5 || cleanId.length > 20) {
@@ -2483,7 +2655,7 @@ export async function registerDiscoverRoutes(
     return reply;
   });
 
-  app.get('/api/v1/discover/yt-search-stream', async (req, reply) => {
+  app.get('/api/v1/discover/yt-search-stream', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const { q, download, filename } = (req.query ?? {}) as { q?: string; download?: string; filename?: string };
     const query = typeof q === 'string' ? q.trim() : '';
     if (!query) return reply.code(400).send({ error: 'missing q' });
@@ -2653,7 +2825,11 @@ export async function registerDiscoverRoutes(
         });
       }
     } else if (/^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|soundcloud\.com)\//i.test(url)) {
-      const listed = await listChannelOrPlaylistWithYtdlp(url, 100);
+      const listResult = await withYtSlot(req.ip, () => listChannelOrPlaylistWithYtdlp(url, 100), { waitMs: 15_000 });
+      if (listResult === 'rate-limited') {
+        return reply.code(429).send({ error: 'درخواست‌های یوتیوب بیش از حد مجاز است.' });
+      }
+      const listed = listResult;
       const isSoundCloud = /soundcloud\.com/i.test(url);
       if (!resolvedTitle) resolvedTitle = listed.channelTitle || 'پلی‌لیست واردشده';
       for (const e of listed.entries) {
@@ -2679,58 +2855,103 @@ export async function registerDiscoverRoutes(
       return reply.code(422).send({ error: 'هیچ قطعه قابل پخشی از این لینک استخراج نشد' });
     }
 
-    const playlist = await prisma.playlist.create({
-      data: {
-        ownerId: user.id,
-        title: resolvedTitle.slice(0, 80),
-        description: `واردشده از لینک (${items.length} قطعه)`,
-      },
-    });
+    // Mirror unique cover URLs once, before the transaction: no network call
+    // inside a database transaction, and a shared album cover is fetched once.
+    const coverMirrors = new Map<string, string | null>();
+    const coverUrls = [...new Set(
+      items
+        .map((it) => (it.coverUrl && /^https?:\/\//i.test(it.coverUrl) ? it.coverUrl : ''))
+        .filter(Boolean),
+    )];
+    let coverCursor = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(4, coverUrls.length) }, async () => {
+        while (coverCursor < coverUrls.length) {
+          const coverUrl = coverUrls[coverCursor++]!;
+          const mirrored = await mirrorCover(coverUrl, 5000).catch(() => null);
+          coverMirrors.set(coverUrl, mirrored?.url ?? null);
+        }
+      }),
+    );
 
+    let playlist: { id: string; title: string } = { id: '', title: '' };
     let importedCount = 0;
-    const seenTrackIds = new Set<string>();
-    for (let i = 0; i < items.length; i += 1) {
-      const it = items[i]!;
-      const cleanTitle = it.title.slice(0, 120);
-      const cleanArtist = it.artist.slice(0, 120);
-      let track = await prisma.track.findFirst({
-        where: {
-          title: { equals: cleanTitle, mode: 'insensitive' },
-          artistName: { equals: cleanArtist, mode: 'insensitive' },
-        },
-        select: { id: true },
-      });
-      if (!track) {
-        const artistRow = await resolveOrCreateArtist(cleanArtist);
-        const baseSlug = slugify(`${cleanArtist}-${cleanTitle}`) || `import-${Date.now()}`;
-        const slug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
-        const mirroredItemCover = it.coverUrl && it.coverUrl.startsWith('http')
-          ? await mirrorCover(it.coverUrl, 5000).catch(() => null)
-          : null;
-        track = await prisma.track.create({
+    try {
+      // Playlist, track rows and playlist items commit together: a mid-loop
+      // failure must not leave an empty playlist (or half a tracklist) behind.
+      const result = await prisma.$transaction(async (tx) => {
+        const createdPlaylist = await tx.playlist.create({
           data: {
-            slug,
-            title: cleanTitle,
-            artistName: cleanArtist,
-            artistId: artistRow?.id ?? null,
-            coverUrl: mirroredItemCover?.url ?? it.coverUrl ?? '/icon.svg',
-            streamUrl: it.streamUrl,
-            duration: it.duration,
-            qualityBitrate: 192,
-            source: it.source,
-            hasMeasuredStream: false,
-            searchText: buildTrackSearchText(it.title, artistRow?.name ?? it.artist),
-            searchFold: foldConsonants(`${it.title} ${artistRow?.name ?? it.artist}`),
+            ownerId: user.id,
+            title: resolvedTitle.slice(0, 80),
+            description: `واردشده از لینک (${items.length} قطعه)`,
           },
-          select: { id: true },
+          select: { id: true, title: true },
         });
-      }
-      if (seenTrackIds.has(track.id)) continue;
-      seenTrackIds.add(track.id);
-      await prisma.playlistItem.create({
-        data: { playlistId: playlist.id, trackId: track.id, position: importedCount },
-      });
-      importedCount += 1;
+        const seenTrackIds = new Set<string>();
+        let count = 0;
+        for (let i = 0; i < items.length; i += 1) {
+          const it = items[i]!;
+          const cleanTitle = it.title.slice(0, 120);
+          const cleanArtist = it.artist.slice(0, 120);
+          let artistRow: Awaited<ReturnType<typeof resolveOrCreateArtist>> = null;
+          let track = await tx.track.findFirst({
+            where: {
+              title: { equals: cleanTitle, mode: 'insensitive' },
+              artistName: { equals: cleanArtist, mode: 'insensitive' },
+            },
+            select: { id: true },
+          });
+          if (!track) {
+            artistRow = await resolveOrCreateArtist(cleanArtist);
+            const canonicalArtist = artistRow?.name ?? cleanArtist;
+            track = await tx.track.findFirst({
+              where: {
+                title: { equals: cleanTitle, mode: 'insensitive' },
+                artistName: { equals: canonicalArtist, mode: 'insensitive' },
+              },
+              select: { id: true },
+            });
+            if (!track) {
+              const baseSlug = slugify(`${canonicalArtist}-${cleanTitle}`) || `import-${Date.now()}`;
+              const slug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
+              const mirroredItemCoverUrl = it.coverUrl && it.coverUrl.startsWith('http')
+                ? (coverMirrors.get(it.coverUrl) ?? null)
+                : null;
+              track = await tx.track.create({
+                data: {
+                  slug,
+                  title: cleanTitle,
+                  artistName: canonicalArtist,
+                  artistId: artistRow?.id ?? null,
+                  coverUrl: mirroredItemCoverUrl ?? it.coverUrl ?? '/icon.svg',
+                  streamUrl: it.streamUrl,
+                  duration: it.duration,
+                  qualityBitrate: 192,
+                  source: it.source,
+                  hasMeasuredStream: false,
+                  searchText: buildTrackSearchText(cleanTitle, canonicalArtist),
+                  searchFold: foldConsonants(`${cleanTitle} ${canonicalArtist}`),
+                },
+                select: { id: true },
+              });
+            }
+          }
+          if (!track) continue;
+          if (seenTrackIds.has(track.id)) continue;
+          seenTrackIds.add(track.id);
+          await tx.playlistItem.create({
+            data: { playlistId: createdPlaylist.id, trackId: track.id, position: count },
+          });
+          count += 1;
+        }
+        return { playlist: createdPlaylist, importedCount: count };
+      }, { timeout: 60_000, maxWait: 10_000 });
+      playlist = result.playlist;
+      importedCount = result.importedCount;
+    } catch (err) {
+      console.warn(`[discover] user playlist import failed: ${why(err)}`);
+      return reply.code(500).send({ error: 'ایمپورت پلی‌لیست ناموفق بود' });
     }
 
     // Pre-warm first 3 Spotify tracks in background so Play starts immediately
@@ -2741,10 +2962,10 @@ export async function registerDiscoverRoutes(
           const q = `${it.artist} - ${it.title}`;
           const key = q.toLowerCase();
           if (ytSearchIdCache.has(key)) return;
-          const resolved = await resolveSearchMediaWithYtdlp(`${q} official audio`).catch(() => null);
-          if (resolved?.externalId && resolved.streamUrl) {
-            ytSearchIdCache.set(key, resolved.externalId);
-            ytStreamCache.set(resolved.externalId, { url: resolved.streamUrl, exp: Date.now() + 3 * 3600 * 1000 });
+          const resolved = await withYtSlot(req.ip, () => resolveSearchMediaWithYtdlp(`${q} official audio`), { waitMs: 0 }).catch(() => null);
+          if (resolved && resolved !== 'rate-limited' && resolved.externalId && resolved.streamUrl) {
+            cacheSet(ytSearchIdCache, key, resolved.externalId);
+            cacheSet(ytStreamCache, resolved.externalId, { url: resolved.streamUrl, exp: Date.now() + 3 * 3600 * 1000 });
           }
         }),
       );
@@ -2754,26 +2975,34 @@ export async function registerDiscoverRoutes(
   });
 
   /** Admin Broken Link Scanner — checks recent tracks for missing/broken cover or HTTP stream URLs. */
-  app.get('/api/v1/admin/health/broken-links', async (req, reply) => {
+  app.get('/api/v1/admin/health/broken-links', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     if (!(await requirePermission(req, 'sources', 'read'))) {
       return reply.code(403).send({ error: 'forbidden' });
     }
     const recent = await prisma.track.findMany({
+      where: { hiddenFromPublic: false },
       take: 40,
       orderBy: { createdAt: 'desc' },
       select: { id: true, title: true, artistName: true, streamUrl: true, coverUrl: true },
     });
     const broken: Array<{ id: string; title: string; artistName: string; issue: string }> = [];
-    for (const t of recent) {
-      if (!t.streamUrl) {
-        broken.push({ id: t.id, title: t.title, artistName: t.artistName, issue: 'بدون لینک پخش' });
-        continue;
-      }
-      if (/^https?:\/\//i.test(t.streamUrl)) {
-        const ok = await probeStream(t.streamUrl).catch(() => false);
-        if (!ok) broken.push({ id: t.id, title: t.title, artistName: t.artistName, issue: 'لینک پخش خراب' });
-      }
-    }
+    const BAD_LINK_CONCURRENCY = 5;
+    let cursor = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(BAD_LINK_CONCURRENCY, recent.length) }, async () => {
+        while (cursor < recent.length) {
+          const t = recent[cursor++]!;
+          if (!t.streamUrl) {
+            broken.push({ id: t.id, title: t.title, artistName: t.artistName, issue: 'بدون لینک پخش' });
+            continue;
+          }
+          if (/^https?:\/\//i.test(t.streamUrl)) {
+            const ok = await probeStream(t.streamUrl).catch(() => false);
+            if (!ok) broken.push({ id: t.id, title: t.title, artistName: t.artistName, issue: 'لینک پخش خراب' });
+          }
+        }
+      }),
+    );
     return { checked: recent.length, broken };
   });
 
@@ -2782,25 +3011,13 @@ export async function registerDiscoverRoutes(
     if (!(await requirePermission(req, 'sources', 'write'))) {
       return reply.code(403).send({ error: 'forbidden' });
     }
-    const missing = await prisma.track.findMany({
-      where: { OR: [{ coverUrl: '' }, { coverUrl: '/icon.svg' }, { coverUrl: null }] },
-      take: 25,
-      orderBy: { createdAt: 'desc' },
-      select: { id: true, title: true, artistName: true },
-    });
-    let updated = 0;
-    for (const t of missing) {
-      const term = encodeURIComponent(`${t.artistName} ${t.title}`);
-      const r = await undiciFetch(`https://itunes.apple.com/search?term=${term}&entity=song&limit=1`).catch(() => null);
-      if (!r?.ok) continue;
-      const d = (await r.json().catch(() => null)) as { results?: Array<{ artworkUrl100?: string }> } | null;
-      const art = d?.results?.[0]?.artworkUrl100?.replace('100x100bb', '600x600bb');
-      if (art) {
-        await prisma.track.update({ where: { id: t.id }, data: { coverUrl: art } }).catch(() => undefined);
-        updated += 1;
-      }
-    }
-    return { scanned: missing.length, updated };
+    const body = (req.body ?? {}) as { limit?: number } | null;
+    const limit = Math.min(Math.max(Number(body?.limit) || 25, 1), 120);
+    // Delegate to the shared job: it filters quarantined rows, rotates by
+    // coverCheckedAt, mirrors every hit into our own storage and tries the
+    // YouTube/og:image fallbacks before iTunes. Keeps `scanned`/`updated`.
+    const r = await backfillCovers({ limit });
+    return { scanned: r.scanned, updated: r.filled, missed: r.missed, bySource: r.bySource };
   });
 }
 

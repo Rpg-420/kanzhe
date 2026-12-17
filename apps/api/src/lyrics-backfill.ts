@@ -45,6 +45,16 @@ async function fetchPlainLyricsFromOvh(artistName: string, title: string): Promi
 /** Per-process memo of recent misses: key → epoch ms. */
 const recentMisses = new Map<string, number>();
 const MISS_TTL_MS = 24 * 3600_000;
+/** Bound the memo so a long-lived process cannot grow it without limit. */
+export const MAX_RECENT_MISSES = 2000;
+
+function rememberMiss(key: string): void {
+  if (recentMisses.size >= MAX_RECENT_MISSES) {
+    const oldest = recentMisses.keys().next().value;
+    if (oldest !== undefined) recentMisses.delete(oldest);
+  }
+  recentMisses.set(key, Date.now());
+}
 
 function isMissFresh(key: string): boolean {
   const at = recentMisses.get(key);
@@ -79,30 +89,25 @@ export async function backfillLyrics(opts: { limit?: number; concurrency?: numbe
     take: limit * 4,
   });
 
-  // Mark the rows this pass looked at, so the next run starts further down.
-  if (rows.length > 0) {
-    await prisma.track
-      .updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { lyricsCheckedAt: new Date() } })
-      .catch(() => undefined);
-  }
-
   const targets = rows.filter((row) => !isMissFresh(`${row.artistName}::${row.title}`)).slice(0, limit);
   let filled = 0;
   let missed = 0;
   let cursor = 0;
+  const attemptedIds: string[] = [];
 
   await Promise.all(
     Array.from({ length: Math.min(concurrency, targets.length) }, async () => {
       while (cursor < targets.length) {
         const row = targets[cursor++];
         if (!row) continue;
+        attemptedIds.push(row.id);
         const key = `${row.artistName}::${row.title}`;
         try {
           const lrc = await fetchSyncedLyricsFromLrclib(row.artistName, row.title);
           let text = lrc?.syncedLyrics ?? lrc?.plainLyrics ?? null;
           if (!text) text = await fetchPlainLyricsFromOvh(row.artistName, row.title);
           if (!text) {
-            recentMisses.set(key, Date.now());
+            rememberMiss(key);
             missed += 1;
             continue;
           }
@@ -114,6 +119,14 @@ export async function backfillLyrics(opts: { limit?: number; concurrency?: numbe
       }
     }),
   );
+
+  // Stamp only the ids this pass actually attempted, after the work: skipped
+  // fresh misses and rows past the limit keep their old cursor.
+  if (attemptedIds.length > 0) {
+    await prisma.track
+      .updateMany({ where: { id: { in: attemptedIds } }, data: { lyricsCheckedAt: new Date() } })
+      .catch(() => undefined);
+  }
 
   return { scanned: targets.length, filled, missed, finished: rows.length < limit * 4 };
 }

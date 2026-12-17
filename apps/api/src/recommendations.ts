@@ -51,7 +51,7 @@ const TRACK_SELECT = {
 } as const;
 
 async function hydrate(ids: string[]) {
-  const rows = await prisma.track.findMany({ where: { id: { in: ids } }, select: TRACK_SELECT });
+  const rows = await prisma.track.findMany({ where: { id: { in: ids }, hiddenFromPublic: false }, select: TRACK_SELECT });
   const byId = new Map(rows.map((row) => [row.id, row]));
   return ids.map((id) => byId.get(id)).filter((row): row is NonNullable<typeof row> => !!row);
 }
@@ -67,7 +67,7 @@ export async function registerRecommendationRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     // A bogus id answers 404 like the radio endpoints instead of 200 + an empty
     // list, which the client could not tell from "no neighbours yet".
-    const seed = await prisma.track.findUnique({ where: { id }, select: { id: true } });
+    const seed = await prisma.track.findFirst({ where: { id, hiddenFromPublic: false }, select: { id: true } });
     if (!seed) return reply.code(404).send({ error: 'آهنگ یافت نشد.' });
     const limit = clampLimit((req.query as { limit?: string } | undefined)?.limit);
     const recent = await prisma.playEvent.findMany({

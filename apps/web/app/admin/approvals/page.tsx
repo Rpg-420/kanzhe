@@ -45,6 +45,12 @@ interface ApprovalsPayload {
 
 // CONSUMED approvals are historical rows: the gate refuses to replay them.
 const FILTERS = ['PENDING', 'APPROVED', 'REJECTED', 'CONSUMED'] as const;
+const STATUS_LABELS: Record<string, string> = {
+  PENDING: 'در انتظار',
+  APPROVED: 'تأییدشده',
+  REJECTED: 'ردشده',
+  CONSUMED: 'مصرف‌شده',
+};
 const PAGE_SIZE = 25;
 
 function shortId(id: string | null | undefined) {
@@ -79,7 +85,7 @@ export default function ApprovalsPage() {
     setBusy('');
     setMsg(out.ok
       ? tr('msgFormOk', { label: `${action}:${shortId(id)}` })
-      : (out.error ?? tr('error')));
+      : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
@@ -96,7 +102,7 @@ export default function ApprovalsPage() {
             onChange={(e) => { setStatus(e.target.value); setPage(0); }}
             style={{ ...muted, padding: '4px 8px' }}
           >
-            {FILTERS.map((s) => <option key={s} value={s}>{s}</option>)}
+            {FILTERS.map((s) => <option key={s} value={s}>{STATUS_LABELS[s] ?? s}</option>)}
           </select>
         )}
       >
@@ -111,7 +117,7 @@ export default function ApprovalsPage() {
             <caption style={srOnly}>{tr('adminNavApprovals')}</caption>
             <thead>
               <tr>
-                <th scope="col" style={th}>approvalId</th>
+                <th scope="col" style={th}>شناسهٔ تأیید</th>
                 <th scope="col" style={th}>{tr('colType')}</th>
                 <th scope="col" style={th}>{tr('colSource')}</th>
                 <th scope="col" style={th}>{tr('colMessage')}</th>
@@ -133,7 +139,7 @@ export default function ApprovalsPage() {
                   <td style={{ ...td, direction: 'ltr' }}>{shortId(a.requestedBy)}</td>
                   <td style={td}>{dateTime(a.createdAt)}</td>
                   <td style={td}>
-                    {a.status}
+                    {STATUS_LABELS[a.status] ?? a.status}
                     {a.approvedBy && <span style={{ ...muted, display: 'block', direction: 'ltr' }}>{shortId(a.approvedBy)}</span>}
                   </td>
                   <td style={td}>

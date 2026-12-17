@@ -15,7 +15,7 @@ import type { ApiKeyRow } from '../types';
 
 export default function KeysPage() {
   const { t: tr, dateTime } = useLocale();
-  const { canRead, canWrite, setMsg } = useAdmin();
+  const { canRead, canWrite, setMsg, busy, setBusy } = useAdmin();
   const allowed = canRead('keys');
   const res = useResource<{ keys?: ApiKeyRow[] }>(allowed ? '/admin/api-keys' : null);
   const keys = res.data?.keys ?? [];
@@ -31,27 +31,32 @@ export default function KeysPage() {
   }, [newKey]);
 
   async function createApiKey(name: string, scopes: string) {
+    if (busy === 'create') return;
+    setBusy('create');
     setMsg('');
     const out = await adminRequest<{ apiKey?: string }>('/admin/api-keys', {
       method: 'POST',
       body: { name, scopes: scopes.split(',').map((s) => s.trim()).filter(Boolean) },
     });
+    setBusy('');
     if (out.ok) {
       setNewKey(out.data?.apiKey ?? '');
       setMsg(tr('keyCreated'));
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
     res.retry();
   }
 
   async function revokeApiKey(key: ApiKeyRow) {
     if (!window.confirm(tr('confirmRevokeKey', { name: key.name }))) return;
+    setBusy(key.id);
     setMsg('');
     const out = await adminRequest(`/admin/api-keys/${key.id}`, { method: 'DELETE' });
+    setBusy('');
     // This used to report success unconditionally: an admin saw "key revoked"
     // while the key was still live.
-    setMsg(out.ok ? tr('msgKeyRevoked') : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('msgKeyRevoked') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
@@ -71,8 +76,10 @@ export default function KeysPage() {
           {writable && (
             <form onSubmit={(e) => {
               e.preventDefault();
-              const fd = new FormData(e.currentTarget);
-              void createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'tracks:read'));
+              const form = e.currentTarget;
+              const fd = new FormData(form);
+              void createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'tracks:read'))
+                .then(() => form.reset());
             }} style={{ display: 'flex', gap: 8, margin: '10px 0', flexWrap: 'wrap' }}>
               <input name="name" aria-label={tr('keyNamePlaceholder')} placeholder={tr('keyNamePlaceholder')} style={input} required />
               <input name="scopes" list="jm-key-scopes" aria-label={tr('scopesPlaceholder')} placeholder={tr('scopesPlaceholder')} defaultValue="tracks:read" dir="ltr" style={{ ...input, maxWidth: 200 }} />
@@ -84,7 +91,7 @@ export default function KeysPage() {
                 <option value="keys:read" />
                 <option value="webhooks:read" />
               </datalist>
-              <button style={btn}>{tr('createKey')}</button>
+              <button style={btn} disabled={busy === 'create'} data-busy={busy === 'create'}>{tr('createKey')}</button>
             </form>
           )}
                     <div className="adm-table-wrap">
@@ -105,7 +112,7 @@ export default function KeysPage() {
                 <td style={{ ...td, color: k.revokedAt || expired(k) ? 'var(--danger-fg)' : 'var(--accent)' }}>
                   {k.revokedAt ? tr('revokedState') : expired(k) ? expiredLabel : tr('enabled')}
                 </td>
-                <td style={td}>{writable && !k.revokedAt && !expired(k) && <button style={btnGhost} onClick={() => void revokeApiKey(k)}>{tr('revokeAction')}</button>}</td>
+                <td style={td}>{writable && !k.revokedAt && !expired(k) && <button style={btnGhost} disabled={busy === k.id} onClick={() => void revokeApiKey(k)}>{tr('revokeAction')}</button>}</td>
               </tr>
             ))}</tbody>
           </table>

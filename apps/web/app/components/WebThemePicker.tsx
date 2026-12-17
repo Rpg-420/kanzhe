@@ -33,10 +33,41 @@ const PALETTES: Array<{ id: WebPaletteId; color: string; label: string }> =
     color: accentPalettes[id].accent,
   }));
 
-function applyWebTheme(mode: WebThemeMode, palette: WebPaletteId) {
+/** Dispatched whenever the canonical appearance/theme changes. */
+export const WEB_THEME_EVENT = 'jm-web-mode-changed';
+
+/** The appearance stored for this browser, migrating legacy `jm_audio.theme=oled` once. */
+export function readWebThemeMode(): WebThemeMode {
+  try {
+    const saved = localStorage.getItem('jm_web_mode');
+    if (saved === 'dark' || saved === 'oled' || saved === 'light') return saved;
+    const legacy = JSON.parse(localStorage.getItem('jm_audio') || '{}') as { theme?: string };
+    if (legacy?.theme === 'oled') {
+      localStorage.setItem('jm_web_mode', 'oled');
+      return 'oled';
+    }
+    return 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+export function applyWebThemeMode(mode: WebThemeMode) {
   const el = document.documentElement;
   if (mode === 'dark') el.removeAttribute('data-theme');
   else el.setAttribute('data-theme', mode);
+}
+
+/** Persist + apply the canonical mode and tell every listener (player, picker) about it. */
+export function setWebThemeMode(mode: WebThemeMode) {
+  applyWebThemeMode(mode);
+  try { localStorage.setItem('jm_web_mode', mode); } catch { /* storage blocked */ }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(WEB_THEME_EVENT));
+}
+
+function applyWebTheme(mode: WebThemeMode, palette: WebPaletteId) {
+  const el = document.documentElement;
+  applyWebThemeMode(mode);
   el.setAttribute('data-palette', palette);
   // Drop the brand-colour inline override so the palette CSS actually wins.
   el.style.removeProperty('--accent');
@@ -49,18 +80,23 @@ export function WebThemePicker() {
 
   useEffect(() => {
     try {
-      const m = (localStorage.getItem('jm_web_mode') as WebThemeMode | null) ?? 'dark';
+      const m = readWebThemeMode();
       const p = (localStorage.getItem('jm_web_palette') as WebPaletteId | null) ?? 'teal';
       setMode(m);
       setPalette(p);
       applyWebTheme(m, p);
     } catch { /* ignore */ }
+    const sync = () => {
+      try { setMode(readWebThemeMode()); } catch { /* ignore */ }
+    };
+    window.addEventListener(WEB_THEME_EVENT, sync);
+    return () => window.removeEventListener(WEB_THEME_EVENT, sync);
   }, []);
 
   const chooseMode = (next: WebThemeMode) => {
     setMode(next);
+    setWebThemeMode(next);
     applyWebTheme(next, palette);
-    try { localStorage.setItem('jm_web_mode', next); } catch { /* ignore */ }
   };
 
   const choosePalette = (next: WebPaletteId) => {

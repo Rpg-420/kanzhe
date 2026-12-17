@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compareQueuePriority, presenceFresh, rememberLastSeen, toggleQueueVote, getQueueItemVotes, hasUserVoted } from './rooms-ws';
+import {
+  compareQueuePriority,
+  presenceFresh,
+  rememberLastSeen,
+  toggleQueueVote,
+  getQueueItemVotes,
+  getQueueItemVoters,
+  hasUserVoted,
+  clearRoomVotes,
+} from './rooms-ws';
 
 test('presenceFresh honours the TTL and rejects future/unknown sightings', () => {
   assert.equal(presenceFresh(undefined, 1000), false);
@@ -43,6 +52,27 @@ test('toggleQueueVote tracks collaborative party mode votes per item', () => {
   assert.equal(v3.votes, 1);
   assert.equal(v3.voted, false);
   assert.equal(hasUserVoted(item, 'user-1'), false);
+  assert.deepEqual(getQueueItemVoters(item), ['user-2']);
+});
+
+test('clearRoomVotes drops a room vote state by room and by item id', () => {
+  const a = 'clear-a';
+  const b = 'clear-b';
+  const other = 'clear-other';
+  toggleQueueVote(a, 'u1', 'room-1');
+  toggleQueueVote(a, 'u2', 'room-1');
+  toggleQueueVote(b, 'u1', 'room-1');
+  toggleQueueVote(other, 'u1', 'room-2');
+  assert.deepEqual(getQueueItemVoters(a).sort(), ['u1', 'u2']);
+
+  clearRoomVotes('room-1', [b]);
+  assert.equal(getQueueItemVotes(a), 0);
+  assert.equal(getQueueItemVotes(b), 0);
+  assert.equal(hasUserVoted(b, 'u1'), false);
+  assert.equal(getQueueItemVotes(other), 1, 'another room is untouched');
+
+  clearRoomVotes('room-2');
+  assert.equal(getQueueItemVotes(other), 0);
 });
 
 test('party mode orders the queue by votes, and the snapshot head is the advance head', () => {

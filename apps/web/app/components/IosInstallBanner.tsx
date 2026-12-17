@@ -39,7 +39,7 @@ export function IosInstallBanner() {
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 10,
-        boxShadow: '0 10px 30px rgba(0,0,0,.35)',
+        boxShadow: 'var(--shadow-card)',
         fontSize: 12.5,
       }}
     >

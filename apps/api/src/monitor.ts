@@ -71,7 +71,6 @@ export async function runMonitor(opts: { always?: boolean } = {}): Promise<Monit
     //    unplayed tracks was the wrong signal — fresh imports are legitimately
     //    unplayed — so probe the hop itself.
     const relayUrl = (process.env.EU_RELAY_URL ?? '').trim().replace(/\/relay\/?$/, '');
-    const relaySecret = (process.env.EU_RELAY_SECRET ?? '').trim();
     if (relayUrl) {
       try {
         const started = Date.now();
@@ -82,7 +81,6 @@ export async function runMonitor(opts: { always?: boolean } = {}): Promise<Monit
       } catch {
         problems.push('رلهٔ اروپا پاسخ نمی‌دهد');
       }
-      void relaySecret;
     }
   }
 

@@ -14,7 +14,7 @@ import { useLocale } from './i18n';
 import { usePlayer } from './player';
 import { useDialog } from './use-dialog';
 import { api } from './api';
-import { IconEdit, IconHeadphones, IconHome, IconSettings, IconSparkles, IconUser, type IconProps } from './components/Icons';
+import { IconEdit, IconHeadphones, IconHome, IconPlay, IconSettings, IconSparkles, IconUser, type IconProps } from './components/Icons';
 
 interface PageEntry {
   href: string;
@@ -238,7 +238,7 @@ export function CommandPalette() {
                       onClick={() => run({ kind: 'track', track })}
                       className="jm-cmd-row"
                     >
-                      <span className="jm-cmd-glyph" aria-hidden="true">▶</span>
+                      <span className="jm-cmd-glyph" aria-hidden="true"><IconPlay size={14} /></span>
                       <span className="jm-cmd-main">
                         <span className="jm-cmd-title">{track.title}</span>
                         <span className="jm-cmd-sub">{track.artistName}</span>
@@ -323,7 +323,7 @@ const backdrop: React.CSSProperties = {
   position: 'fixed',
   inset: 0,
   zIndex: 200,
-  background: 'rgba(0, 0, 0, 0.55)',
+  background: 'color-mix(in srgb, var(--bg) 75%, transparent)',
   display: 'flex',
   alignItems: 'flex-start',
   justifyContent: 'center',
@@ -336,7 +336,7 @@ const dialog: React.CSSProperties = {
   background: 'var(--card)',
   border: '1px solid var(--border)',
   borderRadius: 12,
-  boxShadow: '0 24px 64px rgba(0, 0, 0, 0.45)',
+  boxShadow: 'var(--shadow-card)',
   overflow: 'hidden',
 };
 const inputStyle: React.CSSProperties = {

@@ -59,8 +59,11 @@ function cachedNumberFormat(locale: Locale, options?: Intl.NumberFormatOptions):
   const cached = numberFormats.get(key);
   if (cached) return cached;
   if (numberFormats.size >= FORMAT_CACHE_LIMIT) numberFormats.clear();
+  // Grouping is ON by default: User rules §3 require the «٬» separator for
+  // user-facing counts. Callers that format an identifier/year pass
+  // `useGrouping: false` explicitly.
   const formatter = new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US', {
-    useGrouping: false,
+    useGrouping: true,
     ...options,
   });
   numberFormats.set(key, formatter);
@@ -72,7 +75,9 @@ function cachedDateFormat(locale: Locale, options: Intl.DateTimeFormatOptions): 
   const cached = dateFormats.get(key);
   if (cached) return cached;
   if (dateFormats.size >= FORMAT_CACHE_LIMIT) dateFormats.clear();
-  const formatter = new Intl.DateTimeFormat(localeTag(locale), options);
+  // UI dates are pinned to Asia/Tehran (docs/PERSIAN-UI-RULES.md §3): the
+  // server and a browser abroad must render the same calendar day.
+  const formatter = new Intl.DateTimeFormat(localeTag(locale), { timeZone: 'Asia/Tehran', ...options });
   dateFormats.set(key, formatter);
   return formatter;
 }
@@ -103,7 +108,7 @@ export function formatDate(
   options: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit' },
 ): string {
   const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
+  if (Number.isNaN(date.getTime())) return locale === 'fa' ? 'تاریخ نامعتبر' : 'Invalid date';
   return cachedDateFormat(locale, options).format(date);
 }
 

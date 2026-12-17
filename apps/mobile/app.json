@@ -20,10 +20,13 @@
       "backgroundColor": "#0b0d10"
     },
     "assetBundlePatterns": [
-      "**/*"
+      "assets/fonts/*",
+      "assets/icon.png",
+      "assets/splash.png",
+      "assets/adaptive-icon.png"
     ],
     "android": {
-      "package": "ir.jamiomusic.mobile",
+      "package": "ir.kanzhe.app",
       "versionCode": 107,
       "permissions": [
         "FOREGROUND_SERVICE",

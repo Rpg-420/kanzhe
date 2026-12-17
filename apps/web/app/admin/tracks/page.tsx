@@ -62,12 +62,15 @@ function EnrichPanel() {
   const [trackId, setTrackId] = useState('');
   const [preview, setPreview] = useState<EnrichData | null>(null);
   const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
 
   async function run(apply: boolean) {
-    if (!trackId.trim()) return;
+    if (!trackId.trim() || busy) return;
+    setBusy(true);
     const res = await adminRequest<EnrichData>(`/admin/tracks/${encodeURIComponent(trackId.trim())}/enrich`, {
       method: 'POST', body: { apply },
     });
+    setBusy(false);
     if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
     setPreview(res.data);
     setMsg(apply
@@ -81,8 +84,8 @@ function EnrichPanel() {
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
         <input aria-label="trackId" placeholder="trackId" value={trackId}
           onChange={(e) => setTrackId(e.target.value)} style={input} dir="ltr" />
-        <button style={btnGhost} onClick={() => void run(false)}>Preview</button>
-        <button style={btnGhost} disabled={!preview?.found || preview?.applied === true}
+        <button type="button" style={btnGhost} disabled={busy} onClick={() => void run(false)}>Preview</button>
+        <button type="button" style={btnGhost} disabled={busy || !preview?.found || preview?.applied === true}
           onClick={() => void run(true)}>{tr('save')}</button>
       </div>
       {preview?.found && (
@@ -114,6 +117,8 @@ export default function TracksPage() {
   const [bulkYear, setBulkYear] = useState('');
   const [autoFixResult, setAutoFixResult] = useState<string | null>(null);
   const [filters, setFilters] = useState<SavedFilters>(DEFAULT_FILTERS);
+  /** Bumped on every search result so editors remount with the fresh row. */
+  const [editVersion, setEditVersion] = useState(0);
 
   async function runAutoFixMetadata() {
     setBusy('auto-fix');
@@ -178,7 +183,6 @@ export default function TracksPage() {
   const visiblePageCount = Math.max(1, Math.ceil(visible.length / VISIBLE_PAGE_SIZE));
   const currentVisiblePage = Math.min(visiblePage, visiblePageCount - 1);
   const pageRows = visible.slice(currentVisiblePage * VISIBLE_PAGE_SIZE, (currentVisiblePage + 1) * VISIBLE_PAGE_SIZE);
-  const hasFilters = filters.source !== '' || filters.genre !== '' || filters.featured !== 'all';
   const selectedCount = [...selected].filter((id) => editList.some((t) => t.id === id)).length;
   const allVisibleSelected = visible.length > 0 && visible.every((t) => selected.has(t.id));
 
@@ -223,6 +227,7 @@ export default function TracksPage() {
       return;
     }
     setEditList((out.data?.tracks ?? []) as BulkTrackRow[]);
+    setEditVersion((v) => v + 1);
   }
 
   async function restoreTrack(id: string) {
@@ -262,8 +267,9 @@ export default function TracksPage() {
       return;
     }
     const ignored = out.data?.ignored ?? [];
-    setMsg(`${success} (${num(out.data?.updated ?? ids.length)})${ignored.length ? ` — ${ignored.join(', ')}` : ''}`);
+    const successMsg = `${success} (${num(out.data?.updated ?? ids.length)})${ignored.length ? ` — ${ignored.join(', ')}` : ''}`;
     await findTracks(lastQuery);
+    setMsg(successMsg);
   }
 
   /** Echo the retained approval or legacy token for the exact selected id set. */
@@ -291,7 +297,8 @@ export default function TracksPage() {
       }
       setApprovalId(proposedId);
       setConfirmToken('');
-      setMsg(tr('approvalDeletePending', { id: proposedId, status: out.data.status ?? 'PENDING' }));
+      const proposedStatus = (out.data.status ?? 'PENDING') === 'PENDING' ? 'در انتظار' : (out.data.status ?? '');
+      setMsg(tr('approvalDeletePending', { id: proposedId, status: proposedStatus }));
       return;
     }
     if (out.data?.requiresConfirmation) {
@@ -310,32 +317,39 @@ export default function TracksPage() {
   }
 
   function exportCsv() {
-    const ids = selectedCount > 0 ? [...selected] : (hasFilters ? visible.map((t) => t.id) : []);
-    const suffix = ids.length ? `?ids=${encodeURIComponent(ids.join(','))}` : '';
+    const selectedVisibleIds = visible.filter((t) => selected.has(t.id)).map((t) => t.id);
+    const ids = selectedVisibleIds.length > 0 ? selectedVisibleIds : visible.map((t) => t.id);
+    if (ids.length === 0) {
+      setMsg(tr('noResults'), 'error');
+      return;
+    }
+    const suffix = `?ids=${encodeURIComponent(ids.join(','))}`;
     void adminDownload(`/admin/tracks/export-csv${suffix}`, `jamio-tracks-${new Date().toISOString().slice(0, 10)}.csv`)
-      .then((ok) => { if (!ok) setMsg(tr('msgExportFailed')); });
+      .then((ok) => { if (!ok) setMsg(tr('msgExportFailed'), 'error'); });
   }
 
   return (
     <AdminGate allow={allowed}>
       {(canIngest || canEdit) && (
         <AdminSection title={tr('ingestTitle')}>
-          {canIngest && (
-            <>
-              <div className="jm-cols-2">
-                <AdminPostForm path="/tracks/import-url" label={tr('addByUrl')}
-                  fields={[{ name: 'title', ph: tr('fieldTitle') }, { name: 'artistName', ph: tr('fieldArtist') }, { name: 'streamUrl', ph: tr('fieldStreamUrl') }]} />
-                <AdminPostForm path="/admin/import-dir" label={tr('importDir')}
-                  fields={[{ name: 'dir', ph: tr('fieldDir') }]} />
-              </div>
-              <DesktopImport />
-              {canEdit && <EnrichPanel />}
-            </>
-          )}
+          <div className="jm-cols-2">
+            {canEdit && (
+              <AdminPostForm path="/tracks/import-url" label={tr('addByUrl')}
+                fields={[{ name: 'title', ph: tr('fieldTitle') }, { name: 'artistName', ph: tr('fieldArtist') }, { name: 'streamUrl', ph: tr('fieldStreamUrl') }]} />
+            )}
+            {canIngest && (
+              <AdminPostForm path="/admin/import-dir" label={tr('importDir')}
+                fields={[{ name: 'dir', ph: tr('fieldDir') }]} />
+            )}
+          </div>
+          {canIngest && <DesktopImport />}
           {canEdit && (
-            <button style={{ ...btnGhost, marginTop: 10 }} onClick={() => void genAutoPlaylists()} disabled={busy === 'gen'}>
-              {busy === 'gen' ? '…' : tr('generatePlaylists')}
-            </button>
+            <>
+              <EnrichPanel />
+              <button style={{ ...btnGhost, marginTop: 10 }} onClick={() => void genAutoPlaylists()} disabled={busy === 'gen'}>
+                {busy === 'gen' ? '…' : tr('generatePlaylists')}
+              </button>
+            </>
           )}
         </AdminSection>
       )}
@@ -401,10 +415,17 @@ export default function TracksPage() {
               <input aria-label="releaseYear" placeholder="releaseYear" value={bulkYear}
                 onChange={(e) => setBulkYear(e.target.value)} style={input} dir="ltr" />
               <button style={btnGhost} disabled={selectedCount === 0 || busy === 'bulk' || (!bulkGenre.trim() && !bulkYear.trim())}
-                onClick={() => void bulkPatch({
-                  ...(bulkGenre.trim() ? { genre: bulkGenre.trim() } : {}),
-                  ...(bulkYear.trim() ? { releaseYear: Number(bulkYear) } : {}),
-                }, tr('msgFlagUpdated', { key: 'genre/releaseYear' }))}>{tr('save')}</button>
+                onClick={() => {
+                  const yearRaw = bulkYear.trim();
+                  if (yearRaw && (!/^\d{4}$/.test(yearRaw) || Number(yearRaw) < 1000 || Number(yearRaw) > 2100)) {
+                    setMsg(tr('releaseYearInvalid'), 'error');
+                    return;
+                  }
+                  void bulkPatch({
+                    ...(bulkGenre.trim() ? { genre: bulkGenre.trim() } : {}),
+                    ...(yearRaw ? { releaseYear: Number(yearRaw) } : {}),
+                  }, tr('msgFlagUpdated', { key: 'genre/releaseYear' }));
+                }}>{tr('save')}</button>
               <button style={{ ...btnGhost, color: 'var(--danger-fg)' }} disabled={selectedCount === 0 || busy === 'bulk'}
                 onClick={() => void bulkDelete()}>
                 {approvalId ? tr('retryAction') : confirmToken
@@ -425,7 +446,7 @@ export default function TracksPage() {
                 <label style={{ display: 'flex', alignItems: 'center', paddingTop: 14 }}>
                   <input type="checkbox" checked={selected.has(track.id)} onChange={() => toggleRow(track.id)} aria-label={`${tr('edit')}: ${track.title}`} />
                 </label>
-                <TrackEditor t={track} />
+                <TrackEditor key={`${track.id}:${editVersion}`} t={track} />
               </div>
             ))}
             {searched && visible.length === 0 && (

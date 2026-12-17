@@ -6,11 +6,27 @@
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { getConfigFlag } from './config';
-import { buildMonthlyRecap, formatRecapMessage, type RecapEvent } from './telegram-recap';
-import { monthKey, startOfMonth } from './metrics-detail';
+import {
+  buildMonthlyRecap,
+  formatRecapMessage,
+  monthWindow,
+  yearMonthKey,
+  type RecapEvent,
+} from './telegram-recap';
 
 export const RECAP_FLAG = 'monthlyRecapEnabled';
 export const TELEGRAM_SEND_URL = 'https://api.telegram.org';
+/** Links fetched per page while walking the whole Telegram link table. */
+export const RECAP_LINK_PAGE = 500;
+/** Parallel sends per batch — a dead/blocked chat must not stall the rest. */
+export const RECAP_SEND_BATCH = 5;
+/** Per-message send timeout. */
+export const RECAP_SEND_TIMEOUT_MS = 5_000;
+/** A `sending:` claim older than this is considered abandoned by a crashed replica. */
+export const RECAP_STALE_CLAIM_MS = 10 * 60 * 1000;
+/** Upper bound on PlayEvent rows read per user batch. */
+export const RECAP_EVENT_LIMIT = 20_000;
+const USER_BATCH = 200;
 
 export function recapSentKey(month: string): string {
   return `recap.sent.${month}`;
@@ -22,28 +38,154 @@ export function truncateMessage(text: string, max = 4000): string {
 }
 
 export interface RecapWindow {
-  /** Local-calendar month key, `YYYY-MM`. */
+  /** Local-calendar month key, `YYYY-MM` (Tehran). */
   month: string;
-  /** Local midnight on the 1st of that month. */
+  /** Local midnight on the 1st of that month (Tehran). */
   start: Date;
   /** Local midnight on the 1st of the next month (exclusive). */
   end: Date;
 }
 
 /**
- * The month a recap covers, on the listeners' calendar. The builder used to derive
- * it from `getUTC*`, whose boundary falls at 03:30 Tehran time: a play after local
- * midnight on the 1st was counted in the previous month's recap, or dropped.
+ * The month a recap covers, on the listeners' calendar (Asia/Tehran). The
+ * builder and the window use the same `monthWindow` definition so a play just
+ * after local midnight on the 1st is never counted in the previous month.
  */
 export function recapMonthWindow(now: Date = new Date()): RecapWindow {
-  const start = startOfMonth(now);
-  return { month: monthKey(now), start, end: new Date(start.getFullYear(), start.getMonth() + 1, 1) };
+  const month = yearMonthKey(now);
+  const win = monthWindow(month);
+  if (!win) throw new Error(`invalid recap month key: ${month}`);
+  return { month: win.month, start: win.start, end: win.end };
 }
 
 export interface RecapPushResult {
   sent: number;
   skipped: boolean;
   month?: string;
+}
+
+/** Walk every Telegram link in cursor pages (never silently stop at 500). */
+async function allTelegramLinks(): Promise<Array<{ chatId: string; userId: string }>> {
+  const rows: Array<{ chatId: string; userId: string }> = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const page: Array<{ chatId: string; userId: string }> = await prisma.telegramLink.findMany({
+      select: { chatId: true, userId: true },
+      orderBy: { chatId: 'asc' },
+      take: RECAP_LINK_PAGE,
+      ...(cursor ? { cursor: { chatId: cursor }, skip: 1 } : {}),
+    });
+    rows.push(...page);
+    if (page.length < RECAP_LINK_PAGE) break;
+    const last: string | undefined = page[page.length - 1]?.chatId;
+    if (!last || last === cursor) break;
+    cursor = last;
+  }
+  return rows;
+}
+
+/**
+ * Build one recap per linked user from that user's own plays (never a shared
+ * "public" recap), querying in bounded user chunks.
+ */
+async function recapsByUser(
+  userIds: readonly string[],
+  start: Date,
+  end: Date,
+  monthKey: string,
+): Promise<Map<string, string>> {
+  const texts = new Map<string, string>();
+  for (let i = 0; i < userIds.length; i += USER_BATCH) {
+    const chunk = userIds.slice(i, i + USER_BATCH);
+    const rows = await prisma.playEvent.findMany({
+      where: { userId: { in: chunk }, playedAt: { gte: start, lt: end } },
+      select: {
+        userId: true,
+        trackId: true,
+        playedAt: true,
+        track: { select: { title: true, artistName: true, duration: true } },
+      },
+      take: RECAP_EVENT_LIMIT,
+      orderBy: { playedAt: 'desc' },
+    });
+    const grouped = new Map<string, RecapEvent[]>();
+    for (const row of rows) {
+      if (!row.userId) continue;
+      const list = grouped.get(row.userId) ?? [];
+      list.push({
+        trackId: row.trackId,
+        playedAt: row.playedAt,
+        title: row.track.title,
+        artistName: row.track.artistName,
+        durationSeconds: row.track.duration,
+      });
+      grouped.set(row.userId, list);
+    }
+    for (const userId of chunk) {
+      const events = grouped.get(userId);
+      if (!events || events.length === 0) continue;
+      const recap = buildMonthlyRecap(events, { monthKey });
+      if (!recap) continue;
+      const text = truncateMessage(formatRecapMessage(recap));
+      if (text) texts.set(userId, text);
+    }
+  }
+  return texts;
+}
+
+/**
+ * Atomically claim this month's delivery. A unique Config insert is the
+ * cross-replica lock; an abandoned `sending:` claim is reclaimed only after it
+ * goes stale, and only with a conditional update so two reclaimers cannot both
+ * win.
+ */
+export async function claimRecapMonth(month: string, now = Date.now()): Promise<string | null> {
+  const key = recapSentKey(month);
+  const claim = `sending:${crypto.randomUUID()}`;
+  try {
+    await prisma.config.create({ data: { key, value: claim } });
+    return claim;
+  } catch (err) {
+    if ((err as { code?: string }).code !== 'P2002') throw err;
+    const existing = await prisma.config.findUnique({
+      where: { key },
+      select: { value: true, updatedAt: true },
+    });
+    if (!existing || !existing.value.startsWith('sending:')) return null;
+    const staleBefore = new Date(now - RECAP_STALE_CLAIM_MS);
+    if (!existing.updatedAt || existing.updatedAt.getTime() >= staleBefore.getTime()) return null;
+    const res = await prisma.config.updateMany({
+      where: { key, value: existing.value, updatedAt: { lt: staleBefore } },
+      data: { value: claim },
+    });
+    return res.count > 0 ? claim : null;
+  }
+}
+
+/** Send in batches of RECAP_SEND_BATCH with a short per-request timeout. */
+async function sendRecaps(token: string, items: Array<{ chatId: string; text: string }>): Promise<number> {
+  let sent = 0;
+  for (let i = 0; i < items.length; i += RECAP_SEND_BATCH) {
+    const batch = items.slice(i, i + RECAP_SEND_BATCH);
+    const results = await Promise.all(batch.map(async (item) => {
+      try {
+        // The bot token stays in the URL and never in a log line or error body.
+        const response = await fetch(`${TELEGRAM_SEND_URL}/bot${token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ chat_id: item.chatId, text: item.text }),
+          signal: AbortSignal.timeout(RECAP_SEND_TIMEOUT_MS),
+        });
+        return response.ok;
+      } catch {
+        // One dead chat must not stop the others; the month is only marked once
+        // at least one delivery succeeded.
+        return false;
+      }
+    }));
+    sent += results.filter(Boolean).length;
+  }
+  return sent;
 }
 
 export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPushResult> {
@@ -54,55 +196,27 @@ export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPu
   const { month, start, end } = recapMonthWindow(now);
   const key = recapSentKey(month);
 
-  const links = await prisma.telegramLink.findMany({ select: { chatId: true }, take: 500 });
+  const links = await allTelegramLinks();
   if (links.length === 0) return { sent: 0, skipped: true, month };
 
-  const rows = await prisma.playEvent.findMany({
-    where: { playedAt: { gte: start, lt: end } },
-    select: {
-      trackId: true, playedAt: true,
-      track: { select: { title: true, artistName: true, duration: true } },
-    },
-    take: 20_000,
-    orderBy: { playedAt: 'desc' },
+  const userIds = [...new Set(links.map((link) => link.userId))];
+  const texts = await recapsByUser(userIds, start, end, month);
+  const pending = links.flatMap((link) => {
+    const text = texts.get(link.userId);
+    return text ? [{ chatId: link.chatId, text }] : [];
   });
-  const events: RecapEvent[] = rows.map((row) => ({
-    trackId: row.trackId,
-    playedAt: row.playedAt,
-    title: row.track.title,
-    artistName: row.track.artistName,
-    durationSeconds: row.track.duration,
-  }));
-  const recap = buildMonthlyRecap(events, { month: start });
-  if (!recap) return { sent: 0, skipped: true, month };
-  const text = truncateMessage(formatRecapMessage(recap));
-  if (!text) return { sent: 0, skipped: true, month };
+  if (pending.length === 0) return { sent: 0, skipped: true, month };
 
-  // A unique Config insert is the atomic cross-replica delivery claim. Do this
-  // only after a real message exists so empty months do not leave a sent marker.
-  const claim = `sending:${crypto.randomUUID()}`;
-  try {
-    await prisma.config.create({ data: { key, value: claim } });
-  } catch (err) {
-    if ((err as { code?: string }).code === 'P2002') return { sent: 0, skipped: true, month };
-    throw err;
-  }
+  // Claim only after a real message exists so empty months do not leave a marker.
+  const claim = await claimRecapMonth(month, now.getTime());
+  if (!claim) return { sent: 0, skipped: true, month };
 
   let sent = 0;
-  for (const link of links) {
-    try {
-      // The bot token stays in the URL and never in a log line or error body.
-      const response = await fetch(`${TELEGRAM_SEND_URL}/bot${token}/sendMessage`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ chat_id: link.chatId, text }),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (response.ok) sent += 1;
-    } catch {
-      // One dead chat must not stop the others; the month is only marked once
-      // at least one delivery succeeded.
-    }
+  try {
+    sent = await sendRecaps(token, pending);
+  } catch (err) {
+    await prisma.config.deleteMany({ where: { key, value: claim } }).catch(() => undefined);
+    throw err;
   }
   if (sent > 0) {
     await prisma.config.updateMany({ where: { key, value: claim }, data: { value: new Date().toISOString() } });

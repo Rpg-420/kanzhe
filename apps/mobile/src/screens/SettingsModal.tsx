@@ -145,7 +145,6 @@ export function SettingsModal({
   visible,
   onClose,
   me,
-  isAdmin,
   onChangeServer,
   onLogout,
 }: SettingsModalProps) {
@@ -166,8 +165,10 @@ export function SettingsModal({
   const checkForUpdate = async () => {
     setCheckingUpdate(true);
     setUpdateUrl(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const res = await fetch(apiUrl('/api/v1/app/version'));
+      const res = await fetch(apiUrl('/api/v1/app/version'), { signal: controller.signal });
       if (!res.ok) throw new Error('status');
       const data = await res.json() as { android?: { versionCode?: number; versionName?: string; downloadUrl?: string; releaseNotes?: string } };
       const remote = data?.android;
@@ -188,6 +189,7 @@ export function SettingsModal({
     } catch {
       setStatusNotice(fa ? 'بررسی بروزرسانی ناموفق بود.' : 'Could not check for updates.');
     } finally {
+      clearTimeout(timer);
       setCheckingUpdate(false);
     }
   };
@@ -755,20 +757,16 @@ export function SettingsModal({
                 </Text>
               </Pressable>
             ) : null}
-            {isAdmin ? (
-              <>
-                <View style={styles.divider} />
-                <Pressable
-                  onPress={() => { onClose(); onChangeServer(); }}
-                  style={[styles.actionRow, { flexDirection: rowDir }]}
-                  accessibilityRole="button"
-                  accessibilityLabel={fa ? 'تغییر آدرس سرور' : 'Change Server URL'}
-                >
-                  <Ionicons name="server-outline" size={18} color={theme.fg} />
-                  <Text style={[styles.actionText, { textAlign: alignStart }]}>{fa ? 'تغییر آدرس سرور' : 'Change Server URL'}</Text>
-                </Pressable>
-              </>
-            ) : null}
+            <View style={styles.divider} />
+            <Pressable
+              onPress={() => { onClose(); onChangeServer(); }}
+              style={[styles.actionRow, { flexDirection: rowDir }]}
+              accessibilityRole="button"
+              accessibilityLabel={fa ? 'تغییر آدرس سرور' : 'Change Server URL'}
+            >
+              <Ionicons name="server-outline" size={18} color={theme.fg} />
+              <Text style={[styles.actionText, { textAlign: alignStart }]}>{fa ? 'تغییر آدرس سرور' : 'Change Server URL'}</Text>
+            </Pressable>
             {me && (
               <>
                 <View style={styles.divider} />

@@ -26,7 +26,7 @@ export async function generateAutoPlaylist(kind: AutoKind): Promise<{ kind: Auto
   const since = new Date(Date.now() - WINDOW_DAYS[kind] * 86_400_000);
   const grouped = await prisma.playEvent.groupBy({
     by: ['trackId'],
-    where: { playedAt: { gte: since } },
+    where: { playedAt: { gte: since }, track: { hiddenFromPublic: false } },
     _count: { trackId: true },
     orderBy: { _count: { trackId: 'desc' } },
     take: LIMIT,
@@ -107,45 +107,52 @@ export async function generateSmartCatalogPlaylists() {
     (await prisma.user.findFirst({ orderBy: { createdAt: 'asc' } }));
   if (!owner) return [];
 
-  const allTracks = await prisma.track.findMany({
-    where: { hiddenFromPublic: false },
-    select: { id: true, title: true, artistName: true, genre: true, searchText: true, createdAt: true },
-    orderBy: { createdAt: 'desc' },
-    take: 500,
-  });
-  if (allTracks.length === 0) return [];
-
   const results: Array<{ kind: string; title: string; trackCount: number }> = [];
 
+  // Mood rails: match keywords in the database so the whole catalogue is
+  // searchable, instead of only the 500 newest imports.
   for (const mood of SMART_MOODS) {
-    const matched = allTracks
-      .filter((t) => {
-        const hay = `${t.title} ${t.artistName} ${t.genre ?? ''} ${t.searchText ?? ''}`.toLowerCase();
-        return mood.keywords.some((kw) => hay.includes(kw));
-      })
-      .slice(0, 20)
-      .map((t) => t.id);
+    const matched = (await prisma.track.findMany({
+      where: {
+        hiddenFromPublic: false,
+        OR: mood.keywords.flatMap((kw) => [
+          { title: { contains: kw, mode: 'insensitive' as const } },
+          { artistName: { contains: kw, mode: 'insensitive' as const } },
+          { genre: { contains: kw, mode: 'insensitive' as const } },
+          { searchText: { contains: kw } },
+        ]),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+      select: { id: true },
+    })).map((t) => t.id);
     if (matched.length >= 2) {
       const saved = await upsertAutoPlaylist(owner.id, mood.kind, mood.title, matched);
       if (saved) results.push(saved);
     }
   }
 
-  // Top genres from catalog
-  // Eight rails of forty: with a catalogue of thousands the top four genres of
-  // twenty tracks each showed less than one percent of what is in the library.
-  const byGenre = new Map<string, string[]>();
-  for (const t of allTracks) {
-    const g = t.genre?.trim();
-    if (!g) continue;
-    const list = byGenre.get(g) ?? [];
-    if (list.length < 40) {
-      list.push(t.id);
-      byGenre.set(g, list);
-    }
+  // Top genres counted in Postgres, then hydrated per genre (40 tracks each)
+  // rather than sampled from one 500-row page.
+  const genreCounts = await prisma.track.groupBy({
+    by: ['genre'],
+    where: { hiddenFromPublic: false, genre: { not: null } },
+    _count: { id: true },
+    orderBy: { _count: { id: 'desc' } },
+    take: 8,
+  });
+  const topGenres: string[] = [];
+  for (const row of genreCounts) {
+    const name = row.genre?.trim();
+    if (name) topGenres.push(name);
   }
-  const topGenres = [...byGenre.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 8);
-  for (const [genre, ids] of topGenres) {
+  for (const genre of topGenres) {
+    const ids = (await prisma.track.findMany({
+      where: { hiddenFromPublic: false, genre },
+      orderBy: { createdAt: 'desc' },
+      take: 40,
+      select: { id: true },
+    })).map((t) => t.id);
     if (ids.length >= 2) {
       const kind = `genre_${genre.toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]+/g, '_')}`;
       const saved = await upsertAutoPlaylist(owner.id, kind, `برترین‌های سبک ${genre}`, ids);
@@ -153,16 +160,23 @@ export async function generateSmartCatalogPlaylists() {
     }
   }
 
+  const recentTracks = await prisma.track.findMany({
+    where: { hiddenFromPublic: false },
+    orderBy: { createdAt: 'desc' },
+    take: 20,
+    select: { id: true },
+  });
+
   // Time-of-day dynamic mix (Morning / Afternoon / Night)
   const hour = new Date().getHours();
   const dailyTitle =
     hour < 12 ? 'میکس صبحگاهی (هوشمند)' : hour < 18 ? 'میکس عصرگاهی (هوشمند)' : 'میکس شبانه (هوشمند)';
-  const dailyIds = allTracks.slice(0, 15).map((t) => t.id);
+  const dailyIds = recentTracks.slice(0, 15).map((t) => t.id);
   const dailySaved = await upsertAutoPlaylist(owner.id, 'daily_mix', dailyTitle, dailyIds);
   if (dailySaved) results.push(dailySaved);
 
   // Fallback general mix if catalog has tracks
-  const recentIds = allTracks.slice(0, 20).map((t) => t.id);
+  const recentIds = recentTracks.map((t) => t.id);
   const recentSaved = await upsertAutoPlaylist(owner.id, 'fresh_drops', 'تازه‌های برگزیده آرشیو', recentIds);
   if (recentSaved) results.push(recentSaved);
 

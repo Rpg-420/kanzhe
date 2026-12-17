@@ -7,7 +7,7 @@
  * never calls playTrack on a guessed URL. Playback speed is owned by the shared
  * player, so the speed control writes straight to `player.setRate(rate)`.
  */
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { api } from '../api';
@@ -15,6 +15,8 @@ import { usePlayer, type PlayerTrack } from '../player';
 import { storageGet } from '../storage';
 import { LocaleToggle, useLocale } from '../i18n';
 import { IconPlay } from '../components/Icons';
+import { ResourceMessage } from '../resource-state';
+import { resourceStatusOf, type ResourceStatus } from '../use-resource';
 
 interface Show {
   id: string;
@@ -49,11 +51,29 @@ interface PlayData {
 /** The four speeds the UI offers; all inside the API's 0.75–2 validator range. */
 const SPEEDS = [1, 1.25, 1.5, 2] as const;
 
+/** Raw feed identifiers are machine values; show a readable label instead. */
+const SOURCE_LABELS: Record<string, { fa: string; en: string }> = {
+  rss: { fa: 'خوراک RSS', en: 'RSS feed' },
+  itunes: { fa: 'اپل پادکست', en: 'Apple Podcasts' },
+  spotify: { fa: 'اسپاتیفای', en: 'Spotify' },
+  soundcloud: { fa: 'ساندکلود', en: 'SoundCloud' },
+  youtube: { fa: 'یوتیوب', en: 'YouTube' },
+  manual: { fa: 'دستی', en: 'Manual' },
+};
+function sourceLabel(source: string, locale: 'fa' | 'en'): string {
+  const entry = SOURCE_LABELS[source.trim().toLowerCase()];
+  return entry ? entry[locale] : source;
+}
+
 export default function PodcastsPage() {
   const { playTrack, setRate } = usePlayer();
-  const { t: tr, num, date } = useLocale();
+  const { locale, t: tr, num, date } = useLocale();
   const [token, setToken] = useState<string | null>(null);
+  const [tokenReady, setTokenReady] = useState(false);
   const [shows, setShows] = useState<Show[]>([]);
+  const [showsStatus, setShowsStatus] = useState<ResourceStatus>('loading');
+  const [showsError, setShowsError] = useState<string | null>(null);
+  const [showsNonce, setShowsNonce] = useState(0);
   const [subscribed, setSubscribed] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<Show | null>(null);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
@@ -62,22 +82,48 @@ export default function PodcastsPage() {
   const [msg, setMsg] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  const [episodesStatus, setEpisodesStatus] = useState<ResourceStatus>('idle');
+  const [episodesError, setEpisodesError] = useState<string | null>(null);
+  const episodesSeq = useRef(0);
 
-  useEffect(() => { setToken(storageGet('jm_token')); }, []);
+  useEffect(() => {
+    const sync = () => {
+      setToken(storageGet('jm_token'));
+      setTokenReady(true);
+    };
+    sync();
+    window.addEventListener('jm-auth-changed', sync);
+    return () => window.removeEventListener('jm-auth-changed', sync);
+  }, []);
 
   // The shared player owns the actual audio rate; this page only chooses it.
-  useEffect(() => { setRate(speed); }, [setRate, speed]);
+  // Reset on leave so a 1.5× podcast session never leaks into music playback.
+  // Keep the setter in a ref: its identity may change per provider render and
+  // must not tear down/re-run this effect (which would reset the rate mid-show).
+  const setRateRef = useRef(setRate);
+  setRateRef.current = setRate;
+  useEffect(() => { setRateRef.current(speed); }, [speed]);
+  useEffect(() => () => { setRateRef.current(1); }, []);
 
   useEffect(() => {
     let cancelled = false;
+    setShowsStatus('loading');
+    setShowsError(null);
     void api.get<{ shows: Show[] }>('/podcasts').then((res) => {
       if (cancelled) return;
-      if (res.ok && res.data) setShows(res.data.shows ?? []);
-      else setMsg(res.error ?? tr('errLoad'));
+      if (res.ok && res.data) {
+        setShows(res.data.shows ?? []);
+        setShowsStatus('ok');
+        setShowsError(null);
+      } else {
+        setShows([]);
+        setShowsStatus(resourceStatusOf(res.status));
+        setShowsError(res.error ?? tr('errLoad'));
+      }
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [tr]);
+  }, [tr, showsNonce]);
 
   useEffect(() => {
     if (!token) return;
@@ -90,15 +136,23 @@ export default function PodcastsPage() {
   }, [token]);
 
   const loadEpisodes = async (show: Show) => {
+    const seq = episodesSeq.current + 1;
+    episodesSeq.current = seq;
     setSelected(show);
     setEpisodes([]);
+    setEpisodesError(null);
+    setEpisodesStatus('loading');
     setMsg('');
     const res = await api.get<{ show: Show; episodes: Episode[] }>(`/podcasts/${encodeURIComponent(show.id)}`);
+    // Ignore a slow response for a show the listener already moved past.
+    if (episodesSeq.current !== seq) return;
     if (!res.ok || !res.data) {
-      setMsg(res.error ?? tr('errLoad'));
+      setEpisodesStatus(resourceStatusOf(res.status));
+      setEpisodesError(res.error ?? tr('errLoad'));
       return;
     }
     setEpisodes(res.data.episodes ?? []);
+    setEpisodesStatus('ok');
   };
 
   const toggleSubscribe = async (show: Show) => {
@@ -169,9 +223,17 @@ export default function PodcastsPage() {
       </div>
 
       {msg && <p style={note} role="status">{msg}</p>}
-      {!token && <p style={{ ...muted, fontSize: 13 }}>{tr('followNeedsLogin')}</p>}
-      {loading && <p style={muted}>{tr('loading')}</p>}
-      {!loading && shows.length === 0 && <p style={muted}>{tr('noResults')}</p>}
+      {tokenReady && !token && <p style={{ ...muted, fontSize: 13 }}>{tr('followNeedsLogin')}</p>}
+      {(loading || showsStatus === 'loading') && (
+        <div style={{ display: 'grid', gap: 8 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 56 }} />
+          <div className="jm-skeleton" style={{ height: 56 }} />
+        </div>
+      )}
+      {showsStatus !== 'ok' && showsStatus !== 'loading' && showsStatus !== 'idle' && (
+        <ResourceMessage status={showsStatus} error={showsError} retry={() => setShowsNonce((n) => n + 1)} />
+      )}
+      {showsStatus === 'ok' && shows.length === 0 && <p style={muted}>{tr('noResults')}</p>}
 
       <ul className="jm-list" style={{ marginBlockEnd: 24 }}>
         {shows.map((show) => {
@@ -187,7 +249,7 @@ export default function PodcastsPage() {
                   </Link>
                   {show.description && <div style={{ ...muted, fontSize: 13, marginTop: 2 }}>{show.description}</div>}
                   <div style={{ ...muted, fontSize: 12, marginTop: 4 }}>
-                    {num(show.episodeCount)} {tr('podEpisodeUnit')} · {show.source}
+                    {num(show.episodeCount)} {tr('podEpisodeUnit')} · {sourceLabel(show.source, locale)}
                     {selected?.id === show.id ? ` · ${tr('podShowing')}` : ''}
                   </div>
                 </div>
@@ -215,9 +277,25 @@ export default function PodcastsPage() {
         <section aria-label={tr('podEpisodesOf', { title: selected.title })}>
           <div className="jm-section-head">
             <h2>{tr('podEpisodesOf', { title: selected.title })}</h2>
-            <span className="jm-section-count">{num(episodes.length)} قسمت</span>
+            <span className="jm-section-count">
+              {episodesStatus === 'ok' ? `${num(episodes.length)} ${tr('podEpisodeUnit')}` : tr('loading')}
+            </span>
           </div>
-          {episodes.length === 0 && <p style={muted}>{tr('podNoEpisodes')}</p>}
+          {episodesStatus === 'loading' && (
+            <div style={{ display: 'grid', gap: 8 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+              <div className="jm-skeleton" style={{ height: 52 }} />
+              <div className="jm-skeleton" style={{ height: 52 }} />
+            </div>
+          )}
+          {episodesStatus !== 'ok' && episodesStatus !== 'loading' && episodesStatus !== 'idle' && (
+            <ResourceMessage
+              status={episodesStatus}
+              error={episodesError}
+              retry={() => void loadEpisodes(selected)}
+              messages={{ notfound: 'notFoundTitle' }}
+            />
+          )}
+          {episodesStatus === 'ok' && episodes.length === 0 && <p style={muted}>{tr('podNoEpisodes')}</p>}
           <ul className="jm-list">
             {episodes.map((episode) => (
               <li key={episode.id} className="jm-row" style={{ paddingBlock: 10 }}>

@@ -35,6 +35,17 @@ export async function readCache<T>(key: string): Promise<T | null> {
   } catch { return null; }
 }
 
+/**
+ * Drop every cached catalogue/cover/queue document. Called when the account
+ * changes or signs out so the next listener on a shared device cannot read the
+ * previous listener's cached rows.
+ */
+export async function clearOfflineCaches(): Promise<void> {
+  try {
+    await FileSystem.deleteAsync(CACHE_DIR, { idempotent: true });
+  } catch { /* cache already gone or read-only — nothing to clear */ }
+}
+
 export function freshCover(entry: CoverEntry | undefined, url: string): string | null {
   if (!entry || entry.url !== url || Date.now() - entry.cachedAt > CACHE_TTL_MS) return null;
   return entry.uri;

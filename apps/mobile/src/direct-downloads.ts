@@ -48,13 +48,24 @@ export async function downloadTrackDirect(
   // The API's real container may differ from the URL's extension (an mp4 stream
   // served for a .mp3 source); rename so the saved file plays everywhere.
   const ctype = String(result.headers?.['content-type'] ?? result.headers?.['Content-Type'] ?? '');
-  const realExt = ctype.includes('mp4') || ctype.includes('m4a') ? '.m4a' : ctype.includes('mpeg') ? '.mp3' : ext;
+  // Both the URL and the container can lie about the extension. Normalise the
+  // known audio suffixes (m4a/aac are MP4 containers served as .mp3 by the
+  // relay) and strip a stale `.m4a` before appending the real one.
+  const isM4a = ctype.includes('mp4') || ctype.includes('m4a');
+  const isMp3 = ctype.includes('mpeg');
+  const realExt = isM4a ? '.m4a' : isMp3 ? '.mp3' : ext;
   if (realExt !== ext) {
     const fixed = dest.replace(/\.[a-z0-9]+$/i, realExt);
-    await FileSystem.moveAsync({ from: dest, to: fixed }).catch(() => {});
-    return fixed;
+    try {
+      await FileSystem.moveAsync({ from: dest, to: fixed });
+      return fixed;
+    } catch {
+      // A failed rename must not point the caller at a path that does not
+      // exist: the bytes are still at `dest`.
+      return dest;
+    }
   }
-  return result.uri;
+  return dest;
 }
 
 export async function listDirectDownloads(): Promise<DirectDownloadEntry[]> {
@@ -77,6 +88,11 @@ export async function listDirectDownloads(): Promise<DirectDownloadEntry[]> {
     console.info('[download] listing failed', String(e));
     return [];
   }
+}
+
+/** Remove every direct download (logout / account switch on a shared device). */
+export async function clearDirectDownloads(): Promise<void> {
+  await FileSystem.deleteAsync(DOWNLOAD_DIR, { idempotent: true }).catch(() => undefined);
 }
 
 export async function deleteDirectDownload(uri: string): Promise<void> {

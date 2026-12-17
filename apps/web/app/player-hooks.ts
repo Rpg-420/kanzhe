@@ -38,29 +38,41 @@ export function useLyrics(currentId: string | null): {
 export function useSleepTimer(onStop: () => void): {
   sleepMinutes: number;
   setSleepMinutes: Dispatch<SetStateAction<number>>;
-  sleepLeft: number;
+  /** Wall-clock deadline (ms) of the running timer, or null. */
+  sleepEndsAt: number | null;
 } {
   const [sleepMinutes, setSleepMinutes] = useState(0);
-  const [sleepLeft, setSleepLeft] = useState(0);
+  const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
   const onStopRef = useRef(onStop);
   onStopRef.current = onStop;
 
+  // One timeout per timer instead of a 1 Hz state tick: the whole home view
+  // used to re-render every second just to update the countdown label. The
+  // label now runs its own `useSleepRemaining` in a leaf component.
   useEffect(() => {
-    if (sleepMinutes <= 0) { setSleepLeft(0); return; }
-    setSleepLeft(sleepMinutes * 60);
-    const id = setInterval(() => {
-      setSleepLeft((left) => {
-        if (left <= 1) {
-          clearInterval(id);
-          onStopRef.current();
-          setSleepMinutes(0);
-          return 0;
-        }
-        return left - 1;
-      });
-    }, 1000);
-    return () => clearInterval(id);
+    if (sleepMinutes <= 0) { setSleepEndsAt(null); return; }
+    const ms = sleepMinutes * 60_000;
+    setSleepEndsAt(Date.now() + ms);
+    const id = setTimeout(() => {
+      onStopRef.current();
+      setSleepMinutes(0);
+      setSleepEndsAt(null);
+    }, ms);
+    return () => clearTimeout(id);
   }, [sleepMinutes]);
 
-  return { sleepMinutes, setSleepMinutes, sleepLeft };
+  return { sleepMinutes, setSleepMinutes, sleepEndsAt };
+}
+
+/** Seconds left until `endsAt`; ticks only inside the component that shows it. */
+export function useSleepRemaining(endsAt: number | null): number {
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    if (!endsAt) { setLeft(0); return; }
+    const tick = () => setLeft(Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [endsAt]);
+  return left;
 }

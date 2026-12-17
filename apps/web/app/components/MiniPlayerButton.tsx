@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { btnGhost as btnGhostToken } from '@jamiomusic/ui';
 import { usePlayer } from '../player';
+import { IconTv } from './Icons';
 
 interface DocumentPictureInPictureApi {
   requestWindow(options?: { width?: number; height?: number }): Promise<Window>;
@@ -13,6 +14,42 @@ function getPipApi(): DocumentPictureInPictureApi | null {
   if (typeof window === 'undefined') return null;
   const w = window as unknown as { documentPictureInPicture?: DocumentPictureInPictureApi };
   return w.documentPictureInPicture ?? null;
+}
+
+type GlyphKind = 'prev' | 'play' | 'pause' | 'next';
+
+/** Build the same stroked SVG glyphs the main document uses (Icons.tsx geometry). */
+function glyph(doc: Document, kind: GlyphKind): SVGSVGElement {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = doc.createElementNS(NS, 'svg');
+  const filled = kind === 'play' || kind === 'pause';
+  const attrs: Record<string, string> = {
+    viewBox: '0 0 24 24', width: '16', height: '16',
+    fill: filled ? 'currentColor' : 'none',
+    stroke: filled ? 'none' : 'currentColor',
+    'stroke-width': '1.85', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+    'aria-hidden': 'true',
+  };
+  for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);
+  const add = (tag: string, shape: Record<string, string>) => {
+    const el = doc.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(shape)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  };
+  if (kind === 'play') add('polygon', { points: '6 4 20 12 6 20 6 4' });
+  if (kind === 'pause') {
+    add('rect', { x: '6', y: '4', width: '4', height: '16', rx: '1' });
+    add('rect', { x: '14', y: '4', width: '4', height: '16', rx: '1' });
+  }
+  if (kind === 'prev') {
+    add('polygon', { points: '19 20 9 12 19 4 19 20', fill: 'currentColor' });
+    add('line', { x1: '5', y1: '19', x2: '5', y2: '5' });
+  }
+  if (kind === 'next') {
+    add('polygon', { points: '5 4 15 12 5 20 5 4', fill: 'currentColor' });
+    add('line', { x1: '19', y1: '5', x2: '19', y2: '19' });
+  }
+  return svg;
 }
 
 export function MiniPlayerButton({ style }: { style?: React.CSSProperties }) {
@@ -37,7 +74,7 @@ export function MiniPlayerButton({ style }: { style?: React.CSSProperties }) {
     if (titleEl) titleEl.textContent = current?.title || 'Kanzhe Radio';
     if (artistEl) artistEl.textContent = current?.artistName || '';
     if (coverEl) coverEl.src = current?.coverUrl || '/icon.svg';
-    if (toggleBtn) toggleBtn.textContent = state.playing ? '⏸' : '▶';
+    if (toggleBtn) toggleBtn.replaceChildren(glyph(doc, state.playing ? 'pause' : 'play'));
   }, [current, state.playing]);
 
   async function openMiniPlayer() {
@@ -58,13 +95,25 @@ export function MiniPlayerButton({ style }: { style?: React.CSSProperties }) {
 
       const doc = pipWin.document;
       doc.documentElement.dir = document.documentElement.dir || 'rtl';
-      doc.body.style.cssText = 'margin:0;padding:12px;background:#0b0d10;color:#f2f4f8;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;gap:12px;height:100vh;box-sizing:border-box;user-select:none;';
+      // The PiP document has no stylesheet of its own, so read the live tokens
+      // from the app document instead of hard-coding a second palette here.
+      const rootStyles = getComputedStyle(document.documentElement);
+      const token = (name: string, fallback: string) => rootStyles.getPropertyValue(name).trim() || fallback;
+      const pageColor = getComputedStyle(document.body).color;
+      const bg = token('--bg', window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'Canvas' : 'CanvasText');
+      const fg = token('--fg', pageColor);
+      const muted = token('--muted', fg);
+      const border = token('--border', bg);
+      const accent = token('--accent', fg);
+      const onAccent = token('--on-accent', bg);
+      const font = getComputedStyle(document.body).fontFamily || 'inherit';
+      doc.body.style.cssText = `margin:0;padding:12px;background:${bg};color:${fg};font-family:${font};display:flex;align-items:center;gap:12px;height:100vh;box-sizing:border-box;user-select:none;`;
 
       const img = doc.createElement('img');
       img.id = 'jm-pip-cover';
       img.src = current?.coverUrl || '/icon.svg';
       img.alt = '';
-      img.style.cssText = 'width:76px;height:76px;border-radius:10px;object-fit:cover;background:#23282f;flex-shrink:0;';
+      img.style.cssText = `width:76px;height:76px;border-radius:10px;object-fit:cover;background:${border};flex-shrink:0;`;
 
       const info = doc.createElement('div');
       info.style.cssText = 'flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;';
@@ -77,27 +126,29 @@ export function MiniPlayerButton({ style }: { style?: React.CSSProperties }) {
       const artist = doc.createElement('div');
       artist.id = 'jm-pip-artist';
       artist.textContent = current?.artistName || '';
-      artist.style.cssText = 'font-size:12px;color:#9aa3ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px;';
+      artist.style.cssText = `font-size:12px;color:${muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px;`;
 
       const controls = doc.createElement('div');
       controls.style.cssText = 'display:flex;gap:8px;align-items:center;';
 
-      const mkBtn = (label: string, primary = false) => {
+      const mkBtn = (label: string, kind: GlyphKind, primary = false) => {
         const b = doc.createElement('button');
         b.type = 'button';
-        b.textContent = label;
+        b.setAttribute('aria-label', label);
+        b.title = label;
         b.style.cssText = primary
-          ? 'background:#1db9a3;color:#04211d;border:none;border-radius:999px;width:36px;height:36px;font-size:15px;cursor:pointer;font-weight:700;'
-          : 'background:transparent;color:#f2f4f8;border:1px solid #23282f;border-radius:999px;width:32px;height:32px;font-size:13px;cursor:pointer;';
+          ? `display:inline-flex;align-items:center;justify-content:center;background:${accent};color:${onAccent};border:none;border-radius:999px;width:44px;height:44px;cursor:pointer;font-weight:700;`
+          : `display:inline-flex;align-items:center;justify-content:center;background:transparent;color:${fg};border:1px solid ${border};border-radius:999px;width:44px;height:44px;cursor:pointer;`;
+        b.appendChild(glyph(doc, kind));
         return b;
       };
 
-      const prevBtn = mkBtn('⏮');
+      const prevBtn = mkBtn('قبلی', 'prev');
       prevBtn.onclick = () => prev();
-      const toggleBtn = mkBtn(state.playing ? '⏸' : '▶', true);
+      const toggleBtn = mkBtn(state.playing ? 'توقف' : 'پخش', state.playing ? 'pause' : 'play', true);
       toggleBtn.id = 'jm-pip-toggle';
       toggleBtn.onclick = () => toggle();
-      const nextBtn = mkBtn('⏭');
+      const nextBtn = mkBtn('بعدی', 'next');
       nextBtn.onclick = () => next();
 
       controls.append(prevBtn, toggleBtn, nextBtn);
@@ -123,7 +174,7 @@ export function MiniPlayerButton({ style }: { style?: React.CSSProperties }) {
       style={open ? { ...btnGhostToken, ...style, color: 'var(--accent)', borderColor: 'var(--accent)' } : { ...btnGhostToken, ...style }}
       title="مینی‌پلیر شناور (Picture-in-Picture)"
     >
-      ⧉ مینی‌پلیر
+      <IconTv size={15} /> مینی‌پلیر
     </button>
   );
 }

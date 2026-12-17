@@ -20,6 +20,7 @@ import {
   input,
   muted,
   row,
+  srOnly,
   table,
   td,
   th,
@@ -96,11 +97,11 @@ export default function AdminArtistsPage() {
     });
     setBusy('');
     if (res.ok) {
-      setMsg(`${tr('save')} ✓`);
+      setMsg(tr('save'));
       cancelEdit();
       artists.retry();
     } else {
-      setMsg(res.error ?? tr('error'));
+      setMsg(res.error ?? tr('error'), 'error');
     }
   };
 
@@ -125,12 +126,12 @@ export default function AdminArtistsPage() {
     });
     setMergeLoading(false);
     if (res.ok) {
-      setMsg(`${tr('mergeArtists')} ✓: ${res.data?.merged?.source} ➔ ${res.data?.merged?.target}`);
+      setMsg(`${tr('mergeArtists')}: ${res.data?.merged?.source} ← ${res.data?.merged?.target}`);
       setSourceId('');
       setTargetId('');
       artists.retry();
     } else {
-      setMsg(res.error ?? tr('error'));
+      setMsg(res.error ?? tr('error'), 'error');
     }
   };
 
@@ -140,9 +141,9 @@ export default function AdminArtistsPage() {
     const out = await adminRequest<{ scanned?: number; updated?: number }>('/admin/metadata/enrich-batch', { method: 'POST' });
     setEnriching(false);
     if (out.ok && out.data) {
-      setMsg(`تغنی متادیتا انجام شد: ${num(out.data.updated ?? 0)} از ${num(out.data.scanned ?? 0)} قطعه تکمیل شد ✓`);
+      setMsg(`غنی‌سازی متادیتا انجام شد: ${num(out.data.updated ?? 0)} از ${num(out.data.scanned ?? 0)} قطعه تکمیل شد`);
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   };
 
@@ -228,21 +229,20 @@ export default function AdminArtistsPage() {
         )}
 
         <AdminLoading status={artists.status} hasData={rows.length > 0} />
-        {artists.status === 'error' && (
-          <ResourceMessage status={artists.status} error={artists.error} retry={artists.retry} />
-        )}
+        <ResourceMessage status={artists.status} error={artists.error} retry={artists.retry} />
 
         {rows.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
             <table style={table}>
+              <caption style={srOnly}>{tr('adminNavArtists')}</caption>
               <thead>
                 <tr>
-                  <th style={th}>{tr('avatarUrl')}</th>
-                  <th style={th}>{tr('fieldArtist')}</th>
-                  <th style={th}>Slug</th>
-                  <th style={th}>{tr('colItems')}</th>
-                  <th style={th}>ID</th>
-                  {canEdit && <th style={th}>{tr('edit')}</th>}
+                  <th scope="col" style={th}>{tr('avatarUrl')}</th>
+                  <th scope="col" style={th}>{tr('fieldArtist')}</th>
+                  <th scope="col" style={th}>Slug</th>
+                  <th scope="col" style={th}>{tr('colItems')}</th>
+                  <th scope="col" style={th}>ID</th>
+                  {canEdit && <th scope="col" style={th}>{tr('edit')}</th>}
                 </tr>
               </thead>
               <tbody>
@@ -264,10 +264,10 @@ export default function AdminArtistsPage() {
                     <td style={{ ...td, fontSize: 12, fontFamily: 'monospace' }} dir="ltr">
                       <button
                         style={{ ...btnGhost, padding: '2px 6px', fontSize: 11 }}
-                        title="Copy ID"
+                        title="کپی شناسه"
                         onClick={() => {
                           void navigator.clipboard.writeText(a.id);
-                          setMsg(`Copied: ${a.id}`);
+                          setMsg(`کپی شد: ${a.id}`);
                         }}
                       >
                         {a.id.slice(0, 8)}…

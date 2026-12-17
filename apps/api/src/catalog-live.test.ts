@@ -23,6 +23,12 @@ test('parseSince clamps a future cursor and an ancient one', () => {
   assert.ok(ancient.getTime() > Date.parse('2026-08-01T00:00:00Z'));
 });
 
+test('parseSince does not treat a bare year as epoch milliseconds (1970)', () => {
+  const yearOnly = parseSince('2026', NOW);
+  assert.ok(yearOnly, 'a bare year is still a usable date');
+  assert.ok(yearOnly.getTime() > Date.parse('1971-01-01T00:00:00Z'), 'must not become 1970 epoch');
+});
+
 test('clampLimit defaults and caps the page size', () => {
   assert.equal(clampLimit(undefined), 30);
   assert.equal(clampLimit('0'), 30);

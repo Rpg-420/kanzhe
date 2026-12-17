@@ -144,11 +144,13 @@ withDb('TOTP enrolment stores ciphertext and confirmation still accepts the code
 
     // Disabling needs a step-up code, which is verified against the same sealed
     // column — so this also proves the read path outside the enrolment route.
+    // Use the next 30s step: the step used to confirm is spent and the replay
+    // guard (RFC 6238 last-used-step) rejects that step and every older one.
     const off = await app!.inject({
       method: 'DELETE',
       url: '/api/v1/me/totp',
       headers: auth(token),
-      payload: { code: totpCode(secret) },
+      payload: { code: totpCode(secret, {}, Date.now() + 30_000) },
     });
     assert.equal(off.statusCode, 200, off.body);
     const cleared = await prisma.user.findUnique({ where: { id: userId }, select: { totpSecret: true, totpEnabled: true } });

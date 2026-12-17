@@ -35,32 +35,53 @@ const codeBox: React.CSSProperties = {
   margin: '4px 0',
 };
 
+const stepUpLabel: React.CSSProperties = { fontSize: 12, display: 'grid', gap: 4 };
+
 export function TotpSetupPanel({
-  setup, code, copied, busy, enabled, loadFailed,
-  onCode, onConfirm, onCancel, onCopy, onStart, onDisable,
+  setup, code, copied, busy, enabled, loadFailed, stepUp,
+  onStepUp, onCode, onConfirm, onCancel, onCopy, onStart, onDisable, onRetry,
 }: {
   setup: TotpSetup | null;
   code: string;
   copied: string;
   busy: string;
-  enabled: boolean;
+  enabled: boolean | null;
   loadFailed: boolean;
+  stepUp: string;
+  onStepUp: (value: string) => void;
   onCode: (code: string) => void;
   onConfirm: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
   onCopy: (value: string, label: string) => void;
   onStart: () => void;
   onDisable: () => void;
+  onRetry: () => void;
 }) {
   const { t: tr } = useLocale();
   return (
     <Card>
       <SectionTitle>{tr('secTotpTitle')}</SectionTitle>
       <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('secTotpDesc')}</p>
-      <p style={{ color: enabled ? 'var(--accent)' : 'var(--muted)', fontWeight: 700, marginTop: 0 }}>
-        {enabled ? tr('secOn') : tr('secOff')}
-      </p>
-      {loadFailed && <p style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('secLoadFailed')}</p>}
+      {loadFailed ? (
+        <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>
+          {tr('secLoadFailed')}{' '}
+          <button
+            type="button"
+            onClick={onRetry}
+            style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontFamily: 'inherit', padding: '8px 4px', minHeight: 44 }}
+          >
+            {tr('secRetry')}
+          </button>
+        </p>
+      ) : enabled === null ? (
+        <div style={{ display: 'grid', gap: 8 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 20, width: '55%' }} />
+        </div>
+      ) : (
+        <p style={{ color: enabled ? 'var(--accent)' : 'var(--muted)', fontWeight: 700, marginTop: 0 }}>
+          {enabled ? tr('secOn') : tr('secOff')}
+        </p>
+      )}
 
       {setup && (
         <div style={{ display: 'grid', gap: 6, margin: '10px 0 14px' }}>
@@ -71,12 +92,12 @@ export function TotpSetupPanel({
           </div>
           <span style={{ fontSize: 12 }}>{tr('secUriLabel')}</span>
           <code dir="ltr" style={codeBox}>{setup.otpauthUri}</code>
-          <button type="button" onClick={() => onCopy(setup.otpauthUri, 'uri')} style={{ ...field, width: 'auto', cursor: 'pointer' }}>
+          <button type="button" onClick={() => onCopy(setup.otpauthUri, 'uri')} style={{ ...field, width: 'auto', cursor: 'pointer', minHeight: 44 }}>
             {copied === 'uri' ? tr('secCopied') : tr('secCopy')}
           </button>
           <span style={{ fontSize: 12 }}>{tr('secSecretLabel')}</span>
           <code dir="ltr" style={codeBox}>{setup.secret}</code>
-          <button type="button" onClick={() => onCopy(setup.secret, 'secret')} style={{ ...field, width: 'auto', cursor: 'pointer' }}>
+          <button type="button" onClick={() => onCopy(setup.secret, 'secret')} style={{ ...field, width: 'auto', cursor: 'pointer', minHeight: 44 }}>
             {copied === 'secret' ? tr('secCopied') : tr('secCopy')}
           </button>
           <div style={{ fontSize: 12, color: 'var(--muted)' }}>
@@ -111,35 +132,65 @@ export function TotpSetupPanel({
         </div>
       )}
 
-      {!setup && !enabled && (
-        <Button onClick={onStart} disabled={busy !== ''} aria-busy={busy === 'setup'}>
+      {!setup && enabled === false && (
+        <Button onClick={onStart} disabled={busy !== '' || loadFailed} aria-busy={busy === 'setup'}>
           {busy === 'setup' ? tr('secStartBusy') : tr('secStart')}
         </Button>
       )}
-      {!setup && enabled && (
-        <Button variant="ghost" onClick={onDisable} disabled={busy !== ''} aria-busy={busy === 'disable'}>
-          {busy === 'disable' ? tr('secDisableBusy') : tr('secDisable')}
-        </Button>
+      {!setup && enabled === true && (
+        <div style={{ display: 'grid', gap: 8, maxWidth: 380 }}>
+          <label htmlFor="sec-stepup-totp" style={stepUpLabel}>
+            {tr('secStepUpLabel')}
+            <input
+              id="sec-stepup-totp"
+              value={stepUp}
+              onChange={(event) => onStepUp(event.target.value)}
+              type="password"
+              autoComplete="current-password"
+              dir="ltr"
+              style={field}
+            />
+          </label>
+          <Button variant="ghost" onClick={onDisable} disabled={busy !== ''} aria-busy={busy === 'disable'}>
+            {busy === 'disable' ? tr('secDisableBusy') : tr('secDisable')}
+          </Button>
+        </div>
       )}
     </Card>
   );
 }
 
 export function SessionsPanel({
-  sessions, sessionsLoaded, busy, onRevoke,
+  sessions, sessionsLoaded, sessionsFailed, busy, onRevoke, onRetry,
 }: {
   sessions: UserSession[];
   sessionsLoaded: boolean;
+  sessionsFailed: boolean;
   busy: string;
   onRevoke: (id: string) => void;
+  onRetry: () => void;
 }) {
   const { t: tr, date } = useLocale();
   return (
     <Card>
       <SectionTitle>{tr('secSessionsTitle')}</SectionTitle>
       <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('secSessionsDesc')}</p>
-      {!sessionsLoaded ? (
-        <p style={mutedText}>{tr('secSessionsLoading')}</p>
+      {sessionsFailed ? (
+        <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>
+          {tr('secSessionsFailed')}{' '}
+          <button
+            type="button"
+            onClick={onRetry}
+            style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontFamily: 'inherit', padding: '8px 4px', minHeight: 44 }}
+          >
+            {tr('secRetry')}
+          </button>
+        </p>
+      ) : !sessionsLoaded ? (
+        <div style={{ display: 'grid', gap: 8 }} role="status" aria-live="polite" aria-label={tr('secSessionsLoading')}>
+          <div className="jm-skeleton" style={{ height: 44 }} />
+          <div className="jm-skeleton" style={{ height: 44 }} />
+        </div>
       ) : sessions.length === 0 ? (
         <p style={mutedText}>{tr('secNoSessions')}</p>
       ) : (
@@ -166,10 +217,12 @@ export function SessionsPanel({
 }
 
 export function DangerZonePanel({
-  phrase, onPhrase, onSubmit, busy, confirmPhrase,
+  phrase, onPhrase, stepUp, onStepUp, onSubmit, busy, confirmPhrase,
 }: {
   phrase: string;
   onPhrase: (phrase: string) => void;
+  stepUp: string;
+  onStepUp: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   busy: string;
   confirmPhrase: string;
@@ -193,11 +246,23 @@ export function DangerZonePanel({
             style={field}
           />
         </label>
+        <label htmlFor="sec-stepup-danger" style={stepUpLabel}>
+          {tr('secStepUpLabel')}
+          <input
+            id="sec-stepup-danger"
+            value={stepUp}
+            onChange={(event) => onStepUp(event.target.value)}
+            type="password"
+            autoComplete="current-password"
+            dir="ltr"
+            style={field}
+          />
+        </label>
         <Button
           type="submit"
-          disabled={busy !== '' || phrase !== confirmPhrase}
+          disabled={busy !== '' || phrase !== confirmPhrase || !stepUp.trim()}
           aria-busy={busy === 'delete-account'}
-          style={{ background: 'var(--danger)', color: 'var(--fg)', width: 'fit-content' }}
+          style={{ background: 'var(--danger)', color: 'var(--danger-fg)', width: 'fit-content', minHeight: 44 }}
         >
           {busy === 'delete-account' ? tr('secDangerBusy') : tr('secDangerAction')}
         </Button>

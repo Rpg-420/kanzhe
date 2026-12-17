@@ -1,11 +1,17 @@
-import { Readable, Transform } from 'node:stream';
+import { Readable, Transform, pipeline } from 'node:stream';
+import { createHash } from 'node:crypto';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from './db';
 import { assertPublicRedirect, assertPublicUrl, UnsafeUrlError } from './lib/url-guard';
 import { safeFetch } from './lib/safe-fetch';
 import { streamLocalFile } from './lib/media-file';
-import { audioCachePath, serveCachedAudio, warmDirectAudioCache } from './audio-cache';
+import {
+  audioCachePath,
+  cachedAudioContentType,
+  serveCachedAudio,
+  warmDirectAudioCache,
+} from './audio-cache';
 
 const streamPlayCounts = new Map<string, number>();
 
@@ -189,6 +195,70 @@ function parseRangeWindow(header: string | undefined, total: number | null): { s
   return { start, end: end !== null && total ? Math.min(end, total - 1) : end };
 }
 
+export interface RangeWindow {
+  start: number;
+  end: number | null;
+}
+
+/**
+ * Slice a full-object 200 upstream into the requested Range window. The source
+ * is still the upstream stream, so whatever consumes this body must also watch
+ * the source for errors (see `pipeline` in `streamRemote`): destroying the
+ * source makes the async generator below reject, and an unhandled `error` on
+ * the derived Readable used to crash the whole process.
+ */
+export function sliceRangeBody(source: Readable, window: RangeWindow): Readable {
+  return Readable.from((async function* () {
+    const last = window.end;
+    let pos = 0;
+    for await (const chunk of source as AsyncIterable<Buffer>) {
+      const chunkStart = pos;
+      pos += chunk.length;
+      const from = Math.max(0, window.start - chunkStart);
+      const to = last === null ? chunk.length : Math.min(chunk.length, last - chunkStart + 1);
+      if (from < to) yield chunk.subarray(from, to);
+      if (last !== null && pos > last) return;
+    }
+  })());
+}
+
+/** Response headers for a 206 slice; Content-Range is omitted when the total is unknown. */
+export function rangeSliceHeaders(window: RangeWindow, total: number | null, contentType: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'content-type': contentType,
+    'accept-ranges': 'bytes',
+  };
+  if (total !== null && total > 0 && window.end !== null) {
+    headers['content-range'] = `bytes ${window.start}-${window.end}/${total}`;
+  }
+  if (window.end !== null) headers['content-length'] = String(window.end - window.start + 1);
+  return headers;
+}
+
+/** Cache key includes the resolved URL so promote/repair starts a fresh entry. */
+export function streamCacheKey(trackId: string, selector: string | undefined, url: string): string {
+  const urlHash = createHash('sha1').update(url).digest('hex').slice(0, 12);
+  return `stream:${trackId}:${selector || 'default'}:${urlHash}`;
+}
+
+/** Pipe body through the guard so errors in either stream tear both down. */
+export function guardPipeline(
+  body: Readable,
+  guardStream: Transform,
+  onFatal: (err?: Error) => void,
+): Transform {
+  body.on('error', onFatal);
+  // pipeline's callback can wait for the upstream source to close; tearing the
+  // body down on the guard's own error guarantees the source is released too.
+  guardStream.on('error', (err) => {
+    body.destroy();
+    onFatal(err);
+  });
+  return pipeline(body, guardStream, (err) => {
+    if (err) onFatal(err);
+  });
+}
+
 export async function streamRemote(
   reply: FastifyReply,
   rawUrl: string,
@@ -250,6 +320,9 @@ export async function streamRemote(
           continue;
         }
       } catch (err) {
+        // An unsafe target is not a connectivity failure: retrying it through
+        // the relay would still be an SSRF attempt, so surface it as 403.
+        if (err instanceof UnsafeUrlError) throw err;
         if (!viaRelay && relayAvailable) {
           viaRelay = true;
           continue;
@@ -305,20 +378,7 @@ export async function streamRemote(
       // stop reading once it is served.
       const total = rangeTotal > 0 ? rangeTotal : declared > 0 ? declared : null;
       const window = rangeHeader && upstream.status === 200 ? parseRangeWindow(rangeHeader, total) : null;
-      const body: Readable = window
-        ? Readable.from((async function* () {
-            const last = window.end;
-            let pos = 0;
-            for await (const chunk of source as AsyncIterable<Buffer>) {
-              const chunkStart = pos;
-              pos += chunk.length;
-              const from = Math.max(0, window.start - chunkStart);
-              const to = last === null ? chunk.length : Math.min(chunk.length, last - chunkStart + 1);
-              if (from < to) yield chunk.subarray(from, to);
-              if (last !== null && pos > last) return;
-            }
-          })())
-        : source;
+      const body: Readable = window ? sliceRangeBody(source, window) : source;
       // Hand the route the target that actually served: warming the cache from
       // the stored URL alone would refetch a host that just refused us (Audius),
       // so the cache never filled for exactly the sources that need the relay.
@@ -328,25 +388,26 @@ export async function streamRemote(
       });
       // Closing the HTTP response on a fatal relay error is what the guard could
       // not do before: the client (and any proxy) kept the socket open.
+      let guard: { stream: Transform; stop: () => void } | null = null;
       const onFatal = () => {
+        guard?.stop();
         source.destroy();
+        body.destroy();
         if (!reply.raw.writableEnded) reply.raw.destroy();
         release();
       };
-      const guard = guarded(source, onFatal);
-      source.on('end', () => { guard.stop(); release(); });
+      guard = guarded(source, onFatal);
+      source.on('end', () => { guard?.stop(); release(); });
       source.on('error', onFatal);
       guard.stream.on('error', onFatal);
-      reply.raw.on('close', () => { guard.stop(); source.destroy(); release(); });
+      reply.raw.on('close', () => { guard?.stop(); source.destroy(); body.destroy(); release(); });
+      // A derived slice body rejects when the source is destroyed; pipeline
+      // forwards that error to onFatal instead of emitting an uncaught error.
+      const out = guardPipeline(body, guard.stream, onFatal);
       const headers = window
-        ? {
-            'content-type': contentType,
-            'accept-ranges': 'bytes',
-            'content-range': `bytes ${window.start}-${window.end ?? ''}/${total ?? '*'}`,
-            ...(window.end !== null ? { 'content-length': String(window.end - window.start + 1) } : {}),
-          }
+        ? rangeSliceHeaders(window, total, contentType)
         : relayHeaders(upstream, contentType);
-      return reply.code(window ? 206 : upstream.status).headers(headers).send(body.pipe(guard.stream));
+      return reply.code(window ? 206 : upstream.status).headers(headers).send(out);
     }
     release();
     return reply.code(502).send({ error: 'too many redirects' });
@@ -369,9 +430,12 @@ export function registerStreamRoutes(app: FastifyInstance) {
     const wantsDownload = download === '1';
     const track = await prisma.track.findUnique({
       where: { id: trackId },
-      select: { slug: true, title: true, artistName: true, streamUrl: true, sourceUrl: true, duration: true, qualityBitrate: true },
+      select: {
+        slug: true, title: true, artistName: true, streamUrl: true, sourceUrl: true,
+        duration: true, qualityBitrate: true, hiddenFromPublic: true,
+      },
     });
-    if (!track) return reply.code(404).send({ error: 'not found' });
+    if (!track || track.hiddenFromPublic) return reply.code(404).send({ error: 'not found' });
 
     let url = track.streamUrl;
     if (variant) {
@@ -420,10 +484,11 @@ export function registerStreamRoutes(app: FastifyInstance) {
       const fullAscii = `${asciiFilenameFallback(downloadBasename)}.${ext}`;
       reply.header('content-disposition', `attachment; filename="${fullAscii}"; filename*=UTF-8''${encodeURIComponent(fullUtf8)}`);
     }
-    const cacheKey = `stream:${trackId}:${quality || variant || 'default'}`;
+    const cacheKey = streamCacheKey(trackId, quality || variant, url);
     if (!wantsDownload) {
       const cachedPath = audioCachePath(cacheKey, 'mp3');
-      if (await serveCachedAudio(cachedPath, req as unknown as { headers: Record<string, unknown> }, reply, 'audio/mpeg')) {
+      const cachedType = await cachedAudioContentType(cachedPath, 'audio/mpeg');
+      if (await serveCachedAudio(cachedPath, req as unknown as { headers: Record<string, unknown> }, reply, cachedType)) {
         return reply;
       }
     }

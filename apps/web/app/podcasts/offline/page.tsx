@@ -63,9 +63,11 @@ export default function PodcastOfflinePage() {
   const { locale, t: tr, num } = useLocale();
   const s = text[locale];
   const [showId, setShowId] = useState('');
+  const [queryReady, setQueryReady] = useState(false);
   // Without ?id this page is still useful: it is where the nav's «دانلودهای آفلاین»
   // points, so list what is already saved instead of dead-ending on an error.
-  const [savedPins] = useState<OfflinePin[]>(() => readPins());
+  // Read localStorage after mount so SSR and the first client render agree.
+  const [savedPins, setSavedPins] = useState<OfflinePin[]>([]);
   const [token, setToken] = useState<string | null>(null);
   const [pins, setPins] = useState<OfflinePin[]>([]);
   const [pinnedUrls, setPinnedUrls] = useState<Set<string>>(new Set());
@@ -76,13 +78,18 @@ export default function PodcastOfflinePage() {
     const params = new URLSearchParams(window.location.search);
     setShowId(params.get('id') ?? params.get('showId') ?? params.get('show') ?? '');
     setToken(storageGet('jm_token'));
-    setPinnedUrls(new Set(readPins().map((p) => p.url)));
+    const stored = readPins();
+    setSavedPins(stored);
+    setPinnedUrls(new Set(stored.map((p) => p.url)));
+    setQueryReady(true);
   }, []);
 
   useEffect(() => {
+    if (!queryReady) return;
     const id = showId.trim();
+    setMsg('');
     if (!id) {
-      setMsg(s.idRequired);
+      setPins([]);
       setLoading(false);
       return;
     }
@@ -90,12 +97,23 @@ export default function PodcastOfflinePage() {
     setLoading(true);
     void api.get<Manifest>(`/podcasts/${encodeURIComponent(id)}/offline-manifest`).then((res) => {
       if (cancelled) return;
-      if (res.ok && res.data) setPins(res.data.pins ?? []);
-      else setMsg(res.error ?? tr('errLoad'));
+      if (res.ok && res.data) {
+        setPins(res.data.pins ?? []);
+        setMsg('');
+      } else {
+        setPins([]);
+        setMsg(res.error ?? tr('errLoad'));
+      }
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [showId, s, tr]);
+  }, [queryReady, showId, tr]);
+
+  // Without an id this page explains once that a podcast id is needed.
+  useEffect(() => {
+    if (!queryReady || showId.trim()) return;
+    setMsg(s.idRequired);
+  }, [queryReady, showId, s]);
 
   /**
    * The existing web pin mechanism: post the proxy URL to the shared worker,
@@ -149,7 +167,7 @@ export default function PodcastOfflinePage() {
         )}
       </div>
 
-      {!showId.trim() && savedPins.length > 0 && (
+      {queryReady && !showId.trim() && savedPins.length > 0 && (
         <section style={{ marginBlock: 16 }}>
           <h2 style={{ fontSize: 15, marginBlock: 8 }}>
             {s.saved} ({num(savedPins.length)})
@@ -170,7 +188,12 @@ export default function PodcastOfflinePage() {
       )}
 
       {msg && <p style={note} role="status">{msg}</p>}
-      {loading && <p style={muted}>{tr('loading')}</p>}
+      {loading && (
+        <div style={{ display: 'grid', gap: 8 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 52 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+        </div>
+      )}
 
       {!loading && pins.length > 0 && (
         <ul className="jm-list">

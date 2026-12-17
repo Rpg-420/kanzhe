@@ -31,6 +31,7 @@
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="kanzhe"/>
         <data android:scheme="kanzhe.radio"/>
+        <data android:scheme="jamiomusic"/>
       </intent-filter>
       <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
     </activity>

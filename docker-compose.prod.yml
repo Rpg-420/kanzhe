@@ -34,15 +34,34 @@ services:
     environment:
       DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD}@postgres:5432/jamiomusic?schema=public
       PORT: '4001'
-      CORS_ORIGINS: https://m.jamio.ir,http://127.0.0.1:3100
-      PUBLIC_ORIGIN: https://m.jamio.ir
+      # Origins come from .env (kanzhe.ir is the primary domain; m.jamio.ir is the
+      # legacy helper). Hard-coding m.jamio.ir here ignored .env and silently
+      # broke OAuth redirect allowlisting on the primary domain.
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://kanzhe.ir,https://m.jamio.ir,http://127.0.0.1:3100}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://kanzhe.ir}
+      NEXT_PUBLIC_WEB_URL: ${NEXT_PUBLIC_WEB_URL:-https://kanzhe.ir}
       STREAM_CDN_URL: ${STREAM_CDN_URL:-}
       YTDLP_PROXY: ${YTDLP_PROXY:-}
+      YTDLP_PATH: ${YTDLP_PATH:-}
+      FFMPEG_PATH: ${FFMPEG_PATH:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
-      EU_RELAY_URL: 
-      EU_RELAY_SECRET: 
-      NEXT_PUBLIC_WEB_URL: https://m.jamio.ir
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_ALERT_CHAT_ID: ${TELEGRAM_ALERT_CHAT_ID:-}
+      # Sealing key for TOTP secrets, webhook secrets and Last.fm session keys.
+      JAMIO_SECRET_KEY: ${JAMIO_SECRET_KEY:-}
+      BULK_CONFIRM_SECRET: ${BULK_CONFIRM_SECRET:-}
+      LASTFM_API_KEY: ${LASTFM_API_KEY:-}
+      LASTFM_SHARED_SECRET: ${LASTFM_SHARED_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      ACOUSTID_API_KEY: ${ACOUSTID_API_KEY:-}
+      EU_RELAY_URL: ${EU_RELAY_URL:-}
+      EU_RELAY_SECRET: ${EU_RELAY_SECRET:-}
+      EU_RELAY_FALLBACK_URL: ${EU_RELAY_FALLBACK_URL:-}
       TRUST_PROXY: '1'
       ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:-}
       JAMIO_IMPORT_DIR: /media

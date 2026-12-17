@@ -91,6 +91,12 @@ rollback() {
   echo '!! deploy failed — restoring source snapshot'
   if [ -f $REMOTE/backups/source-$STAMP.tgz ]; then
     tar -xzf $REMOTE/backups/source-$STAMP.tgz -C $REMOTE
+    # A migration that ran before the failed rebuild must be rolled back with
+    # the code, otherwise the old image talks to a newer schema.
+    if [ -f $REMOTE/backups/db-$STAMP.sql.gz ]; then
+      gunzip -c $REMOTE/backups/db-$STAMP.sql.gz | docker exec -i music-postgres-1 psql -U jamio -d jamiomusic || true
+      echo '!! restored the database snapshot taken before this deploy'
+    fi
     docker compose -f docker-compose.prod.yml --env-file $REMOTE/.env -p music up -d --build --no-deps api web || true
     echo '!! rolled back to the pre-deploy tree'
   fi

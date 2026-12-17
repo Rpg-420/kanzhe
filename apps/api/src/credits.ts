@@ -13,8 +13,8 @@ export interface Credit {
   position: number;
 }
 
-/** Separators sources actually use, including the Persian comma and "و". */
-const SPLIT_RE = /\s*(?:,|،|&|\+|;|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\bو\b)\s*/gi;
+/** Separators sources actually use, including the Persian comma, "و" and "/". */
+const SPLIT_RE = /\s*(?:,|،|&|\+|;|\/|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b)\s*|\s+و\s+/gi;
 /** A fragment carrying any of these is not a person's name — a bad split. */
 const NOT_A_NAME = /[\\<>{}[\]|]/;
 /** "A x B" is a collaboration in hip-hop credits, but "Xaniar" must survive. */
@@ -40,7 +40,7 @@ export function splitCreditLine(credit: string): Credit[] {
     .replace(X_RE, ' / ')
     .split(SPLIT_RE)
     .map(clean)
-    .filter((part) => part.length > 1 && part.length < 60 && /[\p{L}]/u.test(part) && !NOT_A_NAME.test(part));
+    .filter((part) => part.length >= 1 && part.length < 60 && /[\p{L}]/u.test(part) && !NOT_A_NAME.test(part));
 
   const seen = new Set<string>();
   const unique: string[] = [];

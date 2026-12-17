@@ -8,11 +8,35 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as SecureStore from 'expo-secure-store';
-import { apiUrl, isApiConfigured, STORAGE_KEYS } from '../../config';
+import { apiUrl, clearRuntimeApiUrl, isApiConfigured, STORAGE_KEYS } from '../../config';
 import { authHeader } from '../../api';
 import { MOBILE_STRINGS, tr } from '../../strings';
 import type { Profile } from '../../types';
-import { PROFILE_KEY } from '../offline/offline-cache';
+import { clearOfflineCaches, PROFILE_KEY } from '../offline/offline-cache';
+import { clearKidUnlock, kidUnlockFresh } from '../../kid-lock';
+import { loadAppSettings } from '../../settings-store';
+import { clearRecentHistory } from '../../recent-history';
+import { clearPodcastResume } from '../../podcast-resume';
+import { clearDirectDownloads } from '../../direct-downloads';
+
+/** Last validated user, kept so an offline cold start can render optimistically. */
+const ME_KEY = 'jm_me';
+
+async function readCachedMe(): Promise<Me | null> {
+  try {
+    const raw = await SecureStore.getItemAsync(ME_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Me>;
+    if (typeof parsed?.id !== 'string' || !parsed.id) return null;
+    return {
+      id: parsed.id,
+      displayName: typeof parsed.displayName === 'string' ? parsed.displayName : '',
+      ...(typeof parsed.email === 'string' ? { email: parsed.email } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * A promise that always settles, whatever the platform underneath does.
@@ -112,6 +136,8 @@ export function useAuthSession({
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [profileId, setProfileId] = useState<string | null>(null);
   const profileRef = useRef<string | null>(null);
+  const profilesRef = useRef<Profile[]>([]);
+  profilesRef.current = profiles;
 
   useEffect(() => { profileRef.current = profileId; }, [profileId]);
 
@@ -142,10 +168,20 @@ export function useAuthSession({
     return headers;
   }, [authHeaders, profileId]);
 
-  const chooseProfile = useCallback((id: string) => {
+  const chooseProfile = useCallback(async (id: string) => {
+    // Enforce the parental PIN here, not only in the profile picker UI: leaving
+    // kid mode needs a fresh successful PIN verification.
+    const settings = await loadAppSettings();
+    const current = profilesRef.current.find((p) => p.id === profileId);
+    const next = profilesRef.current.find((p) => p.id === id);
+    if (settings.kidPin && current?.kidMode && !next?.kidMode && !kidUnlockFresh()) {
+      announceRef.current(MOBILE_STRINGS.kidPinRequired);
+      return;
+    }
+    if (current?.kidMode && !next?.kidMode) clearKidUnlock();
     setProfileId(id);
     void SecureStore.setItemAsync(PROFILE_KEY, id).catch(() => undefined);
-  }, []);
+  }, [profileId]);
 
   /** Permanent 401: forget the dead credential but keep user-owned actions for
    * a later sign-in to the same account; never replay them as someone else. */
@@ -157,6 +193,7 @@ export function useAuthSession({
     onReauthRedirectRef.current();
     announceRef.current(MOBILE_STRINGS.reauthRequired);
     void SecureStore.deleteItemAsync(STORAGE_KEYS.token).catch(() => undefined);
+    void SecureStore.deleteItemAsync(ME_KEY).catch(() => undefined);
   }, []);
 
   // Restore the session from the keychain and validate it against the API: a
@@ -185,6 +222,7 @@ export function useAuthSession({
 
   useEffect(() => {
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
     void (async () => {
@@ -203,19 +241,59 @@ export function useAuthSession({
           4000,
           null,
         );
-        if (cancelled || !res) return;
-        if (res.status === 401) {
-          requestReauthRef.current();
+        if (cancelled) return;
+        // A timeout or network failure is NOT proof the token is dead: only a
+        // real 401 may drop the session. Keep the saved token (and the cached
+        // user row) optimistically and revalidate once in the background.
+        if (!res || !res.ok) {
+          if (res && res.status === 401) {
+            requestReauthRef.current();
+            return;
+          }
+          if (res && res.status >= 400 && res.status < 500) return;
+          const cached = await readCachedMe();
+          if (cancelled) return;
+          setToken(saved);
+          setMe(cached);
+          accountRef.current = cached?.id ?? null;
+          retryTimer = setTimeout(() => {
+            void (async () => {
+              const retryController = new AbortController();
+              const retryTimeout = setTimeout(() => retryController.abort(), 15_000);
+              try {
+                const check = await fetch(apiUrl('/api/v1/auth/me'), {
+                  headers: { ...authHeader(saved) },
+                  signal: retryController.signal,
+                });
+                if (cancelled) return;
+                if (check.status === 401) {
+                  requestReauthRef.current();
+                  return;
+                }
+                if (!check.ok) return;
+                const refreshed = (await check.json().catch(() => ({}))) as { user?: Me };
+                if (cancelled) return;
+                if (refreshed.user) {
+                  setMe(refreshed.user);
+                  accountRef.current = refreshed.user.id;
+                  void SecureStore.setItemAsync(ME_KEY, JSON.stringify(refreshed.user)).catch(() => undefined);
+                }
+              } catch { /* still offline — keep the optimistic session */ }
+              finally { clearTimeout(retryTimeout); }
+            })();
+          }, 15_000);
           return;
         }
-        if (!res.ok) return;
         const data = (await res.json().catch(() => ({}))) as { user?: Me };
         if (cancelled) return;
         setToken(saved);
         setMe(data.user ?? null);
         accountRef.current = data.user?.id ?? null;
+        if (data.user) {
+          void SecureStore.setItemAsync(ME_KEY, JSON.stringify(data.user)).catch(() => undefined);
+        }
       } catch {
-        /* keychain unavailable or timeout — stay logged out / offline */
+        /* keychain unavailable — stay logged out / offline */
       } finally {
         clearTimeout(timer);
         setRestoring(false);
@@ -223,6 +301,7 @@ export function useAuthSession({
     })();
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
       clearTimeout(timer);
       controller.abort();
     };
@@ -261,7 +340,13 @@ export function useAuthSession({
   async function persistSession(nextToken: string, user: Me | null) {
     const nextUserId = user?.id ?? null;
     if (accountRef.current !== nextUserId) {
-      await Promise.allSettled([clearOfflineActions(), clearPins()]);
+      // Different listener: forget every account-scoped local cache so the next
+      // person on a shared device cannot read the previous rows.
+      await Promise.allSettled([
+        clearOfflineActions(), clearPins(), clearOfflineCaches(),
+        clearRecentHistory(), clearPodcastResume(), clearDirectDownloads(),
+      ]);
+      clearKidUnlock();
       clearLocalState();
       onAccountReset();
     }
@@ -269,6 +354,7 @@ export function useAuthSession({
     // Replay reads the keychain, so persist the credential before exposing the
     // authenticated state and starting account-scoped work.
     await SecureStore.setItemAsync(STORAGE_KEYS.token, nextToken);
+    await SecureStore.setItemAsync(ME_KEY, JSON.stringify(user ?? null)).catch(() => undefined);
     setToken(nextToken);
     setMe(user);
   }
@@ -283,12 +369,10 @@ export function useAuthSession({
    */
   async function logout() {
     const sessionToken = token;
-    if (sessionToken && serverReadyRef.current) {
-      await fetch(apiUrl('/api/v1/auth/logout'), {
-        method: 'POST',
-        headers: { ...authHeader(sessionToken) },
-      }).catch(() => undefined);
-    }
+    // Resolve the endpoint before the saved server address is cleared below.
+    const logoutUrl = apiUrl('/api/v1/auth/logout');
+    // Local state goes first: a hanging network must never keep the shell
+    // signed in (the server call used to run before the token was cleared).
     await unloadSound();
     clearQueue();
     resetPosition();
@@ -299,11 +383,31 @@ export function useAuthSession({
     setProfileId(null);
     setTotpPending(null);
     clearLocalState();
+    clearKidUnlock();
     announce('');
     onAccountReset();
-    await Promise.allSettled([clearOfflineActions(), clearPins()]);
-    await SecureStore.deleteItemAsync(STORAGE_KEYS.token).catch(() => undefined);
-    await SecureStore.deleteItemAsync(PROFILE_KEY).catch(() => undefined);
+    await Promise.allSettled([
+      clearOfflineActions(), clearPins(), clearOfflineCaches(),
+      clearRecentHistory(), clearPodcastResume(), clearDirectDownloads(),
+    ]);
+    await Promise.allSettled([
+      SecureStore.deleteItemAsync(STORAGE_KEYS.token),
+      SecureStore.deleteItemAsync(PROFILE_KEY),
+      SecureStore.deleteItemAsync(ME_KEY),
+      clearRuntimeApiUrl(),
+    ]);
+    if (sessionToken && serverReadyRef.current) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      try {
+        await fetch(logoutUrl, {
+          method: 'POST',
+          headers: { ...authHeader(sessionToken) },
+          signal: controller.signal,
+        });
+      } catch { /* unreachable — the 30-day server session will idle out */ }
+      finally { clearTimeout(timer); }
+    }
   }
 
   async function submit(
@@ -315,10 +419,13 @@ export function useAuthSession({
     totpCode?: string,
   ): Promise<boolean> {
     setBusy(true); announce('');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
     try {
       const res = await fetch(apiUrl(`/api/v1/auth/${path}`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify(path === 'register'
           ? { email, password, displayName, ...(username?.trim() ? { username: username.trim() } : {}) }
           : { identifier: email, email, password, ...(totpCode ? { totpCode } : {}) }),
@@ -339,6 +446,7 @@ export function useAuthSession({
       announce(MOBILE_STRINGS.networkFailed);
       return false;
     } finally {
+      clearTimeout(timer);
       setBusy(false);
     }
   }

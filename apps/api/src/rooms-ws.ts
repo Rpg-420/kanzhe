@@ -35,18 +35,26 @@ const mutedRooms = new Map<string, Set<string>>();
 /**
  * Party Mode: Collaborative Queue Voting.
  * queueItemId → Set of userIds who upvoted this item.
+ * queueVoteRooms remembers which room owns each item so a room close/prune/
+ * delete can drop all of its vote state without a database round-trip.
  */
 const queueVotes = new Map<string, Set<string>>();
+const queueVoteRooms = new Map<string, string>();
 
 export function getQueueItemVotes(queueItemId: string): number {
   return queueVotes.get(queueItemId)?.size ?? 0;
+}
+
+/** Voter ids for an item, used by the WebSocket snapshot so clients can derive `voted`. */
+export function getQueueItemVoters(queueItemId: string): string[] {
+  return [...(queueVotes.get(queueItemId) ?? [])];
 }
 
 export function hasUserVoted(queueItemId: string, userId: string): boolean {
   return queueVotes.get(queueItemId)?.has(userId) ?? false;
 }
 
-export function toggleQueueVote(queueItemId: string, userId: string): { votes: number; voted: boolean } {
+export function toggleQueueVote(queueItemId: string, userId: string, roomId?: string): { votes: number; voted: boolean } {
   const voters = queueVotes.get(queueItemId) ?? new Set<string>();
   let voted = false;
   if (voters.has(userId)) {
@@ -56,9 +64,31 @@ export function toggleQueueVote(queueItemId: string, userId: string): { votes: n
     voters.add(userId);
     voted = true;
   }
-  if (voters.size === 0) queueVotes.delete(queueItemId);
-  else queueVotes.set(queueItemId, voters);
+  if (roomId) queueVoteRooms.set(queueItemId, roomId);
+  if (voters.size === 0) {
+    queueVotes.delete(queueItemId);
+    queueVoteRooms.delete(queueItemId);
+  } else {
+    queueVotes.set(queueItemId, voters);
+  }
   return { votes: voters.size, voted };
+}
+
+/**
+ * Drop every vote row for a room's queue items. Called on room close, prune,
+ * host-departure deletion and kick; also accepts explicit item ids in case the
+ * room association was never recorded (e.g. legacy votes from before boot).
+ */
+export function clearRoomVotes(roomId: string, queueItemIds: Iterable<string> = []): void {
+  for (const itemId of queueItemIds) {
+    queueVotes.delete(itemId);
+    queueVoteRooms.delete(itemId);
+  }
+  for (const [itemId, owner] of queueVoteRooms) {
+    if (owner !== roomId) continue;
+    queueVotes.delete(itemId);
+    queueVoteRooms.delete(itemId);
+  }
 }
 
 /**
@@ -279,6 +309,7 @@ export async function broadcastRoom(roomId: string, publish = true) {
         addedBy: q.addedBy.displayName,
         addedById: q.addedById,
         votes: getQueueItemVotes(q.id),
+        voterIds: getQueueItemVoters(q.id),
         track: {
           id: q.track.id, title: q.track.title, artistName: q.track.artistName,
           coverUrl: q.track.coverUrl, streamUrl: q.track.streamUrl, duration: q.track.duration,
@@ -334,19 +365,29 @@ export async function broadcastRoomMessage(roomId: string, message: RoomMessageP
 
 export type RoomAdvanceResult = 'advanced' | 'queueEmpty' | 'roomMissing' | 'forbidden';
 
+/** Upper bound on unplayed tracks per room; keeps a room's queue bounded. */
+export const ROOM_QUEUE_MAX_UNPLAYED = 100;
+
+export type RoomQueueAppendResult =
+  | { ok: true; item: Awaited<ReturnType<typeof prisma.roomQueueItem.create>> }
+  | { ok: false; reason: 'queueFull' };
+
 function roomLockKey(roomId: string): number {
   return [...`room:${roomId}`].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) | 0, 0);
 }
 
 /** Serialize room-wide queue mutations without needing a new uniqueness constraint. */
-export async function appendRoomQueueItem(roomId: string, trackId: string, userId: string) {
+export async function appendRoomQueueItem(roomId: string, trackId: string, userId: string): Promise<RoomQueueAppendResult> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${roomLockKey(roomId)})`;
+    const count = await tx.roomQueueItem.count({ where: { roomId, played: false } });
+    if (count >= ROOM_QUEUE_MAX_UNPLAYED) return { ok: false as const, reason: 'queueFull' as const };
     const last = await tx.roomQueueItem.aggregate({ where: { roomId, played: false }, _max: { position: true } });
     const position = (last._max.position ?? -1) + 1;
-    return tx.roomQueueItem.create({
+    const item = await tx.roomQueueItem.create({
       data: { roomId, trackId, addedById: userId, position, startedAt: position === 0 ? new Date() : null },
     });
+    return { ok: true as const, item };
   });
 }
 
@@ -354,24 +395,23 @@ export async function appendRoomQueueItem(roomId: string, trackId: string, userI
 export async function advanceRoomQueue(roomId: string, userId: string): Promise<RoomAdvanceResult> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${roomLockKey(roomId)})`;
-    const front = await tx.roomQueueItem.findFirst({
+    const candidates = await tx.roomQueueItem.findMany({
       where: { roomId, played: false },
       orderBy: { position: 'asc' },
     });
-    if (!front) return 'queueEmpty' as const;
+    if (candidates.length === 0) return 'queueEmpty' as const;
+    // The snapshot and `next` share compareQueuePriority: the head drawn as
+    // playing is always the item the host's next/skip marks played.
+    const front = candidates.slice().sort(compareQueuePriority)[0]!;
     const room = await tx.room.findUnique({ where: { id: roomId }, select: { hostId: true } });
     if (!room) return 'roomMissing' as const;
     if (room.hostId !== userId && front.addedById !== userId) return 'forbidden' as const;
     await tx.roomQueueItem.update({ where: { id: front.id }, data: { played: true } });
     queueVotes.delete(front.id);
-    const candidates = await tx.roomQueueItem.findMany({
-      where: { roomId, played: false },
-      orderBy: { position: 'asc' },
-    });
-    if (candidates.length > 0) {
-      const next = candidates.slice().sort(compareQueuePriority)[0];
-      if (next) await tx.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
-    }
+    queueVoteRooms.delete(front.id);
+    const remaining = candidates.filter((item) => item.id !== front.id).sort(compareQueuePriority);
+    const next = remaining[0];
+    if (next) await tx.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
     return 'advanced' as const;
   });
 }
@@ -490,7 +530,17 @@ export async function registerRoomWs(app: FastifyInstance) {
           const track = await prisma.track.findFirst({ where: { id: msg.trackId, hiddenFromPublic: false } });
           if (!track) return;
           // Rest and WebSocket share the same transaction/advisory lock.
-          await appendRoomQueueItem(roomId, track.id, user.id);
+          const appended = await appendRoomQueueItem(roomId, track.id, user.id);
+          if (!appended.ok) {
+            try {
+              socket.send(JSON.stringify({
+                type: 'error',
+                code: 'queueFull',
+                error: `صف اتاق پر است؛ حداکثر ${ROOM_QUEUE_MAX_UNPLAYED} ترک در صف.`,
+              }));
+            } catch { /* connection closing */ }
+            return;
+          }
           await broadcastRoom(roomId);
         } else if (msg.type === 'next' || msg.type === 'skip') {
           if (!nextBudget.take()) return;
@@ -516,7 +566,7 @@ export async function registerRoomWs(app: FastifyInstance) {
           const queueItemId = (msg as { queueItemId: string }).queueItemId;
           // A client cannot vote on an item from a room it is not in.
           if (!(await queueItemBelongsToRoom(queueItemId, roomId))) return;
-          toggleQueueVote(queueItemId, user.id);
+          toggleQueueVote(queueItemId, user.id, roomId);
           await broadcastRoom(roomId);
         } else if (msg.type === 'react' && typeof (msg as { emoji?: unknown }).emoji === 'string') {
           if (isMemberMuted(roomId, user.id)) return;

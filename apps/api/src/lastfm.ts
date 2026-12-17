@@ -204,51 +204,68 @@ export async function flushScrobbles(limit = 25, fetchImpl: FetchLike = fetch): 
 
   let sent = 0;
   for (const row of due) {
-    // The lease only claims THIS row: a replica that loses the race gets count 0.
-    const lease = await prisma.scrobble.updateMany({
-      where: { id: row.id, status: 'pending', nextAttemptAt: row.nextAttemptAt },
-      data: { nextAttemptAt: new Date(Date.now() + LEASE_MS) },
-    });
-    if (lease.count === 0) continue;
+    let leased = false;
+    try {
+      // The lease only claims THIS row: a replica that loses the race gets count 0.
+      const lease = await prisma.scrobble.updateMany({
+        where: { id: row.id, status: 'pending', nextAttemptAt: row.nextAttemptAt },
+        data: { nextAttemptAt: new Date(Date.now() + LEASE_MS) },
+      });
+      if (lease.count === 0) continue;
+      leased = true;
 
-    const link = await prisma.lastfmLink.findUnique({
-      where: { userId: row.userId },
-      select: { sessionKey: true, enabled: true },
-    });
-    if (!link?.enabled) {
-      // Unlinked/disabled while the row waited: drop it instead of retrying forever.
-      await prisma.scrobble
-        .update({ where: { id: row.id }, data: { status: 'failed', lastError: 'last.fm account is not linked or is disabled' } })
-        .catch(() => {});
-      continue;
-    }
+      const link = await prisma.lastfmLink.findUnique({
+        where: { userId: row.userId },
+        select: { sessionKey: true, enabled: true },
+      });
+      if (!link?.enabled) {
+        // Unlinked/disabled while the row waited: drop it instead of retrying forever.
+        await prisma.scrobble
+          .update({ where: { id: row.id }, data: { status: 'failed', lastError: 'last.fm account is not linked or is disabled' } })
+          .catch(() => {});
+        continue;
+      }
 
-    // Rows written before sealing existed are plaintext; openSecret passes them through.
-    const result = await sendScrobble(openSecret(link.sessionKey), row, fetchImpl);
-    const attempts = row.attempts + 1;
-    if (result.ok) {
-      sent += 1;
-      await prisma.scrobble
-        .update({ where: { id: row.id }, data: { status: 'sent', attempts, lastError: null, nextAttemptAt: null } })
-        .catch(() => {});
-      await prisma.lastfmLink.update({ where: { userId: row.userId }, data: { lastError: null } }).catch(() => {});
-    } else {
-      // A terminal failure (ignored scrobble, unusable metadata) is marked dead
-      // immediately: retrying the identical payload burns five API calls.
-      const exhausted = result.terminal === true || attempts >= MAX_SCROBBLE_ATTEMPTS;
+      // Rows written before sealing existed are plaintext; openSecret passes them through.
+      const result = await sendScrobble(openSecret(link.sessionKey), row, fetchImpl);
+      const attempts = row.attempts + 1;
+      if (result.ok) {
+        sent += 1;
+        await prisma.scrobble
+          .update({ where: { id: row.id }, data: { status: 'sent', attempts, lastError: null, nextAttemptAt: null } })
+          .catch(() => {});
+        await prisma.lastfmLink.update({ where: { userId: row.userId }, data: { lastError: null } }).catch(() => {});
+      } else {
+        // A terminal failure (ignored scrobble, unusable metadata) is marked dead
+        // immediately: retrying the identical payload burns five API calls.
+        const exhausted = result.terminal === true || attempts >= MAX_SCROBBLE_ATTEMPTS;
+        await prisma.scrobble
+          .update({
+            where: { id: row.id },
+            data: {
+              status: exhausted ? 'failed' : 'pending',
+              attempts,
+              lastError: result.error.slice(0, 500),
+              nextAttemptAt: exhausted ? null : backoffFor(attempts),
+            },
+          })
+          .catch(() => {});
+        await prisma.lastfmLink
+          .update({ where: { userId: row.userId }, data: { lastError: result.error.slice(0, 500) } })
+          .catch(() => {});
+      }
+    } catch (err) {
+      // One unreadable secret or a single bad row must not abort the whole flush.
+      if (!leased) continue;
+      const message = ((err as Error)?.message ?? 'last.fm flush failed').slice(0, 500);
       await prisma.scrobble
         .update({
           where: { id: row.id },
-          data: {
-            status: exhausted ? 'failed' : 'pending',
-            attempts,
-            lastError: result.error.slice(0, 500),
-            nextAttemptAt: exhausted ? null : backoffFor(attempts),
-          },
+          data: { status: 'failed', attempts: row.attempts + 1, lastError: message, nextAttemptAt: null },
         })
         .catch(() => {});
       await prisma.lastfmLink
-        .update({ where: { userId: row.userId }, data: { lastError: result.error.slice(0, 500) } })
+        .update({ where: { userId: row.userId }, data: { lastError: message } })
         .catch(() => {});
     }
   }

@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { safeFetch } from './lib/safe-fetch';
+import { safeFetch, withByteBudget } from './lib/safe-fetch';
 import { assertPublicRedirect, assertPublicUrl } from './lib/url-guard';
 
 /**
@@ -22,13 +22,15 @@ import { assertPublicRedirect, assertPublicUrl } from './lib/url-guard';
 
 export const COVER_DIR = process.env.JAMIO_COVER_DIR?.trim() || path.join(process.cwd(), '.media', 'covers');
 const MAX_COVER_BYTES = 4 * 1024 * 1024;
-const COVER_PATH_RE = /^\/api\/v1\/covers\/([a-z0-9-]+\.(?:jpg|png|webp|gif|svg))$/i;
+const COVER_PATH_RE = /^\/api\/v1\/covers\/([a-z0-9-]+\.(?:jpg|png|webp|gif|avif|svg))$/i;
+const COVER_FILE_RE = /\.(?:jpg|png|webp|gif|avif|svg)$/i;
 
 const MIME_BY_EXT: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
+  '.avif': 'image/avif',
   // Generated tiles for rows whose artwork host is gone (fill-missing-covers.ts).
   '.svg': 'image/svg+xml',
 };
@@ -38,14 +40,25 @@ export interface MirroredCover {
   bytes: number;
 }
 
-const extFor = (contentType: string, url: string): string => {
-  if (/png/i.test(contentType)) return '.png';
-  if (/webp/i.test(contentType)) return '.webp';
-  if (/gif/i.test(contentType)) return '.gif';
-  if (/jpe?g/i.test(contentType)) return '.jpg';
-  const ext = path.extname(new URL(url).pathname).toLowerCase();
-  return ext === '.png' || ext === '.webp' || ext === '.gif' ? ext : '.jpg';
-};
+/** Extensions we accept from upstream; anything else is rejected before buffering. */
+const ALLOWED_COVER_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+export function coverExtensionFor(contentType: string): string | null {
+  const type = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  if (type === 'image/png') return '.png';
+  if (type === 'image/webp') return '.webp';
+  if (type === 'image/gif') return '.gif';
+  if (type === 'image/avif') return '.avif';
+  if (type === 'image/jpeg' || type === 'image/jpg') return '.jpg';
+  return null;
+}
 
 /** True when the URL already points at this server's cover store. */
 export const isLocalCover = (url: string | null | undefined): boolean => Boolean(url && COVER_PATH_RE.test(url));
@@ -66,13 +79,15 @@ async function fetchCoverViaRelay(remoteUrl: string, timeoutMs: number): Promise
   const secret = process.env.EU_RELAY_SECRET?.trim();
   if (!relay || !secret) return null;
   try {
-    return await fetch(`${relay}?url=${encodeURIComponent(remoteUrl)}`, {
+    const res = await safeFetch(`${relay}?url=${encodeURIComponent(remoteUrl)}`, {
+      maxResponseBytes: MAX_COVER_BYTES,
       headers: {
         'x-relay-secret': secret,
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JamioCoverMirror/1.0',
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
+    return withByteBudget(res, MAX_COVER_BYTES);
   } catch {
     return null;
   }
@@ -134,8 +149,13 @@ export async function mirrorCover(remoteUrl: string, timeoutMs = 20_000): Promis
     await res?.body?.cancel().catch(() => undefined);
     return null;
   }
-  const contentType = res.headers.get('content-type') ?? '';
-  if (!/^image\/(?!svg\+xml)/i.test(contentType)) {
+  const contentType = (res.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!ALLOWED_COVER_TYPES.has(contentType)) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  const declared = Number(res.headers.get('content-length') ?? 0);
+  if (Number.isFinite(declared) && declared > MAX_COVER_BYTES) {
     await res.body?.cancel().catch(() => undefined);
     return null;
   }
@@ -146,11 +166,15 @@ export async function mirrorCover(remoteUrl: string, timeoutMs = 20_000): Promis
     return null;
   }
   if (buffer.byteLength === 0 || buffer.byteLength > MAX_COVER_BYTES) return null;
-  const ext = extFor(contentType, finalUrl);
+  const ext = coverExtensionFor(contentType);
+  if (!ext) return null;
   const name = `${createHash('sha1').update(buffer).digest('hex').slice(0, 32)}${ext}`;
   await mkdir(COVER_DIR, { recursive: true });
   const file = path.join(COVER_DIR, name);
-  if (!existsSync(file)) await writeFile(file, buffer);
+  if (!existsSync(file)) {
+    await writeFile(file, buffer);
+    void pruneCoverStore().catch(() => undefined);
+  }
   return { url: `/api/v1/covers/${name}`, bytes: buffer.byteLength };
 }
 
@@ -205,7 +229,7 @@ export async function resolveAndMirrorCover(
 /** How many covers are on disk, and how much they weigh. */
 export function coverStoreStats(): { files: number; bytes: number } {
   try {
-    const files = readdirSync(COVER_DIR).filter((f) => /\.(jpg|png|webp|gif)$/i.test(f));
+    const files = readdirSync(COVER_DIR).filter((f) => /\.(jpg|png|webp|gif|avif)$/i.test(f));
     let bytes = 0;
     for (const f of files) {
       try {
@@ -220,6 +244,54 @@ export function coverStoreStats(): { files: number; bytes: number } {
   }
 }
 
+/** Cap for the cover store; oldest files go first once it is crossed. */
+function coverStoreBudgetBytes(): number {
+  const raw = Number(process.env.JAMIO_COVER_STORE_MAX_MB ?? '');
+  return (Number.isFinite(raw) && raw > 0 ? raw : 512) * 1024 * 1024;
+}
+
+/** Delete the oldest mirrored covers until the store is inside its byte budget. */
+export async function pruneCoverStore(maxBytes = coverStoreBudgetBytes()): Promise<number> {
+  try {
+    const names = (await readdir(COVER_DIR)).filter((n) => COVER_FILE_RE.test(n));
+    const entries = await Promise.all(
+      names.map(async (name) => {
+        const full = path.join(COVER_DIR, name);
+        const info = await stat(full).catch(() => null);
+        return info?.isFile() ? { path: full, size: info.size, at: info.mtimeMs } : null;
+      }),
+    );
+    let total = entries.reduce((sum, e) => sum + (e?.size ?? 0), 0);
+    if (total <= maxBytes) return 0;
+    let removed = 0;
+    const sorted = entries
+      .filter((e): e is { path: string; size: number; at: number } => e !== null)
+      .sort((a, b) => a.at - b.at);
+    for (const entry of sorted) {
+      if (total <= maxBytes) break;
+      await unlink(entry.path).catch(() => undefined);
+      total -= entry.size;
+      removed += 1;
+    }
+    return removed;
+  } catch {
+    return 0;
+  }
+}
+
+/** True when an If-None-Match header (comma-list, weak tags, `*`) matches our ETag. */
+export function ifNoneMatchMatches(header: string | string[] | undefined, etag: string): boolean {
+  if (!header) return false;
+  const raw = Array.isArray(header) ? header.join(',') : header;
+  const normalize = (tag: string) => tag.trim().replace(/^W\//i, '');
+  const target = normalize(etag);
+  if (!target) return false;
+  return raw.split(',').some((part) => {
+    const tag = normalize(part);
+    return tag === '*' || tag === target;
+  });
+}
+
 /**
  * `GET /api/v1/covers/:file` — immutable, so it is cached hard.
  *
@@ -231,6 +303,7 @@ export async function registerCoverRoutes(app: FastifyInstance): Promise<void> {
     const { url } = (req.query ?? {}) as { url?: string };
     const raw = typeof url === 'string' ? url.trim() : '';
     if (!raw) return reply.code(400).send({ error: 'missing url' });
+    if (raw.length > 2048) return reply.code(400).send({ error: 'url too long' });
     let localPath = coverProxyCache.get(raw);
     if (!localPath) {
       const mirrored = await mirrorCover(raw, 10_000);
@@ -268,13 +341,16 @@ export async function registerCoverRoutes(app: FastifyInstance): Promise<void> {
     try {
       const stat = statSync(full);
       const etag = `"${name.slice(0, 32)}"`;
-      if (req.headers['if-none-match'] === etag) return reply.code(304).send();
+      const cacheControl = 'public, max-age=31536000, immutable';
+      if (ifNoneMatchMatches(req.headers['if-none-match'], etag)) {
+        return reply.code(304).header('ETag', etag).header('Cache-Control', cacheControl).send();
+      }
       return reply
         .code(200)
         .header('Content-Type', MIME_BY_EXT[path.extname(name).toLowerCase()] ?? 'image/jpeg')
         .header('Content-Length', stat.size)
         .header('ETag', etag)
-        .header('Cache-Control', 'public, max-age=31536000, immutable')
+        .header('Cache-Control', cacheControl)
         .send(createReadStream(full));
     } catch {
       return reply.code(404).send({ error: 'not found' });

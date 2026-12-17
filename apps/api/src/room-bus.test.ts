@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from 'pg';
-import { parseRoomEvent, publishRoomEvent, roomBusRetryDelay, roomEventOrigin, startRoomBus } from './room-bus';
+import { parseRoomEvent, publishRoomEvent, roomBusRetryDelay, roomEventOrigin, startRoomBus, closeRoomBus } from './room-bus';
 
 test('room bus parses every event kind with the fields it needs', () => {
   assert.deepEqual(parseRoomEvent(JSON.stringify({ kind: 'room', roomId: 'r1' })), { kind: 'room', roomId: 'r1' });
@@ -87,6 +87,37 @@ test('a failed publish client does not permanently disable later publishes', asy
     assert.equal(attempts, 2);
     assert.equal(notifications, 1);
   } finally {
+    Object.assign(prototype, originals);
+    if (previousDsn === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDsn;
+  }
+});
+
+test('stopping during LISTEN connect closes the late connection', async () => {
+  await closeRoomBus();
+  const previousDsn = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/jamio';
+  const prototype = Client.prototype as unknown as {
+    connect: () => Promise<void>;
+    query: () => Promise<unknown>;
+    end: () => Promise<void>;
+  };
+  const originals = { connect: prototype.connect, query: prototype.query, end: prototype.end };
+  let releaseConnect: (() => void) | null = null;
+  let ends = 0;
+  Object.assign(prototype, {
+    connect: () => new Promise<void>((resolve) => { releaseConnect = resolve; }),
+    query: async () => undefined,
+    end: async () => { ends += 1; },
+  });
+  try {
+    const stop = await startRoomBus();
+    stop();
+    releaseConnect!();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(ends, 1, 'the client that connected after stop was closed');
+  } finally {
+    await closeRoomBus();
     Object.assign(prototype, originals);
     if (previousDsn === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = previousDsn;

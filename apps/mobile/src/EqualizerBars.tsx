@@ -4,6 +4,7 @@
 import { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { useAppTheme } from './theme';
+import { useReducedMotion } from './ui/reduced-motion';
 
 export function EqualizerBars({
   playing,
@@ -17,6 +18,7 @@ export function EqualizerBars({
   bars?: 3 | 5;
 }) {
   const { theme } = useAppTheme();
+  const reduceMotion = useReducedMotion();
   const barColor = color ?? theme.accent;
   const bar1 = useRef(new Animated.Value(0.35)).current;
   const bar2 = useRef(new Animated.Value(0.75)).current;
@@ -25,7 +27,7 @@ export function EqualizerBars({
   const bar5 = useRef(new Animated.Value(0.4)).current;
 
   useEffect(() => {
-    if (!playing) {
+    if (!playing || reduceMotion) {
       bar1.setValue(0.35);
       bar2.setValue(0.6);
       bar3.setValue(0.4);
@@ -53,7 +55,7 @@ export function EqualizerBars({
     return () => {
       for (const a of anims) a.stop();
     };
-  }, [playing, bars, bar1, bar2, bar3, bar4, bar5]);
+  }, [playing, bars, reduceMotion, bar1, bar2, bar3, bar4, bar5]);
 
   const activeBars = bars === 5 ? [bar1, bar2, bar3, bar4, bar5] : [bar1, bar2, bar3];
   const barWidth = Math.max(2, Math.round(size * 0.2));

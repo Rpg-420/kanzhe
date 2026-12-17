@@ -41,6 +41,9 @@ export function areKeysCompatible(keyA?: string | null, keyB?: string | null): b
     const diff = Math.abs(numA - numB);
     return diff === 1 || diff === 11;
   }
+  // Diagonal energy-boost move: adjacent number with the letter flipped (8A → 9B / 7B).
+  const diff = Math.abs(numA - numB);
+  if (diff === 1 || diff === 11) return true;
   return false;
 }
 
@@ -54,9 +57,9 @@ export function planDjTransition(
   const rawFade = typeof options.crossfadeSeconds === 'number' && Number.isFinite(options.crossfadeSeconds)
     ? options.crossfadeSeconds
     : defaultFade;
-  const crossfadeDuration = Math.min(12, Math.max(1, rawFade));
-
-  const durationA = Math.max(1, trackA.duration);
+  const durationA = Number.isFinite(trackA.duration) && trackA.duration > 0 ? trackA.duration : 1;
+  // A fade can never outlast the outgoing track (`Math.max(1, NaN)` used to be NaN).
+  const crossfadeDuration = Math.min(12, Math.max(1, rawFade), durationA);
   const mixInPoint = Math.max(0, durationA - crossfadeDuration);
 
   const bpmA = trackA.bpm && trackA.bpm > 40 && trackA.bpm < 240 ? trackA.bpm : 120;

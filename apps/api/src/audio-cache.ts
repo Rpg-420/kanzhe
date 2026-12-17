@@ -10,11 +10,12 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { safeFetch } from './lib/safe-fetch';
 
 const CACHE_DIR = process.env.JAMIO_AUDIO_CACHE?.trim() || join(tmpdir(), 'jamio-audio-cache');
 /** Anything smaller than this is a failed or truncated transcode. */
@@ -22,6 +23,36 @@ const MIN_BYTES = 64 * 1024;
 
 export const audioCachePath = (key: string, ext = 'mp3'): string =>
   join(CACHE_DIR, `${createHash('sha1').update(key).digest('hex')}.${ext}`);
+
+const AUDIO_FILE_RE = /\.(?:mp3|m4a|ogg|flac|wav|aac)$/i;
+
+/** Sidecar metadata path next to a cached audio file. */
+export const audioCacheMetaPath = (path: string): string =>
+  AUDIO_FILE_RE.test(path) ? path.replace(AUDIO_FILE_RE, '.meta') : `${path}.meta`;
+
+/**
+ * Normalise the upstream content type to something a player can consume.
+ * Returns null for HTML/JSON/unknown types so they are never written to cache.
+ */
+export function audioContentTypeFromResponse(raw: string | null | undefined): string | null {
+  const type = (raw ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+  if (type.startsWith('audio/')) return type;
+  if (type === 'video/mp4') return 'audio/mp4';
+  return null;
+}
+
+/** The content type recorded when a file was warmed, or the caller's fallback. */
+export async function cachedAudioContentType(path: string, fallback = 'audio/mpeg'): Promise<string> {
+  try {
+    const parsed = JSON.parse(await readFile(audioCacheMetaPath(path), 'utf8')) as { contentType?: unknown };
+    if (typeof parsed.contentType === 'string' && audioContentTypeFromResponse(parsed.contentType)) {
+      return parsed.contentType;
+    }
+  } catch {
+    /* missing or corrupt sidecar: use the legacy assumption */
+  }
+  return fallback;
+}
 
 const exists = async (path: string): Promise<number> => {
   try {
@@ -46,7 +77,7 @@ const MAX_CACHE_BYTES = (() => {
  */
 async function pruneCache(): Promise<void> {
   try {
-    const names = (await readdir(CACHE_DIR)).filter((n) => !n.endsWith('.part'));
+    const names = (await readdir(CACHE_DIR)).filter((n) => !n.endsWith('.part') && !n.endsWith('.meta'));
     const entries = await Promise.all(
       names.map(async (n) => {
         const path = join(CACHE_DIR, n);
@@ -63,6 +94,7 @@ async function pruneCache(): Promise<void> {
         if (total <= MAX_CACHE_BYTES) return;
         total -= e.size;
         void unlink(e.path).catch(() => undefined);
+        void unlink(audioCacheMetaPath(e.path)).catch(() => undefined);
       });
   } catch { /* cache is best-effort */ }
 }
@@ -71,6 +103,10 @@ async function pruneCache(): Promise<void> {
  * Transcode `source` to `outArgs`'s format and return the finished file, or null
  * when ffmpeg produced nothing. Concurrent callers for the same key are serialised
  * by the .part file rename: the loser simply finds the finished file.
+ *
+ * `source` MUST be a local filesystem path: it is handed to `ffmpeg -i` as-is
+ * and this helper never downloads a remote URL. Callers with a remote URL must
+ * fetch/warm it into a local file first (see `warmDirectAudioCache`).
  */
 export async function ensureCachedAudio(
   key: string,
@@ -176,10 +212,22 @@ export async function warmDirectAudioCache(
   const part = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.part`;
   try {
     await mkdir(CACHE_DIR, { recursive: true }).catch(() => undefined);
-    const res = await fetch(fetchUrl, { headers, signal: AbortSignal.timeout(45_000) });
-    if (!res.ok || !res.body) return null;
+    const res = await safeFetch(fetchUrl, {
+      headers,
+      signal: AbortSignal.timeout(45_000),
+      maxResponseBytes: maxBytes,
+    });
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    const contentType = audioContentTypeFromResponse(res.headers.get('content-type'));
+    if (!contentType) {
+      await res.body.cancel().catch(() => undefined);
+      return null;
+    }
     const len = Number(res.headers.get('content-length') ?? 0);
-    if (len > maxBytes) {
+    if (!Number.isFinite(len) || len <= 0 || len > maxBytes) {
       await res.body.cancel().catch(() => undefined);
       return null;
     }
@@ -191,11 +239,12 @@ export async function warmDirectAudioCache(
     // A short file is worse than no file: it gets served as the whole track and
     // the player stalls at the cut (or the download dies with a protocol error).
     // Compare against the upstream's Content-Length when it gave one.
-    if (len > 0 && (await exists(part)) !== len) {
+    if ((await exists(part)) !== len) {
       await unlink(part).catch(() => undefined);
       return null;
     }
     await rename(part, target);
+    await writeFile(audioCacheMetaPath(target), JSON.stringify({ contentType })).catch(() => undefined);
     void pruneCache();
     return target;
   } catch {

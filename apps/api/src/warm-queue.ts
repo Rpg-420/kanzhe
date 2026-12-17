@@ -22,12 +22,19 @@ const MAX_ACTIVE = Number(process.env.JAMIO_WARM_CONCURRENCY ?? '') > 0
   : 2;
 /** Give up on a warm after this long; the route has its own 75 s ceiling. */
 const WARM_TIMEOUT_MS = 120_000;
+/** Queue ceiling: a flood of distinct resolver URLs must not grow memory forever. */
+export const MAX_WARM_QUEUE = 500;
 /** Gap between two resolves, so a page of 3 rows does not look like a burst. */
 const GAP_MS = 700;
 
-const queue: string[] = [];
+/** Normalised dedupe key for a resolver path. */
+export function warmKey(path: string): string {
+  return path.trim().toLowerCase();
+}
+
+const queue: Array<{ path: string; key: string }> = [];
 const pending = new Set<string>();
-/** Paths already warmed in this process (the disk cache is the durable record). */
+/** Keys already warmed in this process (the disk cache is the durable record). */
 const done = new Set<string>();
 let active = 0;
 
@@ -54,20 +61,23 @@ function looksWarm(path: string): boolean {
  */
 export function enqueueWarm(path: string | null | undefined): void {
   if (!path || !path.startsWith('/api/v1/discover/')) return;
-  if (pending.has(path) || done.has(path)) return;
+  const key = warmKey(path);
+  if (pending.has(key) || done.has(key)) return;
   if (looksWarm(path)) {
-    done.add(path);
+    done.add(key);
     return;
   }
-  pending.add(path);
-  queue.push(path);
+  if (queue.length >= MAX_WARM_QUEUE) return;
+  pending.add(key);
+  queue.push({ path, key });
   void pump();
 }
 
 async function pump(): Promise<void> {
   while (active < MAX_ACTIVE && queue.length > 0) {
-    const path = queue.shift();
-    if (!path) return;
+    const item = queue.shift();
+    if (!item) return;
+    const { path, key } = item;
     active += 1;
     void (async () => {
       let ok = false;
@@ -86,11 +96,11 @@ async function pump(): Promise<void> {
       } catch {
         /* a failed warm is a cache miss, nothing more */
       } finally {
-        pending.delete(path);
+        pending.delete(key);
         // Only remember successes: adding failures to `done` meant a transient network
         // blip permanently disqualified that path from ever being warmed again.
         if (ok) {
-          done.add(path);
+          done.add(key);
           if (done.size > 5000) {
             const first = done.values().next();
             if (!first.done) done.delete(first.value);

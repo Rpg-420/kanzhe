@@ -7,7 +7,7 @@ import path from 'node:path';
 import { prisma } from './db';
 import { SOURCES, runSource, sourceHealth, persist, sourceRunHttpStatus } from './sourcer';
 import { slugify, probeStream, asBool, publicTrack } from './lib';
-import { buildTrackSearchText } from './lib/search-core';
+import { buildTrackSearchText, foldConsonants } from './lib/search-core';
 import { scanStreamHealth } from './stream-patrol';
 import { streamLocalFile } from './lib/media-file';
 import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
@@ -39,8 +39,18 @@ const MAX_IMPORT_FILE_BYTES = 500 * 1024 * 1024;
 /** Covers live in the DB as data URLs; a huge embedded image would bloat a row. */
 const MAX_COVER_BYTES = 512 * 1024;
 const MAX_IMPORT_FILES = 500;
+/** One import-dir request must finish within this wall-clock budget. */
+const IMPORT_DIR_BUDGET_MS = 120_000;
 /** Audio containers the media streamer can serve (mirrors lib/media-file.ts). */
 const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|oga|opus|wav|flac|weba)$/i;
+
+/** Both search columns for one identity pair (searchText + consonant fold). */
+function trackSearchData(title: string, artistName: string): { searchText: string; searchFold: string } {
+  return {
+    searchText: buildTrackSearchText(title, artistName),
+    searchFold: foldConsonants(`${title} ${artistName}`),
+  };
+}
 
 function resolveImportDir(raw: string): string | null {
   if (typeof raw !== 'string' || !raw.trim()) return null;
@@ -85,6 +95,8 @@ export interface QuarantinedTrackData {
   peak?: number | null;
   waveform?: number[] | null;
   searchText?: string | null;
+  searchFold?: string | null;
+  hiddenFromPublic?: boolean;
   isFeatured?: boolean;
   createdAt?: string | number | Date | null;
   _quarantinedAt?: string;
@@ -118,6 +130,10 @@ export function restoreQuarantinedTrackData(
     peak: t.peak ?? null,
     waveform: (t.waveform ?? null) as Prisma.TrackUncheckedCreateInput['waveform'],
     searchText: t.searchText ?? buildTrackSearchText(t.title, t.artistName),
+    ...(t.searchFold !== undefined || typeof t.hiddenFromPublic === 'boolean'
+      ? { searchFold: t.searchFold ?? foldConsonants(`${t.title} ${t.artistName}`) }
+      : {}),
+    ...(typeof t.hiddenFromPublic === 'boolean' ? { hiddenFromPublic: t.hiddenFromPublic } : {}),
     isFeatured: Boolean(t.isFeatured),
     createdAt: t.createdAt ? new Date(t.createdAt) : undefined,
   };
@@ -440,7 +456,11 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       .slice(0, MAX_IMPORT_FILES);
     let saved = 0;
     let failed = 0;
+    let processed = 0;
+    const startedAt = Date.now();
     for (const file of files) {
+      if (Date.now() - startedAt > IMPORT_DIR_BUDGET_MS) break;
+      processed += 1;
       // Guard EACH file: one duplicate-key (P2002) conflict must not abort the
       // whole directory. Log the loss and carry on with the remaining files.
       try {
@@ -487,17 +507,17 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         const title = tags.title?.trim() || (dash > 0 ? base.slice(dash + 3).replace(/[-_]+/g, ' ').trim() : base.replace(/[-_]+/g, ' ').trim());
         if (title.length < 2) continue;
 
-        let a = await prisma.artist.findFirst({ where: { name: artist } });
+        let a = await prisma.artist.findFirst({ where: { name: { equals: artist, mode: 'insensitive' } } });
         if (!a) {
           try { a = await prisma.artist.create({ data: { name: artist, slug: slugify(artist, 'artist') } }); }
-          catch { a = await prisma.artist.findFirst({ where: { name: artist } }); }
+          catch { a = await prisma.artist.findFirst({ where: { name: { equals: artist, mode: 'insensitive' } } }); }
         }
         if (!a) continue;
         // Identity is the unique (title, artistName) pair — the same key the
         // sourcer uses. Upserting by slug let two spellings create two rows.
         const baseSlug = slugify(`${artist}-${title}`, 'local');
         const cover = tags.picture ? `data:${tags.picture.format};base64,${tags.picture.data.toString('base64')}` : undefined;
-        const searchText = buildTrackSearchText(title, artist);
+        const search = trackSearchData(title, artist);
         // The media route resolves a track BY SLUG, so `streamUrl` must name the
         // slug the row really has. Both are built from one value here: a row whose
         // streamUrl pointed at another row's slug served the wrong file (or 404).
@@ -509,7 +529,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
               sourceUrl: full,
               duration: tags.duration ?? 0,
               hasMeasuredStream: true,
-              searchText,
+              ...search,
               ...(tags.lyrics && parseLrc(tags.lyrics).length > 0 ? { syncedLyrics: tags.lyrics } : {}),
               ...(tags.genre ? { genre: tags.genre } : {}),
               ...(tags.year ? { releaseYear: tags.year } : {}),
@@ -534,7 +554,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
               sourceUrl: full,
               duration: tags.duration ?? 0,
               hasMeasuredStream: true,
-              searchText,
+              ...search,
               syncedLyrics: tags.lyrics && parseLrc(tags.lyrics).length > 0 ? tags.lyrics : null,
             },
           };
@@ -562,8 +582,8 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       }
     }
     await prisma.ingestJob.create({ data: { source: 'local-import', status: 'COMPLETED', itemsCount: saved, message: `dir=${path.relative(IMPORT_ROOT, root) || '.'} files=${files.length}${failed ? ` failed=${failed}` : ''}` } });
-    await auditFromReq(req, 'track.import-dir', { type: 'dir', id: path.relative(IMPORT_ROOT, root) || '.' }, undefined, { files: files.length, saved });
-    return { saved, seen: files.length };
+    await auditFromReq(req, 'track.import-dir', { type: 'dir', id: path.relative(IMPORT_ROOT, root) || '.' }, undefined, { files: files.length, processed, saved });
+    return { saved, seen: files.length, processed };
   });
 
   /** Static media streaming with Range support (local files). */
@@ -688,12 +708,12 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       const cleanArtist = artistName.trim();
       data.artistName = cleanArtist;
       if (cleanArtist !== existing.artistName) {
-        let a = await prisma.artist.findFirst({ where: { name: cleanArtist } });
+        let a = await prisma.artist.findFirst({ where: { name: { equals: cleanArtist, mode: 'insensitive' } } });
         if (!a) {
           try {
             a = await prisma.artist.create({ data: { name: cleanArtist, slug: slugify(cleanArtist, 'artist') } });
           } catch {
-            a = await prisma.artist.findFirst({ where: { name: cleanArtist } });
+            a = await prisma.artist.findFirst({ where: { name: { equals: cleanArtist, mode: 'insensitive' } } });
           }
         }
         if (a) data.artistId = a.id;
@@ -741,9 +761,12 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (typeof isFeatured === 'boolean') data.isFeatured = isFeatured;
     // Keep the search corpus in step when the identity fields change.
     if (data.title !== undefined || data.artistName !== undefined) {
-      data.searchText = buildTrackSearchText(
-        (data.title as string) ?? existing.title,
-        (data.artistName as string) ?? existing.artistName,
+      Object.assign(
+        data,
+        trackSearchData(
+          (data.title as string) ?? existing.title,
+          (data.artistName as string) ?? existing.artistName,
+        ),
       );
     }
     const track = await prisma.track.update({ where: { id }, data });
@@ -803,10 +826,17 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
     const artist = await prisma.artist.update({ where: { id }, data });
     if (data.name) {
-      await prisma.track.updateMany({
+      const newName = data.name as string;
+      const rows = await prisma.track.findMany({
         where: { artistId: id },
-        data: { artistName: data.name as string },
+        select: { id: true, title: true },
       });
+      if (rows.length > 0) {
+        await prisma.$transaction(rows.map((row) => prisma.track.update({
+          where: { id: row.id },
+          data: { artistName: newName, ...trackSearchData(row.title, newName) },
+        })));
+      }
     }
     await auditFromReq(req, 'artist.update', { type: 'artist', id }, existing, artist);
     return { artist };
@@ -826,10 +856,20 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!source || !target) return reply.code(404).send({ error: 'artist not found' });
 
     await prisma.$transaction(async (tx) => {
-      await tx.track.updateMany({
+      const sourceTracks = await tx.track.findMany({
         where: { artistId: sourceArtistId },
-        data: { artistId: targetArtistId, artistName: target.name },
+        select: { id: true, title: true },
       });
+      for (const row of sourceTracks) {
+        await tx.track.update({
+          where: { id: row.id },
+          data: {
+            artistId: targetArtistId,
+            artistName: target.name,
+            ...trackSearchData(row.title, target.name),
+          },
+        });
+      }
 
       const sourceCredits = await tx.trackArtist.findMany({ where: { artistId: sourceArtistId } });
       if (sourceCredits.length > 0) {
@@ -971,6 +1011,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const file = quarantineFile(id);
     if (!file) return reply.code(400).send({ error: 'invalid id' });
 
+    let approvedApprovalId: string | undefined;
     if (await approvalRequiredNow()) {
       const body = (req.body ?? {}) as { approvalId?: unknown };
       const plan = { action: 'track.delete', id };
@@ -982,14 +1023,30 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       }
       const gate = await checkExecutionApproval(body.approvalId, admin.id, { kind: 'track.delete', hash: expected.hash });
       if (!gate.ok) return reply.code(gate.status).send({ error: gate.error });
-      if (!(await consumeExecutionApproval(gate.approvalId))) {
-        return reply.code(409).send({ error: 'تأییدیه قبلاً استفاده شده است.' });
-      }
+      approvedApprovalId = gate.approvalId;
     }
 
+    // Snapshot first, then consume the approval immediately before the delete:
+    // a failed snapshot write must not burn the second admin's decision.
     await fs.promises.mkdir(QUARANTINE_DIR, { recursive: true });
     await fs.promises.writeFile(file, JSON.stringify({ ...track, _quarantinedAt: new Date().toISOString() }, null, 2));
-    await prisma.track.delete({ where: { id } });
+    let consumedApprovalId: string | undefined;
+    try {
+      if (approvedApprovalId) {
+        if (!(await consumeExecutionApproval(approvedApprovalId))) {
+          return reply.code(409).send({ error: 'تأییدیه قبلاً استفاده شده است.' });
+        }
+        consumedApprovalId = approvedApprovalId;
+      }
+      await prisma.track.delete({ where: { id } });
+    } catch (err) {
+      if (consumedApprovalId) {
+        await prisma.approval
+          .updateMany({ where: { id: consumedApprovalId, status: 'CONSUMED' }, data: { status: 'APPROVED' } })
+          .catch(() => undefined);
+      }
+      throw err;
+    }
     await auditFromReq(req, 'track.delete', { type: 'track', id }, track, undefined);
     return { ok: true, quarantined: true };
   });
@@ -1261,16 +1318,24 @@ export async function registerAdminRoutes(app: FastifyInstance) {
           nextTitle = right;
         }
       }
+      // Never write an empty or effectively empty identity; skip the row.
+      if (nextTitle.length < 2 || nextArtist.length < 2) continue;
       if (nextTitle !== t.title || nextArtist !== t.artistName) {
-        await prisma.track.update({
-          where: { id: t.id },
-          data: {
-            title: nextTitle,
-            artistName: nextArtist,
-            searchText: buildTrackSearchText(nextTitle, nextArtist),
-          },
-        });
-        fixed += 1;
+        try {
+          await prisma.track.update({
+            where: { id: t.id },
+            data: {
+              title: nextTitle,
+              artistName: nextArtist,
+              ...trackSearchData(nextTitle, nextArtist),
+            },
+          });
+          fixed += 1;
+        } catch (err) {
+          if ((err as { code?: string })?.code !== 'P2002') {
+            console.warn(`[admin] auto-fix ${t.id} failed:`, (err as { message?: string })?.message ?? err);
+          }
+        }
       }
     }
 

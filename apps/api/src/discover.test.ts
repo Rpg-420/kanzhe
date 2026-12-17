@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fastify from 'fastify';
-import { registerDiscoverRoutes, searchJioSaavn, searchDeezer, pickStreamCandidates, isPreviewDemoUrl, resolverStreamUrl, sourceIdPrefix, PREVIEW_ONLY_SOURCES } from './discover';
+import { registerDiscoverRoutes, searchJioSaavn, searchDeezer, searchAudius, fetchAlbumTracks, pickStreamCandidates, isPreviewDemoUrl, resolverStreamUrl, sourceIdPrefix, sourceIdForItem, PREVIEW_ONLY_SOURCES } from './discover';
 
 test('registerDiscoverRoutes registers /api/v1/discover/search and requires q', async () => {
   const app = fastify();
@@ -111,4 +111,56 @@ test('an unknown source still yields a usable, bounded prefix', () => {
   assert.equal(sourceIdPrefix('SOMECRAWLER'), 'somecr');
   assert.equal(sourceIdPrefix(''), 'crawl');
   assert.equal(sourceIdPrefix(undefined as unknown as string), 'crawl');
+});
+
+test('Audius search and album tracks keep the audius source label', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+    const url = String(input);
+    const payload = url.includes('/v1/playlists/')
+      ? {
+          data: [{
+            id: 't2',
+            title: 'Album Track',
+            duration: 200,
+            user: { name: 'Artist' },
+            artwork: { '480x480': 'https://cdn.test/cover.jpg' },
+          }],
+        }
+      : {
+          data: [{ id: 't1', title: 'Search Track', duration: 180, user: { name: 'Artist' } }],
+        };
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+  try {
+    const hits = await searchAudius('term', 5);
+    assert.equal(hits[0]?.source, 'audius');
+    const album = await fetchAlbumTracks('playlist-1', 'AUDIUS');
+    assert.equal(album.tracks[0]?.source, 'audius');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('sourceIdForItem is stable so re-import dedupe can hit', () => {
+  // Preview prefixes must not be doubled, and the legacy `yt-` prefix normalises
+  // to the YouTube prefix the importer writes (`youtube-`).
+  assert.equal(sourceIdForItem('YOUTUBE', 'yt-dQw4w9WgXcQ'), 'youtube-dQw4w9WgXcQ');
+  assert.equal(sourceIdForItem('YOUTUBE', 'dQw4w9WgXcQ'), 'youtube-dQw4w9WgXcQ');
+  assert.equal(sourceIdForItem('JIOSAAVN', 'saavn-12345'), 'saavn-12345');
+  assert.equal(sourceIdForItem('JIOSAAVN', '12345'), 'saavn-12345');
+  assert.equal(sourceIdForItem('AUDIUS', 'audius-abc'), 'audius-abc');
+  assert.equal(sourceIdForItem('SPOTIFY', 'sp-trackid'), 'spalb-trackid');
+  assert.equal(sourceIdForItem(' audius ', 'abc'), 'audius-abc');
+});
+
+test('sourceIdForItem falls back to a random suffix only when no id exists', () => {
+  const first = sourceIdForItem('JIOSAAVN', '');
+  const second = sourceIdForItem('JIOSAAVN', undefined);
+  assert.match(first, /^saavn-\d+-[a-z0-9]+$/);
+  assert.match(second, /^saavn-\d+-[a-z0-9]+$/);
+  assert.notEqual(first, second);
 });

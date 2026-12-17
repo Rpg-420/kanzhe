@@ -11,7 +11,7 @@
  * The clocks and the seek bar are separate components on purpose: the playhead
  * ticks four times a second and must not re-render the bar or its buttons.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { usePlayer } from './player';
@@ -20,6 +20,7 @@ import { useLocale } from './i18n';
 import { RadioButton } from './radio-button';
 import { accentVars, useCoverAccent } from './cover-color';
 import { SeekClock } from './components/SeekClock';
+import { useDialog } from './use-dialog';
 import {
   IconChevronDown,
   IconChevronUp,
@@ -54,7 +55,7 @@ export function PlayerDock() {
     setRepeat,
     preparingStream,
   } = usePlayer();
-  const { t, locale } = useLocale();
+  const { t, locale, num } = useLocale();
   // In an RTL page the row is mirrored, so the arrows must mirror with it: the
   // button on the left advances (left-pointing glyph), the one on the right goes
   // back (right-pointing glyph) — the same pairing the mobile player uses.
@@ -65,8 +66,12 @@ export function PlayerDock() {
   useEffect(() => { setHidden(false); }, [current?.id]);
   const [showQueue, setShowQueue] = useState(false);
   const [showFullscreen, setShowFullscreen] = useState(false);
+  const queueRef = useRef<HTMLDivElement>(null);
+  const fullscreenRef = useRef<HTMLDivElement>(null);
   // Called before the early return below: hooks cannot follow a bail-out.
   const accent = useCoverAccent(current?.coverUrl ?? null);
+  useDialog(queueRef, showQueue, () => setShowQueue(false));
+  useDialog(fullscreenRef, showFullscreen, () => setShowFullscreen(false));
 
   const collapseLabel = t('dockCollapse');
   const expandLabel = t('dockExpand');
@@ -79,15 +84,15 @@ export function PlayerDock() {
 
   const busy = preparingStream && state.playing;
   const playLabel = busy ? t('preparingStream') : state.playing ? t('pause') : t('play');
-  const repeatLabel = `${t('repeatAction')}: ${state.repeat}`;
+  const repeatLabel = state.repeat === 'one' ? t('repeatOne') : state.repeat === 'all' ? t('repeatAll') : t('repeatAction');
 
   return (
     <>
       {showQueue && (
-        <div className="jm-glass-card" style={queueDrawerStyle} role="dialog" aria-label="صف پخش">
+        <div ref={queueRef} tabIndex={-1} className="jm-glass-card" style={queueDrawerStyle} role="dialog" aria-label={t('queueTitle', { n: num(queue.length) })}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <strong style={{ fontSize: 14 }}>صف پخش ({queue.length})</strong>
-            <button type="button" onClick={() => setShowQueue(false)} className="jm-tbtn" aria-label="بستن صف">
+            <strong style={{ fontSize: 14 }}>{t('queueTitle', { n: num(queue.length) })}</strong>
+            <button type="button" onClick={() => setShowQueue(false)} className="jm-tbtn" aria-label={t('close')}>
               <IconClose size={15} />
             </button>
           </div>
@@ -122,8 +127,7 @@ export function PlayerDock() {
                       type="button"
                       onClick={() => removeFromQueue(item.id)}
                       className="jm-tbtn"
-                      aria-label="حذف از صف"
-                      style={{ width: 28, height: 28 }}
+                      aria-label={t('removeFromQueue')}
                     >
                       <IconClose size={13} />
                     </button>
@@ -137,6 +141,8 @@ export function PlayerDock() {
 
       {showFullscreen && (
         <div
+          ref={fullscreenRef}
+          tabIndex={-1}
           className="jm-fs"
           style={{ ...accentVars(accent), accentColor: 'var(--jm-cover-accent, var(--accent))' }}
           role="dialog"
@@ -167,13 +173,13 @@ export function PlayerDock() {
 
             <aside className="jm-fs-side">
               <div className="jm-fs-tabs">
-                <button type="button" className="jm-fs-tab" aria-selected="true">صف پخش ({queue.length})</button>
+                <button type="button" className="jm-fs-tab" aria-selected="true">{t('queueTitle', { n: num(queue.length) })}</button>
               </div>
               <div className="jm-fs-side-body">
                 <ul className="jm-exp-queue-list">
                   {queue.map((item, idx) => (
                     <li key={`${item.id}-${idx}`} className="jm-exp-queue-row" data-active={item.id === current.id ? 'true' : undefined}>
-                      <span className="jm-exp-queue-idx">{idx + 1}</span>
+                      <span className="jm-exp-queue-idx">{num(idx + 1)}</span>
                       <div className="jm-exp-queue-main">
                         <button type="button" onClick={() => playAt(idx)} className="jm-exp-queue-title-text">{item.title}</button>
                         <div className="jm-exp-queue-sub">{item.artistName}</div>
@@ -319,8 +325,8 @@ export function PlayerDock() {
             onClick={() => setShowQueue((v) => !v)}
             aria-expanded={showQueue}
             className="jm-tbtn"
-            aria-label="صف پخش"
-            title={`صف پخش (${queue.length})`}
+            aria-label={t('queueTitle', { n: num(queue.length) })}
+            title={t('queueTitle', { n: num(queue.length) })}
           >
             <IconList size={17} />
           </button>
@@ -371,8 +377,8 @@ const queueDrawerStyle: React.CSSProperties = {
   insetInlineEnd: 16,
   bottom: 102,
   width: 'min(360px, calc(100vw - 32px))',
-  zIndex: 45,
+  zIndex: 60,
   padding: 14,
   borderRadius: 16,
-  boxShadow: '0 20px 50px rgba(0, 0, 0, 0.5)',
+  boxShadow: 'var(--shadow-card)',
 };

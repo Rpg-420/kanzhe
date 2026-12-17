@@ -85,6 +85,12 @@ playing; the tray's «نمایش پنجره» item shows and focuses it again. �
 the only real exit. Playback continuity is therefore a property of the shell
 (never tearing down the webview) plus the web player — no shell audio code.
 
+## Environment
+
+`JAMIO_IMPORT_ROOT` (or the API's documented `JAMIO_IMPORT_DIR`) must point at an
+existing directory for the desktop process before the folder picker will open;
+the API accepts either name and both are checked before any directory read.
+
 ## Keyboard shortcuts
 
 Three layers, all driving the same `dispatch` handler:

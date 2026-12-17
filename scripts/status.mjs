@@ -262,6 +262,10 @@ function collectEnv() {
     /\bprocess\.env\.([A-Za-z_][A-Za-z0-9_]*)/g,
     /\bprocess\.env\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\]/g,
     /\benvNumber\(\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]/g,
+    // Parameterised readers: `function seal(env = process.env) { env.JAMIO_SECRET_KEY }`
+    // (lib/secrets.ts, lib/config-cache.ts). Without this the inventory reported
+    // JAMIO_SECRET_KEY as "example only (unused)".
+    /\benv\.([A-Z_][A-Z0-9_]*)/g,
   ];
   for (const dir of scanDirs) {
     if (!isDir(dir)) continue;
@@ -271,6 +275,19 @@ function collectEnv() {
         for (const match of text.matchAll(re)) {
           if (!code.has(match[1])) code.set(match[1], new Set());
           code.get(match[1]).add(file);
+        }
+      }
+      // Dynamic readers: const NAME = 'SOME_ENV'; process.env[NAME].
+      const literalConsts = new Map();
+      for (const m of text.matchAll(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*['"]([A-Z][A-Z0-9_]+)['"]/g)) {
+        literalConsts.set(m[1], m[2]);
+      }
+      if (literalConsts.size > 0) {
+        for (const m of text.matchAll(/\bprocess\.env\[\s*([A-Za-z_$][\w$]*)\s*\]/g)) {
+          const resolved = literalConsts.get(m[1]);
+          if (!resolved) continue;
+          if (!code.has(resolved)) code.set(resolved, new Set());
+          code.get(resolved).add(file);
         }
       }
     }

@@ -47,7 +47,13 @@ export function QueueSheetModal({
       <View style={styles.backdrop}>
         <View style={[styles.sheet, directionStyle(isRTL)]}>
           <View style={[styles.topRow, { flexDirection: rowDir }]}>
-            <Pressable onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Pressable
+              onPress={onClose}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel={m.close}
+              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
               <Ionicons name="chevron-down" size={22} color={theme.fg} />
             </Pressable>
             <Text style={styles.title}>{m.liveQueueTitle} ({num(queue.length)})</Text>
@@ -58,11 +64,14 @@ export function QueueSheetModal({
                   onClose();
                 }}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={m.clearQueue}
+                style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
               >
                 <Ionicons name="trash-outline" size={18} color={theme.danger} />
               </Pressable>
             ) : (
-              <View style={{ width: 22 }} />
+              <View style={{ width: 44 }} />
             )}
           </View>
 
@@ -101,7 +110,10 @@ export function QueueSheetModal({
                       onPress={() => engine.moveQueue(index, index - 1)}
                       disabled={index === 0}
                       hitSlop={6}
-                      style={{ padding: 4, opacity: index === 0 ? 0.28 : 1 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={m.moveUp}
+                      accessibilityState={{ disabled: index === 0 }}
+                      style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', opacity: index === 0 ? 0.28 : 1 }}
                     >
                       <Ionicons name="chevron-up" size={17} color={theme.muted} />
                     </Pressable>
@@ -109,14 +121,19 @@ export function QueueSheetModal({
                       onPress={() => engine.moveQueue(index, index + 1)}
                       disabled={index === queue.length - 1}
                       hitSlop={6}
-                      style={{ padding: 4, opacity: index === queue.length - 1 ? 0.28 : 1 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={m.moveDown}
+                      accessibilityState={{ disabled: index === queue.length - 1 }}
+                      style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', opacity: index === queue.length - 1 ? 0.28 : 1 }}
                     >
                       <Ionicons name="chevron-down" size={17} color={theme.muted} />
                     </Pressable>
                     <Pressable
                       onPress={() => engine.removeAt(index)}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      style={{ padding: 6 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={m.removeFromQueue}
+                      style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
                     >
                       <Ionicons name="close-circle-outline" size={18} color={theme.muted} />
                     </Pressable>

@@ -126,13 +126,47 @@ function d2j(jdn: number): JalaliDate {
   return { jy, jm: 7 + div(k, 30), jd: mod(k, 30) + 1 };
 }
 
-/** Local calendar day of `date` as a Jalali date. */
-export function toJalali(date: Date): JalaliDate {
-  return d2j(g2d(date.getFullYear(), date.getMonth() + 1, date.getDate()));
+// Intl knows Tehran's historical offsets (DST was in force until 2022); a fixed
+// +03:30 shift mis-dated instants created from local Dates in those years.
+const tehranDayFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Tehran',
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+});
+
+/**
+ * Calendar day of `date` in Tehran time. Reading the local
+ * `getFullYear/getMonth/getDate` made the output depend on the host timezone,
+ * so a UTC server and a Tehran browser disagreed around midnight.
+ */
+function tehranCalendarDate(date: Date): { gy: number; gm: number; gd: number; weekday: number } {
+  const parts = tehranDayFormatter.formatToParts(date);
+  const gy = Number(parts.find((p) => p.type === 'year')?.value);
+  const gm = Number(parts.find((p) => p.type === 'month')?.value);
+  const gd = Number(parts.find((p) => p.type === 'day')?.value);
+  return { gy, gm, gd, weekday: new Date(Date.UTC(gy, gm - 1, gd)).getUTCDay() };
 }
 
-/** Jalali year/month/day → a local `Date` at 00:00. */
+/** Tehran calendar day of `date` as a Jalali date. */
+export function toJalali(date: Date): JalaliDate {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    throw new RangeError('toJalali requires a valid Date');
+  }
+  const { gy, gm, gd } = tehranCalendarDate(date);
+  return d2j(g2d(gy, gm, gd));
+}
+
+/** Jalali year/month/day → a local `Date` at 00:00. Rejects impossible dates. */
 export function toGregorian(jy: number, jm: number, jd: number): Date {
+  if (!Number.isInteger(jy) || !Number.isInteger(jm) || !Number.isInteger(jd)) {
+    throw new RangeError('toGregorian requires integer jy/jm/jd');
+  }
+  if (jm < 1 || jm > 12) throw new RangeError(`Invalid Jalali month ${jm}`);
+  const monthLength = jalaliMonthLength(jy, jm);
+  if (jd < 1 || jd > monthLength) {
+    throw new RangeError(`Invalid Jalali day ${jd} for ${jy}/${jm} (1..${monthLength})`);
+  }
   const { gy, gm, gd } = d2g(j2d(jy, jm, jd));
   return new Date(gy, gm - 1, gd);
 }
@@ -142,6 +176,9 @@ export function isLeapJalaliYear(jy: number) {
 }
 
 export function jalaliMonthLength(jy: number, jm: number) {
+  if (!Number.isInteger(jm) || jm < 1 || jm > 12) {
+    throw new RangeError(`Invalid Jalali month ${jm}`);
+  }
   if (jm <= 6) return 31;
   if (jm <= 11) return 30;
   return isLeapJalaliYear(jy) ? 30 : 29;
@@ -151,9 +188,12 @@ export const JALALI_MONTHS = ['فروردین', 'اردیبهشت', 'خرداد'
 export const JALALI_WEEKDAYS = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'];
 export const JALALI_WEEKDAYS_SHORT = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
 
-/** Persian week index: 0 = شنبه … 6 = جمعه. */
+/** Persian week index: 0 = شنبه … 6 = جمعه, evaluated on the Tehran day. */
 export function jalaliWeekday(date: Date) {
-  return (date.getDay() + 1) % 7;
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    throw new RangeError('jalaliWeekday requires a valid Date');
+  }
+  return (tehranCalendarDate(date).weekday + 1) % 7;
 }
 
 const FA_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
@@ -161,6 +201,7 @@ const faDigits = (n: number | string) => String(n).replace(/\d/g, (d) => FA_DIGI
 
 /** «چهارشنبه، ۲۵ شهریور ۱۴۰۵» */
 export function formatJalali(date: Date, opts: { weekday?: boolean; year?: boolean } = {}): string {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return 'تاریخ نامعتبر';
   const { jy, jm, jd } = toJalali(date);
   let day = `${faDigits(jd)} ${JALALI_MONTHS[jm - 1]}`;
   if (opts.year !== false) day += ` ${faDigits(jy)}`;
@@ -169,6 +210,7 @@ export function formatJalali(date: Date, opts: { weekday?: boolean; year?: boole
 
 /** Numeric form «۱۴۰۵/۰۶/۲۵». */
 export function formatJalaliNumeric(date: Date): string {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return 'تاریخ نامعتبر';
   const { jy, jm, jd } = toJalali(date);
   return faDigits(`${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`);
 }

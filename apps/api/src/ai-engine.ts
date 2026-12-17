@@ -2,6 +2,7 @@
  * AI Audio Intelligence Engine — prompt-to-playlist generator & dynamic Persian AI DJ commentary.
  */
 import type { FastifyInstance } from 'fastify';
+import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { publicTracks } from './lib';
 import { userFromRequest } from './auth';
@@ -155,6 +156,7 @@ export function generatePersianDjSpeech(ctx: DjSpeechContext): {
 export async function registerAiRoutes(app: FastifyInstance) {
   /** Generate a themed playlist from natural language prompt in Persian or English. */
   app.post('/api/v1/ai/prompt-playlist', {
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
     schema: {
       body: {
         type: 'object',
@@ -185,7 +187,7 @@ export async function registerAiRoutes(app: FastifyInstance) {
     const analysis = parsePromptIntent(prompt);
 
     // Build query conditions
-    const whereConditions: Record<string, unknown>[] = [];
+    const whereConditions: Prisma.TrackWhereInput[] = [];
 
     // A mood must select a *style*, not a word. Without this the prompt's English
     // keywords ("workout gym energy") filtered titles they could never match and
@@ -239,8 +241,12 @@ export async function registerAiRoutes(app: FastifyInstance) {
       });
     }
 
+    const baseWhere = { hiddenFromPublic: false, hasMeasuredStream: true };
+    const searchWhere = whereConditions.length > 0
+      ? { AND: [baseWhere, ...whereConditions] }
+      : baseWhere;
     let tracks = await prisma.track.findMany({
-      where: whereConditions.length > 0 ? { AND: whereConditions } : {},
+      where: searchWhere,
       orderBy: { createdAt: 'desc' },
       take,
     });
@@ -249,6 +255,8 @@ export async function registerAiRoutes(app: FastifyInstance) {
     if (tracks.length < 5 && wantedGenres.length === 0) {
       const fallbackTracks = await prisma.track.findMany({
         where: {
+          hiddenFromPublic: false,
+          hasMeasuredStream: true,
           id: { notIn: tracks.map((t) => t.id) },
         },
         orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],

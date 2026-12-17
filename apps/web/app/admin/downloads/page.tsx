@@ -25,6 +25,15 @@ interface ExternalResultItem {
   source: string;
 }
 
+const DOWNLOAD_STATUS_LABELS: Record<string, string> = {
+  PENDING: 'در انتظار',
+  QUEUED: 'در صف',
+  RUNNING: 'در حال اجرا',
+  DONE: 'انجام‌شده',
+  FAILED: 'ناموفق',
+  CANCELLED: 'لغوشده',
+};
+
 export default function DownloadsPage() {
   const { t: tr, num, dateTime } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
@@ -156,7 +165,7 @@ export default function DownloadsPage() {
         >
           <p style={{ ...muted, marginTop: 0 }}>{tr('downloadsDesc')}</p>
           {writable && (
-            <div style={{ marginBottom: 20, padding: 12, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card-bg, rgba(255,255,255,0.02))' }}>
+            <div style={{ marginBottom: 20, padding: 12, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card)' }}>
               <h3 style={{ fontSize: '0.95rem', margin: '0 0 8px 0' }}>جستجو و افزودن آنی از JioSaavn / Deezer (کیفیت ۳۲۰Kbps)</h3>
               <form onSubmit={searchExternal} style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
                 <input
@@ -228,7 +237,7 @@ export default function DownloadsPage() {
                   <div style={{ flex: 1 }}>
                     <b>{d.title}</b> — <span style={muted}>{d.artist}</span>
                     <span dir="ltr" style={{ marginInlineStart: 8, fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? 'var(--danger-fg)' : 'var(--muted)' }}>
-                      {d.status} · {d.source}
+                      {DOWNLOAD_STATUS_LABELS[d.status] ?? d.status} · {d.source}
                     </span>
                     {d.attempts > 0 && (
                       <span style={{ marginInlineStart: 8, fontSize: 12, color: 'var(--muted)' }}>

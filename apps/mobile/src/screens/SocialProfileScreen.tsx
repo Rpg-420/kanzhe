@@ -629,12 +629,17 @@ export function SocialProfileScreen({
         </View>
       </Card>
 
-      {isAdmin ? (
-        <Pressable onPress={onChangeServer} style={styles.serverBtn}>
-          <Ionicons name="server-outline" size={16} color={theme.muted} />
-          <Text style={styles.serverText}>{m.changeServer}</Text>
-        </Pressable>
-      ) : null}
+      {/* Server address + test-connection is useful to every listener (self-hosted
+          instances, LAN servers), not only admins. */}
+      <Pressable
+        onPress={onChangeServer}
+        style={styles.serverBtn}
+        accessibilityRole="button"
+        accessibilityLabel={m.changeServer}
+      >
+        <Ionicons name="server-outline" size={16} color={theme.muted} />
+        <Text style={styles.serverText}>{m.changeServer}</Text>
+      </Pressable>
 
       <SettingsModal
         visible={showSettings}

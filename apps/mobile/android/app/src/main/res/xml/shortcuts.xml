@@ -7,9 +7,9 @@
     android:shortcutShortLabel="@string/shortcut_mix">
     <intent
       android:action="android.intent.action.VIEW"
-      android:targetPackage="ir.jamiomusic.mobile"
+      android:targetPackage="ir.kanzhe.app"
       android:targetClass="ir.jamiomusic.mobile.MainActivity"
-      android:data="jamiomusic://mix" />
+      android:data="kanzhe://mix" />
   </shortcut>
   <shortcut
     android:shortcutId="liked_tracks"
@@ -18,9 +18,9 @@
     android:shortcutShortLabel="@string/shortcut_likes">
     <intent
       android:action="android.intent.action.VIEW"
-      android:targetPackage="ir.jamiomusic.mobile"
+      android:targetPackage="ir.kanzhe.app"
       android:targetClass="ir.jamiomusic.mobile.MainActivity"
-      android:data="jamiomusic://likes" />
+      android:data="kanzhe://likes" />
   </shortcut>
   <shortcut
     android:shortcutId="explore_search"
@@ -29,8 +29,8 @@
     android:shortcutShortLabel="@string/shortcut_explore">
     <intent
       android:action="android.intent.action.VIEW"
-      android:targetPackage="ir.jamiomusic.mobile"
+      android:targetPackage="ir.kanzhe.app"
       android:targetClass="ir.jamiomusic.mobile.MainActivity"
-      android:data="jamiomusic://explore" />
+      android:data="kanzhe://explore" />
   </shortcut>
 </shortcuts>

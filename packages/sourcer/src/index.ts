@@ -135,13 +135,22 @@ export const safeDecode = (s: string): string => {
 const fileNameOf = (u: string): string =>
   safeDecode((u.split('/').pop() || '').split(/[?#]/)[0]);
 
-/** Drop `[...]` and `(...)` decorations (quality tags, years) and collapse space. */
+/**
+ * Drop quality/year decorations such as `[128]`, `(2024)` or `(320 kbps)` and
+ * collapse space. Version words — `(Live)`, `(Remix)`, `(feat. X)` — are kept:
+ * stripping every bracket made a studio track and its live version share one
+ * songKey, so ingest silently dropped one of them.
+ */
+const QUALITY_BRACKET_RE = /\s*[[(](?:\s*(?:(?:19|20)\d{2}|\d{2,3}\s*kbps?|\d{2,3})\s*)[\])]/gi;
 export const stripQuality = (s: string): string =>
-  s.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  s.replace(QUALITY_BRACKET_RE, ' ').replace(/\s+/g, ' ').trim();
+
+/** Filename without extension or quality tag, preserving original case (display). */
+export const displayKey = (u: string): string =>
+  stripQuality(fileNameOf(u).replace(/\.mp3$/i, ''));
 
 /** The identity of a track as it appears in a media filename, quality stripped. */
-export const songKey = (u: string): string =>
-  stripQuality(fileNameOf(u).replace(/\.mp3$/i, '')).toLowerCase();
+export const songKey = (u: string): string => displayKey(u).toLowerCase();
 
 /** Bitrate implied by a filename; unknown defaults to 320 (the best we assume). */
 export const bitrateOf = (u: string): number => {
@@ -177,7 +186,10 @@ const IMG_ATTR_RE = /(?:data-image|data-src|src)\s*=\s*(?:"(https?:\/\/[^"<>]+\.
 function readAttr(attrs: string, name: string): string | undefined {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const m = new RegExp(`${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(attrs);
-  const val = (m?.[1] ?? m?.[2] ?? '').trim();
+  const raw = (m?.[1] ?? m?.[2] ?? '').trim();
+  // Attribute values arrive HTML-escaped (`Ali &amp; Samir`); decode once here so
+  // every consumer of readAttr gets the real text/URL.
+  const val = raw ? decodeEntities(raw) : '';
   return val || undefined;
 }
 
@@ -402,8 +414,10 @@ export const parseRadioJavanPost = (html: string, postUrl: string): RadioJavanPo
   const album = parseRadioJavanAlbum(html);
   return {
     slug,
-    title: decodeEntities(title),
-    artist: decodeEntities(artist),
+    // ogTitle and artist were already decoded above; decoding them a second time
+    // turned a literal `&amp;lt;` into `<`.
+    title,
+    artist,
     cover,
     ...(album.title ? { albumTitle: album.title } : {}),
     ...(album.artist ? { albumArtist: album.artist } : {}),
@@ -527,30 +541,44 @@ export function parseJioSaavnItem(item: unknown): ExternalStreamTrack | null {
   if (Array.isArray(obj.image) && obj.image.length > 0) {
     const last = obj.image[obj.image.length - 1];
     if (typeof last === 'object' && last !== null && 'url' in last) {
-      coverUrl = String((last as { url: unknown }).url);
-    } else if (typeof last === 'string') {
-      coverUrl = last;
+      const value = (last as { url: unknown }).url;
+      if (typeof value === 'string' && value.trim()) coverUrl = value.trim();
+    } else if (typeof last === 'string' && last.trim()) {
+      coverUrl = last.trim();
     }
-  } else if (typeof obj.image === 'string') {
-    coverUrl = obj.image;
+  } else if (typeof obj.image === 'string' && obj.image.trim()) {
+    coverUrl = obj.image.trim();
   }
 
   let streamUrl = '';
   let bitrate = 320;
   if (Array.isArray(obj.downloadUrl) && obj.downloadUrl.length > 0) {
-    const best = obj.downloadUrl[obj.downloadUrl.length - 1];
-    if (typeof best === 'object' && best !== null && 'url' in best) {
-      streamUrl = String((best as { url: unknown }).url);
-      const qualityStr = String((best as { quality?: unknown }).quality ?? '');
+    // Pick the highest advertised bitrate instead of trusting the array order;
+    // and never turn a missing `url` into the literal string "undefined".
+    let best: { url: string; bitrate: number } | null = null;
+    for (const entry of obj.downloadUrl) {
+      let url = '';
+      let qualityStr = '';
+      if (typeof entry === 'string') {
+        url = entry.trim();
+      } else if (typeof entry === 'object' && entry !== null) {
+        const urlValue = (entry as { url?: unknown }).url;
+        if (typeof urlValue === 'string') url = urlValue.trim();
+        qualityStr = String((entry as { quality?: unknown }).quality ?? '');
+      }
+      if (!url) continue;
       const qMatch = /(\d{2,3})/.exec(qualityStr);
-      if (qMatch) bitrate = Number(qMatch[1]);
-    } else if (typeof best === 'string') {
-      streamUrl = best;
+      const entryBitrate = qMatch ? Number(qMatch[1]) : 320;
+      if (!best || entryBitrate > best.bitrate) best = { url, bitrate: entryBitrate };
+    }
+    if (best) {
+      streamUrl = best.url;
+      bitrate = best.bitrate;
     }
   } else if (typeof obj.streamUrl === 'string') {
-    streamUrl = obj.streamUrl;
+    streamUrl = obj.streamUrl.trim();
   } else if (typeof obj.media_url === 'string') {
-    streamUrl = obj.media_url;
+    streamUrl = obj.media_url.trim();
   }
 
   if (!streamUrl) return null;
@@ -590,8 +618,14 @@ export function parseDeezerItem(item: unknown): ExternalStreamTrack | null {
   const album = albumObj?.title ? String(albumObj.title).trim() : undefined;
   const coverUrl = albumObj?.cover_xl ? String(albumObj.cover_xl) : albumObj?.cover_medium ? String(albumObj.cover_medium) : undefined;
 
-  const streamUrl = typeof obj.preview === 'string' ? obj.preview : '';
-  const duration = Math.max(0, Math.round(Number(obj.duration) || 0));
+  const preview = typeof obj.preview === 'string' ? obj.preview.trim() : '';
+  // A Deezer result without a preview URL cannot play: returning a non-null row
+  // with streamUrl '' put unplayable tracks in the catalogue.
+  if (!preview) return null;
+  const fullDuration = Math.max(0, Math.round(Number(obj.duration) || 0));
+  // The stream is Deezer's 30-second preview; advertising the full length made
+  // the progress bar jump at 0:30.
+  const duration = fullDuration > 0 ? Math.min(30, fullDuration) : 30;
 
   return {
     id,
@@ -599,7 +633,7 @@ export function parseDeezerItem(item: unknown): ExternalStreamTrack | null {
     artist,
     album,
     duration,
-    streamUrl,
+    streamUrl: preview,
     coverUrl,
     bitrate: 128,
     source: 'deezer',

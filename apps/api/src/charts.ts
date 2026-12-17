@@ -1,6 +1,6 @@
 import { prisma } from './db';
 import { resolveOrCreateArtist } from './lib/artist-match';
-import { buildTrackSearchText } from './lib/search-core';
+import { buildTrackSearchText, foldConsonants } from './lib/search-core';
 import { slugify } from './lib';
 import { resolverStreamUrl } from './discover';
 import { findTrackByIdentity } from './lib/track-identity';
@@ -74,54 +74,60 @@ async function upsertChartPlaylist(
   description: string,
   trackIds: string[],
 ): Promise<{ id: string; title: string; trackCount: number } | null> {
-  if (trackIds.length === 0) return null;
+  const uniqueTrackIds = [...new Set(trackIds)];
+  if (uniqueTrackIds.length === 0) return null;
   const owner =
     (await prisma.user.findFirst({ where: { role: 'superadmin' }, orderBy: { createdAt: 'asc' }, select: { id: true } })) ??
     (await prisma.user.findFirst({ orderBy: { createdAt: 'asc' }, select: { id: true } }));
   if (!owner) return null;
 
-  const cover = await prisma.track.findUnique({ where: { id: trackIds[0] }, select: { coverUrl: true } });
-  const existing = await prisma.playlist.findFirst({ where: { isAuto: true, autoKind }, select: { id: true } });
-  const playlist = existing
-    ? await prisma.playlist.update({
-        where: { id: existing.id },
-        data: { title, description, isPublic: true, coverUrl: cover?.coverUrl ?? null },
-        select: { id: true },
-      })
-    : await prisma.playlist.create({
-        data: {
-          ownerId: owner.id,
-          title,
-          description,
-          isPublic: true,
-          isAuto: true,
-          autoKind,
-          coverUrl: cover?.coverUrl ?? null,
-        },
-        select: { id: true },
+  const cover = await prisma.track.findUnique({ where: { id: uniqueTrackIds[0] }, select: { coverUrl: true } });
+  const lockId = [...`chart:${autoKind}`].reduce((hash, ch) => (hash * 31 + ch.charCodeAt(0)) | 0, 0);
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockId})`;
+    const existing = await tx.playlist.findFirst({ where: { isAuto: true, autoKind }, select: { id: true } });
+    const playlist = existing
+      ? await tx.playlist.update({
+          where: { id: existing.id },
+          data: { title, description, isPublic: true, coverUrl: cover?.coverUrl ?? null },
+          select: { id: true },
+        })
+      : await tx.playlist.create({
+          data: {
+            ownerId: owner.id,
+            title,
+            description,
+            isPublic: true,
+            isAuto: true,
+            autoKind,
+            coverUrl: cover?.coverUrl ?? null,
+          },
+          select: { id: true },
+        });
+
+    // A full run replaces the item set (a chart rotates, and stale entries would
+    // drift). A smaller run must NOT: a manual limit of 5 used to truncate the rail
+    // from 50 items to 5, which is a data loss disguised as a refresh.
+    const currentItems = await tx.playlistItem.findMany({ where: { playlistId: playlist.id }, select: { trackId: true } });
+    const known = new Set(currentItems.map((item) => item.trackId));
+    const fresh = uniqueTrackIds.filter((trackId) => !known.has(trackId));
+
+    if (uniqueTrackIds.length >= currentItems.length) {
+      await tx.playlistItem.deleteMany({ where: { playlistId: playlist.id } });
+      await tx.playlistItem.createMany({
+        data: uniqueTrackIds.map((trackId, position) => ({ playlistId: playlist.id, trackId, position })),
+        skipDuplicates: true,
       });
+    } else if (fresh.length > 0) {
+      await tx.playlistItem.createMany({
+        data: fresh.map((trackId, index) => ({ playlistId: playlist.id, trackId, position: currentItems.length + index })),
+        skipDuplicates: true,
+      });
+    }
 
-  // A full run replaces the item set (a chart rotates, and stale entries would
-  // drift). A smaller run must NOT: a manual limit of 5 used to truncate the rail
-  // from 50 items to 5, which is a data loss disguised as a refresh.
-  const currentItems = await prisma.playlistItem.findMany({ where: { playlistId: playlist.id }, select: { trackId: true } });
-  const known = new Set(currentItems.map((item) => item.trackId));
-  const fresh = trackIds.filter((trackId) => !known.has(trackId));
-
-  if (trackIds.length >= currentItems.length) {
-    await prisma.playlistItem.deleteMany({ where: { playlistId: playlist.id } });
-    await prisma.playlistItem.createMany({
-      data: trackIds.map((trackId, position) => ({ playlistId: playlist.id, trackId, position })),
-    });
-  } else if (fresh.length > 0) {
-    await prisma.playlistItem.createMany({
-      data: fresh.map((trackId, index) => ({ playlistId: playlist.id, trackId, position: currentItems.length + index })),
-      skipDuplicates: true,
-    });
-  }
-
-  const total = Math.max(currentItems.length, trackIds.length);
-  return { id: playlist.id, title, trackCount: total };
+    const total = Math.max(currentItems.length, uniqueTrackIds.length);
+    return { id: playlist.id, title, trackCount: total };
+  });
 }
 
 /**
@@ -164,6 +170,7 @@ async function importChartItem(item: ChartItem): Promise<{ id: string; created: 
         sourceId: item.sourceId,
         hasMeasuredStream: false,
         searchText: buildTrackSearchText(item.title, artist.name),
+        searchFold: foldConsonants(`${item.title} ${artist.name}`),
       },
       select: { id: true },
     })

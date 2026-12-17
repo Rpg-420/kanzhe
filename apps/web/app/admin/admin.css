@@ -64,7 +64,7 @@
 }
 
 .adm-brand-text { display: grid; gap: 1px; min-width: 0; }
-.adm-brand-title { font-size: 14px; font-weight: 800; letter-spacing: 0.01em; }
+.adm-brand-title { font-size: 14px; font-weight: 800; }
 .adm-brand-sub { font-size: 11px; color: var(--muted); }
 
 .adm-rail-scroll {
@@ -87,8 +87,6 @@
   margin: 0 0 6px;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
   color: var(--muted);
 }
 
@@ -289,7 +287,7 @@
   flex-wrap: wrap;
   margin-bottom: 20px;
 }
-.adm-page-title { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.01em; }
+.adm-page-title { margin: 0; font-size: 22px; font-weight: 800; }
 .adm-page-desc { margin: 6px 0 0; font-size: 13px; color: var(--muted); max-width: 68ch; line-height: 1.6; }
 .adm-page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
@@ -357,7 +355,6 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   text-align: start;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.04em;
   color: var(--muted);
   background: color-mix(in srgb, var(--card) 92%, var(--bg));
   padding: 10px 12px;
@@ -495,9 +492,12 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   background: var(--card);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-card);
   font-size: 13px;
   animation: adm-in 0.18s ease-out;
+}
+.adm-toast[data-tone='error'] {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
 }
 @keyframes adm-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
@@ -516,7 +516,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
     z-index: 90;
     transform: translateX(var(--adm-rail-shift, 100%));
     transition: transform 0.2s ease;
-    box-shadow: -20px 0 50px rgba(0, 0, 0, 0.45);
+    box-shadow: var(--shadow-card);
   }
   [dir='rtl'] .adm-rail { --adm-rail-shift: -100%; }
   .admin-app[data-nav-open='true'] .adm-rail { transform: none; }
@@ -526,7 +526,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
     inset: 0;
     z-index: 80;
     border: 0;
-    background: rgba(0, 0, 0, 0.55);
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
   }
   .adm-menubtn { display: inline-flex; }
   .adm-content { padding: 18px 16px 64px; }
@@ -708,7 +708,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   border: 1px solid var(--border);
   border-radius: 16px;
   background: var(--card);
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-card);
 }
 
 .adm-palette-list {
@@ -728,4 +728,16 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 11px;
+}
+
+/* Touch screens: buttons, nav rows and fields grow to the 44px target. */
+@media (pointer: coarse) {
+  .adm-btn,
+  .adm-btn[data-size='sm'],
+  .adm-nav-link,
+  .adm-locale button,
+  .adm-input,
+  .adm-select {
+    min-height: 44px;
+  }
 }

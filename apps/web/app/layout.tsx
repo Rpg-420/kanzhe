@@ -118,9 +118,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             localStorage, which the server cannot read, so an effect alone
             would flash the default palette on every reload; this runs while
             the document is still parsing, ahead of anything painting. */}
-        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try{var m=localStorage.getItem('jm_web_mode');if(m==='oled'||m==='light')document.documentElement.setAttribute('data-theme',m);else{var p=JSON.parse(localStorage.getItem('jm_audio')||'{}');if(p&&p.theme==='oled')document.documentElement.setAttribute('data-theme','oled')}var pal=localStorage.getItem('jm_web_palette');if(pal)document.documentElement.setAttribute('data-palette',pal)}catch(e){}` }} />
+        {/* `jm_web_mode` is the canonical appearance and always wins over the
+            legacy `jm_audio.theme`. A legacy OLED choice is migrated once so the
+            picker and SoundPanel agree. */}
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try{var m=localStorage.getItem('jm_web_mode');if(m!=='dark'&&m!=='oled'&&m!=='light'){var p=JSON.parse(localStorage.getItem('jm_audio')||'{}');if(p&&p.theme==='oled'){m='oled';localStorage.setItem('jm_web_mode','oled')}else{m='dark'}}if(m==='oled'||m==='light')document.documentElement.setAttribute('data-theme',m);else document.documentElement.removeAttribute('data-theme');var pal=localStorage.getItem('jm_web_palette');if(pal)document.documentElement.setAttribute('data-palette',pal)}catch(e){}` }} />
         <script
           type="application/ld+json"
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: JSON.stringify({
               '@context': 'https://schema.org',
@@ -163,7 +167,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           </BrandingProvider>
         </LocaleProvider>
         {/* Only register the service worker in production; in dev mode, unregister any stale SW so Next.js chunks never mismatch. */}
-        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: process.env.NODE_ENV === 'production' ? `if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').then(r=>{r.addEventListener('updatefound',()=>{const w=r.installing;if(w)w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)w.postMessage({type:'SKIP_WAITING'})})})}).catch(()=>{});navigator.serviceWorker.addEventListener('controllerchange',()=>window.location.reload())})}` : `if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister())).catch(()=>{})}` }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: process.env.NODE_ENV === 'production' ? `if('serviceWorker' in navigator){var __jmPlaying=function(){try{return typeof window.__jmPlayer==='function'&&!!window.__jmPlayer().playing}catch(e){return false}};var __jmHadController=!!navigator.serviceWorker.controller;var __jmAsk=function(w){if(!w||__jmPlaying())return;try{w.postMessage({type:'SKIP_WAITING'})}catch(e){}};var __jmWatch=function(w){if(!w)return;w.addEventListener('statechange',function(){if(w.state==='installed'&&!__jmPlaying())__jmAsk(w)})};window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').then(function(r){if(r.waiting)__jmAsk(r.waiting);__jmWatch(r.installing);r.addEventListener('updatefound',function(){__jmWatch(r.installing)})}).catch(function(){});var reloading=false;navigator.serviceWorker.addEventListener('controllerchange',function(){if(!__jmHadController){__jmHadController=true;return}if(reloading||__jmPlaying())return;reloading=true;window.location.reload()})})}` : `if('serviceWorker' in navigator){navigator.serviceWorker.getRegistrations().then(rs=>rs.forEach(r=>r.unregister())).catch(()=>{})}` }} />
       </body>
     </html>
   );

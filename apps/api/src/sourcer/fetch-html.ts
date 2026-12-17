@@ -25,7 +25,6 @@ import { safeFetch } from '../lib/safe-fetch';
 const crawlerUserAgent = (): string => process.env.JAMIO_IMPORT_USER_AGENT?.trim() || USER_AGENT;
 
 const HEADERS = {
-  'User-Agent': USER_AGENT,
   Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8',
   'Accept-Language': 'fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7',
 };
@@ -132,9 +131,15 @@ export async function fetchHtmlDetailed(
 ): Promise<FetchHtmlResult> {
   try {
     let current = url;
+    let initialOrigin: string | null = null;
+    try { initialOrigin = new URL(url).origin; } catch { /* invalid URL handled by the fetcher */ }
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      let sameOrigin = false;
+      try { sameOrigin = Boolean(initialOrigin) && new URL(current).origin === initialOrigin; } catch { /* not same-origin */ }
       const res = await fetcher(current, {
-        headers: { ...HEADERS, 'User-Agent': crawlerUserAgent(), ...cookieHeaders() },
+        // The operator session cookie is bound to the origin it was issued for;
+        // never forward it to another host on a redirect hop.
+        headers: { ...HEADERS, 'User-Agent': crawlerUserAgent(), ...(sameOrigin ? cookieHeaders() : {}) },
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       });

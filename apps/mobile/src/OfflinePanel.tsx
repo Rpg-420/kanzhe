@@ -5,11 +5,13 @@
  */
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
+  actionIsDeferred,
+  actionIsWaiting,
+  actionKind,
   actionSummary,
   type QueuedAction, type ReplayConflict,
 } from '../offline-actions';
-import { useAppLang } from './i18n';
-import { MOBILE_STRINGS, pendingKindLabel, pendingStatusLabel } from './strings';
+import { formatAppString, useAppLang } from './i18n';
 import { useAppTheme } from './theme';
 import { FONT, RADIUS, SPACE, TYPE, typeStyle } from './ui/tokens';
 
@@ -33,8 +35,22 @@ export function OfflinePanel({
   onReplayDeferred, onRetryConflict, onServerWins, onLocalWins,
   onDismissConflict, onDismissAll,
 }: OfflinePanelProps) {
-  const { lang, rowDir, alignStart, num } = useAppLang();
+  const { rowDir, alignStart, m, num } = useAppLang();
   const { theme } = useAppTheme();
+
+  const pendingKindLabel = (item: QueuedAction): string => {
+    switch (actionKind(item)) {
+      case 'like': return m.kindLike;
+      case 'unlike': return m.kindUnlike;
+      case 'playlist': return m.kindPlaylistLegacy;
+      case 'play': return m.kindPlay;
+      default: return m.kindOther;
+    }
+  };
+  const pendingStatusLabel = (item: QueuedAction): string => {
+    if (actionIsDeferred(item)) return m.statusDeferred;
+    return actionIsWaiting(item) ? m.statusWaiting : m.statusReady;
+  };
 
   return (
     <View
@@ -49,11 +65,11 @@ export function OfflinePanel({
       }}
     >
       <Text style={[typeStyle(TYPE.bodyStrong), { color: theme.fg, textAlign: alignStart }]}>
-        {lang === 'fa' ? `صف عملیات آفلاین (${num(pending.length)})` : `Pending offline actions (${num(pending.length)})`}
+        {formatAppString(m.pendingTitleCount, { n: num(pending.length) })}
       </Text>
       {pending.length === 0 ? (
         <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: alignStart }]}>
-          {lang === 'fa' ? 'همه تغییرات همگام هستند.' : 'All changes are synced.'}
+          {m.allSynced}
         </Text>
       ) : (
         <View style={{ maxHeight: 140 }}>
@@ -71,19 +87,24 @@ export function OfflinePanel({
         </View>
       )}
       {deferredCount > 0 ? (
-        <Pressable onPress={onReplayDeferred} style={{ paddingVertical: 4 }}>
+        <Pressable
+          onPress={onReplayDeferred}
+          accessibilityRole="button"
+          accessibilityLabel={m.replayDeferredA11y}
+          style={{ minHeight: 44, justifyContent: 'center' }}
+        >
           <Text style={{ color: theme.accent, fontFamily: FONT.semi, fontSize: 12, textAlign: alignStart }}>
-            {lang === 'fa' ? `ارسال مجدد موارد معوق (${num(deferredCount)})` : `Replay deferred (${num(deferredCount)})`}
+            {formatAppString(m.replayDeferredCount, { n: num(deferredCount) })}
           </Text>
         </Pressable>
       ) : null}
 
       <Text style={[typeStyle(TYPE.bodyStrong), { color: theme.fg, textAlign: alignStart, marginTop: SPACE.xs }]}>
-        {lang === 'fa' ? `تعارض‌های همگام‌سازی (${num(conflicts.length)})` : `Sync conflicts (${num(conflicts.length)})`}
+        {formatAppString(m.syncConflictsCount, { n: num(conflicts.length) })}
       </Text>
       {conflicts.length === 0 ? (
         <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: alignStart }]}>
-          {lang === 'fa' ? 'تعارضی وجود ندارد.' : 'No conflicts.'}
+          {m.noConflicts}
         </Text>
       ) : (
         <View style={{ maxHeight: 180 }}>
@@ -97,15 +118,21 @@ export function OfflinePanel({
                 </Text>
                 <View style={{ flexDirection: rowDir, flexWrap: 'wrap', gap: 8 }}>
                   {[
-                    { label: MOBILE_STRINGS.retryNow, onPress: () => onRetryConflict(item.id) },
-                    { label: MOBILE_STRINGS.serverWins, onPress: () => onServerWins(item.id) },
-                    { label: MOBILE_STRINGS.localWins, onPress: () => onLocalWins(item.id) },
-                    { label: MOBILE_STRINGS.dismissConflict, onPress: () => onDismissConflict(item.id) },
+                    { label: m.conflictRetryNow, onPress: () => onRetryConflict(item.id) },
+                    { label: m.conflictServerWins, onPress: () => onServerWins(item.id) },
+                    { label: m.conflictLocalWins, onPress: () => onLocalWins(item.id) },
+                    { label: m.conflictDismiss, onPress: () => onDismissConflict(item.id) },
                   ].map((btn) => (
                     <Pressable
                       key={btn.label}
                       onPress={btn.onPress}
+                      accessibilityRole="button"
+                      accessibilityLabel={btn.label}
                       style={{
+                        minHeight: 44,
+                        minWidth: 44,
+                        justifyContent: 'center',
+                        alignItems: 'center',
                         paddingHorizontal: 10,
                         paddingVertical: 6,
                         borderRadius: RADIUS.xs,
@@ -124,9 +151,14 @@ export function OfflinePanel({
         </View>
       )}
       {conflicts.length > 0 ? (
-        <Pressable onPress={onDismissAll} style={{ alignItems: 'center', paddingTop: 4 }}>
+        <Pressable
+          onPress={onDismissAll}
+          accessibilityRole="button"
+          accessibilityLabel={m.dismissAllConflicts}
+          style={{ alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingTop: 4 }}
+        >
           <Text style={{ color: theme.accent, fontFamily: FONT.semi, fontSize: 12 }}>
-            {lang === 'fa' ? 'پاک کردن همه تعارض‌ها' : 'Dismiss all conflicts'}
+            {m.dismissAllConflicts}
           </Text>
         </Pressable>
       ) : null}

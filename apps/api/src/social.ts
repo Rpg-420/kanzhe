@@ -58,14 +58,25 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const follows = await prisma.artistFollow.findMany({ where: { userId: user.id }, select: { artistId: true } });
     if (follows.length === 0) return { notifications: [], note: 'هنرمندها را فالو کن تا ریلیزهایشان اینجا بیاید' };
     const tracks = await prisma.track.findMany({
-      where: { artistId: { in: follows.map((f) => f.artistId) }, createdAt: { gte: since } },
+      where: { artistId: { in: follows.map((f) => f.artistId) }, createdAt: { gte: since }, hiddenFromPublic: false },
       orderBy: { createdAt: 'desc' },
       take: 30,
+      include: {
+        credits: {
+          orderBy: { position: 'asc' },
+          include: { artist: { select: { id: true, name: true } } },
+        },
+      },
     });
     return {
       notifications: tracks.map((t) => ({
         type: 'release' as const,
         artistName: t.artistName,
+        credits: t.credits.map((credit) => ({
+          artistId: credit.artistId,
+          name: credit.artist.name,
+          role: credit.role,
+        })),
         title: t.title,
         trackId: t.id,
         coverUrl: t.coverUrl,
@@ -99,13 +110,32 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     const user = await writer(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const body = (req.body ?? {}) as Record<string, unknown>;
+    let trackId: string | null = null;
+    if (typeof body.trackId === 'string' && body.trackId.trim()) {
+      trackId = body.trackId.trim();
+      if (trackId.length > 200) return reply.code(400).send({ error: 'trackId نامعتبر است.' });
+      const track = await prisma.track.findUnique({ where: { id: trackId }, select: { id: true } });
+      if (!track) return reply.code(404).send({ error: 'ترک پیدا نشد.' });
+    }
+    const rawQueueIds = Array.isArray(body.queueIds)
+      ? (body.queueIds.filter((x) => typeof x === 'string') as string[]).slice(0, 500)
+      : [];
+    let queueIds = rawQueueIds;
+    if (rawQueueIds.length > 0) {
+      const existing = await prisma.track.findMany({
+        where: { id: { in: rawQueueIds } },
+        select: { id: true },
+      });
+      const valid = new Set(existing.map((t) => t.id));
+      queueIds = rawQueueIds.filter((id) => valid.has(id));
+    }
     const data = {
-      trackId: typeof body.trackId === 'string' ? body.trackId : null,
+      trackId,
       position: typeof body.position === 'number' && Number.isFinite(body.position) ? Math.max(0, body.position) : 0,
       isPlaying: asBool(body.playing),
       shuffle: asBool(body.shuffle),
       repeat: body.repeat === 'all' || body.repeat === 'one' ? body.repeat : 'off',
-      queueIds: Array.isArray(body.queueIds) ? (body.queueIds.filter((x) => typeof x === 'string') as string[]).slice(0, 500) : [],
+      queueIds,
     };
     await prisma.deviceSync.upsert({
       where: { userId: user.id },

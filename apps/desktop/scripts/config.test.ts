@@ -42,7 +42,13 @@ test('the Tauri CSP has exact, narrow directives and no executable escape hatche
   assert.deepEqual(directives.get('frame-ancestors'), ["'none'"]);
   assert.deepEqual(directives.get('base-uri'), ["'self'"]);
   assert.deepEqual(directives.get('form-action'), ["'self'"]);
-  assert.deepEqual(directives.get('connect-src'), ["'self'", 'ipc:', 'http://ipc.localhost']);
+  assert.deepEqual(
+    directives.get('connect-src'),
+    // The bundled launcher probes the saved server URL (no-cors fetch) before
+    // navigating, so http/https are allowed for connect-src only; scripts and
+    // everything else stay narrow and no wildcard is permitted below.
+    ["'self'", 'ipc:', 'http://ipc.localhost', 'https:', 'http:'],
+  );
   assert.ok(!csp.includes("'unsafe-eval'"), 'CSP permits eval');
   assert.ok(!directives.get('script-src')?.includes('*'), 'scripts may load from any origin');
   assert.ok(!directives.get('connect-src')?.includes('*'), 'connections may use any origin');

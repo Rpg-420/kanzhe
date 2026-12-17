@@ -14,6 +14,7 @@ model User {
   email                String                @unique
   username             String?               @unique
   googleId             String?               @unique
+  githubId             String?               @unique
   telegramId           String?               @unique
   displayName          String
   passwordHash         String
@@ -24,12 +25,14 @@ model User {
   showActivity         Boolean               @default(false)
   /**
    * TOTP enrolment for the admin console; null until confirmed.
-   * PLAINTEXT AT REST: this stores the raw TOTP seed. The schema cannot encrypt
-   * it — a future application-level credential-encryption pass (backend-owned)
-   * must wrap it before any type/column change is made. Kept as-is here.
+   * Encrypted at rest: the value is sealed with `sealSecret` (enc:v1 payload)
+   * when JAMIO_SECRET_KEY is configured, and is opened through openSecretSafe
+   * on read. Older rows written before encryption stay plaintext until rewrite.
    */
   totpSecret           String?
   totpEnabled          Boolean               @default(false)
+  /// Absolute TOTP time step last accepted for this account (replay guard).
+  totpLastStep         Int?
   createdAt            DateTime              @default(now())
   sessions             Session[]
   playlists            Playlist[]
@@ -716,10 +719,9 @@ model Webhook {
   id             String    @id @default(uuid())
   url            String
   /**
-   * PLAINTEXT AT REST: the outbound HMAC secret is stored verbatim today.
-   * Backups already strip this field; a future application-level
-   * credential-encryption pass (backend-owned) must encrypt it before any
-   * type/column change. Never claim it is encrypted at rest.
+   * Sealed at rest as `enc:v1:...` by lib/secrets.ts (`sealSecret`), opened at
+   * delivery time with `openSecretSafe`; legacy plaintext rows pass through
+   * until `scripts/seal-secrets.ts` re-seals them. Backups strip this field.
    */
   secret         String?
   events         String[]  @default(["ingest.completed", "download.fulfilled"])
@@ -834,10 +836,10 @@ model LastfmLink {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   username   String
   /**
-   * PLAINTEXT AT REST: this is a live Last.fm bearer credential, not a hash.
-   * It is never returned by the API and is excluded from backups, but the
-   * column itself is unencrypted. A future application-level credential-encryption
-   * pass (backend-owned) must wrap it before any type/column change.
+   * Live Last.fm bearer credential, sealed as `enc:v1:...` by lib/secrets.ts
+   * (`sealSecret`) and opened only in the scrobble worker (`openSecret`);
+   * legacy plaintext rows pass through until `scripts/seal-secrets.ts` runs.
+   * Never returned by the API and excluded from backups.
    */
   sessionKey String
   enabled    Boolean  @default(true)

@@ -89,6 +89,14 @@ export function bulkDeletePlan(ids: readonly string[]) {
   return { ids: [...new Set(ids)].sort() };
 }
 
+/**
+ * Build the approval plan from the rows that were actually found, so the exact
+ * id set echoed in the 202 response is the one the second admin approves.
+ */
+export function bulkDeletePlanFromFound(found: readonly { id: string }[]) {
+  return bulkDeletePlan(found.map((row) => row.id));
+}
+
 type PatchValidator = (value: unknown) => unknown | typeof INVALID;
 
 const INVALID = Symbol('invalid');
@@ -383,10 +391,11 @@ export async function registerBulkRoutes(app: FastifyInstance) {
     });
     if (found.length === 0) return reply.code(404).send({ error: 'هیچ آهنگی پیدا نشد.' });
 
-    const plan = bulkDeletePlan(parsed.ids);
+    const foundIds = found.map((row) => row.id);
+    const plan = bulkDeletePlanFromFound(found);
     const expected = buildApprovalRequest(BULK_DELETE_APPROVAL_KIND, plan);
     const gateOn = await approvalRequiredNow();
-    let consumedApprovalId: string | undefined;
+    let approvedApprovalId: string | undefined;
 
     if (gateOn) {
       // No approvalId yet: propose the exact plan and hand the caller an id to
@@ -403,7 +412,7 @@ export async function registerBulkRoutes(app: FastifyInstance) {
           status: approval.status,
           kind: BULK_DELETE_APPROVAL_KIND,
           count: found.length,
-          ids: found.map((row) => row.id),
+          ids: foundIds,
         });
       }
       // The caller echoed an approvalId: it must be APPROVED by someone else
@@ -413,12 +422,7 @@ export async function registerBulkRoutes(app: FastifyInstance) {
         hash: expected.hash,
       });
       if (!gate.ok) return reply.code(gate.status).send({ error: gate.error });
-      // Consume before touching any row so the same approval cannot authorise
-      // a second deletion after a restart or a replayed request.
-      if (!(await consumeExecutionApproval(gate.approvalId))) {
-        return reply.code(409).send({ error: 'تأییدیه قبلاً استفاده شده است.' });
-      }
-      consumedApprovalId = gate.approvalId;
+      approvedApprovalId = gate.approvalId;
     }
 
     // The legacy two-step token remains the gate while the flag is off. With
@@ -426,45 +430,56 @@ export async function registerBulkRoutes(app: FastifyInstance) {
     // decision is strictly stronger than an HMAC the same caller can mint.
     if (!gateOn) {
       if (!body.confirmToken) {
-        const confirmToken = createBulkConfirmToken(admin.id, parsed.ids);
+        const confirmToken = createBulkConfirmToken(admin.id, foundIds);
         await auditFromReq(req, 'track.bulk.delete.preview', undefined, undefined, undefined, {
-          count: found.length, ids: parsed.ids,
+          count: found.length, ids: foundIds,
         });
         return {
           requiresConfirmation: true,
           confirmToken,
           count: found.length,
-          ids: found.map((row) => row.id),
+          ids: foundIds,
         };
       }
 
-      if (!verifyBulkConfirmToken(body.confirmToken, admin.id, parsed.ids)) {
+      if (!verifyBulkConfirmToken(body.confirmToken, admin.id, foundIds)) {
         return reply.code(400).send({ error: 'تأیید نامعتبر یا منقضی است؛ دوباره تلاش کن.' });
       }
     }
 
     const bulkId = crypto.randomUUID();
-    fs.mkdirSync(QUARANTINE_DIR, { recursive: true });
     const snapshots: Array<Record<string, unknown>> = [];
-    for (const { id } of found) {
-      if (!ID_RE.test(id)) return reply.code(400).send({ error: 'شناسه نامعتبر است.' });
-      const full = await prisma.track.findUnique({ where: { id } });
-      if (!full) continue;
-      const file = path.resolve(QUARANTINE_DIR, `${id}.json`);
-      if (!file.startsWith(QUARANTINE_DIR + path.sep)) {
-        return reply.code(400).send({ error: 'شناسه نامعتبر است.' });
-      }
-      fs.writeFileSync(file, JSON.stringify({ ...full, _quarantinedAt: new Date().toISOString() }, null, 2));
-      snapshots.push(full as unknown as Record<string, unknown>);
-    }
-
+    let consumedApprovalId: string | undefined;
     let deleted: Array<{ id: string }>;
     try {
+      // Snapshots first: a filesystem failure must leave both the rows and the
+      // approval untouched. The approval is consumed only after every snapshot
+      // is on disk and immediately before the delete transaction.
+      fs.mkdirSync(QUARANTINE_DIR, { recursive: true });
+      for (const { id } of found) {
+        if (!ID_RE.test(id)) return reply.code(400).send({ error: 'شناسه نامعتبر است.' });
+        const full = await prisma.track.findUnique({ where: { id } });
+        if (!full) continue;
+        const file = path.resolve(QUARANTINE_DIR, `${id}.json`);
+        if (!file.startsWith(QUARANTINE_DIR + path.sep)) {
+          return reply.code(400).send({ error: 'شناسه نامعتبر است.' });
+        }
+        fs.writeFileSync(file, JSON.stringify({ ...full, _quarantinedAt: new Date().toISOString() }, null, 2));
+        snapshots.push(full as unknown as Record<string, unknown>);
+      }
+
+      if (gateOn && approvedApprovalId) {
+        if (!(await consumeExecutionApproval(approvedApprovalId))) {
+          return reply.code(409).send({ error: 'تأییدیه قبلاً استفاده شده است.' });
+        }
+        consumedApprovalId = approvedApprovalId;
+      }
+
       deleted = await prisma.$transaction(
         snapshots.map((row) => prisma.track.delete({ where: { id: row.id as string } })),
       );
     } catch (err) {
-      // The approval was consumed for exclusivity, but nothing was deleted:
+      // The approval was consumed for exclusivity, but nothing was committed:
       // return it to APPROVED so a failed attempt does not burn the second
       // person's decision. Best effort only - the delete error matters more.
       if (consumedApprovalId) {

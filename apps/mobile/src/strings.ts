@@ -48,6 +48,7 @@ export const MOBILE_STRINGS = {
   replayPartial: 'برخی عملیات ارسال نشد — فهرست تعارضات را ببین',
   actionFailed: 'عملیات انجام نشد — دوباره تلاش کن',
   reauthRequired: 'نشست پایان یافته است — برای ادامه دوباره وارد شو',
+  kidPinRequired: 'برای خروج از حالت کودک، پین والدین را وارد کنید',
   likeTrack: 'پسندیدن',
   unlikeTrack: 'حذف پسند',
   addToPlaylist: 'افزودن به پلیلیست',

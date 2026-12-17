@@ -42,14 +42,16 @@ export interface AdminContextValue {
   setBusy: (value: string) => void;
   /** The status line under the heading. */
   msg: string;
-  setMsg: (value: string) => void;
+  /** Whether the current status line is a success or a failure. */
+  msgTone: 'ok' | 'error';
+  setMsg: (value: string, tone?: 'ok' | 'error') => void;
 }
 
 const EMPTY_PERMS: Record<string, string[]> = {};
 
 const AdminContext = createContext<AdminContextValue | null>(null);
 
-/** Read the saved token once, tolerating storage being blocked. */
+/** Read the saved token, tolerating storage being blocked. */
 function readToken(): string | null {
   try {
     return localStorage.getItem('jm_token');
@@ -58,21 +60,54 @@ function readToken(): string | null {
   }
 }
 
+/**
+ * The shared `setMsg` call sites predate the tone parameter, so an unlabelled
+ * failure still gets the danger dot instead of the success one. Explicit tone
+ * always wins.
+ */
+const ERROR_PATTERN = /(خطا|ناموفق|نامعتبر|ناموجود|یافت نشد|اجازه|منع|منقضی|الزامی|تکراری|لغو شد|انجام نشد|پیدا نشد|ذخیره نشد|error|forbidden|unauthorized|not found|failed|invalid|required|denied|expired|cancelled|could not|cannot)/i;
+
 export function AdminProvider({ children }: { children: React.ReactNode }) {
   /** undefined = not read yet; null = signed out; string = present. */
   const [token, setToken] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState('');
-  const [msg, setMsg] = useState('');
+  const [msg, setMsgState] = useState('');
+  const [msgTone, setMsgTone] = useState<'ok' | 'error'>('ok');
   const pathname = usePathname();
 
-  useEffect(() => { setToken(readToken()); }, []);
+  const setMsg = useCallback((value: string, tone?: 'ok' | 'error') => {
+    if (!value) {
+      setMsgState('');
+      setMsgTone('ok');
+      return;
+    }
+    setMsgState(value);
+    setMsgTone(tone ?? (ERROR_PATTERN.test(value) ? 'error' : 'ok'));
+  }, []);
+
+  // The token can be written (or cleared) by another tab or after returning
+  // from the player's sign-in screen: re-read it on storage/focus instead of
+  // freezing the first read for the lifetime of the panel.
+  useEffect(() => {
+    const sync = () => setToken(readToken());
+    sync();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === 'jm_token') sync();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', sync);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', sync);
+    };
+  }, []);
 
   // A one-time secret, an error or a stale "running" label belongs to the route
   // that produced it — never let it leak into the next module.
   useEffect(() => {
     setBusy('');
     setMsg('');
-  }, [pathname]);
+  }, [pathname, setMsg]);
 
   const signedIn = typeof token === 'string' && token.length > 0;
   const me = useResource<{
@@ -125,8 +160,9 @@ export function AdminProvider({ children }: { children: React.ReactNode }) {
     busy,
     setBusy,
     msg,
+    msgTone,
     setMsg,
-  }), [role, totpEnabled, perms, canRead, canWrite, readableModules, session, busy, msg]);
+  }), [role, totpEnabled, perms, canRead, canWrite, readableModules, session, busy, msg, msgTone, setMsg]);
 
   return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;
 }

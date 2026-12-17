@@ -65,8 +65,10 @@ function CommentComposer({ track, signedIn, onPosted }: {
 
   // Prefilled from the shared player — but only while THIS track is the one
   // loaded, otherwise the honest anchor is the start of the track.
+  const maxAt = Math.max(0, Math.floor(track.duration || 0));
   const liveAt = player.current?.id === track.id ? Math.floor(position) : 0;
-  const at = atOverride ?? liveAt;
+  const clamp = (value: number) => (maxAt > 0 ? Math.max(0, Math.min(maxAt, value)) : Math.max(0, value));
+  const at = clamp(atOverride ?? liveAt);
   const length = body.length;
 
   if (!signedIn) {
@@ -103,11 +105,12 @@ function CommentComposer({ track, signedIn, onPosted }: {
           id="jm-comment-at"
           type="number"
           min={0}
+          max={maxAt > 0 ? maxAt : undefined}
           step={1}
           value={at}
           onChange={(e) => {
             const next = Number(e.target.value);
-            setAtOverride(Number.isFinite(next) ? Math.max(0, Math.floor(next)) : 0);
+            setAtOverride(clamp(Number.isFinite(next) ? Math.floor(next) : 0));
           }}
           dir="ltr"
           style={{ ...input, width: 92 }}
@@ -362,6 +365,11 @@ const chip: React.CSSProperties = {
   cursor: 'pointer',
   fontSize: 13,
   flex: 'none',
+  minHeight: 44,
+  minWidth: 44,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
 };
 const chipStatic: React.CSSProperties = {
   ...chip,
@@ -378,6 +386,11 @@ const deleteBtn: React.CSSProperties = {
   cursor: 'pointer',
   fontFamily: 'inherit',
   flex: 'none',
+  minHeight: 44,
+  minWidth: 44,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
 };
 const composer: React.CSSProperties = {
   display: 'grid',

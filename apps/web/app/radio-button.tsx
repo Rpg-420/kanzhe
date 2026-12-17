@@ -44,7 +44,7 @@ export function RadioButton({ track, style }: RadioButtonProps) {
         return;
       }
       const seed: PlayerTrack = res.data.seed ?? track;
-      const similar = res.data.tracks.filter((x) => x && x.id !== seed.id);
+      const similar = (res.data.tracks ?? []).filter((x) => x && x.id !== seed.id);
       playQueue([seed, ...similar], 0);
       if (similar.length === 0) announce(t('radioEmpty'));
     } finally {

@@ -27,7 +27,17 @@ interface RoomState {
     code: string; title: string; host: string; hostId: string;
     members: Array<{ id: string; displayName: string; muted: boolean; online?: boolean }>;
     messages?: RoomMessage[];
-    queue: Array<{ id: string; addedBy: string; addedById?: string; startedAt?: string | null; votes?: number; voted?: boolean; track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number } }>;
+    queue: Array<{
+      id: string;
+      addedBy: string;
+      addedById?: string;
+      startedAt?: string | null;
+      votes?: number;
+      /** REST state carries the viewer's own vote; WS snapshots carry voterIds. */
+      voted?: boolean;
+      voterIds?: string[];
+      track: { id: string; title: string; artistName: string; coverUrl: string; streamUrl: string; duration: number };
+    }>;
   };
 }
 
@@ -45,8 +55,36 @@ const REACTIONS: ReadonlyArray<{ emoji: string; Icon: ComponentType<IconProps> }
   { emoji: '🤩', Icon: IconStar },
 ];
 
+/**
+ * A WS snapshot orders the queue vote-first and omits the per-viewer `voted`
+ * flag, while REST includes it. Merge by item id and derive from `voterIds` when
+ * the snapshot provides them, so the vote highlight never flickers off.
+ */
+function mergeQueueVotes(
+  prev: RoomState | null,
+  next: RoomState,
+  viewerId: string | null,
+): RoomState {
+  const room = next.room;
+  if (!room) return next;
+  const previous = new Map((prev?.room?.queue ?? []).map((item) => [item.id, item.voted]));
+  return {
+    ...next,
+    room: {
+      ...room,
+      queue: room.queue.map((item) => {
+        let voted: boolean;
+        if (Array.isArray(item.voterIds) && viewerId) voted = item.voterIds.includes(viewerId);
+        else if (typeof item.voted === 'boolean') voted = item.voted;
+        else voted = previous.get(item.id) ?? false;
+        return { ...item, voted };
+      }),
+    },
+  };
+}
+
 export default function RoomPage() {
-  const { t: tr, num } = useLocale();
+  const { locale, t: tr, num } = useLocale();
   const trRef = useRef(tr);
   trRef.current = tr;
   const player = usePlayer();
@@ -55,12 +93,15 @@ export default function RoomPage() {
   playerRef.current = player;
   const { playing } = player.state;
   const [token, setToken] = useState<string | null>(null);
+  const [tokenReady, setTokenReady] = useState(false);
   const [state, setState] = useState<RoomState | null>(null);
   const [catalog, setCatalog] = useState<Array<{ id: string; title: string; artistName: string }>>([]);
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [reactions, setReactions] = useState<Array<{ id: string; emoji: string; userName: string }>>([]);
   const [draft, setDraft] = useState('');
   const [meId, setMeId] = useState<string | null>(null);
+  const meIdRef = useRef<string | null>(null);
+  meIdRef.current = meId;
   const [msg, setMsg] = useState('');
   /** Synchronous WebSocket construction can throw (bad/empty URL); say so. */
   const [wsError, setWsError] = useState('');
@@ -85,7 +126,7 @@ export default function RoomPage() {
       }
       const data = (await res.json()) as RoomState;
       setLoadStatus('ok');
-      setState(data);
+      setState((prev) => mergeQueueVotes(prev, data, meIdRef.current));
       if (data.room?.messages) {
         const history = data.room.messages;
         setMessages((prev) => mergeRoomMessages(prev, history));
@@ -99,9 +140,13 @@ export default function RoomPage() {
   }, [token, H]);
 
   useEffect(() => {
-    const saved = storageGet('jm_token');
-    if (!saved) return;
-    setToken(saved);
+    const sync = () => {
+      setToken(storageGet('jm_token'));
+      setTokenReady(true);
+    };
+    sync();
+    window.addEventListener('jm-auth-changed', sync);
+    return () => window.removeEventListener('jm-auth-changed', sync);
   }, []);
 
   // Only used to align our own chat bubbles.
@@ -149,13 +194,19 @@ export default function RoomPage() {
   const sendReaction = (emoji: string) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'react', emoji }));
+      return;
     }
+    // Reactions only travel over the live socket; say so instead of swallowing the tap.
+    setMsg(locale === 'fa' ? 'برای فرستادن واکنش، اتصال زنده لازم است.' : 'A live connection is required to send reactions.');
   };
 
   const broadcastHostSeek = (pos: number) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'sync_seek', position: pos }));
+      return;
     }
+    // The local player already seeks; tell the host the others were not moved.
+    setMsg(locale === 'fa' ? 'اتصال زنده برقرار نیست؛ همگام‌سازی با بقیه اعضا انجام نشد.' : 'No live connection; the other members were not synced.');
   };
 
   const roomCode = state?.inRoom ? state.room?.code ?? null : null;
@@ -203,7 +254,7 @@ export default function RoomPage() {
           // Snapshots are `{ type: 'room', room }`; REST state is `{ inRoom, room }`.
           if (d.type === 'room' && d.room) {
             const snapshot = d.room;
-            setState({ inRoom: true, room: snapshot });
+            setState((prev) => mergeQueueVotes(prev, { inRoom: true, room: snapshot }, meIdRef.current));
             if (snapshot.messages) setMessages((prev) => mergeRoomMessages(prev, snapshot.messages ?? []));
           } else if (d.type === 'message' && d.message) {
             const message = d.message;
@@ -217,7 +268,8 @@ export default function RoomPage() {
           } else if (d.type === 'sync_seek' && typeof d.position === 'number') {
             playerRef.current.seek(d.position);
           } else {
-            setState(d as RoomState);
+            const nextState = d as RoomState;
+            setState((prev) => mergeQueueVotes(prev, nextState, meIdRef.current));
           }
         } catch { /* malformed frame */ }
       };
@@ -357,6 +409,18 @@ export default function RoomPage() {
     </header>
   );
 
+  if (!tokenReady) {
+    return (
+      <main id="main" style={wrap}>
+        {header}
+        <div style={{ display: 'grid', gap: 10 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 96, borderRadius: 14 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+        </div>
+      </main>
+    );
+  }
+
   if (!token) {
     return (
       <main id="main" style={wrap}>
@@ -372,7 +436,12 @@ export default function RoomPage() {
       {msg && <p style={msgStyle} role="alert">{msg}</p>}
       {wsError && <p style={msgStyle} role="alert" dir="auto">{wsError}</p>}
 
-      {loadStatus === 'loading' && !state && <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>}
+      {loadStatus === 'loading' && !state && (
+        <div style={{ display: 'grid', gap: 10 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 96, borderRadius: 14 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+        </div>
+      )}
 
       {loadStatus !== 'ok' && loadStatus !== 'loading' && (
         <ResourceMessage

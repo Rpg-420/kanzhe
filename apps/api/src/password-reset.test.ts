@@ -109,6 +109,31 @@ test('digest comparison refuses different lengths instead of throwing', () => {
   assert.equal(codesMatch('AB', 'ab'), false);
 });
 
+test('the reset pepper is never empty and prefers the richer secret', async () => {
+  const { createHmac } = await import('node:crypto');
+  const keys = ['JAMIO_SECRET_KEY', 'JAMIO_BACKUP_KEY', 'TELEGRAM_BOT_TOKEN'];
+  const saved = new Map(keys.map((key) => [key, process.env[key]]));
+  try {
+    for (const key of keys) delete process.env[key];
+    const bare = hashResetCode('12345678');
+    const unpeppered = createHmac('sha256', '').update('12345678').digest('hex');
+    assert.notEqual(bare, unpeppered, 'an empty pepper would make the hash brute-forceable');
+    process.env.TELEGRAM_BOT_TOKEN = 'tg';
+    process.env.JAMIO_BACKUP_KEY = 'backup';
+    process.env.JAMIO_SECRET_KEY = 'secret';
+    assert.equal(hashResetCode('12345678'), hashResetCode('12345678', 'secret'));
+    delete process.env.JAMIO_SECRET_KEY;
+    assert.equal(hashResetCode('12345678'), hashResetCode('12345678', 'backup'));
+    delete process.env.JAMIO_BACKUP_KEY;
+    assert.equal(hashResetCode('12345678'), hashResetCode('12345678', 'tg'));
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test('sendTelegramMessage reports what Telegram actually said', async () => {
   const realFetch = globalThis.fetch;
   const realToken = process.env.TELEGRAM_BOT_TOKEN;
@@ -179,12 +204,17 @@ test('forgot keeps exactly one live code with a 15 minute validity', async () =>
 
   // The chat id is not a real one, so delivery fails — and the audit trail says
   // which of the two happened instead of pretending the message went out.
-  const audit = await prisma.auditLog.findFirst({
-    where: {
-      targetId: userId,
-      action: { in: ['auth.password_reset_requested', 'auth.password_reset_undeliverable'] },
-    },
-  });
+  // Delivery and its audit run off the request path, so wait briefly for it.
+  let audit = null;
+  for (let i = 0; i < 40 && !audit; i += 1) {
+    audit = await prisma.auditLog.findFirst({
+      where: {
+        targetId: userId,
+        action: { in: ['auth.password_reset_requested', 'auth.password_reset_undeliverable'] },
+      },
+    });
+    if (!audit) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
   assert.ok(audit, 'every requested code must leave a trace an operator can read');
 });
 

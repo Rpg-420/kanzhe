@@ -31,8 +31,9 @@ export const DEFAULT_SITE_BRANDING: SiteBranding = {
   logoLightUrl: '/icon.svg',
   logoDarkUrl: '/icon.svg',
   faviconUrl: '/icon.svg',
-  accentColor: '#1db9a3',
-  secondaryColor: '#e8a33d',
+  // Empty = let the CSS token palette win; an admin-configured hex still overrides.
+  accentColor: '',
+  secondaryColor: '',
   heroTitle: 'موسیقی واقعی، بدون محدودیت',
   heroSubtitle: 'آرشیو شخصی، میکس هوش مصنوعی، اتاق‌های گوش دادن هم‌زمان و کارائوکه',
   footerText: 'ساخته‌شده با عشق برای علاقه‌مندان به موسیقی',

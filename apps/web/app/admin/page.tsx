@@ -42,9 +42,18 @@ const sizeWords = (n: number): { value: number; unit: string } => {
 
 export default function AdminOverviewPage() {
   const { t: tr, num } = useLocale();
-  const { canRead } = useAdmin();
+  const { canRead, canWrite } = useAdmin();
   const [healthMsg, setHealthMsg] = useState('');
   const [healthBusy, setHealthBusy] = useState(false);
+
+  const canTracks = canRead('tracks');
+  const canJobs = canRead('jobs');
+  const canDownloads = canRead('downloads');
+  const canWebhooks = canRead('webhooks');
+  const canAnalytics = canRead('analytics');
+  const canSourcesRead = canRead('sources');
+  const canSourcesWrite = canWrite('sources');
+  const hasAnyAccess = canTracks || canJobs || canDownloads || canWebhooks || canAnalytics;
 
   const jobs = useResource<{ jobs?: ScheduledJobRow[] }>(canRead('jobs') ? '/admin/jobs' : null);
   const downloads = useResource<{ tasks?: DownloadRow[] }>(canRead('downloads') ? '/admin/downloads' : null);
@@ -74,23 +83,33 @@ export default function AdminOverviewPage() {
 
   const runHealthAction = async (
     path: string,
+    method: 'GET' | 'POST',
     ok: (data: { checked?: number; broken?: Array<unknown>; scanned?: number; updated?: number }) => string,
   ) => {
     setHealthBusy(true);
-    const res = await api.post<{ checked?: number; broken?: Array<unknown>; scanned?: number; updated?: number }>(path);
+    const res = method === 'GET'
+      ? await api.get<{ checked?: number; broken?: Array<unknown>; scanned?: number; updated?: number }>(path)
+      : await api.post<{ checked?: number; broken?: Array<unknown>; scanned?: number; updated?: number }>(path);
     setHealthBusy(false);
     setHealthMsg(res.ok && res.data ? ok(res.data) : res.error ?? 'خطا');
   };
 
   return (
     <>
-      {loading && (
+      {!hasAnyAccess && (
+        <EmptyState
+          title={tr('errForbidden')}
+          hint="هیچ‌یک از بخش‌های این داشبورد برای نقش تو قابل خواندن نیست؛ از منوی کناری بخشی را که به آن دسترسی داری باز کن."
+        />
+      )}
+
+      {hasAnyAccess && loading && (
         <div className="adm-kpis">
           {[0, 1, 2, 3].map((i) => <div key={i} className="adm-skeleton" style={{ height: 84, borderRadius: 14 }} />)}
         </div>
       )}
 
-      {failing.length > 0 && (
+      {hasAnyAccess && failing.length > 0 && (
         <ResourceMessage
           status={failing[0].status}
           error={failing[0].error}
@@ -98,7 +117,7 @@ export default function AdminOverviewPage() {
         />
       )}
 
-      {!loading && failing.length === 0 && (
+      {hasAnyAccess && !loading && failing.length === 0 && (
         <>
           <div className="adm-kpis">
             <Kpi
@@ -107,18 +126,24 @@ export default function AdminOverviewPage() {
               hint={attentionTotal === 0 ? tr('adminAttentionClear') : 'مورد باز'}
               tone={attentionTotal === 0 ? 'ok' : 'warn'}
             />
-            <Kpi label="ترک در حبس" value={num(quarantined)} href="/admin/tracks"
-              hint={quarantined ? 'فایل خراب یا حذف‌شده' : 'همه قابل پخش‌اند'}
-              tone={quarantined ? 'warn' : 'ok'} />
-            <Kpi label="خوشه‌های تکراری" value={num(duplicateClusters)} href="/admin/duplicates"
-              hint={duplicateClusters ? 'آمادهٔ ادغام' : 'تکراری‌ای نیست'}
-              tone={duplicateClusters ? 'warn' : 'ok'} />
-            <Kpi
-              label="جاب‌های ناموفق"
-              value={num(failedJobs)}
-              tone={failedJobs ? 'bad' : 'ok'}
-              href="/admin/jobs"
-            />
+            {canTracks && (
+              <>
+                <Kpi label="ترک در حبس" value={num(quarantined)} href="/admin/tracks"
+                  hint={quarantined ? 'فایل خراب یا حذف‌شده' : 'همه قابل پخش‌اند'}
+                  tone={quarantined ? 'warn' : 'ok'} />
+                <Kpi label="خوشه‌های تکراری" value={num(duplicateClusters)} href="/admin/duplicates"
+                  hint={duplicateClusters ? 'آمادهٔ ادغام' : 'تکراری‌ای نیست'}
+                  tone={duplicateClusters ? 'warn' : 'ok'} />
+              </>
+            )}
+            {canJobs && (
+              <Kpi
+                label="جاب‌های ناموفق"
+                value={num(failedJobs)}
+                tone={failedJobs ? 'bad' : 'ok'}
+                href="/admin/jobs"
+              />
+            )}
           </div>
 
           <AdminSection
@@ -194,26 +219,30 @@ export default function AdminOverviewPage() {
           </div>
 
           <div className="adm-inline">
-            <button
-              type="button"
-              className="adm-btn"
-              data-busy={healthBusy}
-              disabled={healthBusy}
-              onClick={() => runHealthAction('/admin/health/broken-links', (d) =>
-                `اسکن ${num(d.checked ?? 0)} ترک: ${num(d.broken?.length ?? 0)} لینک خراب`)}
-            >
-              <IconStethoscope size={15} /> اسکن لینک‌های خراب
-            </button>
-            <button
-              type="button"
-              className="adm-btn"
-              data-busy={healthBusy}
-              disabled={healthBusy}
-              onClick={() => runHealthAction('/admin/health/enrich-covers', (d) =>
-                `کاور HD: ${num(d.updated ?? 0)} از ${num(d.scanned ?? 0)} ترک`)}
-            >
-              <IconImage size={15} /> تکمیل کاورهای HD
-            </button>
+            {canSourcesRead && (
+              <button
+                type="button"
+                className="adm-btn"
+                data-busy={healthBusy}
+                disabled={healthBusy}
+                onClick={() => runHealthAction('/admin/health/broken-links', 'GET', (d) =>
+                  `اسکن ${num(d.checked ?? 0)} ترک: ${num(d.broken?.length ?? 0)} لینک خراب`)}
+              >
+                <IconStethoscope size={15} /> اسکن لینک‌های خراب
+              </button>
+            )}
+            {canSourcesWrite && (
+              <button
+                type="button"
+                className="adm-btn"
+                data-busy={healthBusy}
+                disabled={healthBusy}
+                onClick={() => runHealthAction('/admin/health/enrich-covers', 'POST', (d) =>
+                  `کاور HD: ${num(d.updated ?? 0)} از ${num(d.scanned ?? 0)} ترک`)}
+              >
+                <IconImage size={15} /> تکمیل کاورهای HD
+              </button>
+            )}
             {healthMsg && <span className="adm-hint" role="status">{healthMsg}</span>}
           </div>
         </AdminSection>

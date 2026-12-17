@@ -13,6 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Track } from '@jamiomusic/core';
+import { accentPalettes } from '@jamiomusic/design-tokens';
 import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import { useAppLang } from '../i18n';
@@ -21,7 +22,9 @@ import { EmptyState, IconButton, SectionHeader } from '../ui';
 import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeBottomInset, typeStyle } from '../ui/tokens';
 import { authHeader } from '../api';
 
-const GENRE_COLORS = ['#1db9a3', '#e8a33d', '#6366f1', '#ec4899', '#14b8a6', '#f97316'];
+// Genre tiles tint from the canonical accent palettes rather than a private
+// hex list, so they follow the design tokens like every other surface.
+const GENRE_COLORS = Object.values(accentPalettes).map((p) => p.accent);
 
 interface DiscoverItem {
   id: string;
@@ -182,8 +185,8 @@ export function ExploreScreen({
     }
   }
 
-  async function runOnlineSearch(kindOverride?: 'songs' | 'albums') {
-    const term = query.trim();
+  async function runOnlineSearch(kindOverride?: 'songs' | 'albums', termOverride?: string) {
+    const term = (termOverride ?? query).trim();
     if (!term) return;
     const kind = kindOverride ?? onlineKind;
     setLoading(true);
@@ -452,7 +455,7 @@ export function ExploreScreen({
                 key={term}
                 onPress={() => {
                   onChangeQuery(term);
-                  if (mode === 'online') void runOnlineSearch();
+                  if (mode === 'online') void runOnlineSearch(undefined, term);
                 }}
                 style={[styles.historyChip, { flexDirection: rowDir }]}
                 accessibilityLabel={term}

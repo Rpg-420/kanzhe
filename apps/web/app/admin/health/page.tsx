@@ -10,6 +10,7 @@
  */
 import { useState } from 'react';
 import { useLocale } from '../../i18n';
+import { IconRefresh } from '../../components/Icons';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
@@ -19,6 +20,7 @@ import {
   AdminLoading,
   AdminSection,
   btnGhost,
+  srOnly,
   table,
   td,
   th,
@@ -102,7 +104,7 @@ export default function CatalogueHealthPage() {
             title="سلامت کاتالوگ"
             actions={
               <button type="button" onClick={res.retry} style={btnGhost} title="بروزرسانی">
-                ↻ بروزرسانی
+                <IconRefresh size={14} /> بروزرسانی
               </button>
             }
           >
@@ -155,10 +157,11 @@ export default function CatalogueHealthPage() {
               <h3 style={h3}>پرتکرارترین منابع</h3>
                             <div className="adm-table-wrap">
 <table style={table}>
+                <caption style={srOnly}>پرتکرارترین منابع</caption>
                 <thead>
                   <tr>
-                    <th style={th}>منبع</th>
-                    <th style={th}>ترک</th>
+                    <th scope="col" style={th}>منبع</th>
+                    <th scope="col" style={th}>ترک</th>
                   </tr>
                 </thead>
                 <tbody>

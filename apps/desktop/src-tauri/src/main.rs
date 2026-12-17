@@ -4,6 +4,8 @@
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, OnceLock};
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
@@ -210,9 +212,13 @@ fn authorize_import_origin(window: &WebviewWindow) -> Result<(), String> {
 /// The shell and API deliberately use the same root environment variable. No
 /// implicit home directory or cwd fallback is safe for a path-argument command.
 fn import_root() -> Result<PathBuf, String> {
+    // The API accepts both names (JAMIO_IMPORT_DIR is the documented one and
+    // what docker-compose sets); the shell accepts the same two so one .env
+    // value configures the server and the desktop import picker together.
     let configured = std::env::var_os("JAMIO_IMPORT_ROOT")
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| "JAMIO_IMPORT_ROOT برای وارد کردن پوشه تنظیم نشده است.".to_string())?;
+        .or_else(|| std::env::var_os("JAMIO_IMPORT_DIR").filter(|value| !value.is_empty()))
+        .ok_or_else(|| "JAMIO_IMPORT_ROOT / JAMIO_IMPORT_DIR برای وارد کردن پوشه تنظیم نشده است.".to_string())?;
     let root = fs::canonicalize(PathBuf::from(configured)).map_err(|err| err.to_string())?;
     if !root.is_dir() {
         return Err("JAMIO_IMPORT_ROOT یک پوشه معتبر نیست.".to_string());
@@ -275,90 +281,178 @@ struct AudioEngineCapabilities {
     sample_rates: Vec<u32>,
 }
 
-/// Query desktop audio engine capabilities (WASAPI Exclusive on Windows, CoreAudio on macOS).
+/// Only http(s), the bundled tauri:// scheme and file:// may call shell
+/// commands. Anything else (data:, about:, javascript:) is refused.
+fn caller_allowed(window: &WebviewWindow) -> bool {
+    window
+        .url()
+        .map(|url| matches!(url.scheme(), "http" | "https" | "tauri" | "file"))
+        .unwrap_or(false)
+}
+
+/// Query desktop audio engine capabilities.
 #[tauri::command]
-fn get_audio_capabilities() -> AudioEngineCapabilities {
+fn get_audio_capabilities(window: WebviewWindow) -> AudioEngineCapabilities {
+    if !caller_allowed(&window) {
+        return AudioEngineCapabilities {
+            backend: "unavailable",
+            bit_perfect: false,
+            exclusive_mode_supported: false,
+            sample_rates: vec![],
+        };
+    }
+    // The shell plays through the webview's HTML audio element, not a native
+    // exclusive-mode backend. Reporting bit-perfect/WASAPI was a promise the
+    // shell cannot keep; report what actually plays.
     AudioEngineCapabilities {
-        backend: if cfg!(windows) {
-            "WASAPI Exclusive"
-        } else if cfg!(target_os = "macos") {
-            "CoreAudio Bit-Perfect"
-        } else {
-            "PulseAudio / ALSA"
-        },
-        bit_perfect: true,
-        exclusive_mode_supported: cfg!(windows),
-        sample_rates: vec![44100, 48000, 88200, 96000, 192000],
+        backend: "WebView HTML audio (system mixer)",
+        bit_perfect: false,
+        exclusive_mode_supported: false,
+        sample_rates: vec![],
     }
 }
 
 /// Optional Discord Rich Presence via local Discord IPC pipe/socket.
-/// Runs best-effort in a background thread so playback never stalls if Discord is closed.
+///
+/// A single worker thread keeps one IPC connection open and writes each update
+/// to it: the old code opened a socket per call and dropped it immediately at
+/// the end of the thread, so Discord cleared the presence the moment it was set.
+/// `playing: false` sends an explicit `activity: null` clear.
+#[derive(Debug, Clone)]
+struct DiscordMessage {
+    title: String,
+    artist: String,
+    playing: bool,
+}
+
+#[cfg(unix)]
+type DiscordStream = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type DiscordStream = std::fs::File;
+
+static DISCORD_TX: OnceLock<Mutex<Option<Sender<DiscordMessage>>>> = OnceLock::new();
+
+#[cfg(unix)]
+fn connect_discord() -> Option<DiscordStream> {
+    use std::os::unix::net::UnixStream;
+    let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
+    for index in 0..10 {
+        if let Ok(stream) = UnixStream::connect(format!("{runtime}/discord-ipc-{index}")) {
+            return Some(stream);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn connect_discord() -> Option<DiscordStream> {
+    for index in 0..10 {
+        if let Ok(file) = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(format!(r"\\.\pipe\discord-ipc-{index}"))
+        {
+            return Some(file);
+        }
+    }
+    None
+}
+
+fn write_discord_frame(stream: &mut DiscordStream, opcode: u32, payload: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let bytes = payload.as_bytes();
+    stream.write_all(&opcode.to_le_bytes())?;
+    stream.write_all(&(bytes.len() as u32).to_le_bytes())?;
+    stream.write_all(bytes)?;
+    stream.flush()
+}
+
+fn discord_worker(rx: Receiver<DiscordMessage>, client_id: String) {
+    let handshake = serde_json::json!({ "v": 1, "client_id": client_id });
+    let mut connection: Option<DiscordStream> = None;
+    let mut sequence: u64 = 1;
+    while let Ok(message) = rx.recv() {
+        if connection.is_none() {
+            connection = connect_discord();
+            if let Some(stream) = connection.as_mut() {
+                if write_discord_frame(stream, 0, &handshake.to_string()).is_err() {
+                    connection = None;
+                }
+            }
+        }
+        let Some(stream) = connection.as_mut() else { continue };
+        let activity = if message.playing {
+            serde_json::json!({
+                "details": message.title,
+                "state": format!("در حال گوش دادن · {}", message.artist),
+                "assets": {
+                    "large_image": "jamiomusic",
+                    "large_text": "Jamio Music"
+                }
+            })
+        } else {
+            serde_json::Value::Null
+        };
+        let payload = serde_json::json!({
+            "cmd": "SET_ACTIVITY",
+            "args": { "pid": std::process::id(), "activity": activity },
+            "nonce": format!("jm-rpc-{sequence}")
+        });
+        sequence += 1;
+        if write_discord_frame(stream, 1, &payload.to_string()).is_err() {
+            connection = None;
+        }
+    }
+}
+
+fn discord_sender(client_id: &str) -> Option<Sender<DiscordMessage>> {
+    let cell = DISCORD_TX.get_or_init(|| Mutex::new(None));
+    let mut guard = cell.lock().ok()?;
+    if guard.is_none() {
+        let (tx, rx) = mpsc::channel();
+        let id = client_id.to_string();
+        std::thread::spawn(move || discord_worker(rx, id));
+        *guard = Some(tx);
+    }
+    guard.clone()
+}
+
+/// Best-effort: returns false when no client id is configured or Discord is
+/// closed. Playback never waits on Discord.
 #[tauri::command]
-fn set_discord_presence(title: String, artist: String, playing: bool) -> bool {
+fn set_discord_presence(
+    window: WebviewWindow,
+    title: String,
+    artist: String,
+    playing: bool,
+) -> bool {
+    if !caller_allowed(&window) {
+        return false;
+    }
     let client_id = match std::env::var("JAMIO_DISCORD_CLIENT_ID") {
-        Ok(val) if !val.trim().is_empty() => val,
+        Ok(value) if !value.trim().is_empty() => value.trim().to_string(),
         _ => return false,
     };
-    std::thread::spawn(move || {
-        use std::io::Write;
-        let state_text = if playing {
-            format!("در حال گوش دادن · {}", artist)
-        } else {
-            format!("متوقف · {}", artist)
-        };
-        let activity = serde_json::json!({
-            "cmd": "SET_ACTIVITY",
-            "args": {
-                "pid": std::process::id(),
-                "activity": {
-                    "details": title,
-                    "state": state_text,
-                    "assets": {
-                        "large_image": "jamiomusic",
-                        "large_text": "Jamio Music"
-                    }
-                }
-            },
-            "nonce": "jm-rpc-1"
-        });
-        let handshake = serde_json::json!({
-            "v": 1,
-            "client_id": client_id
-        });
-
-        let write_frame = |stream: &mut dyn Write, opcode: u32, payload: &str| -> std::io::Result<()> {
-            let bytes = payload.as_bytes();
-            stream.write_all(&opcode.to_le_bytes())?;
-            stream.write_all(&(bytes.len() as u32).to_le_bytes())?;
-            stream.write_all(bytes)?;
-            stream.flush()
-        };
-
-        #[cfg(windows)]
-        {
-            if let Ok(mut file) = fs::OpenOptions::new().read(true).write(true).open(r"\\.\pipe\discord-ipc-0") {
-                let _ = write_frame(&mut file, 0, &handshake.to_string());
-                let _ = write_frame(&mut file, 1, &activity.to_string());
-            }
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::net::UnixStream;
-            let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
-            let sock_path = format!("{}/discord-ipc-0", runtime);
-            if let Ok(mut stream) = UnixStream::connect(sock_path) {
-                let _ = write_frame(&mut stream, 0, &handshake.to_string());
-                let _ = write_frame(&mut stream, 1, &activity.to_string());
-            }
-        }
-    });
-    true
+    match discord_sender(&client_id) {
+        Some(sender) => sender
+            .send(DiscordMessage { title, artist, playing })
+            .is_ok(),
+        None => false,
+    }
 }
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // A second launch (double-click the icon again) must focus the running
+        // window instead of spawning another player that fights over audio.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .setup(|app| {
             let handle = app.handle().clone();
             // Menubar controls, even while the webview shows a page without its
@@ -367,9 +461,14 @@ fn main() {
             // The same controls in the system tray: minimise to tray and keep
             // playback reachable without bringing the window forward.
             let tray_menu = build_menu(&handle)?;
-            TrayIconBuilder::new()
-                .menu(&tray_menu)
-                .on_menu_event(|app, event| dispatch(app, &event.id().0))
+            // Give the tray an explicit icon: a tray without one rendered blank
+            // on some platforms, and closing the window hides to this tray, so a
+            // blank entry stranded the window with no way back.
+            let mut tray = TrayIconBuilder::new().menu(&tray_menu);
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.on_menu_event(|app, event| dispatch(app, &event.id().0))
                 .build(app)?;
 
             // OS-level media keys + global desktop shortcuts (work even when minimized).

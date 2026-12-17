@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useLocale } from '../i18n';
 import { api } from '../api';
+import { IconCheck, IconClock } from '../components/Icons';
 import { btnSolid, btnGhost as btnGhostToken, field } from '@jamiomusic/ui';
 
 interface T {
@@ -31,25 +32,87 @@ export default function TrackEditor({ t }: { t: T }) {
   const [saved, setSaved] = useState('');
   const [error, setError] = useState('');
   const [loadingLyrics, setLoadingLyrics] = useState(false);
+  const [busyAction, setBusyAction] = useState('');
 
   const patch = async (body: Record<string, unknown>) => api.post(`/admin/tracks/${t.id}`, body);
 
   const fetchLyrics = async () => {
+    if (busyAction) return;
+    setBusyAction('lyrics');
     setLoadingLyrics(true);
     setError('');
+    setSaved('');
     const res = await api.get<{ syncedLyrics: string | null; found?: boolean }>(`/tracks/${t.id}/lyrics`);
     setLoadingLyrics(false);
+    setBusyAction('');
     if (res.ok && res.data) {
       if (res.data.syncedLyrics) {
         setLyrics(res.data.syncedLyrics);
         setShowLyrics(true);
-        setSaved(`${tr('save')} ✓`);
+        // Fetched text lands in the editor only; it is persisted when the
+        // operator presses Save, so never claim it was saved here.
+        setSaved(tr('lyricsLoadedHint'));
       } else {
         setError(tr('lyricsMissing'));
       }
     } else {
       setError(res.error ?? tr('error'));
     }
+  };
+
+  const saveTrack = async () => {
+    if (busyAction) return;
+    const yearRaw = releaseYear.trim();
+    if (yearRaw && !/^\d{4}$/.test(yearRaw)) {
+      setSaved('');
+      setError('سال انتشار باید عدد چهاررقمی باشد.');
+      return;
+    }
+    const year = yearRaw ? Number(yearRaw) : null;
+    if (year !== null && (year < 1000 || year > 2100)) {
+      setSaved('');
+      setError(tr('releaseYearInvalid'));
+      return;
+    }
+    setBusyAction('save');
+    const res = await patch({
+      title,
+      artistName,
+      albumTitle: albumTitle.trim() || null,
+      genre: genre.trim() || null,
+      releaseYear: year,
+      coverUrl: cover.trim() || null,
+      isFeatured: featured,
+      syncedLyrics: lyrics.trim() || null,
+    });
+    setBusyAction('');
+    setError(res.ok ? '' : (res.error ?? tr('error')));
+    setSaved(res.ok ? tr('save') : '');
+  };
+
+  const toggleFeatured = async () => {
+    if (busyAction) return;
+    setBusyAction('feature');
+    const res = await patch({ isFeatured: !featured });
+    setBusyAction('');
+    if (res.ok) {
+      setFeatured(!featured);
+      setError('');
+      setSaved(featured ? tr('unfeaturedState') : tr('featuredState'));
+    } else {
+      setSaved('');
+      setError(res.error ?? tr('error'));
+    }
+  };
+
+  const quarantineTrack = async () => {
+    if (busyAction) return;
+    if (!confirm(tr('quarantineConfirm', { title: t.title }))) return;
+    setBusyAction('delete');
+    const res = await api.post(`/admin/tracks/${t.id}/delete`);
+    setBusyAction('');
+    setError(res.ok ? '' : (res.error ?? tr('error')));
+    setSaved(res.ok ? tr('quarantined') : '');
   };
 
   return (
@@ -60,57 +123,33 @@ export default function TrackEditor({ t }: { t: T }) {
         <input value={artistName} onChange={(e) => setArtistName(e.target.value)} aria-label={tr('fieldArtist')} placeholder={tr('fieldArtist')} style={input} />
         <input value={albumTitle} onChange={(e) => setAlbumTitle(e.target.value)} aria-label={tr('fieldAlbum')} placeholder={tr('fieldAlbum')} style={input} />
         <input value={genre} onChange={(e) => setGenre(e.target.value)} aria-label={tr('fieldGenre')} placeholder={tr('fieldGenre')} style={input} />
-        <input value={releaseYear} onChange={(e) => setReleaseYear(e.target.value)} aria-label={tr('fieldYear')} placeholder={tr('fieldYear')} dir="ltr" style={input} />
+        <input value={releaseYear} onChange={(e) => setReleaseYear(e.target.value)} aria-label={tr('fieldYear')} placeholder={tr('fieldYear')} dir="ltr" inputMode="numeric" maxLength={4} style={input} />
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         <input value={cover} onChange={(e) => setCover(e.target.value)} aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} dir="ltr" style={{ ...input, flex: 2, minWidth: 200 }} />
-        <button style={btn} onClick={async () => {
-          const res = await patch({
-            title,
-            artistName,
-            albumTitle: albumTitle.trim() || null,
-            genre: genre.trim() || null,
-            releaseYear: releaseYear.trim() ? Number(releaseYear) : null,
-            coverUrl: cover.trim() || null,
-            isFeatured: featured,
-            syncedLyrics: lyrics.trim() || null,
-          });
-          setError(res.ok ? '' : (res.error ?? tr('error')));
-          setSaved(res.ok ? `${tr('save')} ✓` : '');
-        }}>{tr('save')}</button>
-        <button style={btnGhost} onClick={async () => {
-          const res = await patch({ isFeatured: !featured });
-          if (res.ok) {
-            setFeatured(!featured);
-            setError('');
-            setSaved(featured ? tr('unfeaturedState') : tr('featuredState'));
-          } else {
-            setSaved('');
-            setError(res.error ?? tr('error'));
-          }
-        }}>{featured ? tr('unfeatureAction') : tr('featureAction')}</button>
-        <button style={btnGhost} onClick={() => setShowLyrics(!showLyrics)}>
+        <button type="button" style={btn} disabled={busyAction !== ''} data-busy={busyAction === 'save'} onClick={() => void saveTrack()}>{tr('save')}</button>
+        <button type="button" style={btnGhost} disabled={busyAction !== ''} onClick={() => void toggleFeatured()}>{featured ? tr('unfeatureAction') : tr('featureAction')}</button>
+        <button type="button" style={btnGhost} disabled={busyAction !== ''} onClick={() => setShowLyrics(!showLyrics)}>
           {tr('lyricsEditAction')}
         </button>
-        <button style={btnGhost} disabled={loadingLyrics} onClick={fetchLyrics}>
+        <button type="button" style={btnGhost} disabled={busyAction !== '' || loadingLyrics} onClick={() => void fetchLyrics()}>
           {loadingLyrics ? '…' : tr('lyricsFetchAction')}
         </button>
-        <button style={{ ...btnGhost, color: 'var(--danger-fg)' }} onClick={async () => {
-          if (!confirm(tr('quarantineConfirm', { title: t.title }))) return;
-          const res = await api.post(`/admin/tracks/${t.id}/delete`);
-          setError(res.ok ? '' : (res.error ?? tr('error')));
-          setSaved(res.ok ? tr('quarantined') : '');
-        }}>{tr('deleteAction')}</button>
-        {saved && <span role="status" style={{ color: 'var(--accent)', alignSelf: 'center' }}>{saved}</span>}
+        <button type="button" style={{ ...btnGhost, color: 'var(--danger-fg)' }} disabled={busyAction !== ''} onClick={() => void quarantineTrack()}>{tr('deleteAction')}</button>
+        {saved && (
+          <span role="status" style={{ color: 'var(--accent)', alignSelf: 'center', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <IconCheck size={14} /> {saved}
+          </span>
+        )}
         {error && <span role="alert" style={{ color: 'var(--danger-fg)', alignSelf: 'center' }} dir="auto">{error}</span>}
       </div>
       {showLyrics && (
         <div style={{ display: 'grid', gap: 6 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <label style={{ fontSize: 12, color: 'var(--muted)' }}>LRC / Plain Lyrics:</label>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>متن LRC / متن ساده:</label>
             <button
               type="button"
-              style={{ ...btnGhost, fontSize: 11 }}
+              style={{ ...btnGhost, fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
               onClick={() => {
                 const lines = lyrics.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
                 const stamped = lines.map((line, i) => {
@@ -123,7 +162,7 @@ export default function TrackEditor({ t }: { t: T }) {
                 setLyrics(stamped.join('\n'));
               }}
             >
-              ⏱ زمان‌بندی خودکار LRC
+              <IconClock size={13} /> زمان‌بندی خودکار LRC
             </button>
           </div>
           <textarea

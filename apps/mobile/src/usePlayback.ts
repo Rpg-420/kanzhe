@@ -485,6 +485,9 @@ export function usePlayback({
               positionMs: 0,
               shouldPlay: playingRef.current,
               trackId: track.id,
+              // The row that just failed a load is retried with restart=true so
+              // the native service stops the broken deck before the new hand-off.
+              restart: nativeRetryIdRef.current === track.id,
             })
             : null;
           if (nativeDeck) {

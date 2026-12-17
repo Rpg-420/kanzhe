@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { activeLrcIndex, activeLrcWord, formatDuration, streamProxyUrl, type LrcLine, type Track } from '@jamiomusic/core';
+import { activeLrcIndex, activeLrcWord, formatDuration, type Locale, type LrcLine, type Track } from '@jamiomusic/core';
 import { btnSolid, btnGhost as btnGhostToken, chip as chipToken, field, headerRow, sectionTitle, surface } from '@jamiomusic/ui';
 import { TrackCard } from './components/TrackCard';
 import { AiMixStudio } from './components/AiMixStudio';
@@ -24,9 +24,13 @@ import {
   IconDisc,
   IconDots,
   IconDownload,
+  IconExternal,
   IconForward15,
   IconBell,
+  IconChevronDown,
+  IconChevronUp,
   IconGlobe,
+  IconGrip,
   IconHeadphones,
   IconHome,
   IconInfinity,
@@ -60,8 +64,8 @@ import {
 } from './components/Icons';
 import { useBranding } from './components/BrandingProvider';
 import { MiniPlayerButton } from './components/MiniPlayerButton';
-import { WebThemePicker } from './components/WebThemePicker';
-import { useLyrics, useSleepTimer } from './player-hooks';
+import { WebThemePicker, setWebThemeMode } from './components/WebThemePicker';
+import { useLyrics, useSleepRemaining, useSleepTimer } from './player-hooks';
 import { LocaleToggle, useLocale } from './i18n';
 import { usePlayer, usePlayerPosition } from './player';
 import { WaveformSeekBar } from './waveform-seek';
@@ -72,6 +76,7 @@ import { TrackQueueMenu } from './track-queue-menu';
 import { VoiceSearchButton } from './voice-search';
 import { accentVars, useCoverAccent } from './cover-color';
 import { API, api, downloadUrl } from './api';
+import { resolveTrackSource, routingOrDefault, useRoutingConfig } from './media-routing';
 import { useDialog } from './use-dialog';
 import { storageGet, storageJson, storageRemove, storageSet } from './storage';
 import { PulseHeart } from './components/pulse-heart';
@@ -79,6 +84,8 @@ import { PulseHeart } from './components/pulse-heart';
 interface OfflinePin {
   id: string;
   title: string;
+  /** The track's own stream URL, kept so routing changes recompute the same key. */
+  streamUrl?: string;
   /** Absolute URL — the exact key the service worker caches and <audio> requests. */
   url: string;
 }
@@ -123,6 +130,7 @@ const QUEUE_RENDER_LIMIT = 500;
 export default function PlayerPage() {
   const { locale, t: tr, num } = useLocale();
   const player = usePlayer();
+  const routing = useRoutingConfig();
   const branding = useBranding();
   /** Stable handle for effects that must not re-subscribe on every position tick. */
   const playerRef = useRef(player);
@@ -196,6 +204,14 @@ export default function PlayerPage() {
   /** The fullscreen "now playing" dialog: Escape closes it and focus goes back. */
   const nowPlayingRef = useRef<HTMLDivElement>(null);
   useDialog(nowPlayingRef, showNowPlaying, () => setShowNowPlaying(false));
+  /** Login/2FA dialog: focus trap, Escape and focus return. */
+  const authRef = useRef<HTMLDivElement>(null);
+  const closeAuth = useCallback(() => {
+    setAuthOpen(false);
+    setTotpPending(null);
+    setMsg('');
+  }, []);
+  useDialog(authRef, Boolean(!me && (authOpen || totpPending)), closeAuth);
 
   const loadTracks = useCallback(async (q = '') => {
     setLoading(true);
@@ -235,7 +251,14 @@ export default function PlayerPage() {
     const migrated: OfflinePin[] = (Array.isArray(stored) ? stored : []).flatMap((raw): OfflinePin[] => {
       const pin = raw as Partial<OfflinePin> | null;
       if (!pin?.id) return [];
-      return [{ id: String(pin.id), title: String(pin.title ?? ''), url: streamProxyUrl(String(pin.id), API) }];
+      const streamUrl = typeof pin.streamUrl === 'string' ? pin.streamUrl : undefined;
+      const id = String(pin.id);
+      return [{
+        id,
+        title: String(pin.title ?? ''),
+        streamUrl,
+        url: resolveTrackSource({ id, streamUrl }, routingOrDefault(), API),
+      }];
     });
     setPins(migrated);
     storageSet('jm_pins', JSON.stringify(migrated));
@@ -262,6 +285,23 @@ export default function PlayerPage() {
       .then((reg) => { for (const p of pins) reg.active?.postMessage({ type: 'jm-pin', url: p.url }); })
       .catch(() => { });
   }, [pins]);
+
+  // Routing can arrive after mount (or change on focus): re-key existing pins
+  // with the same resolver playback uses and move the worker cache with them.
+  useEffect(() => {
+    let changed = false;
+    const next = pins.map((p) => {
+      const url = resolveTrackSource({ id: p.id, streamUrl: p.streamUrl }, routing, API);
+      if (url === p.url) return p;
+      changed = true;
+      navigator.serviceWorker?.controller?.postMessage({ type: 'jm-unpin', url: p.url });
+      return { ...p, url };
+    });
+    if (!changed) return;
+    setPins(next);
+    try { localStorage.setItem('jm_pins', JSON.stringify(next)); } catch { /* storage blocked */ }
+    for (const p of next) navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url: p.url });
+  }, [routing, pins]);
 
   useEffect(() => {
     if (!token) { setProfiles([]); return; }
@@ -440,14 +480,17 @@ export default function PlayerPage() {
     setChosenTier(null);
     playerRef.current.setQualityTier(null);
     if (!currentId) { setVariants([]); return; }
+    let cancelled = false;
     void api.get<{ variants: StreamVariant[] }>(`/tracks/${currentId}/variants`)
-      .then((res) => setVariants(res.data?.variants ?? []));
+      .then((res) => { if (!cancelled) setVariants(res.ok ? (res.data?.variants ?? []) : []); })
+      .catch(() => { if (!cancelled) setVariants([]); });
+    return () => { cancelled = true; };
   }, [currentId]);
 
   const toggle = () => playerRef.current.toggle();
 
   // Sleep timer: pause playback when the countdown reaches zero.
-  const { sleepMinutes, setSleepMinutes, sleepLeft } = useSleepTimer(() => {
+  const { sleepMinutes, setSleepMinutes, sleepEndsAt } = useSleepTimer(() => {
     playerRef.current.pause();
     setMsg(trRef.current('sleepStopped'));
   });
@@ -492,15 +535,21 @@ export default function PlayerPage() {
   useEffect(() => { playerRef.current.setRate(speed); }, [speed]);
 
   /** The absolute key the service worker caches and <audio> requests. */
-  const pinUrl = useCallback((track: Pick<Track, 'id'>) => streamProxyUrl(track.id, API), []);
-  const isPinned = useCallback((track: Pick<Track, 'id'>) => pins.some((p) => p.url === pinUrl(track)), [pins, pinUrl]);
+  const pinUrl = useCallback(
+    (track: Pick<Track, 'id' | 'streamUrl'>) => resolveTrackSource(track, routing, API),
+    [routing],
+  );
+  const isPinned = useCallback(
+    (track: Pick<Track, 'id' | 'streamUrl'>) => pins.some((p) => p.url === pinUrl(track)),
+    [pins, pinUrl],
+  );
 
-  const pinOffline = (track: Pick<Track, 'id' | 'title'>) => {
+  const pinOffline = (track: Pick<Track, 'id' | 'title' | 'streamUrl'>) => {
     const url = pinUrl(track);
     navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url });
     setPins((prev) => {
       if (prev.some((p) => p.url === url)) return prev;
-      const next: OfflinePin[] = [...prev, { id: track.id, title: track.title, url }];
+      const next: OfflinePin[] = [...prev, { id: track.id, title: track.title, streamUrl: track.streamUrl, url }];
       try { localStorage.setItem('jm_pins', JSON.stringify(next)); } catch { /* storage blocked */ }
       return next;
     });
@@ -531,6 +580,7 @@ export default function PlayerPage() {
     storageSet('jm_token', res.data.token);
     setToken(res.data.token);
     setMe(res.data.user);
+    setAuthOpen(false);
     setTotpPending(null);
     setMsg('');
     // The global player picks up the token and resumes the synced session.
@@ -549,6 +599,7 @@ export default function PlayerPage() {
     storageSet('jm_token', res.data.token);
     setToken(res.data.token);
     setMe(res.data.user);
+    setAuthOpen(false);
     setTotpPending(null);
     setMsg('');
     window.dispatchEvent(new Event('jm-auth-changed'));
@@ -560,6 +611,7 @@ export default function PlayerPage() {
     if (storageGet('jm_token')) void api.post('/auth/logout');
     storageRemove('jm_token');
     setToken(null); setMe(null); setPlaylists([]);
+    setAuthOpen(false); setTotpPending(null); setMsg('');
     window.dispatchEvent(new Event('jm-auth-changed'));
   };
 
@@ -569,6 +621,14 @@ export default function PlayerPage() {
   useEffect(() => {
     const open = () => setAuthOpen(true);
     window.addEventListener('jm-auth-open', open);
+    // Coming from another route via the header "ورود" button: SiteHeader sets
+    // this flag before navigating here so the dialog opens on arrival.
+    try {
+      if (sessionStorage.getItem('jm_auth_open') === '1') {
+        sessionStorage.removeItem('jm_auth_open');
+        setAuthOpen(true);
+      }
+    } catch { /* storage blocked */ }
     return () => window.removeEventListener('jm-auth-open', open);
   }, []);
   const navActive = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
@@ -593,7 +653,10 @@ export default function PlayerPage() {
             <div style={{ fontWeight: 800, fontSize: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {branding.brandName || tr('appName')}
             </div>
-            <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>● استودیو پخش زنده</div>
+            <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>
+              <span aria-hidden="true" style={{ display: 'inline-block', width: 6, height: 6, borderRadius: 999, background: 'currentColor', marginInlineEnd: 6, verticalAlign: 'middle' }} />
+              {tr('liveStudio')}
+            </div>
           </div>
         </div>
 
@@ -639,7 +702,7 @@ export default function PlayerPage() {
         </nav>
 
         {current && (
-          <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 12, display: 'flex', gap: 10, alignItems: 'center' }}>
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', gap: 10, alignItems: 'center' }}>
             <Image src={current.coverUrl ?? '/icon.svg'} alt="" width={40} height={40} unoptimized style={{ borderRadius: 8, objectFit: 'cover', flexShrink: 0 }} />
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{current.title}</div>
@@ -723,12 +786,9 @@ export default function PlayerPage() {
               style={btnGhost}
               title="تغییر تم (تاریک / OLED / روشن)"
               onClick={() => {
-                const el = document.documentElement;
-                const cur = el.getAttribute('data-theme') || 'dark';
+                const cur = document.documentElement.getAttribute('data-theme') || 'dark';
                 const next = cur === 'dark' ? 'oled' : cur === 'oled' ? 'light' : 'dark';
-                if (next === 'dark') el.removeAttribute('data-theme');
-                else el.setAttribute('data-theme', next);
-                try { localStorage.setItem('jm_web_mode', next); } catch { /* ignore */ }
+                setWebThemeMode(next);
               }}
             >
               <IconPalette size={16} /> تم
@@ -772,7 +832,9 @@ export default function PlayerPage() {
                     else void play(heroTrack as Track);
                   }}
                 >
-                  {current?.id === heroTrack.id && playing ? `⏸ ${tr('pause')}` : `▶ ${tr('play')}`}
+                  {current?.id === heroTrack.id && playing
+                    ? <><IconPause size={15} /> {tr('pause')}</>
+                    : <><IconPlay size={15} /> {tr('play')}</>}
                 </button>
               )}
               {tracks.length > 1 && (
@@ -843,12 +905,9 @@ export default function PlayerPage() {
               style={btnGhost}
               title="تغییر تم (تاریک / OLED / روشن)"
               onClick={() => {
-                const el = document.documentElement;
-                const cur = el.getAttribute('data-theme') || 'dark';
+                const cur = document.documentElement.getAttribute('data-theme') || 'dark';
                 const next = cur === 'dark' ? 'oled' : cur === 'oled' ? 'light' : 'dark';
-                if (next === 'dark') el.removeAttribute('data-theme');
-                else el.setAttribute('data-theme', next);
-                try { localStorage.setItem('jm_web_mode', next); } catch { /* ignore */ }
+                setWebThemeMode(next);
               }}
             >
               <IconPalette size={16} /> تم
@@ -874,7 +933,9 @@ export default function PlayerPage() {
               marginBottom: 16,
               borderRadius: 10,
               border: `1px solid ${announcement.level === 'warning' ? 'var(--warning)' : 'var(--accent)'}`,
-              background: announcement.level === 'warning' ? 'rgba(232, 163, 61, 0.12)' : 'rgba(29, 185, 163, 0.12)',
+              background: announcement.level === 'warning'
+                ? 'color-mix(in srgb, var(--warning) 12%, transparent)'
+                : 'color-mix(in srgb, var(--accent) 12%, transparent)',
               fontSize: 13,
             }}
           >
@@ -891,7 +952,7 @@ export default function PlayerPage() {
         )}
 
         {!me && (authOpen || totpPending) && (
-          <div className="jm-auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-heading">
+          <div ref={authRef} tabIndex={-1} className="jm-auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-heading">
           <section style={card} aria-labelledby="auth-heading">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
               <h2 id="auth-heading" style={{ ...h2, margin: 0 }}>
@@ -902,7 +963,7 @@ export default function PlayerPage() {
                 className="jm-tbtn"
                 aria-label={tr('close')}
                 title={tr('close')}
-                onClick={() => { setAuthOpen(false); setTotpPending(null); setMsg(''); }}
+                onClick={closeAuth}
               >
                 <IconClose size={16} />
               </button>
@@ -1105,7 +1166,6 @@ export default function PlayerPage() {
                     <button type="button" role="menuitemcheckbox" aria-checked={player.endlessRadio} className="jm-menu-item" onClick={() => player.setEndlessRadio(!player.endlessRadio)}>
                       <IconInfinity size={16} /> رادیو هوشمند بی‌پایان
                     </button>
-                    <RadioButton track={current} style={{ display: 'none' }} />
                     <a className="jm-menu-item" href={downloadUrl(current.id, chosenTier)}>
                       <IconDownload size={16} /> {tr('download')}
                     </a>
@@ -1141,7 +1201,7 @@ export default function PlayerPage() {
                     </div>
                     <div className="jm-menu-item">
                       <IconMoon size={16} />
-                      <span>{tr('sleep')}{sleepMinutes > 0 ? ` — ${formatDuration(sleepLeft, locale)}` : ''}</span>
+                      <span>{tr('sleep')}{sleepMinutes > 0 && sleepEndsAt ? <SleepCountdown endsAt={sleepEndsAt} locale={locale} /> : null}</span>
                       <select aria-label={tr('sleep')} value={sleepMinutes} onChange={(e) => setSleepMinutes(Number(e.target.value))}>
                         <option value={0}>{tr('sleepOff')}</option>
                         {[15, 30, 45, 60].map((m) => <option key={m} value={m}>{tr('minutesShort', { n: num(m) })}</option>)}
@@ -1155,7 +1215,7 @@ export default function PlayerPage() {
                     </button>
                     <div className="jm-menu-item"><MiniPlayerButton /></div>
                     <span className="jm-menu-sep" />
-                    <button type="button" role="menuitem" className="jm-menu-item" onClick={() => { setShowNowPlaying(false); stop(); }}>
+                    <button type="button" role="menuitem" className="jm-menu-item" onClick={() => { setShowNowPlaying(false); player.stop(); }}>
                       <IconClose size={16} /> {tr('closePlayer')}
                     </button>
                   </div>
@@ -1293,16 +1353,16 @@ export default function PlayerPage() {
                           onDrop={(e) => { e.preventDefault(); if (dragItemRef.current) reorderQueue(dragItemRef.current, track.id); dragItemRef.current = null }}
                           onDragEnd={() => { dragItemRef.current = null }}
                         >
-                          <span aria-hidden title={tr('dragToReorder')} className="jm-exp-queue-drag">⠿</span>
+                          <span aria-hidden title={tr('dragToReorder')} className="jm-exp-queue-drag"><IconGrip size={15} /></span>
                           <span className="jm-exp-queue-idx">{num(i + 1)}</span>
                           <div className="jm-exp-queue-main">
-                            <button onClick={() => player.playAt(i)} className="jm-exp-queue-title-text" style={{ color: current?.id === track.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer' }} title={`${track.title} — ${track.artistName}`}>
+                            <button onClick={() => player.playAt(i)} className="jm-exp-queue-title-text" style={{ color: current?.id === track.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer' }} title={`${track.title} · ${track.artistName}`}>
                               {track.title}
                             </button>
                             <div className="jm-exp-queue-sub">{track.artistName}</div>
                           </div>
                           <div className="jm-exp-queue-actions">
-                            <button className="jm-exp-btn" style={{ ...btnGhost, padding: '2px 8px' }} title={tr('removeFromQueue')} aria-label={tr('removeFromQueue')} onClick={() => removeFromQueue(track.id)}><IconClose size={15} /></button>
+                            <button className="jm-exp-btn" style={{ ...btnGhost, padding: '2px 8px', minWidth: 44, minHeight: 44 }} title={tr('removeFromQueue')} aria-label={tr('removeFromQueue')} onClick={() => removeFromQueue(track.id)}><IconClose size={15} /></button>
                           </div>
                         </li>
                       ))}
@@ -1377,18 +1437,18 @@ export default function PlayerPage() {
                 onDrop={(e) => { e.preventDefault(); if (dragItemRef.current) reorderQueue(dragItemRef.current, track.id); dragItemRef.current = null }}
                 onDragEnd={() => { dragItemRef.current = null }}
               >
-                <span aria-hidden title={tr('dragToReorder')} className="jm-exp-queue-drag">⠿</span>
+                <span aria-hidden title={tr('dragToReorder')} className="jm-exp-queue-drag"><IconGrip size={15} /></span>
                 <span className="jm-exp-queue-idx">{num(i + 1)}</span>
                 <div className="jm-exp-queue-main">
-                  <button onClick={() => player.playAt(i)} className="jm-exp-queue-title-text" style={{ color: current?.id === track.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer' }} title={`${track.title} — ${track.artistName}`}>
-                    {track.title} — {track.artistName}
+                  <button onClick={() => player.playAt(i)} className="jm-exp-queue-title-text" style={{ color: current?.id === track.id ? 'var(--accent)' : 'var(--fg)', cursor: 'pointer' }} title={`${track.title} · ${track.artistName}`}>
+                    {track.title} · {track.artistName}
                   </button>
                   <div className="jm-exp-queue-sub">{track.artistName}</div>
                 </div>
                 <div className="jm-exp-queue-actions">
-                  <button className="jm-exp-btn" style={{ ...btnGhost, padding: '2px 8px' }} title={tr('moveUp')} aria-label={tr('moveUp')} disabled={i === 0} onClick={() => moveInQueue(track.id, -1)}>↑</button>
-                  <button className="jm-exp-btn" style={{ ...btnGhost, padding: '2px 8px' }} title={tr('moveDown')} aria-label={tr('moveDown')} disabled={i === queueRows.length - 1} onClick={() => moveInQueue(track.id, 1)}>↓</button>
-                  <button className="jm-exp-btn" style={{ ...btnGhost, padding: '2px 8px' }} title={tr('removeFromQueue')} aria-label={tr('removeFromQueue')} onClick={() => removeFromQueue(track.id)}><IconClose size={15} /></button>
+                  <button className="jm-exp-btn" style={{ ...btnGhost, padding: '2px 8px', minWidth: 44, minHeight: 44 }} title={tr('moveUp')} aria-label={tr('moveUp')} disabled={i === 0} onClick={() => moveInQueue(track.id, -1)}><IconChevronUp size={15} /></button>
+                  <button className="jm-exp-btn" style={{ ...btnGhost, padding: '2px 8px', minWidth: 44, minHeight: 44 }} title={tr('moveDown')} aria-label={tr('moveDown')} disabled={i === queueRows.length - 1} onClick={() => moveInQueue(track.id, 1)}><IconChevronDown size={15} /></button>
+                  <button className="jm-exp-btn" style={{ ...btnGhost, padding: '2px 8px', minWidth: 44, minHeight: 44 }} title={tr('removeFromQueue')} aria-label={tr('removeFromQueue')} onClick={() => removeFromQueue(track.id)}><IconClose size={15} /></button>
                 </div>
               </li>
             ))}
@@ -1429,7 +1489,7 @@ export default function PlayerPage() {
             </div>
             <ul style={{ listStyle: 'none', padding: 0 }}>
               {rails.dailyMix.slice(0, 6).map((track) => (
-                <li key={track.id}><button onClick={() => play(track)} style={{ background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', padding: '4px 0', fontFamily: 'inherit', fontSize: 13 }}>{track.title} — {track.artistName}</button></li>
+                <li key={track.id}><button onClick={() => play(track)} style={{ background: 'transparent', border: 'none', color: 'var(--fg)', cursor: 'pointer', padding: '4px 0', fontFamily: 'inherit', fontSize: 13 }}>{track.title} · {track.artistName}</button></li>
               ))}
             </ul>
           </section>
@@ -1477,7 +1537,7 @@ export default function PlayerPage() {
             <h2 id="jm-empty-library" style={h2}>{tr('emptyLibraryTitle')}</h2>
             <p style={{ color: 'var(--muted)', fontSize: 13, marginTop: 0 }}>
               {tr('emptyLibraryHint')}{' '}
-              {me && <Link href="/admin/tracks" style={{ color: 'var(--accent)' }}>{tr('admin')} →</Link>}
+              {me && <Link href="/admin/tracks" style={{ color: 'var(--accent)' }}>{tr('admin')} ←</Link>}
             </p>
           </section>
         )}
@@ -1601,7 +1661,7 @@ export default function PlayerPage() {
                   title={tr('trackLinkTitle', { title: track.title, artist: track.artistName })}
                   aria-label={tr('trackLinkTitle', { title: track.title, artist: track.artistName })}
                   style={{ ...btnGhost, textDecoration: 'none' }}
-                >↗</Link>
+                ><IconExternal size={15} /></Link>
                 {me && (
                   <select aria-label={tr('addToPlaylist')} style={{ ...input, width: 'auto', padding: '4px 8px' }} defaultValue=""
                     onChange={async (e) => {
@@ -1642,6 +1702,12 @@ export default function PlayerPage() {
  * highlighted lyric line must not drag the 800-line page into a 4×/second
  * re-render. They share the page's card/btn style tokens above.
  */
+
+/** Countdown label for the sleep timer — re-renders only this leaf, once a second. */
+function SleepCountdown({ endsAt, locale }: { endsAt: number; locale: Locale }) {
+  const left = useSleepRemaining(endsAt);
+  return <> · {formatDuration(left, locale)}</>;
+}
 
 /** The seek bar for the now-playing card and the fullscreen dialog. */
 function SeekRange({ trackId, max, label, height = 30, style }: {

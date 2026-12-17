@@ -28,6 +28,14 @@ export const JOB_TYPES: JobType[] = [
 
 type JobRow = { type: string; payload: unknown; intervalMinutes: number };
 
+/** Chart sync limit is always an integer in 1..50. */
+export function clampChartLimit(raw: unknown, fallback = 50): number {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(50, Math.max(1, Math.trunc(n)));
+}
+
 async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message: string }> {
   const payload = (job.payload ?? {}) as {
     key?: string; limit?: number; source?: string; warm?: number;
@@ -132,7 +140,7 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
       };
     }
     if (job.type === 'chart.sync') {
-      const limit = Number(payload.limit) || 50;
+      const limit = clampChartLimit(payload.limit ?? 50);
       const which = typeof payload.source === 'string' && payload.source ? payload.source.toLowerCase() : 'all';
       // Providers that are permanently unreachable from this host (Deezer's API
       // refuses both datacentres) are skipped rather than reported as a failure
@@ -294,7 +302,7 @@ export async function registerScheduleRoutes(app: FastifyInstance) {
     if (which !== 'all' && !(CHART_SOURCES as readonly string[]).includes(which)) {
       return reply.code(400).send({ error: `source باید یکی از ${['all', ...CHART_SOURCES].join(', ')} باشد` });
     }
-    const limit = Number((req.query as { limit?: string } | undefined)?.limit) || 50;
+    const limit = clampChartLimit((req.query as { limit?: string } | undefined)?.limit ?? 50);
     const targets = which === 'all' ? [...CHART_SOURCES] : [which];
     const results = [];
     for (const target of targets) {
@@ -305,6 +313,11 @@ export async function registerScheduleRoutes(app: FastifyInstance) {
       }
     }
     const failed = results.filter((r) => 'error' in r);
+    await auditFromReq(req, 'chart.run', { type: 'chart', id: which }, undefined, {
+      limit,
+      targets: targets.length,
+      failed: failed.length,
+    });
     return { ok: failed.length === 0, results };
   });
 

@@ -147,11 +147,11 @@ withDb('the list is public, timeline-ordered, windowed and capped', async () => 
 
 withDb('empty, oversized and badly-timed bodies answer 400', async () => {
   const cases: Array<[unknown, RegExp]> = [
-    [{ atSeconds: 5, body: '   ' }, /empty/],
+    [{ atSeconds: 5, body: '   ' }, /خالی/],
     [{ atSeconds: 5, body: 'x'.repeat(301) }, /300/],
-    [{ atSeconds: -1, body: 'negative' }, /negative/],
-    [{ atSeconds: 1.5, body: 'fractional' }, /whole number/],
-    [{ atSeconds: 5 }, /must be text/],
+    [{ atSeconds: -1, body: 'negative' }, /منفی/],
+    [{ atSeconds: 1.5, body: 'fractional' }, /صحیح/],
+    [{ atSeconds: 5 }, /رشته/],
   ];
   for (const [payload, pattern] of cases) {
     const res = await postComment(trackId, plainUser.token, payload);

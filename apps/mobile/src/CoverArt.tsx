@@ -58,7 +58,7 @@ export function CoverArt({
   const frame = { width: size, height: size, borderRadius: radius };
   const gradColors: [string, string] = theme.mode === 'light'
     ? [theme.surfaceElevated, theme.border]
-    : ['#1b2430', '#11161d'];
+    : [theme.card, theme.bg];
   const fallback = (
     <LinearGradient
       colors={gradColors}

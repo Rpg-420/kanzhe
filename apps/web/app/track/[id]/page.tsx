@@ -26,11 +26,32 @@ interface TrackDetail extends Track {
   releaseYear?: number | null;
 }
 
+/** Raw crawl/source identifiers shown as readable names, never as enum codes. */
+const SOURCE_LABELS: Record<string, { fa: string; en: string }> = {
+  deezer: { fa: 'دیزر', en: 'Deezer' },
+  itunes: { fa: 'آیتونز', en: 'iTunes' },
+  jiosaavn: { fa: 'جیوساون', en: 'JioSaavn' },
+  audius: { fa: 'آدیوس', en: 'Audius' },
+  youtube: { fa: 'یوتیوب', en: 'YouTube' },
+  soundcloud: { fa: 'ساندکلود', en: 'SoundCloud' },
+  spotify: { fa: 'اسپاتیفای', en: 'Spotify' },
+  local: { fa: 'محلی', en: 'Local' },
+  upload: { fa: 'بارگذاری', en: 'Upload' },
+  telegram: { fa: 'تلگرام', en: 'Telegram' },
+  radiojavan: { fa: 'رادیو جوان', en: 'Radio Javan' },
+};
+function sourceLabel(source: string | null | undefined, locale: 'fa' | 'en'): string {
+  if (!source) return '';
+  const entry = SOURCE_LABELS[source.trim().toLowerCase()];
+  return entry ? entry[locale] : source;
+}
+
 export default function TrackPage() {
   const { id } = useParams<{ id: string }>();
   const { locale, t: tr, num } = useLocale();
   const player = usePlayer();
   const [copied, setCopied] = useState(false);
+  const [embedCopied, setEmbedCopied] = useState(false);
   /**
    * `navigator.share` must not be read during render: this component also
    * renders on the server (where `navigator` is absent), so branching on it
@@ -51,12 +72,20 @@ export default function TrackPage() {
   );
   const track = data?.track ?? null;
 
-  // More tracks from the same artist
+  // More tracks from the same artist. The search endpoint can return loose /
+  // phonetic matches or titles containing the artist name, so only keep rows
+  // that actually belong to this artist (by id when both carry one).
   const relatedRes = useResource<{ tracks: TrackDetail[] }>(
-    track ? `/tracks?q=${encodeURIComponent(track.artistName)}&limit=7` : null
+    track ? `/tracks?q=${encodeURIComponent(track.artistName)}&limit=12` : null
   );
+  const artistKey = track?.artistName.trim().toLocaleLowerCase();
+  const artistId = track?.artist?.id ?? null;
   const relatedTracks = (relatedRes.data?.tracks ?? [])
-    .filter((t) => t.id !== track?.id)
+    .filter((t) => {
+      if (!track || t.id === track.id) return false;
+      if (artistId && t.artist?.id) return t.artist.id === artistId;
+      return t.artistName.trim().toLocaleLowerCase() === artistKey;
+    })
     .slice(0, 5);
 
   const copyLink = async () => {
@@ -74,7 +103,12 @@ export default function TrackPage() {
       <main id="main" className="jm-page">
         <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
         {status === 'loading'
-          ? <p style={{ color: 'var(--muted)' }}>{tr('loading')}</p>
+          ? (
+            <div style={{ display: 'grid', gap: 10, marginTop: 14 }} role="status" aria-live="polite" aria-label={tr('loading')}>
+              <div className="jm-skeleton" style={{ height: 120, borderRadius: 14 }} />
+              <div className="jm-skeleton" style={{ height: 52 }} />
+            </div>
+          )
           : <ResourceMessage status={status} error={error} retry={retry} />}
       </main>
     );
@@ -146,7 +180,7 @@ export default function TrackPage() {
               <span>{num(track.qualityBitrate)} kbps</span>
               {track.duration > 0 ? <> · <span dir="ltr">{formatDuration(track.duration, locale)}</span></> : ''}
               {track.releaseYear ? <> · <span>{num(track.releaseYear)}</span></> : ''}
-              <span>· {track.source}</span>
+              <span>· {sourceLabel(track.source, locale)}</span>
               {track.genre && (
                 <Link href={`/archive?genre=${encodeURIComponent(track.genre)}`} className="jm-chip">
                   {track.genre}
@@ -176,10 +210,16 @@ export default function TrackPage() {
                 onClick={() => {
                   const origin = typeof window !== 'undefined' ? window.location.origin : '';
                   const code = `<iframe src="${origin}/embed/track/${track.id}" width="100%" height="120" frameborder="0" allow="autoplay"></iframe>`;
-                  void navigator.clipboard?.writeText(code).catch(() => {});
+                  void navigator.clipboard
+                    ?.writeText(code)
+                    .then(() => {
+                      setEmbedCopied(true);
+                      window.setTimeout(() => setEmbedCopied(false), 2000);
+                    })
+                    .catch(() => undefined);
                 }}
-                title="کپی کد iframe برای قرار دادن در سایت یا وبلاگ"
-              >&lt;/&gt; کد جای‌گذاری</button>
+                title={locale === 'fa' ? 'کپی کد iframe برای قرار دادن در سایت یا وبلاگ' : 'Copy an iframe code for a site or blog'}
+              >{embedCopied ? tr('copiedLink') : (locale === 'fa' ? '</> کد جای‌گذاری' : '</> Embed code')}</button>
             </div>
           </div>
         </div>

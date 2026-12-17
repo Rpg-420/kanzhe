@@ -51,14 +51,19 @@ export function resolveApiBase(envValue?: string, nodeEnv?: string): string {
 
 function buildUrl(baseUrl: string, path: string, params?: Record<string, QueryValue>): string {
   const clean = path.startsWith('/') ? path : `/${path}`;
-  const url = `${baseUrl}${clean.startsWith(API_PREFIX) ? '' : API_PREFIX}${clean}`;
+  let url = `${baseUrl}${clean.startsWith(API_PREFIX) ? '' : API_PREFIX}${clean}`;
   if (!params) return url;
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null) query.set(key, String(value));
   }
   const qs = query.toString();
-  return qs ? `${url}?${qs}` : url;
+  if (!qs) return url;
+  // A path may already carry a query string (`/tracks?q=x`); appending `?limit=1`
+  // produced `/tracks?q=x?limit=1`. Merge with `&` instead.
+  const hashAt = url.indexOf('#');
+  if (hashAt >= 0) url = url.slice(0, hashAt);
+  return `${url}${url.includes('?') ? '&' : '?'}${qs}`;
 }
 
 function errorMessage(body: unknown, res: Response): string | null {
@@ -113,6 +118,7 @@ export function createApiClient(options: ApiClientOptions = {}): JmioClient {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 15000);
       let res: Response | null = null;
+      let text: string | null = null;
       try {
         res = await doFetch(buildUrl(baseUrl, path, params), {
           method,
@@ -120,8 +126,12 @@ export function createApiClient(options: ApiClientOptions = {}): JmioClient {
           body: body === undefined ? undefined : JSON.stringify(body),
           signal: controller.signal,
         });
+        // The timer stays armed while the body is read: a server that sends
+        // headers and then stalls the body must not leave the screen hanging.
+        text = await res.text();
       } catch {
         res = null;
+        text = null;
       } finally {
         clearTimeout(timer);
       }
@@ -135,14 +145,6 @@ export function createApiClient(options: ApiClientOptions = {}): JmioClient {
       }
       if (res === null) return { ok: false, status: 0, data: null, error: null, body: null };
 
-      let text: string;
-      try {
-        text = await res.text();
-      } catch {
-        // A body stream that dies mid-response is a network failure too; keep
-        // the never-throw contract instead of rejecting into the caller.
-        return { ok: false, status: 0, data: null, error: null, body: null };
-      }
       let parsed: unknown = null;
       if (text) {
         try {

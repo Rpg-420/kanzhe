@@ -140,36 +140,63 @@ function codesEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(left, right);
 }
 
+export interface TotpVerifyOptions extends TotpOptions {
+  window?: number;
+  /**
+   * Highest step already spent by this account. A code matching that step or
+   * an older one is rejected, so one code cannot be replayed within its
+   * validity window.
+   */
+  lastStep?: number | null;
+}
+
 /**
- * Verify a submitted code against the secret at the current step and `window`
+ * Match a submitted code against the secret at the current step and `window`
  * steps either side (±1 by default, i.e. three codes are accepted). Clocks on
  * phones drift; a single-step check would reject a perfectly good code.
- * Invalid input / malformed secrets simply return false.
+ * Returns the matched absolute time step, or null when nothing matched.
+ * Invalid input / malformed secrets simply return null.
+ */
+export function matchTotpStep(
+  code: string,
+  secret: string | Buffer,
+  options: TotpVerifyOptions = {},
+  now = Date.now(),
+): number | null {
+  if (typeof code !== 'string') return null;
+  const candidate = code.trim();
+  if (!/^\d+$/.test(candidate)) return null;
+  const period = normalisePeriod(options.periodSeconds);
+  const window = options.window ?? TOTP_WINDOW;
+  if (!Number.isInteger(window) || window < 0) return null;
+  const stepMs = period * 1000;
+  const currentStep = Math.floor(now / stepMs);
+  const lastStep = options.lastStep ?? null;
+  for (let delta = -window; delta <= window; delta += 1) {
+    const step = currentStep + delta;
+    if (lastStep !== null && step <= lastStep) continue;
+    let expected: string;
+    try {
+      expected = totpCode(secret, options, step * stepMs);
+    } catch {
+      return null;
+    }
+    if (codesEqual(expected, candidate)) return step;
+  }
+  return null;
+}
+
+/**
+ * Boolean form of `matchTotpStep`: true for a fresh code inside the window.
+ * Passing `options.lastStep` also rejects a reused step.
  */
 export function verifyTotp(
   code: string,
   secret: string | Buffer,
-  options: TotpOptions & { window?: number } = {},
+  options: TotpVerifyOptions = {},
   now = Date.now(),
 ): boolean {
-  if (typeof code !== 'string') return false;
-  const candidate = code.trim();
-  if (!/^\d+$/.test(candidate)) return false;
-  const period = normalisePeriod(options.periodSeconds);
-  const window = options.window ?? TOTP_WINDOW;
-  if (!Number.isInteger(window) || window < 0) return false;
-  const stepMs = period * 1000;
-  const stepStart = Math.floor(now / stepMs) * stepMs;
-  for (let delta = -window; delta <= window; delta += 1) {
-    let expected: string;
-    try {
-      expected = totpCode(secret, options, stepStart + delta * stepMs);
-    } catch {
-      return false;
-    }
-    if (codesEqual(expected, candidate)) return true;
-  }
-  return false;
+  return matchTotpStep(code, secret, options, now) !== null;
 }
 
 /**

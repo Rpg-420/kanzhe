@@ -49,6 +49,8 @@ export interface Theme {
   overlay: string;
   accentSoft: string;
   warning: string;
+  /** Text that sits on the dark scrim/overlay (always light, on every mode). */
+  onOverlay: string;
 }
 
 export interface PalettePreset {
@@ -152,6 +154,7 @@ export function resolveTheme(mode: ThemeMode, paletteId: PaletteId): Theme {
     accent: resolved.accent,
     accentSoft: resolved.accentSoft,
     onAccent: pal.onAccent,
+    onOverlay: '#ffffff',
   };
 }
 

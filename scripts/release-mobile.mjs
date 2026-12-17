@@ -29,7 +29,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
 
-const ROOT = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+import { fileURLToPath } from 'node:url';
+
+// `new URL(...).pathname` is percent-encoded and keeps a leading slash on
+// Windows (`/C:/…`); fileURLToPath returns the real filesystem path.
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
 const ANDROID_DIR = join(ROOT, 'apps/mobile/android');
 const OUT_DIR = join(ANDROID_DIR, 'app/build/outputs/apk/release');
 const AAB_DIR = join(ANDROID_DIR, 'app/build/outputs/bundle/release');

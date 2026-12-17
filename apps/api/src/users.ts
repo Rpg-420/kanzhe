@@ -28,7 +28,13 @@ function profileCounts(userId: string) {
   return Promise.all([
     prisma.userFollow.count({ where: { followingId: userId } }),
     prisma.userFollow.count({ where: { followerId: userId } }),
-    prisma.playlist.count({ where: { ownerId: userId, isPublic: true, items: { some: {} } } }),
+    prisma.playlist.count({
+      where: {
+        ownerId: userId,
+        isPublic: true,
+        items: { some: { track: { hiddenFromPublic: false } } },
+      },
+    }),
   ]);
 }
 
@@ -36,7 +42,11 @@ function profileCounts(userId: string) {
 async function activityFor(userId: string) {
   const since = new Date(Date.now() - ACTIVITY_WINDOW_DAYS * 24 * 3600 * 1000);
   const events = await prisma.playEvent.findMany({
-    where: { userId, playedAt: { gte: since } },
+    where: {
+      userId,
+      playedAt: { gte: since },
+      track: { hiddenFromPublic: false },
+    },
     orderBy: { playedAt: 'desc' },
     take: 1000,
     select: {
@@ -171,16 +181,21 @@ export async function registerUserRoutes(app: FastifyInstance) {
     ]);
 
     const playlists = await prisma.playlist.findMany({
-      where: { ownerId: user.id, isPublic: true, items: { some: {} } },
+      where: {
+        ownerId: user.id,
+        isPublic: true,
+        items: { some: { track: { hiddenFromPublic: false } } },
+      },
       orderBy: { updatedAt: 'desc' },
       take: PUBLIC_PLAYLIST_LIMIT,
       include: {
         items: {
+          where: { track: { hiddenFromPublic: false } },
           orderBy: { position: 'asc' },
           take: 3,
           include: { track: { select: { id: true, title: true, artistName: true, coverUrl: true } } },
         },
-        _count: { select: { items: true } },
+        _count: { select: { items: { where: { track: { hiddenFromPublic: false } } } } },
       },
     });
 
@@ -226,7 +241,7 @@ export async function registerUserRoutes(app: FastifyInstance) {
       return { user: { id: user.id, displayName: user.displayName, showActivity: false }, nowPlaying: null, recentTracks: [] };
     }
     const events = await prisma.playEvent.findMany({
-      where: { userId: user.id },
+      where: { userId: user.id, track: { hiddenFromPublic: false } },
       orderBy: { playedAt: 'desc' },
       take: 25,
       include: {
@@ -375,18 +390,27 @@ export async function registerUserRoutes(app: FastifyInstance) {
 
     const [playlists, likes, plays] = await Promise.all([
       prisma.playlist.findMany({
-        where: { ownerId: { in: ids }, isPublic: true, items: { some: {} } },
+        where: {
+          ownerId: { in: ids },
+          isPublic: true,
+          items: { some: { track: { hiddenFromPublic: false } } },
+        },
         orderBy: { updatedAt: 'desc' },
         take: FEED_LIMIT,
         include: {
           owner: { select: { id: true, displayName: true } },
-          items: { orderBy: { position: 'asc' }, take: 1, include: { track: { select: { id: true, title: true, artistName: true, coverUrl: true } } } },
-          _count: { select: { items: true } },
+          items: {
+            where: { track: { hiddenFromPublic: false } },
+            orderBy: { position: 'asc' },
+            take: 1,
+            include: { track: { select: { id: true, title: true, artistName: true, coverUrl: true } } },
+          },
+          _count: { select: { items: { where: { track: { hiddenFromPublic: false } } } } },
         },
       }),
       sharerIds.length
         ? prisma.like.findMany({
-            where: { userId: { in: sharerIds } },
+            where: { userId: { in: sharerIds }, track: { hiddenFromPublic: false } },
             orderBy: { createdAt: 'desc' },
             take: FEED_LIMIT,
             include: {
@@ -397,7 +421,11 @@ export async function registerUserRoutes(app: FastifyInstance) {
         : [],
       sharerIds.length
         ? prisma.playEvent.findMany({
-            where: { userId: { in: sharerIds }, playedAt: { gte: new Date(Date.now() - 30 * 24 * 3600 * 1000) } },
+            where: {
+              userId: { in: sharerIds },
+              playedAt: { gte: new Date(Date.now() - 30 * 24 * 3600 * 1000) },
+              track: { hiddenFromPublic: false },
+            },
             orderBy: { playedAt: 'desc' },
             take: FEED_LIMIT,
             distinct: ['userId', 'trackId'],

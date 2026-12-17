@@ -68,8 +68,6 @@ export async function resolveBotToken(): Promise<string> {
   // the stored token, and it is the only way a test can pin "no token" on a
   // machine whose database already holds one.
   if ('TELEGRAM_BOT_TOKEN' in process.env) return (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-  const env = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-  if (env) return env;
   const row = await prisma.config.findUnique({ where: { key: 'auth.telegramBotToken' } }).catch(() => null);
   // Rows written since the token became a sealed secret open here; a value that
   // will not open (key rotated away) reads as "no token" rather than as garbage.
@@ -273,7 +271,7 @@ export interface TrackSummary {
 
 export type LinkResult =
   | { ok: true; username: string }
-  | { ok: false; code: 'malformed' | 'unknown' | 'revoked' | 'expired'; reason: string };
+  | { ok: false; code: 'malformed' | 'unknown' | 'revoked' | 'expired' | 'claimed'; reason: string };
 
 /** Normalise a Telegram chat id into the string key the table stores. */
 export function chatKey(chatId: string | number): string {
@@ -301,6 +299,12 @@ export async function linkChat(chatId: string | number, apiKey: string, deps?: T
   if (problem || !key) {
     const code = !key ? 'unknown' : key.revokedAt ? 'revoked' : 'expired';
     return { ok: false, code, reason: problem ?? 'this API key is not recognised' };
+  }
+  // A chat belongs to exactly one account: rebinding it from another account
+  // would hijack the previous owner's /queue target. Require /unlink first.
+  const existing = await client(deps).telegramLink.findUnique({ where: { chatId: chat }, select: { userId: true } });
+  if (existing && existing.userId !== key.userId) {
+    return { ok: false, code: 'claimed', reason: 'that chat is already linked to another account — send /unlink from the chat first' };
   }
   await client(deps).telegramLink.upsert({
     where: { chatId: chat },
@@ -536,15 +540,17 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     if (inlineId) {
       const q = (update.inline_query?.query ?? '').trim();
       const tracks = await prisma.track.findMany({
-        where: q
-          ? {
-              hiddenFromPublic: false,
-              OR: [
-                { title: { contains: q, mode: 'insensitive' } },
-                { artistName: { contains: q, mode: 'insensitive' } },
-              ],
-            }
-          : undefined,
+        where: {
+          hiddenFromPublic: false,
+          ...(q
+            ? {
+                OR: [
+                  { title: { contains: q, mode: 'insensitive' } },
+                  { artistName: { contains: q, mode: 'insensitive' } },
+                ],
+              }
+            : {}),
+        },
         take: 10,
         orderBy: { createdAt: 'desc' },
         select: { id: true, slug: true, title: true, artistName: true, coverUrl: true },

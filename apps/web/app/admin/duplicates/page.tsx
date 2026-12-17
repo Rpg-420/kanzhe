@@ -86,7 +86,8 @@ export default function DuplicatesPage() {
         return;
       }
       setApprovalIds((prev) => ({ ...prev, [approvalKey]: proposedId }));
-      setMsg(tr('approvalMergePending', { id: proposedId, status: out.data.status ?? 'PENDING' }));
+      const proposedStatus = (out.data.status ?? 'PENDING') === 'PENDING' ? 'در انتظار' : (out.data.status ?? '');
+      setMsg(tr('approvalMergePending', { id: proposedId, status: proposedStatus }));
       return;
     }
     if (out.data?.quarantinedIds?.length) setUndoIds(out.data.quarantinedIds);

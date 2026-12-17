@@ -18,10 +18,11 @@ import { LocaleToggle, useLocale } from '../i18n';
 import { ResourceMessage } from '../resource-state';
 import { ADMIN_NAV_GROUPS, type AdminNavGroup, type AdminNavItem } from './modules';
 import { useAdmin } from './admin-context';
+import { useDialog } from '../use-dialog';
 import {
-  IconArchive, IconChart, IconChat, IconCheck, IconClock, IconDisc, IconDownload,
+  IconArchive, IconChart, IconChat, IconCheck, IconClock, IconClose, IconDisc, IconDownload,
   IconFile, IconGlobe, IconGrid, IconHeadphones, IconKey, IconLayers, IconMenu, IconMic,
-  IconMusic, IconPalette, IconRadio, IconSearch, IconShield, IconSliders, IconSparkles,
+  IconMusic, IconPalette, IconRadio, IconSearch, IconSettings, IconShield, IconSliders, IconSparkles,
   IconStethoscope, IconUser, IconWebhook,
 } from '../components/Icons';
 
@@ -42,6 +43,8 @@ const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = 
   users: IconUser,
   rooms: IconRadio,
   config: IconSliders,
+  settings: IconSettings,
+  flags: IconSliders,
   branding: IconPalette,
   approvals: IconCheck,
   keys: IconKey,
@@ -92,7 +95,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const { t: tr } = useLocale();
   const pathname = usePathname() ?? '/admin';
   const router = useRouter();
-  const { canRead, canWrite, session, msg, setMsg, role, totpEnabled, readableModules } = useAdmin();
+  const { canRead, canWrite, session, msg, msgTone, setMsg, role, totpEnabled, readableModules } = useAdmin();
   const needTwoFactor = TWO_FA_ROLES.includes(role) && totpEnabled !== true;
 
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -100,6 +103,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
   const railRef = useRef<HTMLElement | null>(null);
+  const paletteRef = useRef<HTMLDivElement | null>(null);
 
   // Closing a dialog must hand focus back to what opened it, or a keyboard
   // user lands at the top of the document.
@@ -111,6 +115,18 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   // A drawer that survives navigation covers the page you just opened.
   useEffect(() => { setNavOpen(false); }, [pathname]);
 
+  // Esc, focus trap and focus return for both overlays.
+  useDialog(paletteRef, paletteOpen, closePalette);
+  useDialog(railRef, navOpen, () => setNavOpen(false));
+
+  // A modal overlay must not scroll the page behind it.
+  useEffect(() => {
+    if (!paletteOpen && !navOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previous; };
+  }, [paletteOpen, navOpen]);
+
   // A message is an acknowledgement, not a log line: clear it so the panel does
   // not carry a stale "saved" from three screens ago.
   useEffect(() => {
@@ -118,15 +134,6 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     const timer = setTimeout(() => setMsg(''), 6000);
     return () => clearTimeout(timer);
   }, [msg, setMsg]);
-
-  useEffect(() => {
-    if (!paletteOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closePalette();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [paletteOpen, closePalette]);
 
   // Keep the highlighted row in view as the arrows move it.
   useEffect(() => {
@@ -145,12 +152,15 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  /** Items the caller may read, each tagged with the group it came from. */
-  const allowed = useMemo(() => {
+  /**
+   * Permission-gated registry with hidden entries kept in. The breadcrumb and
+   * page title need a hidden route's label, while only the non-hidden ones
+   * appear in the rail/palette.
+   */
+  const readable = useMemo(() => {
     const out: Array<{ item: AdminNavItem; group: AdminNavGroup }> = [];
     for (const group of ADMIN_NAV_GROUPS) {
       for (const item of group.items) {
-        if (item.hidden) continue;
         const gated = !item.module || (item.write ? canWrite(item.module) : canRead(item.module));
         const ok = gated || (item.anyOf?.some((cap) =>
           cap.access === 'write' ? canWrite(cap.module) : canRead(cap.module)) ?? false);
@@ -159,6 +169,9 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     }
     return out;
   }, [canRead, canWrite]);
+
+  /** Items the caller may read, each tagged with the group it came from. */
+  const allowed = useMemo(() => readable.filter(({ item }) => !item.hidden), [readable]);
 
   const filteredItems = useMemo(() => {
     const q = paletteQuery.trim().toLowerCase();
@@ -169,7 +182,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     });
   }, [allowed, paletteQuery, tr]);
 
-  const current = allowed.find(({ item }) => item.href === pathname);
+  const current = readable.find(({ item }) => item.href === pathname);
   const currentTitle = current ? tr(current.item.labelKey, current.item.params) : tr('adminTitle');
   const currentGroup = current ? tr(current.group.titleKey) : tr('adminNavOverview');
 
@@ -183,7 +196,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         onClick={() => setNavOpen(false)}
       />
 
-      <nav aria-label={tr('adminNavLabel')} className="adm-rail" id="jm-admin-nav" ref={railRef}>
+      <nav
+        aria-label={tr('adminNavLabel')}
+        className="adm-rail"
+        id="jm-admin-nav"
+        ref={railRef}
+        role={navOpen ? 'dialog' : undefined}
+        aria-modal={navOpen ? true : undefined}
+      >
         <Link href="/admin" className="adm-brand">
           <span className="adm-brand-mark">ک</span>
           <span className="adm-brand-text">
@@ -299,11 +319,16 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </header>
           )}
           {msg && (
-            <div className="adm-toast" role="status" aria-live="polite">
-              <span className="adm-dot" data-tone="ok" />
+            <div
+              className="adm-toast"
+              data-tone={msgTone}
+              role={msgTone === 'error' ? 'alert' : 'status'}
+              aria-live={msgTone === 'error' ? 'assertive' : 'polite'}
+            >
+              <span className="adm-dot" data-tone={msgTone === 'error' ? 'bad' : 'ok'} />
               <span style={{ flex: 1 }}>{msg}</span>
               <button type="button" className="adm-btn" data-size="sm" data-variant="ghost" onClick={() => setMsg('')} aria-label="بستن">
-                ✕
+                <IconClose size={14} />
               </button>
             </div>
           )}
@@ -343,6 +368,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           className="adm-palette-backdrop"
         >
           <div
+            ref={paletteRef}
             onClick={(e) => e.stopPropagation()}
             className="adm-palette"
           >

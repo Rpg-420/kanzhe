@@ -24,7 +24,7 @@ test('an empty or whitespace-only body is refused', () => {
   for (const body of ['', '   ', '\n\t ']) {
     const result = validateComment({ atSeconds: 1, body }, 200);
     assert.equal(result.ok, false, JSON.stringify(body));
-    assert.match(!result.ok ? result.error : '', /empty/);
+    assert.match(!result.ok ? result.error : '', /خالی/);
   }
 });
 
@@ -43,7 +43,7 @@ test('atSeconds must be a whole, non-negative number', () => {
     assert.equal(result.ok, false, String(atSeconds));
   }
   const negative = validateComment({ atSeconds: -5, body: 'ok' }, 200);
-  assert.match(!negative.ok ? negative.error : '', /negative/);
+  assert.match(!negative.ok ? negative.error : '', /منفی/);
 });
 
 test('atSeconds is clamped to the measured track duration', () => {

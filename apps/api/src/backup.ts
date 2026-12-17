@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { Transform } from 'node:stream';
+import { Transform, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -180,12 +181,15 @@ const BACKUP_PAGE = 1_000;
 /** How many snapshots to keep; the oldest beyond this are deleted after a good write. */
 const BACKUP_KEEP = Math.max(1, Number(process.env.BACKUP_KEEP) || 7);
 
-/** Append to a stream, waiting for the buffer to drain so memory stays bounded. */
-function writeChunk(stream: fs.WriteStream, chunk: string): Promise<void> {
+/** Largest snapshot the restore path will read into memory. */
+export const MAX_RESTORE_BYTES = 512 * 1024 * 1024;
+/** Snapshots contain password hashes and other secrets: readable only by the API user. */
+const BACKUP_FILE_MODE = 0o600;
+
+/** Append to a stream, waiting for the write to flush so memory stays bounded. */
+export function writeChunk(stream: fs.WriteStream, chunk: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (stream.write(chunk)) resolve();
-    else stream.once('drain', resolve);
-    stream.once('error', reject);
+    stream.write(chunk, (err?: Error | null) => (err ? reject(err) : resolve()));
   });
 }
 
@@ -288,55 +292,86 @@ export async function createBackup(): Promise<{ file: string; bytes: number; cou
   for (const [, table] of BACKUP_TABLES) counts[table] = 0;
 
   // ── plaintext pass: one table at a time, straight to disk ────────────────
-  const plain = fs.createWriteStream(plainPath, { encoding: 'utf8' });
   try {
-    await writeChunk(
-      plain,
-      `{"version":${BACKUP_VERSION},"createdAt":${JSON.stringify(createdAt)},"encrypted":${Boolean(key)},"restorable":${restorable},"data":{`,
-    );
-    let firstTable = true;
-    for (const [, table] of BACKUP_TABLES) {
-      const delegate = DELEGATES[table] as TableDelegate | undefined;
-      const findMany = delegate && (delegate as unknown as { findMany?: unknown }).findMany;
-      if (!delegate || typeof findMany !== 'function') continue;
-      await writeChunk(plain, `${firstTable ? '' : ','}${JSON.stringify(table)}:[`);
-      firstTable = false;
-      let firstRow = true;
-      for await (const rows of tablePages(delegate as never)) {
-        for (const row of rows) {
-          const safe = scrub(table, row, key);
-          await writeChunk(plain, `${firstRow ? '' : ','}${JSON.stringify(safe)}`);
-          firstRow = false;
-          counts[table] = (counts[table] ?? 0) + 1;
-        }
-      }
-      await writeChunk(plain, ']');
-    }
-    await writeChunk(plain, `},"counts":${JSON.stringify(counts)}}`);
-  } finally {
-    await new Promise<void>((resolve) => plain.end(resolve));
-  }
-
-  // ── envelope pass: encrypt while streaming, base64 as we go ──────────────
-  if (key) {
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
-    const out = fs.createWriteStream(file, { encoding: 'utf8' });
+    // The temp file holds password hashes when a key is set. Remove any stale
+    // temp file first so the create mode (0600) is guaranteed to apply.
+    fs.rmSync(plainPath, { force: true });
+    const plain = fs.createWriteStream(plainPath, { encoding: 'utf8', mode: BACKUP_FILE_MODE });
+    let plainError: Error | null = null;
+    const onPlainError = (err: Error) => { plainError = err; };
+    plain.on('error', onPlainError);
     try {
-      await writeChunk(out, `{"format":${JSON.stringify(ENVELOPE_FORMAT)},"iv":${JSON.stringify(iv.toString('base64'))},"data":"`);
-      const encoder = new Base64Encoder();
-      fs.createReadStream(plainPath).pipe(cipher).pipe(encoder);
-      for await (const chunk of encoder) {
-        if (chunk) await writeChunk(out, String(chunk));
+      await writeChunk(
+        plain,
+        `{"version":${BACKUP_VERSION},"createdAt":${JSON.stringify(createdAt)},"encrypted":${Boolean(key)},"restorable":${restorable},"data":{`,
+      );
+      let firstTable = true;
+      for (const [, table] of BACKUP_TABLES) {
+        const delegate = DELEGATES[table] as TableDelegate | undefined;
+        const findMany = delegate && (delegate as unknown as { findMany?: unknown }).findMany;
+        if (!delegate || typeof findMany !== 'function') continue;
+        await writeChunk(plain, `${firstTable ? '' : ','}${JSON.stringify(table)}:[`);
+        firstTable = false;
+        let firstRow = true;
+        for await (const rows of tablePages(delegate as never)) {
+          for (const row of rows) {
+            const safe = scrub(table, row, key);
+            await writeChunk(plain, `${firstRow ? '' : ','}${JSON.stringify(safe)}`);
+            firstRow = false;
+            counts[table] = (counts[table] ?? 0) + 1;
+          }
+        }
+        await writeChunk(plain, ']');
       }
-      await writeChunk(out, `","tag":${JSON.stringify(cipher.getAuthTag().toString('base64'))}}`);
+      await writeChunk(plain, `},"counts":${JSON.stringify(counts)}}`);
     } finally {
-      await new Promise<void>((resolve) => out.end(resolve));
+      await new Promise<void>((resolve, reject) => {
+        plain.end((err?: Error | null) => {
+          plain.off('error', onPlainError);
+          if (err || plainError) reject(err ?? plainError!);
+          else resolve();
+        });
+      });
     }
-  } else {
-    await fs.promises.copyFile(plainPath, file);
+
+    // ── envelope pass: encrypt while streaming, base64 as we go ──────────────
+    if (key) {
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
+      const out = fs.createWriteStream(file, { encoding: 'utf8', mode: BACKUP_FILE_MODE });
+      let outError: Error | null = null;
+      const onOutError = (err: Error) => { outError = err; };
+      out.on('error', onOutError);
+      try {
+        await writeChunk(out, `{"format":${JSON.stringify(ENVELOPE_FORMAT)},"iv":${JSON.stringify(iv.toString('base64'))},"data":"`);
+        const encoder = new Base64Encoder();
+        const sink = new Writable({
+          write(chunk, _enc, cb) {
+            const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+            if (!text) { cb(); return; }
+            out.write(text, (err?: Error | null) => cb(err ?? undefined));
+          },
+        });
+        await pipeline(fs.createReadStream(plainPath), cipher, encoder, sink);
+        await writeChunk(out, `","tag":${JSON.stringify(cipher.getAuthTag().toString('base64'))}}`);
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          out.end((err?: Error | null) => {
+            out.off('error', onOutError);
+            if (err || outError) reject(err ?? outError!);
+            else resolve();
+          });
+        });
+      }
+    } else {
+      await fs.promises.copyFile(plainPath, file);
+      await fs.promises.chmod(file, BACKUP_FILE_MODE).catch(() => undefined);
+    }
+  } finally {
+    // Even a failed pass must never leave the plaintext dump (password hashes)
+    // behind as a temp file.
+    await fs.promises.rm(plainPath, { force: true }).catch(() => undefined);
   }
-  await fs.promises.rm(plainPath, { force: true });
 
   const bytes = fs.statSync(file).size;
 
@@ -419,6 +454,10 @@ export async function readBackupFile(name: string): Promise<BackupContents> {
   if (!NAME_RE.test(name)) throw new Error('bad backup name');
   const file = path.join(BACKUP_DIR, name);
   if (!fs.existsSync(file)) throw new Error('backup not found');
+  const stat = await fs.promises.stat(file);
+  if (stat.size > MAX_RESTORE_BYTES) {
+    throw new Error(`backup file is too large (${stat.size} bytes; limit ${MAX_RESTORE_BYTES})`);
+  }
   return parseBackupBody(await fs.promises.readFile(file, 'utf8'));
 }
 
@@ -445,10 +484,13 @@ export interface RestoreReport {
  */
 export async function restoreBackup(
   name: string,
-  options: { dryRun?: boolean; mode?: 'merge' | 'replace' } = {},
+  options: { dryRun?: boolean; mode?: 'merge' | 'replace'; confirmReplace?: boolean } = {},
 ): Promise<RestoreReport> {
   const mode = options.mode === 'replace' ? 'replace' : 'merge';
   const dryRun = options.dryRun !== false;
+  if (mode === 'replace' && !dryRun && options.confirmReplace !== true) {
+    throw new Error('replace mode requires the explicit confirmReplace flag');
+  }
   const backup = await readBackupFile(name);
   const tables: RestoreReport['tables'] = [];
   const usersNeedingReset: string[] = [];
@@ -558,14 +600,17 @@ export async function registerBackupRoutes(app: FastifyInstance) {
     if (actor.role !== 'superadmin') return reply.code(403).send({ error: 'بازیابی فقط برای سوپرادمین است.' });
     const { name } = req.params as { name: string };
     if (!NAME_RE.test(name)) return reply.code(400).send({ error: 'bad name' });
-    const body = (req.body ?? {}) as { dryRun?: unknown; mode?: unknown; confirm?: unknown };
+    const body = (req.body ?? {}) as { dryRun?: unknown; mode?: unknown; confirm?: unknown; confirmReplace?: unknown };
     const dryRun = body.dryRun !== false;
     const mode = body.mode === 'replace' ? 'replace' : 'merge';
     if (!dryRun && body.confirm !== name) {
       return reply.code(400).send({ error: 'برای بازیابی واقعی، نام فایل را در فیلد confirm تکرار کن.' });
     }
+    if (!dryRun && mode === 'replace' && body.confirmReplace !== true) {
+      return reply.code(400).send({ error: 'بازیابی حالت replace به تأیید اضافه نیاز دارد: confirmReplace را true بفرست.' });
+    }
     try {
-      const report = await restoreBackup(name, { dryRun, mode });
+      const report = await restoreBackup(name, { dryRun, mode, confirmReplace: body.confirmReplace === true });
       if (!dryRun) {
         await auditFromReq(req, 'backup.restore', { type: 'backup', id: name }, undefined, {
           mode,

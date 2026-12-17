@@ -541,6 +541,16 @@ export function replayOfflineActions(options: ReplayOptions = {}): Promise<Repla
     // in again replays everything. Dropping here used to lose every offline
     // like/play the moment the session expired, into the conflicts bucket only.
     if (status === 401) {
+      // Only a user-owned row carries a session that can expire. An anonymous
+      // row (userId: null) has no credential to renew, so a 401 is the server
+      // rejecting that action — it must never surface as `authRequired` and
+      // sign the listener out of their unrelated account.
+      if (!action.userId) {
+        conflicts.push(conflictFor(action, status));
+        summary.dropped += 1;
+        changed = true;
+        continue;
+      }
       summary.authRequired = true;
       remaining.push({ ...action, nextAttemptAt: now + RETRY_BASE_MS });
       changed = true;

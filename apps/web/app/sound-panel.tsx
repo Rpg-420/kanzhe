@@ -12,7 +12,7 @@ import type { MessageKey } from '@jamiomusic/core';
 import { CROSSFADE_CHOICES, usePlayer } from './player';
 import { EQ_RANGE, type EqBands } from './audio-graph';
 import { useLocale } from './i18n';
-import { IconHeadphones } from './components/Icons';
+import { IconHeadphones, IconInfinity } from './components/Icons';
 
 const BANDS: Array<{ key: keyof EqBands; label: MessageKey }> = [
   { key: 'low', label: 'eqLow' },
@@ -183,7 +183,7 @@ export function SoundPanel() {
             aria-pressed={endlessRadio}
             style={endlessRadio ? { ...toggle, color: 'var(--accent)', borderColor: 'var(--accent)' } : toggle}
           >
-            ∞ رادیو هوشمند بی‌پایان
+            <IconInfinity size={16} /> رادیو هوشمند بی‌پایان
           </button>
         </div>
         <p style={hint}>

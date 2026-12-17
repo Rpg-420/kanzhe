@@ -40,17 +40,92 @@ function loadFont(): Promise<ArrayBuffer | null> {
   return fontPromise;
 }
 
-/** Inline the avatar so generation never depends on satori fetching it. */
-async function avatarDataUri(url: string | null | undefined): Promise<string | null> {
-  if (!url || !/^https?:\/\//.test(url)) return null;
+const MAX_IMAGE_BYTES = 4_000_000;
+const FETCH_TIMEOUT_MS = 12_000;
+const API_BASE = (process.env.API_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:4001').replace(/\/+$/, '');
+
+/** Only public http(s) hosts; never localhost, link-local or RFC1918 ranges. */
+function isPublicHttpUrl(raw: string): boolean {
+  let parsed: URL;
   try {
-    const res = await fetch(url, { next: { revalidate: 3600 } });
-    if (!res.ok) return null;
-    const type = res.headers.get('content-type') ?? 'image/jpeg';
-    if (!type.startsWith('image/')) return null;
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.byteLength > 4_000_000) return null;
-    return `data:${type};base64,${bytes.toString('base64')}`;
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return false;
+  if (host === '::1' || host === '::' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80')) return false;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    if (a === 0 || a === 10 || a === 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+  }
+  return true;
+}
+
+/** Read an image response with a hard byte cap, checking Content-Length first. */
+async function readCappedImage(res: Response): Promise<string | null> {
+  if (!res.ok) return null;
+  const type = res.headers.get('content-type') ?? 'image/jpeg';
+  if (!type.startsWith('image/')) return null;
+  const lengthHeader = res.headers.get('content-length');
+  if (lengthHeader !== null) {
+    const length = Number(lengthHeader);
+    if (Number.isFinite(length) && length > MAX_IMAGE_BYTES) return null;
+  }
+  const body = res.body;
+  if (!body) return null;
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > MAX_IMAGE_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  if (total === 0) return null;
+  const bytes = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+  return `data:${type};base64,${bytes.toString('base64')}`;
+}
+
+/** Inline the image so generation never depends on satori fetching it. */
+async function avatarDataUri(url: string | null | undefined): Promise<string | null> {
+  if (!url) return null;
+  try {
+    let res: Response;
+    if (url.startsWith('/api/')) {
+      // A stored local cover already points at this server's own API.
+      res = await fetch(`${API_BASE}${url}`, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        next: { revalidate: 3600 },
+      });
+    } else {
+      if (!isPublicHttpUrl(url)) return null;
+      // Remote covers go through the API's guarded, cached cover proxy instead
+      // of letting this route fetch arbitrary database URLs directly.
+      const proxied = `${API_BASE}/api/v1/covers/proxy?url=${encodeURIComponent(url)}`;
+      res = await fetch(proxied, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        next: { revalidate: 3600 },
+      });
+    }
+    return await readCappedImage(res);
   } catch {
     return null;
   }

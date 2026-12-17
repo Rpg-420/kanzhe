@@ -10,7 +10,7 @@
  * episode is playable (an attached track, or a stream it has probed itself) and
  * this page never guesses a URL.
  */
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -18,6 +18,8 @@ import { api } from '../../api';
 import { usePlayer, type PlayerTrack } from '../../player';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { IconPlay } from '../../components/Icons';
+import { ResourceMessage } from '../../resource-state';
+import { useResource } from '../../use-resource';
 
 interface Show {
   id: string;
@@ -49,48 +51,34 @@ const SPEEDS = [1, 1.25, 1.5, 2] as const;
 const wrap: CSSProperties = { maxWidth: 860, margin: '0 auto', padding: '18px 16px 120px' };
 const muted: CSSProperties = { color: 'var(--muted)', fontSize: 13, margin: 0 };
 
-const clock = (seconds: number | null): string => {
+/** `h:mm:ss` / `m:ss` in the locale's digits. */
+function formatClock(seconds: number | null, locale: 'fa' | 'en', num: (n: number) => string): string {
   if (!seconds || seconds <= 0) return '';
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
-};
+  const s = Math.floor(seconds);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const zero = locale === 'fa' ? '۰' : '0';
+  const two = (value: number) => num(value).padStart(2, zero);
+  return h > 0 ? `${num(h)}:${two(m)}:${two(sec)}` : `${num(m)}:${two(sec)}`;
+}
 
 export default function PodcastShowPage() {
   const params = useParams<{ id: string }>();
   const id = typeof params?.id === 'string' ? params.id : '';
-  const { t, num } = useLocale();
+  const { locale, t, num, date } = useLocale();
   const { playTrack } = usePlayer();
-  const [show, setShow] = useState<Show | null>(null);
-  const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [speed, setSpeed] = useState<number>(1);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
-  const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (!id) return;
-    let alive = true;
-    setLoading(true);
-    void api
-      .get<{ show: Show; episodes: Episode[] }>(`/podcasts/${encodeURIComponent(id)}`)
-      .then((res) => {
-        if (!alive) return;
-        if (res.ok && res.data) {
-          setShow(res.data.show);
-          setEpisodes(res.data.episodes ?? []);
-        } else {
-          setMsg(res.error ?? '');
-        }
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [id]);
+  // useResource cancels stale requests when the id changes, so an older
+  // response can never overwrite the show now on screen.
+  const { data, status, error, retry } = useResource<{ show: Show; episodes: Episode[] }>(
+    id ? `/podcasts/${encodeURIComponent(id)}` : null,
+  );
+  const show = data?.show ?? null;
+  const episodes = data?.episodes ?? [];
 
   const play = async (episode: Episode) => {
     setBusy(episode.id);
@@ -118,7 +106,19 @@ export default function PodcastShowPage() {
         <LocaleToggle />
       </div>
 
-      {loading && <p style={{ ...muted, marginTop: 16 }}>{t('loading')}</p>}
+      {status === 'loading' && (
+        <div style={{ display: 'grid', gap: 12, marginTop: 16 }} role="status" aria-live="polite" aria-label={t('loading')}>
+          <div className="jm-skeleton" style={{ height: 160, borderRadius: 14 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+          <div className="jm-skeleton" style={{ height: 52 }} />
+        </div>
+      )}
+
+      {status !== 'ok' && status !== 'loading' && status !== 'idle' && (
+        <div style={{ marginTop: 16 }}>
+          <ResourceMessage status={status} error={error} retry={retry} messages={{ notfound: 'notFoundTitle' }} />
+        </div>
+      )}
 
       {show && (
         <header className="jm-detail">
@@ -135,31 +135,33 @@ export default function PodcastShowPage() {
             <div className="jm-detail-art" style={{ width: 160, height: 160, background: 'var(--card)' }} />
           )}
           <div className="jm-detail-main">
-            <p className="jm-detail-kicker">پادکست</p>
+            <p className="jm-detail-kicker">{locale === 'fa' ? 'پادکست' : 'Podcast'}</p>
             <h1 className="jm-detail-title">{show.title}</h1>
             <p className="jm-detail-meta">
-              {num(episodes.length)} قسمت
+              {num(episodes.length)} {t('podEpisodeUnit')}
               {show.description ? ` · ${show.description}` : ''}
             </p>
           </div>
         </header>
       )}
 
-      <div className="jm-chips" role="group" aria-label={t('speed')} style={{ marginBottom: 14 }}>
-        <span className="jm-section-count" style={{ alignSelf: 'center' }}>{t('speed')}</span>
-        {SPEEDS.map((rate) => (
-          <button key={rate} type="button" className="jm-chip" aria-pressed={speed === rate} onClick={() => setSpeed(rate)}>
-            {rate}×
-          </button>
-        ))}
-      </div>
+      {show && (
+        <div className="jm-chips" role="group" aria-label={t('speed')} style={{ marginBottom: 14 }}>
+          <span className="jm-section-count" style={{ alignSelf: 'center' }}>{t('speed')}</span>
+          {SPEEDS.map((rate) => (
+            <button key={rate} type="button" className="jm-chip" aria-pressed={speed === rate} onClick={() => setSpeed(rate)}>
+              {num(rate)}×
+            </button>
+          ))}
+        </div>
+      )}
 
-      {msg && <p style={{ ...muted, color: 'var(--accent)' }}>{msg}</p>}
+      {msg && <p style={{ ...muted, color: 'var(--accent)' }} role="status">{msg}</p>}
 
-      {episodes.length > 0 && (
+      {status === 'ok' && episodes.length > 0 && (
         <div className="jm-section-head">
-          <h2>قسمت‌ها</h2>
-          <span className="jm-section-count">{num(episodes.length)} قسمت</span>
+          <h2>{t('podEpisodes')}</h2>
+          <span className="jm-section-count">{num(episodes.length)} {t('podEpisodeUnit')}</span>
         </div>
       )}
       <ul className="jm-list">
@@ -178,7 +180,8 @@ export default function PodcastShowPage() {
             <div className="jm-row-main">
               <span className="jm-row-title"><span>{episode.title}</span></span>
               <span className="jm-row-sub">
-                {clock(episode.duration)}
+                {episode.publishedAt ? date(episode.publishedAt) : t('podNoDate')}
+                {episode.duration ? ` · ${formatClock(episode.duration, locale, num)}` : ''}
                 {episode.description ? ` · ${episode.description}` : ''}
               </span>
             </div>
@@ -186,10 +189,10 @@ export default function PodcastShowPage() {
         ))}
       </ul>
 
-      {!loading && episodes.length === 0 && (
+      {status === 'ok' && episodes.length === 0 && (
         <div className="jm-empty">
           <strong>{t('podNoEpisodes')}</strong>
-          <p>وقتی قسمتی منتشر شود، همین‌جا با دکمهٔ پخش می‌آید.</p>
+          <p>{locale === 'fa' ? 'وقتی قسمتی منتشر شود، همین‌جا با دکمهٔ پخش می‌آید.' : 'When an episode is published it will appear here with a play button.'}</p>
         </div>
       )}
     </main>

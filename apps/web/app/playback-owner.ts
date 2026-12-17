@@ -36,7 +36,14 @@ export type PlaybackCommand =
   | { kind: 'prev' }
   | { kind: 'stop' }
   | { kind: 'playTrack'; track: unknown; list?: unknown[] }
-  | { kind: 'playAt'; index: number };
+  | { kind: 'playAt'; index: number }
+  | { kind: 'shuffle'; on: boolean }
+  | { kind: 'repeat'; mode: string }
+  | { kind: 'queueNext'; track: unknown }
+  | { kind: 'enqueue'; track: unknown }
+  | { kind: 'moveQueue'; fromId: string; toId: string }
+  | { kind: 'nudgeQueue'; id: string; dir: -1 | 1 }
+  | { kind: 'removeQueue'; id: string };
 
 type Message =
   | { type: 'snapshot'; snapshot: PlaybackSnapshot }

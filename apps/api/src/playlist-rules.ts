@@ -31,9 +31,6 @@ export const RULE_DAYS_MAX = 3_650;
 export const RULE_NAME_MIN = 2;
 export const RULE_NAME_MAX = 80;
 
-/** Hard ceiling on the play-count aggregate, whatever `limit` asks for. */
-const PLAY_COUNT_CAP = 500;
-
 const ALLOWED_KEYS = ['source', 'artistName', 'minPlays', 'days', 'limit', 'sort'] as const;
 
 export interface PlaylistRuleSpec {
@@ -144,8 +141,8 @@ export interface RuleQuery {
  * Track-only reads stay correct, and once as `playsSince` for the aggregate.
  */
 export function buildRuleQuery(rule: PlaylistRuleSpec, now: Date = new Date()): RuleQuery {
-  const where: Prisma.TrackWhereInput = {};
-  if (rule.source) where.source = rule.source;
+  const where: Prisma.TrackWhereInput = { hiddenFromPublic: false };
+  if (rule.source) where.source = { equals: rule.source, mode: 'insensitive' };
   if (rule.artistName) where.artistName = { equals: rule.artistName, mode: 'insensitive' };
 
   const playsSince = rule.days ? new Date(now.getTime() - rule.days * 86_400_000) : null;
@@ -187,8 +184,12 @@ async function resolveTrackIds(rule: PlaylistRuleSpec, q: RuleQuery, db: RuleDb 
     _count: { trackId: true },
     // `having` keeps the minimum-play cut in Postgres; nothing is counted in JS.
     having: q.minPlays > 0 ? { trackId: { _count: { gte: q.minPlays } } } : undefined,
+    // A play-sorted rule can take its top N straight from the aggregate. Other
+    // sorts cannot order this aggregate by Track fields, so they keep every
+    // matching id and let the Track read below apply the requested sort/take —
+    // truncating here by trackId dropped arbitrary rows from the result.
     orderBy: q.byPlayCount ? { _count: { trackId: 'desc' } } : { trackId: 'asc' },
-    take: PLAY_COUNT_CAP,
+    ...(q.byPlayCount ? { take: q.take } : {}),
   });
   const ids = grouped.map((g) => g.trackId);
   if (ids.length === 0) return [];
@@ -196,10 +197,9 @@ async function resolveTrackIds(rule: PlaylistRuleSpec, q: RuleQuery, db: RuleDb 
   if (q.byPlayCount) {
     // The aggregate has the order; the Track read only confirms the rows still
     // exist (a row may be deleted between the two statements).
-    const top = ids.slice(0, q.take);
-    const rows = await db.track.findMany({ where: { ...q.where, id: { in: top } }, select: { id: true } });
+    const rows = await db.track.findMany({ where: { ...q.where, id: { in: ids } }, select: { id: true } });
     const present = new Set(rows.map((r) => r.id));
-    return top.filter((id) => present.has(id));
+    return ids.filter((id) => present.has(id));
   }
   const rows = await db.track.findMany({
     where: { ...q.where, id: { in: ids } },

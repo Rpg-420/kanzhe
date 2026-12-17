@@ -12,6 +12,7 @@ import { prisma } from './db';
 import { requirePermission } from './acl';
 import { resolveAndMirrorCover } from './covers';
 import { enqueueWarm } from './warm-queue';
+import { safeFetch } from './lib/safe-fetch';
 
 export interface CatalogueHealth {
   total: number;
@@ -106,8 +107,12 @@ export async function backfillCovers(opts: { limit?: number } = {}): Promise<{ s
     if (!url) return false;
     const mirrored = await resolveAndMirrorCover(url, row.artistName, row.title, 6000).catch(() => null);
     if (!mirrored) return false;
-    await prisma.track.update({ where: { id: row.id }, data: { coverUrl: mirrored } });
-    return true;
+    try {
+      await prisma.track.update({ where: { id: row.id }, data: { coverUrl: mirrored } });
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   for (const row of rows) {
@@ -124,7 +129,7 @@ export async function backfillCovers(opts: { limit?: number } = {}): Promise<{ s
     // 2) The source page's og:image.
     if (row.sourceUrl && /^https?:\/\//i.test(row.sourceUrl)) {
       try {
-        const page = await fetch(row.sourceUrl, { signal: AbortSignal.timeout(10_000) });
+        const page = await safeFetch(row.sourceUrl, { signal: AbortSignal.timeout(10_000) });
         if (page.ok) {
           const html = (await page.text()).slice(0, 400_000);
           const og = /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i.exec(html)?.[1]
@@ -142,7 +147,7 @@ export async function backfillCovers(opts: { limit?: number } = {}): Promise<{ s
     try {
       const term = `${row.artistName} ${row.title}`.trim();
       const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=1`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      const res = await safeFetch(url, { signal: AbortSignal.timeout(10_000) });
       if (res.ok) {
         const data = (await res.json()) as { results?: Array<{ artworkUrl100?: string }> };
         const art = data.results?.[0]?.artworkUrl100;

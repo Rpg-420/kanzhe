@@ -112,6 +112,21 @@ test('verifyTotp honours a custom window', () => {
   assert.equal(verifyTotp(twoStepsOld, RFC_SECRET_B32, { window: 2 }, now), true);
 });
 
+test('matchTotpStep returns the matched step and rejects a replayed lastStep', async () => {
+  const { matchTotpStep } = await import('./totp');
+  const step = TOTP_PERIOD_SECONDS * 1000;
+  const now = 1_700_000_000_000;
+  const currentStep = Math.floor(now / step);
+  const code = totpCode(RFC_SECRET_B32, undefined, now);
+  const matched = matchTotpStep(code, RFC_SECRET_B32, {}, now);
+  assert.equal(matched, currentStep);
+  assert.equal(matchTotpStep(code, RFC_SECRET_B32, { lastStep: matched }, now), null);
+  assert.equal(verifyTotp(code, RFC_SECRET_B32, { lastStep: matched }, now), false);
+  // A newer step still passes even when an older step was already spent.
+  const next = totpCode(RFC_SECRET_B32, undefined, now + step);
+  assert.equal(matchTotpStep(next, RFC_SECRET_B32, { lastStep: matched }, now), currentStep + 1);
+});
+
 test('verifyTotp compares codes with a timing-safe, length-checked function', () => {
   // Leading zeroes must survive the comparison (RFC vector 07081804 has two).
   const now = 1_111_111_109_000;
