@@ -105,9 +105,9 @@ trap rollback ERR
 
 tar -xzf /tmp/jamio-deploy.tar.gz -C $REMOTE
 rm -f /tmp/jamio-deploy.tar.gz
-# Rebuild the one-shot migration image first: `run` reuses a cached image, so a new
-  # migration folder could sit on disk while the container still saw the old list.
-  docker compose -f docker-compose.prod.yml --env-file $REMOTE/.env -p music build migrate
+# Rebuild the one-shot migration image first: run reuses a cached image, so a new
+# migration folder could sit on disk while the container still saw the old list.
+docker compose -f docker-compose.prod.yml --env-file $REMOTE/.env -p music build migrate
   docker compose -f docker-compose.prod.yml --env-file $REMOTE/.env -p music run --rm migrate
 docker compose -f docker-compose.prod.yml --env-file $REMOTE/.env -p music up -d --build --no-deps $SERVICES
 
