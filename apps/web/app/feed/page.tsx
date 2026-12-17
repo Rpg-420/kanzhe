@@ -85,7 +85,7 @@ export default function FeedPage() {
         </header>
         <div className="jm-empty">
           <strong>{tr('feedNeedsLogin')}</strong>
-          <p>پس از ورود، فعالیت شنونده‌هایی که دنبال می‌کنی این‌جا می‌آید.</p>
+          <p>{tr('feedLoginHint')}</p>
         </div>
       </main>
     );
@@ -112,13 +112,13 @@ export default function FeedPage() {
       ) : status === 'ok' && (!data || data.items.length === 0) ? (
         <div className="jm-empty">
           <strong>{tr('feedEmpty')}</strong>
-          <p>با دنبال کردن شنونده‌ها و سلیقه‌هایشان، این جا پر می‌شود.</p>
+          <p>{tr('feedEmptyHint')}</p>
         </div>
       ) : status === 'ok' && data ? (
         <>
         <div className="jm-section-head">
-          <h2>تازه‌ها</h2>
-          <span className="jm-section-count">{num(data.items.length)} رویداد</span>
+          <h2>{tr('navUpdates')}</h2>
+          <span className="jm-section-count">{tr('feedEventCount', { n: num(data.items.length) })}</span>
         </div>
         <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 10 }}>
           {data.items.map((item, i) => (

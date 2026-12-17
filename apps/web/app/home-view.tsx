@@ -637,7 +637,7 @@ export default function PlayerPage() {
 
   return (
     <main id="main" className="jm-shell">
-      <aside className="jm-sidebar jm-liquid-glass jm-desktop-only" aria-label="ناوبری اصلی">
+      <aside className="jm-sidebar jm-liquid-glass jm-desktop-only" aria-label={tr('mainNavLabel')}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {branding.logoDarkUrl && (
             <Image
@@ -759,7 +759,7 @@ export default function PlayerPage() {
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-expanded={mobileMenuOpen}
               style={btnGhost}
-              aria-label="منو"
+              aria-label={tr('menuLabel')}
             >{mobileMenuOpen ? <IconClose size={17} /> : <IconMenu size={17} />}</button>
           </div>
 
@@ -865,7 +865,7 @@ export default function PlayerPage() {
         {mobileMenuOpen && (
           <nav
             className="jm-mobile-only"
-            aria-label="منوی موبایل"
+            aria-label={tr('mobileMenuLabel')}
             style={{
               ...card,
               flexDirection: 'column',
@@ -882,7 +882,7 @@ export default function PlayerPage() {
               <Link href="/podcasts" style={btnGhost}>{tr('navPodcasts')}</Link>
               <Link href="/karaoke" style={btnGhost}>{tr('navKaraoke')}</Link>
               <Link href="/wrapped" style={btnGhost}>{tr('wrapped')}</Link>
-              <Link href="/car" style={btnGhost}><IconCar size={16} /> حالت خودرو</Link>
+              <Link href="/car" style={btnGhost}><IconCar size={16} /> {tr('carMode')}</Link>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
               {me && profiles.length > 0 && (
@@ -1146,13 +1146,13 @@ export default function PlayerPage() {
                   className="jm-tbtn"
                   aria-expanded={moreOpen}
                   aria-haspopup="menu"
-                  title="گزینه‌های بیشتر"
-                  aria-label="گزینه‌های بیشتر"
+                  title={tr('moreOptions')}
+                  aria-label={tr('moreOptions')}
                 >
                   <IconDots size={17} />
                 </button>
                 {moreOpen && (
-                  <div className="jm-menu" role="menu" aria-label="گزینه‌های بیشتر">
+                  <div className="jm-menu" role="menu" aria-label={tr('moreOptions')}>
                     <button
                       type="button"
                       role="menuitemcheckbox"
@@ -1164,7 +1164,7 @@ export default function PlayerPage() {
                       {current.artistId && followedArtists.has(current.artistId) ? tr('followed') : tr('followCta')}
                     </button>
                     <button type="button" role="menuitemcheckbox" aria-checked={player.endlessRadio} className="jm-menu-item" onClick={() => player.setEndlessRadio(!player.endlessRadio)}>
-                      <IconInfinity size={16} /> رادیو هوشمند بی‌پایان
+                      <IconInfinity size={16} /> {tr('endlessRadio')}
                     </button>
                     <a className="jm-menu-item" href={downloadUrl(current.id, chosenTier)}>
                       <IconDownload size={16} /> {tr('download')}
@@ -1211,7 +1211,7 @@ export default function PlayerPage() {
                       <IconLyrics size={16} /> {tr('lyricsAction')}
                     </button>
                     <button type="button" role="menuitem" className="jm-menu-item" onClick={() => { setShowNowPlaying(true); setTvMode(true); }}>
-                      <IconTv size={16} /> حالت TV
+                      <IconTv size={16} /> {tr('tvMode')}
                     </button>
                     <div className="jm-menu-item"><MiniPlayerButton /></div>
                     <span className="jm-menu-sep" />
@@ -1257,8 +1257,8 @@ export default function PlayerPage() {
                   onClick={() => setTvMode((v) => !v)}
                   className="jm-tbtn"
                   aria-pressed={tvMode}
-                  title={tvMode ? 'حالت عادی' : 'حالت TV'}
-                  aria-label={tvMode ? 'حالت عادی' : 'حالت TV'}
+                  title={tvMode ? tr('normalMode') : tr('tvMode')}
+                  aria-label={tvMode ? tr('normalMode') : tr('tvMode')}
                 >
                   <IconTv size={18} />
                 </button>
@@ -1604,16 +1604,16 @@ export default function PlayerPage() {
                 const url = String(new FormData(formEl).get('url') ?? '').trim();
                 if (!url || importingPlaylist) return;
                 setImportingPlaylist(true);
-                setMsg('در حال وارد کردن پلی‌لیست (بدون ذخیره روی سرور)...');
+                setMsg(tr('playlistImporting'));
                 const res = await api.post<{ ok: boolean; playlist?: { id: string; title: string }; importedCount?: number }>('/discover/import-user-playlist', { url });
                 setImportingPlaylist(false);
-                if (!res.ok) { setMsg(res.error ?? 'خطا در وارد کردن پلی‌لیست'); return; }
+                if (!res.ok) { setMsg(res.error ?? tr('playlistImportError')); return; }
                 formEl.reset();
-                setMsg(`پلی‌لیست «${res.data?.playlist?.title ?? ''}» با ${num(res.data?.importedCount ?? 0)} قطعه اضافه شد`);
+                setMsg(tr('playlistImportSuccess', { title: res.data?.playlist?.title ?? '', n: num(res.data?.importedCount ?? 0) }));
                 void loadPlaylists();
               }} style={{ display: 'flex', gap: 8 }}>
-                <input name="url" placeholder="لینک پلی‌لیست Spotify / YouTube..." aria-label="وارد کردن پلی‌لیست از لینک" style={{ ...input, padding: '6px 10px' }} />
-                <button style={btnGhost} disabled={importingPlaylist}>{importingPlaylist ? '...' : <><IconDownload size={15} /> ایمپورت</>}</button>
+                <input name="url" placeholder={tr('playlistImportPlaceholder')} aria-label={tr('playlistImportLabel')} style={{ ...input, padding: '6px 10px' }} />
+                <button style={btnGhost} disabled={importingPlaylist}>{importingPlaylist ? '...' : <><IconDownload size={15} /> {tr('importAction')}</>}</button>
               </form>
             </div>
             <ul style={chipRow}>
@@ -1630,7 +1630,7 @@ export default function PlayerPage() {
         <section>
           <div className="jm-section-head">
             <h2>{tr('archiveTitle', { n: num(tracks.length) })}</h2>
-            <Link href="/archive" className="jm-section-more">آرشیو کامل ←</Link>
+            <Link href="/archive" className="jm-section-more">{tr('fullArchiveLink')}</Link>
           </div>
           <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 6 }}>
             {tracks.slice(0, 24).map((track) => (

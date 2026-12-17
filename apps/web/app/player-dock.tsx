@@ -336,8 +336,8 @@ export function PlayerDock() {
             onClick={() => setEndlessRadio(!endlessRadio)}
             aria-pressed={endlessRadio}
             className="jm-tbtn"
-            aria-label="رادیو هوشمند بی‌پایان"
-            title="رادیو هوشمند بی‌پایان"
+            aria-label={t('endlessRadio')}
+            title={t('endlessRadio')}
           >
             <IconInfinity size={18} />
           </button>

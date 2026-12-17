@@ -3,24 +3,27 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { IconDisc, IconHeadphones, IconHome, IconMusic, IconUser } from './Icons';
+import { useLocale } from '../i18n';
+import type { MessageKey } from '@jamiomusic/core';
 
-const TABS = [
-  { href: '/', Icon: IconHome, label: 'خانه' },
-  { href: '/archive', Icon: IconMusic, label: 'آرشیو' },
-  { href: '/albums', Icon: IconDisc, label: 'آلبوم‌ها' },
-  { href: '/room', Icon: IconHeadphones, label: 'اتاق' },
-  { href: '/profile', Icon: IconUser, label: 'پروفایل' },
+const TABS: Array<{ href: string; Icon: typeof IconHome; key: MessageKey }> = [
+  { href: '/', Icon: IconHome, key: 'home' },
+  { href: '/archive', Icon: IconMusic, key: 'topNavArchive' },
+  { href: '/albums', Icon: IconDisc, key: 'topNavAlbums' },
+  { href: '/room', Icon: IconHeadphones, key: 'navRoomShort' },
+  { href: '/profile', Icon: IconUser, key: 'profile' },
 ];
 
 export function MobileBottomNav() {
+  const { t: tr } = useLocale();
   const pathname = usePathname() ?? '/';
   if (pathname.startsWith('/embed') || pathname.startsWith('/car') || pathname.startsWith('/admin')) {
     return null;
   }
 
   return (
-    <nav className="jm-mobile-nav" aria-label="ناوبری موبایل">
-      {TABS.map(({ href, Icon, label }) => {
+    <nav className="jm-mobile-nav" aria-label={tr('mobileMenuLabel')}>
+      {TABS.map(({ href, Icon, key }) => {
         const active = href === '/' ? pathname === '/' : pathname.startsWith(href);
         return (
           <Link
@@ -42,7 +45,7 @@ export function MobileBottomNav() {
             }}
           >
             <Icon size={18} />
-            <span>{label}</span>
+            <span>{tr(key)}</span>
           </Link>
         );
       })}

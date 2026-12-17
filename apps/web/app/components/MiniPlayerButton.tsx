@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { btnGhost as btnGhostToken } from '@jamiomusic/ui';
 import { usePlayer } from '../player';
 import { IconTv } from './Icons';
+import { useLocale } from '../i18n';
 
 interface DocumentPictureInPictureApi {
   requestWindow(options?: { width?: number; height?: number }): Promise<Window>;
@@ -53,6 +54,7 @@ function glyph(doc: Document, kind: GlyphKind): SVGSVGElement {
 }
 
 export function MiniPlayerButton({ style }: { style?: React.CSSProperties }) {
+  const { t: tr } = useLocale();
   const { current, state, toggle, next, prev } = usePlayer();
   const [supported, setSupported] = useState(false);
   const [open, setOpen] = useState(false);
@@ -143,12 +145,12 @@ export function MiniPlayerButton({ style }: { style?: React.CSSProperties }) {
         return b;
       };
 
-      const prevBtn = mkBtn('قبلی', 'prev');
+      const prevBtn = mkBtn(tr('previous'), 'prev');
       prevBtn.onclick = () => prev();
-      const toggleBtn = mkBtn(state.playing ? 'توقف' : 'پخش', state.playing ? 'pause' : 'play', true);
+      const toggleBtn = mkBtn(state.playing ? tr('pause') : tr('play'), state.playing ? 'pause' : 'play', true);
       toggleBtn.id = 'jm-pip-toggle';
       toggleBtn.onclick = () => toggle();
-      const nextBtn = mkBtn('بعدی', 'next');
+      const nextBtn = mkBtn(tr('next'), 'next');
       nextBtn.onclick = () => next();
 
       controls.append(prevBtn, toggleBtn, nextBtn);
@@ -172,9 +174,9 @@ export function MiniPlayerButton({ style }: { style?: React.CSSProperties }) {
       onClick={() => void openMiniPlayer()}
       aria-pressed={open}
       style={open ? { ...btnGhostToken, ...style, color: 'var(--accent)', borderColor: 'var(--accent)' } : { ...btnGhostToken, ...style }}
-      title="مینی‌پلیر شناور (Picture-in-Picture)"
+      title={tr('miniPlayerFloat')}
     >
-      <IconTv size={15} /> مینی‌پلیر
+      <IconTv size={15} /> {tr('miniPlayer')}
     </button>
   );
 }

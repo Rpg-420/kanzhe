@@ -18,6 +18,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { API, authHeaders } from './api';
+import { useLocale } from './i18n';
 
 type ImportSelection = { path: string; files: string[] };
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
@@ -43,6 +44,7 @@ function desktopImportAvailable(): boolean {
 }
 
 export default function DesktopImport() {
+  const { t: tr } = useLocale();
   const [available, setAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -55,7 +57,7 @@ export default function DesktopImport() {
   const onImport = useCallback(async () => {
     const invoke = tauriInvoke();
     if (!invoke) {
-      setMessage('وارد کردن پوشه فقط در اپلیکیشن دسکتاپ کانژه موجود است.');
+      setMessage(tr('desktopImportUnavailable'));
       return;
     }
     setBusy(true);
@@ -63,7 +65,7 @@ export default function DesktopImport() {
     try {
       const picked = await invoke<ImportSelection>('pick_music_folder');
       if (!picked || !picked.path) {
-        setMessage('انتخاب پوشه لغو شد.');
+        setMessage(tr('desktopImportCancelled'));
         return;
       }
 
@@ -80,12 +82,10 @@ export default function DesktopImport() {
       };
 
       if (!response.ok) {
-        setMessage(result.error ?? `وارد کردن ناموفق بود (${response.status}).`);
+        setMessage(result.error ?? tr('desktopImportFailed', { status: String(response.status) }));
         return;
       }
-      setMessage(
-        `آماده: ${picked.files.length} فایل صوتی در پوشه · ${result.saved ?? 0} از ${result.seen ?? 0} ترک ذخیره شد.`,
-      );
+      setMessage(tr('desktopImportReady', { files: String(picked.files.length), saved: String(result.saved ?? 0), seen: String(result.seen ?? 0) }));
     } catch (err) {
       setMessage((err as Error)?.message ?? String(err));
     } finally {
@@ -98,7 +98,7 @@ export default function DesktopImport() {
   return (
     <div className="desktop-import">
       <button type="button" onClick={onImport} disabled={busy}>
-        {busy ? 'در حال وارد کردن…' : 'وارد کردن پوشهٔ محلی'}
+        {busy ? tr('desktopImportBusy') : tr('desktopImportAction')}
       </button>
       {message ? <p role="status">{message}</p> : null}
     </div>

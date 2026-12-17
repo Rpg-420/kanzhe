@@ -7,23 +7,23 @@ import { useLocale } from '../i18n';
 export type WebThemeMode = 'dark' | 'oled' | 'light';
 export type WebPaletteId = 'teal' | 'violet' | 'sunset' | 'rose' | 'ocean' | 'emerald';
 
-const MODES: Array<{ id: WebThemeMode; label: string }> = [
-  { id: 'dark', label: 'تاریک' },
-  { id: 'oled', label: 'OLED' },
-  { id: 'light', label: 'روشن' },
+const MODES: Array<{ id: WebThemeMode; key: 'themeDark' | 'themeOled' | 'themeLight' }> = [
+  { id: 'dark', key: 'themeDark' },
+  { id: 'oled', key: 'themeOled' },
+  { id: 'light', key: 'themeLight' },
 ];
 
 const PALETTE_KEY: Record<WebPaletteId, 'paletteTeal' | 'paletteViolet' | 'paletteSunset' | 'paletteRose' | 'paletteOcean' | 'paletteEmerald'> = {
   teal: 'paletteTeal', violet: 'paletteViolet', sunset: 'paletteSunset', rose: 'paletteRose', ocean: 'paletteOcean', emerald: 'paletteEmerald',
 };
 
-const PALETTE_LABELS: Record<WebPaletteId, string> = {
-  teal: 'فیروزه‌ای',
-  violet: 'بنفش',
-  sunset: 'نارنجی',
-  rose: 'رز',
-  ocean: 'آبی',
-  emerald: 'زمردی',
+const PALETTE_LABEL_KEYS: Record<WebPaletteId, 'paletteTeal' | 'paletteViolet' | 'paletteSunset' | 'paletteRose' | 'paletteOcean' | 'paletteEmerald'> = {
+  teal: 'paletteTeal',
+  violet: 'paletteViolet',
+  sunset: 'paletteSunset',
+  rose: 'paletteRose',
+  ocean: 'paletteOcean',
+  emerald: 'paletteEmerald',
 };
 
 /**
@@ -31,10 +31,10 @@ const PALETTE_LABELS: Record<WebPaletteId, string> = {
  * used to carry its own copy of the six hex values, so a palette change in
  * colors.ts silently left the picker showing the old colour.
  */
-const PALETTES: Array<{ id: WebPaletteId; color: string; label: string }> =
-  (Object.keys(PALETTE_LABELS) as WebPaletteId[]).map((id) => ({
+const PALETTES: Array<{ id: WebPaletteId; color: string; labelKey: (typeof PALETTE_LABEL_KEYS)[WebPaletteId] }> =
+  (Object.keys(PALETTE_LABEL_KEYS) as WebPaletteId[]).map((id) => ({
     id,
-    label: PALETTE_LABELS[id],
+    labelKey: PALETTE_LABEL_KEYS[id],
     color: accentPalettes[id].accent,
   }));
 
@@ -122,7 +122,7 @@ export function WebThemePicker() {
             data-active={mode === m.id ? 'true' : undefined}
             className="jm-theme-mode"
           >
-            {m.id === 'oled' ? 'OLED' : tr(m.id === 'dark' ? 'themeDark' : 'themeLight')}
+            {tr(m.key)}
           </button>
         ))}
       </div>

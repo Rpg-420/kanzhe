@@ -15,6 +15,7 @@
 import Image from 'next/image';
 import type { Track } from '@jamiomusic/core';
 import { IconMusic, IconPause, IconPlay, IconStar } from './Icons';
+import { useLocale } from '../i18n';
 
 export interface TrackCardProps {
   track: Track;
@@ -29,16 +30,17 @@ export interface TrackCardProps {
 }
 
 export function TrackCard({ track, onPlay, playing = false, liked = false, onToggleLike, more }: TrackCardProps) {
-  const likeLabel = liked ? 'برداشتن لایک' : 'لایک';
-  const actionLabel = `${playing ? 'توقف' : 'پخش'} ${track.title} از ${track.artistName}`;
+  const { t: tr } = useLocale();
+  const likeLabel = liked ? tr('unlikeTitle') : tr('likeTitle');
+  const actionLabel = tr('trackActionLabel', { action: playing ? tr('pause') : tr('play'), title: track.title, artist: track.artistName });
   return (
-    <article className="jm-mcard" data-playing={playing ? 'true' : undefined} aria-label={`${track.title} از ${track.artistName}`}>
+    <article className="jm-mcard" data-playing={playing ? 'true' : undefined} aria-label={tr('trackByArtistLabel', { title: track.title, artist: track.artistName })}>
       {/* The cover is the card's single primary action, as its own button. */}
       <button
         type="button"
         className="jm-mcard-cover-btn"
         onClick={() => onPlay(track)}
-        title={playing ? 'توقف' : track.title}
+        title={playing ? tr('pause') : track.title}
         aria-label={actionLabel}
       >
         <div

@@ -400,7 +400,7 @@ export default function RoomPage() {
     <header className="jm-page-head" style={{ ...headerRow, marginBottom: 0 }}>
       <div>
         <h1 className="jm-page-title"><IconHeadphones size={20} /> {tr('roomTitle')}</h1>
-        <p className="jm-page-sub">گوش‌دادن گروهی با صف مشترک و گفتگو</p>
+        <p className="jm-page-sub">{tr('roomSubtitle')}</p>
       </div>
       <span className="jm-page-actions">
         <LocaleToggle />
@@ -577,7 +577,7 @@ export default function RoomPage() {
                       type="button"
                       onClick={() => voteQueueItem(q.id)}
                       style={{ ...btnGhost, fontSize: '0.8rem', padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: q.voted ? 'var(--accent)' : 'inherit' }}
-                      title="رأی به آهنگ"
+                      title={tr('roomVoteSong')}
                     >
                       <span>▲</span>
                       <span>{num(q.votes ?? 0)}</span>
@@ -731,7 +731,7 @@ function RoomTransport({ title, artistName, duration, playing, isHost, onHostSee
           type="button"
           style={{ ...btnGhost, fontSize: 12, padding: '4px 10px' }}
           onClick={() => onHostSeek(position)}
-          title="همگام‌سازی ثانیه پخش همه اعضا با شما"
+          title={tr('roomSyncListeners')}
         >
           <IconRefresh size={16} /> Sync
         </button>

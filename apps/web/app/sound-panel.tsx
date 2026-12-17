@@ -43,6 +43,7 @@ const withBand = (bands: EqBands, key: keyof EqBands, value: number): EqBands =>
 
 export function SoundPanel() {
   const { t, num } = useLocale();
+  const { t: tr } = useLocale();
   const {
     crossfade, setCrossfade, gapless, setGapless, eqOn, setEqOn, eqBands, setEqBands,
     normaliseOn, setNormalise, theme, setTheme, endlessRadio, setEndlessRadio, spatialOn, setSpatialOn,
@@ -175,7 +176,7 @@ export function SoundPanel() {
             disabled={!eqWorks}
             style={spatialOn ? { ...toggle, color: 'var(--accent)', borderColor: 'var(--accent)' } : toggle}
           >
-            <IconHeadphones size={16} /> صدای سه‌بعدی (Spatial)
+            <IconHeadphones size={16} /> {tr('spatialAudioBtn')}
           </button>
           <button
             type="button"
@@ -183,11 +184,11 @@ export function SoundPanel() {
             aria-pressed={endlessRadio}
             style={endlessRadio ? { ...toggle, color: 'var(--accent)', borderColor: 'var(--accent)' } : toggle}
           >
-            <IconInfinity size={16} /> رادیو هوشمند بی‌پایان
+            <IconInfinity size={16} /> {tr('endlessRadio')}
           </button>
         </div>
         <p style={hint}>
-          میانبرهای صفحه‌کلید: Space (پخش/توقف) · ←/→ (۱۰ ثانیه) · Shift+N/P (بعدی/قبلی) · M (بی‌صدا)
+          {tr('keyboardShortcutsHint')}
         </p>
       </div>
     </section>

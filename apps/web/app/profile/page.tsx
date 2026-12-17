@@ -415,10 +415,10 @@ export default function ProfilePage() {
   const libraryLinks = (
     <span className="jm-page-actions">
       <LocaleToggle />
-      <Link href="/podcasts/offline" className="jm-ctl">پادکست‌های آفلاین</Link>
+      <Link href="/podcasts/offline" className="jm-ctl">{tr('podcastOfflineLink')}</Link>
       <Link href="/feed" className="jm-ctl">{tr('feedTitle')}</Link>
       {me && <Link href={`/u/${me.id}`} className="jm-ctl">{tr('myPublicProfile')}</Link>}
-      {me && <Link href={`/radio/${me.id}`} className="jm-ctl">رادیوی من</Link>}
+      {me && <Link href={`/radio/${me.id}`} className="jm-ctl">{tr('myRadio')}</Link>}
       <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
     </span>
   );
@@ -475,14 +475,14 @@ export default function ProfilePage() {
       {/* Library toolbar: the personal collection is spread across several
           sections of this page; this bar is the map, using the shared
           Editorial Utility toolbar vocabulary. */}
-      <div className="jm-tbar" role="navigation" aria-label="بخش‌های کتابخانه من">
-        <span className="jm-tbar-label">کتابخانه من</span>
-        <a className="jm-ctl" href="#jm-lib-pins">آفلاین</a>
-        <a className="jm-ctl" href="#jm-lib-liked">پس‌ندیده‌ها</a>
-        <a className="jm-ctl" href="#jm-lib-recent">تازه‌شنیده‌ها</a>
-        <a className="jm-ctl" href="#jm-lib-playlists">پلی‌لیست‌ها</a>
-        <a className="jm-ctl" href="#jm-lib-follows">خوانندگان</a>
-        <Link className="jm-ctl" href="/podcasts/offline">مدیریت آفلاین</Link>
+      <div className="jm-tbar" role="navigation" aria-label={tr('libSectionsLabel')}>
+        <span className="jm-tbar-label">{tr('topNavLibrary')}</span>
+        <a className="jm-ctl" href="#jm-lib-pins">{tr('offline')}</a>
+        <a className="jm-ctl" href="#jm-lib-liked">{tr('libLiked')}</a>
+        <a className="jm-ctl" href="#jm-lib-recent">{tr('libRecent')}</a>
+        <a className="jm-ctl" href="#jm-lib-playlists">{tr('libPlaylists')}</a>
+        <a className="jm-ctl" href="#jm-lib-follows">{tr('libFollows')}</a>
+        <Link className="jm-ctl" href="/podcasts/offline">{tr('offlineManage')}</Link>
       </div>
 
       {me && (
@@ -517,7 +517,7 @@ export default function ProfilePage() {
               <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: 'var(--accent)' }}>{sections.likes === 'ok' ? num(likes.length) : '…'}</div>
             </div>
             <div className="jm-stat-bento">
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>پخش‌های اخیر</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('recentPlays')}</div>
               <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{sections.recent === 'ok' ? num(recent.length) : '…'}</div>
             </div>
             <div className="jm-stat-bento">
@@ -525,7 +525,7 @@ export default function ProfilePage() {
               <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{sections.follows === 'ok' ? num(follows.length) : '…'}</div>
             </div>
             <div className="jm-stat-bento">
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>نشان‌های بازشده</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('badgesOpened')}</div>
               <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{sections.badges === 'ok' ? num(badges.filter((b) => b.unlocked).length) : '…'}</div>
             </div>
           </div>
@@ -597,7 +597,7 @@ export default function ProfilePage() {
             <Button type="submit" disabled={secBusy}>{tr('save')}</Button>
             <Button variant="ghost" onClick={() => void logoutEverywhere()}>{tr('logoutAll')}</Button>
             <Link href="/profile/security" style={{ color: 'var(--accent)', fontSize: 13 }}>
-              {locale === 'en' ? '2FA, Passkeys & Active Sessions ↗' : 'احراز دو مرحله‌ای، Passkey و نشست‌ها ↗'}
+              {tr('securitySessionsLink')}
             </Link>
           </div>
         </form>
@@ -788,10 +788,10 @@ export default function ProfilePage() {
       </Card>
 
       <Card>
-        <SectionTitle id="jm-lib-pins"><IconPin size={18} /> دانلودهای آفلاین ({num(pins.length)})</SectionTitle>
+        <SectionTitle id="jm-lib-pins"><IconPin size={18} /> {tr('offlinePinsTitle', { n: num(pins.length) })}</SectionTitle>
         <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>
-          قطعه‌هایی که برای شنیدن بدون اینترنت روی این دستگاه ذخیره شده‌اند. مدیریت کامل پادکست‌های آفلاین در{' '}
-          <Link href="/podcasts/offline" style={{ color: 'var(--accent-text)' }}>صفحه آفلاین</Link>.
+          {tr('offlinePinsHintPrefix')}{' '}
+          <Link href="/podcasts/offline" style={{ color: 'var(--accent-text)' }}>{tr('offlinePageLink')}</Link>{tr('offlinePinsHintSuffix')}
         </p>
         <ul className="jm-list">
           {pins.map((p) => (
@@ -801,13 +801,13 @@ export default function ProfilePage() {
               </span>
               <div className="jm-row-main">
                 <span className="jm-row-title">{p.title || p.url}</span>
-                <span className="jm-row-sub">روی این دستگاه ذخیره شده</span>
+                <span className="jm-row-sub">{tr('savedOnDevice')}</span>
               </div>
               <button
                 type="button"
                 className="jm-ctl jm-ctl-icon"
-                aria-label={`حذف دانلود آفلاین ${p.title || p.url}`}
-                title="حذف از حافظه دستگاه"
+                aria-label={tr('removeOfflineDownload', { title: p.title || p.url })}
+                title={tr('removeFromDevice')}
                 onClick={() => unpinOffline(p.url)}
               >
                 ×
@@ -816,7 +816,7 @@ export default function ProfilePage() {
           ))}
           {pins.length === 0 && (
             <li className="jm-row" style={mutedText}>
-              هنوز چیزی برای شنیدن آفلاین ذخیره نشده است.
+              {tr('offlineEmpty')}
             </li>
           )}
         </ul>

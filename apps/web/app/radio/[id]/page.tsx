@@ -90,23 +90,23 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
               />
               <div style={{ flex: 1, minWidth: 200 }}>
                 {data.nowPlaying?.isLive ? (
-                  <span className="jm-live-pill">در حال پخش زنده</span>
+                  <span className="jm-live-pill">{tr('radioLiveNow')}</span>
                 ) : (
                   <div style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 700 }}>
-                    <IconRadio size={16} /> ایستگاه رادیوی شخصی
+                    <IconRadio size={16} /> {tr('radioPersonalStation')}
                   </div>
                 )}
-                <h1 className="jm-detail-title" style={{ margin: '4px 0' }}>رادیو {data.user.displayName}</h1>
+                <h1 className="jm-detail-title" style={{ margin: '4px 0' }}>{tr('radioUserTitle', { name: data.user.displayName })}</h1>
                 {data.nowPlaying ? (
                   <p style={{ margin: '4px 0 12px', color: 'var(--muted)' }}>
-                    آخرین قطعه: <strong style={{ color: 'var(--fg)' }}>{data.nowPlaying.title}</strong> — {data.nowPlaying.artistName}
+                    {tr('radioLastTrack')} <strong style={{ color: 'var(--fg)' }}>{data.nowPlaying.title}</strong> — {data.nowPlaying.artistName}
                     {' '}({relativeTime(data.nowPlaying.playedAt, localeTag(locale))})
                   </p>
                 ) : (
                   <p style={{ margin: '4px 0 12px', color: 'var(--muted)' }}>
                     {data.user.showActivity
-                      ? 'هنوز هیچ قطعه‌ای در این ایستگاه پخش نشده است.'
-                      : 'این کاربر نمایش فعالیت‌های شنیداری خود را خصوصی کرده است.'}
+                      ? tr('radioNoTracksYet')
+                      : tr('radioActivityPrivate')}
                   </p>
                 )}
                 {data.recentTracks.length > 0 && (
@@ -121,7 +121,7 @@ export default function PersonalRadioPage({ params }: { params: Promise<{ id: st
           {data.recentTracks.length > 0 && (
             <section style={card}>
               <div className="jm-section-head">
-                <h2>قطعات اخیر ایستگاه</h2>
+                <h2>{tr('radioRecentTracks')}</h2>
                 <span className="jm-section-count">{num(data.recentTracks.length)} {locale === 'fa' ? 'قطعه' : 'tracks'}</span>
               </div>
               <ul className="jm-list">

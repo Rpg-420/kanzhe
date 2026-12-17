@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useLocale } from '../i18n';
 
 const DISMISS_KEY = 'jm_ios_pwa_dismissed';
 
 export function IosInstallBanner() {
+  const { t: tr } = useLocale();
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -25,7 +27,7 @@ export function IosInstallBanner() {
   return (
     <div
       role="region"
-      aria-label="نصب نسخه وب‌اپلیکیشن آیفون"
+      aria-label={tr('iosBannerLabel')}
       style={{
         position: 'fixed',
         bottom: 82,
@@ -44,7 +46,7 @@ export function IosInstallBanner() {
       }}
     >
       <span style={{ color: 'var(--fg)', lineHeight: 1.5 }}>
-        برای نصب جمـیو روی آیفون: در سافاری روی <b>Share</b> بزنید و <b>Add to Home Screen</b> را انتخاب کنید.
+        {tr('iosBannerBody')}
       </span>
       <button
         type="button"
@@ -62,7 +64,7 @@ export function IosInstallBanner() {
           flexShrink: 0,
         }}
       >
-        بستن
+        {tr('close')}
       </button>
     </div>
   );

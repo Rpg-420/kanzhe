@@ -333,12 +333,12 @@ export function SiteHeader() {
           <button
             type="button"
             className="jm-top-search"
-            aria-label="جست‌وجو (Ctrl+K)"
-            title="جست‌وجو (Ctrl+K)"
+            aria-label={tr('searchA11y')}
+            title={tr('searchA11y')}
             onClick={() => window.dispatchEvent(new Event('jm-command-open'))}
           >
             <IconSearch size={17} />
-            <span className="jm-desktop-wide-only">جست‌وجو</span>
+            <span className="jm-desktop-wide-only">{tr('search')}</span>
             <kbd className="jm-top-kbd jm-desktop-wide-only">Ctrl+K</kbd>
           </button>
 
@@ -425,7 +425,7 @@ export function SiteHeader() {
 
 /** Persian / English switch backed by the existing locale cookie + storage. */
 function LocaleSwitch({ locale }: { locale: Locale }) {
-  const { setLocale } = useLocale();
+  const { setLocale, t: tr } = useLocale();
   const choose = (next: Locale) => {
     setLocale(next);
     try {
@@ -442,7 +442,7 @@ function LocaleSwitch({ locale }: { locale: Locale }) {
         aria-pressed={locale === 'fa'}
         onClick={() => choose('fa')}
       >
-        فارسی
+        {tr('langPersian')}
       </button>
       <button
         type="button"
