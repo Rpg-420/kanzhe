@@ -2,7 +2,7 @@
 
 The desktop app **is** the web player wrapped by Tauri (tiny binary, no Electron).
 
-The shell bundles a tiny local page (`dist/index.html`) that asks for the Jamio
+The shell bundles a tiny local page (`dist/index.html`) that asks for the Kanzhe
 server address once, stores it on the device, and then loads that server in the
 native window. This is deliberate: Next's standalone server output is not a
 static export, so `frontendDist` cannot point at `.next`. A packaged build that
@@ -11,7 +11,7 @@ hardcoded `http://localhost:3100` was unusable on any other machine.
 - **Dev:** `npm run tauri:dev` boots the web dev server (`:3100`) and opens the window.
 - **Packaged:** `npm run tauri:build` bundles the address screen; the user enters
   their hosted URL (e.g. `https://music.example.com`). The choice is saved in
-  `localStorage` and can be changed at any time from the **Jamio Music →
+  `localStorage` and can be changed at any time from the **Kanzhe Radio →
   تغییر آدرس سرور…** menu item. That native action navigates back to the bundled
   address editor with `?change=1`; edit mode suppresses the saved-address automatic
   redirect, so a stale or unreachable server cannot lock the user out of changing it.
@@ -71,7 +71,7 @@ The single `main` window opens centred at 1200×800 with a 900×640 minimum, and
 it is decorated, resizable, maximizable, minimizable and closable (these flags
 are declared explicitly in `tauri.conf.json` rather than left to defaults). The
 sidebar, player dock and top navigation are all web chrome — the desktop shell
-adds no layout of its own, so the approved Jamio design system applies to the
+adds no layout of its own, so the approved Kanzhe design system applies to the
 whole window and there is no second, divergent desktop look to keep in sync.
 The web app renders `dir`/`lang` from its locale cookie and restores the theme
 from `localStorage` before first paint (`apps/web/app/layout.tsx`), so the

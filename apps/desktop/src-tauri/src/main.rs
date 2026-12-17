@@ -97,7 +97,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let player_menu = Submenu::with_items(app, "پخش", true, &[&play_pause, &next, &prev, &quality])?;
     // macOS only allows submenus in the global menubar; the app submenu keeps
     // the address/quit actions reachable on every platform.
-    let app_menu = Submenu::with_items(app, "Jamio Music", true, &[&show_window, &change_server, &quit])?;
+    let app_menu = Submenu::with_items(app, "Kanzhe Radio", true, &[&show_window, &change_server, &quit])?;
     Menu::with_items(app, &[&app_menu, &player_menu])
 }
 
@@ -387,7 +387,7 @@ fn discord_worker(rx: Receiver<DiscordMessage>, client_id: String) {
                 "state": format!("در حال گوش دادن · {}", message.artist),
                 "assets": {
                     "large_image": "jamiomusic",
-                    "large_text": "Jamio Music"
+                    "large_text": "Kanzhe Radio"
                 }
             })
         } else {
@@ -521,5 +521,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error while running the Jamio Music desktop shell");
+        .expect("error while running the Kanzhe Radio desktop shell");
 }

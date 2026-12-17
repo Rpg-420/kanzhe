@@ -1,7 +1,7 @@
 [package]
-name = "jamio-desktop"
+name = "kanzhe-desktop"
 version = "0.1.0"
-description = "Jamio Music desktop shell"
+description = "Kanzhe Radio desktop shell"
 edition = "2021"
 
 [build-dependencies]
