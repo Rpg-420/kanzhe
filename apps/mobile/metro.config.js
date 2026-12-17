@@ -6,6 +6,17 @@ const projectRoot = __dirname;
 const workspaceRoot = path.resolve(projectRoot, '../..');
 
 const config = getDefaultConfig(projectRoot);
+
+// Metro loads asset plugins with a plain CommonJS `require()` from its own
+// install at the repo root, so Expo's bare `expo-asset/tools/hashAssetFiles`
+// only resolves when npm happens to hoist expo-asset there. In a clean CI
+// workspace it is nested under apps/mobile/node_modules and release bundling
+// dies with MODULE_NOT_FOUND. Pin it to the app-resolved absolute path.
+const assetPlugin = require.resolve('expo-asset/tools/hashAssetFiles', { paths: [projectRoot] });
+config.transformer.assetPlugins = (config.transformer.assetPlugins || []).map((plugin) =>
+  plugin === 'expo-asset/tools/hashAssetFiles' ? assetPlugin : plugin,
+);
+
 config.server = {
   ...config.server,
   unstable_serverRoot: projectRoot,
