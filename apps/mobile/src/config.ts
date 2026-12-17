@@ -141,7 +141,12 @@ export function trackStreamUrl(track: { id: string; streamUrl: string }): string
   const isPreview = track.id.startsWith('preview-');
   const isResolver = track.streamUrl.startsWith('/api/v1/discover/');
   if (activeStreamCdn) {
-    if (isPodcast || isResolver || isPreview) {
+    if (isResolver || isPreview) {
+      // Resolver routes carry a path/query the CDN edge rewrites, so play them
+      // from the API directly (the CDN would return 400).
+      return absoluteUrl(track.streamUrl);
+    }
+    if (isPodcast) {
       return track.streamUrl.startsWith('/') ? `${activeStreamCdn}${track.streamUrl}` : track.streamUrl;
     }
     return `${activeStreamCdn}/api/v1/stream/${encodeURIComponent(track.id)}`;

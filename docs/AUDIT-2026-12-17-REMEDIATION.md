@@ -102,3 +102,11 @@
 - **Caddy:** هدرهای امنیتی (X-Frame-Options + CSP Report-Only) به `deploy/caddy/music.caddy` هم اضافه شد؛ CSP عمداً همچنان Report-Only است تا پس از پایش لاگ مرورگر روی دامنهٔ اصلی enforcing شود.
 - **تأییدها:** E2E live روی build محلی + API + DB واقعی ۲/۲ سبز؛ `scripts/e2e-playback.sh` روی گوشی واقعی (SM-A705FN، نسخهٔ منتشرشده ۰.۹.۳۴) همه PASS؛ بازبینی UI وب (۲۰ مسیر دسکتاپ + ۹ مسیر موبایل + حالت واردشده + تعامل‌ها) و اپ (۵ صفحه) در `docs/UI-QA-2026-12-17.md` با ۴ اصلاح مستقیم (ورود بین‌صفحه‌ای، سرریز افقی، هدف لمسی، املای کارائوکه).
 - **باقی‌مانده‌های شناخته‌شده:** پوشش EN پوسته (~۲۵ رشتهٔ هدر/سایدبار/خانه)، بریدگی نوار افقی RTL «اخیراً پخش‌شده» در اپ، نبود CTA ورود در پروفایل/Wrapped خارج از حساب، enforcing نکردن CSP، و ساخت/نصب نشدن APK جدید از این درخت (تست گوشی روی نسخهٔ منتشرشدهٔ قبلی بود).
+
+## رفع فوری پس از دیپلوی (استریم ایمپورتهای Spotify/YouTube و CDN)
+
+علت: (۱) محدودیت نرخ ۳۰/دقیقه روی `/discover/yt-search-stream` و ۶۰/دقیقه روی `/discover/yt-stream` که پلیر برای هر پخش/retry صدا به آن‌ها می‌زند، و (۲) `claimYtSlot` در هندلر `yt-search-stream` که تا پایان کل استریم نگه داشته می‌شد (سقف ۶ هم‌زمان کل سرور) → ۴۲۹ برای پخش‌های بعدی. (۳) ریدایرکت ۳۰۲ `/stream/:id` به `/discover/yt-search-stream?q=…` که CDN جلوی پلیر query string را روی `/api/v1/discover/*` حذف می‌کرد → ۴۰۰. (۴) اپ موبایل URLهای resolver را هم از CDN می‌گرفت.
+
+اصلاحات: حذف rate-limit از دو مسیر استریم؛ اسلات yt-dlp فقط دور هر spawn (`resolveSearchMediaWithYtdlp`) و آزادسازی قبل از استریم؛ self-proxy کردن resolver داخل `/api/v1/stream/:id` (پاسخ ۲۰۶ مستقیم)؛ روت مسیرمحور `/api/v1/discover/yt-search/:q` + مایگریشن `20261217010000_path_yt_search_stream` برای تبدیل ردیف‌های موجود؛ وب برای ردیف‌های resolver مستقیم از API می‌خواند و اپ موبایل هم resolver/preview را بدون CDN می‌زند؛ تست `password-reset` برای انتظار audit پس از تایم‌اوت تلگرام پایدار شد.
+
+تأیید: پخش ترک SPOTIFY ایمپورت‌شده در مرورگر production (`readyState=4`, `currentTime` جلو می‌رود، ۲۰۶ مستقیم از origin و ۲۰۶ از CDN برای مسیر path-محور)، صفر ۴۲۹ در لاگ بعد از deploy.

@@ -94,7 +94,11 @@ export function resolveTrackSource(
   apiBase: string,
   options?: { variantId?: string | null; fallback?: boolean },
 ): string {
-  const streamBase = !options?.fallback && routing.streamCdnUrl ? routing.streamCdnUrl : apiBase;
+  // Resolver rows (/api/v1/discover/...) are proxied by our own /stream/:id and
+  // the CDN in front of the player rejects those responses in the browser; play
+  // them from the API origin instead. Direct-file rows keep the CDN.
+  const isResolverRow = typeof track.streamUrl === 'string' && track.streamUrl.startsWith('/api/v1/discover/');
+  const streamBase = !options?.fallback && routing.streamCdnUrl && !isResolverRow ? routing.streamCdnUrl : apiBase;
   if (options?.variantId) return streamProxyUrl(track.id, streamBase, options.variantId);
   if (routing.mode !== 'direct') return streamProxyUrl(track.id, streamBase);
   if (options?.fallback) return streamProxyUrl(track.id, apiBase);

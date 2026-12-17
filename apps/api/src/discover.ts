@@ -118,7 +118,7 @@ export const PREVIEW_ONLY_SOURCES = new Set(['DEEZER', 'ITUNES']);
 
 /** The stream URL we store for a track we cannot take audio from directly. */
 export function resolverStreamUrl(artist: string, title: string): string {
-  return `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(`${artist} - ${title}`.trim())}`;
+  return `/api/v1/discover/yt-search/${encodeURIComponent(`${artist} - ${title}`.trim())}`;
 }
 
 /**
@@ -965,7 +965,7 @@ export async function registerDiscoverRoutes(
           artist: t.artist,
           album: resolvedAlbumTitle,
           genre: t.genre,
-          streamUrl: `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(`${t.artist} - ${t.title}`)}`,
+          streamUrl: `/api/v1/discover/yt-search/${encodeURIComponent(`${t.artist} - ${t.title}`)}`,
           coverUrl: t.coverUrl ?? meta.coverUrl,
           duration: t.duration || 0,
           bitrate: 192,
@@ -1967,7 +1967,7 @@ export async function registerDiscoverRoutes(
         resolvedStream = true;
       } else if (!streamUrl && item.resolveUrl?.startsWith('ytsearch1:')) {
         const q = item.resolveUrl.slice('ytsearch1:'.length).trim();
-        streamUrl = `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(q)}`;
+        streamUrl = `/api/v1/discover/yt-search/${encodeURIComponent(q)}`;
         sourceNorm = 'YOUTUBE';
         resolvedStream = true;
       } else if (!streamUrl && item.resolveUrl) {
@@ -1987,7 +1987,7 @@ export async function registerDiscoverRoutes(
           return;
         }
       } else if (!streamUrl && sourceNorm === 'SPOTIFY') {
-        streamUrl = `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(`${artist} - ${title}`)}`;
+        streamUrl = `/api/v1/discover/yt-search/${encodeURIComponent(`${artist} - ${title}`)}`;
         resolvedStream = true;
       }
 
@@ -2025,7 +2025,7 @@ export async function registerDiscoverRoutes(
       }
 
       // Store permanent zero-disk proxy URL for YouTube tracks unless already routed via yt-search-stream / yt-stream
-      const alreadyRoutedYt = streamUrl.startsWith('/api/v1/discover/yt-search-stream') || streamUrl.startsWith('/api/v1/discover/yt-stream/');
+      const alreadyRoutedYt = streamUrl.startsWith('/api/v1/discover/yt-search-stream') || streamUrl.startsWith('/api/v1/discover/yt-search/') || streamUrl.startsWith('/api/v1/discover/yt-stream/');
       const rawYtId = sourceNorm === 'YOUTUBE' && !alreadyRoutedYt
         ? (item.resolveUrl?.match(/[?&]v=([A-Za-z0-9_-]+)/)?.[1] ?? item.id?.replace(/^yt-/, ''))
         : undefined;
@@ -2459,20 +2459,21 @@ export async function registerDiscoverRoutes(
    * where YouTube answers a search and then refuses the audio ("confirm you're
    * not a bot"), which is why it is tried again after a YouTube stream fails.
    */
-  async function serveFallback(query: string, key: string, req: { headers: Record<string, unknown> }, reply: any): Promise<boolean> {
+  async function serveFallback(query: string, key: string, req: { headers: Record<string, unknown> }, reply: any, ip: string): Promise<boolean> {
     const [scFirst, persianHits, saavnRes] = await Promise.all([
-      resolveSearchMediaWithYtdlp(query, 'scsearch1').catch(() => null),
+      withYtSlot(ip, () => resolveSearchMediaWithYtdlp(query, 'scsearch1').catch(() => null), { waitMs: 20_000 }),
       searchPersianWordpressSites(query, 2).catch(() => []),
       searchJioSaavnRaw(query),
     ]);
     // "artist - title" on SoundCloud often matches only DRM-protected or 30-second
     // preview uploads, which the resolver refuses. The bare title usually has a
     // full upload, and a retry is far cheaper than a 404 the user hears as silence.
-    let scResolved = scFirst;
+    let scResolved = scFirst === 'rate-limited' ? null : scFirst;
     if (!scResolved) {
       const bare = query.split(' - ').slice(1).join(' - ').trim();
       if (bare && bare !== query) {
-        scResolved = await resolveSearchMediaWithYtdlp(bare, 'scsearch1').catch(() => null);
+        const retried = await withYtSlot(ip, () => resolveSearchMediaWithYtdlp(bare, 'scsearch1').catch(() => null), { waitMs: 15_000 });
+        scResolved = retried === 'rate-limited' ? null : retried;
       }
     }
 
@@ -2637,7 +2638,7 @@ export async function registerDiscoverRoutes(
     return true;
   }
 
-  app.get('/api/v1/discover/yt-stream/:videoId', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+  app.get('/api/v1/discover/yt-stream/:videoId', async (req, reply) => {
     const { videoId } = req.params as { videoId: string };
     const cleanId = videoId.replace(/[^A-Za-z0-9_-]/g, '');
     if (!cleanId || cleanId.length < 5 || cleanId.length > 20) {
@@ -2655,18 +2656,16 @@ export async function registerDiscoverRoutes(
     return reply;
   });
 
-  app.get('/api/v1/discover/yt-search-stream', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
-    const { q, download, filename } = (req.query ?? {}) as { q?: string; download?: string; filename?: string };
-    const query = typeof q === 'string' ? q.trim() : '';
+  // Shared by the legacy ?q= form and the path form /yt-search/:q. New rows use
+  // the path form because the CDN strips query strings on /api/v1/discover/*.
+  async function serveYtSearchStream(req: any, reply: any, rawQuery: unknown, download?: unknown, filename?: unknown) {
+    const query = typeof rawQuery === 'string' ? rawQuery.trim() : '';
     if (!query) return reply.code(400).send({ error: 'missing q' });
     if (download === '1') {
       const base = (typeof filename === 'string' && filename.trim() ? filename.trim() : `${query} (Kanzhe.ir)`).replace(/[/\\:*?"<>|\r\n]+/g, ' ');
       const ascii = base.replace(/[^\x20-\x7E]/g, '_').replace(/["\\]+/g, '_').trim() || 'track-Kanzhe.ir';
       reply.header('content-disposition', `attachment; filename="${ascii}.mp3"; filename*=UTF-8''${encodeURIComponent(`${base}.mp3`)}`);
     }
-    if (!claimYtSlot(req.ip)) return reply.code(429).send({ error: 'درخواست‌های استریم بیش از حد مجاز است.' });
-    try {
-
     const key = query.toLowerCase();
     const nowMs = Date.now();
     // A resolved YouTube track is a stable file, so cache the BYTES against the
@@ -2753,7 +2752,8 @@ export async function registerDiscoverRoutes(
     const attemptedYouTube = !videoId && !youTubeCoolingDown();
     if (attemptedYouTube) {
       // 1. Try YouTube single-pass ytsearch1
-      const ytResolved = await resolveSearchMediaWithYtdlp(`${query} official audio`, 'ytsearch1').catch(() => null);
+      const slotResult = await withYtSlot(req.ip, () => resolveSearchMediaWithYtdlp(`${query} official audio`, 'ytsearch1').catch(() => null), { waitMs: 20_000 });
+      const ytResolved = slotResult === 'rate-limited' ? null : slotResult;
       if (ytResolved?.externalId && ytResolved.streamUrl) {
         videoId = ytResolved.externalId;
         cacheSet(ytSearchIdCache, key, videoId);
@@ -2767,7 +2767,17 @@ export async function registerDiscoverRoutes(
     // sources instead of ending the request with a 502 — SoundCloud had this
     // exact track while the YouTube path was blocked.
     if (videoId) {
-      if (await proxyYouTubeVideoStream(videoId, req as unknown as { headers: Record<string, unknown> }, reply)) {
+      const proxied = await proxyYouTubeVideoStream(
+        videoId,
+        req as unknown as { headers: Record<string, unknown> },
+        reply,
+        () => claimYtSlot(req.ip),
+        () => releaseYtSlot(req.ip),
+      );
+      if (proxied === 'rate-limited') {
+        return reply.code(429).send({ error: 'درخواست‌های استریم بیش از حد مجاز است.' });
+      }
+      if (proxied) {
         noteYouTubeSuccess();
         return reply;
       }
@@ -2779,11 +2789,20 @@ export async function registerDiscoverRoutes(
       // same wall one step earlier — the search is what costs the 10-20 s.
       noteYouTubeRefusal();
     }
-    if (await serveFallback(query, key, req as unknown as { headers: Record<string, unknown> }, reply)) return reply;
+    if (await serveFallback(query, key, req as unknown as { headers: Record<string, unknown> }, reply, req.ip)) return reply;
     return reply.code(404).send({ error: 'استریم یافت نشد' });
-    } finally {
-      releaseYtSlot(req.ip);
-    }
+  }
+
+  // Legacy query-string form (old APKs and bookmarked URLs).
+  app.get('/api/v1/discover/yt-search-stream', async (req, reply) => {
+    const { q, download, filename } = (req.query ?? {}) as { q?: string; download?: string; filename?: string };
+    return serveYtSearchStream(req, reply, q, download, filename);
+  });
+
+  // Path form: no query string, survives the CDN in front of the player.
+  app.get('/api/v1/discover/yt-search/:q', async (req, reply) => {
+    const { q } = req.params as { q: string };
+    return serveYtSearchStream(req, reply, q);
   });
 
   /**
@@ -2820,7 +2839,7 @@ export async function registerDiscoverRoutes(
           artist: t.artist,
           duration: t.duration || 0,
           coverUrl: t.coverUrl || entity.coverUrl,
-          streamUrl: `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(`${t.artist} - ${t.title}`)}`,
+          streamUrl: `/api/v1/discover/yt-search/${encodeURIComponent(`${t.artist} - ${t.title}`)}`,
           source: 'SPOTIFY',
         });
       }
@@ -2842,7 +2861,7 @@ export async function registerDiscoverRoutes(
           duration: e.duration ?? 0,
           coverUrl: e.coverUrl,
           streamUrl: isSoundCloud
-            ? `/api/v1/discover/yt-search-stream?q=${encodeURIComponent(`${entryArtist} - ${entryTitle}`)}`
+            ? `/api/v1/discover/yt-search/${encodeURIComponent(`${entryArtist} - ${entryTitle}`)}`
             : `/api/v1/discover/yt-stream/${encodeURIComponent(e.id)}`,
           source: isSoundCloud ? 'SOUNDCLOUD' : 'YOUTUBE',
         });

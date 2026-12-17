@@ -90,7 +90,7 @@ test('preview-only providers are swapped for the resolver', () => {
   assert.ok(PREVIEW_ONLY_SOURCES.has('DEEZER'));
   assert.ok(PREVIEW_ONLY_SOURCES.has('ITUNES'));
   const url = resolverStreamUrl('BTS', 'SWIM');
-  assert.match(url, /^\/api\/v1\/discover\/yt-search-stream\?q=/);
+  assert.match(url, /^\/api\/v1\/discover\/yt-search\//);
   assert.ok(decodeURIComponent(url).includes('BTS - SWIM'));
 });
 

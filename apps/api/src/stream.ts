@@ -468,11 +468,38 @@ export function registerStreamRoutes(app: FastifyInstance) {
     // client to it is what lets `/stream/:id` play a chart row whose audio is
     // resolved on demand. Only allow our known discover resolver routes.
     if (url.startsWith('/api/v1/discover/')) {
+      let target = url;
       if (wantsDownload && downloadBasename) {
         const sep = url.includes('?') ? '&' : '?';
-        return reply.redirect(`${url}${sep}download=1&filename=${encodeURIComponent(downloadBasename)}`, 302);
+        target = `${url}${sep}download=1&filename=${encodeURIComponent(downloadBasename)}`;
       }
-      return reply.redirect(url, 302);
+      // Proxy the resolver through this process instead of redirecting the
+      // client to it. The CDN in front of the player drops query strings on
+      // /api/v1/discover/*, so a 302 to a ?q=… resolver returned 400/429 for
+      // every imported Spotify/YouTube row; keeping the hop server-side means
+      // the public URL stays /api/v1/stream/:id with no query.
+      const port = Number(process.env.PORT ?? 4001);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 90_000);
+      try {
+        const headers: Record<string, string> = { accept: '*/*' };
+        if (typeof req.headers.range === 'string') headers.range = req.headers.range;
+        const upstream = await fetch(`http://127.0.0.1:${port}${target}`, { headers, signal: controller.signal });
+        clearTimeout(timer);
+        if (!upstream.ok && upstream.status !== 206) {
+          await upstream.body?.cancel().catch(() => undefined);
+          return reply.code(upstream.status === 404 ? 404 : 502).send({ error: 'resolver unavailable' });
+        }
+        reply.code(upstream.status);
+        for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition']) {
+          const value = upstream.headers.get(h);
+          if (value) reply.header(h, value);
+        }
+        return reply.send(upstream.body);
+      } catch {
+        clearTimeout(timer);
+        return reply.code(502).send({ error: 'resolver unavailable' });
+      }
     }
     if (url.startsWith('/')) return reply.code(403).send({ error: 'untrusted stream target' });
 

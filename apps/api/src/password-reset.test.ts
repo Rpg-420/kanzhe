@@ -206,7 +206,8 @@ test('forgot keeps exactly one live code with a 15 minute validity', async () =>
   // which of the two happened instead of pretending the message went out.
   // Delivery and its audit run off the request path, so wait briefly for it.
   let audit = null;
-  for (let i = 0; i < 40 && !audit; i += 1) {
+  // Telegram fetch can take up to its 5s timeout before the background audit row lands.
+  for (let i = 0; i < 130 && !audit; i += 1) {
     audit = await prisma.auditLog.findFirst({
       where: {
         targetId: userId,

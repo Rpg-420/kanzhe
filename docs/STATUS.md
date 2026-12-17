@@ -11,9 +11,9 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | ------------------ | ----- |
 | Workspaces         | 9     |
 | Test files         | 119   |
-| API routes         | 301   |
+| API routes         | 302   |
 | Route source files | 58    |
-| Migrations         | 31    |
+| Migrations         | 32    |
 | Env var names      | 80    |
 | i18n keys (fa)     | 879   |
 | i18n keys (en)     | 879   |
@@ -202,7 +202,7 @@ Tests outside any workspace:
 
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 301 route(s)
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 302 route(s)
 across 58 file(s).
 
 | Source file                         | Method | Path                                              |
@@ -317,6 +317,7 @@ across 58 file(s).
 | `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/telegram-sources`               |
 | `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/tracks`                         |
 | `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/yt-search-stream`               |
+| `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/yt-search/:q`                   |
 | `apps/api/src/discover.ts`          | GET    | `/api/v1/discover/yt-stream/:videoId`             |
 | `apps/api/src/downloads.ts`         | POST   | `/api/v1/admin/downloads/:id/retry`               |
 | `apps/api/src/downloads.ts`         | POST   | `/api/v1/admin/downloads/fulfil`                  |
@@ -546,6 +547,7 @@ across 58 file(s).
 | `20261214030000_backfill_cursors_per_pass`        | 17    | One rotation cursor per backfill pass. A single shared "backfillAt" column was rewritten by every pass (covers, lyrics, warm), so each run reset the other two passes' position and a large catalogue rotated in circles instead of advancing. Existing values are copied into all three so nothing restarts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `20261214041500_ingest_job_heartbeat`             | 9     | The sourcer's stale-run watchdog used createdAt, which never moves during a run: a long, alive crawl looked crashed after 15 minutes. The run now heartbeats this column (Prisma @updatedAt), so the watchdog can tell the two apart. Existing rows start from their createdAt; no DB default afterwards, because Prisma writes the value on every update.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `20261217000000_user_github_id`                   | 17    | GitHub identity column + TOTP replay step (2026-12-17). `User.githubId` lets the GitHub callback match an account by provider subject (pre-hijack guard) before ever looking at email. `User.totpLastStep` records the last accepted TOTP time step so a code cannot be replayed inside its validity window. Both are nullable; existing rows are unaffected. Every statement is guarded so this is a no-op over a `prisma db push` baseline, matching the migration convention in 20261129000000_user_identity.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `20261217010000_path_yt_search_stream`            | 8     | Resolver rows stored `/api/v1/discover/yt-search-stream?q=<enc>`; the CDN in front of the player drops query strings for /api/v1/discover/*, so imported Spotify/YouTube rows silently failed (400) through it. Move them to the path-based resolver added in discover.ts (the legacy route stays for old URLs).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ## Environment variables
 
@@ -616,7 +618,7 @@ in `apps/api/prisma`.
 | `NEXT_PUBLIC_WEB_URL`             | —            | code-only             | `apps/api/src/lib/origin.ts`, `apps/api/src/oauth.ts`                                                                                                                                                                                                 |
 | `NODE_ENV`                        | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/lib/origin.ts`, `apps/api/src/server.ts`, `apps/api/src/telegram.ts`                                                                                                                                     |
 | `NODE_TEST_CONTEXT`               | —            | code-only             | `apps/api/src/db.ts`, `apps/api/src/server.ts`                                                                                                                                                                                                        |
-| `PORT`                            | active       | documented            | `apps/api/src/admin-ops.ts`, `apps/api/src/routes.ts`, `apps/api/src/server.ts`, `apps/api/src/stream-patrol.ts`, `apps/api/src/warm-queue.ts`                                                                                                        |
+| `PORT`                            | active       | documented            | `apps/api/src/admin-ops.ts`, `apps/api/src/routes.ts`, `apps/api/src/server.ts`, `apps/api/src/stream-patrol.ts`, `apps/api/src/stream.ts`, `apps/api/src/warm-queue.ts`                                                                              |
 | `PUBLIC_ORIGIN`                   | commented    | documented (optional) | `apps/api/src/lib/origin.ts`, `apps/api/src/oauth.ts`, `apps/api/src/telegram.ts`                                                                                                                                                                     |
 | `SMOKE_ALLOW_AUDIT_PURGE`         | commented    | documented (optional) | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                      |
 | `SMOKE_ALLOW_LIVE`                | commented    | documented (optional) | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                      |

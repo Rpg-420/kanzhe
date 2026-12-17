@@ -22,7 +22,7 @@ test('deezer rows are built from the resolver, never from the preview clip', () 
   assert.equal(row.duration, 210);
   assert.equal(row.coverUrl, 'https://img/big.jpg');
   assert.equal(row.albumTitle, 'Alb');
-  assert.match(row.streamUrl, /\/discover\/yt-search-stream\?q=/, 'audio comes from our resolver');
+  assert.match(row.streamUrl, /\/discover\/yt-search(?:-stream\?q=|\/)/, 'audio comes from our resolver');
   assert.ok(!/dzcdn|preview/i.test(row.streamUrl), 'a Deezer preview URL must never be stored');
   assert.equal(row.sourceId, 'deezer-chart-123');
 });
