@@ -71,7 +71,11 @@ test('register → create playlist → share → 404 → sign out, against the l
     await registerForm.getByRole('button').click();
 
     // Logged in: the header shows the name + sign-out, the auth card is gone.
-    await expect(page.getByText(account.displayName, { exact: true })).toBeVisible();
+    // The home page's own account strip also prints the name, so scope this to
+    // the site header; a page-wide exact-text match is a strict-mode race.
+    await expect(
+      page.locator('header.jm-top-header').getByText(account.displayName, { exact: true }),
+    ).toBeVisible();
     await expect(page.getByRole('button', { name: /خروج|Sign out/ })).toBeVisible();
     await expect(registerForm).toBeHidden();
     await expect(page).toHaveURL(new RegExp(`^${WEB}/?`));
