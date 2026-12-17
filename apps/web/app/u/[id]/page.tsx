@@ -287,7 +287,7 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
                       <span className="jm-row-title">{p.title}</span>
                       <span className="jm-row-sub">{num(p._count?.items ?? p.items.length)} {tr('analyticsTracks')}</span>
                     </button>
-                    <Link href={`/playlist/${p.id}`} className="jm-ctl">مشاهده</Link>
+                    <Link href={`/playlist/${p.id}`} className="jm-ctl">{tr('viewAction')}</Link>
                   </li>
                 ))}
               </ul>
@@ -317,7 +317,7 @@ export default function UserProfilePage({ params }: { params: Promise<{ id: stri
                         </span>
                         <span className="jm-row-sub">{t.track.artistName}</span>
                       </button>
-                      <span className="jm-row-plays">{num(t.plays)} پخش</span>
+                      <span className="jm-row-plays">{tr('playsCount', { n: num(t.plays) })}</span>
                       <button
                         type="button"
                         className="jm-ctl jm-ctl-icon"

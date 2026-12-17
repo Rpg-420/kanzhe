@@ -16,10 +16,10 @@ export function SiteFooter() {
   }
 
   const socials = [
-    { key: 'telegram', label: 'تلگرام', href: b.socialLinks.telegram },
-    { key: 'instagram', label: 'اینستاگرام', href: b.socialLinks.instagram },
-    { key: 'github', label: 'گیت‌هاب', href: b.socialLinks.github },
-    { key: 'website', label: 'وب‌سایت', href: b.socialLinks.website },
+    { key: 'telegram', label: tr('socialTelegram'), href: b.socialLinks.telegram },
+    { key: 'instagram', label: tr('socialInstagram'), href: b.socialLinks.instagram },
+    { key: 'github', label: tr('socialGithub'), href: b.socialLinks.github },
+    { key: 'website', label: tr('socialWebsite'), href: b.socialLinks.website },
   ].filter((s) => Boolean(s.href));
 
   return (
@@ -43,9 +43,9 @@ export function SiteFooter() {
         {b.footerText ? ` · ${b.footerText}` : ''}
       </div>
       <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Link href="/archive" style={{ color: 'var(--muted)' }}>آرشیو</Link>
-        <Link href="/albums" style={{ color: 'var(--muted)' }}>آلبوم‌ها</Link>
-        <Link href="/karaoke" style={{ color: 'var(--muted)' }}>کارائوکه</Link>
+        <Link href="/archive" style={{ color: 'var(--muted)' }}>{tr('topNavArchive')}</Link>
+        <Link href="/albums" style={{ color: 'var(--muted)' }}>{tr('topNavAlbums')}</Link>
+        <Link href="/karaoke" style={{ color: 'var(--muted)' }}>{tr('navKaraoke')}</Link>
         <a
           href="https://kanzhe.ir/downloads/jamio-mobile.apk"
           style={{

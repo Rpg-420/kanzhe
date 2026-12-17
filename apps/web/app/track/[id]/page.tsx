@@ -229,8 +229,8 @@ export default function TrackPage() {
       {relatedTracks.length > 0 && (
         <section style={{ ...card, marginTop: 16 }}>
           <div className="jm-section-head">
-            <h2>سایر آثار {track.artistName}</h2>
-            <span className="jm-section-count">{num(relatedTracks.length)} ترک</span>
+            <h2>{tr('trackOtherArtist', { artist: track.artistName })}</h2>
+            <span className="jm-section-count">{tr('archiveTrackCount', { n: num(relatedTracks.length) })}</span>
           </div>
           <ul className="jm-list">
             {relatedTracks.map((rel) => {
@@ -257,7 +257,7 @@ export default function TrackPage() {
                     >
                       <IconPlay size={16} />
                     </button>
-                    <Link href={`/track/${rel.id}`} className="jm-ctl">جزئیات</Link>
+                    <Link href={`/track/${rel.id}`} className="jm-ctl">{tr('archiveDetails')}</Link>
                   </span>
                 </li>
               );

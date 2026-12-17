@@ -192,7 +192,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
               <span>{data.artist.name}</span>
               {data.artist.verified && (
                 <span style={{ fontSize: 12, background: 'var(--accent)', color: 'var(--on-accent)', padding: '2px 8px', borderRadius: 999 }}>
-                  ✓ تاییدشده
+                  ✓ {tr('artistVerified')}
                 </span>
               )}
             </h1>
@@ -229,8 +229,8 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
           {artistAlbums.length > 0 && (
             <section style={{ ...surface, marginBottom: 20 }}>
               <div className="jm-section-head">
-                <h2>آلبوم‌ها</h2>
-                <span className="jm-section-count">{num(artistAlbums.length)} آلبوم</span>
+                <h2>{tr('topNavAlbums')}</h2>
+                <span className="jm-section-count">{tr('albumsCount', { n: num(artistAlbums.length) })}</span>
               </div>
               <div className="jm-rail-scroll">
                 {artistAlbums.map((alb) => (
@@ -252,7 +252,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
                       {alb.title}
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                      {num(alb.count)} قطعه{alb.releaseYear ? ` · ${num(alb.releaseYear)}` : ''}
+                      {tr('albumsTrackCount', { n: num(alb.count) })}{alb.releaseYear ? ` · ${num(alb.releaseYear)}` : ''}
                     </div>
                   </Link>
                 ))}
@@ -261,7 +261,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
           )}
 
           <div className="jm-tbar">
-            <span className="jm-tbar-label">ترتیب:</span>
+            <span className="jm-tbar-label">{tr('archiveSortLabel')}</span>
             <button
               type="button"
               onClick={() => setSort('recent')}
@@ -321,7 +321,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
                     >
                       <IconList size={16} />
                     </button>
-                    <Link href={`/track/${encodeURIComponent(track.id)}`} className="jm-ctl">جزئیات</Link>
+                    <Link href={`/track/${encodeURIComponent(track.id)}`} className="jm-ctl">{tr('archiveDetails')}</Link>
                   </span>
                 </li>
               );
@@ -339,7 +339,7 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
 
           {data.similarArtists && data.similarArtists.length > 0 && (
             <section style={{ ...surface, marginTop: 28 }}>
-              <h2 style={{ fontSize: 16, margin: '0 0 12px' }}>هنرمندان هم‌سبک و پیشنهادی</h2>
+              <h2 style={{ fontSize: 16, margin: '0 0 12px' }}>{tr('artistSimilar')}</h2>
               <div style={{ display: 'flex', gap: 14, overflowX: 'auto', paddingBottom: 6 }}>
                 {data.similarArtists.map((sim) => (
                   <Link

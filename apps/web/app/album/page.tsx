@@ -73,11 +73,7 @@ function AlbumDetailContent() {
       const url = streamProxyUrl(t.id, API);
       worker.postMessage({ type: 'jm-pin', url });
     }
-    setAlbumNotice(
-      locale === 'fa'
-        ? `${num(tracks.length)} قطعه آلبوم برای پخش آفلاین در کش ارسال شد.`
-        : `${num(tracks.length)} album tracks were sent for offline caching.`,
-    );
+    setAlbumNotice(tr('albumOfflineQueued', { n: num(tracks.length) }));
   };
 
   const enqueueAlbum = () => {
@@ -86,8 +82,8 @@ function AlbumDetailContent() {
       if (player.enqueue(t)) added += 1;
     }
     setAlbumNotice(added > 0
-      ? (locale === 'fa' ? `${num(added)} قطعه به صف پخش اضافه شد.` : `${num(added)} tracks were added to the queue.`)
-      : (locale === 'fa' ? 'همه قطعات آلبوم از قبل در صف هستند.' : 'All album tracks are already in the queue.'));
+      ? tr('albumAddedToQueue', { n: num(added) })
+      : tr('albumAllQueued'));
   };
 
   return (
@@ -95,16 +91,16 @@ function AlbumDetailContent() {
       <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
         <div style={{ display: 'flex', gap: 8 }}>
           <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
-          <Link href="/albums" className="jm-ctl">همه آلبوم‌ها</Link>
+          <Link href="/albums" className="jm-ctl">{tr('albumsAll')}</Link>
         </div>
         <LocaleToggle style={btnGhost} />
       </div>
 
       {!title && (
         <div className="jm-empty" style={{ marginTop: 20 }}>
-          <strong>عنوان آلبوم مشخص نشده</strong>
-          <p>این صفحه از لینک آلبوم باز می‌شود؛ از فهرست آلبوم‌ها یکی را انتخاب کن.</p>
-          <Link href="/albums" className="jm-ctl">همه آلبوم‌ها</Link>
+          <strong>{tr('albumMissingTitle')}</strong>
+          <p>{tr('albumMissingHint')}</p>
+          <Link href="/albums" className="jm-ctl">{tr('albumsAll')}</Link>
         </div>
       )}
       {status === 'loading' && title && (
@@ -129,7 +125,7 @@ function AlbumDetailContent() {
               className="jm-detail-art"
             />
             <div className="jm-detail-main">
-              <p className="jm-detail-kicker">آلبوم</p>
+              <p className="jm-detail-kicker">{tr('fieldAlbum')}</p>
               <h1 className="jm-detail-title">{album.albumTitle}</h1>
               <p className="jm-detail-meta">
                 {album.artistId ? (
@@ -140,7 +136,7 @@ function AlbumDetailContent() {
                   <span>{album.artistName}</span>
                 )}
                 {' · '}
-                {num(album.trackCount)} قطعه
+                {tr('albumsTrackCount', { n: num(album.trackCount) })}
                 {album.releaseYear ? ` · ${num(album.releaseYear)}` : ''}
                 {album.genre ? ` · ${album.genre}` : ''}
                 {album.totalDuration > 0 ? ` · ${formatDuration(album.totalDuration, locale)}` : ''}
@@ -153,7 +149,7 @@ function AlbumDetailContent() {
                   disabled={tracks.length === 0}
                   onClick={() => tracks[0] && player.playTrack(tracks[0], tracks)}
                 >
-                  <IconPlay size={16} /> پخش آلبوم
+                  <IconPlay size={16} /> {tr('albumPlay')}
                 </button>
                 <button
                   type="button"
@@ -161,7 +157,7 @@ function AlbumDetailContent() {
                   disabled={tracks.length === 0}
                   onClick={enqueueAlbum}
                 >
-                  <IconList size={15} /> افزودن به صف
+                  <IconList size={15} /> {tr('queueAddAction')}
                 </button>
                 <button
                   type="button"
@@ -169,7 +165,7 @@ function AlbumDetailContent() {
                   disabled={tracks.length === 0}
                   onClick={() => void pinAlbumOffline()}
                 >
-                  <IconPin size={15} /> ذخیره آفلاین آلبوم
+                  <IconPin size={15} /> {tr('albumPinOffline')}
                 </button>
               </div>
               {albumNotice && (
@@ -182,8 +178,8 @@ function AlbumDetailContent() {
 
           <section style={surface}>
             <div className="jm-section-head">
-              <h2>قطعات آلبوم</h2>
-              <span className="jm-section-count">{num(tracks.length)} قطعه</span>
+              <h2>{tr('albumTracksHeading')}</h2>
+              <span className="jm-section-count">{tr('albumsTrackCount', { n: num(tracks.length) })}</span>
             </div>
             <ol className="jm-list">
               {tracks.map((track, idx) => {
@@ -228,7 +224,7 @@ function AlbumDetailContent() {
                       >
                         <IconList size={16} />
                       </button>
-                      <Link href={`/track/${encodeURIComponent(track.id)}`} className="jm-ctl">جزئیات</Link>
+                      <Link href={`/track/${encodeURIComponent(track.id)}`} className="jm-ctl">{tr('archiveDetails')}</Link>
                     </span>
                   </li>
                 );
