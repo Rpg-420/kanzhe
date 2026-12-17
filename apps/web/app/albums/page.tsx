@@ -37,11 +37,11 @@ export default function AlbumsDirectoryPage() {
     <main id="main" className="jm-page">
       <header className="jm-page-head">
         <div>
-          <h1 className="jm-page-title">آلبوم‌ها</h1>
-          <p className="jm-page-sub">مجموعه آلبوم‌های گردآوری‌شده بر اساس هنرمند</p>
+          <h1 className="jm-page-title">{tr('topNavAlbums')}</h1>
+          <p className="jm-page-sub">{tr('albumsSubtitle')}</p>
         </div>
         <span className="jm-page-actions">
-          <Link href="/archive" className="jm-ctl">آرشیو</Link>
+          <Link href="/archive" className="jm-ctl">{tr('topNavArchive')}</Link>
           <LocaleToggle style={btnGhost} />
           <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
         </span>
@@ -52,16 +52,16 @@ export default function AlbumsDirectoryPage() {
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="جست‌وجوی نام آلبوم یا هنرمند..."
-          aria-label="جست‌وجوی آلبوم"
+          placeholder={tr('albumsSearchPlaceholder')}
+          aria-label={tr('albumsSearchLabel')}
           className="jm-tbar-field"
           style={{ ...field, width: '100%' }}
         />
       </div>
 
       <div className="jm-section-head">
-        <h2>همهٔ آلبوم‌ها</h2>
-        <span className="jm-section-count">{num(albums.length)} آلبوم</span>
+        <h2>{tr('albumsAll')}</h2>
+        <span className="jm-section-count">{tr('albumsCount', { n: num(albums.length) })}</span>
       </div>
 
       {status === 'loading' && (
@@ -76,8 +76,8 @@ export default function AlbumsDirectoryPage() {
       {status === 'ok' && (
         albums.length === 0 ? (
           <div className="jm-empty">
-            <strong>هنوز آلبومی ثبت نشده</strong>
-            <p>با افزودن ترک از پنل مدیریت، آلبوم‌ها خودبه‌خود این‌جا دسته‌بندی می‌شوند.</p>
+            <strong>{tr('albumsEmptyTitle')}</strong>
+            <p>{tr('albumsEmptyHint')}</p>
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 14 }}>
@@ -104,7 +104,7 @@ export default function AlbumsDirectoryPage() {
                   {album.artistName}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                  {num(album.trackCount)} قطعه
+                  {tr('albumsTrackCount', { n: num(album.trackCount) })}
                   {album.releaseYear ? ` · ${num(album.releaseYear)}` : ''}
                   {album.totalDuration > 0 ? ` · ${formatDuration(album.totalDuration, locale)}` : ''}
                 </div>

@@ -72,11 +72,11 @@ export default function ArchivePage() {
     <main id="main" className="jm-page">
       <header className="jm-page-head">
         <div>
-          <h1 className="jm-page-title">آرشیو جامع موسیقی</h1>
-          <p className="jm-page-sub">مرور و فیلتر آثار بر اساس سبک، سال انتشار و منبع</p>
+          <h1 className="jm-page-title">{tr('navArchiveMusic')}</h1>
+          <p className="jm-page-sub">{tr('archiveSubtitle')}</p>
         </div>
         <span className="jm-page-actions">
-          <Link href="/albums" className="jm-ctl">آلبوم‌ها</Link>
+          <Link href="/albums" className="jm-ctl">{tr('topNavAlbums')}</Link>
           <LocaleToggle style={ghost} />
           <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
         </span>
@@ -88,12 +88,12 @@ export default function ArchivePage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="جست‌وجو در عنوان، خواننده یا آلبوم..."
-            aria-label="جست‌وجو در آرشیو"
+            placeholder={tr('archiveSearchPlaceholder')}
+            aria-label={tr('archiveSearchLabel')}
             className="jm-tbar-field"
             style={input}
           />
-          <span className="jm-tbar-label">ترتیب:</span>
+          <span className="jm-tbar-label">{tr('archiveSortLabel')}</span>
           <button type="button" onClick={() => setSort('recent')} aria-pressed={sort === 'recent'} className="jm-ctl">
             {tr('sortRecent')}
           </button>
@@ -107,14 +107,14 @@ export default function ArchivePage() {
               onClick={() => { setGenre(''); setYear(''); setSource(''); setSearch(''); }}
               className="jm-ctl"
             >
-              پاک کردن فیلترها
+              {tr('archiveClearFilters')}
             </button>
           )}
         </div>
 
         {facets && facets.genres.length > 0 && (
           <div style={{ marginBottom: 10 }}>
-            <div className="jm-section-count" style={{ marginBottom: 6 }}>ژانرها</div>
+            <div className="jm-section-count" style={{ marginBottom: 6 }}>{tr('archiveGenres')}</div>
             <div className="jm-chips">
               {facets.genres.map((g) => (
                 <button
@@ -133,7 +133,7 @@ export default function ArchivePage() {
 
         {facets && facets.years.length > 0 && (
           <div style={{ marginBottom: 10 }}>
-            <div className="jm-section-count" style={{ marginBottom: 6 }}>سال انتشار</div>
+            <div className="jm-section-count" style={{ marginBottom: 6 }}>{tr('archiveReleaseYear')}</div>
             <div className="jm-chips">
               {facets.years.map((y) => (
                 <button
@@ -152,7 +152,7 @@ export default function ArchivePage() {
 
         {facets && facets.sources.length > 0 && (
           <div>
-            <div className="jm-section-count" style={{ marginBottom: 6 }}>منابع</div>
+            <div className="jm-section-count" style={{ marginBottom: 6 }}>{tr('archiveSources')}</div>
             <div className="jm-chips">
               {facets.sources.map((src) => (
                 <button
@@ -182,8 +182,8 @@ export default function ArchivePage() {
       {status === 'ok' && data && (
         <section style={card}>
           <div className="jm-section-head">
-            <h2>نتایج آرشیو</h2>
-            <span className="jm-section-count">{num(data.total)} ترک</span>
+            <h2>{tr('archiveResults')}</h2>
+            <span className="jm-section-count">{tr('archiveTrackCount', { n: num(data.total) })}</span>
             {tracks.length > 0 && (
               <button type="button" className="jm-section-more" onClick={() => player.playTrack(tracks[0]!, tracks)}>
                 <IconPlay size={15} /> {tr('playAll')}
@@ -192,7 +192,7 @@ export default function ArchivePage() {
           </div>
 
           {tracks.length === 0 ? (
-            <p style={{ color: 'var(--muted)', margin: 0 }}>ترکی با این فیلترها یافت نشد.</p>
+            <p style={{ color: 'var(--muted)', margin: 0 }}>{tr('archiveEmptyFiltered')}</p>
           ) : (
             <>
             <ul className="jm-list">
@@ -240,7 +240,7 @@ export default function ArchivePage() {
                     >
                       <IconList size={16} />
                     </button>
-                    <Link href={`/track/${encodeURIComponent(track.id)}`} className="jm-ctl">جزئیات</Link>
+                    <Link href={`/track/${encodeURIComponent(track.id)}`} className="jm-ctl">{tr('archiveDetails')}</Link>
                   </span>
                 </li>
               );})}
@@ -253,10 +253,10 @@ export default function ArchivePage() {
                   disabled={page === 0}
                   onClick={() => setPage((p) => Math.max(0, p - 1))}
                 >
-                  قبلی
+                  {tr('previous')}
                 </button>
                 <span className="jm-tbar-label">
-                  صفحهٔ {num(page + 1)} از {num(Math.max(1, Math.ceil(data.total / PAGE_SIZE)))}
+                  {tr('archivePageOf', { page: num(page + 1), total: num(Math.max(1, Math.ceil(data.total / PAGE_SIZE))) })}
                 </span>
                 <button
                   type="button"
@@ -264,7 +264,7 @@ export default function ArchivePage() {
                   disabled={tracks.length + page * PAGE_SIZE >= data.total}
                   onClick={() => setPage((p) => p + 1)}
                 >
-                  بعدی
+                  {tr('next')}
                 </button>
               </div>
             )}
