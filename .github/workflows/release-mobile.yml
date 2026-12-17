@@ -44,6 +44,14 @@ jobs:
       - name: Install
         run: npm ci --no-audit --no-fund
 
+      # Same pinned SDK pieces the debug job installs: without them gradle stops
+      # before compiling because the runner ships none of these exact versions.
+      - name: Android SDK components
+        run: |
+          SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125"
+
       - name: Restore keystore
         run: |
           echo "${{ secrets.JAMIO_RELEASE_STORE_B64 }}" | base64 -d > apps/mobile/android/app/release-ci.jks

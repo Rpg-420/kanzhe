@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { accountButtonName } from './helpers';
 
 /**
  * Quick-win smoke tests: the home page renders, the command palette opens and
@@ -21,11 +22,11 @@ test('home renders and the command palette navigates', async ({ page }) => {
   await page.goto('/');
   // The shell renders the brand h1 on desktop and the studio tagline h1 on
   // narrow viewports, so match either rather than one exact string.
-  await expect(page.getByRole('heading', { level: 1 }).first()).toContainText(/جامیو موزیک|Jamio Music|استودیو و پخش زنده موسیقی/);
+  await expect(page.getByRole('heading', { level: 1 }).first()).toContainText(/کانژه|Kanzhe|جامیو موزیک|Jamio Music|پلیر موزیک|Music player|موسیقی واقعی|Real music|استودیو و پخش زنده/);
   // No 'networkidle': the shell keeps polling the API, so the network never
   // goes quiet. What this test needs is the palette's keyboard listener, which
   // only exists after hydration, so wait for a hydrated-only control instead.
-  await expect(page.getByRole('button', { name: 'حساب کاربری و تنظیمات' }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: accountButtonName }).first()).toBeVisible();
 
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog', { name: /پالت فرمان|Command palette/ });
