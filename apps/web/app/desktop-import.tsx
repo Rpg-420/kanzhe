@@ -91,7 +91,7 @@ export default function DesktopImport() {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [tr]);
 
   if (!available) return null;
 

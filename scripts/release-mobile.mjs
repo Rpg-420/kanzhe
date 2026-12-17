@@ -102,7 +102,7 @@ if (!SKIP_BUILD) {
   // pipefail: without it a failing gradle piped through tail exits 0 and the
   // release continues until it trips over a missing APK; chmod +x: git stores
   // gradlew 644, so a fresh Linux checkout/runner cannot execute it.
-  sh(`set -o pipefail; cd "${ANDROID_DIR}" && chmod +x gradlew && ./gradlew assembleRelease --console=plain 2>&1 | tail -n 4`);
+  sh(`set -o pipefail; cd "${ANDROID_DIR}" && chmod +x gradlew && ./gradlew assembleRelease --console=plain 2>&1 | tail -n 60`);
 }
 
 const artifacts = [
