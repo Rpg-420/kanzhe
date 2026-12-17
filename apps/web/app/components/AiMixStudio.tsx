@@ -28,13 +28,14 @@ interface DjSpeechResponse {
   estimatedDurationSec: number;
 }
 
+// `prompt` is request text sent to the analyser; `labelKey` is the visible chip.
 const PRESET_PROMPTS = [
-  { Icon: IconDumbbell, label: 'باشگاه و تمرین', prompt: 'آهنگ‌های پر انرژی و ریتمیک برای ورزش و باشگاه' },
-  { Icon: IconCoffee, label: 'آرامش و تمرکز', prompt: 'موسیقی بی‌کلام و ملایم برای تمرکز مطالعه و کار' },
-  { Icon: IconCar, label: 'جاده و رانندگی', prompt: 'موزیک‌های شاد و خاطره‌انگیز برای سفر و جاده' },
-  { Icon: IconRadio, label: 'گلچین نوستالژی', prompt: 'آهنگ‌های قدیمی و خاطره‌انگیز دهه ۶۰ و ۷۰' },
-  { Icon: IconParty, label: 'مهمانی و دورهمی', prompt: 'موزیک‌های شاد و بیس‌دار برای دورهمی و رقص' },
-];
+  { Icon: IconDumbbell, labelKey: 'aiMixPresetGym', prompt: 'آهنگ‌های پر انرژی و ریتمیک برای ورزش و باشگاه' },
+  { Icon: IconCoffee, labelKey: 'aiMixPresetFocus', prompt: 'موسیقی بی‌کلام و ملایم برای تمرکز مطالعه و کار' },
+  { Icon: IconCar, labelKey: 'aiMixPresetDrive', prompt: 'موزیک‌های شاد و خاطره‌انگیز برای سفر و جاده' },
+  { Icon: IconRadio, labelKey: 'aiMixPresetNostalgia', prompt: 'آهنگ‌های قدیمی و خاطره‌انگیز دهه ۶۰ و ۷۰' },
+  { Icon: IconParty, labelKey: 'aiMixPresetParty', prompt: 'موزیک‌های شاد و بیس‌دار برای دورهمی و رقص' },
+] as const;
 
 export function AiMixStudio({
   token,
@@ -45,7 +46,7 @@ export function AiMixStudio({
   onPlayTracks: (tracks: Track[], startTrack?: Track) => void;
   currentTrack?: { title?: string; artistName?: string } | null;
 }) {
-  const { t: tr, num } = useLocale();
+  const { t: tr, num, locale } = useLocale();
   const { duckAudio } = usePlayer();
   const [prompt, setPrompt] = useState('');
   /** Two dials that shape every request: how hard, and how familiar. */
@@ -74,7 +75,9 @@ export function AiMixStudio({
         // The dials are part of what the analyser reads: they are words about
         // the request, not a client-side filter that pretends to have worked.
         body: JSON.stringify({
-          prompt: `${text}؛ با انرژی حدود ${energy}٪ و ${familiarity >= 50 ? 'ترک‌های آشنا' : 'کشف‌های تازه'} (آشنایی ${familiarity}٪)`,
+          prompt: locale === 'fa'
+            ? `${text}؛ با انرژی حدود ${energy}٪ و ${familiarity >= 50 ? 'ترک‌های آشنا' : 'کشف‌های تازه'} (آشنایی ${familiarity}٪)`
+            : `${text}; energy about ${energy}% and ${familiarity >= 50 ? 'familiar tracks' : 'new discoveries'} (familiarity ${familiarity}%)`,
           limit: 12,
         }),
       });
@@ -83,10 +86,10 @@ export function AiMixStudio({
         setMix(data);
       } else {
         const data = (await res.json().catch(() => null)) as { error?: string } | null;
-        setMixError(data?.error ?? 'ساخت میکس ناموفق بود.');
+        setMixError(data?.error ?? tr('aiMixFailed'));
       }
     } catch {
-      setMixError('خطا در ارتباط با سرور برای ساخت میکس.');
+      setMixError(tr('aiMixServerError'));
     } finally {
       setLoading(false);
     }
@@ -135,10 +138,10 @@ export function AiMixStudio({
           }
         }
       } else {
-        setMixError('ساخت کلام دی‌جی ناموفق بود.');
+        setMixError(tr('aiMixDjFailed'));
       }
     } catch {
-      setMixError('ساخت کلام دی‌جی ناموفق بود.');
+      setMixError(tr('aiMixDjFailed'));
     } finally {
       setLoadingDj(false);
     }
@@ -184,16 +187,16 @@ export function AiMixStudio({
         if (added > 0) {
           setSaveSuccess(true);
           if (added < trackIds.length) {
-            setSaveError(`${num(trackIds.length - added)} قطعه اضافه نشد.`);
+            setSaveError(tr('aiMixNotAdded', { n: num(trackIds.length - added) }));
           }
         } else {
-          setSaveError('افزودن قطعات به پلی‌لیست ناموفق بود.');
+          setSaveError(tr('aiMixAddFailed'));
         }
       } else {
-        setSaveError('ساخت پلی‌لیست ناموفق بود.');
+        setSaveError(tr('aiMixPlaylistCreateFailed'));
       }
     } catch {
-      setSaveError('خطا در ذخیره پلی‌لیست.');
+      setSaveError(tr('aiMixPlaylistSaveError'));
     }
   }
 
@@ -202,10 +205,10 @@ export function AiMixStudio({
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
         <h2 style={{ ...h2, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
           <IconSparkles size={18} />
-          <span>استودیوی هوش مصنوعی (AI Mix Studio)</span>
+          <span>{tr('aiMixTitle')}</span>
         </h2>
         <span style={{ fontSize: 12, color: 'var(--accent)', background: 'color-mix(in srgb, var(--warning) 12%, transparent)', padding: '2px 8px', borderRadius: 12 }}>
-          نسل جدید
+          {tr('aiMixBadge')}
         </span>
       </div>
 
@@ -214,7 +217,7 @@ export function AiMixStudio({
           const PresetIcon = p.Icon;
           return (
             <button
-              key={p.label}
+              key={p.labelKey}
               type="button"
               className="jm-mix-preset"
               onClick={() => {
@@ -230,17 +233,17 @@ export function AiMixStudio({
                 color: prompt === p.prompt ? 'var(--accent)' : 'inherit',
               }}
             >
-              <PresetIcon size={16} /> {p.label}
+              <PresetIcon size={16} /> {tr(p.labelKey)}
             </button>
           );
         })}
       </div>
 
       <div className="jm-mix" style={{ marginBottom: 12 }}>
-        <h3>میکس هوشمند</h3>
-        <p>انرژی و تنوع را کوک کن؛ کانژه از آرشیو خودت می‌سازد.</p>
+        <h3>{tr('aiMixHeading')}</h3>
+        <p>{tr('aiMixIntro')}</p>
         <div className="jm-mix-slider-row">
-          <label htmlFor="mix-energy">انرژی</label>
+          <label htmlFor="mix-energy">{tr('aiMixEnergy')}</label>
           <span className="num" aria-live="polite">{num(energy)}٪</span>
         </div>
         <input
@@ -251,10 +254,10 @@ export function AiMixStudio({
           max={100}
           value={energy}
           onChange={(e) => setEnergy(Number(e.target.value))}
-          aria-label="انرژی میکس"
+          aria-label={tr('aiMixEnergyA11y')}
         />
         <div className="jm-mix-slider-row">
-          <label htmlFor="mix-familiar">آشنایی</label>
+          <label htmlFor="mix-familiar">{tr('aiMixFamiliarity')}</label>
           <span className="num" aria-live="polite">{num(familiarity)}٪</span>
         </div>
         <input
@@ -265,7 +268,7 @@ export function AiMixStudio({
           max={100}
           value={familiarity}
           onChange={(e) => setFamiliarity(Number(e.target.value))}
-          aria-label="میزان آشنایی"
+          aria-label={tr('aiMixFamiliarityA11y')}
         />
       </div>
 
@@ -279,12 +282,12 @@ export function AiMixStudio({
         <input
           style={{ ...input, margin: 0, flex: 1 }}
           type="text"
-          placeholder="حال و هوا یا آهنگ مد نظرت را توصیف کن..."
+          placeholder={tr('aiMixPlaceholder')}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
         />
         <button style={btn} className="jm-mix-submit" type="submit" disabled={loading || !prompt.trim()}>
-          {loading ? tr('loading') : 'تولید پلی‌لیست'}
+          {loading ? tr('loading') : tr('aiMixGenerate')}
         </button>
       </form>
 
@@ -307,7 +310,7 @@ export function AiMixStudio({
                 style={btn}
                 onClick={() => onPlayTracks(mix.tracks)}
               >
-                <IconPlay size={14} /> پخش قطعات ({num(mix.tracks.length)})
+                <IconPlay size={14} /> {tr('aiMixPlayTracks', { n: num(mix.tracks.length) })}
               </button>
               <button
                 type="button"
@@ -315,7 +318,7 @@ export function AiMixStudio({
                 disabled={loadingDj}
                 onClick={() => void fetchDjIntro()}
               >
-                <IconMic size={16} /> {loadingDj ? tr('loading') : 'کلام دی‌جی'}
+                <IconMic size={16} /> {loadingDj ? tr('loading') : tr('aiMixDjSpeech')}
               </button>
               {token && (
                 <button
@@ -324,7 +327,7 @@ export function AiMixStudio({
                   disabled={saveSuccess}
                   onClick={() => void saveAsPlaylist()}
                 >
-                  {saveSuccess ? <><IconCheck size={14} /> ذخیره شد</> : 'ذخیره در کتابخانه'}
+                  {saveSuccess ? <><IconCheck size={14} /> {tr('aiMixSaved')}</> : tr('aiMixSaveLibrary')}
                 </button>
               )}
             </div>
@@ -347,9 +350,9 @@ export function AiMixStudio({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--accent)', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
-                <span><IconRadio size={16} /> رادیو دی‌جی هوش مصنوعی</span>
+                <span><IconRadio size={16} /> {tr('aiMixDjRadio')}</span>
                 <span>·</span>
-                <span style={{ color: 'var(--muted)', fontWeight: 400 }}>{num(djSpeech.estimatedDurationSec)} ثانیه</span>
+                <span style={{ color: 'var(--muted)', fontWeight: 400 }}>{tr('aiMixSeconds', { n: num(djSpeech.estimatedDurationSec) })}</span>
               </div>
               <div style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--fg)' }}>
                 {djSpeech.script}
