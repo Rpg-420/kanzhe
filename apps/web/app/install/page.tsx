@@ -22,77 +22,50 @@ export default function InstallPage() {
 
   return (
     <main id="main" style={{ maxWidth: 820, margin: '0 auto', padding: '32px 20px 72px' }}>
-      <h1 style={{ fontSize: 26, marginBottom: 6 }}>نصب کانژه</h1>
+      <h1 style={{ fontSize: 26, marginBottom: 6 }}>{t('installTitle')}</h1>
       <p style={{ color: 'var(--muted)', marginTop: 0 }}>
-        دو راه دارید: نصب سبک بدون هیچ هشدار (وب‌اپ)، یا اپ کامل اندروید که امکانات بیشتری دارد.
+        {t('installIntro')}
       </p>
 
       <section style={card}>
-        <h2 style={h2}>۱) نصب وب‌اپ — بدون هشدار امنیتی</h2>
-        <p style={p}>
-          کانژه یک وب‌اپ نصب‌شدنی (PWA) است. آیکون آن روی صفحهٔ اصلی می‌نشیند، تمام‌صفحه باز می‌شود و
-          هیچ اسکن Play Protect هم در کار نیست.
-        </p>
+        <h2 style={h2}>{t('installPwaTitle')}</h2>
+        <p style={p}>{t('installPwaBody')}</p>
         <ol style={list}>
-          <li>همین سایت را در <b>Chrome</b> (اندروید) یا <b>Safari</b> (آیفون) باز کنید.</li>
-          <li>
-            در اندروید از منوی سه‌نقطه «<b>Add to Home screen</b>» / «افزودن به صفحهٔ اصلی» را بزنید.
-            در آیفون دکمهٔ اشتراک‌گذاری ← «Add to Home Screen».
-          </li>
-          <li>آیکون کانژه مثل یک اپ باز می‌شود؛ آفلاین هم صفحهٔ آخرین‌ها را نشان می‌دهد.</li>
+          <li>{t('installPwaStep1')}</li>
+          <li>{t('installPwaStep2')}</li>
+          <li>{t('installPwaStep3')}</li>
         </ol>
       </section>
 
       <section style={card}>
-        <h2 style={h2}>۲) نصب اپ کامل اندروید (APK)</h2>
-        <p style={p}>
-          نسخهٔ ۶۴ بیتی برای تقریباً همهٔ گوشی‌های امروزی مناسب است؛ اگر گوشی قدیمی‌تر است، نسخهٔ ۳۲ بیتی
-          را نصب کنید.
-        </p>
+        <h2 style={h2}>{t('installApkTitle')}</h2>
+        <p style={p}>{t('installApkBody')}</p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '14px 0' }}>
-          <a href={APK} download style={primary}>دریافت APK (۶۴ بیتی)</a>
-          <a href={APK_32} download style={secondary}>نسخهٔ ۳۲ بیتی</a>
+          <a href={APK} download style={primary}>{t('installApk64')}</a>
+          <a href={APK_32} download style={secondary}>{t('installApk32')}</a>
         </div>
         <ol style={list}>
-          <li>فایل را دانلود کنید و روی آن بزنید.</li>
-          <li>
-            اگر اندروید اجازه نداد: <b>Settings → Apps → Special access → Install unknown apps</b> و
-            برای مرورگر مورد استفاده «Allow» را فعال کنید.
-          </li>
-          <li>روی «Install» بزنید؛ نصب چند ثانیه طول می‌کشد.</li>
+          <li>{t('installApkStep1')}</li>
+          <li>{t('installApkStep2')}</li>
+          <li>{t('installApkStep3')}</li>
         </ol>
-        <p style={{ ...p, color: 'var(--muted)' }}>
-          اپ بعد از این خودش نسخهٔ تازه را پیشنهاد می‌دهد و در جا آپدیت می‌شود.
-        </p>
+        <p style={{ ...p, color: 'var(--muted)' }}>{t('installApkUpdates')}</p>
       </section>
 
       <section style={card}>
-        <h2 style={h2}>۳) آن پیام «Play Protect» چیست؟</h2>
-        <p style={p}>
-          وقتی اپی از بیرون فروشگاه گوگل نصب شود، گوشی خودش فایل را با سرویس Play Protect اسکن می‌کند و
-          می‌نویسد «این اپ را قبلاً ندیده‌ام» یا «برای بررسی ارسال شد». این پیام <b>از داخل اپ قابل حذف
-          نیست</b> و نشانهٔ مشکل نیست؛ فقط یعنی گوگل این بیلد را نمی‌شناسد.
-        </p>
-        <p style={p}>سه راه برای ندیدنش:</p>
+        <h2 style={h2}>{t('installProtectTitle')}</h2>
+        <p style={p}>{t('installProtectBody')}</p>
+        <p style={p}>{t('installProtectWays')}</p>
         <ul style={list}>
-          <li>از وب‌اپ بالا استفاده کنید (هیچ فایلی نصب نمی‌شود).</li>
-          <li>
-            در صفحهٔ «نصب» بزنید روی «<b>Install anyway</b>» / «نصب با وجود هشدار»؛ اسکن فقط یک هشدار
-            است.
-          </li>
-          <li>
-            یا در Play Store ← پروفایل ← <b>Play Protect</b> ← آیکون چرخ‌دنده، «Scan apps with Play
-            Protect» را برای این دستگاه خاموش کنید (توصیهٔ عمومی نیست، ولی جلوی پیام را می‌گیرد).
-          </li>
+          <li>{t('installProtectWay1')}</li>
+          <li>{t('installProtectWay2')}</li>
+          <li>{t('installProtectWay3')}</li>
         </ul>
-        <p style={{ ...p, color: 'var(--muted)' }}>
-          ما هر نسخه را با کلید ثابت امضا می‌کنیم؛ با افزایش تعداد نصب، این هشدار در دستگاه‌ها کم‌رنگ
-          می‌شود.
-        </p>
+        <p style={{ ...p, color: 'var(--muted)' }}>{t('installSigningNote')}</p>
       </section>
 
       <p style={{ color: 'var(--muted)', fontSize: 13 }}>
-        {t('appName')} — پخش موسیقی فارسی و جهانی، خودمیزبان.
+        {t('installFooter', { app: t('appName') })}
       </p>
     </main>
   );
