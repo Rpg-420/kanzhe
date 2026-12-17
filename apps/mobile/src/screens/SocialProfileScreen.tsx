@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,6 +20,49 @@ import { Card, IconButton, PressableScale, SectionHeader } from '../ui';
 import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeBottomInset, typeStyle } from '../ui/tokens';
 import type { Profile, RoomSummary } from '../types';
 import { authHeader } from '../api';
+
+
+/**
+ * Horizontal rail that starts on the RTL end in Persian.
+ *
+ * Android's horizontal ScrollView keeps its scroll origin on the LEFT even when
+ * the app is RTL, so the right-most first card is clipped on first paint. Once
+ * the content has been measured, scroll to the end so the first card is fully
+ * visible; the user can still scroll left to older items.
+ */
+function RtlRail({
+  lang,
+  itemCount,
+  contentStyle,
+  children,
+}: {
+  lang: 'fa' | 'en';
+  itemCount: number;
+  contentStyle: React.ComponentProps<typeof ScrollView>['contentContainerStyle'];
+  children: React.ReactNode;
+}) {
+  const ref = useRef<ScrollView>(null);
+  const snapped = useRef('');
+  const snapToStart = useCallback(() => {
+    if (lang !== 'fa') return;
+    const key = `fa:${itemCount}`;
+    if (snapped.current === key) return;
+    snapped.current = key;
+    requestAnimationFrame(() => ref.current?.scrollToEnd({ animated: false }));
+  }, [lang, itemCount]);
+  return (
+    <ScrollView
+      ref={ref}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      onContentSizeChange={snapToStart}
+      onLayout={snapToStart}
+      contentContainerStyle={contentStyle}
+    >
+      {children}
+    </ScrollView>
+  );
+}
 
 interface Badge {
   id: string;
@@ -296,7 +339,7 @@ export function SocialProfileScreen({
           {recentTracks.length > 0 && onPlayTrack && (
             <View style={styles.section}>
               <SectionHeader title={lang === 'fa' ? 'اخیراً پخش‌شده' : 'Recently Played'} icon="time-outline" />
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: 2, flexDirection: rowDir }}>
+              <RtlRail lang={lang} itemCount={recentTracks.slice(0, 10).length} contentStyle={{ gap: 12, paddingHorizontal: 2, flexDirection: rowDir }}>
                 {recentTracks.slice(0, 10).map((t) => (
                   <PressableScale
                     key={`rec-${t.id}`}
@@ -309,14 +352,14 @@ export function SocialProfileScreen({
                     <Text numberOfLines={1} style={[styles.plMeta, { textAlign: dynAlign }]}>{t.artistName}</Text>
                   </PressableScale>
                 ))}
-              </ScrollView>
+              </RtlRail>
             </View>
           )}
 
           {playlists.length > 0 && (
             <View style={styles.section}>
               <SectionHeader title={lang === 'fa' ? 'پلی‌لیست‌های من' : 'My playlists'} icon="albums-outline" />
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: 2, flexDirection: rowDir }}>
+              <RtlRail lang={lang} itemCount={playlists.slice(0, 12).length} contentStyle={{ gap: 12, paddingHorizontal: 2, flexDirection: rowDir }}>
                 {playlists.slice(0, 12).map((pl) => (
                   <PressableScale
                     key={pl.id}
@@ -331,7 +374,7 @@ export function SocialProfileScreen({
                     </Text>
                   </PressableScale>
                 ))}
-              </ScrollView>
+              </RtlRail>
             </View>
           )}
 
@@ -588,7 +631,7 @@ export function SocialProfileScreen({
           {recentTracks.length > 0 && onPlayTrack && (
             <View style={styles.section}>
               <SectionHeader title={lang === 'fa' ? 'اخیراً پخش‌شده' : 'Recently Played'} icon="time-outline" />
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: 2, flexDirection: rowDir }}>
+              <RtlRail lang={lang} itemCount={recentTracks.slice(0, 10).length} contentStyle={{ gap: 12, paddingHorizontal: 2, flexDirection: rowDir }}>
                 {recentTracks.slice(0, 10).map((t) => (
                   <PressableScale
                     key={`rec-guest-${t.id}`}
@@ -601,7 +644,7 @@ export function SocialProfileScreen({
                     <Text numberOfLines={1} style={[styles.plMeta, { textAlign: dynAlign }]}>{t.artistName}</Text>
                   </PressableScale>
                 ))}
-              </ScrollView>
+              </RtlRail>
             </View>
           )}
         </>

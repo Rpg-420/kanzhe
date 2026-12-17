@@ -148,7 +148,7 @@ export function NowPlayingBar({
           <View style={[styles.actions, { flexDirection: rowDir }]}>
             {onToggleLike && (
               <Pressable
-                accessibilityLabel={liked ? 'Unlike' : 'Like'}
+                accessibilityLabel={lang === 'fa' ? (liked ? 'برداشتن پسند' : 'پسندیدن') : liked ? 'Unlike' : 'Like'}
                 accessibilityRole="button"
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 onPress={onToggleLike}
@@ -184,7 +184,7 @@ export function NowPlayingBar({
                 </Pressable>
               )}
               <Pressable
-                accessibilityLabel={playing && isBuffering ? m.preparingStream : playing ? 'Pause' : 'Play'}
+                accessibilityLabel={playing && isBuffering ? m.preparingStream : lang === 'fa' ? (playing ? 'توقف' : 'پخش') : playing ? 'Pause' : 'Play'}
                 accessibilityRole="button"
                 accessibilityState={{ selected: playing }}
                 hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}

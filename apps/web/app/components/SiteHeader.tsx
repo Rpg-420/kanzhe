@@ -279,6 +279,7 @@ export function SiteHeader() {
               <button
                 type="button"
                 className="jm-top-link jm-top-more-btn"
+                aria-label={tr('topNavMore')}
                 aria-expanded={moreOpen}
                 aria-haspopup="menu"
                 onClick={() => {
@@ -345,9 +346,9 @@ export function SiteHeader() {
             <button
               type="button"
               className="jm-top-account"
-              aria-expanded={userOpen}
-              aria-haspopup="menu"
-              aria-label="حساب کاربری و تنظیمات"
+              aria-label={signedIn ? tr('menuAccountName') : tr('menuSignIn')}
+              aria-haspopup={signedIn ? 'menu' : undefined}
+              aria-expanded={signedIn ? userOpen : undefined}
               onClick={() => {
                 // Signed out: the header is an entry point to the login dialog,
                 // not a dead "account" menu. Home listens for this event; on any

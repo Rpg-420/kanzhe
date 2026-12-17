@@ -72,7 +72,12 @@ export function ExportCard({ signedIn }: { signedIn: boolean }) {
     <Card>
       <SectionTitle>{t('exportTitle')}</SectionTitle>
       <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{t('exportDesc')}</p>
-      <Button onClick={() => void run()} disabled={!signedIn || busy} aria-busy={busy}>
+      <Button
+        onClick={() => void run()}
+        disabled={!signedIn || busy}
+        aria-busy={busy}
+        style={!signedIn ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
+      >
         {busy ? t('exportBusy') : t('exportAction')}
       </Button>
       {!signedIn && <p style={{ ...mutedText, fontSize: 12, marginBottom: 0 }}>{t('exportNeedsLogin')}</p>}

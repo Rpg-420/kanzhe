@@ -72,6 +72,7 @@ export function PodcastsScreen({
   const [bookmarks, setBookmarks] = useState<Array<{ id: string; title: string; atMs: number; streamUrl?: string; coverUrl?: string; author?: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const BOOKMARKS_FILE = `${FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? ''}podcast_bookmarks.json`;
 
@@ -112,7 +113,7 @@ export function PodcastsScreen({
       .catch(() => { if (active) setLoadError(true); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [reloadNonce]);
 
   async function openShow(show: PodcastShow) {
     setSelectedShow(show);
@@ -282,6 +283,8 @@ export function PodcastsScreen({
           icon={loadError ? 'cloud-offline-outline' : 'mic-outline'}
           title={loadError ? (lang === 'fa' ? 'خطا در دریافت لیست پادکست‌ها' : 'Failed to load podcasts') : m.emptyPodcasts}
           hint={loadError ? (lang === 'fa' ? 'اتصال شبکه را بررسی کنید.' : 'Check your network and retry.') : (lang === 'fa' ? 'پادکست‌ها از سرور کانژه می‌آیند.' : 'Podcasts come from the Kanzhe server.')}
+          action={lang === 'fa' ? 'به‌روزرسانی' : 'Refresh'}
+          onAction={() => setReloadNonce((n) => n + 1)}
         />
       ) : (
         <View style={{ gap: SPACE.lg }}>
