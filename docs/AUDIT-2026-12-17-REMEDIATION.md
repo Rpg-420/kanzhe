@@ -110,3 +110,7 @@
 اصلاحات: حذف rate-limit از دو مسیر استریم؛ اسلات yt-dlp فقط دور هر spawn (`resolveSearchMediaWithYtdlp`) و آزادسازی قبل از استریم؛ self-proxy کردن resolver داخل `/api/v1/stream/:id` (پاسخ ۲۰۶ مستقیم)؛ روت مسیرمحور `/api/v1/discover/yt-search/:q` + مایگریشن `20261217010000_path_yt_search_stream` برای تبدیل ردیف‌های موجود؛ وب برای ردیف‌های resolver مستقیم از API می‌خواند و اپ موبایل هم resolver/preview را بدون CDN می‌زند؛ تست `password-reset` برای انتظار audit پس از تایم‌اوت تلگرام پایدار شد.
 
 تأیید: پخش ترک SPOTIFY ایمپورت‌شده در مرورگر production (`readyState=4`, `currentTime` جلو می‌رود، ۲۰۶ مستقیم از origin و ۲۰۶ از CDN برای مسیر path-محور)، صفر ۴۲۹ در لاگ بعد از deploy.
+
+## اعمال تغییرات workflow
+
+سه فایل `.github/workflows/{ci,release,release-mobile}.yml` پس از دریافت توکن دارای دسترسی Workflows اعمال و پوش شدند: `lint:tone` و `lint:design` در CI، `npm ci` + lint + build در release، و Node 22 در release-mobile.

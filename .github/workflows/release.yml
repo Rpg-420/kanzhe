@@ -16,13 +16,17 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install
-        run: npm install
+        run: npm ci
       - name: Generate Prisma client
         run: npx prisma generate --schema apps/api/prisma/schema.prisma
       - name: Typecheck
         run: npm run typecheck
+      - name: Lint
+        run: npm run lint
       - name: Test
         run: npm test
+      - name: Build
+        run: npm run build
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
