@@ -1040,6 +1040,12 @@ const fa = {
   installProtectWay3: 'یا در Play Store ← پروفایل ← Play Protect ← آیکون چرخ‌دنده، «Scan apps with Play Protect» را برای این دستگاه خاموش کنید (توصیهٔ عمومی نیست، ولی جلوی پیام را می‌گیرد).',
   installSigningNote: 'ما هر نسخه را با کلید ثابت امضا می‌کنیم؛ با افزایش تعداد نصب، این هشدار در دستگاه‌ها کم‌رنگ می‌شود.',
   installFooter: '{app} — پخش موسیقی فارسی و جهانی، خودمیزبان.',
+  storySubtitle: 'یک سال خاطره‌سازی با موسیقی',
+  storyMinutesLabel: 'دقیقه هم‌نوازی و گوش‌سپاری',
+  storyPlaysLabel: 'بار پخش',
+  storyDaysLabel: 'روز همراهی',
+  storyTopTracks: 'برترین قطعات من',
+  storyTopArtists: 'هنرمندان محبوب من',
 } as const;
 
 export type MessageKey = keyof typeof fa;
@@ -2063,6 +2069,12 @@ const en: Record<MessageKey, string> = {
   installProtectWay3: 'Or in Play Store → Profile → Play Protect → gear icon, turn off “Scan apps with Play Protect” for this device (not generally recommended, but it stops the notice).',
   installSigningNote: 'We sign every version with the same key; as installs grow, the notice fades on devices.',
   installFooter: '{app} — self-hosted Persian and global music player.',
+  storySubtitle: 'A year of memories with music',
+  storyMinutesLabel: 'minutes of listening',
+  storyPlaysLabel: 'plays',
+  storyDaysLabel: 'active days',
+  storyTopTracks: 'My top tracks',
+  storyTopArtists: 'My favourite artists',
 };
 
 export const messages = { fa, en } as const;

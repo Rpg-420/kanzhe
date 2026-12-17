@@ -26,10 +26,22 @@ const CANVAS_HEIGHT = 1920;
 
 /** Paint the 1080×1920 story card. Separate from the component so the same
  *  drawing can feed both the on-screen preview and the downloaded PNG. */
+interface StoryLabels {
+  subtitle: string;
+  minutesLabel: string;
+  playsLabel: string;
+  daysLabel: string;
+  topTracks: string;
+  topArtists: string;
+  playsCount: (count: string) => string;
+}
+
 function drawCard(
   canvas: HTMLCanvasElement,
   data: WrappedStoryProps,
   num: (value: number) => string,
+  labels: StoryLabels,
+  rtl: boolean,
 ): boolean {
   const ctx = canvas.getContext('2d');
   if (!ctx) return false;
@@ -75,7 +87,7 @@ function drawCard(
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '500 32px system-ui, -apple-system, sans-serif';
-  ctx.fillText('یک سال خاطره‌سازی با موسیقی', width / 2, 330);
+  ctx.fillText(labels.subtitle, width / 2, 330);
 
   // 3. Stats highlight box
   const boxY = 410;
@@ -93,7 +105,7 @@ function drawCard(
   ctx.fillText(num(data.totals.minutes), width / 2, boxY + 110);
   ctx.fillStyle = '#e2e8f0';
   ctx.font = '600 30px system-ui, -apple-system, sans-serif';
-  ctx.fillText('دقیقه هم‌نوازی و گوش‌سپاری', width / 2, boxY + 165);
+  ctx.fillText(labels.minutesLabel, width / 2, boxY + 165);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 42px system-ui, -apple-system, sans-serif';
@@ -102,15 +114,18 @@ function drawCard(
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '500 24px system-ui, -apple-system, sans-serif';
-  ctx.fillText('بار پخش', width * 0.3, boxY + 305);
-  ctx.fillText('روز همراهی', width * 0.7, boxY + 305);
+  ctx.fillText(labels.playsLabel, width * 0.3, boxY + 305);
+  ctx.fillText(labels.daysLabel, width * 0.7, boxY + 305);
 
   // 4. Top tracks (top 3)
   const tracksY = 820;
   ctx.fillStyle = '#e8a33d';
   ctx.font = 'bold 36px system-ui, -apple-system, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText('برترین قطعات من', width - 120, tracksY);
+  ctx.textAlign = rtl ? 'right' : 'left';
+  ctx.fillText(labels.topTracks, rtl ? width - 120 : 120, tracksY);
+
+  const rowTitleX = rtl ? width - 210 : 210;
+  const rowRankX = rtl ? width - 140 : 140;
 
   data.topTracks.slice(0, 3).forEach((track, idx) => {
     const y = tracksY + 70 + idx * 105;
@@ -121,23 +136,23 @@ function drawCard(
 
     ctx.fillStyle = '#e8a33d';
     ctx.font = 'bold 32px system-ui, -apple-system, sans-serif';
-    ctx.fillText(`#${num(idx + 1)}`, width - 140, y + 10);
+    ctx.fillText(`#${num(idx + 1)}`, rowRankX, y + 10);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '600 30px system-ui, -apple-system, sans-serif';
     const titleShort = track.title.length > 25 ? `${track.title.slice(0, 24)}...` : track.title;
-    ctx.fillText(titleShort, width - 210, y);
+    ctx.fillText(titleShort, rowTitleX, y);
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '400 24px system-ui, -apple-system, sans-serif';
-    ctx.fillText(track.artistName, width - 210, y + 32);
+    ctx.fillText(track.artistName, rowTitleX, y + 32);
   });
 
   // 5. Top artists (top 3)
   const artistsY = 1240;
   ctx.fillStyle = '#38bdf8';
   ctx.font = 'bold 36px system-ui, -apple-system, sans-serif';
-  ctx.fillText('هنرمندان محبوب من', width - 120, artistsY);
+  ctx.fillText(labels.topArtists, rtl ? width - 120 : 120, artistsY);
 
   data.topArtists.slice(0, 3).forEach((artist, idx) => {
     const y = artistsY + 70 + idx * 105;
@@ -152,13 +167,13 @@ function drawCard(
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '600 32px system-ui, -apple-system, sans-serif';
-    ctx.fillText(artist.name, width - 210, y + 10);
+    ctx.fillText(artist.name, rowTitleX, y + 10);
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '500 24px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`${num(artist.count)} پخش`, 140, y + 10);
-    ctx.textAlign = 'right';
+    ctx.textAlign = rtl ? 'left' : 'right';
+    ctx.fillText(labels.playsCount(num(artist.count)), rtl ? 140 : width - 140, y + 10);
+    ctx.textAlign = rtl ? 'right' : 'left';
   });
 
   // 6. Footer branding
@@ -188,10 +203,19 @@ export function StoryCardModal({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (!drawCard(canvas, data, num)) {
+    const labels: StoryLabels = {
+      subtitle: tr('storySubtitle'),
+      minutesLabel: tr('storyMinutesLabel'),
+      playsLabel: tr('storyPlaysLabel'),
+      daysLabel: tr('storyDaysLabel'),
+      topTracks: tr('storyTopTracks'),
+      topArtists: tr('storyTopArtists'),
+      playsCount: (count) => tr('playsCount', { n: count }),
+    };
+    if (!drawCard(canvas, data, num, labels, locale === 'fa')) {
       setError(locale === 'fa' ? 'نمایش پیش‌نمایش کارت ممکن نشد.' : 'Could not render the card preview.');
     }
-  }, [data, locale, num]);
+  }, [data, locale, num, tr]);
 
   function download() {
     const canvas = canvasRef.current;
