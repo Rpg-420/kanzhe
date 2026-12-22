@@ -39,6 +39,9 @@ services:
       # broke OAuth redirect allowlisting on the primary domain.
       CORS_ORIGINS: ${CORS_ORIGINS:-https://kanzhe.ir,https://m.jamio.ir,http://127.0.0.1:3100}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://kanzhe.ir}
+      SUBSONIC_USER: ${SUBSONIC_USER:-kanzhe}
+      SUBSONIC_PASSWORD: ${SUBSONIC_PASSWORD:-}
+      SUBSONIC_LIBRARY_NAME: ${SUBSONIC_LIBRARY_NAME:-Kanzhe Archive}
       NEXT_PUBLIC_WEB_URL: ${NEXT_PUBLIC_WEB_URL:-https://kanzhe.ir}
       STREAM_CDN_URL: ${STREAM_CDN_URL:-}
       YTDLP_PROXY: ${YTDLP_PROXY:-}

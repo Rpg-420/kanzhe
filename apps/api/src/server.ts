@@ -15,6 +15,7 @@ import rateLimit from '@fastify/rate-limit';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { registerRoutes } from './routes';
+import { registerSubsonicRoutes } from './subsonic';
 import { why } from './lib';
 import { registerStreamRoutes, streamStats } from './stream';
 import { prisma } from './db';
@@ -336,6 +337,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   await registerRoutes(app);
+  await registerSubsonicRoutes(app);
   await registerStreamRoutes(app);
   await registerCoverRoutes(app);
   await registerAdminRoutes(app);
