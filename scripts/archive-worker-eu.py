@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""
+Kanzhe off-Iran archive worker (stdlib only).
+
+Downloads direct HTTP audio outside Iran, uploads the bytes straight to the
+Hot FTP host (content-addressed `audio/v1/<sha[:2]>/<sha>.<ext>`), then sends
+only a tiny JSON registration to the Iran API. No audio byte passes through the
+Iran server.
+
+Run on the EU relay / any foreign VPS:
+  python3 archive-worker.py --source AUDIUS --limit 100 --api https://kanzhe.ir --env /opt/kanzhe-archive/.env
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import ftplib
+import hashlib
+import json
+import os
+import posixpath
+import ssl
+import sys
+import tempfile
+import subprocess
+import time
+import urllib.request
+
+AUDIO_EXTENSIONS = {"mp3", "m4a", "flac", "ogg", "oga", "opus", "wav", "aac", "weba"}
+MAX_FILE_BYTES = 300 * 1024 * 1024
+MIN_FILE_BYTES = 32 * 1024
+
+
+def load_env(path: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if path and os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip().strip('"').strip("'")
+    out.update(os.environ)
+    return out
+
+
+def sniff_audio_ext(head: bytes) -> str | None:
+    if len(head) < 4:
+        return None
+    if head[:3] == b"ID3":
+        return "mp3"
+    if head[0] == 0xFF and (head[1] & 0xF0) == 0xF0:
+        return "aac" if (head[1] & 0x06) == 0 else "mp3"
+    if len(head) >= 8 and head[4:8] == b"ftyp":
+        return "m4a"
+    if head[:4] == b"OggS":
+        return "ogg"
+    if head[:4] == b"fLaC":
+        return "flac"
+    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "wav"
+    if head[:4] == b"\x1a\x45\xdf\xa3":
+        return "weba"
+    return None
+
+
+def download(url: str) -> tuple[str, str, str, int]:
+    req = urllib.request.Request(url, headers={"User-Agent": "KanzheArchive/1.0"})
+    fd, tmp = tempfile.mkstemp(prefix="kanzhe-arch-", suffix=".bin")
+    os.close(fd)
+    h = hashlib.sha256()
+    size = 0
+    head = b""
+    try:
+        with urllib.request.urlopen(req, timeout=90) as res:
+            ct = (res.headers.get("Content-Type") or "").lower()
+            if res.status not in (200, 206):
+                raise RuntimeError(f"http status {res.status}")
+            if ct and not (ct.startswith("audio/") or "octet-stream" in ct):
+                raise RuntimeError(f"unexpected content-type {ct[:60]}")
+            with open(tmp, "wb") as f:
+                while True:
+                    chunk = res.read(256 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > MAX_FILE_BYTES:
+                        raise RuntimeError("file exceeds max size")
+                    if len(head) < 16:
+                        head += chunk[:16 - len(head)]
+                    h.update(chunk)
+                    f.write(chunk)
+        if size < MIN_FILE_BYTES:
+            raise RuntimeError(f"file too small ({size} bytes)")
+        ext = sniff_audio_ext(head)
+        if ext not in AUDIO_EXTENSIONS:
+            # fall back to content-type-derived extension only when bytes are unknown
+            ext = "m4a" if b"mp4" in ct.encode() else "mp3" if "mpeg" in ct else ""
+        if ext not in AUDIO_EXTENSIONS:
+            raise RuntimeError(f"unsupported audio container (ct={ct[:40]})")
+        return tmp, h.hexdigest(), ext, size
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def upload_hot(env: dict[str, str], key: str, tmp: str, size: int, env_path: str) -> bool:
+    """Upload through the Node basic-ftp helper (the same driver semantics as the API).
+
+    Python's ftplib data-channel TLS handshake is rejected by this host; Node's
+    basic-ftp (already used by apps/api ftp-hot driver) works reliably.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    helper = env.get("ARCHIVE_FTP_HELPER") or os.path.join(here, "ftp-upload.js")
+    proc = subprocess.run(
+        ["node", helper, key, tmp, env_path or ""],
+        capture_output=True, text=True, timeout=240,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        raise RuntimeError("ftp upload failed: " + (detail[-1] if detail else f"exit {proc.returncode}")[:220])
+    return True
+
+
+def api_request(env: dict[str, str], method: str, path: str, payload: dict | None = None):
+    base = (env.get("KANZHE_API_BASE") or env.get("ARCHIVE_API_BASE") or "https://kanzhe.ir").rstrip("/")
+    key = env.get("ARCHIVE_WORKER_KEY", "").strip()
+    if not key:
+        raise RuntimeError("ARCHIVE_WORKER_KEY is missing")
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(
+        base + path, data=data, method=method,
+        headers={"x-archive-worker-key": key, "Content-Type": "application/json", "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as res:
+        return json.load(res)
+
+
+def process_track(env: dict[str, str], track: dict, env_path: str) -> dict:
+    url = track.get("streamUrl") or ""
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise RuntimeError("non-http streamUrl")
+    tmp = None
+    try:
+        tmp, sha256, ext, size = download(url)
+        key = f"audio/v1/{sha256[:2]}/{sha256}.{ext}"
+        upload_hot(env, key, tmp, size, env_path)
+        api_request(env, "POST", "/api/v1/internal/archive/register", {
+            "trackId": track["id"], "sha256": sha256, "sizeBytes": size, "ext": ext,
+            "bitrate": track.get("qualityBitrate") or None,
+            "durationMs": (track.get("duration") or 0) * 1000 if track.get("duration") else None,
+        })
+        return {"ok": True, "id": track["id"], "key": key, "bytes": size, "sha256": sha256}
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--env", default="/opt/kanzhe-archive/.env")
+    ap.add_argument("--api", default="")
+    ap.add_argument("--source", default="AUDIUS")
+    ap.add_argument("--limit", type=int, default=20)
+    ap.add_argument("--after", default="")
+    ap.add_argument("--concurrency", type=int, default=1)
+    ap.add_argument("--max-bytes", type=int, default=0)
+    ap.add_argument("--fetch", type=int, default=50)
+    args = ap.parse_args()
+    env = load_env(args.env)
+    if args.api:
+        env["KANZHE_API_BASE"] = args.api
+
+    remaining = args.limit
+    after = args.after
+    done = 0
+    failed = 0
+    bytes_total = 0
+    skipped_done = 0
+    started = time.time()
+    print(json.dumps({"event": "start", "source": args.source, "limit": args.limit, "api": env.get("KANZHE_API_BASE") or "https://kanzhe.ir"}), flush=True)
+
+    while remaining > 0:
+        take = min(args.fetch, remaining)
+        path = f"/api/v1/internal/archive/pending?source={args.source}&limit={take}" + (f"&after={after}" if after else "")
+        payload = api_request(env, "GET", path)
+        tracks = payload.get("tracks") or []
+        if not tracks:
+            break
+        for t in tracks:
+            if remaining <= 0:
+                break
+            if args.max_bytes and bytes_total >= args.max_bytes:
+                print(json.dumps({"event": "budget-hit", "bytes": bytes_total}), flush=True)
+                remaining = 0
+                break
+            try:
+                r = process_track(env, t, args.env)
+                done += 1
+                bytes_total += r["bytes"]
+                print(json.dumps({"event": "archived", **r}), flush=True)
+            except Exception as e:
+                failed += 1
+                print(json.dumps({"event": "failed", "id": t.get("id"), "error": str(e)[:220]}), flush=True)
+            remaining -= 1
+        next_cursor = payload.get("next")
+        if not next_cursor or next_cursor == after:
+            break
+        after = next_cursor
+    print(json.dumps({"event": "done", "archived": done, "failed": failed, "bytes": bytes_total, "elapsed_s": round(time.time() - started, 1)}), flush=True)
+    return 0 if done > 0 or failed == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
