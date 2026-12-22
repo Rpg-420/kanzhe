@@ -299,7 +299,23 @@ export async function streamRemote(
   const relayUrl = (target: string) => `${relayBase}/relay?url=${encodeURIComponent(target)}`;
 
   try {
-    let current = await assertPublicUrl(rawUrl);
+    let current: URL;
+    try {
+      current = await assertPublicUrl(rawUrl);
+    } catch (err) {
+      // A public hostname that this server cannot resolve (e.g. Audius behind
+      // Cloudflare DNS being filtered from Iran) is exactly what the edge relay
+      // exists for. assertPublicUrl already rejected non-http(s), blocked
+      // localhost/.internal names and private IP literals before DNS, so only
+      // the "does not resolve" case is eligible for relay. Everything else
+      // stays an SSRF guard error.
+      const relayable = relayAvailable
+        && err instanceof UnsafeUrlError
+        && err.message === 'host does not resolve';
+      if (!relayable) throw err;
+      current = new URL(rawUrl);
+      viaRelay = true;
+    }
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);

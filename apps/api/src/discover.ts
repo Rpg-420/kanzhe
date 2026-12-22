@@ -20,7 +20,8 @@ import { GENRES, GENRE_LANGS, FINGLISH_LABELS, genreLabel, genrePages, genreQuer
 import { enqueueWarm } from './warm-queue';
 import { mirrorCover, resolveAndMirrorCover } from './covers';
 import { slugify, probeStream, publicTrack, why } from './lib';
-import { buildTrackSearchText, foldConsonants } from './lib/search-core';
+import { buildTrackSearchText, foldConsonants, normalizeFa } from './lib/search-core';
+import { fetchRjApi2, isRadioJavanMediaUrl, type RjApi2Track } from './lib/radiojavan';
 import { userFromRequest } from './auth';
 import { requirePermission } from './acl';
 import { resolveOrCreateArtist } from './lib/artist-match';
@@ -225,20 +226,39 @@ export interface DiscoveredItem {
  */
 async function getJson<T>(url: string): Promise<T> {
   const headers = { 'User-Agent': 'JamioMusic/0.6 (+self-hosted)' };
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000), headers });
-    if (!res.ok) throw new Error(`upstream ${res.status}`);
-    return (await res.json()) as T;
-  } catch (err) {
-    const relayBase = process.env.EU_RELAY_URL?.trim().replace(/\/relay\/?$/, '');
-    const relaySecret = process.env.EU_RELAY_SECRET?.trim();
-    if (!relayBase || !relaySecret) throw err;
+  const relayBase = process.env.EU_RELAY_URL?.trim().replace(/\/relay\/?$/, '');
+  const relaySecret = process.env.EU_RELAY_SECRET?.trim();
+  const relayCall = async (): Promise<T> => {
+    if (!relayBase || !relaySecret) throw new Error('relay not configured');
     const res = await fetch(`${relayBase}/relay?url=${encodeURIComponent(url)}`, {
       headers: { ...headers, 'x-relay-secret': relaySecret },
       signal: AbortSignal.timeout(30_000),
     });
     if (!res.ok) throw new Error(`relay ${res.status}`);
     return (await res.json()) as T;
+  };
+  const directCall = async (ms: number): Promise<T> => {
+    const res = await fetch(url, { signal: AbortSignal.timeout(ms), headers });
+    if (!res.ok) throw new Error(`upstream ${res.status}`);
+    return (await res.json()) as T;
+  };
+  // Cloudflare-gated / geo-blocked hosts waste the whole direct timeout before
+  // the relay; go through the edge worker (DO alarm egress) first.
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { /* keep empty */ }
+  const relayFirst = host === 'play.radiojavan.com'
+    || host === 'api.audius.co' || host.endsWith('.audius.co')
+    || host === 'api.deezer.com' || host.endsWith('.deezer.com')
+    || host === 'saavn.dev' || host.endsWith('.saavn.dev');
+  if (relayFirst && relayBase && relaySecret) {
+    try { return await relayCall(); } catch { /* fall back to direct */ }
+    return directCall(15_000);
+  }
+  try {
+    return await directCall(15_000);
+  } catch (err) {
+    if (!relayBase || !relaySecret) throw err;
+    return relayCall();
   }
 }
 
@@ -647,16 +667,16 @@ let ytDownUntil = 0;
 let ytRefusals = 0;
 const YT_COOLDOWN_MS = 15 * 60_000;
 
-function youTubeCoolingDown(): boolean {
+function _youTubeCoolingDown(): boolean {
   return Date.now() < ytDownUntil;
 }
 
-function noteYouTubeRefusal(): void {
+function _noteYouTubeRefusal(): void {
   ytRefusals += 1;
   if (ytRefusals >= 2) ytDownUntil = Date.now() + YT_COOLDOWN_MS;
 }
 
-function noteYouTubeSuccess(): void {
+function _noteYouTubeSuccess(): void {
   ytRefusals = 0;
   ytDownUntil = 0;
 }
@@ -2423,11 +2443,24 @@ export async function registerDiscoverRoutes(
   }
 
   /** Copy an upstream audio response to the client, preserving range headers. */
-  async function serveUpstream(url: string, req: { headers: Record<string, unknown> }, userAgent: string, reply: any): Promise<boolean> {
+  async function serveUpstream(
+    url: string,
+    req: { headers: Record<string, unknown> },
+    userAgent: string,
+    reply: any,
+    extraHeaders?: Record<string, string>,
+  ): Promise<boolean> {
     const fetchStream = options?.streamFetch ?? safeStreamFetch;
+    let relayAuth: Record<string, string> = {};
+    if (euRelayUrl && euRelaySecret) {
+      const relayPrefix = `${euRelayUrl.replace(/\/relay\/?$/, '')}/relay?`;
+      if (url.startsWith(relayPrefix)) relayAuth = { 'x-relay-secret': euRelaySecret };
+    }
     const upstream = await fetchStream(url, {
       ...(typeof req.headers.range === 'string' ? { Range: req.headers.range } : {}),
       'User-Agent': userAgent,
+      ...relayAuth,
+      ...(extraHeaders ?? {}),
     });
     if (!upstream || (!upstream.ok && upstream.status !== 206)) {
       await upstream?.body?.cancel().catch(() => undefined);
@@ -2459,7 +2492,7 @@ export async function registerDiscoverRoutes(
    * where YouTube answers a search and then refuses the audio ("confirm you're
    * not a bot"), which is why it is tried again after a YouTube stream fails.
    */
-  async function serveFallback(query: string, key: string, req: { headers: Record<string, unknown> }, reply: any, ip: string): Promise<boolean> {
+  async function _serveFallback(query: string, key: string, req: { headers: Record<string, unknown> }, reply: any, ip: string): Promise<boolean> {
     const [scFirst, persianHits, saavnRes] = await Promise.all([
       withYtSlot(ip, () => resolveSearchMediaWithYtdlp(query, 'scsearch1').catch(() => null), { waitMs: 20_000 }),
       searchPersianWordpressSites(query, 2).catch(() => []),
@@ -2656,6 +2689,57 @@ export async function registerDiscoverRoutes(
     return reply;
   });
 
+  /**
+   * RadioJavan's own search returns direct host1/host2 MP3 links (256k) that the
+   * Iranian server can fetch. The play.radiojavan.com API is Cloudflare-gated for
+   * Iranian clients, so getJson() reaches it through the edge worker's
+   * location-neutral Durable Object. This replaces the YouTube resolver for
+   * Persian catalogue queries and works with no EU relay server.
+   */
+  async function searchRadioJavanTrack(query: string): Promise<{ link: string; title: string; duration: number } | null> {
+    const q = query.trim();
+    if (!q) return null;
+    // Migrated YouTube titles carry noise after '|' and in parentheses
+    // ("Behnam Bani - Setareh Mishi | Slow Version ( ... )"); RadioJavan's search
+    // matches the cleaned phrase but returns zero rows for the noisy string.
+    const cleaned = q.split('|')[0]
+      .replace(/\((?:official|lyric|lyrics|audio|video|music video|slow version|remix)[^)]*\)/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const tail = q.includes(' - ') ? q.split(' - ').slice(-1)[0].replace(/\s+/g, ' ').trim() : '';
+    const variants = [...new Set([cleaned, q, tail].map((v) => v.trim()).filter((v) => v.length >= 2))].slice(0, 3);
+    const pickRj = (list: RjApi2Track[], variant: string) => {
+      const candidates = list.filter((t) => isRadioJavanMediaUrl(t.link));
+      if (candidates.length === 0) return null;
+      const tokens = normalizeFa(variant).toLowerCase().split(/\s+/).filter(Boolean);
+      const score = (t: RjApi2Track) => {
+        const hay = normalizeFa(`${t.title ?? ''} ${t.artist ?? ''} ${t.song ?? ''}`).toLowerCase();
+        return tokens.filter((tok) => hay.includes(tok)).length;
+      };
+      candidates.sort((a, b) => score(b) - score(a));
+      const best = candidates[0];
+      return {
+        link: best.link as string,
+        title: best.title || best.song || variant,
+        duration: Math.max(0, Math.round(Number(best.duration) || 0)),
+      };
+    };
+    for (const variant of variants) {
+      // 1) App API2 answers directly from the Iranian server with desktop-client
+      // headers — no Worker hop and the new rjmda-ircontent mirrors.
+      const api2 = await fetchRjApi2<{ mp3s?: RjApi2Track[] }>('search', { query: variant }, 6500).catch(() => null);
+      const fromApi2 = pickRj(api2?.mp3s ?? [], variant);
+      if (fromApi2) return fromApi2;
+      // 2) Legacy web API through the edge worker's Durable Object as fallback.
+      const data = await getJson<{ mp3s?: RjApi2Track[] }>(
+        `https://play.radiojavan.com/api/p/search?query=${encodeURIComponent(variant)}`,
+      ).catch(() => null);
+      const fromLegacy = pickRj(data?.mp3s ?? [], variant);
+      if (fromLegacy) return fromLegacy;
+    }
+    return null;
+  }
+
   // Shared by the legacy ?q= form and the path form /yt-search/:q. New rows use
   // the path form because the CDN strips query strings on /api/v1/discover/*.
   async function serveYtSearchStream(req: any, reply: any, rawQuery: unknown, download?: unknown, filename?: unknown) {
@@ -2696,100 +2780,40 @@ export async function registerDiscoverRoutes(
         .catch(() => undefined);
     }
 
-    if (euRelayUrl && euRelaySecret && !youTubeCoolingDown()) {
+    // Prefer the direct RadioJavan resolver: full-length 256k MP3 on a host the
+    // Iranian server can reach, no YouTube bot-check and no EU relay.
+    const rjTrack = await searchRadioJavanTrack(query).catch(() => null);
+    if (rjTrack) {
+      const rjExp = Date.now() + 12 * 3600 * 1000;
+      cacheSet(ytStreamCache, `fb:${key}`, { url: rjTrack.link, exp: rjExp });
+      void prisma.streamResolution.upsert({
+        where: { query: key },
+        create: { query: key, streamUrl: rjTrack.link, source: 'RADIOJAVAN', expiresAt: new Date(rjExp) },
+        update: { streamUrl: rjTrack.link, source: 'RADIOJAVAN', expiresAt: new Date(rjExp), failures: 0 },
+      }).catch(() => undefined);
+      if (await serveUpstream(rjTrack.link, req as unknown as { headers: Record<string, unknown> }, USER_AGENT, reply)) return reply;
+    }
+
+    // Fallback for non-Persian queries: Audius (full-length, reachable through the
+    // edge worker's location-neutral Durable Object). YouTube resolution was
+    // retired because it needs the EU server and is blocked on Cloudflare.
+    if (euRelayUrl && euRelaySecret) {
+      const audiusMatches = await searchAudius(query, 3).catch(() => []);
       const relayBase = euRelayUrl.replace(/\/relay\/?$/, '');
-      const range = typeof req.headers.range === 'string' ? req.headers.range : undefined;
-      // A cold resolve is one yt-dlp run (~7s) plus the first bytes; the ceiling
-      // covers headers only, so a long track is never cut at the timeout.
-      const askRelay = (): Promise<Response | null> => fetchHeadersOnly(`${relayBase}/yt-search-stream?q=${encodeURIComponent(query)}`, {
-        headers: {
-          ...(range ? { Range: range } : {}),
-          'x-relay-secret': euRelaySecret,
-        },
-      }, 75_000);
-      let upstream = await askRelay();
-      if (!upstream || (!upstream.ok && upstream.status !== 206)) {
-        // One retry: YouTube's bot-check answers are intermittent, and a second
-        // resolve a moment later usually succeeds.
-        await upstream?.body?.cancel().catch(() => undefined);
-        await new Promise((r) => setTimeout(r, 900));
-        upstream = await askRelay();
-      }
-      if (upstream && (upstream.ok || upstream.status === 206)) {
-        const safeType = safeMediaMime(upstream.headers.get('content-type'));
-        if (safeType) {
-          reply.code(upstream.status);
-          reply.header('content-type', safeType);
-          for (const h of ['content-length', 'content-range', 'accept-ranges']) {
-            const val = upstream.headers.get(h);
-            if (val) reply.header(h, val);
-          }
-          // Warm BEFORE piping: `reply.send` resolves only once the client stops
-          // reading, and a prefetch client hangs up after 64 KB — the warm never
-          // ran when it sat after the send.
-          // Persisting the resolved URL is the part that removes the 7–15 s cold
-          // start. Downloading the whole file through the relay is optional: the
-          // EU→IR link measured ~32 KB/s, so a 4 MB track would hold a slot for
-          // two minutes and compete with live listening. Opt in with
-          // JAMIO_WARM_FILES=1 on a fast link.
-          if (download !== '1' && process.env.JAMIO_WARM_FILES === '1') {
-            void warmDirectAudioCache(
-              `ytq:${key}`,
-              `${relayBase}/yt-search-stream?q=${encodeURIComponent(query)}`,
-              { 'x-relay-secret': euRelaySecret },
-              'm4a',
-            );
-          }
-          await reply.send(upstream.body);
-          noteYouTubeSuccess();
+      for (const cand of audiusMatches.slice(0, 2)) {
+        const relayTarget = `${relayBase}/relay?url=${encodeURIComponent(cand.streamUrl)}`;
+        const exp = Date.now() + 2 * 3600 * 1000;
+        if (await serveUpstream(relayTarget, req as unknown as { headers: Record<string, unknown> }, USER_AGENT, reply, { 'x-relay-secret': euRelaySecret })) {
+          cacheSet(ytStreamCache, `fb:${key}`, { url: relayTarget, exp });
+          void prisma.streamResolution.upsert({
+            where: { query: key },
+            create: { query: key, streamUrl: relayTarget, source: 'AUDIUS', expiresAt: new Date(exp) },
+            update: { streamUrl: relayTarget, source: 'AUDIUS', expiresAt: new Date(exp), failures: 0 },
+          }).catch(() => undefined);
           return reply;
         }
       }
-      await upstream?.body?.cancel().catch(() => undefined);
     }
-
-    let videoId = ytSearchIdCache.get(key);
-    const attemptedYouTube = !videoId && !youTubeCoolingDown();
-    if (attemptedYouTube) {
-      // 1. Try YouTube single-pass ytsearch1
-      const slotResult = await withYtSlot(req.ip, () => resolveSearchMediaWithYtdlp(`${query} official audio`, 'ytsearch1').catch(() => null), { waitMs: 20_000 });
-      const ytResolved = slotResult === 'rate-limited' ? null : slotResult;
-      if (ytResolved?.externalId && ytResolved.streamUrl) {
-        videoId = ytResolved.externalId;
-        cacheSet(ytSearchIdCache, key, videoId);
-        cacheSet(ytStreamCache, videoId, { url: ytResolved.streamUrl, exp: Date.now() + 3 * 3600 * 1000 });
-      }
-    }
-
-    // 2. YouTube resolves an id much more often than it hands over the audio: on
-    // a flagged network the search succeeds and the stream is refused ("confirm
-    // you're not a bot"). A failed proxy therefore falls through to the other
-    // sources instead of ending the request with a 502 — SoundCloud had this
-    // exact track while the YouTube path was blocked.
-    if (videoId) {
-      const proxied = await proxyYouTubeVideoStream(
-        videoId,
-        req as unknown as { headers: Record<string, unknown> },
-        reply,
-        () => claimYtSlot(req.ip),
-        () => releaseYtSlot(req.ip),
-      );
-      if (proxied === 'rate-limited') {
-        return reply.code(429).send({ error: 'درخواست‌های استریم بیش از حد مجاز است.' });
-      }
-      if (proxied) {
-        noteYouTubeSuccess();
-        return reply;
-      }
-      // It resolved an id and then refused the bytes: that is the bot wall, not a
-      // one-off, and the next request should not pay for it again.
-      noteYouTubeRefusal();
-    } else if (attemptedYouTube) {
-      // The search itself found nothing usable. On a flagged network that is the
-      // same wall one step earlier — the search is what costs the 10-20 s.
-      noteYouTubeRefusal();
-    }
-    if (await serveFallback(query, key, req as unknown as { headers: Record<string, unknown> }, reply, req.ip)) return reply;
     return reply.code(404).send({ error: 'استریم یافت نشد' });
   }
 
@@ -2860,9 +2884,9 @@ export async function registerDiscoverRoutes(
           artist: entryArtist,
           duration: e.duration ?? 0,
           coverUrl: e.coverUrl,
-          streamUrl: isSoundCloud
-            ? `/api/v1/discover/yt-search/${encodeURIComponent(`${entryArtist} - ${entryTitle}`)}`
-            : `/api/v1/discover/yt-stream/${encodeURIComponent(e.id)}`,
+          // Both SoundCloud and YouTube playlist entries now resolve through
+          // the RadioJavan-first search path (no YouTube bot-check dependency).
+          streamUrl: `/api/v1/discover/yt-search/${encodeURIComponent(`${entryArtist} - ${entryTitle}`)}`,
           source: isSoundCloud ? 'SOUNDCLOUD' : 'YOUTUBE',
         });
       }
