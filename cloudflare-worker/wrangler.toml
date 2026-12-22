@@ -1,0 +1,7 @@
+name = "kanzhe-proxy"
+main = "worker.js"
+compatibility_date = "2026-12-21"
+workers_dev = true
+
+# Secret (set with: npx wrangler secret put RELAY_SECRET):
+#   RELAY_SECRET = shared secret sent by the API as x-relay-secret
