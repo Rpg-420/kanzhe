@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText, trackSearchArms, searchScore, rankSearchResults } from './search-core';
+import { normalizeFa, latinToPersian, skeleton, buildTrackSearchText, trackSearchArms, wordFoldArm, searchScore, rankSearchResults } from './search-core';
 
 test('normalizeFa folds Arabic/Persian letter variants and ZWNJ to a space', () => {
   assert.equal(normalizeFa('كتاب\u200Cها'), 'کتاب ها'); // Arabic kaf + ZWNJ → Persian kaf + space
@@ -66,6 +66,18 @@ test('ranking puts an exact artist above a loose skeleton hit', () => {
     ['BTS', 'someone', 'raar'],
   );
   assert.ok(searchScore(rows[2], 'BTS') < searchScore(rows[0], 'BTS'));
+});
+
+test('wordFoldArm tolerates split names and Finglish spelling slips', () => {
+  const arm = wordFoldArm('amir abas golab');
+  assert.ok(arm && Array.isArray((arm as { AND?: unknown }).AND));
+  const tokens = ((arm as { AND: Array<{ searchFold: { contains: string } }> }).AND).map((a) => a.searchFold.contains);
+  assert.deepEqual(tokens, ['mr', 'bs', 'glb']);
+  assert.equal(wordFoldArm('معین'), null, 'single-word queries are already covered by loose arms');
+  // Every token is found inside the stored fold of "Amirabbas Golab" even though
+  // the query split it into two words and lost one doubled consonant.
+  const stored = 'khodaya kjy mrbs glb';
+  assert.ok(tokens.every((token) => stored.includes(token)));
 });
 
 test('ranking is stable for equal scores', () => {

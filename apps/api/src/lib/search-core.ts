@@ -154,6 +154,26 @@ export function foldConsonants(text: string): string {
     .join(' ');
 }
 
+/**
+ * Word-by-word consonant fallback for Finglish / noisy multi-word queries.
+ *
+ * A whole-query skeleton fails when the user splits a compound name differently
+ * ("amir abbas golab" vs the stored "Amirabbas Golab") or mistypes one letter
+ * ("abas" vs "abbas"). Requiring each word's consonant fold to appear in the
+ * stored searchFold string resolves both without a name dictionary. Used only
+ * as a LAST tier after strict and whole-query loose arms find nothing.
+ */
+export function wordFoldArm(raw: string): Prisma.TrackWhereInput | null {
+  const tokens = String(raw || '')
+    .toLowerCase()
+    .split(/\s+/)
+    .map((token) => foldConsonants(token))
+    .filter((token) => token.length >= 2);
+  const unique = [...new Set(tokens)];
+  if (unique.length < 2) return null;
+  return { AND: unique.slice(0, 6).map((token) => ({ searchFold: { contains: token } })) };
+}
+
 export function trackSearchArms(raw: string, mode: 'strict' | 'loose' = 'loose'): Prisma.TrackWhereInput[] {
   const qNorm = normalizeFa(raw);
   const qSkel = skeleton(raw);

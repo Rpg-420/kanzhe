@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { publicTracks } from './lib';
-import { foldConsonants, trackSearchArms } from './lib/search-core';
+import { foldConsonants, trackSearchArms, wordFoldArm } from './lib/search-core';
 
 /** Truncate page arguments to integers before they reach Prisma take/skip. */
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
@@ -44,8 +44,10 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
     }
     if (q.search?.trim()) {
       const term = q.search.trim();
+      const wordArm = wordFoldArm(term);
       where.OR = [
         ...trackSearchArms(term),
+        ...(wordArm ? [wordArm] : []),
         { albumTitle: { contains: term, mode: 'insensitive' } },
       ];
     }
@@ -94,21 +96,25 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
     // A search ranks a *candidate window*, not just the five rows the page needs:
     // the fold arm is broad, so the relevant rows are scattered through the result
     // set and would never reach page one if we only ranked what we fetched.
-    const candidateTake = q.search?.trim() ? Math.min(400, Math.max(take * 8, 120)) : take;
+    // Rank a stable superset (the first skip+take results), then slice the
+    // requested page. Applying skip *before* ranking made adjacent pages overlap
+    // or drop rows because each page ranked a different window.
+    const searching = Boolean(q.search?.trim());
+    const candidateTake = searching ? Math.min(2000, Math.max((skip + take) * 8, 400)) : take;
 
     const [tracks, total, genreGroups, yearGroups, sourceGroups] = await Promise.all([
-      prisma.track.findMany({ where, orderBy, take: candidateTake, skip }),
+      prisma.track.findMany({ where, orderBy, take: candidateTake, skip: searching ? 0 : skip }),
       prisma.track.count({ where }),
       prisma.track.groupBy({
         by: ['genre'],
-        where: { genre: { not: null } },
+        where: { ...where, genre: { not: null } },
         _count: { id: true },
         orderBy: { _count: { id: 'desc' } },
         take: 25,
       }),
       prisma.track.groupBy({
         by: ['releaseYear'],
-        where: { releaseYear: { not: null } },
+        where: { ...where, releaseYear: { not: null } },
         _count: { id: true },
         orderBy: { releaseYear: 'desc' },
         take: 25,
@@ -122,8 +128,8 @@ export async function registerArchiveRoutes(app: FastifyInstance) {
 
     // Rank the page (not the whole result set — that stays a count): relevance
     // first, then the order the query already produced.
-    const ranked = q.search?.trim()
-      ? [...tracks].sort((a, b) => scoreRow(b) - scoreRow(a)).slice(0, take)
+    const ranked = searching
+      ? [...tracks].sort((a, b) => scoreRow(b) - scoreRow(a)).slice(skip, skip + take)
       : tracks;
 
     return {

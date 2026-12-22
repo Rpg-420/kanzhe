@@ -15,7 +15,7 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { hashApiKey, userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
-import { trackSearchArms } from './lib/search-core';
+import { trackSearchArms, wordFoldArm } from './lib/search-core';
 import { openSecretSafe } from './lib/secrets';
 
 /**
@@ -397,12 +397,17 @@ async function queueFor(userId: string, trackId: string, deps?: TelegramDeps): P
 export async function searchAndQueue(userId: string, query: string, deps?: TelegramDeps): Promise<QueueResult> {
   const q = String(query ?? '').trim().slice(0, 200);
   if (!q) return { ok: false, reason: 'empty query', detail: 'send a song or artist name after the command' };
-  const rows = (await client(deps).track.findMany({
-    where: { OR: trackSearchArms(q) },
+  const queryTracks = (arms: ReturnType<typeof trackSearchArms>) => client(deps).track.findMany({
+    where: { OR: arms },
     select: { id: true, title: true, artistName: true },
     orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
     take: 1,
-  })) as TrackSummary[];
+  }) as Promise<TrackSummary[]>;
+  let rows = await queryTracks(trackSearchArms(q));
+  if (rows.length === 0) {
+    const wordArm = wordFoldArm(q);
+    if (wordArm) rows = await queryTracks([...trackSearchArms(q), wordArm]);
+  }
   const track = rows[0];
   if (!track) return { ok: false, reason: 'no match', detail: `nothing in the archive matches "${q}"` };
   const placed = await queueFor(userId, track.id, deps);
@@ -584,7 +589,25 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     if (chatId !== undefined && parsed) {
       let replyText = '';
       if (parsed.command === 'start') {
-        replyText = `به ربات رسمی <b>Kanzhe Radio</b> خوش آمدید!\n\n• در هر چت می‌توانید بنویسید: <code>@JamioMusicBot نام آهنگ</code>\n• یا همین‌جا بفرستید: <code>/search نام آهنگ</code>\n• رمز را فراموش کرده‌اید؟ در صفحه ورود سایت «بازیابی رمز» را بزنید؛ کد راه‌اندازی مجدد همین‌جا می‌آید.\n• ورود به سایت: ${origin}`;
+        replyText = `به ربات رسمی <b>Kanzhe Radio</b> خوش آمدید!\n\n• در هر چت می‌توانید بنویسید: <code>@JamioMusicBot نام آهنگ</code>\n• یا همین‌جا بفرستید: <code>/search نام آهنگ</code>\n• برای اتصال این چت به حساب سایت: <code>/linktoken</code> را بزنید و توکن را در بخش پروفایل وارد کنید.\n• رمز را فراموش کرده‌اید؟ در صفحه ورود سایت «بازیابی رمز» را بزنید؛ کد راه‌اندازی مجدد همین‌جا می‌آید.\n• ورود به سایت: ${origin}`;
+      } else if (parsed.command === 'linktoken') {
+        // The token embeds this chat id and is redeemable only from an
+        // authenticated website session; no chat id is trusted on its own.
+        try {
+          const token = createChatLinkToken(String(chatId));
+          replyText = `توکن اتصال این چت (یک‌بارمصرف، اعتبار محدود):\n<code>${token.replace(/[<>&]/g, '')}</code>\n\nآن را در سایت، بخش پروفایل ← اتصال تلگرام وارد کنید.`;
+        } catch {
+          replyText = 'ساخت توکن اتصال در حال حاضر ممکن نیست؛ لطفاً بعداً تلاش کنید.';
+        }
+      } else if (parsed.command === 'unlink') {
+        try {
+          const removed = await prisma.telegramLink.deleteMany({ where: { chatId: String(chatId) } });
+          replyText = removed.count > 0 ? 'این چت از حساب شما جدا شد. ✅' : 'این چت به هیچ حسابی متصل نیست.';
+        } catch {
+          replyText = 'جداسازی چت ناموفق بود؛ لطفاً بعداً تلاش کنید.';
+        }
+      } else if (parsed.command === 'link') {
+        replyText = 'برای اتصال چت به حساب، ابتدا <code>/linktoken</code> را بزنید و توکن را در پروفایل سایت وارد کنید.';
       } else if (parsed.command === 'search') {
         if (!parsed.args) {
           replyText = 'نام آهنگ یا خواننده را بعد از <code>/search</code> بنویسید.';
