@@ -93,6 +93,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { id: 'approvals', labelKey: 'adminNavApprovals', href: '/admin/approvals', module: 'config' },
       { id: 'keys', labelKey: 'keysTitle', href: '/admin/keys', module: 'keys' },
       { id: 'webhooks', labelKey: 'webhooksTitle', href: '/admin/webhooks', module: 'webhooks' },
+      { id: 'storage', labelKey: 'adminNavStorage', href: '/admin/storage', module: 'config' },
       { id: 'backups', labelKey: 'adminNavBackups', href: '/admin/backups', module: 'backup' },
       { id: 'audit', labelKey: 'adminNavAudit', href: '/admin/audit', module: 'audit' },
     ],
