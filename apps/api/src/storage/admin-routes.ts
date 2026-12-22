@@ -134,7 +134,13 @@ export async function registerStorageAdminRoutes(app: FastifyInstance): Promise<
     const checks: Array<{ backend: string; configured: boolean; healthy: boolean | null }> = [];
     for (const name of names) {
       const driver = backendDriver(rt.backends, name);
-      if (!driver) {
+      // The local filesystem backend is only a real storage target in local
+      // mode (or when MEDIA_LOCAL_ROOT is explicitly set). In a hot/remote
+      // deployment its default dir may sit on a read-only mount; reporting it
+      // as a configured-but-unhealthy backend made the whole doctor green/red
+      // status misleading.
+      const localUnused = name === 'local' && rt.config.mode !== 'local' && !(process.env.MEDIA_LOCAL_ROOT ?? '').trim();
+      if (!driver || localUnused) {
         checks.push({ backend: name, configured: false, healthy: null });
         continue;
       }
