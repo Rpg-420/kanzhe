@@ -29,7 +29,8 @@
     "release:mobile": "node scripts/release-mobile.mjs",
     "test:e2e:live": "playwright test e2e/live.spec.ts",
     "generate:api-types": "npm run generate --workspace packages/api-types",
-    "status": "node scripts/status.mjs"
+    "status": "node scripts/status.mjs",
+    "test:db": "node scripts/test-with-db.mjs"
   },
   "allowScripts": {
     "esbuild@0.28.2": true
