@@ -26,6 +26,8 @@ Caddy باید `/rest/*` را به API (پورت `4001`) پروکسی کند (د
 
 ## endpointهای پیاده‌شده
 
-`ping`, `getLicense`, `getUser`, `getMusicFolders`, `getScanStatus`, `getGenres`, `getArtists`, `getIndexes`, `getArtist`, `getAlbum`, `getAlbumList`, `getAlbumList2`, `getSong`, `search2`, `search3`, `getRandomSongs`, `getSongsByGenre`, `getPlaylists`, `getPlaylist`, `getLyrics`, `getLyricsBySongId`, `stream`, `download`, `getCoverArt`, `scrobble`, `star`, `unstar`, `setRating`, `getNowPlaying`, `getPlayQueue`, `savePlayQueue`, `getOpenSubsonicExtensions`.
+`ping`, `getLicense`, `getUser`, `getMusicFolders`, `getScanStatus`, `getGenres`, `getArtists`, `getIndexes`, `getArtist`, `getAlbum`, `getAlbumList`, `getAlbumList2`, `getSong`, `search2`, `search3`, `getRandomSongs`, `getSongsByGenre`, `getPlaylists`, `getPlaylist`, `createPlaylist`, `updatePlaylist`, `deletePlaylist`, `getLyrics`, `getLyricsBySongId`, `stream`, `download`, `getCoverArt`, `scrobble`, `star`, `unstar`, `setRating`, `getStarred`, `getStarred2`, `getNowPlaying`, `getPlayQueue`, `savePlayQueue`, `getOpenSubsonicExtensions`.
+
+نوشتن پلی‌لیست، ستاره‌کردن/امتیاز (نگاشت به لایک حساب ادمین) و `scrobble` (ثبت `PlayEvent`) روی حساب ادمین اول دیتابیس انجام می‌شود.
 
 فرمت پاسخ با `f=json` یا `f=jsonp` یا پیش‌فرض XML است. `stream` برای ترک‌های آرشیوشده به CDN و برای بقیه به `/api/v1/stream/:id` ریدایرکت ۳۰۲ می‌کند؛ هیچ بایت صوتی از خود دروازه عبور نمی‌کند.

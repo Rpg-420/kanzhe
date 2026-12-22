@@ -237,6 +237,29 @@ function originOf(req: FastifyRequest): string {
   return `https://${host}`;
 }
 
+async function subsonicOwnerId(): Promise<string | null> {
+  const admin = await prisma.user.findFirst({
+    where: { role: { in: ['superadmin', 'admin'] } },
+    orderBy: { createdAt: 'asc' }, select: { id: true },
+  });
+  if (admin) return admin.id;
+  const anyUser = await prisma.user.findFirst({ orderBy: { createdAt: 'asc' }, select: { id: true } });
+  return anyUser?.id ?? null;
+}
+
+/** Repeated query values (Fastify's onRequest hook keeps only the first string). */
+function allValues(req: FastifyRequest, key: string): string[] {
+  const url = req.raw?.url ?? '';
+  const idx = url.indexOf('?');
+  const out: string[] = [];
+  if (idx >= 0) {
+    try {
+      for (const v of new URLSearchParams(url.slice(idx + 1)).getAll(key)) out.push(v);
+    } catch { /* malformed URL -> empty */ }
+  }
+  return out;
+}
+
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -611,13 +634,104 @@ export async function registerSubsonicRoutes(app: FastifyInstance): Promise<void
           }
           return reply.code(302).header('location', `${origin}/icon.svg`).send();
         }
-        // State-changing calls clients make during normal playback: accept as
-        // no-ops so the player doesn't surface a failure. Real sync for these
-        // lives in the Kanzhe app APIs.
-        case 'scrobble':
+        case 'createPlaylist': {
+          const name = typeof params.name === 'string' ? params.name.trim() : '';
+          if (!name) return err(10, 'Missing playlist name');
+          const ownerId = await subsonicOwnerId();
+          if (!ownerId) return err(70, 'No owner account available');
+          const p = await prisma.playlist.create({ data: { ownerId, title: name.slice(0, 200), isPublic: false } });
+          const songIds = allValues(req, 'songId');
+          if (songIds.length > 0) {
+            const tracks = await prisma.track.findMany({ where: { id: { in: songIds }, hiddenFromPublic: false }, select: { id: true } });
+            const valid = new Set(tracks.map((t) => t.id));
+            const rows = songIds.filter((id, idx) => valid.has(id) && songIds.indexOf(id) === idx).map((trackId, position) => ({ playlistId: p.id, trackId, position }));
+            if (rows.length > 0) await prisma.playlistItem.createMany({ data: rows, skipDuplicates: true });
+          }
+          return send(req, reply, { playlist: { id: p.id, name: p.title, owner: subsonicEnv()?.user ?? 'kanzhe', public: false, songCount: songIds.length, created: p.createdAt.toISOString(), changed: p.updatedAt.toISOString() } });
+        }
+        case 'updatePlaylist': {
+          if (typeof params.playlistId !== 'string') return err(10, 'Missing playlist id');
+          const existing = await prisma.playlist.findUnique({ where: { id: params.playlistId }, select: { id: true, items: { orderBy: { position: 'asc' }, select: { trackId: true } } } });
+          if (!existing) return err(70, 'Playlist not found');
+          const data: { title?: string; isPublic?: boolean } = {};
+          if (typeof params.name === 'string' && params.name.trim()) data.title = params.name.trim().slice(0, 200);
+          if (typeof params.public === 'string') data.isPublic = params.public === 'true' || params.public === '1';
+          if (Object.keys(data).length > 0) await prisma.playlist.update({ where: { id: existing.id }, data });
+          const order = existing.items.map((it) => it.trackId);
+          const removeIdx = allValues(req, 'songIndexToRemove').map((v) => Number(v)).filter((n) => Number.isInteger(n) && n >= 0).sort((a, b) => b - a);
+          for (const idx of removeIdx) { if (idx < order.length) order.splice(idx, 1); }
+          const toAdd = allValues(req, 'songIdToAdd');
+          if (toAdd.length > 0) {
+            const tracks = await prisma.track.findMany({ where: { id: { in: toAdd }, hiddenFromPublic: false }, select: { id: true } });
+            const valid = new Set(tracks.map((t) => t.id));
+            for (const id of toAdd) { if (valid.has(id) && !order.includes(id)) order.push(id); }
+          }
+          await prisma.$transaction(async (tx) => {
+            await tx.playlistItem.deleteMany({ where: { playlistId: existing.id } });
+            if (order.length > 0) {
+              await tx.playlistItem.createMany({ data: order.map((trackId, position) => ({ playlistId: existing.id, trackId, position })) });
+            }
+          });
+          return send(req, reply);
+        }
+        case 'deletePlaylist': {
+          const id = typeof params.id === 'string' ? params.id : '';
+          if (!id) return err(10, 'Missing playlist id');
+          const r = await prisma.playlist.deleteMany({ where: { id } });
+          if (r.count === 0) return err(70, 'Playlist not found');
+          return send(req, reply);
+        }
         case 'star':
-        case 'unstar':
-        case 'setRating':
+        case 'unstar': {
+          const songId = typeof params.id === 'string' ? params.id : '';
+          const ownerId = await subsonicOwnerId();
+          if (!ownerId) return err(70, 'No owner account available');
+          if (songId) {
+            const track = await prisma.track.findFirst({ where: { id: songId, hiddenFromPublic: false }, select: { id: true } });
+            if (track) {
+              if (method === 'star') await prisma.like.upsert({ where: { userId_trackId: { userId: ownerId, trackId: track.id } }, create: { userId: ownerId, trackId: track.id }, update: {} });
+              else await prisma.like.deleteMany({ where: { userId: ownerId, trackId: track.id } });
+            }
+          }
+          return send(req, reply);
+        }
+        case 'setRating': {
+          const songId = typeof params.id === 'string' ? params.id : '';
+          const rating = Number(params.rating);
+          const ownerId = await subsonicOwnerId();
+          if (!ownerId) return err(70, 'No owner account available');
+          if (songId && Number.isFinite(rating)) {
+            const track = await prisma.track.findFirst({ where: { id: songId, hiddenFromPublic: false }, select: { id: true } });
+            if (track) {
+              if (rating >= 4) await prisma.like.upsert({ where: { userId_trackId: { userId: ownerId, trackId: track.id } }, create: { userId: ownerId, trackId: track.id }, update: {} });
+              else await prisma.like.deleteMany({ where: { userId: ownerId, trackId: track.id } });
+            }
+          }
+          return send(req, reply);
+        }
+        case 'getStarred':
+        case 'getStarred2': {
+          const ownerId = await subsonicOwnerId();
+          const likes = ownerId ? await prisma.like.findMany({
+            where: { userId: ownerId, track: { hiddenFromPublic: false } },
+            select: { track: { select: SONG_SELECT } }, orderBy: { createdAt: 'desc' }, take: 500,
+          }) : [];
+          const songs = likes.map((l) => songDto(l.track as SongRow));
+          return send(req, reply, method === 'getStarred' ? { starred: { artist: [], album: [], song: songs } } : { starred2: { artist: [], album: [], song: songs } });
+        }
+        case 'scrobble': {
+          const songId = typeof params.id === 'string' ? params.id : '';
+          const ownerId = await subsonicOwnerId();
+          if (songId && ownerId) {
+            const track = await prisma.track.findFirst({ where: { id: songId, hiddenFromPublic: false }, select: { id: true } });
+            if (track) {
+              const time = Number(params.time);
+              const playedAt = Number.isFinite(time) && time > 0 ? new Date(time) : new Date();
+              await prisma.playEvent.create({ data: { userId: ownerId, trackId: track.id, playedAt } }).catch(() => undefined);
+            }
+          }
+          return send(req, reply);
+        }
         case 'savePlayQueue':
         case 'getNowPlaying':
         case 'getPlayQueue':
