@@ -18,11 +18,11 @@
  *   node scripts/release-mobile.mjs --notes "رفع باگ پلیر" [--skip-build]
  *                                   [--no-upload] [--dry-run]
  *
- * Required env for signing — stored in D:\srv.txt on this workstation:
+ * Required env for signing — stored in the operator secret store outside the repo:
  *   JAMIO_RELEASE_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD
  * Required env for publishing:
  *   DEPLOY_HOST (default root@193.151.152.85), DEPLOY_DIR (/music/downloads),
- *   CDN_BASE (default https://edge14.425015.ir.cdn.ir/downloads)
+ *   CDN_BASE (default https://kanzhe.ir/downloads)
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -80,7 +80,9 @@ function sh(command) {
 function sdkTool(name) {
   const home = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || `${process.env.LOCALAPPDATA}/Android/Sdk`;
   const buildTools = process.env.ANDROID_BUILD_TOOLS || '35.0.0';
-  const exe = process.platform === 'win32' && name.startsWith('apksigner') ? `${name}.bat` : name;
+  const exe = process.platform === 'win32'
+    ? (name.startsWith('apksigner') ? `${name}.bat` : `${name}.exe`)
+    : name;
   const path = `${home}/build-tools/${buildTools}/${exe}`;
   if (!existsSync(path)) throw new Error(`ابزار اندروید پیدا نشد: ${path}`);
   return path;
@@ -105,19 +107,36 @@ if (!SKIP_BUILD) {
   sh(`set -o pipefail; cd "${ANDROID_DIR}" && chmod +x gradlew && ./gradlew assembleRelease --console=plain 2>&1 | tail -n 60`);
 }
 
+// Immutable, version-addressed artifacts: a stable filename rewritten in place
+// made caches and in-flight downloads race a newer build. The release metadata
+// points at these names; old versions stay downloadable for rollback.
+const versionSlug = `${versionCode}-${versionName.replace(/[^0-9A-Za-z._-]/g, '_')}`;
 const artifacts = [
-  { kind: 'arm64', file: join(OUT_DIR, 'app-arm64-v8a-release.apk'), remote: 'jamio-mobile.apk' },
-  { kind: 'armv7', file: join(OUT_DIR, 'app-armeabi-v7a-release.apk'), remote: 'jamio-mobile-v7a.apk' },
-  { kind: 'universal', file: join(OUT_DIR, 'app-universal-release.apk'), remote: 'jamio-mobile-universal.apk' },
+  { kind: 'arm64', file: join(OUT_DIR, 'app-arm64-v8a-release.apk'), remote: `jamio-mobile-${versionSlug}-arm64.apk`, alias: 'jamio-mobile.apk' },
+  { kind: 'armv7', file: join(OUT_DIR, 'app-armeabi-v7a-release.apk'), remote: `jamio-mobile-${versionSlug}-v7a.apk`, alias: 'jamio-mobile-v7a.apk' },
+  { kind: 'universal', file: join(OUT_DIR, 'app-universal-release.apk'), remote: `jamio-mobile-${versionSlug}-universal.apk`, alias: 'jamio-mobile-universal.apk' },
 ];
 
 const apksigner = sdkTool('apksigner');
+const aapt = sdkTool('aapt');
+// Pinned release-certificate identity. A valid but unexpected key would let a
+// different signer publish an "update" the installed app cannot upgrade over.
+const EXPECTED_SIGNER_SHA256 = 'd46bc3ed43262d7c0a4dd8b6a83b72ece9d2185ecbb16f0c6b7a7d567cfd0e48';
 for (const a of artifacts) {
   if (!existsSync(a.file)) throw new Error(`فایل ساخته نشد: ${a.file}`);
   // A signature that does not verify installs on some devices and hangs on
   // others; refuse to publish rather than find out in the field.
   const out = run(apksigner, ['verify', '--print-certs', a.file]);
   if (!/Signer #1 certificate DN/.test(out)) throw new Error(`امضای ${basename(a.file)} معتبر نیست`);
+  const fingerprint = out.match(/Signer #1 certificate SHA-256 digest:\s*([0-9a-f]{64})/i)?.[1]?.toLowerCase();
+  if (fingerprint !== EXPECTED_SIGNER_SHA256) {
+    throw new Error(`Signer ${basename(a.file)} با کلید انتشار پین‌شده نمی‌خواند: ${fingerprint ?? 'unknown'}`);
+  }
+  const badging = run(aapt, ['dump', 'badging', a.file]);
+  const expectedIdentity = `package: name='ir.kanzhe.app' versionCode='${versionCode}' versionName='${versionName}'`;
+  if (!badging.includes(expectedIdentity)) {
+    throw new Error(`هویت APK (${basename(a.file)}) با app.json نمی‌خواند؛ انتظار: ${expectedIdentity}`);
+  }
   a.bytes = statSync(a.file).size;
   a.sha256 = sha256(a.file);
   console.log(`• ${a.kind.padEnd(9)} ${(a.bytes / 1024 / 1024).toFixed(1)}MB  ${a.sha256.slice(0, 12)}…`);
@@ -126,9 +145,9 @@ for (const a of artifacts) {
 const release = {
   versionCode,
   versionName,
-  apkUrl: `${CDN_BASE}/jamio-mobile.apk`,
-  apkUrl32: `${CDN_BASE}/jamio-mobile-v7a.apk`,
-  apkUrlUniversal: `${CDN_BASE}/jamio-mobile-universal.apk`,
+  apkUrl: `${CDN_BASE}/${artifacts[0].remote}`,
+  apkUrl32: `${CDN_BASE}/${artifacts[1].remote}`,
+  apkUrlUniversal: `${CDN_BASE}/${artifacts[2].remote}`,
   sha256: artifacts[0].sha256,
   sizeBytes: artifacts[0].bytes,
   notes: NOTES || null,
@@ -177,12 +196,20 @@ for (const a of artifacts) {
   if (!ok) throw new Error(`آپلود ${a.kind} بعد از ۴ تلاش کامل نشد`);
 }
 
+// Stable alias names (used by /install, the footer and older links) are hard
+// links to the versioned artifacts in the same directory: no extra disk space,
+// and the alias always points at the exact bytes just verified. `ln -f` replaces
+// an existing file or symlink atomically on the server filesystem.
+const aliasLinks = artifacts.map((a) => `ln -f '${DEPLOY_DIR}/${a.remote}' '${DEPLOY_DIR}/${a.alias}'`).join(' && ');
+sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "set -e; ${aliasLinks}"`);
+console.log('• aliasهای ثابت به‌روز شدند');
+
 // Publish the metadata last: the app only announces a build that is fully there.
 writeFileSync(join(ROOT, 'release.json'), JSON.stringify(release, null, 2));
-sh(`scp -o BatchMode=yes "${join(ROOT, 'release.json')}" ${DEPLOY_HOST}:${DEPLOY_DIR}/release.json`);
-// The API cannot see DEPLOY_DIR (Caddy serves it), so a copy goes to the media
-// mount it does see — otherwise /api/v1/app/release stays empty forever.
-sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "mkdir -p ${RELEASE_META_DIR} && cp ${DEPLOY_DIR}/release.json ${RELEASE_META_DIR}/release.json"`);
+// Publish metadata atomically: readers must see either the previous complete
+// JSON or this complete JSON, never a half-written file.
+sh(`scp -o BatchMode=yes "${join(ROOT, 'release.json')}" ${DEPLOY_HOST}:${DEPLOY_DIR}/release.json.tmp`);
+sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "mv ${DEPLOY_DIR}/release.json.tmp ${DEPLOY_DIR}/release.json && mkdir -p ${RELEASE_META_DIR} && cp ${DEPLOY_DIR}/release.json ${RELEASE_META_DIR}/release.json.tmp && mv ${RELEASE_META_DIR}/release.json.tmp ${RELEASE_META_DIR}/release.json"`);
 
 // Optional Play-ready bundle (AAB) — not required for sideloading, but the same
 // signed artifacts are what a store upload needs later.
@@ -194,4 +221,4 @@ if (existsSync(AAB_DIR)) {
   }
 }
 
-console.log(`\n✅ ${versionName} منتشر شد — ${CDN_BASE}/jamio-mobile.apk`);
+console.log(`\n✅ ${versionName} منتشر شد — ${release.apkUrl}`);
