@@ -110,6 +110,7 @@ model Artist {
   /** Every credit, not just the one Track.artistId points at. */
   credits   TrackArtist[]
   follows   ArtistFollow[]
+  aliases   ArtistAlias[]
 
   @@index([checkedAt])
 }
@@ -946,4 +947,21 @@ model StreamResolution {
   updatedAt DateTime @updatedAt
 
   @@index([expiresAt])
+}
+
+/**
+ * Alternative spellings for an artist (Persian/Latin/Finglish/Arabic ی-ک) used
+ * for identity resolution and search. Lookup key is `normalized` (see
+ * apps/api/src/persian-identity.ts).
+ */
+model ArtistAlias {
+  id         String   @id @default(uuid())
+  artistId   String
+  artist     Artist   @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  alias      String
+  normalized String
+  createdAt  DateTime @default(now())
+
+  @@unique([artistId, alias])
+  @@index([normalized])
 }
