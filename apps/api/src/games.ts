@@ -2,10 +2,12 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 
+const META_LINE = /(?:lyrics?\s+by|composer|arranger|producer|written\s+by|mixed\s+by|mastered|vocals?|copyright|all\s+rights|©|℗|https?:\/\/|www\.)/i;
+
 function stripLrc(text: string): string[] {
   return text.split(/\r?\n/)
     .map((l) => l.replace(/^\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]\s*/g, '').trim())
-    .filter((l) => l.length >= 6 && !/^[[(]/.test(l));
+    .filter((l) => l.length >= 8 && !/^[[(]/.test(l) && !META_LINE.test(l) && /[\p{L}][\p{L}\p{N}\s'’.,!?؟،…-]{5,}/u.test(l));
 }
 
 function shuffle<T>(arr: T[]): T[] {

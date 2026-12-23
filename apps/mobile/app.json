@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Kanzhe Radio",
+    "name": "Radio Kanzhe",
     "slug": "jamiomusic",
-    "version": "0.9.36",
+    "version": "0.9.39",
     "orientation": "portrait",
     "scheme": [
       "kanzhe",
@@ -27,7 +27,7 @@
     ],
     "android": {
       "package": "ir.kanzhe.app",
-      "versionCode": 109,
+      "versionCode": 112,
       "permissions": [
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
@@ -36,10 +36,23 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0b0d10"
-      }
+      },
+      "intentFilters": [
+        {
+          "action": "SEND",
+          "category": [
+            "DEFAULT"
+          ],
+          "data": [
+            {
+              "mimeType": "text/plain"
+            }
+          ]
+        }
+      ]
     },
     "ios": {
-      "bundleIdentifier": "ir.jamiomusic.mobile",
+      "bundleIdentifier": "ir.kanzhe.app",
       "supportsTablet": true,
       "buildNumber": "1",
       "infoPlist": {
