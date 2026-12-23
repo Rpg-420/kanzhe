@@ -220,6 +220,7 @@ model Track {
   profilePlays      ProfilePlay[]
   scrobbles         Scrobble[]
   comments          TrackComment[]
+  trackCredits      TrackCredit[]
 
   @@unique([title, artistName])
   @@index([title])
@@ -964,4 +965,18 @@ model ArtistAlias {
 
   @@unique([artistId, alias])
   @@index([normalized])
+}
+
+/** Non-artist credits (lyricist / composer / arranger / producer / publisher). */
+model TrackCredit {
+  id        String   @id @default(uuid())
+  trackId   String
+  track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  name      String
+  role      String
+  source    String?
+  createdAt DateTime @default(now())
+
+  @@index([trackId])
+  @@index([role, name])
 }
