@@ -23,7 +23,9 @@ class MainActivity : ReactActivity() {
     val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
       ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
     if (shared.isNullOrEmpty()) return
-    intent.data = Uri.parse("kanzhe://share?text=" + Uri.encode(shared.take(1000)))
+    val clipped = shared.take(1000)
+    getSharedPreferences("kanzhe_share", MODE_PRIVATE).edit().putString("pending_text", clipped).apply()
+    intent.data = Uri.parse("kanzhe://share?text=" + Uri.encode(clipped))
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

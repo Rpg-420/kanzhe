@@ -247,7 +247,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
       if (nm.getNotificationChannel(CHANNEL_ID) == null) {
         val ch = NotificationChannel(
           CHANNEL_ID,
-          "پخش موسیقی جامیو",
+          "پخش موسیقی کانژه",
           NotificationManager.IMPORTANCE_LOW
         )
         ch.setShowBadge(false)
@@ -357,6 +357,15 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
     } else {
       raw
     }
+  }
+
+  /** Return and clear the text shared into the app via Android SEND intent. */
+  @ReactMethod
+  fun consumeSharedText(promise: Promise) {
+    val prefs = reactCtx.getSharedPreferences("kanzhe_share", Context.MODE_PRIVATE)
+    val text = prefs.getString("pending_text", null)
+    if (text != null) prefs.edit().remove("pending_text").apply()
+    promise.resolve(text ?: "")
   }
 
   @ReactMethod
@@ -757,13 +766,13 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
         // Stopping there silenced the audio (STOP landed with the player in
         // state=3), so only a service with nothing playing is stopped.
         if (!KanzhePlaybackService.hasActivePlayback()) {
-          JamioWidgetProvider.saveState(reactCtx, "جامیو موزیک", "برای پخش لمس کنید", false)
+          JamioWidgetProvider.saveState(reactCtx, "کانژه", "برای پخش لمس کنید", false)
           sendAudio(KanzhePlaybackService.ACTION_STOP)
           nativeEngineActive = false
         }
         return@post
       }
-      JamioWidgetProvider.saveState(reactCtx, "جامیو موزیک", "برای پخش لمس کنید", false)
+      JamioWidgetProvider.saveState(reactCtx, "کانژه", "برای پخش لمس کنید", false)
       JamioPlaybackService.stop(reactCtx)
       val nm = reactCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       nm.cancel(NOTIF_ID)
@@ -802,8 +811,23 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
     }
   }
 
+  private fun signerDigests(info: android.content.pm.PackageInfo?): Set<String> {
+    if (info == null) return emptySet()
+    val signatures = if (Build.VERSION.SDK_INT >= 28) {
+      val signing = info.signingInfo
+      signing?.apkContentsSigners ?: signing?.signingCertificateHistory ?: emptyArray()
+    } else {
+      @Suppress("DEPRECATION")
+      info.signatures ?: emptyArray()
+    }
+    return signatures.map { sig ->
+      val digest = java.security.MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())
+      digest.joinToString("") { "%02x".format(it) }
+    }.toSet()
+  }
+
   @ReactMethod
-  fun installApk(fileUriOrPath: String, promise: Promise) {
+  fun installApk(fileUriOrPath: String, expectedSha256: String?, promise: Promise) {
     try {
       val cleanPath = fileUriOrPath.removePrefix("file://")
       // The path arrives from JS (and therefore from anything that can influence
@@ -819,6 +843,41 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
       }
       if (!file.exists()) {
         promise.reject("ENOENT", "APK file not found")
+        return
+      }
+      // Verify before handing a package to the system installer: same package,
+      // same signing certificate as this installed app, and (when published)
+      // the exact SHA-256 the release metadata announced.
+      if (!expectedSha256.isNullOrBlank()) {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+          val buf = ByteArray(64 * 1024)
+          while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            md.update(buf, 0, n)
+          }
+        }
+        val actual = md.digest().joinToString("") { "%02x".format(it) }
+        if (!actual.equals(expectedSha256.trim(), ignoreCase = true)) {
+          promise.reject("EHASH", "APK SHA-256 does not match the published release")
+          return
+        }
+      }
+      val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else {
+        @Suppress("DEPRECATION")
+        PackageManager.GET_SIGNATURES
+      }
+      val archiveInfo = reactCtx.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+      if (archiveInfo == null || archiveInfo.packageName != reactCtx.packageName) {
+        promise.reject("EPACKAGE", "APK package does not match this app")
+        return
+      }
+      val selfInfo = reactCtx.packageManager.getPackageInfo(reactCtx.packageName, flags)
+      val archiveSigners = signerDigests(archiveInfo)
+      val selfSigners = signerDigests(selfInfo)
+      if (archiveSigners.isEmpty() || selfSigners.isEmpty() || archiveSigners != selfSigners) {
+        promise.reject("ESIGNER", "APK signer does not match this app's signing certificate")
         return
       }
       val uri = FileProvider.getUriForFile(reactCtx, "${reactCtx.packageName}.fileprovider", file)
@@ -883,7 +942,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
       // foreground service up front makes it demand `startForeground()` within
       // five seconds, and a track that has not started buffering yet cannot
       // satisfy that — the process is killed with a RemoteServiceException.
-      reactCtx.startService(intent)
+      reactCtx.startService(KanzhePlaybackService.authorizeControl(intent))
       true
     } catch (_: Throwable) {
       false
@@ -918,6 +977,35 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun audioPlayQueue(queue: String, positionMs: Double, shouldPlay: Boolean, promise: Promise) {
+    if (queue.length > 500_000 || !positionMs.isFinite()) { promise.resolve(false); return }
+    ensureNotificationPermission()
+    val ok = sendAudio(KanzhePlaybackService.ACTION_QUEUE) {
+      it.putExtra(KanzhePlaybackService.EXTRA_QUEUE, queue)
+      it.putExtra(KanzhePlaybackService.EXTRA_POSITION, positionMs.toLong())
+      it.putExtra(KanzhePlaybackService.EXTRA_SHOULD_PLAY, shouldPlay)
+    }
+    if (ok) {
+      nativeEngineActive = true
+      try { mediaSession?.release() } catch (_: Throwable) {}
+      mediaSession = null
+      JamioPlaybackService.stop(reactCtx)
+      try { (reactCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ID) } catch (_: Throwable) {}
+    }
+    promise.resolve(ok)
+  }
+
+  @ReactMethod
+  fun audioUpdateQueue(queue: String, promise: Promise) {
+    mainHandler.post { promise.resolve(KanzhePlaybackService.updateQueue(queue)) }
+  }
+
+  @ReactMethod
+  fun audioState(promise: Promise) {
+    mainHandler.post { promise.resolve(KanzhePlaybackService.stateSnapshot()) }
+  }
+
+  @ReactMethod
   fun audioPause(promise: Promise) { promise.resolve(sendAudio(KanzhePlaybackService.ACTION_PAUSE)) }
 
   @ReactMethod
@@ -946,6 +1034,14 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
   fun audioRate(rate: Double, promise: Promise) {
     val ok = sendAudio(KanzhePlaybackService.ACTION_RATE) {
       it.putExtra(KanzhePlaybackService.EXTRA_RATE, rate.toFloat().coerceIn(0.25f, 4f))
+    }
+    promise.resolve(ok)
+  }
+
+  @ReactMethod
+  fun audioSleepTimer(ms: Double, promise: Promise) {
+    val ok = sendAudio(KanzhePlaybackService.ACTION_SLEEP) {
+      it.putExtra(KanzhePlaybackService.EXTRA_SLEEP_MS, ms.toLong().coerceAtLeast(0L))
     }
     promise.resolve(ok)
   }

@@ -6,7 +6,7 @@
  * `jamiomusic://` links, so the same paths are still accepted from that scheme.
  */
 import { useEffect } from 'react';
-import { Linking } from 'react-native';
+import { AppState, Linking, NativeModules } from 'react-native';
 import { apiUrl, isApiConfigured } from '../../config';
 import { consumeOAuthVerifier } from '../../oauth-pkce';
 import { authHeader } from '../../api';
@@ -145,8 +145,19 @@ export function useDeepLinks({
         }
       } catch { /* ignore */ }
     }
+    const drainNativeShare = async () => {
+      try {
+        const jm = (NativeModules as { JamioMedia?: { consumeSharedText?: () => Promise<string> } }).JamioMedia;
+        const text = await jm?.consumeSharedText?.();
+        if (typeof text === 'string' && text.trim()) {
+          await handleDeepLink(`kanzhe://share?text=${encodeURIComponent(text.trim().slice(0, 1000))}`);
+        }
+      } catch { /* share bridge unavailable */ }
+    };
     void Linking.getInitialURL().then(handleDeepLink);
+    void drainNativeShare();
+    const appSub = AppState.addEventListener('change', (state) => { if (state === 'active') void drainNativeShare(); });
     const sub = Linking.addEventListener('url', (ev) => { void handleDeepLink(ev.url); });
-    return () => sub.remove();
+    return () => { sub.remove(); appSub.remove(); };
   }, [engine, setActiveTab, persistSessionRef, tracksRef, setShowNowPlayingModal]);
 }
