@@ -1,18 +1,18 @@
 'use client';
 
-/** Listen Together — polling-based room sync (v1). Create/join by code,
+/** Listen Together - polling-based room sync (v1). Create/join by code,
  * everyone sees the same queue, anyone adds, host/adder advances. */
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import Link from 'next/link';
 import { btnSolid, btnGhost as btnGhostToken, field, headerRow as headerRowToken, pageWrap, sectionTitle, surface, listRow } from '@jamiomusic/ui';
-import { formatDuration, mergeRoomMessages } from '@jamiomusic/core';
+import { formatDuration, mergeRoomMessages, ROOM_REACTIONS, roomReactionByEmoji, type RoomReactionId } from '@jamiomusic/core';
 import { usePlayer, usePlayerPosition, type PlayerTrack } from '../player';
 import { LocaleToggle, useLocale } from '../i18n';
 import { ResourceMessage } from '../resource-state';
 import { resourceStatusOf, type ResourceStatus } from '../use-resource';
 import { API } from '../api';
 import { storageGet } from '../storage';
-import { IconFlame, IconHands, IconHeadphones, IconHeart, IconMusic, IconParty, IconRefresh, IconStar, type IconProps } from '../components/Icons';
+import { IconChevronUp, IconFlame, IconHands, IconHeadphones, IconHeart, IconPause, IconPlay, IconRefresh, IconSparkles, type IconProps } from '../components/Icons';
 
 interface RoomMessage {
   id: string;
@@ -42,18 +42,18 @@ interface RoomState {
 }
 
 /**
- * Chat reactions. The emoji strings are the wire values sent to the server
+ * Chat reactions: the catalogue (wire emoji + order) is shared with mobile via
+ * `@jamiomusic/core`. The emoji strings are the wire values sent to the server
  * (the room echoes them back and shows them in the pills), so they must stay
  * as-is; the button itself renders the matching stroked SVG icon.
  */
-const REACTIONS: ReadonlyArray<{ emoji: string; Icon: ComponentType<IconProps> }> = [
-  { emoji: '🔥', Icon: IconFlame },
-  { emoji: '❤️', Icon: IconHeart },
-  { emoji: '👏', Icon: IconHands },
-  { emoji: '🎵', Icon: IconMusic },
-  { emoji: '💃', Icon: IconParty },
-  { emoji: '🤩', Icon: IconStar },
-];
+const REACTION_ICONS: Record<RoomReactionId, ComponentType<IconProps>> = {
+  fire: IconFlame,
+  heart: IconHeart,
+  listening: IconHeadphones,
+  applause: IconHands,
+  sparkle: IconSparkles,
+};
 
 /**
  * A WS snapshot orders the queue vote-first and omits the per-viewer `voted`
@@ -96,6 +96,7 @@ export default function RoomPage() {
   const [tokenReady, setTokenReady] = useState(false);
   const [state, setState] = useState<RoomState | null>(null);
   const [catalog, setCatalog] = useState<Array<{ id: string; title: string; artistName: string }>>([]);
+  const [trackFilter, setTrackFilter] = useState('');
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [reactions, setReactions] = useState<Array<{ id: string; emoji: string; userName: string }>>([]);
   const [draft, setDraft] = useState('');
@@ -289,38 +290,42 @@ export default function RoomPage() {
     return () => { closed = true; clearTimeout(retry); wsRef.current = null; ws?.close(); };
   }, [token, roomCode, refresh]);
 
-  const api = async (path: string, body?: unknown) => {
+  const apiFetch = async (path: string, body?: unknown): Promise<{ ok: boolean; data: Record<string, unknown> }> => {
     let res: Response;
     try {
       res = await fetch(`${API}${path}`, {
         method: 'POST',
-        // Only declare a JSON body when one is actually sent — Fastify rejects an
+        // Only declare a JSON body when one is actually sent - Fastify rejects an
         // empty body that claims to be application/json.
         headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...H() },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
       setMsg(trRef.current('error'));
-      return {};
+      return { ok: false, data: {} };
     }
     const d = await res.json().catch(() => ({}));
     if (!res.ok) setMsg(d.error ?? trRef.current('error')); else setMsg('');
     refresh();
-    return d;
+    return { ok: res.ok, data: d };
   };
+  const api = async (path: string, body?: unknown) => (await apiFetch(path, body)).data;
 
   const sendMessage = async () => {
     const text = draft.trim();
     if (!text) return;
-    setDraft('');
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'chat', body: text }));
+      setDraft('');
       return;
     }
     // Socket down: the REST route persists the message and broadcasts it, so
-    // the conversation keeps working behind a proxy that blocks upgrades.
-    await api('/api/v1/rooms/messages', { body: text });
+    // the conversation keeps working behind a proxy that blocks upgrades. Keep
+    // the typed text when the request fails so the listener can retry it.
+    setDraft('');
+    const out = await apiFetch('/api/v1/rooms/messages', { body: text });
+    if (!out.ok) setDraft(text);
   };
 
   const front = state?.inRoom ? state.room?.queue?.[0] : undefined;
@@ -379,7 +384,7 @@ export default function RoomPage() {
     return () => clearInterval(id);
   }, [frontItemId, frontStartedAt, frontDuration]);
 
-  // A natural end asks the server to advance — but only for a track that is
+  // A natural end asks the server to advance - but only for a track that is
   // actually in this room's queue. Otherwise the global player must keep its
   // normal "advance to the next track" behaviour (e.g. when the listener left
   // the room but its transport had not been torn down yet).
@@ -484,9 +489,10 @@ export default function RoomPage() {
               <div style={{ display: 'flex', gap: 8 }}>
                 {canAdvance && <button style={btn} onClick={() => api('/api/v1/rooms/next')}>{tr('next')}</button>}
                 <button style={btnGhost} onClick={async () => {
-                  await api('/api/v1/rooms/leave');
+                  const out = await apiFetch('/api/v1/rooms/leave');
+                  if (!out.ok) return;
                   player.stop();
-                  // Drop `roomCode`, which tears the WebSocket down — leaving
+                  // Drop `roomCode`, which tears the WebSocket down - leaving
                   // used to keep the socket (and the ghost member) alive.
                   setState({ inRoom: false });
                   setMessages([]);
@@ -568,18 +574,20 @@ export default function RoomPage() {
             <ol style={{ listStyle: 'none', padding: 0 }}>
               {state.room.queue.map((q, i) => (
                 <li key={q.id} style={{ ...listRow, fontWeight: i === 0 ? 700 : 400, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span>
-                    {i === 0 ? '▶ ' : `${i + 1}. `}{q.track.title} — {q.track.artistName}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    {i === 0 ? <IconPlay size={14} /> : `${num(i + 1)}. `}
+                    <span>{q.track.title} · {q.track.artistName}</span>
                     <span style={{ color: 'var(--muted)', fontSize: 12, marginInlineStart: 8 }}>{tr('addedBy', { name: q.addedBy })}</span>
                   </span>
                   {i > 0 && (
                     <button
                       type="button"
                       onClick={() => voteQueueItem(q.id)}
-                      style={{ ...btnGhost, fontSize: '0.8rem', padding: '2px 8px', display: 'inline-flex', alignItems: 'center', gap: 4, color: q.voted ? 'var(--accent)' : 'inherit' }}
+                      style={{ ...btnGhost, fontSize: 13, minHeight: 44, minWidth: 44, padding: '6px 12px', display: 'inline-flex', alignItems: 'center', gap: 4, color: q.voted ? 'var(--accent)' : 'inherit' }}
                       title={tr('roomVoteSong')}
+                      aria-label={tr('roomVoteSong')}
                     >
-                      <span>▲</span>
+                      <IconChevronUp size={14} />
                       <span>{num(q.votes ?? 0)}</span>
                     </button>
                   )}
@@ -591,10 +599,21 @@ export default function RoomPage() {
 
           <section style={card} className="jm-karaoke-focus-ring">
             <h2 style={h2}>{tr('addToQueue')}</h2>
+            {state.room.queue.length === 0 && <p style={{ color: 'var(--muted)', marginTop: 0, fontSize: 13 }}>{tr('roomQueueEmpty')}</p>}
+            <input
+              value={trackFilter}
+              onChange={(e) => setTrackFilter(e.target.value)}
+              placeholder={tr('roomSearchPlaceholder')}
+              aria-label={tr('roomSearchPlaceholder')}
+              style={{ ...input, marginTop: 0 }}
+            />
             <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 4 }}>
-              {catalog.slice(0, 20).map((track) => (
+              {(trackFilter.trim()
+                ? catalog.filter((t) => `${t.title} ${t.artistName}`.toLowerCase().includes(trackFilter.trim().toLowerCase()))
+                : catalog.slice(0, 20)
+              ).map((track) => (
                 <li key={track.id} style={row}>
-                  {track.title} — <span style={{ color: 'var(--muted)' }}>{track.artistName}</span>
+                  {track.title} · <span style={{ color: 'var(--muted)' }}>{track.artistName}</span>
                   <button
                     style={btnGhost}
                     onClick={() => api('/api/v1/rooms/queue', { trackId: track.id })}
@@ -602,6 +621,9 @@ export default function RoomPage() {
                   >+</button>
                 </li>
               ))}
+              {trackFilter.trim() && !catalog.some((t) => `${t.title} ${t.artistName}`.toLowerCase().includes(trackFilter.trim().toLowerCase())) && (
+                <li style={{ color: 'var(--muted)' }}>{tr('roomNoTracks')}</li>
+              )}
             </ul>
           </section>
 
@@ -609,26 +631,37 @@ export default function RoomPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
               <h2 style={{ ...h2, margin: 0 }}>{tr('roomChatTitle')}</h2>
               <div style={{ display: 'flex', gap: 4 }}>
-                {REACTIONS.map(({ emoji, Icon }) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    onClick={() => sendReaction(emoji)}
-                    style={{ ...btnGhost, padding: '2px 8px', fontSize: 16, borderRadius: 999 }}
-                    aria-label={emoji}
-                  >
-                    <Icon size={16} />
-                  </button>
-                ))}
+                {ROOM_REACTIONS.map(({ id, emoji }) => {
+                  const Icon = REACTION_ICONS[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => sendReaction(emoji)}
+                      style={{ ...btnGhost, minWidth: 44, minHeight: 44, padding: '8px', borderRadius: 999 }}
+                      aria-label={tr('roomReact')}
+                    >
+                      <Icon size={18} />
+                    </button>
+                  );
+                })}
               </div>
             </div>
             {reactions.length > 0 && (
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-                {reactions.map((r) => (
-                  <span key={r.id} style={{ fontSize: 12, background: 'var(--bg)', border: '1px solid var(--accent)', borderRadius: 999, padding: '2px 10px' }}>
-                    {r.emoji} {r.userName}
-                  </span>
-                ))}
+                {reactions.map((r) => {
+                  const reaction = roomReactionByEmoji(r.emoji);
+                  const ReactionIcon = reaction ? REACTION_ICONS[reaction.id] : undefined;
+                  return (
+                    <span
+                      key={r.id}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, background: 'var(--bg)', border: '1px solid var(--accent)', borderRadius: 999, padding: '2px 10px' }}
+                    >
+                      {ReactionIcon ? <ReactionIcon size={13} /> : null}
+                      <span>{r.userName}</span>
+                    </span>
+                  );
+                })}
               </div>
             )}
             <ul
@@ -707,11 +740,18 @@ function RoomTransport({ title, artistName, duration, playing, isHost, onHostSee
     <div style={transport} role="region" aria-label={tr('roomSyncedPlayback')} className="jm-karaoke-focus-ring">
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {title} — {artistName}
+          {title} · {artistName}
         </div>
         <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('roomSyncedPlayback')}</div>
       </div>
-      <button style={btn} onClick={() => toggle()} aria-label={playing ? tr('pause') : tr('play')}>{playing ? '⏸' : '▶'}</button>
+      <button
+        type="button"
+        style={{ ...btn, minWidth: 44, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+        onClick={() => toggle()}
+        aria-label={playing ? tr('pause') : tr('play')}
+      >
+        {playing ? <IconPause size={18} /> : <IconPlay size={18} />}
+      </button>
       <input
         type="range"
         dir="ltr"
@@ -729,11 +769,11 @@ function RoomTransport({ title, artistName, duration, playing, isHost, onHostSee
       {isHost && (
         <button
           type="button"
-          style={{ ...btnGhost, fontSize: 12, padding: '4px 10px' }}
+          style={{ ...btnGhost, fontSize: 13, minHeight: 44, padding: '8px 14px', gap: 6 }}
           onClick={() => onHostSeek(position)}
           title={tr('roomSyncListeners')}
         >
-          <IconRefresh size={16} /> Sync
+          <IconRefresh size={16} /> {tr('roomSyncAction')}
         </button>
       )}
       <span style={{ color: 'var(--muted)', fontSize: 12, whiteSpace: 'nowrap' }} dir="ltr">

@@ -50,7 +50,7 @@ interface Health {
 type Action = 'lyrics' | 'covers' | 'warm';
 
 export default function CatalogueHealthPage() {
-  const { num } = useLocale();
+  const { t: tr, num } = useLocale();
   const { canRead, canWrite } = useAdmin();
   const allowed = canRead('tracks');
   const res = useResource<{ ok: boolean; health: Health }>(allowed ? '/admin/catalogue/health' : null);
@@ -69,7 +69,7 @@ export default function CatalogueHealthPage() {
     });
     setBusy('');
     if (!out.ok || !out.data) {
-      setMsg(out.error ?? 'خطا در اجرای عملیات');
+      setMsg(out.error ?? tr('adminHealthActionFailed'));
       return;
     }
     const r = out.data.result ?? {};
@@ -77,19 +77,19 @@ export default function CatalogueHealthPage() {
       .filter(([k]) => ['filled', 'missed', 'scanned', 'queued'].includes(k))
       .map(([k, v]) => `${k}=${v}`)
       .join(' · ');
-    setMsg(`انجام شد — ${detail || 'بدون جزئیات'}`);
+    setMsg(tr('adminHealthDone', { detail: detail || tr('adminHealthNoDetails') }));
     res.retry();
   }
 
   const cards: Array<[string, number, string]> = health
     ? [
-        ['کل ترک‌ها', health.total, 'قابل نمایش به کاربر'],
-        ['عنوان فارسی', health.persianTitles, 'سهم محتوای فارسی در کاتالوگ'],
-        ['بدون متن', health.noLyrics, 'LRCLIB می‌تواند پر کند'],
-        ['بدون کاور', health.noCover, 'آیکون پیش‌فرض نشان داده می‌شود'],
-        ['استریم تأییدنشده', health.unverifiedStream, 'باید گرم شود'],
-        ['resolver بی‌صدا', health.resolverUnverified, `از ${num(health.resolverRows)} ردیف resolver`],
-        ['افزودهٔ ۲۴ ساعت', health.addedLast24h, 'رشد اخیر کاتالوگ'],
+        [tr('adminHealthTotal'), health.total, tr('adminHealthTotalHint')],
+        [tr('adminHealthPersianTitles'), health.persianTitles, tr('adminHealthPersianHint')],
+        [tr('adminHealthNoLyrics'), health.noLyrics, tr('adminHealthNoLyricsHint')],
+        [tr('adminHealthNoCover'), health.noCover, tr('adminHealthNoCoverHint')],
+        [tr('adminHealthUnverifiedStream'), health.unverifiedStream, tr('adminHealthUnverifiedHint')],
+        [tr('adminHealthResolverUnverified'), health.resolverUnverified, tr('adminHealthResolverHint', { n: num(health.resolverRows) })],
+        [tr('adminHealthAdded24h'), health.addedLast24h, tr('adminHealthAddedHint')],
       ]
     : [];
 
@@ -101,10 +101,10 @@ export default function CatalogueHealthPage() {
       {health && (
         <div style={pageWrap}>
           <AdminSection
-            title="سلامت کاتالوگ"
+            title={tr('adminHealthTitle')}
             actions={
-              <button type="button" onClick={res.retry} style={btnGhost} title="بروزرسانی">
-                <IconRefresh size={14} /> بروزرسانی
+              <button type="button" onClick={res.retry} style={btnGhost} title={tr('adminRefresh')}>
+                <IconRefresh size={14} /> {tr('adminRefresh')}
               </button>
             }
           >
@@ -119,49 +119,49 @@ export default function CatalogueHealthPage() {
             </div>
           </AdminSection>
 
-          <AdminSection title="تعمیر گروهی">
+          <AdminSection title={tr('adminHealthBulkTitle')}>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 style={btnGhost}
                 disabled={!writable || busy !== ''}
                 onClick={() => void run('lyrics')}
-                title="متن همگام‌دار را برای دسته‌ای از ترک‌های بدون متن از LRCLIB می‌گیرد"
+                title={tr('adminHealthLyricsTip')}
               >
-                {busy === 'lyrics' ? 'در حال واکشی متن…' : 'واکشی متن (۳۰۰ ترک)'}
+                {busy === 'lyrics' ? tr('adminHealthLyricsBusy') : tr('adminHealthLyricsAction')}
               </button>
               <button
                 type="button"
                 style={btnGhost}
                 disabled={!writable || busy !== ''}
                 onClick={() => void run('covers')}
-                title="کاور گمشده را از iTunes می‌گیرد و در فضای خودمان آینه می‌کند"
+                title={tr('adminHealthCoversTip')}
               >
-                {busy === 'covers' ? 'در حال گرفتن کاور…' : 'تکمیل کاورها (۳۰ ترک)'}
+                {busy === 'covers' ? tr('adminHealthCoversBusy') : tr('adminHealthCoversAction')}
               </button>
               <button
                 type="button"
                 style={btnGhost}
                 disabled={!writable || busy !== ''}
                 onClick={() => void run('warm')}
-                title="ترک‌های resolver را از قبل حل می‌کند تا اولین پخش معطل نماند"
+                title={tr('adminHealthWarmTip')}
               >
-                {busy === 'warm' ? 'در حال گرم‌کردن…' : 'گرم‌کردن استریم‌ها (۱۵۰)'}
+                {busy === 'warm' ? tr('adminHealthWarmBusy') : tr('adminHealthWarmAction')}
               </button>
             </div>
             {msg && <div style={{ marginTop: 12, color: 'var(--accent)', fontSize: 13 }}>{msg}</div>}
           </AdminSection>
 
-          <AdminSection title="ترکیب منابع">
+          <AdminSection title={tr('adminHealthSourcesTitle')}>
             <div style={card}>
-              <h3 style={h3}>پرتکرارترین منابع</h3>
+              <h3 style={h3}>{tr('adminHealthTopSources')}</h3>
                             <div className="adm-table-wrap">
 <table style={table}>
-                <caption style={srOnly}>پرتکرارترین منابع</caption>
+                <caption style={srOnly}>{tr('adminHealthTopSources')}</caption>
                 <thead>
                   <tr>
-                    <th scope="col" style={th}>منبع</th>
-                    <th scope="col" style={th}>ترک</th>
+                    <th scope="col" style={th}>{tr('colSource')}</th>
+                    <th scope="col" style={th}>{tr('adminColTracks')}</th>
                   </tr>
                 </thead>
                 <tbody>

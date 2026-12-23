@@ -400,7 +400,10 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const show = await prisma.podcastShow.findUnique({ where: { id } });
     if (!show) return reply.code(404).send({ error: 'پادکست یافت نشد.' });
-    const rows = await prisma.podcastEpisode.findMany({ where: { showId: id } });
+    const rows = await prisma.podcastEpisode.findMany({
+      where: { showId: id },
+      include: { track: { select: { id: true, hiddenFromPublic: true } } },
+    });
     // The upstream media URL is an implementation detail: handing it out lets a
     // client stream straight from the source and skip the proxy (bandwidth, and
     // the source's own referrer rules). Clients get the path they should use and a
@@ -413,7 +416,7 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
       publishedAt: row.publishedAt,
       duration: row.duration,
       coverUrl: row.coverUrl,
-      playable: Boolean(row.streamUrl && row.streamCheckedAt),
+      playable: Boolean((row.track && !row.track.hiddenFromPublic) || (row.streamUrl && row.streamCheckedAt)),
       streamPath: row.streamUrl ? `/api/v1/podcasts/${encodeURIComponent(id)}/episodes/${encodeURIComponent(row.id)}/stream` : null,
     }));
     return { show: publicShow({ ...show, episodeCount: rows.length }), episodes };
@@ -556,7 +559,10 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
           duration: ep.duration,
           streamUrl: ep.streamUrl,
           coverUrl: ep.coverUrl,
-        },
+          // A changed (or refreshed) feed URL invalidates the old probe
+          // stamp; playback/listing stay honest until the new URL is probed.
+          streamCheckedAt: null,
+          },
       });
       importedCount += 1;
     }

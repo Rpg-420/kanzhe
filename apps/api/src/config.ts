@@ -6,10 +6,12 @@ import { getConfigValueCached, invalidateConfigValue } from './lib/config-cache'
 import {
   DEFAULT_MEDIA_MODE,
   MEDIA_ROUTING_KEY,
+  parseMediaRoutingExtras,
   parseMediaRoutingHosts,
   parseMediaRoutingMode,
   type MediaPlaybackMode,
   type MediaRouting,
+  type MediaRoutingExtras,
 } from './lib/media-routing';
 
 /**
@@ -88,25 +90,88 @@ export async function setConfigValue(key: string, value: string) {
  * it lives in the `Config` table and is editable at runtime; an unset or
  * hand-edited value falls back to "route nothing", never to a guess.
  */
+/**
+ * Synchronous snapshot of the storage-plan switches, for serializers.
+ *
+ * `publicTrack` is synchronous and called from dozens of routes, so the routing
+ * table is mirrored here whenever it is read or written (and once at app
+ * startup). Until that first read everything is off, which is the safe default.
+ */
+export interface PlaybackSnapshot {
+  preferHot: boolean;
+  hotBase: string | null;
+  directBase: string | null;
+  coverBase: string | null;
+}
+
+let playbackSnapshot: PlaybackSnapshot = { preferHot: false, hotBase: null, directBase: null, coverBase: null };
+
+export function getPlaybackSnapshot(): PlaybackSnapshot {
+  return playbackSnapshot;
+}
+
+function envPublicBase(name: string): string | null {
+  const raw = (process.env[name] ?? '').trim().replace(/\/+$/, '');
+  return /^https?:\/\/[^\s?#]+$/i.test(raw) ? raw : null;
+}
+
+function applyRoutingSnapshot(routing: MediaRouting): MediaRouting {
+  playbackSnapshot = {
+    preferHot: routing.preferHot === true,
+    hotBase: routing.hotBase ?? envPublicBase('MEDIA_HOT_PUBLIC_BASE'),
+    directBase: routing.directBase ?? envPublicBase('MEDIA_HOT_DIRECT_BASE'),
+    coverBase: routing.coverBase ?? envPublicBase('MEDIA_COVER_PUBLIC_BASE'),
+  };
+  return routing;
+}
+
+/** Reload the routing table into the serializer snapshot (startup / after writes). */
+export async function refreshPlaybackSnapshot(): Promise<PlaybackSnapshot> {
+  await getMediaRouting();
+  return playbackSnapshot;
+}
+
+function pickExtras(route: MediaRouting): MediaRoutingExtras {
+  const out: MediaRoutingExtras = {};
+  if (route.preferHot !== undefined) out.preferHot = route.preferHot;
+  if (route.variantToCdn !== undefined) out.variantToCdn = route.variantToCdn;
+  if (route.hotBase !== undefined) out.hotBase = route.hotBase;
+  if (route.directBase !== undefined) out.directBase = route.directBase;
+  if (route.coverBase !== undefined) out.coverBase = route.coverBase;
+  return out;
+}
+
 export async function getMediaRouting(): Promise<MediaRouting> {
   const row = await prisma.config.findUnique({ where: { key: MEDIA_ROUTING_KEY } });
-  if (!row) return { mode: DEFAULT_MEDIA_MODE, hosts: [] };
+  if (!row) return applyRoutingSnapshot({ mode: DEFAULT_MEDIA_MODE, hosts: [] });
   try {
-    const stored = JSON.parse(row.value) as { hosts?: unknown; mode?: unknown } | null;
+    const stored = JSON.parse(row.value) as Record<string, unknown> | null;
     const parsed = parseMediaRoutingHosts(stored?.hosts);
     const mode = parseMediaRoutingMode(stored?.mode);
-    return {
+    const routing: MediaRouting = {
       mode: mode.ok && mode.mode ? mode.mode : DEFAULT_MEDIA_MODE,
       hosts: parsed.ok ? parsed.hosts : [],
     };
+    const extras = parseMediaRoutingExtras(stored ?? {});
+    if (extras.ok) Object.assign(routing, extras.extras);
+    return applyRoutingSnapshot(routing);
   } catch {
-    return { mode: DEFAULT_MEDIA_MODE, hosts: [] };
+    return applyRoutingSnapshot({ mode: DEFAULT_MEDIA_MODE, hosts: [] });
   }
 }
 
-export async function setMediaRouting(hosts: string[], mode: MediaPlaybackMode = DEFAULT_MEDIA_MODE): Promise<MediaRouting> {
-  await setConfigValue(MEDIA_ROUTING_KEY, JSON.stringify({ mode, hosts }));
-  return { mode, hosts };
+export async function setMediaRouting(
+  hosts: string[],
+  mode: MediaPlaybackMode = DEFAULT_MEDIA_MODE,
+  extras: MediaRoutingExtras = {},
+): Promise<MediaRouting> {
+  const routing: MediaRouting = { mode, hosts, ...extras };
+  const stored: Record<string, unknown> = { mode, hosts };
+  for (const key of ['preferHot', 'variantToCdn', 'hotBase', 'directBase', 'coverBase'] as const) {
+    if (routing[key] !== undefined) stored[key] = routing[key];
+  }
+  await setConfigValue(MEDIA_ROUTING_KEY, JSON.stringify(stored));
+  return applyRoutingSnapshot(routing);
 }
 
 async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
@@ -184,7 +249,7 @@ export const DEFAULT_BRANDING: SiteBranding = {
   heroTitle: 'موسیقی واقعی، بدون محدودیت',
   heroSubtitle: 'آرشیو شخصی، میکس هوش مصنوعی، اتاق‌های گوش دادن هم‌زمان و کارائوکه',
   footerText: 'ساخته‌شده با عشق برای علاقه‌مندان به موسیقی',
-  seoKeywords: 'موسیقی, پلیر موزیک, دانلود آهنگ, استریم موسیقی, Kanzhe Radio',
+  seoKeywords: 'موسیقی, پلیر موزیک, دانلود آهنگ, استریم موسیقی, Radio Kanzhe',
   socialLinks: {
     telegram: '',
     instagram: '',
@@ -298,6 +363,11 @@ const CONFIG_RESPONSE = {
       properties: {
         mode: { type: 'string' },
         hosts: { type: 'array', items: { type: 'string' } },
+        preferHot: { type: 'boolean' },
+        variantToCdn: { type: 'boolean' },
+        hotBase: { type: 'string', nullable: true },
+        directBase: { type: 'string', nullable: true },
+        coverBase: { type: 'string', nullable: true },
       },
     },
     streamCdnUrl: { type: 'string', nullable: true },
@@ -502,13 +572,18 @@ export async function registerConfigRoutes(app: FastifyInstance) {
    */
   app.patch('/api/v1/admin/config/media-routing', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
-    const { hosts, mode } = (req.body ?? {}) as { hosts?: unknown; mode?: unknown };
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const { hosts, mode } = body;
     const parsed = parseMediaRoutingHosts(hosts);
     if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
     const parsedMode = parseMediaRoutingMode(mode);
     if (!parsedMode.ok) return reply.code(400).send({ error: parsedMode.error });
+    const parsedExtras = parseMediaRoutingExtras(body);
+    if (!parsedExtras.ok) return reply.code(400).send({ error: parsedExtras.error });
     const before = await getMediaRouting();
-    const after = await setMediaRouting(parsed.hosts, parsedMode.mode ?? before.mode);
+    // Extras not mentioned in the body keep their stored values.
+    const extras: MediaRoutingExtras = { ...pickExtras(before), ...parsedExtras.extras };
+    const after = await setMediaRouting(parsed.hosts, parsedMode.mode ?? before.mode, extras);
     await auditFromReq(req, 'config.media-routing', { type: 'config', id: MEDIA_ROUTING_KEY }, before, after);
     return { mediaRouting: after };
   });

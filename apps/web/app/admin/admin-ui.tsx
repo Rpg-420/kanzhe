@@ -55,7 +55,7 @@ export const statValue: React.CSSProperties = { fontSize: 24, fontWeight: 800, m
 export const chart: React.CSSProperties = { display: 'flex', alignItems: 'flex-end', gap: 6, height: 120, paddingTop: 8 };
 export const barCol: React.CSSProperties = { flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center', height: '100%', gap: 4, minWidth: 0 };
 export const bar: React.CSSProperties = { width: '100%', maxWidth: 26, background: 'var(--accent)', borderRadius: 4, minHeight: 2 };
-export const barLabel: React.CSSProperties = { fontSize: 9, color: 'var(--muted)', whiteSpace: 'nowrap' };
+export const barLabel: React.CSSProperties = { fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap' };
 export const attentionLink: React.CSSProperties = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card)', color: 'var(--fg)', textDecoration: 'none' };
 export const muted: React.CSSProperties = { color: 'var(--muted)', fontSize: 12 };
 /** Visually hidden table caption: names a table for assistive tech. */

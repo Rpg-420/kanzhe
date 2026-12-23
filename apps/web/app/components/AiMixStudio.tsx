@@ -150,50 +150,75 @@ export function AiMixStudio({
   async function saveAsPlaylist() {
     if (!token || !mix || mix.tracks.length === 0) return;
     setSaveError('');
+    const trackIds = mix.tracks.map((track) => track.id);
+    const signature = trackIds.join(',');
+    const storageKey = 'jm_ai_mix_pending_save';
+    type PendingSave = { playlistId: string; remaining: string[]; signature: string };
+    const readPending = (): PendingSave | null => {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as PendingSave;
+        return parsed && typeof parsed.playlistId === 'string' && Array.isArray(parsed.remaining)
+          && parsed.signature === signature ? parsed : null;
+      } catch { return null; }
+    };
+    const writePending = (pending: PendingSave | null) => {
+      try {
+        if (pending) localStorage.setItem(storageKey, JSON.stringify(pending));
+        else localStorage.removeItem(storageKey);
+      } catch { /* storage blocked: this attempt still runs */ }
+    };
     try {
-      const res = await fetch(`${API}/api/v1/playlists`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          title: mix.title,
-          description: mix.description,
-          isPublic: false,
-        }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { playlist: { id: string } };
-        const trackIds = mix.tracks.map((track) => track.id);
-        let added = 0;
-        // Bounded concurrency: the route serialises inserts with an advisory
-        // lock, so a small batch cuts round-trips without hammering the API.
-        const BATCH = 4;
-        for (let i = 0; i < trackIds.length; i += BATCH) {
-          const batch = trackIds.slice(i, i + BATCH);
-          const results = await Promise.all(batch.map((trackId) =>
-            fetch(`${API}/api/v1/playlists/${data.playlist.id}/items`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({ trackId }),
-            }).then((r) => r.ok).catch(() => false),
-          ));
-          added += results.filter(Boolean).length;
+      let pending = readPending();
+      let createdNow = false;
+      if (!pending) {
+        const res = await fetch(`${API}/api/v1/playlists`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            title: mix.title,
+            description: mix.description,
+            isPublic: false,
+          }),
+        });
+        if (!res.ok) {
+          setSaveError(tr('aiMixPlaylistCreateFailed'));
+          return;
         }
-        if (added > 0) {
-          setSaveSuccess(true);
-          if (added < trackIds.length) {
-            setSaveError(tr('aiMixNotAdded', { n: num(trackIds.length - added) }));
-          }
-        } else {
+        const data = (await res.json()) as { playlist: { id: string } };
+        pending = { playlistId: data.playlist.id, remaining: [...trackIds], signature };
+        writePending(pending);
+        createdNow = true;
+      }
+      // Sequential inserts keep the Mix order deterministic; progress is saved
+      // after every track so a failed save can be resumed without duplicating
+      // the playlist or the already-added rows.
+      while (pending.remaining.length > 0) {
+        const trackId = pending.remaining[0]!;
+        const r = await fetch(`${API}/api/v1/playlists/${pending.playlistId}/items`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ trackId }),
+        }).catch(() => null);
+        if (!r?.ok) break;
+        pending = { ...pending, remaining: pending.remaining.slice(1) };
+        writePending(pending.remaining.length > 0 ? pending : null);
+      }
+      if (pending.remaining.length === 0) {
+        writePending(null);
+        setSaveSuccess(true);
+      } else {
+        setSaveError(tr('aiMixNotAdded', { n: num(pending.remaining.length) }));
+        if (createdNow && pending.remaining.length === trackIds.length) {
           setSaveError(tr('aiMixAddFailed'));
         }
-      } else {
-        setSaveError(tr('aiMixPlaylistCreateFailed'));
       }
     } catch {
       setSaveError(tr('aiMixPlaylistSaveError'));
@@ -202,12 +227,12 @@ export function AiMixStudio({
 
   return (
     <section style={card}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-        <h2 style={{ ...h2, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 }}>
+        <h2 style={{ ...h2, margin: 0, display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, lineHeight: 1.45 }}>
           <IconSparkles size={18} />
           <span>{tr('aiMixTitle')}</span>
         </h2>
-        <span style={{ fontSize: 12, color: 'var(--accent)', background: 'color-mix(in srgb, var(--warning) 12%, transparent)', padding: '2px 8px', borderRadius: 12 }}>
+        <span style={{ fontSize: 12, color: 'var(--accent)', background: 'color-mix(in srgb, var(--warning) 12%, transparent)', padding: '2px 8px', borderRadius: 12, whiteSpace: 'nowrap', flexShrink: 0 }}>
           {tr('aiMixBadge')}
         </span>
       </div>
@@ -340,15 +365,7 @@ export function AiMixStudio({
           )}
 
           {djSpeech && (
-            <div
-              style={{
-                background: 'linear-gradient(135deg, color-mix(in srgb, var(--warning) 12%, transparent), var(--card))',
-                border: '1px solid var(--accent)',
-                borderRadius: 12,
-                padding: '12px 16px',
-                marginBottom: 14,
-              }}
-            >
+            <div className="jm-ai-dj-card">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--accent)', fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
                 <span><IconRadio size={16} /> {tr('aiMixDjRadio')}</span>
                 <span>·</span>

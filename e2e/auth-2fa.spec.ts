@@ -64,6 +64,7 @@ test('a 2FA account signs in through the two-step form', async ({ page, request 
     headers: auth,
     data: { code: totpCode(secret) },
   });
+  const enrolledStep = Math.floor(Date.now() / 30_000);
   expect(confirmed.ok()).toBeTruthy();
 
   // The password alone must not be enough any more (server side).
@@ -84,6 +85,8 @@ test('a 2FA account signs in through the two-step form', async ({ page, request 
   // Step 2 — the card swaps to the code prompt instead of failing.
   const codeInput = page.locator('input[name=totpCode]');
   await expect(codeInput, 'the code step never appeared').toBeVisible({ timeout: 15_000 });
+  // Enrollment consumed its step; use a fresh real clock step, never weaken replay protection.
+  await expect.poll(() => Math.floor(Date.now() / 30_000), { timeout: 35_000 }).toBeGreaterThan(enrolledStep);
   await codeInput.fill(totpCode(secret));
   await codeInput.locator('xpath=ancestor::form').locator('button').first().click();
 

@@ -24,6 +24,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { LOCALE_STORAGE_KEY, type Locale, type MessageKey } from '@jamiomusic/core';
 import { api } from '../api';
+import { clearPrivateServiceWorkerCaches } from '../sw-client';
 import { storageGet } from '../storage';
 import { useLocale } from '../i18n';
 import {
@@ -245,14 +246,13 @@ export function SiteHeader() {
   const isActive = (item: Primary) =>
     item.match === '/' ? pathname === '/' : pathname.startsWith(item.match);
 
-  const logout = () => {
+  const logout = async () => {
+    const result = await api.post('/auth/logout');
+    if (!result.ok) { window.alert(result.error ?? tr('error')); return; }
+    clearPrivateServiceWorkerCaches();
     setUserOpen(false);
-    try {
-      localStorage.removeItem('jm_token');
-    } catch {
-      /* ignore */
-    }
-    void api.post('/auth/logout').catch(() => {});
+    try { localStorage.removeItem('jm_token'); } catch { /* storage blocked */ }
+    window.dispatchEvent(new Event('jm-auth-changed'));
     window.location.assign('/');
   };
 
@@ -354,6 +354,7 @@ export function SiteHeader() {
                 // not a dead "account" menu. Home listens for this event; on any
                 // other route we send the visitor there first.
                 if (!signedIn) {
+                  try { sessionStorage.setItem('jm_auth_open', '1'); } catch { /* storage blocked */ }
                   // From another route the dialog lives on "/": carry a one-shot
                   // flag across the navigation, otherwise the dispatched event
                   // fired before unload and the visitor landed on home with

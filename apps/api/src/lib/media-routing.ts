@@ -34,6 +34,63 @@ export interface MediaRouting {
    */
   mode: MediaPlaybackMode;
   hosts: string[];
+  /**
+   * Storage-plan switches (docs/STORAGE-CDN-PLAN-FA.md §3 decisions 5–9). All
+   * optional and absent by default so clients that read the old shape are
+   * unaffected and a rollback is one Config write away.
+   *
+   * `preferHot`: serve tracks that have a verified Hot replica directly from
+   * Hot/CDN (302 bridge + `playbackUrl`). Off unless an operator turns it on.
+   */
+  preferHot?: boolean;
+  /** Route variant URLs through the stream CDN when path-based (CDN-safe). */
+  variantToCdn?: boolean;
+  /** Override the Hot base URL (CDN front) for playbackUrl / 302 targets. */
+  hotBase?: string | null;
+  /** Direct Hot host for long-tail tracks (bypasses the CDN). */
+  directBase?: string | null;
+  /** Base that relative `/api/v1/covers/...` URLs are rewritten onto. */
+  coverBase?: string | null;
+}
+
+export interface MediaRoutingExtras {
+  preferHot?: boolean;
+  variantToCdn?: boolean;
+  hotBase?: string | null;
+  directBase?: string | null;
+  coverBase?: string | null;
+}
+
+const PUBLIC_BASE_URL = /^https?:\/\/[^\s?#]+$/i;
+
+/**
+ * Validate the optional storage-plan fields of a media-routing payload. Only
+ * keys present in the input end up in the result so a hosts-only PATCH keeps
+ * the stored extras untouched.
+ */
+export function parseMediaRoutingExtras(input: Record<string, unknown>): { ok: true; extras: MediaRoutingExtras } | { ok: false; error: string } {
+  const extras: MediaRoutingExtras = {};
+  for (const key of ['preferHot', 'variantToCdn'] as const) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'boolean') return { ok: false, error: `${key} must be a boolean` };
+    extras[key] = value;
+  }
+  for (const key of ['hotBase', 'directBase', 'coverBase'] as const) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (value === null || value === '') {
+      extras[key] = null;
+      continue;
+    }
+    if (typeof value !== 'string') return { ok: false, error: `${key} must be an http(s) base URL or null` };
+    const trimmed = value.trim().replace(/\/+$/, '');
+    if (!PUBLIC_BASE_URL.test(trimmed)) {
+      return { ok: false, error: `${key} must be an http(s) URL without a query string` };
+    }
+    extras[key] = trimmed;
+  }
+  return { ok: true, extras };
 }
 
 export type MediaPlaybackMode = 'proxy' | 'direct';

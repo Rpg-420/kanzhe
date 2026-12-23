@@ -10,7 +10,8 @@
  * Audio requests arrive with `Range: bytes=...`; they are answered here from the
  * pinned full file so playback and seeking work with no network at all.
  */
-const VERSION = 'v5';
+const VERSION = 'v7';
+const pinTransfers = new Map();
 const SHELL_CACHE = `jm-shell-${VERSION}`;
 const MEDIA_CACHE = 'jm-media';
 const API_CACHE = `jm-api-${VERSION}`;
@@ -58,7 +59,9 @@ self.addEventListener('install', (e) => {
       // One failed asset must not block the whole install. The worker stays
       // waiting (no automatic skipWaiting): the page asks it to take over only
       // when audio is not playing, so an update never cuts playback.
-      .then((c) => Promise.allSettled(SHELL.map((u) => c.add(u)))),
+      // Shell pages are fetched anonymously on purpose (WEB-06): a worker
+      // installed while signed in must never cache account-specific markup.
+      .then((c) => Promise.allSettled(SHELL.map((u) => c.add(new Request(u, { credentials: 'omit' }))))),
   );
 });
 
@@ -81,9 +84,17 @@ self.addEventListener('message', (e) => {
     self.skipWaiting();
     return;
   }
+  if (type === 'jm-clear-private') {
+    // Logout / account switch: drop snapshots that may carry account-specific
+    // data. The shell is anonymous by construction and pinned audio stays until
+    // explicitly unpinned.
+    e.waitUntil(caches.delete(API_CACHE).then(() => e.ports[0]?.postMessage({ ok: true })));
+    return;
+  }
   if (!url) return;
+  if (type === 'jm-cancel-pin') { pinTransfers.get(url)?.abort(); return; }
   if (type === 'jm-pin') {
-    e.waitUntil(pin(url));
+    e.waitUntil(pin(url).then(() => e.ports[0]?.postMessage({ ok: true }), (error) => e.ports[0]?.postMessage({ ok: false, error: String(error?.message ?? 'download failed') })));
   } else if (type === 'jm-unpin') {
     e.waitUntil(caches.open(MEDIA_CACHE).then((c) => c.delete(url)));
   }
@@ -108,29 +119,19 @@ async function trimCache(cache, max) {
 async function pin(url) {
   const cache = await caches.open(MEDIA_CACHE);
   if (await cache.match(url)) return;
+  const controller = new AbortController();
+  pinTransfers.set(url, controller);
   try {
-    const res = await fetch(url, { cache: 'reload' });
-    if (res.ok && res.status === 200) {
-      await cache.put(url, res.clone());
-      await trimMediaCache(cache);
-      return;
-    }
-  } catch {
-    // Hosts without CORS still deserve an offline copy — fall through to no-cors.
-  }
-  try {
-    // Opaque response: playable offline from the start, but not seekable (no
-    // headers or body access), so only used when the host forbids CORS.
-    const opaque = await fetch(url, { mode: 'no-cors', cache: 'reload' });
-    if (opaque.type === 'opaque') {
-      await cache.put(url, opaque);
-      // Trim here too, or the 200-entry ceiling is only enforced for CORS hosts.
-      await trimMediaCache(cache);
-    }
-  } catch {
-    // Offline or unreachable — the button can be pressed again later.
-  }
+    const res = await fetch(url, { cache: 'reload', credentials: 'omit', signal: controller.signal });
+    if (!res.ok || res.status !== 200 || !res.body) throw new Error('Incomplete audio response');
+    const type = res.headers.get('content-type') || '';
+    if (!/^(audio\/|video\/mp4)/i.test(type)) throw new Error('Not an audio file');
+    await cache.put(url, res);
+    await trimMediaCache(cache);
+    if (!(await cache.match(url))) throw new Error('Audio evicted by storage limit');
+  } finally { if (pinTransfers.get(url) === controller) pinTransfers.delete(url); }
 }
+
 
 /** Answer a possibly-ranged media request from the pinned full copy. */
 async function fromPinnedAudio(request, url) {
@@ -160,7 +161,8 @@ async function fromPinnedAudio(request, url) {
   // A suffix longer than the entity selects the whole representation (RFC 9110),
   // so clamp to 0 rather than failing the range that the old code simply served.
   const start = suffix ? Math.max(0, size - Number(m[2])) : Number(m[1]);
-  const end = !suffix && m[2] ? Number(m[2]) : (size ? size - 1 : Number.MAX_SAFE_INTEGER);
+  const requestedEnd = !suffix && m[2] ? Number(m[2]) : (size ? size - 1 : Number.MAX_SAFE_INTEGER);
+  const end = size ? Math.min(size - 1, requestedEnd) : requestedEnd;
   if (!Number.isFinite(start) || start < 0 || (size && start >= size) || end < start) {
     return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
   }
@@ -257,6 +259,8 @@ self.addEventListener('fetch', (e) => {
   const { request } = e;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
+
+  if (request.destination === 'audio') { e.respondWith(fromPinnedAudio(request, url)); return; }
 
   if (url.pathname.startsWith('/api/v1/media/') || url.pathname.startsWith('/api/v1/stream/')) {
     e.respondWith(fromPinnedAudio(request, url));

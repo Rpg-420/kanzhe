@@ -7,6 +7,7 @@ import { apiUrl } from '../../config';
 import { mapApiPlaylist, type ApiPlaylistLike } from '../../api';
 import type { Playlist } from '../../types';
 import { writeCache, readCache } from '../offline/offline-cache';
+import { captureAsyncGeneration, isAsyncGenerationCurrent } from '../../async-generation';
 
 export interface PlaylistsOptions {
   token: string | null;
@@ -22,7 +23,7 @@ export interface PlaylistsOptions {
 export interface Playlists {
   playlists: Playlist[];
   setPlaylists: React.Dispatch<React.SetStateAction<Playlist[]>>;
-  createPlaylist: (title: string) => Promise<void>;
+  createPlaylist: (title: string) => Promise<boolean>;
   createBlendPlaylist: (targetUser: string) => Promise<void>;
 }
 
@@ -36,29 +37,37 @@ export function usePlaylists({
   // loop: effect → setPlaylists([]) → render → new callback → effect …
   const clearAccountRef = useRef(clearAccountCatalogue);
   clearAccountRef.current = clearAccountCatalogue;
+  // A response issued for a previous account or server origin must never
+  // repopulate the new account's state or cache.
+  const identity = `${userId ?? ''}|${apiUrl('/api/v1/playlists')}`;
 
   const createPlaylist = useCallback(async (title: string) => {
     if (!token) {
       announce('برای ساخت پلی‌لیست ابتدا وارد حساب شو');
-      return;
+      return false;
     }
+    const startedFor = captureAsyncGeneration();
     try {
       const res = await fetch(apiUrl('/api/v1/playlists'), {
         method: 'POST',
         headers: { ...authHeaders(), 'content-type': 'application/json' },
         body: JSON.stringify({ title }),
       });
+      if (!isAsyncGenerationCurrent(startedFor)) return false;
       if (res.ok) {
         const d = (await res.json()) as { playlist?: ApiPlaylistLike };
+        if (!isAsyncGenerationCurrent(startedFor)) return false;
         if (d.playlist) {
           setPlaylists((prev) => [mapApiPlaylist(d.playlist!), ...prev]);
         }
         announce(`پلی‌لیست «${title}» ساخته شد`);
-      } else {
-        announce('ساخت پلی‌لیست ناموفق بود');
+        return true;
       }
+      announce('ساخت پلی‌لیست ناموفق بود');
+      return false;
     } catch {
-      announce('خطا در اتصال به سرور');
+      if (isAsyncGenerationCurrent(startedFor)) announce('خطا در اتصال به سرور');
+      return false;
     }
   }, [authHeaders, token, announce]);
 
@@ -67,6 +76,7 @@ export function usePlaylists({
       announce('برای ساخت پلی‌لیست مشترک ابتدا وارد حساب شو');
       return;
     }
+    const startedFor = captureAsyncGeneration();
     try {
       const res = await fetch(apiUrl('/api/v1/playlists/blend'), {
         method: 'POST',
@@ -74,6 +84,7 @@ export function usePlaylists({
         body: JSON.stringify({ targetUserId: targetUser.trim(), title: 'میکس مشترک من' }),
       });
       const d = (await res.json().catch(() => ({}))) as { playlist?: ApiPlaylistLike; error?: string };
+      if (!isAsyncGenerationCurrent(startedFor)) return;
       if (res.ok && d.playlist) {
         setPlaylists((prev) => [mapApiPlaylist(d.playlist!), ...prev]);
         announce('پلی‌لیست مشترک (Blend) ساخته شد');
@@ -81,7 +92,7 @@ export function usePlaylists({
         announce(d.error ?? 'ساخت پلی‌لیست مشترک ناموفق بود');
       }
     } catch {
-      announce('خطا در اتصال به سرور');
+      if (isAsyncGenerationCurrent(startedFor)) announce('خطا در اتصال به سرور');
     }
   }, [authHeaders, token, announce]);
 
@@ -92,6 +103,9 @@ export function usePlaylists({
       setPlaylists([]);
       clearAccountRef.current();
     }
+    const startedFor = captureAsyncGeneration();
+    const controller = new AbortController();
+    let active = true;
     void (async () => {
       const feeds = [
         ['artists', '/api/v1/artists', 'artists'],
@@ -102,25 +116,34 @@ export function usePlaylists({
           if (key === 'playlists' && (!token || !userId)) continue;
           const cacheKey = key === 'playlists' ? `playlists-${userId}` : key;
           const cached = await readCache<ApiPlaylistLike[]>(cacheKey);
+          if (!active || !isAsyncGenerationCurrent(startedFor)) return;
           if (key === 'playlists' && Array.isArray(cached)) {
             setPlaylists(cached.map(mapApiPlaylist));
           }
-          const res = await fetch(apiUrl(path), { headers: authHeaders() });
+          const res = await fetch(apiUrl(path), { headers: authHeaders(), signal: controller.signal });
+          if (!active || !isAsyncGenerationCurrent(startedFor)) return;
           if (key === 'playlists' && res.status === 401) {
             requestReauth();
             return;
           }
           if (!res.ok) continue;
           const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+          if (!active || !isAsyncGenerationCurrent(startedFor)) return;
           const rows = data[field];
           if (Array.isArray(rows)) {
+            if (!isAsyncGenerationCurrent(startedFor)) return;
             await writeCache(cacheKey, rows);
+            if (!active || !isAsyncGenerationCurrent(startedFor)) return;
             if (key === 'playlists') setPlaylists((rows as ApiPlaylistLike[]).map(mapApiPlaylist));
           }
-        } catch { /* offline: keep whatever is already cached */ }
+        } catch { /* offline or aborted: keep whatever is already cached */ }
       }
     })();
-  }, [authHeaders, userId, requestReauth, token, serverReady]);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [authHeaders, identity, userId, requestReauth, token, serverReady]);
 
   return { playlists, setPlaylists, createPlaylist, createBlendPlaylist };
 }

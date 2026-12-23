@@ -1,5 +1,5 @@
 <resources>
-  <string name="app_name">Kanzhe Radio</string>
+  <string name="app_name">Radio Kanzhe</string>
   <string name="expo_splash_screen_resize_mode" translatable="false">contain</string>
   <string name="expo_splash_screen_status_bar_translucent" translatable="false">false</string>
   <string name="shortcut_mix">میکس روزانه</string>

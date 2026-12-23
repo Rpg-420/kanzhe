@@ -15,7 +15,9 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { resolveStreamUrl } from '@jamiomusic/core';
 import { API, api } from '../../api';
-import { storageGet, storageJson, storageSet } from '../../storage';
+import { storageGet, storageJson } from '../../storage';
+import { pinAudio } from '../../offline-audio';
+import { usePlayer } from '../../player';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { IconPin } from '../../components/Icons';
 
@@ -62,6 +64,7 @@ const text = {
 export default function PodcastOfflinePage() {
   const { locale, t: tr, num } = useLocale();
   const s = text[locale];
+  const player = usePlayer();
   const [showId, setShowId] = useState('');
   const [queryReady, setQueryReady] = useState(false);
   // Without ?id this page is still useful: it is where the nav's «دانلودهای آفلاین»
@@ -120,28 +123,18 @@ export default function PodcastOfflinePage() {
    * then record the same `{ id, title, url }` shape page.tsx keeps in jm_pins.
    * No service-worker or cache code is duplicated here.
    */
-  const pin = (entry: OfflinePin) => {
-    const url = resolveStreamUrl(entry.url, API);
-    const controller = navigator.serviceWorker?.controller;
-    if (controller) {
-      controller.postMessage({ type: 'jm-pin', url });
-    } else {
-      // First visit: the worker may be installed but not controlling yet.
-      void navigator.serviceWorker?.ready
-        .then((reg) => { reg.active?.postMessage({ type: 'jm-pin', url }); })
-        .catch(() => {});
-    }
-    setPinnedUrls((prev) => new Set(prev).add(url));
-    const next = [...readPins()];
-    if (!next.some((p) => p.url === url)) {
-      next.push({ id: entry.id, title: entry.title, url });
-      storageSet('jm_pins', JSON.stringify(next));
-    }
+  const pin = async (entry: OfflinePin) => {
+    try {
+      const saved = await pinAudio({ id: entry.id, title: entry.title, artistName: '', streamUrl: entry.url, duration: 0, coverUrl: '' });
+      setPinnedUrls((prev) => new Set(prev).add(saved.url));
+      setSavedPins(readPins());
+      return true;
+    } catch (error) { setMsg(error instanceof Error ? error.message : tr('msgGenericError')); return false; }
   };
-
-  const pinAll = () => {
-    for (const entry of pins) pin(entry);
-    setMsg(s.sentAll(num(pins.length)));
+  const pinAll = async () => {
+    let count = 0;
+    for (const entry of pins) if (await pin(entry)) count += 1;
+    setMsg(`${s.saved}: ${num(count)} / ${num(pins.length)}`);
   };
 
   return (
@@ -176,6 +169,7 @@ export default function PodcastOfflinePage() {
             {savedPins.map((entry) => (
               <li key={entry.id} className="jm-row">
                 <span className="jm-lib-art jm-lib-offline"><IconPin size={18} /></span>
+                <button className="jm-ctl" onClick={() => player.playTrack({ id: entry.id, title: entry.title, artistName: '', streamUrl: entry.url, duration: 0, coverUrl: '' })}>{tr('play')}</button>
                 <div className="jm-row-main">
                   <span className="jm-row-title">{entry.title}</span>
                   <span className="jm-row-sub">{entry.url.split('/').pop()?.slice(0, 30) ?? ''}</span>

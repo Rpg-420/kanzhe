@@ -18,6 +18,7 @@ import { loadAppSettings } from '../../settings-store';
 import { clearRecentHistory } from '../../recent-history';
 import { clearPodcastResume } from '../../podcast-resume';
 import { clearDirectDownloads } from '../../direct-downloads';
+import { setAsyncIdentity } from '../../async-generation';
 
 /** Last validated user, kept so an offline cold start can render optimistically. */
 const ME_KEY = 'jm_me';
@@ -339,6 +340,7 @@ export function useAuthSession({
 
   async function persistSession(nextToken: string, user: Me | null) {
     const nextUserId = user?.id ?? null;
+    setAsyncIdentity(nextUserId, apiUrl(''));
     if (accountRef.current !== nextUserId) {
       // Different listener: forget every account-scoped local cache so the next
       // person on a shared device cannot read the previous rows.
@@ -378,6 +380,7 @@ export function useAuthSession({
     resetPosition();
     setToken(null);
     setMe(null);
+    setAsyncIdentity(null, apiUrl(''));
     accountRef.current = null;
     setProfiles([]);
     setProfileId(null);
@@ -386,7 +389,7 @@ export function useAuthSession({
     clearKidUnlock();
     announce('');
     onAccountReset();
-    await Promise.allSettled([
+    const cleanup = Promise.allSettled([
       clearOfflineActions(), clearPins(), clearOfflineCaches(),
       clearRecentHistory(), clearPodcastResume(), clearDirectDownloads(),
     ]);
@@ -396,6 +399,8 @@ export function useAuthSession({
       SecureStore.deleteItemAsync(ME_KEY),
       clearRuntimeApiUrl(),
     ]);
+    // Cleanup must not hold credential removal or signout behind a network replay.
+    void cleanup;
     if (sessionToken && serverReadyRef.current) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 3000);

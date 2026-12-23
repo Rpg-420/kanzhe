@@ -10,6 +10,7 @@ export * from './variant-picker';
 export * from './room-messages';
 export * from './i18n';
 export * from './api-client';
+export * from './credential-origin';
 export * from './jalali';
 export * from './playlist-export';
 export * from './cover-color';

@@ -11,6 +11,7 @@
  * default in `extra.apiUrl` and is used as the fallback.
  */
 import * as SecureStore from 'expo-secure-store';
+import { invalidateAsyncGeneration } from './async-generation';
 import Constants from 'expo-constants';
 
 const extraUrl = ((Constants.expoConfig?.extra ?? {}) as { apiUrl?: string }).apiUrl ?? '';
@@ -42,17 +43,7 @@ export function isApiConfigured(): boolean {
  * the default when it is dead — the address is only dropped if the default
  * actually answers, so a self-hosted server that is merely asleep is kept.
  */
-async function reachable(base: string, timeoutMs = 4000): Promise<boolean> {
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const res = await fetch(`${base}/api/v1/health`, { signal: controller.signal });
-    clearTimeout(timer);
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
+
 
 export async function loadRuntimeApiUrl(): Promise<string> {
   let saved: string | null = null;
@@ -66,25 +57,30 @@ export async function loadRuntimeApiUrl(): Promise<string> {
   // The common case (header default) costs nothing: no probe, no delay.
   if (clean === rawEnv.replace(/\/+$/, '')) return activeBase;
 
-  if (await reachable(clean)) return activeBase;
-  const fallback = rawEnv.replace(/\/+$/, '');
-  if (fallback && fallback !== clean && await reachable(fallback)) {
-    activeBase = fallback;
-    await SecureStore.deleteItemAsync(SERVER_URL_KEY).catch(() => undefined);
-  }
+  // An unreachable saved server is not authority to send its credentials elsewhere.
+  // Keep its identity until the listener explicitly signs out and chooses a new one.
   return activeBase;
 }
 
 /** Forget a saved server override (logout on a shared device). */
 export async function clearRuntimeApiUrl(): Promise<void> {
-  activeBase = rawEnv.replace(/\/+$/, '');
-  await SecureStore.deleteItemAsync(SERVER_URL_KEY).catch(() => undefined);
+  // Signout does not silently switch tenants; Setup performs explicit changes.
+  invalidateAsyncGeneration();
+  activeStreamCdn = '';
 }
 
 export async function setRuntimeApiUrl(nextUrl: string): Promise<string> {
   const clean = nextUrl.trim().replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(clean)) {
     throw new Error('آدرس باید با http:// یا https:// شروع شود');
+  }
+  if (clean !== activeBase) {
+    if (await SecureStore.getItemAsync('jm_token')) throw new Error('برای تغییر سرور ابتدا از حساب خارج شوید');
+    const { clearOfflineCaches } = await import('./features/offline/offline-cache');
+    const { clearOfflineActions } = await import('../offline-actions');
+    await Promise.all([clearOfflineCaches(), clearOfflineActions()]);
+    activeStreamCdn = '';
+    invalidateAsyncGeneration();
   }
   activeBase = clean;
   await SecureStore.setItemAsync(SERVER_URL_KEY, clean).catch(() => undefined);
@@ -132,8 +128,21 @@ export function getStreamCdnUrl(): string {
 }
 
 /** Resolve stream or direct download URL through the CDN when configured. */
-export function trackStreamUrl(track: { id: string; streamUrl: string }): string {
+export function trackStreamUrl(track: { id: string; streamUrl: string; playbackUrl?: string | null }): string {
   if (track.streamUrl.startsWith('file://')) return track.streamUrl;
+  // Storage-plan Hot bridge: the API includes `playbackUrl` only when the
+  // operator enabled it and the track has a verified Hot replica. It is a
+  // query-free absolute URL, so prefer it; older payloads simply lack the field
+  // and keep the gateway/CDN behaviour below.
+  if (
+    typeof track.playbackUrl === 'string'
+    && /^https?:\/\/[^\s?#]+$/i.test(track.playbackUrl)
+    && !track.id.startsWith('pod-')
+    && !track.id.startsWith('preview-')
+    && !track.streamUrl.startsWith('/api/v1/discover/')
+  ) {
+    return track.playbackUrl;
+  }
   const isPodcast = track.id.startsWith('pod-');
   // Online Discover hits are synthetic `preview-<id>` rows: they have no
   // catalogue row behind them, so `/stream/preview-...` can only 404. Their

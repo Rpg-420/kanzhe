@@ -12,9 +12,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from './ui/Icon';
 import { PlayerEngine, type Track } from '@jamiomusic/core';
 import { absoluteUrl } from './config';
+import { accessibleSeekSeconds } from './accessible-seek';
 import { CoverArt } from './CoverArt';
 import { EqualizerBars } from './EqualizerBars';
 import { useAppLang } from './i18n';
@@ -231,6 +232,12 @@ export function NowPlayingBar({
           ref={barRef}
           accessibilityRole="adjustable"
           accessibilityLabel={m.nowPlaying}
+          accessibilityState={{ disabled: !onSeek || totalMs <= 0 }}
+          accessibilityActions={onSeek && totalMs > 0 ? [{ name: 'increment' }, { name: 'decrement' }] : []}
+          onAccessibilityAction={({ nativeEvent }) => {
+            const seconds = accessibleSeekSeconds(nativeEvent.actionName, clock.positionMs, totalMs);
+            if (seconds !== null) onSeek?.(seconds);
+          }}
           accessibilityValue={{ min: 0, max: Math.round(totalMs / 1000), now: Math.round(clock.positionMs / 1000) }}
           hitSlop={{ top: 8, bottom: 4 }}
           onLayout={({ nativeEvent }) => {

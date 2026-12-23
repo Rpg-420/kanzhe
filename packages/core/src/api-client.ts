@@ -150,7 +150,7 @@ export function createApiClient(options: ApiClientOptions = {}): JmioClient {
         try {
           parsed = JSON.parse(text);
         } catch {
-          parsed = null;
+          return { ok: false, status: res.status, data: null, error: 'Invalid JSON response', body: null };
         }
       }
       return {

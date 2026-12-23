@@ -205,7 +205,7 @@ export function verifyTotp(
  * credentials are included.
  */
 export function buildOtpauthUri(secret: string, options: OtpauthUriOptions = {}): string {
-  const issuer = options.issuer ?? 'Kanzhe Radio';
+  const issuer = options.issuer ?? 'Radio Kanzhe';
   const accountName = options.accountName ?? 'account';
   const label = `${issuer}:${accountName}`;
   const query = new URLSearchParams({

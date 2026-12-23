@@ -39,6 +39,11 @@ test.beforeAll(async ({ request }) => {
       problems.push(`${label} at ${url} is unreachable (${(err as Error).message.split('\n')[0]})`);
     }
   }
+  // A CI/live run that cannot reach the stack must fail, not silently skip the
+  // whole suite: E2E_LIVE=1 is an explicit contract that the stack is up.
+  if (problems.length > 0 && process.env.E2E_LIVE === '1') {
+    throw new Error(`Live stack not available — ${problems.join('; ')}`);
+  }
   unreachable = problems.length > 0
     ? `Live stack not available — ${problems.join('; ')}. Start the API on :4999 and the web app on :3100, or set E2E_API_URL / E2E_WEB_URL.`
     : null;
@@ -170,7 +175,7 @@ test('register → create playlist → share → 404 → sign out, against the l
   await test.step('sign out', async () => {
     await page.goto(`${WEB}/`);
     await page.getByRole('button', { name: /خروج|Sign out/ }).click();
-    expect(await page.evaluate(() => localStorage.getItem('jm_token'))).toBeNull();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('jm_token'))).toBeNull();
     // Signing out closes the dialog; reload so the header re-reads the (empty)
     // session instead of clicking a button that still thinks it is signed in.
     await page.reload();

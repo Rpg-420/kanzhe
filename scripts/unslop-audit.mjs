@@ -69,7 +69,11 @@ for (const target of TARGETS) {
   const result = detect(target);
   scanned += result.scanned;
   rulesRun = Math.max(rulesRun, result.rulesRun);
-  findings.push(...result.findings.filter((finding) => {
+  findings.push(...result.findings
+    // detect() inherits the OS separator in `file`; normalise to POSIX so the
+    // allowlist keys (and the printed paths) are identical on Windows and CI.
+    .map((finding) => ({ ...finding, file: String(finding.file).replace(/\\/g, '/') }))
+    .filter((finding) => {
     if (EXEMPT.some((re) => re.test(finding.file))) return false;
     const key = `${finding.file}::${finding.excerpt}`;
     const allowed = MARKUP_FALSE_POSITIVES.get(key) ?? 0;

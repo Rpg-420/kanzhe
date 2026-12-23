@@ -4,7 +4,8 @@
  * /admin/sources — the ingest sources and the recent-run ledger they report.
  * One read (`/admin/sources`) carries both halves, so it is the only fetch.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { crawlerRequest, LatestRequest } from '../request-state';
 import { useLocale } from '../../i18n';
 import { IconDisc, IconMegaphone, IconUsers } from '../../components/Icons';
 import { relativeTime } from '../../relative-time';
@@ -166,7 +167,8 @@ export default function SourcesPage() {
     setCrawlSources((prev) => (prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]));
   }
 
-  async function runPreviewCrawler(e?: React.FormEvent, overrideQuery?: string, overrideMode?: 'artist' | 'genre' | 'channel' | 'spotify' | 'telegram') {
+  const previewRequests = useRef(new LatestRequest());
+  async function runPreviewCrawler(e?: React.FormEvent, overrideQuery?: string, overrideMode?: 'artist' | 'genre' | 'channel' | 'spotify' | 'telegram', overrides: { page?: number; lang?: string } = {}) {
     if (e) e.preventDefault();
     const q = (overrideQuery ?? crawlQuery).trim();
     const mode = overrideMode ?? crawlMode;
@@ -174,8 +176,9 @@ export default function SourcesPage() {
     setBusy('preview-crawl');
     setMsg('');
     setPreviewData(null);
-    setCrawlerNotice(`در حال اسکن منابع برای «${q}»... (پیش از ایمپورت، لیست آلبوم‌ها و قطعات نمایش داده می‌شود)`);
-    const effectiveMode = mode === 'channel' && !/^https?:\/\//i.test(q) ? 'search' : mode;
+    setCrawlerNotice(tr('adminScanStarting', { q }));
+    const requestId = previewRequests.current.begin();
+    const requestBody = crawlerRequest({ query: q, mode, page: crawlPage, lang: crawlLang, sources: crawlSources }, overrides);
     const out = await adminRequest<{
       notice?: string;
       summary: { totalTracks: number; totalAlbums: number; alreadyInCatalog: number; newTracksCount: number; sourcesChecked: string[]; sourceErrors?: Record<string, string> };
@@ -183,31 +186,30 @@ export default function SourcesPage() {
       tracks: Array<{ id: string; title: string; artist: string; album?: string; genre?: string; duration: number; coverUrl?: string; streamUrl: string; resolveUrl?: string; source: string; bitrate?: number; alreadyExists: boolean }>;
     }>('/discover/preview', {
       method: 'POST',
-      body: {
-        mode: effectiveMode,
-        query: q,
-        sources: mode === 'channel' ? ['youtube_music'] : mode === 'spotify' ? ['spotify'] : mode === 'telegram' ? ['telegram'] : crawlSources,
-        limit: 120,
-        page: mode === 'genre' ? crawlPage : 1,
-        lang: mode === 'genre' ? crawlLang : undefined,
-      },
+      body: requestBody,
     });
+    if (!previewRequests.current.isCurrent(requestId)) return;
     setBusy('');
     if (out.ok && out.data) {
       setPreviewData(out.data);
       const newIds = new Set(out.data.tracks.filter((t) => !t.alreadyExists).map((t) => t.id));
       setSelectedIds(newIds);
       const s = out.data.summary;
-      setPagesInfo(mode === 'genre' ? { page: (out.data as { page?: number }).page ?? crawlPage, totalPages: (out.data as { totalPages?: number }).totalPages ?? 1 } : null);
+      setPagesInfo(mode === 'genre' ? { page: (out.data as { page?: number }).page ?? requestBody.page, totalPages: (out.data as { totalPages?: number }).totalPages ?? 1 } : null);
       setCrawlerNotice(
         out.data.notice
-          ? `${out.data.notice} (${s.totalTracks} قطعه یافت شد)`
-          : `اسکن کامل شد: ${s.totalAlbums} آلبوم و ${s.totalTracks} قطعه پیدا شد (${s.newTracksCount} جدید، ${s.alreadyInCatalog} تکراری در آرشیو). موارد دلخواه را انتخاب و ایمپورت کنید.`,
+          ? tr('adminScanNoticeTracks', { notice: out.data.notice, n: num(s.totalTracks) })
+          : tr('adminScanComplete', {
+              albums: num(s.totalAlbums),
+              tracks: num(s.totalTracks),
+              newTracks: num(s.newTracksCount),
+              existing: num(s.alreadyInCatalog),
+            }),
       );
     } else {
       const errText = out.error ?? tr('error');
       setMsg(errText);
-      setCrawlerNotice(`خطا در اسکن: ${errText}`);
+      setCrawlerNotice(tr('adminScanError', { error: errText }));
     }
   }
 
@@ -217,7 +219,7 @@ export default function SourcesPage() {
     if (chosen.length === 0) return;
     setBusy('import-batch');
     setMsg('');
-    setCrawlerNotice(`در حال پروب و ایمپورت ${chosen.length} قطعه انتخاب‌شده (تطبیق کیفیت + استخراج استریم)...`);
+    setCrawlerNotice(tr('adminImportingSelected', { n: num(chosen.length) }));
     const out = await adminRequest<{ imported?: number; skipped?: number; failed?: number; smartPlaylists?: number }>(
       '/discover/import-batch',
       {
@@ -230,14 +232,14 @@ export default function SourcesPage() {
     );
     setBusy('');
     if (out.ok && out.data) {
-      const text = `ایمپورت انجام شد: ${out.data.imported ?? 0} جدید · ${out.data.skipped ?? 0} تکراری · ${out.data.failed ?? 0} ناموفق · ${out.data.smartPlaylists ?? 0} پلی‌لیست هوشمند به‌روز شد.`;
+      const text = tr('adminImportBatchDone', { imported: num(out.data.imported ?? 0), skipped: num(out.data.skipped ?? 0), failed: num(out.data.failed ?? 0), playlists: num(out.data.smartPlaylists ?? 0) });
       setMsg(text);
       setCrawlerNotice(text);
       res.retry();
     } else {
       const errText = out.error ?? tr('error');
       setMsg(errText);
-      setCrawlerNotice(`خطا: ${errText}`);
+      setCrawlerNotice(tr('adminErrorPrefix', { error: errText }));
     }
   }
 
@@ -262,7 +264,7 @@ export default function SourcesPage() {
       { method: 'POST', body: { id, source } },
     );
     setBusy('');
-    if (out.ok && out.data) setMsg(`آلبوم «${out.data.albumTitle ?? ''}» ایمپورت شد (${out.data.imported ?? 0} قطعه جدید).`);
+    if (out.ok && out.data) setMsg(tr('adminAlbumImported', { album: out.data.albumTitle ?? '', n: num(out.data.imported ?? 0) }));
     else setMsg(out.error ?? tr('error'));
   }
 
@@ -271,7 +273,7 @@ export default function SourcesPage() {
     setMsg('');
     const out = await adminRequest<{ generated?: number }>('/admin/playlists/auto-smart', { method: 'POST' });
     setBusy('');
-    setMsg(out.ok ? `${out.data?.generated ?? 0} پلی‌لیست هوشمند ساخته و به‌روزرسانی شد.` : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('adminAutoPlaylistsUpdated', { n: num(out.data?.generated ?? 0) }) : (out.error ?? tr('error')));
   }
 
   async function backfillLyricsWeb() {
@@ -279,7 +281,7 @@ export default function SourcesPage() {
     setMsg('');
     const out = await adminRequest<{ scanned?: number; updated?: number }>('/admin/lyrics/backfill', { method: 'POST', body: { limit: 25 } });
     setBusy('');
-    setMsg(out.ok ? `${out.data?.updated ?? 0} متن همگام از ${out.data?.scanned ?? 0} قطعه تکمیل شد.` : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('adminLyricsBackfilled', { updated: num(out.data?.updated ?? 0), scanned: num(out.data?.scanned ?? 0) }) : (out.error ?? tr('error')));
   }
 
   async function importTrack(item: ExternalResultItem) {
@@ -333,16 +335,16 @@ export default function SourcesPage() {
     const out = await adminRequest(`/admin/sources/breakers/${key}/reset`, { method: 'POST' });
     setBusy('');
     setMsg(out.ok
-      ? tr('msgFormOk', { label: `قطع‌کنندهٔ ${key}` })
+      ? tr('msgFormOk', { label: tr('adminBreakerReset', { key }) })
       : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     breakers.retry();
     res.retry();
   }
 
   const breakerLabel = (state: BreakerState | undefined) => {
-    if (state === 'open') return 'باز';
-    if (state === 'half-open') return 'نیمه‌باز';
-    if (state === 'closed') return 'بسته';
+    if (state === 'open') return tr('adminBreakerOpen');
+    if (state === 'half-open') return tr('adminBreakerHalfOpen');
+    if (state === 'closed') return tr('adminBreakerClosed');
     return tr('dash');
   };
 
@@ -356,16 +358,16 @@ export default function SourcesPage() {
           <AdminSection title={tr('sourcesTitle')}>
             {canWrite('sources') && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-                <label htmlFor="crawl-limit" style={muted}>سقف جمع‌آوری در هر اجرا:</label>
+                <label htmlFor="crawl-limit" style={muted}>{tr('adminCrawlLimit')}</label>
                 <select
                   id="crawl-limit"
                   value={runLimit}
                   onChange={(e) => setRunLimit(Number(e.target.value))}
                   style={{ ...input, width: 'auto', padding: '4px 10px' }}
                 >
-                  <option value={15}>۱۵ ترک</option>
-                  <option value={30}>۳۰ ترک</option>
-                  <option value={50}>۵۰ ترک</option>
+                  <option value={15}>{tr('adminCrawlLimitTracks', { n: num(15) })}</option>
+                  <option value={30}>{tr('adminCrawlLimitTracks', { n: num(30) })}</option>
+                  <option value={50}>{tr('adminCrawlLimitTracks', { n: num(50) })}</option>
                 </select>
               </div>
             )}
@@ -384,7 +386,7 @@ export default function SourcesPage() {
                       })}
                     </div>
                     <div style={{ ...muted, fontSize: 12 }}>
-                      {'قطع‌کننده: '}
+                      {tr('adminBreakerPrefix')}
                       <span style={{
                         color: breakerRows[s.key]?.state === 'closed' ? 'var(--accent)' : breakerRows[s.key] ? 'var(--warning)' : 'var(--muted)',
                         fontWeight: breakerRows[s.key]?.state === 'closed' ? undefined : 700,
@@ -407,7 +409,7 @@ export default function SourcesPage() {
                           disabled={busy === `breaker-${s.key}`}
                           onClick={() => void resetBreaker(s.key)}
                         >
-                          {busy === `breaker-${s.key}` ? tr('loading') : 'بازنشانی قطع‌کننده'}
+                          {busy === `breaker-${s.key}` ? tr('loading') : tr('adminResetBreaker')}
                         </button>
                       )}
                       <button style={btn} disabled={busy === s.key || !s.enabled} onClick={() => void runSource(s.key)}>
@@ -516,8 +518,8 @@ export default function SourcesPage() {
                     </b>
                     <div style={muted}>
                       {healthData.unmeasured > 0
-                        ? `${num(healthData.unmeasured)} استریم ناموفق یا پروب‌نشده`
-                        : 'همه استریم‌ها سالم و تاییدشده هستند'}
+                        ? tr('adminStreamHealthUnmeasured', { n: num(healthData.unmeasured) })
+                        : tr('adminStreamHealthAllOk')}
                     </div>
                   </div>
                   {canWrite('sources') && (
@@ -617,7 +619,7 @@ export default function SourcesPage() {
             )}
           </AdminSection>
 
-          <AdminSection title="کنسول پیشرفته خزنده‌های هوشمند (پیش‌نمایش دیسکوگرافی، ژانر، یوتیوب موزیک، اسپاتیفای)">
+          <AdminSection title={tr('adminCrawlerConsoleTitle')}>
             <div style={{ display: 'grid', gap: 14 }}>
               {crawlerNotice && (
                 <div style={{ padding: '10px 14px', borderRadius: 8, background: 'var(--card)', border: '1px solid var(--accent)', color: 'var(--fg)', fontSize: 13 }}>
@@ -629,11 +631,11 @@ export default function SourcesPage() {
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {(
                   [
-                    { key: 'artist', label: 'هنرمند و دیسکوگرافی' },
-                    { key: 'genre', label: 'خزش بر اساس ژانر' },
+                    { key: 'artist', label: tr('adminCrawlModeArtist') },
+                    { key: 'genre', label: tr('adminCrawlModeGenre') },
                     { key: 'channel', label: 'YouTube / YouTube Music' },
-                    { key: 'spotify', label: 'Spotify (لینک یا جستجو)' },
-                    { key: 'telegram', label: 'تلگرام (کانال و گروه)' },
+                    { key: 'spotify', label: tr('adminCrawlModeSpotify') },
+                    { key: 'telegram', label: tr('adminCrawlModeTelegram') },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -653,14 +655,14 @@ export default function SourcesPage() {
               {/* Source Filter Checkboxes for artist/genre */}
               {(crawlMode === 'artist' || crawlMode === 'genre') && (
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
-                  <span style={muted}>منابع اسکن:</span>
+                  <span style={muted}>{tr('adminScanSources')}</span>
                   {[
                     { key: 'youtube_music', label: 'YouTube Music' },
                     { key: 'spotify', label: 'Spotify' },
                     { key: 'audius', label: 'Audius' },
                     { key: 'jiosaavn', label: 'JioSaavn' },
-                    { key: 'persian', label: 'سایت‌های ایرانی (تهران‌موزیک/میفا/نکس‌وان)' },
-                    { key: 'telegram', label: 'تلگرام (کانال‌های موزیک)' },
+                    { key: 'persian', label: tr('adminCrawlSourcePersian') },
+                    { key: 'telegram', label: tr('adminCrawlSourceTelegram') },
                   ].map((s) => (
                     <label key={s.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
                       <input
@@ -679,13 +681,13 @@ export default function SourcesPage() {
               {crawlMode === 'genre' && (
                 <div style={{ display: 'grid', gap: 8 }}>
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    ژانر و زبان جستجو را انتخاب کنید. یک ژانر در سه زبان جدا جستجو می‌شود، چون ترک‌های انگلیسی‌زبان و فینگلیش با عبارت فارسی پیدا نمی‌شوند.
+                    {tr('adminGenreLangHint')}
                   </div>
-                  <div role="tablist" aria-label="زبان جستجو" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <div role="tablist" aria-label={tr('adminSearchLangA11y')} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {([
-                      { id: 'fa' as const, label: 'فارسی', hint: 'تیترهای فارسی' },
+                      { id: 'fa' as const, label: tr('adminLangFa'), hint: tr('adminLangFaHint') },
                       { id: 'en' as const, label: 'English', hint: 'English titles' },
-                      { id: 'finglish' as const, label: 'فینگلیش', hint: 'pop farsi, ahang shad…' },
+                      { id: 'finglish' as const, label: tr('adminLangFinglish'), hint: 'pop farsi, ahang shad…' },
                     ]).map((l) => (
                       <button
                         key={l.id}
@@ -707,7 +709,7 @@ export default function SourcesPage() {
                             ? (sel.labels?.[l.id] ?? (l.id === 'fa' ? sel.fa : sel.en))
                             : crawlQuery.trim();
                           if (sel) setCrawlQuery(nextQuery);
-                          if (nextQuery) void runPreviewCrawler(undefined, nextQuery, 'genre');
+                          if (nextQuery) void runPreviewCrawler(undefined, nextQuery, 'genre', { page: 1, lang: l.id });
                         }}
                         style={{
                           ...btnGhost,
@@ -741,13 +743,13 @@ export default function SourcesPage() {
                           direction: crawlLang === 'fa' ? 'rtl' : 'ltr',
                         }}
                         disabled={busy !== ''}
-                        title={`${g.fa} • ${g.en} • ${g.labels?.finglish ?? ''} • ${g.pages} صفحه جستجو`}
+                        title={tr('adminGenreChipTitle', { fa: g.fa, en: g.en, finglish: g.labels?.finglish ?? '', pages: num(g.pages) })}
                         onClick={() => {
                           setCrawlPage(1);
                           setGenrePlaylists([]);
                           setSelectedGenreId(g.id);
                           setCrawlQuery(label);
-                          void runPreviewCrawler(undefined, label, 'genre');
+                          void runPreviewCrawler(undefined, label, 'genre', { page: 1 });
                         }}
                       >
                         {label}
@@ -764,7 +766,7 @@ export default function SourcesPage() {
                         type="button"
                         style={btnGhost}
                         disabled={busy !== ''}
-                        title="ترک‌های resolver را در پس‌زمینه حل و کش کن تا اولین پخش سریع باشد"
+                        title={tr('adminWarmTip')}
                         onClick={async () => {
                           setBusy('warm');
                           const out = await adminRequest<{
@@ -775,22 +777,22 @@ export default function SourcesPage() {
                           }>('/admin/streams/warm', { method: 'POST', body: { limit: 10 } });
                           setBusy('');
                           setMsg(out.ok && out.data
-                            ? `${num(out.data.warmed ?? 0)} ترک گرم شد`
-                              + (out.data.processed !== undefined ? ` · ${num(out.data.processed)} پردازش` : '')
-                              + (out.data.skipped ? ` · ${num(out.data.skipped)} ردشده` : '')
+                            ? tr('adminWarmDone', { warmed: num(out.data.warmed ?? 0) })
+                              + (out.data.processed !== undefined ? ` · ${tr('adminWarmProcessed', { n: num(out.data.processed) })}` : '')
+                              + (out.data.skipped ? ` · ${tr('adminWarmSkipped', { n: num(out.data.skipped) })}` : '')
                             : (out.error ?? tr('error')), out.ok && out.data ? 'ok' : 'error');
                         }}
                       >
-                        گرم‌کردن استریم‌های resolver
+                        {tr('adminWarmAction')}
                       </button>
                     )}
                     <button type="button" style={btnGhost} disabled={playlistsBusy} onClick={() => void searchGenrePlaylists()}>
-                      {playlistsBusy ? 'در حال جستجو…' : 'جستجوی پلی‌لیست‌های این ژانر'}
+                      {playlistsBusy ? tr('adminDiscoverSearching') : tr('adminGenrePlaylistsSearch')}
                     </button>
                     {pagesInfo && pagesInfo.totalPages > 1 && (
                       <>
                         <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                          صفحه {num(pagesInfo.page)} از {num(pagesInfo.totalPages)}
+                          {tr('adminPageOf', { page: num(pagesInfo.page), total: num(pagesInfo.totalPages) })}
                         </span>
                         <button
                           type="button"
@@ -799,30 +801,30 @@ export default function SourcesPage() {
                           onClick={() => {
                             const next = pagesInfo.page + 1;
                             setCrawlPage(next);
-                            void runPreviewCrawler(undefined, crawlQuery.trim(), 'genre');
+                            void runPreviewCrawler(undefined, crawlQuery.trim(), 'genre', { page: next });
                           }}
                         >
-                          صفحه بعد (نتایج تازه)
+                          {tr('adminNextPageFresh')}
                         </button>
                       </>
                     )}
                   </div>
                   {genrePlaylists.length > 0 && (
                     <div style={{ display: 'grid', gap: 6, padding: 10, borderRadius: 12, border: '1px solid var(--border)' }}>
-                      <strong style={{ fontSize: 13 }}>پلی‌لیست‌های یافت‌شده ({num(genrePlaylists.length)})</strong>
+                      <strong style={{ fontSize: 13 }}>{tr('adminPlaylistsFound', { n: num(genrePlaylists.length) })}</strong>
                       {genrePlaylists.map((pl) => (
                         <div key={`${pl.source}-${pl.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10, borderTop: '1px solid var(--border)', paddingTop: 6 }}>
                           <span style={{ flex: 1, minWidth: 0, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {pl.title} <span style={{ color: 'var(--muted)', fontSize: 11 }}>· {pl.owner} · {pl.source}{pl.trackCount ? ` · ${num(pl.trackCount)} قطعه` : ''}</span>
+                            {pl.title} <span style={{ color: 'var(--muted)', fontSize: 11 }}>· {pl.owner} · {pl.source}{pl.trackCount ? ` · ${tr('albumsTrackCount', { n: num(pl.trackCount) })}` : ''}</span>
                           </span>
                           <button
                             type="button"
                             style={btnGhost}
                             disabled={busy !== ''}
-                            title="قطعات این پلی‌لیست را در پیش‌نمایش بیاور"
+                            title={tr('adminPreviewPlaylistTitle')}
                             onClick={() => void runPreviewCrawler(undefined, pl.importQuery, 'genre')}
                           >
-                            استخراج قطعات
+                            {tr('adminExtractTracks')}
                           </button>
                         </div>
                       ))}
@@ -835,7 +837,7 @@ export default function SourcesPage() {
               {crawlMode === 'telegram' && (
                 <div style={{ display: 'grid', gap: 8 }}>
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    کانال‌ها و گروه‌های تلگرام آماده برای اسکن (برای اسکن هر مورد کلیک کنید یا لینک t.me/... را وارد کنید):
+                    {tr('adminTelegramReadyHint')}
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {(telegramSources.data?.sources ?? []).map((tg) => (
@@ -865,20 +867,20 @@ export default function SourcesPage() {
                   type="text"
                   placeholder={
                     crawlMode === 'artist'
-                      ? 'نام هنرمند (مثلاً: محسن یگانه یا Mohsen Yeganeh)...'
+                      ? tr('adminCrawlPlaceholderArtist')
                       : crawlMode === 'genre'
-                        ? 'نام ژانر یا سبک (مثلاً: Persian Pop, Lo-Fi, رپ)...'
+                        ? tr('adminCrawlPlaceholderGenre')
                         : crawlMode === 'channel'
-                          ? 'لینک کانال / پلی‌لیست YouTube Music یا نام برای جستجو...'
+                          ? tr('adminCrawlPlaceholderChannel')
                           : crawlMode === 'telegram'
-                            ? 'لینک کانال یا گروه تلگرام (مثلاً https://t.me/RadioJavan یا https://t.me/Onlymusiccannsaveuss)...'
-                            : 'لینک open.spotify.com/... یا نام آهنگ / آلبوم / هنرمند...'
+                            ? tr('adminCrawlPlaceholderTelegram')
+                            : tr('adminCrawlPlaceholderSpotify')
                   }
                   value={crawlQuery}
                   onChange={(e) => setCrawlQuery(e.target.value)}
                 />
                 <button style={btn} type="submit" disabled={busy !== '' || !crawlQuery.trim()}>
-                  {busy === 'preview-crawl' ? 'در حال اسکن...' : 'اسکن و پیش‌نمایش'}
+                  {busy === 'preview-crawl' ? tr('adminScanAndPreviewBusy') : tr('adminScanAndPreview')}
                 </button>
               </form>
 
@@ -887,11 +889,11 @@ export default function SourcesPage() {
                 <div style={{ display: 'grid', gap: 14, padding: 14, borderRadius: 12, border: '1px solid var(--border)', background: 'var(--bg)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                     <div style={{ fontWeight: 700, fontSize: 14 }}>
-                      {previewData.summary.totalAlbums} آلبوم و {previewData.summary.totalTracks} قطعه یافت شد
+                      {tr('adminPreviewSummary', { albums: num(previewData.summary.totalAlbums), tracks: num(previewData.summary.totalTracks) })}
                       {' · '}
-                      <span style={{ color: 'var(--accent)' }}>{previewData.summary.newTracksCount} جدید</span>
+                      <span style={{ color: 'var(--accent)' }}>{tr('adminPreviewNewCount', { n: num(previewData.summary.newTracksCount) })}</span>
                       {' · '}
-                      <span style={muted}>{previewData.summary.alreadyInCatalog} موجود در آرشیو</span>
+                      <span style={muted}>{tr('adminPreviewExistingCount', { n: num(previewData.summary.alreadyInCatalog) })}</span>
                       {(() => {
                         // Say WHICH provider is down. An empty list with no reason is
                         // what makes the whole crawler look broken.
@@ -910,7 +912,7 @@ export default function SourcesPage() {
                                   border: '1px solid color-mix(in srgb, var(--warning) 40%, transparent)',
                                 }}
                               >
-                                {src} پاسخ نداد
+                                {tr('adminSourceNoResponse', { source: src })}
                               </span>
                             ))}
                           </span>
@@ -923,10 +925,10 @@ export default function SourcesPage() {
                         style={btnGhost}
                         onClick={() => setSelectedIds(new Set(previewData.tracks.filter((t) => !t.alreadyExists).map((t) => t.id)))}
                       >
-                        انتخاب همه جدیدها
+                        {tr('adminSelectAllNew')}
                       </button>
                       <button type="button" style={btnGhost} onClick={() => setSelectedIds(new Set())}>
-                        لغو انتخاب
+                        {tr('adminClearSelection')}
                       </button>
                       {canWrite('sources') && (
                         <button
@@ -935,7 +937,7 @@ export default function SourcesPage() {
                           disabled={busy !== '' || selectedIds.size === 0}
                           onClick={() => void importSelectedPreview()}
                         >
-                          {busy === 'import-batch' ? 'در حال ایمپورت...' : `ایمپورت موارد انتخاب‌شده (${selectedIds.size})`}
+                          {busy === 'import-batch' ? tr('adminImportSelectedBusy') : tr('adminImportSelected', { n: num(selectedIds.size) })}
                         </button>
                       )}
                     </div>
@@ -944,7 +946,7 @@ export default function SourcesPage() {
                   {previewData.albums.length > 0 && (
                     <div style={{ display: 'grid', gap: 8 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                        <div style={{ fontWeight: 600, fontSize: 13 }}>آلبوم‌های یافت‌شده ({previewData.albums.length})</div>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>{tr('adminAlbumsFound', { n: num(previewData.albums.length) })}</div>
                         {canWrite('sources') && previewData.albums.some((a) => a.canImportDirect) && (
                           <button
                             type="button"
@@ -957,7 +959,7 @@ export default function SourcesPage() {
                               let totalImp = 0;
                               for (let i = 0; i < importable.length; i += 1) {
                                 const alb = importable[i]!;
-                                setCrawlerNotice(`در حال درون‌ریزی آلبوم ${i + 1} از ${importable.length}: «${alb.title}»...`);
+                                setCrawlerNotice(tr('adminImportingAlbumProgress', { i: num(i + 1), total: num(importable.length), title: alb.title }));
                                 const out = await adminRequest<{ imported?: number }>('/discover/import-album', {
                                   method: 'POST',
                                   body: { id: alb.id, source: alb.source },
@@ -965,11 +967,11 @@ export default function SourcesPage() {
                                 if (out.ok && out.data?.imported) totalImp += out.data.imported;
                               }
                               setBusy('');
-                              setCrawlerNotice(`درون‌ریزی همه آلبوم‌ها تمام شد: ${totalImp} قطعه جدید اضافه شد.`);
+                              setCrawlerNotice(tr('adminAlbumsImportDone', { n: num(totalImp) }));
                               res.retry();
                             }}
                           >
-                            {busy === 'import-all-albums' ? 'در حال درون‌ریزی آلبوم‌ها...' : (<><IconDisc size={16} /> درون‌ریزی همه آلبوم‌ها</>)}
+                            {busy === 'import-all-albums' ? tr('adminImportAllAlbumsBusy') : (<><IconDisc size={16} /> {tr('adminImportAllAlbums')}</>)}
                           </button>
                         )}
                       </div>
@@ -983,7 +985,7 @@ export default function SourcesPage() {
                               <div style={{ fontWeight: 600 }}>{alb.title}</div>
                               <div style={{ ...muted, fontSize: 12 }}>
                                 {alb.artist}
-                                {alb.trackCount ? ` · ${alb.trackCount} قطعه` : ''}
+                                {alb.trackCount ? ` · ${tr('albumsTrackCount', { n: num(alb.trackCount) })}` : ''}
                                 {alb.year ? ` · ${alb.year}` : ''}
                                 {` · ${alb.source}`}
                               </div>
@@ -994,7 +996,7 @@ export default function SourcesPage() {
                                 disabled={busy !== ''}
                                 onClick={() => void importAlbumOnline(alb.id, alb.source)}
                               >
-                                ایمپورت کل آلبوم
+                                {tr('adminImportWholeAlbum')}
                               </button>
                             )}
                           </li>
@@ -1005,7 +1007,7 @@ export default function SourcesPage() {
 
                   {previewData.tracks.length > 0 && (
                     <div style={{ display: 'grid', gap: 6, maxHeight: 420, overflowY: 'auto' }}>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>قطعات یافت‌شده ({previewData.tracks.length})</div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>{tr('adminTracksFound', { n: num(previewData.tracks.length) })}</div>
                       {previewData.tracks.map((trk) => {
                         const checked = selectedIds.has(trk.id);
                         return (
@@ -1040,7 +1042,7 @@ export default function SourcesPage() {
                               </div>
                             </div>
                             <span style={{ fontSize: 11, fontWeight: 700, color: trk.alreadyExists ? 'var(--muted)' : 'var(--accent)' }}>
-                              {trk.alreadyExists ? 'موجود در آرشیو' : 'جدید'}
+                              {trk.alreadyExists ? tr('adminInArchive') : tr('adminNewBadge')}
                             </span>
                           </label>
                         );
@@ -1054,12 +1056,12 @@ export default function SourcesPage() {
                 <input
                   style={input}
                   type="text"
-                  placeholder="جستجوی آلبوم‌های کامل آنلاین..."
+                  placeholder={tr('adminSearchAlbumsPlaceholder')}
                   value={albumQuery}
                   onChange={(e) => setAlbumQuery(e.target.value)}
                 />
                 <button style={btnGhost} type="submit" disabled={busy !== '' || !albumQuery.trim()}>
-                  جستجوی آلبوم
+                  {tr('adminSearchAlbumsAction')}
                 </button>
               </form>
 
@@ -1070,7 +1072,7 @@ export default function SourcesPage() {
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 600 }}>{alb.title}</div>
                         <div style={{ ...muted, fontSize: 13 }}>
-                          {alb.artist} {alb.trackCount ? `· ${alb.trackCount} قطعه` : ''} · {alb.source}
+                          {alb.artist} {alb.trackCount ? `· ${tr('albumsTrackCount', { n: num(alb.trackCount) })}` : ''} · {alb.source}
                         </div>
                       </div>
                       {canWrite('sources') && (
@@ -1079,7 +1081,7 @@ export default function SourcesPage() {
                           disabled={busy !== ''}
                           onClick={() => void importAlbumOnline(alb.id, alb.source)}
                         >
-                          ایمپورت کل آلبوم
+                          {tr('adminImportWholeAlbum')}
                         </button>
                       )}
                     </li>
@@ -1090,10 +1092,10 @@ export default function SourcesPage() {
               {canWrite('tracks') && (
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   <button style={btnGhost} type="button" disabled={busy !== ''} onClick={() => void refreshSmartPlaylistsWeb()}>
-                    ساخت / به‌روزرسانی پلی‌لیست‌های هوشمند
+                    {tr('adminRefreshAutoPlaylists')}
                   </button>
                   <button style={btnGhost} type="button" disabled={busy !== ''} onClick={() => void backfillLyricsWeb()}>
-                    تکمیل خودکار متن همگام (LRCLIB)
+                    {tr('adminBackfillLyrics')}
                   </button>
                 </div>
               )}

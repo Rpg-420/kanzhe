@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { Readable } from 'node:stream';
+import { guardedRequest } from './safe-transport.mjs';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -15,12 +15,19 @@ const ALLOWED_SUFFIXES = [
   'audius.co',
   '.audius.co',
   '.audiuscontent.com',
+  '.figment.io',
+  '.audiusindex.org',
+  '.staked.cloud',
+  '.monophonic.digital',
+  '.open-audio-validator.com',
+  '.theblueprint.xyz',
   'discoveryprovider.audius.co',
   'saavn.dev',
   'api.deezer.com',
   'itunes.apple.com',
   'musicbrainz.org',
   'lrclib.net',
+  'open.spotify.com',
   'theaudiodb.com',
   '.googlevideo.com',
   'googlevideo.com',
@@ -97,6 +104,7 @@ let resolveActive = 0;
 const resolveWaiters = [];
 async function withResolveSlot(fn) {
   if (resolveActive >= RESOLVE_CONCURRENCY) {
+    if (resolveWaiters.length >= 16) throw new Error('relay queue full');
     await new Promise((resolve) => resolveWaiters.push(resolve));
   }
   resolveActive += 1;
@@ -158,33 +166,23 @@ async function pipeTarget(targetUrl, extraHeaders, req, res) {
   const fwdHeaders = { ...extraHeaders };
   if (typeof req.headers.range === 'string') fwdHeaders.Range = req.headers.range;
   const controller = new AbortController();
+  const close = () => controller.abort();
+  res.once('close', close);
   const headerTimer = setTimeout(() => controller.abort(), HEADER_TIMEOUT_MS);
   let upstream;
   try {
-    upstream = await fetch(targetUrl, {
-      headers: fwdHeaders,
-      redirect: 'follow',
-      signal: controller.signal,
-    });
+    upstream = await guardedRequest(targetUrl, fwdHeaders, controller.signal, isAllowedHost);
   } finally {
     clearTimeout(headerTimer);
   }
   const outHeaders = {};
-  // undici decompresses the body but keeps the ORIGINAL content-length header.
-  // Forwarding that pair truncates every gzip response at the compressed size
-  // (Apple RSS: 13778 of 113788 bytes -> "Unterminated string in JSON").
-  const encoded = (upstream.headers.get('content-encoding') ?? '').toLowerCase();
-  for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
-    if (h === 'content-length' && encoded) continue;
-    const val = upstream.headers.get(h);
+  // Native HTTP preserves encoded bytes; preserve their representation headers.
+  for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-encoding']) {
+    const val = upstream.headers[h];
     if (val) outHeaders[h] = val;
   }
-  res.writeHead(upstream.status, outHeaders);
-  if (!upstream.body) {
-    res.end();
-    return;
-  }
-  const nodeStream = Readable.fromWeb(upstream.body);
+  res.writeHead(upstream.statusCode, outHeaders);
+  const nodeStream = upstream;
   let idle = setTimeout(onIdle, BODY_IDLE_TIMEOUT_MS);
   function onIdle() {
     controller.abort();
@@ -201,7 +199,7 @@ async function pipeTarget(targetUrl, extraHeaders, req, res) {
     res.end();
   });
   nodeStream.on('end', () => clearTimeout(idle));
-  req.on('close', () => {
+  res.on('close', () => {
     clearTimeout(idle);
     controller.abort();
     nodeStream.destroy();

@@ -66,7 +66,7 @@ export const themes = {
     border: '#dde2e9',
     danger: '#c62828',
     dangerFg: '#b71c1c',
-    warning: '#b26a00',
+    warning: '#a35f00',
   },
 } as const;
 

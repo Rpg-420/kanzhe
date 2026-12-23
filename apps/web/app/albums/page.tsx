@@ -7,6 +7,7 @@ import { formatDuration } from '@jamiomusic/core';
 import { btnGhost as btnGhostToken, field, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { useResource } from '../use-resource';
+import { api } from '../api';
 import { ResourceMessage } from '../resource-state';
 
 interface AlbumSummary {
@@ -30,8 +31,24 @@ export default function AlbumsDirectoryPage() {
   }, [search]);
 
   const qs = term.trim() ? `?search=${encodeURIComponent(term.trim())}&limit=48` : '?limit=48';
-  const { data, status, error, retry } = useResource<{ albums: AlbumSummary[] }>(`/albums${qs}`);
-  const albums = data?.albums ?? [];
+  const { data, status, error, retry } = useResource<{ albums: AlbumSummary[]; total?: number }>(`/albums${qs}`);
+  const firstPage = data?.albums ?? [];
+  const [extra, setExtra] = useState<AlbumSummary[]>([]);
+  const [moreBusy, setMoreBusy] = useState(false);
+  useEffect(() => { setExtra([]); }, [term]);
+  const albums = [...firstPage, ...extra];
+  const total = data?.total ?? albums.length;
+  const hasMore = albums.length < total;
+  async function loadMore() {
+    if (moreBusy || !hasMore) return;
+    setMoreBusy(true);
+    const search = term.trim() ? `&search=${encodeURIComponent(term.trim())}` : '';
+    const res = await api.get<{ albums?: AlbumSummary[] }>(`/albums?limit=48&offset=${albums.length}${search}`);
+    if (res.ok && Array.isArray(res.data?.albums)) {
+      setExtra((prev) => [...prev, ...(res.data?.albums ?? [])]);
+    }
+    setMoreBusy(false);
+  }
 
   return (
     <main id="main" className="jm-page">
@@ -61,14 +78,14 @@ export default function AlbumsDirectoryPage() {
 
       <div className="jm-section-head">
         <h2>{tr('albumsAll')}</h2>
-        <span className="jm-section-count">{tr('albumsCount', { n: num(albums.length) })}</span>
+        <span className="jm-section-count">{tr('albumsCount', { n: `${num(albums.length)} / ${num(total)}` })}</span>
       </div>
 
       {status === 'loading' && (
-        <div style={{ display: 'grid', gap: 12 }} role="status" aria-live="polite" aria-label={tr('loading')}>
-          <div className="jm-skeleton" style={{ height: 140, borderRadius: 12 }} />
-          <div className="jm-skeleton" style={{ height: 110, borderRadius: 12 }} />
-          <div className="jm-skeleton" style={{ height: 110, borderRadius: 12 }} />
+        <div className="jm-album-grid" role="status" aria-live="polite" aria-label={tr('loading')}>
+          {Array.from({ length: 6 }, (_, index) => (
+            <div key={index} className="jm-skeleton jm-album-skeleton" aria-hidden="true" />
+          ))}
         </div>
       )}
       <ResourceMessage status={status} error={error} retry={retry} />
@@ -80,7 +97,7 @@ export default function AlbumsDirectoryPage() {
             <p>{tr('albumsEmptyHint')}</p>
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 14 }}>
+          <div className="jm-album-grid">
             {albums.map((album) => (
               <Link
                 key={`${album.albumTitle}-${album.artistName}`}
@@ -112,6 +129,13 @@ export default function AlbumsDirectoryPage() {
             ))}
           </div>
         )
+      )}
+      {status === 'ok' && hasMore && (
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 22 }}>
+          <button type="button" style={btnGhost} disabled={moreBusy} onClick={() => void loadMore()}>
+            {moreBusy ? tr('loading') : `${tr('loadMore')} (${num(total - albums.length)})`}
+          </button>
+        </div>
       )}
     </main>
   );

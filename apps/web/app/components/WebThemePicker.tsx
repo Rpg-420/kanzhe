@@ -79,6 +79,13 @@ function applyWebTheme(mode: WebThemeMode, palette: WebPaletteId) {
   el.style.removeProperty('--on-accent');
 }
 
+/** Persist + apply the palette for the active mode and notify every picker. */
+export function setWebPalette(palette: WebPaletteId) {
+  try { localStorage.setItem('jm_web_palette', palette); } catch { /* storage blocked */ }
+  applyWebTheme(readWebThemeMode(), palette);
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(WEB_THEME_EVENT));
+}
+
 export function WebThemePicker() {
   const { t: tr } = useLocale();
   const [mode, setMode] = useState<WebThemeMode>('dark');
@@ -93,7 +100,7 @@ export function WebThemePicker() {
       applyWebTheme(m, p);
     } catch { /* ignore */ }
     const sync = () => {
-      try { setMode(readWebThemeMode()); } catch { /* ignore */ }
+      try { setMode(readWebThemeMode()); setPalette((localStorage.getItem('jm_web_palette') as WebPaletteId | null) ?? 'teal'); } catch { /* ignore */ }
     };
     window.addEventListener(WEB_THEME_EVENT, sync);
     return () => window.removeEventListener(WEB_THEME_EVENT, sync);
@@ -102,13 +109,13 @@ export function WebThemePicker() {
   const chooseMode = (next: WebThemeMode) => {
     setMode(next);
     setWebThemeMode(next);
-    applyWebTheme(next, palette);
+    const activePalette = (localStorage.getItem('jm_web_palette') as WebPaletteId | null) ?? 'teal';
+    applyWebTheme(next, activePalette);
   };
 
   const choosePalette = (next: WebPaletteId) => {
     setPalette(next);
-    applyWebTheme(mode, next);
-    try { localStorage.setItem('jm_web_palette', next); } catch { /* ignore */ }
+    setWebPalette(next);
   };
 
   return (

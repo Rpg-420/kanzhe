@@ -11,6 +11,9 @@ import { prisma } from './db';
 import { requirePermission } from './acl';
 import { auditFromReq, paginationLimit, paginationOffset } from './audit';
 import { IMPORT_ROOT } from './lib/media-input';
+import { storageRuntime } from './storage/registry';
+import { diskStatus } from './storage/policy';
+import { bandwidthMeterEnabled } from './storage/bandwidth';
 import { clearRoomMutes, closeSocketsForRoom, isMemberOnline } from './rooms-ws';
 import { resolveAndMirrorCover } from './covers';
 
@@ -154,6 +157,48 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
     const quarantineDir = path.resolve(process.cwd(), '.quarantine');
     const karaokeDir = path.resolve(process.cwd(), '.karaoke');
 
+    // Storage plan status (docs/STORAGE-CDN-PLAN-FA.md Phase 5): booleans and
+    // counts only — no credential ever leaves this block.
+    const rt = storageRuntime();
+    let storagePlan: Record<string, unknown> = { mode: rt.config.mode, envErrors: rt.config.errors };
+    try {
+      const [groups, objects, lastReady, failedOps, failedReplicas] = await Promise.all([
+        prisma.mediaReplica.groupBy({ by: ['backend', 'status'], _count: { _all: true } }),
+        prisma.mediaObject.count(),
+        prisma.mediaReplica.aggregate({ where: { status: 'READY' }, _max: { verifiedAt: true } }),
+        prisma.adminOperation.findMany({ where: { status: 'FAILED' }, orderBy: { updatedAt: 'desc' }, take: 3, select: { kind: true, message: true, updatedAt: true } }),
+        prisma.mediaReplica.findMany({ where: { status: 'FAILED' }, orderBy: { updatedAt: 'desc' }, take: 3, select: { backend: true, lastError: true, updatedAt: true } }),
+      ]);
+      let lastBackup: { name: string; at: string; bytes: number } | null = null;
+      try {
+        const backupDir = path.resolve(process.cwd(), 'backups');
+        const newest = fs.readdirSync(backupDir)
+          .filter((n) => /\.(json|enc|json\.enc)$/.test(n))
+          .map((n) => ({ name: n, st: fs.statSync(path.join(backupDir, n)) }))
+          .sort((a, b) => b.st.mtimeMs - a.st.mtimeMs)[0];
+        if (newest) lastBackup = { name: newest.name, at: newest.st.mtime.toISOString(), bytes: newest.st.size };
+      } catch { /* no backup dir yet */ }
+      storagePlan = {
+        mode: rt.config.mode,
+        hotConfigured: rt.config.hotConfigured,
+        masterConfigured: Boolean(rt.config.master),
+        arvanConfigured: Boolean(rt.config.arvan),
+        coldAccounts: rt.config.cold?.tokens.length ?? 0,
+        hotPublicBase: rt.config.hot?.publicBase ?? null,
+        bandwidthMeter: bandwidthMeterEnabled(),
+        objects,
+        replicas: groups.map((g) => ({ backend: g.backend, status: g.status, count: g._count._all })),
+        lastVerifiedAt: lastReady._max.verifiedAt ?? null,
+        disk: diskStatus(IMPORT_ROOT),
+        lastBackup,
+        recentFailures: {
+          replicas: failedReplicas.map((r) => ({ backend: r.backend, error: (r.lastError ?? '').slice(0, 120), at: r.updatedAt })),
+          operations: failedOps.map((o) => ({ kind: o.kind, message: (o.message ?? '').slice(0, 120), at: o.updatedAt })),
+        },
+        envErrors: rt.config.errors,
+      };
+    } catch { /* storage summary is optional for the health strip */ }
+
     return {
       db: { ok: dbOk, latencyMs: dbLatencyMs },
       binaries: { ffmpeg: ffmpegProbe.ok, ytdlp: ytdlpProbe.ok },
@@ -172,6 +217,7 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
         quarantine: dirStats(quarantineDir),
         karaoke: dirStats(karaokeDir),
       },
+      storagePlan,
     };
   });
 

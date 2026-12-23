@@ -5,7 +5,7 @@
  *
  * `GET /me/export` is authenticated and answers with a JSON attachment, so the
  * token is sent explicitly (the shared client is not involved: this needs the
- * raw Response to build a Blob). The file is named `jamio-export-YYYY-MM-DD.json`
+ * raw Response to build a Blob). The file is named `kanzhe-export-YYYY-MM-DD.json`
  * for the same reason the API names it that way — two exports on different days
  * must not collide.
  *
@@ -34,27 +34,32 @@ async function errorReason(res: Response): Promise<string | null> {
 
 export function ExportCard({ signedIn }: { signedIn: boolean }) {
   const { t } = useLocale();
-  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [failed, setFailed] = useState(false);
 
   const run = async () => {
-    if (!signedIn || busy) return;
-    setBusy(true);
+    if (!signedIn || loading) return;
+    setLoading(true);
     setFailed(false);
     setMessage('');
     try {
-      const res = await fetch(`${API}/api/v1/me/export`, { headers: authHeaders() });
+      const res = await fetch(`${API}/api/v1/me/export`, { headers: authHeaders(), signal: AbortSignal.timeout(15_000) });
       if (!res.ok) {
         setFailed(true);
         setMessage((await errorReason(res)) ?? (res.status === 401 ? t('exportNeedsLogin') : t('exportFailed')));
         return;
       }
       const blob = await res.blob();
+      if (blob.size === 0) {
+        setFailed(true);
+        setMessage(t('exportFailed'));
+        return;
+      }
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `jamio-export-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.download = `kanzhe-export-${new Date().toISOString().slice(0, 10)}.json`;
       anchor.click();
       // The click is synchronous but the download reads the blob asynchronously;
       // revoking on the next task keeps the URL alive for it and frees it after.
@@ -64,7 +69,7 @@ export function ExportCard({ signedIn }: { signedIn: boolean }) {
       setFailed(true);
       setMessage(t('exportFailed'));
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
   };
 
@@ -74,11 +79,11 @@ export function ExportCard({ signedIn }: { signedIn: boolean }) {
       <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{t('exportDesc')}</p>
       <Button
         onClick={() => void run()}
-        disabled={!signedIn || busy}
-        aria-busy={busy}
+        disabled={!signedIn || loading}
+        aria-busy={loading}
         style={!signedIn ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
       >
-        {busy ? t('exportBusy') : t('exportAction')}
+        {loading ? t('exportBusy') : t('exportAction')}
       </Button>
       {!signedIn && <p style={{ ...mutedText, fontSize: 12, marginBottom: 0 }}>{t('exportNeedsLogin')}</p>}
       {message && (

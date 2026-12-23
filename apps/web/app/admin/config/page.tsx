@@ -128,7 +128,7 @@ export default function ConfigPage() {
     const out = await adminRequest<{ ok?: boolean }>('/admin/auth-settings', { method: 'PATCH', body });
     setAuthSaving(false);
     if (out.ok) {
-      setAuthFeedback('تنظیمات ورود با گوگل و تلگرام با موفقیت ذخیره شد.');
+      setAuthFeedback(tr('adminConfigAuthSaved'));
       setGoogleClientSecret('');
       setTelegramBotToken('');
       authSettingsRes.retry();
@@ -150,7 +150,7 @@ export default function ConfigPage() {
     if (out.ok) {
       setAnnText(null);
       setAnnLevel(null);
-      setMsg(clear ? 'اطلاعیه سراسری پاک شد' : 'اطلاعیه سراسری ذخیره شد');
+      setMsg(clear ? tr('adminConfigAnnouncementCleared') : tr('adminConfigAnnouncementSaved'));
       routing.retry();
     } else {
       setMsg(out.error ?? tr('error'));
@@ -305,7 +305,7 @@ export default function ConfigPage() {
       setMobFeedback(out.error ?? tr('error'));
       return;
     }
-    setMobFeedback('نسخه اپلیکیشن موبایل ذخیره شد.');
+    setMobFeedback(tr('adminConfigMobileSaved'));
     mobileRes.retry();
   }
 
@@ -464,9 +464,9 @@ export default function ConfigPage() {
         )}
       </AdminSection>
 
-      <AdminSection title="بنر اطلاع‌رسانی سراسری (Global Announcement)">
+      <AdminSection title={tr('adminConfigAnnouncementTitle')}>
         <p style={{ ...muted, marginTop: 0 }}>
-          پیام کوتاهی که در بالای صفحه اصلی برای همه کاربران نمایش داده می‌شود (خالی گذاشتن = مخفی).
+          {tr('adminConfigAnnouncementHint')}
         </p>
         <div style={{ display: 'grid', gap: 10 }}>
           <input
@@ -475,7 +475,7 @@ export default function ConfigPage() {
             onChange={(e) => setAnnText(e.target.value)}
             disabled={!writable}
             maxLength={300}
-            placeholder="مثلاً: نسخه جدید اپلیکیشن یا راهنمای پخش منتشر شد..."
+            placeholder={tr('adminConfigAnnouncementPlaceholder')}
             style={input}
           />
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -485,8 +485,8 @@ export default function ConfigPage() {
               disabled={!writable}
               style={{ ...input, width: 'auto' }}
             >
-              <option value="info">اطلاع‌رسانی (آبی/سبز)</option>
-              <option value="warning">هشدار مهم (طلایی)</option>
+              <option value="info">{tr('adminConfigAnnouncementInfo')}</option>
+              <option value="warning">{tr('adminConfigAnnouncementWarning')}</option>
             </select>
             {writable && (
               <>
@@ -495,7 +495,7 @@ export default function ConfigPage() {
                 </button>
                 {(serverAnn?.text || annText) && (
                   <button style={btnGhost} disabled={annSaving} onClick={() => void saveAnnouncement(true)}>
-                    پاک کردن بنر
+                    {tr('adminConfigAnnouncementClear')}
                   </button>
                 )}
               </>
@@ -504,72 +504,72 @@ export default function ConfigPage() {
         </div>
       </AdminSection>
 
-      <AdminSection title="تنظیمات ورود با Google و Telegram (OAuth / Login Widget)">
+      <AdminSection title={tr('adminConfigAuthTitle')}>
         <p style={{ ...muted, marginTop: 0 }}>
-          با وارد کردن کلیدهای گوگل و ربات تلگرام، دکمه‌های ورود و عضویت سریع در وب و موبایل فعال می‌شوند.
+          {tr('adminConfigAuthHint')}
         </p>
         <div style={{ display: 'grid', gap: 10 }}>
           <label style={stacked}>
-            <span style={belowLabel}>شناسهٔ کلاینت Google OAuth</span>
+            <span style={belowLabel}>{tr('adminConfigGoogleClientId')}</span>
             <input
               type="text"
               id="jm-google-client-id"
               value={googleClientId ?? authSettingsRes.data?.googleClientId ?? ''}
               onChange={(e) => setGoogleClientId(e.target.value)}
               disabled={!writable}
-              placeholder="Google OAuth Client ID (مثلاً ...apps.googleusercontent.com)"
+              placeholder={tr('adminConfigGoogleClientIdPlaceholder')}
               dir="ltr"
               style={input}
             />
           </label>
           <label style={stacked}>
-            <span style={belowLabel}>رمز کلاینت Google OAuth</span>
+            <span style={belowLabel}>{tr('adminConfigGoogleClientSecret')}</span>
             <input
               type="password"
               id="jm-google-client-secret"
               value={googleClientSecret}
               onChange={(e) => setGoogleClientSecret(e.target.value)}
               disabled={!writable}
-              placeholder={authSettingsRes.data?.googleClientSecretSet ? 'تنظیم شده — برای تغییر وارد کنید' : 'Google Client Secret'}
+              placeholder={authSettingsRes.data?.googleClientSecretSet ? tr('adminConfigSecretSet') : 'Google Client Secret'}
               dir="ltr"
               style={input}
             />
           </label>
           <label style={stacked}>
-            <span style={belowLabel}>نشانی بازگشت Google (Redirect URI)</span>
+            <span style={belowLabel}>{tr('adminConfigGoogleRedirect')}</span>
             <input
               type="text"
               id="jm-google-redirect-uri"
               value={googleRedirectUri ?? authSettingsRes.data?.googleRedirectUri ?? ''}
               onChange={(e) => setGoogleRedirectUri(e.target.value)}
               disabled={!writable}
-              placeholder="اختیاری — پیش‌فرض خودکار دامنه"
+              placeholder={tr('adminConfigGoogleRedirectPlaceholder')}
               dir="ltr"
               style={input}
             />
           </label>
           <label style={stacked}>
-            <span style={belowLabel}>نام کاربری ربات تلگرام (بدون @)</span>
+            <span style={belowLabel}>{tr('adminConfigTelegramBot')}</span>
             <input
               type="text"
               id="jm-telegram-bot-username"
               value={telegramBotUsername ?? authSettingsRes.data?.telegramBotUsername ?? ''}
               onChange={(e) => setTelegramBotUsername(e.target.value)}
               disabled={!writable}
-              placeholder="مثلاً JamioMusicBot"
+              placeholder={tr('adminConfigTelegramBotPlaceholder')}
               dir="ltr"
               style={input}
             />
           </label>
           <label style={stacked}>
-            <span style={belowLabel}>توکن ربات تلگرام</span>
+            <span style={belowLabel}>{tr('adminConfigTelegramToken')}</span>
             <input
               type="password"
               id="jm-telegram-bot-token"
               value={telegramBotToken}
               onChange={(e) => setTelegramBotToken(e.target.value)}
               disabled={!writable}
-              placeholder={authSettingsRes.data?.telegramBotTokenSet ? 'تنظیم شده — برای تغییر وارد کنید' : 'Telegram Bot Token'}
+              placeholder={authSettingsRes.data?.telegramBotTokenSet ? tr('adminConfigSecretSet') : 'Telegram Bot Token'}
               dir="ltr"
               style={input}
             />
@@ -577,7 +577,7 @@ export default function ConfigPage() {
           {writable && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               <button style={btn} disabled={authSaving} onClick={() => void saveAuthSettings()}>
-                {authSaving ? tr('loading') : 'ذخیره تنظیمات گوگل و تلگرام'}
+                {authSaving ? tr('loading') : tr('adminConfigSaveAuth')}
               </button>
               {authFeedback && <span role="status" style={{ color: 'var(--accent)', fontSize: 13 }}>{authFeedback}</span>}
             </div>
@@ -585,9 +585,9 @@ export default function ConfigPage() {
         </div>
       </AdminSection>
 
-      <AdminSection title="نسخه و آپدیت اپلیکیشن اندروید (Auto-Update)">
+      <AdminSection title={tr('adminConfigMobileTitle')}>
         <p style={{ ...muted, marginTop: 0 }}>
-          انتشار نسخه جدید برای کاربران اپلیکیشن (نسخه‌هایی که پایین‌تر از Version Code باشند اعلان آپدیت درون‌برنامه‌ای می‌گیرند).
+          {tr('adminConfigMobileHint')}
         </p>
         <ResourceMessage status={mobileRes.status} error={mobileRes.error} retry={mobileRes.retry} />
         <div style={{ display: 'grid', gap: 10 }}>
@@ -597,7 +597,7 @@ export default function ConfigPage() {
               value={mobCode ?? String(mobileRes.data?.mobileApp?.versionCode ?? 1)}
               onChange={(e) => setMobCode(e.target.value)}
               disabled={!writable}
-              placeholder="Version Code (مثلاً 1)"
+              placeholder={tr('adminConfigVersionCodePlaceholder')}
               aria-label="Version Code"
               style={input}
             />
@@ -606,9 +606,9 @@ export default function ConfigPage() {
               value={mobMinCode ?? String(mobileRes.data?.mobileApp?.minSupportedVersionCode ?? 1)}
               onChange={(e) => setMobMinCode(e.target.value)}
               disabled={!writable}
-              placeholder="حداقل نسخه مجاز (اجباری)"
-              aria-label="حداقل نسخه مجاز"
-              title="کاربرانی که Version Code پایین‌تر از این عدد دارند مجبور به آپدیت می‌شوند"
+              placeholder={tr('adminConfigMinVersionPlaceholder')}
+              aria-label={tr('adminConfigMinVersion')}
+              title={tr('adminConfigMinVersionTitle')}
               style={input}
             />
             <input
@@ -616,7 +616,7 @@ export default function ConfigPage() {
               value={mobName ?? mobileRes.data?.mobileApp?.versionName ?? '1.0.0'}
               onChange={(e) => setMobName(e.target.value)}
               disabled={!writable}
-              placeholder="Version Name (مثلاً 1.0.0)"
+              placeholder={tr('adminConfigVersionNamePlaceholder')}
               aria-label="Version Name"
               style={input}
             />
@@ -626,8 +626,8 @@ export default function ConfigPage() {
             value={mobUrl ?? mobileRes.data?.mobileApp?.downloadUrl ?? 'https://kanzhe.ir/downloads/jamio-mobile.apk'}
             onChange={(e) => setMobUrl(e.target.value)}
             disabled={!writable}
-            placeholder="لینک دانلود مستقیم APK"
-            aria-label="لینک دانلود مستقیم APK"
+            placeholder={tr('adminConfigApkUrlPlaceholder')}
+            aria-label={tr('adminConfigApkUrlPlaceholder')}
             dir="ltr"
             style={input}
           />
@@ -636,8 +636,8 @@ export default function ConfigPage() {
             value={mobNotes ?? mobileRes.data?.mobileApp?.releaseNotes ?? ''}
             onChange={(e) => setMobNotes(e.target.value)}
             disabled={!writable}
-            placeholder="توضیحات تغییرات نسخه جدید برای نمایش به کاربر..."
-            aria-label="توضیحات تغییرات نسخه جدید"
+            placeholder={tr('adminConfigChangelogPlaceholder')}
+            aria-label={tr('adminConfigChangelogA11y')}
             style={input}
           />
           {writable && (
@@ -647,14 +647,14 @@ export default function ConfigPage() {
                 disabled={mobSaving || mobileRes.status === 'loading' || mobileRes.status === 'idle' || mobileRes.data === null}
                 onClick={() => void saveMobileApp()}
               >
-                {mobSaving ? tr('loading') : 'ذخیره تنظیمات نسخه موبایل'}
+                {mobSaving ? tr('loading') : tr('adminConfigSaveMobile')}
               </button>
               {mobFeedback && <span role="status" style={{ color: 'var(--accent)', fontSize: 13 }}>{mobFeedback}</span>}
             </div>
           )}
         </div>
       </AdminSection>
-      <AdminSection title="وضعیت سلامت رله استریم (EU Relay Health)">
+      <AdminSection title={tr('adminConfigRelayTitle')}>
         <ResourceMessage status={relayRes.status} error={relayRes.error} retry={relayRes.retry} />
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <div style={{ display: 'grid', gap: 4 }}>
@@ -662,21 +662,21 @@ export default function ConfigPage() {
               <>
                 <div style={{ fontWeight: 700, color: relayRes.data.ok ? 'var(--accent)' : 'var(--danger-fg)' }}>
                   {relayRes.data.ok
-                    ? `متصل و سالم (${relayRes.data.latencyMs ?? 0}ms — HTTP ${relayRes.data.status})`
+                    ? tr('adminConfigRelayConnected', { ms: relayRes.data.latencyMs ?? 0, status: relayRes.data.status ?? '—' })
                     : relayRes.data.configured
-                      ? `خطا در اتصال (${relayRes.data.error ?? 'نامشخص'})`
-                      : 'رله اروپا تنظیم نشده است'}
+                      ? tr('adminConfigRelayError', { error: relayRes.data.error ?? tr('adminConfigRelayUnknown') })
+                      : tr('adminConfigRelayNotConfigured')}
                 </div>
                 {relayRes.data.url && (
                   <div dir="ltr" style={{ fontSize: 12, color: 'var(--muted)' }}>{relayRes.data.url}</div>
                 )}
               </>
             ) : (relayRes.status === 'loading' || relayRes.status === 'idle') ? (
-              <span style={muted}>در حال بررسی وضعیت رله...</span>
+              <span style={muted}>{tr('adminConfigRelayChecking')}</span>
             ) : null}
           </div>
           <button style={btnGhost} type="button" disabled={relayRes.status === 'loading'} onClick={() => relayRes.retry()}>
-            بررسی مجدد اتصال رله
+            {tr('adminConfigRelayRecheck')}
           </button>
         </div>
       </AdminSection>

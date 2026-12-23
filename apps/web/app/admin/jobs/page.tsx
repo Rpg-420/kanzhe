@@ -29,7 +29,8 @@ export default function JobsPage() {
     const out = await adminRequest('/admin/jobs', { method: 'POST', body: { name, type, payload, intervalMinutes } });
     setBusy('');
     setMsg(out.ok ? tr('msgJobCreated') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
-    res.retry();
+    if (out.ok) res.retry();
+    return out.ok;
   }
 
   async function runJob(id: string) {
@@ -72,8 +73,7 @@ export default function JobsPage() {
               e.preventDefault();
               const form = e.currentTarget;
               const fd = new FormData(form);
-              void createJob(String(fd.get('name') ?? ''), String(fd.get('type') ?? 'source.run'), String(fd.get('key') ?? ''), Number(fd.get('interval') ?? 360));
-              form.reset();
+              void createJob(String(fd.get('name') ?? ''), String(fd.get('type') ?? 'source.run'), String(fd.get('key') ?? ''), Number(fd.get('interval') ?? 360)).then((ok) => { if (ok) form.reset(); });
             }} style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
               <input name="name" aria-label={tr('jobNamePlaceholder')} placeholder={tr('jobNamePlaceholder')} style={input} required />
               <select name="type" aria-label={tr('colType')} defaultValue="source.run" style={{ ...input, maxWidth: 220 }}>
@@ -106,6 +106,11 @@ export default function JobsPage() {
                 <td style={td}>{j.lastRunAt ? dateTime(j.lastRunAt) : tr('dash')}</td>
                 <td style={{ ...td, color: j.lastStatus === 'OK' ? 'var(--accent)' : j.lastStatus === 'FAILED' ? 'var(--danger-fg)' : 'var(--muted)' }}>
                   {j.enabled ? '' : `${tr('disabled')} — `}{j.lastStatus ?? tr('dash')}
+                  {j.lastOperationId && (
+                    <div title={`operation ${j.lastOperationId}`} style={{ ...muted, fontSize: 11, direction: 'ltr' }}>
+                      {j.lastOperationId.slice(0, 8)}
+                    </div>
+                  )}
                 </td>
                 <td style={td}>
                   {writable && (

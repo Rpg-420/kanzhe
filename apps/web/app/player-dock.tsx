@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Persistent transport bar — shown on every page that does not own a full player.
+ * Persistent transport bar - shown on every page that does not own a full player.
  *
  * It is the same three-zone player as the home bar: what is playing, the
  * transport with its seek and clocks, and the few actions worth a permanent
@@ -43,6 +43,8 @@ export function PlayerDock() {
     queue,
     state,
     notice,
+    error,
+    playTrack,
     endlessRadio,
     setEndlessRadio,
     toggle,
@@ -58,7 +60,7 @@ export function PlayerDock() {
   const { t, locale, num } = useLocale();
   // In an RTL page the row is mirrored, so the arrows must mirror with it: the
   // button on the left advances (left-pointing glyph), the one on the right goes
-  // back (right-pointing glyph) — the same pairing the mobile player uses.
+  // back (right-pointing glyph) - the same pairing the mobile player uses.
   const rtl = locale === 'fa';
   const [mini, setMini] = useState(false);
   // Dismissible: a transport bar that cannot be closed is a permanent banner.
@@ -166,8 +168,8 @@ export function PlayerDock() {
                 <Image src={current.coverUrl ?? '/icon.svg'} alt="" width={380} height={380} unoptimized className="jm-fs-art" />
               </div>
               <div className="jm-fs-meta">
-                <h2 className="jm-fs-title">{current.title || '—'}</h2>
-                <p className="jm-fs-artist">{current.artistName || '—'}</p>
+                <h2 className="jm-fs-title">{current.title || '–'}</h2>
+                <p className="jm-fs-artist">{current.artistName || '–'}</p>
               </div>
             </section>
 
@@ -257,9 +259,9 @@ export function PlayerDock() {
               className="jm-player-cover"
             />
             <span className="jm-player-text">
-              <span className="jm-player-title">{current.title || '—'}</span>
+              <span className="jm-player-title">{current.title || '–'}</span>
               <span className="jm-player-artist">
-                {busy ? `${current.artistName} — ${t('preparingStream')}` : current.artistName}
+                {busy ? `${current.artistName} · ${t('preparingStream')}` : current.artistName}
               </span>
             </span>
           </button>
@@ -366,6 +368,12 @@ export function PlayerDock() {
         </div>
 
         {notice && <div style={noticeStyle} role="status">{notice}</div>}
+        {error && current && (
+          <div style={{ ...noticeStyle, color: 'var(--danger-fg)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} role="alert">
+            <span>{error}</span>
+            <button type="button" className="jm-ctl" onClick={() => playTrack(current)}>{t('retryAction')}</button>
+          </div>
+        )}
       </div>
     </>
   );

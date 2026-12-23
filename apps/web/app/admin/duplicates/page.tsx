@@ -4,6 +4,7 @@
  * /admin/duplicates — same-track clusters with a keep-and-merge action.
  * Reads only `/admin/duplicates`.
  */
+import Link from 'next/link';
 import { useState } from 'react';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
@@ -86,7 +87,7 @@ export default function DuplicatesPage() {
         return;
       }
       setApprovalIds((prev) => ({ ...prev, [approvalKey]: proposedId }));
-      const proposedStatus = (out.data.status ?? 'PENDING') === 'PENDING' ? 'در انتظار' : (out.data.status ?? '');
+      const proposedStatus = (out.data.status ?? 'PENDING') === 'PENDING' ? tr('adminStatusPending') : (out.data.status ?? '');
       setMsg(tr('approvalMergePending', { id: proposedId, status: proposedStatus }));
       return;
     }
@@ -148,6 +149,12 @@ export default function DuplicatesPage() {
                 ))}</tbody>
               </table>
               </div>
+              {Object.entries(approvalIds).filter(([key]) => key.startsWith(`${c.key}:`)).map(([key, id]) => (
+                <p key={key} style={{ color: 'var(--accent)', fontSize: 12, margin: '8px 0 0' }}>
+                  <code dir="ltr">{id}</code>{' '}
+                  <Link href={`/admin/approvals?id=${encodeURIComponent(id)}`}>{tr('adminApprovalOpen')}</Link>
+                </p>
+              ))}
             </div>
           ))}
         </AdminSection>

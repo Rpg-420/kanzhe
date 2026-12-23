@@ -145,6 +145,7 @@ export interface ScheduledJobRow {
   nextRunAt: string | null;
   lastStatus: string | null;
   lastMessage: string | null;
+  lastOperationId?: string | null;
 }
 
 export interface DupTrack {
@@ -210,3 +211,12 @@ export interface PlaylistRuleRow {
   createdAt: string;
   updatedAt: string;
 }
+
+// Generated admin DTO contract (freshness checked in CI).
+export type {
+  AdminTrackDto,
+  AdminApprovalDto,
+  AdminBulkPatchDto,
+  AdminBulkPatchRequest,
+  AdminBulkDeletePlan,
+} from './admin-dto.generated';

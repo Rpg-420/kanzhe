@@ -16,7 +16,7 @@ import websocket from '@fastify/websocket';
 import { prisma } from './db';
 import { userFromRequest, type AuthedUser } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
-import { publishRoomEvent, setRoomBusHandlers } from './room-bus';
+import { isRoomBusStarted, publishRoomEvent, setRoomBusHandlers } from './room-bus';
 
 interface Channel {
   sockets: Set<import('ws').WebSocket>;
@@ -25,6 +25,10 @@ interface Channel {
 const channels = new Map<string, Channel>(); // roomId → sockets
 /** socket → authenticated user id, so a REST `leave` can close the live socket. */
 const socketUsers = new Map<import('ws').WebSocket, string>();
+const socketChecks = new Map<import('ws').WebSocket, () => Promise<boolean>>();
+async function sendAuthorized(socket: import('ws').WebSocket, payload: string): Promise<void> {
+  try { if (await socketChecks.get(socket)?.()) socket.send(payload); } catch { socket.close(4401, 'authorization unavailable'); }
+}
 /**
  * roomId → muted user ids. Moderation state lives beside the in-memory socket
  * hub (same process, same lifecycle): a mute survives chat/queue events but is
@@ -54,6 +58,23 @@ export function hasUserVoted(queueItemId: string, userId: string): boolean {
   return queueVotes.get(queueItemId)?.has(userId) ?? false;
 }
 
+/** Apply an authoritative vote set received from another replica. */
+export function setQueueVoteState(roomId: string, queueItemId: string, voters: string[]): void {
+  const unique = [...new Set(voters)];
+  if (unique.length === 0) {
+    queueVotes.delete(queueItemId);
+    queueVoteRooms.delete(queueItemId);
+    return;
+  }
+  queueVotes.set(queueItemId, new Set(unique));
+  queueVoteRooms.set(queueItemId, roomId);
+}
+
+/** Publish this replica's vote set so peers stay consistent. */
+export function broadcastQueueVotes(roomId: string, queueItemId: string): void {
+  if (isRoomBusStarted()) void publishRoomEvent({ kind: 'votes', roomId, queueItemId, voters: getQueueItemVoters(queueItemId) });
+}
+
 export function toggleQueueVote(queueItemId: string, userId: string, roomId?: string): { votes: number; voted: boolean } {
   const voters = queueVotes.get(queueItemId) ?? new Set<string>();
   let voted = false;
@@ -80,14 +101,22 @@ export function toggleQueueVote(queueItemId: string, userId: string, roomId?: st
  * room association was never recorded (e.g. legacy votes from before boot).
  */
 export function clearRoomVotes(roomId: string, queueItemIds: Iterable<string> = []): void {
+  const removed = new Set<string>();
   for (const itemId of queueItemIds) {
     queueVotes.delete(itemId);
     queueVoteRooms.delete(itemId);
+    removed.add(itemId);
   }
   for (const [itemId, owner] of queueVoteRooms) {
     if (owner !== roomId) continue;
     queueVotes.delete(itemId);
     queueVoteRooms.delete(itemId);
+    removed.add(itemId);
+  }
+  if (isRoomBusStarted()) {
+    for (const itemId of removed) {
+      void publishRoomEvent({ kind: 'votes', roomId, queueItemId: itemId, voters: [] });
+    }
   }
 }
 
@@ -270,7 +299,8 @@ export function closeSocketsForRoom(roomId: string, code = 4404, reason = 'room 
  * the queue was sorted by votes for "next" but by position for the snapshot,
  * so the track drawn as playing was not the one the host's skip started.
  */
-export function compareQueuePriority(a: { id: string; position: number }, b: { id: string; position: number }): number {
+export function compareQueuePriority(a: { id: string; position: number; startedAt?: Date | null }, b: { id: string; position: number; startedAt?: Date | null }): number {
+  if (Boolean(a.startedAt) !== Boolean(b.startedAt)) return a.startedAt ? -1 : 1;
   const diff = getQueueItemVotes(b.id) - getQueueItemVotes(a.id);
   return diff !== 0 ? diff : a.position - b.position;
 }
@@ -318,7 +348,7 @@ export async function broadcastRoom(roomId: string, publish = true) {
     },
   });
   for (const ws of channel.sockets) {
-    try { ws.send(payload); } catch { /* connection closing */ }
+    void sendAuthorized(ws, payload);
   }
 }
 
@@ -337,19 +367,25 @@ export function broadcastRoomReaction(roomId: string, reaction: { id: string; em
   if (!channel || channel.sockets.size === 0) return;
   const payload = JSON.stringify({ type: 'reaction', reaction });
   for (const ws of channel.sockets) {
-    try { ws.send(payload); } catch { /* connection closing */ }
+    void sendAuthorized(ws, payload);
   }
 }
 
-/** Push host seek position to all room listeners for synchronized playback. */
-export function broadcastRoomSeek(roomId: string, position: number, senderSocket?: import('ws').WebSocket) {
+function emitRoomSeek(roomId: string, position: number, at: number, senderSocket?: import('ws').WebSocket) {
   const channel = channels.get(roomId);
   if (!channel || channel.sockets.size === 0) return;
-  const payload = JSON.stringify({ type: 'sync_seek', position, at: Date.now() });
+  const payload = JSON.stringify({ type: 'sync_seek', position, at });
   for (const ws of channel.sockets) {
     if (ws === senderSocket) continue;
-    try { ws.send(payload); } catch { /* connection closing */ }
+    void sendAuthorized(ws, payload);
   }
+}
+
+/** Push host seek position to all room listeners, including other replicas. */
+export function broadcastRoomSeek(roomId: string, position: number, senderSocket?: import('ws').WebSocket) {
+  const at = Date.now();
+  if (isRoomBusStarted()) void publishRoomEvent({ kind: 'seek', roomId, position, at });
+  emitRoomSeek(roomId, position, at, senderSocket);
 }
 
 /** Push one chat message to the room channel without resending the whole queue. */
@@ -359,7 +395,7 @@ export async function broadcastRoomMessage(roomId: string, message: RoomMessageP
   if (!channel || channel.sockets.size === 0) return;
   const payload = JSON.stringify({ type: 'message', message });
   for (const ws of channel.sockets) {
-    try { ws.send(payload); } catch { /* connection closing */ }
+    void sendAuthorized(ws, payload);
   }
 }
 
@@ -409,6 +445,7 @@ export async function advanceRoomQueue(roomId: string, userId: string): Promise<
     await tx.roomQueueItem.update({ where: { id: front.id }, data: { played: true } });
     queueVotes.delete(front.id);
     queueVoteRooms.delete(front.id);
+    if (isRoomBusStarted()) void publishRoomEvent({ kind: 'votes', roomId, queueItemId: front.id, voters: [] });
     const remaining = candidates.filter((item) => item.id !== front.id).sort(compareQueuePriority);
     const next = remaining[0];
     if (next) await tx.roomQueueItem.update({ where: { id: next.id }, data: { startedAt: new Date() } });
@@ -430,6 +467,13 @@ export async function registerRoomWs(app: FastifyInstance) {
     onPresence: (roomId, userId, online) => {
       if (setPresence(roomId, userId, online, false)) void broadcastRoom(roomId, false);
     },
+    onVotes: (roomId, queueItemId, voters) => {
+      setQueueVoteState(roomId, queueItemId, voters);
+      void broadcastRoom(roomId, false);
+    },
+    onSeek: (roomId, position, at) => {
+      emitRoomSeek(roomId, position, at);
+    },
   });
   // 64 KiB is far above any room message (chat line, queue item, seek) and far
   // below what a socket could otherwise buffer: without a cap one client could
@@ -437,6 +481,7 @@ export async function registerRoomWs(app: FastifyInstance) {
   await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
   app.get('/api/v1/rooms/ws', { websocket: true }, (socket: import('ws').WebSocket) => {
     let user: AuthedUser | null = null;
+    let authHeaders: { authorization: string } | null = null;
     let roomId: string | null = null;
     // Per-socket budgets; the REST routes have a Fastify limiter, raw sockets
     // need their own so one client cannot flood the room. vote / react /
@@ -464,7 +509,15 @@ export async function registerRoomWs(app: FastifyInstance) {
         roomId = member.roomId;
         await hydratePresence(roomId, candidate.id);
         user = candidate;
+        authHeaders = { authorization: `Bearer ${rawToken}` };
         socketUsers.set(socket, user.id);
+        socketChecks.set(socket, async () => {
+          if (!authHeaders || !user || !roomId) return false;
+          const principal = await userFromRequest({ headers: authHeaders });
+          const member = principal ? await prisma.roomMember.findUnique({ where: { userId: principal.id } }) : null;
+          if (!principal || !member || member.roomId !== roomId) { detach(socket, roomId); socket.close(4403, 'subscription revoked'); return false; }
+          return true;
+        });
         setPresence(roomId, user.id, true);
         const channel = channels.get(roomId) ?? { sockets: new Set() };
         channel.sockets.add(socket);
@@ -492,7 +545,10 @@ export async function registerRoomWs(app: FastifyInstance) {
           }
           return;
         }
-        if (!roomId) return;
+        if (!roomId || !authHeaders) return;
+        const principal = await userFromRequest({ headers: authHeaders });
+        if (!principal || principal.id !== user.id) { socket.close(4401, 'session revoked'); return; }
+        user = principal;
         // Membership can change while the socket stays open (REST leave/join).
         // `roomId` is bound once at auth time, so every action re-validates it:
         // a former member used to keep adding tracks and chatting, and kept
@@ -567,6 +623,7 @@ export async function registerRoomWs(app: FastifyInstance) {
           // A client cannot vote on an item from a room it is not in.
           if (!(await queueItemBelongsToRoom(queueItemId, roomId))) return;
           toggleQueueVote(queueItemId, user.id, roomId);
+          broadcastQueueVotes(roomId, queueItemId);
           await broadcastRoom(roomId);
         } else if (msg.type === 'react' && typeof (msg as { emoji?: unknown }).emoji === 'string') {
           if (isMemberMuted(roomId, user.id)) return;
@@ -593,6 +650,7 @@ export async function registerRoomWs(app: FastifyInstance) {
     socket.on('close', () => {
       clearTimeout(authTimer);
       socketUsers.delete(socket);
+      socketChecks.delete(socket);
       // Empty channels used to stay in the map forever (one per room ever opened).
       detach(socket, roomId);
       if (roomId) {

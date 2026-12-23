@@ -1,15 +1,15 @@
 'use client';
 
 /**
- * /admin/rules — the auto-playlist rule builder (Phase 6).
+ * /admin/rules - the auto-playlist rule builder (Phase 6).
  *
  * One screen for the whole lifecycle: list the stored rules, run one now, create
  * or edit one, delete one. The form validates exactly what `parseRule` on the
  * server validates (integers in range, a required limit, and a real filter or an
- * explicit order), so a happy-path submit is never a 400 — the panel still
+ * explicit order), so a happy-path submit is never a 400 - the panel still
  * prints the server's own `{ error }` when it is one (a duplicate name is a 409).
  *
- * Two reads at most: the rule table, and nothing else — the item count comes
+ * Two reads at most: the rule table, and nothing else - the item count comes
  * from the last run this screen did, because the list endpoint does not carry it.
  */
 import { useCallback, useState } from 'react';
@@ -38,7 +38,7 @@ import {
 } from '../admin-ui';
 import type { PlaylistRuleRow } from '../types';
 
-/** Mirrors `apps/api/src/playlist-rules.ts` — keep the two in step. */
+/** Mirrors `apps/api/src/playlist-rules.ts` - keep the two in step. */
 const NAME_MIN = 2;
 const NAME_MAX = 80;
 const LIMIT_MIN = 1;
@@ -345,19 +345,19 @@ function RuleForm({ mode, ruleId, initial, onSaved, onCancel }: {
           {mode === 'edit' ? tr('ruleSave') : tr('ruleCreate')}
         </button>
         <button type="button" style={btnGhost} disabled={previewing} onClick={() => void runPreview()}>
-          {previewing ? tr('loading') : 'پیش‌نمایش خروجی (Sandbox)'}
+          {previewing ? tr('loading') : tr('adminRulePreview')}
         </button>
         {mode === 'edit' && <button type="button" style={btnGhost} onClick={onCancel}>{tr('cancel')}</button>}
       </div>
       {preview && (
         <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px', fontSize: 13 }}>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>
-            تعداد قطعات منطبق: <span style={{ color: 'var(--accent)' }}>{num(preview.count)}</span>
+            {tr('adminRulePreviewCount', { n: num(preview.count) })}
           </div>
           {preview.tracks.length > 0 && (
             <ul style={{ margin: 0, paddingInlineStart: 18, color: 'var(--muted)' }}>
               {preview.tracks.map((t) => (
-                <li key={t.id}>{t.title} — {t.artistName} ({t.source})</li>
+                <li key={t.id}>{t.title} · {t.artistName} ({t.source})</li>
               ))}
             </ul>
           )}

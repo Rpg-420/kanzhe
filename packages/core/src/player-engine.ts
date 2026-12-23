@@ -76,6 +76,11 @@ export class PlayerEngine {
   }
 
   // ── reads ──────────────────────────────────────────────────────────────
+  /** Current play-order indices (shuffle order when shuffle is on). */
+  getPlayOrder(): readonly number[] {
+    return [...this.order];
+  }
+
   getState(): PlayerState {
     return {
       queue: this.queue,
@@ -171,6 +176,11 @@ export class PlayerEngine {
       if (fromIndex < toIndex) return i > fromIndex && i <= toIndex ? i - 1 : i;
       return i >= toIndex && i < fromIndex ? i + 1 : i;
     });
+    if (!this.shuffle) {
+      const current = this.order[this.pos];
+      this.order = range(this.queue.length);
+      this.pos = current ?? 0;
+    }
     this.emit();
   }
 

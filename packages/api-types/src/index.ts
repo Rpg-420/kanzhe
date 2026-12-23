@@ -1,7 +1,7 @@
 /**
  * GENERATED FILE — DO NOT EDIT BY HAND.
  * Produced by `node scripts/generate-api-types.mjs` from the running API's
- * /openapi.json endpoint (http://127.0.0.1:4011/docs/json).
+ * /openapi.json endpoint (http://127.0.0.1:4010/docs/json).
  * API: Kanzhe Radio API v0.1.0
  * Regenerate with: node scripts/generate-api-types.mjs
  * A minimal fallback is checked in so typechecks pass with no server running.
@@ -89,6 +89,11 @@ export interface PostApiV1AdminJobsIdToggleRequestBody {
 
 /** POST /api/v1/admin/jobs/{id}/toggle — path parameters */
 export interface PostApiV1AdminJobsIdTogglePathParams {
+  id: string;
+}
+
+/** GET /api/v1/admin/operations/{id} — path parameters */
+export interface GetApiV1AdminOperationsIdPathParams {
   id: string;
 }
 
@@ -461,6 +466,11 @@ export interface GetApiV1CoversFilePathParams {
 export interface GetApiV1DiscoverAlbumsSourceIdPathParams {
   source: string;
   id: string;
+}
+
+/** GET /api/v1/discover/yt-search/{q} — path parameters */
+export interface GetApiV1DiscoverYtSearchQPathParams {
+  q: string;
 }
 
 /** GET /api/v1/discover/yt-stream/{videoId} — path parameters */

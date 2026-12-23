@@ -1,8 +1,10 @@
 import { Readable, Transform, pipeline } from 'node:stream';
 import { createHash } from 'node:crypto';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { prisma } from './db';
+import { hotUrlForObject } from './storage/serve';
+import { archiveCachedAudioForTrack } from './storage/archive';
 import { assertPublicRedirect, assertPublicUrl, UnsafeUrlError } from './lib/url-guard';
 import { safeFetch } from './lib/safe-fetch';
 import { streamLocalFile } from './lib/media-file';
@@ -437,42 +439,69 @@ export async function streamRemote(
   }
 }
 
-export function registerStreamRoutes(app: FastifyInstance) {
-  // No implicit HEAD: Fastify mirrors GET routes for HEAD, so every HEAD cost a
-  // full upstream fetch — a free amplifier for crawlers.
-  app.get('/api/v1/stream/:trackId', { exposeHeadRoute: false }, async (req, reply) => {
-    const { trackId } = req.params as { trackId: string };
-    const { variant, download, quality } = req.query as { variant?: string; download?: string; quality?: string };
+interface StreamTarget {
+  trackId: string;
+  variant?: string;
+  download?: string;
+  quality?: string;
+}
+
+/** Shared handler for the legacy query route and the path-based variant route. */
+async function handleStream(req: FastifyRequest, reply: FastifyReply, target: StreamTarget) {
+  const { trackId, variant, download, quality } = target;
     const wantsDownload = download === '1';
     const track = await prisma.track.findUnique({
       where: { id: trackId },
       select: {
         slug: true, title: true, artistName: true, streamUrl: true, sourceUrl: true,
-        duration: true, qualityBitrate: true, hiddenFromPublic: true,
+        duration: true, qualityBitrate: true, hiddenFromPublic: true, mediaObjectId: true,
       },
     });
     if (!track || track.hiddenFromPublic) return reply.code(404).send({ error: 'not found' });
 
     let url = track.streamUrl;
+    let mediaObjectId: string | null = track.mediaObjectId;
     if (variant) {
-      const row = await prisma.trackVariant.findFirst({ where: { trackId, id: variant }, select: { url: true } });
+      const row = await prisma.trackVariant.findFirst({
+        where: { trackId, id: variant },
+        select: { url: true, mediaObjectId: true },
+      });
       if (!row) return reply.code(404).send({ error: 'variant not found' });
       url = row.url;
+      mediaObjectId = row.mediaObjectId;
     } else if (quality === '128') {
       const low = await prisma.trackVariant.findFirst({
         where: { trackId, bitrate: { lte: 128 } },
         orderBy: { bitrate: 'desc' },
-        select: { url: true },
+        select: { url: true, mediaObjectId: true },
       }) ?? await prisma.trackVariant.findFirst({
         where: { trackId },
         orderBy: { bitrate: 'asc' },
-        select: { url: true },
+        select: { url: true, mediaObjectId: true },
       });
-      if (low) url = low.url;
+      if (low) {
+        url = low.url;
+        mediaObjectId = low.mediaObjectId;
+      }
     }
     if (!url) return reply.code(404).send({ error: 'no stream' });
 
     const downloadBasename = wantsDownload ? formatDownloadBasename(track.artistName, track.title, track.slug) : undefined;
+
+    // Hot bridge (Phase 2): when the track/variant has a verified Hot replica
+    // and the operator switched `preferHot` on, answer a bodyless 302 to the
+    // Hot/CDN URL. The audio bytes must never pass through this server (proxying
+    // from Hot would double the transfer). `?download=1` stays on the origin so
+    // the attachment header is preserved; the 302 is explicitly no-store so a
+    // CDN or browser never caches the redirect itself.
+    if (!wantsDownload) {
+      const hotUrl = await hotUrlForObject(mediaObjectId);
+      if (hotUrl) {
+        reply.header('Cache-Control', 'no-store');
+        reply.header('Vary', 'Origin');
+        return reply.code(302).header('location', hotUrl).send();
+      }
+    }
 
     if (url.startsWith(LOCAL_MEDIA_PREFIX)) {
       const file = await localFileFor(url, track.slug, track.sourceUrl);
@@ -532,6 +561,12 @@ export function registerStreamRoutes(app: FastifyInstance) {
       const cachedPath = audioCachePath(cacheKey, 'mp3');
       const cachedType = await cachedAudioContentType(cachedPath, 'audio/mpeg');
       if (await serveCachedAudio(cachedPath, req as unknown as { headers: Record<string, unknown> }, reply, cachedType)) {
+        // Archive-on-play: a resolver row served from the local cache is a real
+        // file we can content-address; the next play then goes straight to Hot.
+        // Best-effort and a no-op unless storage is configured.
+        if (track.streamUrl.startsWith('/api/v1/discover/')) {
+          void archiveCachedAudioForTrack(trackId, cacheKey).catch(() => undefined);
+        }
         return reply;
       }
     }
@@ -556,7 +591,17 @@ export function registerStreamRoutes(app: FastifyInstance) {
         if (wantsDownload || bumpStreamPlayCount(cacheKey) < 2) return;
         // Warm the same target that served: the stored URL alone 403s for a
         // host that needs the relay, so the cache never filled for those.
-        void warmDirectAudioCache(cacheKey, warmUrl, warmHeaders, 'mp3');
+        void warmDirectAudioCache(cacheKey, warmUrl, warmHeaders, 'mp3')
+          .then((cachedPath) => {
+            if (cachedPath) {
+              // Once the bytes exist locally, content-address them into the
+              // archive so later plays are served from Hot/CDN (no-op unless
+              // storage backends are configured and the track is not local).
+              return archiveCachedAudioForTrack(trackId, cacheKey);
+            }
+            return undefined;
+          })
+          .catch(() => undefined);
       });
       // Serving the bytes is the only honest proof a stream works: a resolver row
       // stays unmeasured until this happens, and the flag is written here rather
@@ -571,5 +616,22 @@ export function registerStreamRoutes(app: FastifyInstance) {
       if (err instanceof UnsafeUrlError) return reply.code(403).send({ error: 'untrusted stream target' });
       return reply.code(502).send({ error: 'stream unavailable' });
     }
+}
+
+export function registerStreamRoutes(app: FastifyInstance) {
+  // No implicit HEAD: Fastify mirrors GET routes for HEAD, so every HEAD cost a
+  // full upstream fetch — a free amplifier for crawlers.
+  app.get('/api/v1/stream/:trackId', { exposeHeadRoute: false }, async (req, reply) => {
+    const { trackId } = req.params as { trackId: string };
+    const query = req.query as { variant?: string; download?: string; quality?: string };
+    return handleStream(req, reply, { trackId, ...query });
+  });
+  // Path-based variant route: the free CDN drops query strings, so `?variant=`
+  // served the default file from the edge. Variant ids never travel in a query
+  // on a cacheable URL; the query form above stays for already-shipped clients.
+  app.get('/api/v1/stream/:trackId/variant/:variantId', { exposeHeadRoute: false }, async (req, reply) => {
+    const { trackId, variantId } = req.params as { trackId: string; variantId: string };
+    const { download, quality } = req.query as { download?: string; quality?: string };
+    return handleStream(req, reply, { trackId, variant: variantId, download, quality });
   });
 }

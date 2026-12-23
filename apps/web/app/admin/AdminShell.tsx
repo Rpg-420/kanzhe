@@ -14,11 +14,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import type { MessageKey } from '@jamiomusic/core';
 import { LocaleToggle, useLocale } from '../i18n';
 import { ResourceMessage } from '../resource-state';
+import { useResource } from '../use-resource';
 import { ADMIN_NAV_GROUPS, type AdminNavGroup, type AdminNavItem } from './modules';
 import { useAdmin } from './admin-context';
 import { useDialog } from '../use-dialog';
+import type { DeliveryRow, DownloadRow, DupCluster, QuarantineRow, ScheduledJobRow } from './types';
 import {
   IconArchive, IconChart, IconChat, IconCheck, IconClock, IconClose, IconDisc, IconDownload,
   IconFile, IconGlobe, IconGrid, IconHeadphones, IconKey, IconLayers, IconMenu, IconMic,
@@ -49,6 +52,7 @@ const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = 
   approvals: IconCheck,
   keys: IconKey,
   webhooks: IconWebhook,
+  storage: IconLayers,
   backups: IconArchive,
   audit: IconFile,
 };
@@ -57,30 +61,31 @@ const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = 
  * One sentence per screen. A workspace should say what a page is for before it
  * shows a table, and this keeps the copy in one place instead of 22 pages.
  */
-const PAGE_DESCRIPTIONS: Record<string, string> = {
-  '/admin': 'آنچه باز مانده، و سلامت وابستگی‌ها در یک نگاه.',
-  '/admin/analytics': 'آمار پخش، شنونده‌ها و روند کاتالوگ.',
-  '/admin/tracks': 'ویرایش، قرنطینه، حذف گروهی و ساخت ترک یا پلی‌لیست.',
-  '/admin/artists': 'دیسکوگرافی هنرمندان، ادغام تکراری‌ها و غنی‌سازی متادیتا.',
-  '/admin/duplicates': 'خوشه‌های ترک و پلی‌لیست تکراری و ادغام ایمن.',
-  '/admin/health': 'آنچه کاتالوگ کم دارد، با ترمیم یک‌کلیکی برای هر شکاف.',
-  '/admin/rules': 'پلی‌لیست‌هایی که با قانون ساخته می‌شوند و زمان‌بندی اجرایشان.',
-  '/admin/podcasts': 'شوها، قسمت‌ها و اتصال یک قسمت به فایل قابل پخش.',
-  '/admin/comments': 'نظرات کاربران و بازبینی آن‌ها.',
-  '/admin/sources': 'سلامت منابع جذب، قطع‌کننده‌ها و اجرای دستی هر منبع.',
-  '/admin/downloads': 'کشف از منابع بیرونی، صف دانلود و پیوند فایل به ترک.',
-  '/admin/jobs': 'کارهای زمان‌بندی‌شده: آخرین اجرا، وضعیت و اجرای فوری.',
-  '/admin/users': 'کاربران، نقش‌ها و نشست‌های فعال.',
-  '/admin/rooms': 'اتاق‌های پخش هم‌زمان و اعضای آن‌ها.',
-  '/admin/settings': 'هویت سایت، نسخهٔ اپ، اطلاعیه و مسیر رسانه — همه از یک صفحه.',
-  '/admin/config': 'پرچم‌های تنظیمات که بدون ری‌استارت اثر می‌کنند.',
-  '/admin/branding': 'نام، رنگ و لوگوی نسخهٔ سفیدبرچسب.',
-  '/admin/approvals': 'تغییرهایی که منتظر تأیید یک اپراتور دیگر هستند.',
-  '/admin/keys': 'کلیدهای API برای ربات‌ها و یکپارچه‌سازی‌ها.',
-  '/admin/webhooks': 'اشتراک رویدادها، تحویل‌های مرده و تلاش مجدد.',
-  '/admin/backups': 'ساخت، دانلود و بازگردانی نسخهٔ پشتیبان.',
-  '/admin/audit': 'دفتر رویدادهای مدیریتی و سیاست نگهداری.',
-  '/admin/metrics': 'متریک‌های سیستم و اجرای عملیات نگهداری.',
+const PAGE_DESCRIPTIONS: Record<string, MessageKey> = {
+  '/admin': 'adminPageDescDashboard',
+  '/admin/analytics': 'adminPageDescAnalytics',
+  '/admin/tracks': 'adminPageDescTracks',
+  '/admin/artists': 'adminPageDescArtists',
+  '/admin/duplicates': 'adminPageDescDuplicates',
+  '/admin/health': 'adminPageDescHealth',
+  '/admin/rules': 'adminPageDescRules',
+  '/admin/podcasts': 'adminPageDescPodcasts',
+  '/admin/comments': 'adminPageDescComments',
+  '/admin/sources': 'adminPageDescSources',
+  '/admin/downloads': 'adminPageDescDownloads',
+  '/admin/jobs': 'adminPageDescJobs',
+  '/admin/users': 'adminPageDescUsers',
+  '/admin/rooms': 'adminPageDescRooms',
+  '/admin/settings': 'adminPageDescSettings',
+  '/admin/config': 'adminPageDescConfig',
+  '/admin/branding': 'adminPageDescBranding',
+  '/admin/approvals': 'adminPageDescApprovals',
+  '/admin/keys': 'adminPageDescKeys',
+  '/admin/webhooks': 'adminPageDescWebhooks',
+  '/admin/storage': 'adminPageDescStorage',
+  '/admin/backups': 'adminPageDescBackups',
+  '/admin/audit': 'adminPageDescAudit',
+  '/admin/metrics': 'adminPageDescMetrics',
 };
 
 /** Privileged roles are asked to enrol in 2FA; the banner never blocks a route. */
@@ -92,16 +97,39 @@ function NavIcon({ id, size = 16 }: { id: string; size?: number }) {
 }
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
-  const { t: tr } = useLocale();
+  const { t: tr, num } = useLocale();
   const pathname = usePathname() ?? '/admin';
   const router = useRouter();
   const { canRead, canWrite, session, msg, msgTone, setMsg, role, totpEnabled, readableModules } = useAdmin();
   const needTwoFactor = TWO_FA_ROLES.includes(role) && totpEnabled !== true;
 
+  // Lightweight live attention counters for the sidebar rail.
+  const jobsRes = useResource<{ jobs?: ScheduledJobRow[] }>(session.ready && canRead('jobs') ? '/admin/jobs' : null);
+  const downloadsRes = useResource<{ tasks?: DownloadRow[] }>(session.ready && canRead('downloads') ? '/admin/downloads' : null);
+  const deadRes = useResource<{ deliveries?: DeliveryRow[] }>(session.ready && canRead('webhooks') ? '/admin/webhooks/deliveries/dead?limit=20' : null);
+  const quarantineRes = useResource<{ items?: QuarantineRow[] }>(session.ready && canRead('tracks') ? '/admin/quarantine' : null);
+  const dupsRes = useResource<{ clusters?: DupCluster[] }>(session.ready && canRead('tracks') ? '/admin/duplicates' : null);
+
+  const navBadges = useMemo<Record<string, { count: number; tone: 'bad' | 'warn' }>>(() => {
+    const counts: Record<string, { count: number; tone: 'bad' | 'warn' }> = {};
+    const failedJobs = (jobsRes.data?.jobs ?? []).filter((j) => j.lastStatus === 'FAILED').length;
+    if (failedJobs > 0) counts.jobs = { count: failedJobs, tone: 'bad' };
+    const failedDownloads = (downloadsRes.data?.tasks ?? []).filter((d) => d.status === 'FAILED').length;
+    if (failedDownloads > 0) counts.downloads = { count: failedDownloads, tone: 'bad' };
+    const failedDeliveries = (deadRes.data?.deliveries ?? []).filter((d) => d.status === 'FAILED').length;
+    if (failedDeliveries > 0) counts.webhooks = { count: failedDeliveries, tone: 'bad' };
+    const quarantined = quarantineRes.data?.items?.length ?? 0;
+    if (quarantined > 0) counts.edits = { count: quarantined, tone: 'warn' };
+    const dupClusters = (dupsRes.data?.clusters ?? []).filter((c) => c.tracks.length > 1).length;
+    if (dupClusters > 0) counts.dups = { count: dupClusters, tone: 'warn' };
+    return counts;
+  }, [jobsRes.data, downloadsRes.data, deadRes.data, quarantineRes.data, dupsRes.data]);
+
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [navOpen, setNavOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
   const railRef = useRef<HTMLElement | null>(null);
   const paletteRef = useRef<HTMLDivElement | null>(null);
 
@@ -114,6 +142,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
   // A drawer that survives navigation covers the page you just opened.
   useEffect(() => { setNavOpen(false); }, [pathname]);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1000px)');
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   // Esc, focus trap and focus return for both overlays.
   useDialog(paletteRef, paletteOpen, closePalette);
@@ -191,7 +226,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <button
         type="button"
         className="adm-backdrop"
-        aria-label="بستن منو"
+        aria-label={tr('adminCloseMenu')}
         tabIndex={-1}
         onClick={() => setNavOpen(false)}
       />
@@ -201,14 +236,16 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         className="adm-rail"
         id="jm-admin-nav"
         ref={railRef}
+        // Off-screen mobile drawer must not remain in the tab order.
+        inert={isMobile && !navOpen}
         role={navOpen ? 'dialog' : undefined}
         aria-modal={navOpen ? true : undefined}
       >
         <Link href="/admin" className="adm-brand">
-          <span className="adm-brand-mark">ک</span>
+          <span className="adm-brand-mark">{tr('appName').charAt(0)}</span>
           <span className="adm-brand-text">
             <span className="adm-brand-title">{tr('adminTitle')}</span>
-            <span className="adm-brand-sub">کانژه</span>
+            <span className="adm-brand-sub">{tr('appName')}</span>
           </span>
         </Link>
 
@@ -222,6 +259,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 <ul className="adm-nav">
                   {items.map((item) => {
                     const active = pathname === item.href;
+                    const badge = navBadges[item.id];
                     return (
                       <li key={item.id}>
                         <Link
@@ -232,6 +270,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                         >
                           <span className="adm-nav-icon"><NavIcon id={item.id} /></span>
                           <span className="adm-nav-text">{tr(item.labelKey, item.params)}</span>
+                          {badge && (
+                            <span className="adm-nav-count" data-tone={badge.tone}>
+                              {num(badge.count)}
+                            </span>
+                          )}
                         </Link>
                       </li>
                     );
@@ -270,7 +313,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             data-size="sm"
             aria-controls="jm-admin-nav"
             aria-expanded={navOpen}
-            aria-label="منوی مدیریت"
+            aria-label={tr('adminMenuToggle')}
             onClick={() => setNavOpen((v) => !v)}
           >
             <IconMenu size={16} />
@@ -294,10 +337,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               data-size="sm"
               data-variant="ghost"
               onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteIndex(0); }}
-              title="پالت دستورات (Ctrl+K)"
+              title={tr('adminPaletteTrigger')}
             >
               <IconSearch size={14} />
-              <span className="adm-search-label">جست‌وجو در بخش‌ها</span>
+              <span className="adm-search-label">{tr('adminPaletteSearch')}</span>
               <kbd className="adm-kbd">Ctrl K</kbd>
             </button>
             <span className="adm-locale"><LocaleToggle /></span>
@@ -314,7 +357,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <header className="adm-page-head">
               <div style={{ minWidth: 0 }}>
                 <h1 className="adm-page-title">{currentTitle}</h1>
-                {PAGE_DESCRIPTIONS[pathname] && <p className="adm-page-desc">{PAGE_DESCRIPTIONS[pathname]}</p>}
+                {PAGE_DESCRIPTIONS[pathname] && <p className="adm-page-desc">{tr(PAGE_DESCRIPTIONS[pathname])}</p>}
               </div>
             </header>
           )}
@@ -327,7 +370,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             >
               <span className="adm-dot" data-tone={msgTone === 'error' ? 'bad' : 'ok'} />
               <span style={{ flex: 1 }}>{msg}</span>
-              <button type="button" className="adm-btn" data-size="sm" data-variant="ghost" onClick={() => setMsg('')} aria-label="بستن">
+              <button type="button" className="adm-btn" data-size="sm" data-variant="ghost" onClick={() => setMsg('')} aria-label={tr('close')}>
                 <IconClose size={14} />
               </button>
             </div>
@@ -342,8 +385,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           {session.anonymous ? (
             <div className="adm-empty">
               <strong>{tr('adminNeedsLogin')}</strong>
-              <span>برای دیدن این بخش با حساب مدیر وارد شو؛ نشست تو فقط در همین مرورگر می‌ماند.</span>
-              <Link href="/" className="adm-btn" data-size="sm">رفتن به صفحهٔ ورود</Link>
+              <span>{tr('adminLoginHint')}</span>
+              <Link href="/" className="adm-btn" data-size="sm">{tr('adminGoHome')}</Link>
             </div>
           ) : session.checking ? (
             <div style={{ display: 'grid', gap: 10 }}>
@@ -363,7 +406,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="پالت دستورات ادمین"
+          aria-label={tr('adminPaletteLabel')}
           onClick={closePalette}
           className="adm-palette-backdrop"
         >
@@ -381,7 +424,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 aria-expanded="true"
                 aria-controls="adm-palette-list"
                 aria-activedescendant={filteredItems.length ? `adm-palette-opt-${paletteIndex}` : undefined}
-                aria-label="جست‌وجوی بخش مدیریت"
+                aria-label={tr('adminPaletteSearchLabel')}
                 value={paletteQuery}
                 onChange={(e) => { setPaletteQuery(e.target.value); setPaletteIndex(0); }}
                 onKeyDown={(e) => {
@@ -397,7 +440,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                     router.push(filteredItems[paletteIndex].item.href);
                   }
                 }}
-                placeholder="رفتن به بخش…"
+                placeholder={tr('adminPalettePlaceholder')}
                 className="adm-input"
                 style={{ flex: 1 }}
               />
@@ -406,7 +449,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <ul
               id="adm-palette-list"
               role="listbox"
-              aria-label="بخش‌ها"
+              aria-label={tr('adminNavSections')}
               className="adm-palette-list"
             >
               {filteredItems.map(({ item, group }, i) => (
@@ -427,12 +470,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   </Link>
                 </li>
               ))}
-              {filteredItems.length === 0 && <li className="adm-hint" style={{ padding: '10px 12px' }}>موردی یافت نشد.</li>}
+              {filteredItems.length === 0 && <li className="adm-hint" style={{ padding: '10px 12px' }}>{tr('adminPaletteEmpty')}</li>}
             </ul>
             <div className="adm-palette-foot">
-              <span>↑↓ جابه‌جایی</span>
-              <span>Enter رفتن</span>
-              <span>Esc بستن</span>
+              <span>{tr('adminPaletteMove')}</span>
+              <span>{tr('adminPaletteEnter')}</span>
+              <span>{tr('adminPaletteEsc')}</span>
             </div>
           </div>
         </div>

@@ -101,7 +101,7 @@ const defaultSink: (line: string) => void = (line) => {
 };
 
 /** Build the onSend hook with an injected sink (stdout by default). */
-const SENSITIVE_QUERY_KEY = /^(?:token|access_token|api_key|apikey|key|secret|password|code|authorization|session)$/i;
+const SENSITIVE_QUERY_KEY = /^(?:token|access_token|api_key|apikey|key|secret|password|code|authorization|session|challenge)$/i;
 
 export function redactUrlSecrets(rawUrl: string): string {
   const queryAt = rawUrl.indexOf('?');

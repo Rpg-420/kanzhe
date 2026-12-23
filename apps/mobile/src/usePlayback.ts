@@ -13,7 +13,7 @@ import {
 import { AppState, DeviceEventEmitter, NativeModules } from 'react-native';
 import { Audio } from 'expo-av';
 import { PlayerEngine, type Track } from '@jamiomusic/core';
-import { absoluteUrl, apiUrl, getStreamCdnUrl, isApiConfigured, syncStreamRouting, trackStreamUrl } from './config';
+import { absoluteUrl, apiUrl, isApiConfigured, syncStreamRouting, trackStreamUrl } from './config';
 import {
   avRemoteEmitter, BACKGROUND_AUDIO_MODE, mediaMetadataFor, mediaPlaybackState,
   mediaSession, NATIVE_REMOTE_EVENTS,
@@ -21,7 +21,8 @@ import {
 import { playActionKey, type NewQueuedAction } from '../offline-actions';
 import { isDataSaverEnabled } from './data-saver';
 import { initNetworkType, isCellularConnection } from './network';
-import { audioStop, createNativeDeck, nativeAudioAvailable } from './nativeAudio';
+import { audioStop, createNativeDeck, nativeAudioAvailable, nativeQueueAvailable, updateNativeQueue, type NativeDeckStatus } from './nativeAudio';
+import { buildNativeQueue, reconcileNativeTrack, scopedPlaybackHeaders } from './native-playback-contract';
 import { getPodcastResumeMs, savePodcastResumeMs } from './podcast-resume';
 import { recordRecentTrack } from './recent-history';
 import { getAppSettings, loadAppSettings } from './settings-store';
@@ -56,19 +57,13 @@ export function desiredStreamQuality(): string {
  * default) are all returned untouched.
  */
 /**
- * True only for our own hosts (the API base and the configured stream CDN).
+ * True only for the API origin. The configured stream CDN gets no credentials.
  * A third-party stream URL must never be handed the session token: the header
  * leaks the account to a stranger, and some CDNs reject or stall on an
  * unexpected Authorization header — which looks exactly like "play does nothing".
  */
 function isOwnOrigin(uri: string): boolean {
-  let host: string;
-  try { host = new URL(uri).origin; } catch { return false; }
-  for (const base of [apiUrl(''), getStreamCdnUrl()]) {
-    if (!base) continue;
-    try { if (new URL(base).origin === host) return true; } catch { /* ignore */ }
-  }
-  return false;
+  return Boolean(scopedPlaybackHeaders(uri, apiUrl(''), { allowed: 'yes' }).allowed);
 }
 
 /**
@@ -271,6 +266,44 @@ export function usePlayback({
   useEffect(() => { announceRef.current = announce; }, [announce]);
   useEffect(() => { playingRef.current = playing; }, [playing]);
 
+  const nativeQueueRequest = useCallback(() => {
+    const state = engine.getState();
+    const settings = getAppSettings();
+    const rows = new Map(tracksRef.current.map((row) => [row.id, row]));
+    const fullQueue = state.queue.map((row) => ({ ...rows.get(row.id), ...row }));
+    // ExoPlayer's own shuffle order is random and would diverge from the JS
+    // engine's smart shuffle. Send the engine's exact play order instead and
+    // turn off native shuffle so next/previous stay in parity.
+    const order = state.shuffle ? engine.getPlayOrder() : null;
+    let nativeState = { ...state, queue: fullQueue };
+    if (order && order.length === fullQueue.length) {
+      const ordered = order.map((i) => fullQueue[i]).filter((row): row is (typeof fullQueue)[number] => Boolean(row));
+      const currentId = fullQueue[state.index]?.id;
+      nativeState = { ...state, queue: ordered, index: Math.max(0, ordered.findIndex((row) => row.id === currentId)), shuffle: false };
+    }
+    return { ...buildNativeQueue(nativeState, {
+      resolve: (row) => withQuality(trackStreamUrl(row)), pins: pinsRef.current,
+      offlineOnly: settings.offlineOnly, stopAfterTrack: stopAfterRef.current, artwork: absoluteUrl,
+    }), apiOrigin: apiUrl(''), headers: authRef.current() };
+  }, [engine, pinsRef, tracksRef]);
+
+  // Position/intent ticks do not replace the timeline. Queue edits and policy
+  // changes update future items even while the selected track stays unchanged.
+  useEffect(() => {
+    if (!nativeQueueAvailable) return;
+    let previous = engine.getState();
+    return engine.subscribe((next) => {
+      const changed = next.queue !== previous.queue || next.repeat !== previous.repeat || next.shuffle !== previous.shuffle;
+      const sameSelection = next.queue[next.index]?.id === previous.queue[previous.index]?.id;
+      previous = next;
+      if (changed && sameSelection && next.queue.length) void updateNativeQueue(nativeQueueRequest());
+      if (!next.queue.length) void audioStop();
+    });
+  }, [engine, nativeQueueRequest]);
+  useEffect(() => {
+    if (nativeQueueAvailable && soundRef.current) void updateNativeQueue(nativeQueueRequest());
+  }, [stopAfterTrack, authHeaders, nativeQueueRequest]);
+
   // ── position store ───────────────────────────────────────────────────────
   const snapshotRef = useRef<PositionSnapshot>({ positionMs: 0, durationMs: 0 });
   const listenersRef = useRef(new Set<() => void>());
@@ -330,7 +363,7 @@ export function usePlayback({
           void soundRef.current.setVolumeAsync(baseVolumeRef.current).catch(() => {});
         }
       } else if (state === 'active' && soundRef.current) {
-        if (playingRef.current) {
+        if (playingRef.current && !nativeAudioAvailable) {
           void soundRef.current.getStatusAsync().then((st) => {
             if ('isLoaded' in st && st.isLoaded && !st.isPlaying) {
               console.info('[play] resume on foreground');
@@ -423,6 +456,7 @@ export function usePlayback({
         const local = pinsRef.current.find((p) => p.id === track.id)?.uri;
         const appSettings = getAppSettings();
         if (appSettings.offlineOnly && !local && !track.streamUrl.startsWith('file://')) {
+          if (nativeAudioAvailable) await audioStop();
           emitBuffering(false);
           engine.pause();
           announceRef.current('حالت فقط آفلاین فعال است — فقط فایل‌های ذخیره‌شده قابل پخش هستند');
@@ -445,8 +479,8 @@ export function usePlayback({
             : { uri, headers: authRef.current() }
         );
         let sound: Audio.Sound;
-        // With the native service there is no second deck to preload into: the
-        // service holds exactly one media item.
+        let adoptedNativeDeck = false;
+        // Media3 owns its timeline; only expo-av needs a second JS deck.
         const preloaded = nativeAudioAvailable ? null : nextSoundRef.current;
         if (preloaded && preloaded.id === track.id) {
           nextSoundRef.current = null;
@@ -473,11 +507,14 @@ export function usePlayback({
           // the ranged GET forces the resolver (fetch has no read timeout) and
           // the player's own request then hits the server's byte cache.
           const isResolverRow = track.streamUrl.startsWith('/api/v1/discover/');
-          if (nativeAudioAvailable && isResolverRow && !local) {
+          if (nativeAudioAvailable && isResolverRow && !local && !appSettings.offlineOnly) {
             await warmResolverRow(apiUrl(track.streamUrl));
           }
+          if (cancelled || loadGenRef.current !== myGen) return;
           const nativeDeck = nativeAudioAvailable
             ? await createNativeDeck({
+              queue: nativeQueueRequest(),
+              isCurrent: () => !cancelled && loadGenRef.current === myGen,
               uri: resolvedUri,
               title: track.title,
               artist: track.artistName,
@@ -491,13 +528,17 @@ export function usePlayback({
             })
             : null;
           if (nativeDeck) {
+            adoptedNativeDeck = Boolean(nativeDeck.adopted);
+            await nativeDeck.setRateAsync(rateRef.current);
+            await nativeDeck.setVolumeAsync(baseVolumeRef.current);
             sound = nativeDeck as unknown as Audio.Sound;
           } else {
+            if (cancelled || loadGenRef.current !== myGen) return;
             try {
               // Resolver rows (YouTube/Spotify/Deezer) have no file until the relay
               // runs yt-dlp; a cold resolve over the EU hop legitimately takes
               // 7–15 s, well past the 6 s used for direct files.
-              if (isResolverRow && !local) {
+              if (isResolverRow && !local && !appSettings.offlineOnly) {
                 // Warm the resolution with a tiny ranged GET first. The player cannot
                 // do this itself: ExoPlayer's read timeout is 8 s and a cold resolve
                 // answers later than that, which is the `HttpDataSourceException`
@@ -505,6 +546,7 @@ export function usePlayback({
                 // request the player makes then hits the server's byte cache.
                 await warmResolverRow(apiUrl(track.streamUrl));
               }
+              if (cancelled || loadGenRef.current !== myGen) return;
               const loadTimeoutMs = isResolverRow ? 25_000 : PRIMARY_LOAD_TIMEOUT_MS;
               sound = await createSoundWithTimeout(buildSource(resolvedUri), loadOpts, loadTimeoutMs);
             } catch (primaryErr) {
@@ -527,7 +569,7 @@ export function usePlayback({
         // The service may only exist once a track has been handed to it, so this
         // is the first moment the equaliser (and its saved levels) can be applied.
         void applyEqualizerSettings();
-        if (engine.getState().playing) {
+        if (engine.getState().playing && !nativeQueueAvailable) {
           const st0 = await sound.getStatusAsync().catch(() => null);
           if (!st0 || !('isLoaded' in st0) || !st0.isLoaded || !st0.isPlaying) {
             await sound.playAsync().catch((e: unknown) => console.info('[play] start refused', String(e)));
@@ -535,7 +577,7 @@ export function usePlayback({
         }
         lastEngineSecond.current = -1;
         const knownDurationMs = Math.max(0, (track.duration ?? 0) * 1000);
-        if (track.id.startsWith('pod-')) {
+        if (track.id.startsWith('pod-') && !adoptedNativeDeck) {
           const resumeMs = await getPodcastResumeMs(track.id);
           const nearEnd = knownDurationMs > 0 && resumeMs > knownDurationMs - 15_000;
           if (nearEnd) await savePodcastResumeMs(track.id, 0);
@@ -549,6 +591,30 @@ export function usePlayback({
           emitPosition({ positionMs: 0, durationMs: knownDurationMs });
         }
         sound.setOnPlaybackStatusUpdate((st) => {
+          if (cancelled || soundRef.current !== sound) return;
+          const nativeState = (st as unknown as NativeDeckStatus).nativeState;
+          if (nativeState) {
+            const engineState = engine.getState();
+            const selectedId = engineState.queue[engineState.index]?.id ?? null;
+            const adopted = reconcileNativeTrack(nativeState.trackId, track.id, selectedId, engineState.queue.map((row) => row.id));
+            if (adopted >= 0) {
+              engine.adopt(adopted, nativeState.positionMs / 1000, nativeState.playWhenReady);
+              return;
+            }
+            if (nativeState.trackId !== track.id) return;
+            if (nativeState.stopAfterTriggered && stopAfterRef.current) {
+              stopAfterRef.current = false;
+              stopAfterCbRef.current?.();
+            }
+            if (nativeState.ended) {
+              if (engineState.playing) engine.pause();
+              emitBuffering(false);
+              return;
+            }
+            if (engineState.playing !== nativeState.playWhenReady) {
+              engine.adopt(engineState.index, nativeState.positionMs / 1000, nativeState.playWhenReady);
+            }
+          }
           if (!st.isLoaded) {
             if ('error' in st && st.error) {
               emitBuffering(false);
@@ -635,7 +701,7 @@ export function usePlayback({
                 // service path used to skip this entirely, so the track after
                 // the one playing was always cold exactly when the listener
                 // pressed Next.
-                if (!nextDeckTrack.streamUrl.startsWith('file://')) {
+                if (!getAppSettings().offlineOnly && !nextDeckTrack.streamUrl.startsWith('file://')) {
                   if (nextDeckTrack.streamUrl.startsWith('/api/v1/discover/')) {
                     void warmResolverRow(apiUrl(nextDeckTrack.streamUrl));
                   } else {
@@ -645,7 +711,7 @@ export function usePlayback({
                     }).catch(() => undefined);
                   }
                 }
-                if (!nativeAudioAvailable) {
+                if (!nativeAudioAvailable && !getAppSettings().offlineOnly) {
                   const oldDeck = nextSoundRef.current;
                   nextSoundRef.current = null;
                   if (oldDeck) void disposeSound(oldDeck.sound);
@@ -678,7 +744,7 @@ export function usePlayback({
             const cfMs = getAppSettings().crossfadeSec * 1000;
             const durMs = reportedDuration;
             const appActive = AppState.currentState === 'active';
-            if (cfMs > 0 && appActive && durMs > cfMs + 2000 && ms >= durMs - cfMs) {
+            if (!nativeQueueAvailable && cfMs > 0 && appActive && durMs > cfMs + 2000 && ms >= durMs - cfMs) {
               crossfadeDuckedRef.current = true;
               const ratio = Math.max(0.15, Math.min(1, (durMs - ms) / cfMs));
               void sound.setVolumeAsync(ratio * baseVolumeRef.current).catch(() => {});
@@ -701,7 +767,7 @@ export function usePlayback({
             // `repeat === 'off'` never held: the engine is built with repeat 'all'
             // (App.tsx), so endless autoplay could never append anything and the
             // queue just wrapped around. What matters is that this was the last row.
-            if (getAppSettings().autoPlayEndless && stBefore.index >= stBefore.queue.length - 1) {
+            if (getAppSettings().autoPlayEndless && stBefore.repeat === 'off' && !getAppSettings().offlineOnly && stBefore.index >= stBefore.queue.length - 1) {
               const inQueue = new Set(stBefore.queue.map((q) => q.id));
               const candidates = tracksRef.current.filter((t) => !inQueue.has(t.id)).slice(0, 5);
               for (const c of candidates) engine.enqueue(c);
@@ -720,7 +786,7 @@ export function usePlayback({
             // under a "playing" session. Detect it and hand the engine a fresh row.
             const nextId = engine.current()?.id ?? null;
             const afterQueue = engine.getState().queue;
-            if ((nextId === null || nextId === wasId) && tracksRef.current.length > 0) {
+            if ((nextId === null || nextId === wasId) && stBefore.repeat === 'off' && getAppSettings().autoPlayEndless && !getAppSettings().offlineOnly && tracksRef.current.length > 0) {
               const pool = tracksRef.current.slice(0, 30);
               const at = Math.max(0, pool.findIndex((t) => t.id === wasId));
               const pick = pool[(at + 1) % pool.length];
@@ -735,7 +801,7 @@ export function usePlayback({
             }
             // A one-track queue (or repeat: 'one') hands back the same id, so the
             // load effect — keyed on the id — would not run: restart the deck.
-            if ((engine.current()?.id ?? null) === wasId) {
+            if ((engine.current()?.id ?? null) === wasId && engine.getState().playing) {
               lastEngineSecond.current = -1;
               void sound.setVolumeAsync(baseVolumeRef.current).catch(() => {});
               void sound.setPositionAsync(0).then(() => sound.playAsync()).catch(() => undefined);
@@ -757,7 +823,7 @@ export function usePlayback({
         // Read the latest intent from the ref: a play tap while the file was
         // still loading must not be lost to a stale closure.
         if (playingRef.current) {
-          await sound.playAsync();
+          if (!nativeQueueAvailable) await sound.playAsync();
           void recordRecentTrack(track);
           // Smooth crossfade-style volume ramp-in (0.25 -> baseVolume)
           const stepDelay = Math.max(80, Math.round((getAppSettings().crossfadeSec * 1000) / 4));
@@ -824,7 +890,7 @@ export function usePlayback({
     // `playing`, `authHeaders` and `queueOrSend` are intentionally read from
     // refs: a token refresh must never unload/recreate a Sound mid-track.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentId, reloadToken, engine, emitPosition, emitBuffering, tracksRef, pinsRef, profileRef, disposeSound]);
+  }, [currentId, reloadToken, engine, emitPosition, emitBuffering, tracksRef, pinsRef, profileRef, disposeSound, nativeQueueRequest]);
 
   // Mirror the engine's play/pause intent onto the expo-av sound.
   useEffect(() => {
@@ -833,6 +899,12 @@ export function usePlayback({
     void (async () => {
       const st = await sound.getStatusAsync();
       if (!st.isLoaded) return;
+      if (nativeQueueAvailable) {
+        const intent = (st as unknown as NativeDeckStatus).playWhenReady;
+        if (!playing) await sound.pauseAsync();
+        else if (intent === false) await sound.playAsync();
+        return;
+      }
       // A finished episode sits at the very end; pressing play there moved nothing
       // because expo-av refuses to "play" a completed deck. Rewind first.
       if (playing && !st.isPlaying && st.durationMillis && st.positionMillis >= st.durationMillis - 750) {
@@ -1017,6 +1089,10 @@ export function usePlayback({
       void (async () => {
         try {
           const status = sound ? await sound.getStatusAsync().catch(() => null) : null;
+          if (nativeAudioAvailable && status?.isLoaded && !status.isPlaying && !status.isBuffering) {
+            engine.pause();
+            return;
+          }
           if (status && 'isLoaded' in status && status.isLoaded && !status.isPlaying) {
             // A loaded-but-silent deck usually means the stream socket died while
             // the screen was off; nudging play is enough.
@@ -1106,12 +1182,13 @@ export function usePlayback({
   }, []);
 
   const unloadSound = useCallback(async () => {
+    loadGenRef.current += 1;
     const had = soundRef.current;
     await disposeSound(had);
     soundRef.current = null;
     // Logout / explicit release: the service owns the audio now, so it has to be
     // told to stop (unload alone no longer pauses it).
-    if (had && nativeAudioAvailable) await audioStop();
+    if (nativeAudioAvailable) await audioStop();
     emitBuffering(false);
   }, [emitBuffering, disposeSound]);
 

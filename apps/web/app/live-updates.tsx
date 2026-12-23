@@ -53,6 +53,7 @@ export function LiveUpdates() {
       type="button"
       onClick={() => {
         setRefreshing(true);
+        window.dispatchEvent(new Event('jm-catalogue-changed'));
         router.refresh();
         // The server components re-render in place; the count is spent either way.
         total.current = 0;

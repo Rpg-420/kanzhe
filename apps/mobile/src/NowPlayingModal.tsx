@@ -23,7 +23,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from './ui/Icon';
 import {
   PlayerEngine,
   activeLrcIndex,
@@ -34,6 +34,7 @@ import {
   type Track,
 } from '@jamiomusic/core';
 import { apiUrl } from './config';
+import { accessibleSeekSeconds } from './accessible-seek';
 import {
   getRouteAudioProfile,
   saveRouteAudioProfile,
@@ -42,7 +43,7 @@ import {
   type ReverbPresetKey,
 } from './audio-profiles-store';
 import { CoverArt } from './CoverArt';
-import { downloadTrackDirect } from './direct-downloads';
+import { downloadTrackDirect, listDirectDownloads, shareDirectDownload } from './direct-downloads';
 import { EqualizerBars } from './EqualizerBars';
 import { formatAppString, directionStyle, useAppLang, type AppStrings } from './i18n';
 import { normalizePersian } from './persian';
@@ -53,7 +54,7 @@ import { ShareCardModal } from './ShareCardModal';
 import { TOUCH_TARGET, useAppTheme, type Theme } from './theme';
 import { ELEVATION, FONT, RADIUS, SPACE, TYPE, typeStyle } from './ui/tokens';
 import type { PositionStore, Store } from './usePlayback';
-import { eqInfo } from './nativeAudio';
+import { audioSleepTimer, eqInfo } from './nativeAudio';
 
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
 const SKIP_SECONDS = 15;
@@ -299,6 +300,7 @@ function NowPlayingModalComponent({
   useEffect(() => {
     const { onSetVolume, onSleepDuck, onSleepRestore } = sleepCbRef.current;
     if (sleepMinutes <= 0) {
+      void audioSleepTimer(0);
       if (hadSleepRef.current) {
         hadSleepRef.current = false;
         // Restore the level the listener had before the timer; forcing 1 permanently
@@ -310,6 +312,9 @@ function NowPlayingModalComponent({
     }
     hadSleepRef.current = true;
     const totalMs = sleepMinutes * 60 * 1000;
+    // The native service owns the real deadline so sleep fires with the screen
+    // off or the React runtime suspended; JS keeps only the volume fade.
+    void audioSleepTimer(totalMs);
     const fadeStartMs = Math.max(0, totalMs - 15_000);
     const fadeTimers: ReturnType<typeof setTimeout>[] = [];
     const steps = [0.75, 0.5, 0.28, 0.12, 0.04];
@@ -327,6 +332,7 @@ function NowPlayingModalComponent({
       setSleepMinutes(0);
     }, totalMs);
     return () => {
+      void audioSleepTimer(0);
       fadeTimers.forEach(clearTimeout);
       clearTimeout(endTimer);
     };
@@ -483,6 +489,7 @@ function NowPlayingModalComponent({
         <View style={[styles.header, { flexDirection: rowDir }]}>
           <Pressable
             accessibilityLabel={m.close}
+            accessibilityRole="button"
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             onPress={onClose}
             style={styles.iconPill}
@@ -507,6 +514,7 @@ function NowPlayingModalComponent({
 
           <Pressable
             accessibilityLabel={m.toolsTab}
+            accessibilityRole="button"
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             onPress={() => setShowToolsSheet(true)}
             style={styles.iconPill}
@@ -539,21 +547,36 @@ function NowPlayingModalComponent({
               {m.swipeToSkip}
             </Text>
             <View style={[styles.carControls, { flexDirection: 'row' }]}>
-              <Pressable onPress={isRTL ? handleNext : handlePrev} style={styles.carBtn}>
+              <Pressable
+                onPress={isRTL ? handleNext : handlePrev}
+                style={styles.carBtn}
+                accessibilityRole="button"
+                accessibilityLabel={isRTL ? m.nextA11y : m.previousA11y}
+              >
                 <Ionicons name={isRTL ? 'play-skip-forward' : 'play-skip-back'} size={38} color={theme.fg} />
               </Pressable>
-              <Pressable onPress={() => {
-                if (playing) { engine.pause(); return; }
-                if (onResume) { onResume(); return; }
-                engine.play();
-              }} style={styles.carPlayBtn}>
+              <Pressable
+                onPress={() => {
+                  if (playing) { engine.pause(); return; }
+                  if (onResume) { onResume(); return; }
+                  engine.play();
+                }}
+                style={styles.carPlayBtn}
+                accessibilityRole="button"
+                accessibilityLabel={playing ? m.pauseA11y : m.playA11y}
+              >
                 {playing && isBuffering ? (
                   <ActivityIndicator size="large" color={theme.onAccent} />
                 ) : (
                   <Ionicons name={playing ? 'pause' : 'play'} size={44} color={theme.onAccent} />
                 )}
               </Pressable>
-              <Pressable onPress={isRTL ? handlePrev : handleNext} style={styles.carBtn}>
+              <Pressable
+                onPress={isRTL ? handlePrev : handleNext}
+                style={styles.carBtn}
+                accessibilityRole="button"
+                accessibilityLabel={isRTL ? m.previousA11y : m.nextA11y}
+              >
                 <Ionicons name={isRTL ? 'play-skip-back' : 'play-skip-forward'} size={38} color={theme.fg} />
               </Pressable>
             </View>
@@ -642,6 +665,8 @@ function NowPlayingModalComponent({
                   onPress={onToggleLike}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                   style={styles.heartBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={lang === 'fa' ? (liked ? 'برداشتن پسند' : 'پسندیدن') : liked ? 'Unlike' : 'Like'}
                 >
                   <Ionicons name={liked ? 'heart' : 'heart-outline'} size={24} color={liked ? theme.danger : theme.fg} />
                 </Pressable>
@@ -808,9 +833,25 @@ function NowPlayingModalComponent({
               <Pressable
                 onPress={() => {
                   setShowToolsSheet(false);
-                  void Share.share({
-                    message: `${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}\nkanzhe://track/${track.id}`,
-                  }).catch(() => {});
+                  const title = `${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}`;
+                  void (async () => {
+                    const safeName = `${track.artistName}-${track.title}`
+                      .replace(/[\\/:*?"<>|]/g, '_')
+                      .slice(0, 80);
+                    const idPart = track.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 6) || 'track';
+                    if (track.id.startsWith('dl-') || track.streamUrl.startsWith('file://')) {
+                      await shareDirectDownload(track.streamUrl, title);
+                      return;
+                    }
+                    const local = (await listDirectDownloads()).find(
+                      (f) => f.filename.startsWith(`${safeName}-${idPart}`),
+                    );
+                    if (local) {
+                      await shareDirectDownload(local.uri, title);
+                      return;
+                    }
+                    await Share.share({ message: `${title}\nkanzhe://track/${track.id}` }).catch(() => {});
+                  })();
                 }}
                 style={styles.toolTile}
               >
@@ -1027,7 +1068,12 @@ function NowPlayingModalComponent({
           <View style={[styles.pickerCard, directionStyle(isRTL)]}>
             <View style={styles.cardHeaderRow}>
               <Text style={styles.cardHeading}>{m.addToPlaylist}</Text>
-              <Pressable onPress={() => setShowPlaylistPicker(false)}>
+              <Pressable
+                onPress={() => setShowPlaylistPicker(false)}
+                accessibilityRole="button"
+                accessibilityLabel={m.close}
+                hitSlop={10}
+              >
                 <Ionicons name="close" size={20} color={theme.muted} />
               </Pressable>
             </View>
@@ -1451,6 +1497,13 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
         onResponderRelease={(event) => seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, true)}
         accessibilityRole="adjustable"
         accessibilityLabel={m.playbackPosition}
+        accessible
+        accessibilityState={{ disabled: totalMs <= 0 }}
+        accessibilityActions={totalMs > 0 ? [{ name: 'increment' }, { name: 'decrement' }] : []}
+        onAccessibilityAction={({ nativeEvent }) => {
+          const seconds = accessibleSeekSeconds(nativeEvent.actionName, shownMs, totalMs);
+          if (seconds !== null) { setDragMs(null); onSeekTo(seconds * 1000); }
+        }}
         accessibilityValue={{
           min: 0,
           max: Math.round(totalMs / 1000),
@@ -1545,11 +1598,18 @@ const LyricsPanel = React.memo(function LyricsPanel({
           <Pressable
             onPress={onToggleTranslate}
             style={[styles.miniPill, showTranslation && styles.miniPillOn]}
+            accessibilityRole="button"
           >
             <Ionicons name="language-outline" size={14} color={showTranslation ? theme.onAccent : theme.accent} />
             <Text style={[styles.miniPillText, showTranslation && { color: theme.onAccent }]}>{m.translateShort}</Text>
           </Pressable>
-          <Pressable onPress={onClose}>
+          <Pressable
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel={m.close}
+            hitSlop={10}
+            style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+          >
             <Ionicons name="close" size={20} color={theme.muted} />
           </Pressable>
         </View>
@@ -1629,7 +1689,13 @@ const CommentsPanel = React.memo(function CommentsPanel({
     <View style={styles.glassCard}>
       <View style={styles.cardHeaderRow}>
         <Text style={styles.cardHeading}>{formatAppString(m.commentsHeading, { n: num(comments.length) })}</Text>
-        <Pressable onPress={onClose}>
+        <Pressable
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel={m.close}
+          hitSlop={10}
+          style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+        >
           <Ionicons name="close" size={20} color={theme.muted} />
         </Pressable>
       </View>
@@ -1642,7 +1708,12 @@ const CommentsPanel = React.memo(function CommentsPanel({
           onChangeText={onChangeInput}
           onSubmitEditing={onPost}
         />
-        <Pressable onPress={onPost} style={styles.commentSendBtn}>
+        <Pressable
+          onPress={onPost}
+          style={styles.commentSendBtn}
+          accessibilityRole="button"
+          accessibilityLabel={lang === 'fa' ? 'ارسال نظر' : 'Post comment'}
+        >
           <Ionicons name="send" size={16} color={theme.onAccent} />
         </Pressable>
       </View>

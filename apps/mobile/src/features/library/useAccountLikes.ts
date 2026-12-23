@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { apiUrl } from '../../config';
 import type { Track } from '@jamiomusic/core';
 import { readQueue } from '../../../offline-actions';
+import { readCache, writeCache } from '../offline/offline-cache';
 
 export interface AccountLikesOptions {
   token: string | null;
@@ -17,6 +18,8 @@ export interface AccountLikesOptions {
 
 export interface AccountLikes {
   likedIds: string[];
+  /** Full liked-track snapshot for cold offline browsing (independent of catalogue). */
+  likedTracks: Track[];
   setLikedIds: React.Dispatch<React.SetStateAction<string[]>>;
 }
 
@@ -24,15 +27,27 @@ export function useAccountLikes({
   token, userId, serverReady, authHeaders, requestReauth,
 }: AccountLikesOptions): AccountLikes {
   const [likedIds, setLikedIds] = useState<string[]>([]);
+  const [likedTracks, setLikedTracks] = useState<Track[]>([]);
 
   useEffect(() => {
     let cancelled = false;
     if (!token || !userId || !serverReady) {
       setLikedIds([]);
+      setLikedTracks([]);
       return () => { cancelled = true; };
     }
     void (async () => {
       let serverIds: string[] = [];
+      let snapshot: Track[] = [];
+      const cacheKey = `likes-${userId}`;
+      try {
+        const cached = await readCache<Track[]>(cacheKey);
+        if (Array.isArray(cached) && !cancelled) {
+          snapshot = cached;
+          setLikedTracks(cached);
+          serverIds = cached.map((track) => track.id);
+        }
+      } catch { /* cache is best effort */ }
       try {
         const res = await fetch(apiUrl('/api/v1/likes'), { headers: authHeaders() });
         if (res.status === 401) {
@@ -41,9 +56,15 @@ export function useAccountLikes({
         }
         if (res.ok) {
           const data = (await res.json().catch(() => ({}))) as { tracks?: Track[] };
-          if (Array.isArray(data.tracks)) serverIds = data.tracks.map((track) => track.id);
+          if (Array.isArray(data.tracks)) {
+            serverIds = data.tracks.map((track) => track.id);
+            snapshot = data.tracks;
+            if (!cancelled) setLikedTracks(data.tracks);
+            await writeCache(cacheKey, data.tracks);
+          }
         }
-      } catch { /* offline: pending intents still provide local heart state */ }
+      } catch { /* offline: cached snapshot + pending intents keep local state */ }
+      if (cancelled) return;
       const queue = await readQueue();
       if (cancelled) return;
       const next = new Set(serverIds);
@@ -58,9 +79,10 @@ export function useAccountLikes({
         else next.delete(trackId);
       }
       setLikedIds([...next]);
+      setLikedTracks(snapshot);
     })();
     return () => { cancelled = true; };
   }, [serverReady, token, userId, authHeaders, requestReauth]);
 
-  return { likedIds, setLikedIds };
+  return { likedIds, likedTracks, setLikedIds };
 }

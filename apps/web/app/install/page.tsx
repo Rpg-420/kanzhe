@@ -74,7 +74,7 @@ export default function InstallPage() {
 const card: React.CSSProperties = {
   background: 'var(--card)',
   border: '1px solid var(--border)',
-  borderRadius: 18,
+  borderRadius: 16,
   padding: '18px 20px',
   marginBottom: 16,
 };

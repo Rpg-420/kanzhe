@@ -4,7 +4,7 @@
  * /admin/approvals — the two-person approval queue (config:write).
  * Pagination is server-side: `total` is exact and no 200-row cap is hidden.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
@@ -45,12 +45,14 @@ interface ApprovalsPayload {
 
 // CONSUMED approvals are historical rows: the gate refuses to replay them.
 const FILTERS = ['PENDING', 'APPROVED', 'REJECTED', 'CONSUMED'] as const;
-const STATUS_LABELS: Record<string, string> = {
-  PENDING: 'در انتظار',
-  APPROVED: 'تأییدشده',
-  REJECTED: 'ردشده',
-  CONSUMED: 'مصرف‌شده',
-};
+const STATUS_LABEL_KEYS = {
+  PENDING: 'adminStatusPending',
+  APPROVED: 'adminStatusApproved',
+  REJECTED: 'adminStatusRejected',
+  CONSUMED: 'adminStatusConsumed',
+} as const;
+const statusLabel = (tr: ReturnType<typeof useLocale>['t'], s: string) =>
+  s in STATUS_LABEL_KEYS ? tr(STATUS_LABEL_KEYS[s as keyof typeof STATUS_LABEL_KEYS]) : s;
 const PAGE_SIZE = 25;
 
 function shortId(id: string | null | undefined) {
@@ -68,14 +70,27 @@ export default function ApprovalsPage() {
   const writable = canWrite('config');
   const [status, setStatus] = useState<string>('PENDING');
   const [page, setPage] = useState(0);
+  const [focusId, setFocusId] = useState('');
+  useEffect(() => {
+    try {
+      const id = new URLSearchParams(window.location.search).get('id')?.trim() ?? '';
+      if (id) setFocusId(id);
+    } catch { /* ignore malformed URL */ }
+  }, []);
   const res = useResource<ApprovalsPayload>(allowed
-    ? `/admin/approvals?status=${encodeURIComponent(status)}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`
+    ? (focusId
+      ? `/admin/approvals?id=${encodeURIComponent(focusId)}`
+      : `/admin/approvals?status=${encodeURIComponent(status)}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`)
     : null);
   const approvals = res.data?.approvals ?? [];
   const total = res.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const visible = approvals;
+  function clearFocus() {
+    setFocusId('');
+    try { window.history.replaceState(null, '', window.location.pathname); } catch { /* ignore */ }
+  }
 
   async function decide(id: string, action: 'approve' | 'reject') {
     if (!window.confirm(tr(action === 'approve' ? 'approvalApproveConfirm' : 'approvalRejectConfirm', { id: shortId(id) }))) return;
@@ -102,13 +117,19 @@ export default function ApprovalsPage() {
             onChange={(e) => { setStatus(e.target.value); setPage(0); }}
             style={{ ...muted, padding: '4px 8px' }}
           >
-            {FILTERS.map((s) => <option key={s} value={s}>{STATUS_LABELS[s] ?? s}</option>)}
+            {FILTERS.map((s) => <option key={s} value={s}>{statusLabel(tr, s)}</option>)}
           </select>
         )}
       >
         <p style={{ ...muted, marginTop: 0 }}>
           {tr('approvalGuide')}
         </p>
+        {focusId && (
+          <p style={{ ...muted, display: 'flex', gap: 10, alignItems: 'center' }}>
+            <span>{tr('adminColApprovalId')}: <code dir="ltr">{focusId}</code></span>
+            <button type="button" style={btnGhost} onClick={clearFocus}>{tr('adminApprovalsShowAll')}</button>
+          </p>
+        )}
         <p style={muted}>{`${tr('colItems')}: ${num(approvals.length)} / ${num(total)}`}</p>
         {res.data !== null && approvals.length === 0 && <p style={muted}>{tr('noResults')}</p>}
         {visible.length > 0 && (
@@ -117,7 +138,7 @@ export default function ApprovalsPage() {
             <caption style={srOnly}>{tr('adminNavApprovals')}</caption>
             <thead>
               <tr>
-                <th scope="col" style={th}>شناسهٔ تأیید</th>
+                <th scope="col" style={th}>{tr('adminColApprovalId')}</th>
                 <th scope="col" style={th}>{tr('colType')}</th>
                 <th scope="col" style={th}>{tr('colSource')}</th>
                 <th scope="col" style={th}>{tr('colMessage')}</th>
@@ -134,12 +155,15 @@ export default function ApprovalsPage() {
                   <td style={{ ...td, direction: 'ltr' }}>{a.kind}</td>
                   <td style={{ ...td, direction: 'ltr' }}>{shortId(a.resourceId)}</td>
                   <td style={{ ...td, direction: 'ltr', fontFamily: 'monospace', fontSize: 11, maxWidth: 200, overflowWrap: 'anywhere' }}>
-                    {a.payload.length > 90 ? `${a.payload.slice(0, 90)}…` : a.payload}
+                    <details>
+                      <summary>{tr('colMessage')} · {a.payload.length > 90 ? `${a.payload.slice(0, 90)}…` : a.payload}</summary>
+                      <pre style={{ whiteSpace: 'pre-wrap', margin: '8px 0', maxWidth: 480 }}>{a.payload}</pre>
+                    </details>
                   </td>
                   <td style={{ ...td, direction: 'ltr' }}>{shortId(a.requestedBy)}</td>
                   <td style={td}>{dateTime(a.createdAt)}</td>
                   <td style={td}>
-                    {STATUS_LABELS[a.status] ?? a.status}
+                    {statusLabel(tr, a.status)}
                     {a.approvedBy && <span style={{ ...muted, display: 'block', direction: 'ltr' }}>{shortId(a.approvedBy)}</span>}
                   </td>
                   <td style={td}>

@@ -58,7 +58,7 @@ export default function AdminBrandingPage() {
     setSaving(false);
     if (out.ok && out.data?.branding) {
       setForm(out.data.branding);
-      setMsg('تنظیمات برندینگ با موفقیت ذخیره و در کل سایت اعمال شد.');
+      setMsg(tr('adminBrandingSaved'));
       window.dispatchEvent(new CustomEvent('jm-branding-updated', { detail: out.data.branding }));
       res.retry();
     } else {
@@ -78,7 +78,7 @@ export default function AdminBrandingPage() {
     setSaving(false);
     if (out.ok && out.data?.branding) {
       setForm(out.data.branding);
-      setMsg('برندینگ به مقادیر پیش‌فرض بازنشانی شد.');
+      setMsg(tr('adminBrandingReset'));
       window.dispatchEvent(new CustomEvent('jm-branding-updated', { detail: out.data.branding }));
       res.retry();
     } else {
@@ -93,10 +93,10 @@ export default function AdminBrandingPage() {
 
       {form && (
         <form onSubmit={(e) => void saveBranding(e)}>
-          <AdminSection title="هویت بصری و برندینگ (White-Label)">
+          <AdminSection title={tr('adminBrandingSectionVisual')}>
             <div style={grid2}>
               <label style={fieldWrap}>
-                <span style={label}>نام پلتفرم</span>
+                <span style={label}>{tr('adminBrandingPlatformName')}</span>
                 <input
                   style={input}
                   value={form.brandName}
@@ -105,7 +105,7 @@ export default function AdminBrandingPage() {
                 />
               </label>
               <label style={fieldWrap}>
-                <span style={label}>شعار کوتاه (Tagline)</span>
+                <span style={label}>{tr('adminBrandingTagline')}</span>
                 <input
                   style={input}
                   value={form.tagline}
@@ -114,7 +114,7 @@ export default function AdminBrandingPage() {
                 />
               </label>
               <label style={fieldWrap}>
-                <span style={label}>رنگ اصلی (Accent)</span>
+                <span style={label}>{tr('adminBrandingAccent')}</span>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <input
                     type="color"
@@ -132,7 +132,7 @@ export default function AdminBrandingPage() {
                 </div>
               </label>
               <label style={fieldWrap}>
-                <span style={label}>رنگ ثانویه (Secondary)</span>
+                <span style={label}>{tr('adminBrandingSecondary')}</span>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <input
                     type="color"
@@ -150,7 +150,7 @@ export default function AdminBrandingPage() {
                 </div>
               </label>
               <label style={fieldWrap}>
-                <span style={label}>آدرس لوگو (حالت تیره)</span>
+                <span style={label}>{tr('adminBrandingLogoDark')}</span>
                 <input
                   style={{ ...input, direction: 'ltr' }}
                   value={form.logoDarkUrl}
@@ -159,7 +159,7 @@ export default function AdminBrandingPage() {
                 />
               </label>
               <label style={fieldWrap}>
-                <span style={label}>آدرس لوگو (حالت روشن)</span>
+                <span style={label}>{tr('adminBrandingLogoLight')}</span>
                 <input
                   style={{ ...input, direction: 'ltr' }}
                   value={form.logoLightUrl}
@@ -168,7 +168,7 @@ export default function AdminBrandingPage() {
                 />
               </label>
               <label style={fieldWrap}>
-                <span style={label}>آدرس فاوآیکون (Favicon)</span>
+                <span style={label}>{tr('adminBrandingFavicon')}</span>
                 <input
                   style={{ ...input, direction: 'ltr' }}
                   value={form.faviconUrl}
@@ -179,10 +179,10 @@ export default function AdminBrandingPage() {
             </div>
           </AdminSection>
 
-          <AdminSection title="متون صفحه اصلی، فوتر و سئو">
+          <AdminSection title={tr('adminBrandingSectionHome')}>
             <div style={grid2}>
               <label style={fieldWrap}>
-                <span style={label}>تیتر هیرو (Hero Title)</span>
+                <span style={label}>{tr('adminBrandingHeroTitle')}</span>
                 <input
                   style={input}
                   value={form.heroTitle}
@@ -191,7 +191,7 @@ export default function AdminBrandingPage() {
                 />
               </label>
               <label style={fieldWrap}>
-                <span style={label}>زیرتیتر هیرو (Hero Subtitle)</span>
+                <span style={label}>{tr('adminBrandingHeroSubtitle')}</span>
                 <input
                   style={input}
                   value={form.heroSubtitle}
@@ -200,7 +200,7 @@ export default function AdminBrandingPage() {
                 />
               </label>
               <label style={fieldWrap}>
-                <span style={label}>توضیحات متا (SEO Description)</span>
+                <span style={label}>{tr('adminBrandingSeoDesc')}</span>
                 <input
                   style={input}
                   value={form.description}
@@ -209,7 +209,7 @@ export default function AdminBrandingPage() {
                 />
               </label>
               <label style={fieldWrap}>
-                <span style={label}>کلمات کلیدی سئو (SEO Keywords)</span>
+                <span style={label}>{tr('adminBrandingSeoKeywords')}</span>
                 <input
                   style={input}
                   value={form.seoKeywords}
@@ -218,7 +218,7 @@ export default function AdminBrandingPage() {
                 />
               </label>
               <label style={{ ...fieldWrap, gridColumn: '1 / -1' }}>
-                <span style={label}>متن فوتر</span>
+                <span style={label}>{tr('adminBrandingFooterText')}</span>
                 <input
                   style={input}
                   value={form.footerText}
@@ -229,7 +229,7 @@ export default function AdminBrandingPage() {
             </div>
           </AdminSection>
 
-          <AdminSection title="شبکه‌های اجتماعی">
+          <AdminSection title={tr('adminBrandingSectionSocial')}>
             <div style={grid2}>
               {(['telegram', 'instagram', 'github', 'website'] as const).map((net) => (
                 <label key={net} style={fieldWrap}>
@@ -254,12 +254,12 @@ export default function AdminBrandingPage() {
           {writable && (
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
               <button type="submit" style={btn} disabled={saving}>
-                {saving ? tr('loading') : (<><IconSave size={16} /> ذخیره و اعمال آنی</>)}
+                {saving ? tr('loading') : (<><IconSave size={16} /> {tr('adminBrandingSaveAction')}</>)}
               </button>
               <button type="button" style={btnGhost} disabled={saving} onClick={() => void resetDefaults()}>
-                <IconRefresh size={16} /> بازنشانی به پیش‌فرض
+                <IconRefresh size={16} /> {tr('adminBrandingResetAction')}
               </button>
-              <span style={muted}>تغییرات بلافاصله بدون نیاز به ری‌استارت روی کل سایت اعمال می‌شوند.</span>
+              <span style={muted}>{tr('adminBrandingLiveHint')}</span>
             </div>
           )}
         </form>

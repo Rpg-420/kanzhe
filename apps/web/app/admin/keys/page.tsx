@@ -45,7 +45,8 @@ export default function KeysPage() {
     } else {
       setMsg(out.error ?? tr('error'), 'error');
     }
-    res.retry();
+    if (out.ok) res.retry();
+    return out.ok && Boolean(out.data?.apiKey);
   }
 
   async function revokeApiKey(key: ApiKeyRow) {
@@ -79,7 +80,7 @@ export default function KeysPage() {
               const form = e.currentTarget;
               const fd = new FormData(form);
               void createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'tracks:read'))
-                .then(() => form.reset());
+                .then((ok) => { if (ok) form.reset(); });
             }} style={{ display: 'flex', gap: 8, margin: '10px 0', flexWrap: 'wrap' }}>
               <input name="name" aria-label={tr('keyNamePlaceholder')} placeholder={tr('keyNamePlaceholder')} style={input} required />
               <input name="scopes" list="jm-key-scopes" aria-label={tr('scopesPlaceholder')} placeholder={tr('scopesPlaceholder')} defaultValue="tracks:read" dir="ltr" style={{ ...input, maxWidth: 200 }} />

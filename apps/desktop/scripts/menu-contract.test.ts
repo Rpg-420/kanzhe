@@ -79,7 +79,7 @@ test('closing the window hides it to the tray; the tray shows and focuses it bac
   assert.ok(main.includes('let _ = window.show()'), 'the tray cannot show the window');
   assert.ok(main.includes('let _ = window.set_focus()'), 'the tray cannot focus the window');
   assert.ok(main.includes('"نمایش پنجره"'), 'the restore item is missing its Persian label');
-  assert.ok(main.includes('QUIT => app.exit(0)'), 'quit must remain the real exit');
+  assert.ok(main.includes('MenuAction::Quit => app.exit(0)'), 'quit must remain the real exit');
 });
 
 test('folder IPC has local-only plugin capabilities plus caller-origin/root guards and is symlink-safe', () => {

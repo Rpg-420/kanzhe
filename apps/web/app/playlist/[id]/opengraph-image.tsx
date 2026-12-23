@@ -2,6 +2,7 @@ import { ImageResponse } from 'next/og';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { loadPlaylistForShare, type PlaylistShareData } from './playlist-data';
+import { serverApiBase } from '../../server-api-base';
 
 /**
  * Dynamic OpenGraph card for a playlist: title, owner, track count and the
@@ -10,7 +11,7 @@ import { loadPlaylistForShare, type PlaylistShareData } from './playlist-data';
  * A private playlist answers 404 from the API, which the loader turns into
  * `null` — so this renders the generic card instead of leaking its contents.
  */
-export const alt = 'Kanzhe Radio playlist';
+export const alt = 'Radio Kanzhe playlist';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
@@ -46,7 +47,7 @@ function loadFont(): Promise<ArrayBuffer | null> {
 
 const MAX_IMAGE_BYTES = 4_000_000;
 const FETCH_TIMEOUT_MS = 12_000;
-const API_BASE = (process.env.API_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:4001').replace(/\/+$/, '');
+const apiBase = () => serverApiBase();
 
 /** Only public http(s) hosts; never localhost, link-local or RFC1918 ranges. */
 function isPublicHttpUrl(raw: string): boolean {
@@ -76,8 +77,11 @@ function isPublicHttpUrl(raw: string): boolean {
 /** Read an image response with a hard byte cap, checking Content-Length first. */
 async function readCappedImage(res: Response): Promise<string | null> {
   if (!res.ok) return null;
-  const type = res.headers.get('content-type') ?? 'image/jpeg';
-  if (!type.startsWith('image/')) return null;
+  const type = (res.headers.get('content-type') ?? 'image/jpeg').split(';')[0].trim().toLowerCase();
+  // Satori's image decoder only handles JPEG/PNG data URIs; WebP/AVIF data URIs
+  // throw "is not iterable" and turn the whole OG response into a 502. Skip
+  // those formats so the card falls back to its branded placeholder instead.
+  if (type !== 'image/jpeg' && type !== 'image/jpg' && type !== 'image/png') return null;
   const lengthHeader = res.headers.get('content-length');
   if (lengthHeader !== null) {
     const length = Number(lengthHeader);
@@ -115,7 +119,7 @@ async function coverDataUri(url: string | null | undefined): Promise<string | nu
     let res: Response;
     if (url.startsWith('/api/')) {
       // A stored local cover already points at this server's own API.
-      res = await fetch(`${API_BASE}${url}`, {
+      res = await fetch(`${apiBase()}${url}`, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         next: { revalidate: 3600 },
       });
@@ -123,7 +127,7 @@ async function coverDataUri(url: string | null | undefined): Promise<string | nu
       if (!isPublicHttpUrl(url)) return null;
       // Remote covers go through the API's guarded, cached cover proxy instead
       // of letting this route fetch arbitrary database URLs directly.
-      const proxied = `${API_BASE}/api/v1/covers/proxy?url=${encodeURIComponent(url)}`;
+      const proxied = `${apiBase()}/api/v1/covers/proxy?url=${encodeURIComponent(url)}`;
       res = await fetch(proxied, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         next: { revalidate: 3600 },
@@ -153,7 +157,7 @@ function Brand() {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
       <span style={{ width: 44, height: 44, borderRadius: 12, background: '#19c6a6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, color: '#04211d', fontWeight: 700 }}>♪</span>
-      <span style={{ fontSize: 24, color: '#8fe3d0', letterSpacing: 1 }}>کانژه</span>
+      <span style={{ fontSize: 24, color: '#8fe3d0' }}>رادیو کانژه</span>
     </div>
   );
 }
@@ -164,7 +168,7 @@ function GenericCard() {
     <div style={{ ...shell, justifyContent: 'center' }}>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
         <span style={{ width: 120, height: 120, borderRadius: 30, background: 'linear-gradient(160deg, #19c6a6 0%, #0e6b58 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 64, color: '#04211d' }}>♫</span>
-        <div style={{ fontSize: 56, fontWeight: 700 }}>کانژه</div>
+        <div style={{ fontSize: 56, fontWeight: 700 }}>رادیو کانژه</div>
         <div style={{ fontSize: 28, color: '#a9d8cb' }}>پلی‌لیست در دسترس نیست</div>
       </div>
     </div>

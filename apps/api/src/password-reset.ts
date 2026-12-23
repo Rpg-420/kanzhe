@@ -20,7 +20,7 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
-import { hashPassword, revokeAllSessions, revokeApiKeys } from './auth';
+import { hashPassword } from './auth';
 import { recordAudit } from './audit';
 import { resolveBotToken, sendTelegramMessage } from './telegram';
 
@@ -231,8 +231,8 @@ export async function registerPasswordResetRoutes(app: FastifyInstance) {
       return invalid();
     }
     if (!codesMatch(row.tokenHash, hashResetCode(code))) {
-      await prisma.passwordResetToken.update({
-        where: { id: row.id },
+      await prisma.passwordResetToken.updateMany({
+        where: { id: row.id, attempts: { lt: RESET_MAX_ATTEMPTS }, expiresAt: { gt: new Date() } },
         data: { attempts: { increment: 1 } },
       });
       await recordAudit({
@@ -247,15 +247,21 @@ export async function registerPasswordResetRoutes(app: FastifyInstance) {
     }
 
     const passwordHash = await hashPassword(password);
-    await prisma.$transaction([
-      prisma.user.update({ where: { id: user.id }, data: { passwordHash } }),
-      // The code is spent: it cannot be replayed even though nothing else uses it.
-      prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),
-    ]);
-    const revoked = await revokeAllSessions(user.id);
-    // A stolen `jamk_…` key must die with the old password, otherwise recovering the
-    // account leaves the intruder's API access intact.
-    const revokedKeys = await revokeApiKeys(user.id);
+    const outcome = await prisma.$transaction(async (tx) => {
+      // Conditional delete is the claim: under concurrent resets only one caller
+      // can change the password. Failed revocation rolls the claim back too.
+      const claimed = await tx.passwordResetToken.deleteMany({
+        where: { id: row.id, userId: user.id, tokenHash: row.tokenHash, attempts: { lt: RESET_MAX_ATTEMPTS }, expiresAt: { gt: new Date() } },
+      });
+      if (claimed.count !== 1) return null;
+      await tx.user.update({ where: { id: user.id }, data: { passwordHash } });
+      await tx.passwordResetToken.deleteMany({ where: { userId: user.id } });
+      const sessions = await tx.session.deleteMany({ where: { userId: user.id } });
+      const keys = await tx.apiKey.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      return { revoked: sessions.count, revokedKeys: keys.count };
+    });
+    if (!outcome) return invalid();
+    const { revoked, revokedKeys } = outcome;
     await recordAudit({
       actorId: user.id,
       actorEmail: user.email,

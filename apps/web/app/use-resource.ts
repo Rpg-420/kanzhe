@@ -86,7 +86,7 @@ export function useResource<T>(path: string | string[] | null): Resource<T> {
           setState({ key, data: res.data, status: 'ok', error: null });
           return;
         }
-        failures.push(res.status);
+        failures.push(res.status < 400 && res.status !== 0 ? 502 : res.status);
         lastError = res.error ?? lastError;
       }
       if (cancelled) return;
@@ -96,6 +96,13 @@ export function useResource<T>(path: string | string[] | null): Resource<T> {
   }, [key, nonce]);
 
   const retry = useCallback(() => setNonce((n) => n + 1), []);
+  // The live-updates pill can announce a catalogue change. Refetch mounted
+  // client resources as well as refreshing the server components.
+  useEffect(() => {
+    const onCatalogue = () => setNonce((n) => n + 1);
+    window.addEventListener('jm-catalogue-changed', onCatalogue);
+    return () => window.removeEventListener('jm-catalogue-changed', onCatalogue);
+  }, []);
   // Effects run after render. Gate the transitional render too, so changing a
   // user/playlist key cannot paint the old data even for one frame.
   const current: Omit<Resource<T>, 'retry'> = state.key === key

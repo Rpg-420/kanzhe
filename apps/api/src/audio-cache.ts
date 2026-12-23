@@ -114,6 +114,7 @@ export async function ensureCachedAudio(
   outArgs: string[],
   timeoutMs = 240_000,
 ): Promise<string | null> {
+  if (!source.startsWith('/') || !(await stat(source).catch(() => null))?.isFile()) throw new Error('ffmpeg input must be a local file');
   const target = audioCachePath(key);
   if ((await exists(target)) >= MIN_BYTES) return target;
 
@@ -122,7 +123,7 @@ export async function ensureCachedAudio(
   const bin = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
 
   const ok = await new Promise<boolean>((resolve) => {
-    const child = spawn(bin, ['-hide_banner', '-loglevel', 'error', '-i', source, '-vn', ...outArgs, '-y', part], {
+    const child = spawn(bin, ['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,crypto,data', '-allowed_extensions', 'ALL', '-i', source, '-vn', ...outArgs, '-y', part], {
       stdio: ['ignore', 'ignore', 'ignore'],
     });
     const timer = setTimeout(() => {

@@ -137,7 +137,13 @@ export default function TrackPage() {
         }}
       />
       <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
-        <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
+        <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
+          <Link href={`/track/${track.id}/versions`} className="jm-ctl">نسخه‌ها</Link>
+          <Link href={`/track/${track.id}/provenance`} className="jm-ctl">شفافیت منبع</Link>
+          <Link href={`/track/${track.id}/credits`} className="jm-ctl">اعتبارها</Link>
+          <Link href={`/clip/${track.id}`} className="jm-ctl">کلیپ ۱۵ثانیه‌ای</Link>
+        </span>
         <button
           type="button"
           className="jm-ctl"

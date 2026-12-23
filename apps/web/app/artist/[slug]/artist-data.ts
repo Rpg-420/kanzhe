@@ -6,6 +6,8 @@
  * that resolution order. Internal URL wins when the deploy sets one — same
  * contract as track-data.ts.
  */
+import { serverApiBase } from '../../server-api-base';
+
 export interface ArtistShareData {
   artist: { id: string; name: string; slug: string; avatarUrl: string | null };
   tracks: Array<{ id: string }>;
@@ -23,8 +25,7 @@ export function isShareSlug(slug: string): boolean {
 }
 
 function apiBase(): string {
-  const explicit = process.env.API_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL;
-  return (explicit && /^https?:\/\//.test(explicit) ? explicit : 'http://localhost:4001').replace(/\/$/, '');
+  return serverApiBase();
 }
 
 export async function loadArtistForShare(slugOrId: string): Promise<ArtistShareData | null> {

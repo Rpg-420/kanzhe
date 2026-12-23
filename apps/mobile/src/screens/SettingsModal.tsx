@@ -7,7 +7,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '../ui/Icon';
 import { apiUrl } from '../config';
 import { listDirectDownloads } from '../direct-downloads';
 import { EQ_PRESETS, MB_PER_DB, applyPreset, bandLabel, setBandLevel, type EqualizerInfo } from '../equalizer';
@@ -71,7 +71,6 @@ const createStyles = (theme: Theme) => StyleSheet.create({
     backgroundColor: theme.accentSoft,
     padding: SPACE.sm,
     borderRadius: RADIUS.sm,
-    textAlign: 'left',
   },
   group: { gap: SPACE.xs },
   rowCol: { gap: SPACE.sm },
@@ -105,7 +104,6 @@ const createStyles = (theme: Theme) => StyleSheet.create({
     paddingVertical: SPACE.sm,
     color: theme.fg,
     ...typeStyle(TYPE.body),
-    textAlign: 'left',
   },
   accentBtn: {
     minHeight: TOUCH_TARGET,
@@ -157,6 +155,19 @@ export function SettingsModal({
   const [eq, setEq] = useState<EqualizerInfo | null>(null);
   const [statusNotice, setStatusNotice] = useState('');
   const [kidPinInput, setKidPinInput] = useState('');
+  const [oldKidPinInput, setOldKidPinInput] = useState('');
+  const changeKidPin = async (next: string | null) => {
+    if (settings.kidPin) {
+      const { verifyKidPin } = await import('../kid-lock');
+      const result = await verifyKidPin(oldKidPinInput);
+      if (!result.ok) { setStatusNotice(fa ? 'پین فعلی نادرست است یا موقتاً قفل شده است.' : 'Current PIN is incorrect or temporarily locked.'); return; }
+    }
+    try {
+      await updateAppSettings({ kidPin: next });
+      setKidPinInput(''); setOldKidPinInput('');
+      setStatusNotice(fa ? 'تنظیم پین ذخیره شد.' : 'PIN setting saved.');
+    } catch { setStatusNotice(fa ? 'ذخیره پین انجام نشد.' : 'PIN update failed.'); }
+  };
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateUrl, setUpdateUrl] = useState<string | null>(null);
   const CURRENT_ANDROID_VERSION_CODE = APP_VERSION_CODE;
@@ -250,7 +261,7 @@ export function SettingsModal({
                     accessibilityLabel={`${num(q)} kbps`}
                     accessibilityState={{ selected: settings.wifiQuality === q }}
                     style={{
-                      minHeight: 40,
+                      minHeight: TOUCH_TARGET,
                       justifyContent: 'center',
                       paddingHorizontal: SPACE.md,
                       paddingVertical: SPACE.xs,
@@ -288,7 +299,7 @@ export function SettingsModal({
                     accessibilityLabel={`${num(q)} kbps`}
                     accessibilityState={{ selected: settings.cellularQuality === q }}
                     style={{
-                      minHeight: 40,
+                      minHeight: TOUCH_TARGET,
                       justifyContent: 'center',
                       paddingHorizontal: SPACE.md,
                       paddingVertical: SPACE.xs,
@@ -326,7 +337,7 @@ export function SettingsModal({
                     accessibilityLabel={sec === 0 ? (fa ? 'خاموش' : 'Off') : `${sec}s`}
                     accessibilityState={{ selected: settings.crossfadeSec === sec }}
                     style={{
-                      minHeight: 40,
+                      minHeight: TOUCH_TARGET,
                       justifyContent: 'center',
                       paddingHorizontal: SPACE.md,
                       paddingVertical: SPACE.xs,
@@ -381,7 +392,7 @@ export function SettingsModal({
                         accessibilityRole="button"
                         accessibilityLabel={preset.label}
                         style={{
-                          minHeight: 40,
+                          minHeight: TOUCH_TARGET,
                           justifyContent: 'center',
                           paddingHorizontal: SPACE.md,
                           paddingVertical: SPACE.xs,
@@ -413,7 +424,7 @@ export function SettingsModal({
                           accessibilityRole="button"
                           accessibilityLabel={fa ? 'کمتر' : 'Less'}
                           hitSlop={8}
-                          style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
+                          style={{ width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' }}
                         >
                           <Ionicons name="remove-circle-outline" size={22} color={theme.muted} />
                         </Pressable>
@@ -425,7 +436,7 @@ export function SettingsModal({
                           accessibilityRole="button"
                           accessibilityLabel={fa ? 'بیشتر' : 'More'}
                           hitSlop={8}
-                          style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
+                          style={{ width: TOUCH_TARGET, height: TOUCH_TARGET, alignItems: 'center', justifyContent: 'center' }}
                         >
                           <Ionicons name="add-circle-outline" size={22} color={theme.muted} />
                         </Pressable>
@@ -535,7 +546,7 @@ export function SettingsModal({
                     accessibilityLabel={item.label}
                     accessibilityState={{ selected: mode === item.key }}
                     style={{
-                      minHeight: 40,
+                      minHeight: TOUCH_TARGET,
                       justifyContent: 'center',
                       paddingHorizontal: SPACE.md,
                       paddingVertical: SPACE.xs,
@@ -570,7 +581,7 @@ export function SettingsModal({
                       accessibilityLabel={fa ? pal.labelFa : pal.labelEn}
                       accessibilityState={{ selected: active }}
                       style={{
-                        minHeight: 40,
+                        minHeight: TOUCH_TARGET,
                         flexDirection: rowDir,
                         alignItems: 'center',
                         gap: SPACE.xs,
@@ -607,7 +618,7 @@ export function SettingsModal({
                     accessibilityLabel={l === 'fa' ? 'فارسی' : 'English'}
                     accessibilityState={{ selected: lang === l }}
                     style={{
-                      minHeight: 40,
+                      minHeight: TOUCH_TARGET,
                       justifyContent: 'center',
                       paddingHorizontal: SPACE.md,
                       paddingVertical: SPACE.xs,
@@ -626,6 +637,7 @@ export function SettingsModal({
             </View>
           </Card>
 
+          {settings.kidPin && <TextInput secureTextEntry keyboardType="number-pad" maxLength={4} value={oldKidPinInput} onChangeText={setOldKidPinInput} accessibilityLabel={fa ? 'پین فعلی والدین' : 'Current parental PIN'} placeholder={fa ? 'پین فعلی والدین' : 'Current parental PIN'} style={[styles.field, { textAlign: alignStart }]} />}
           {/* Kid Mode PIN */}
           <SectionHeader title={fa ? 'حالت کودک و قفل پین' : 'Kid Mode PIN Lock'} icon="lock-closed-outline" />
           <Card style={styles.group}>
@@ -650,10 +662,7 @@ export function SettingsModal({
                 onPress={() => {
                   const clean = kidPinInput.trim();
                   if (/^\d{4}$/.test(clean)) {
-                    void updateAppSettings({ kidPin: clean }).then(() => {
-                      setKidPinInput('');
-                      setStatusNotice(fa ? 'پین حالت کودک ذخیره شد.' : 'Kid Mode PIN saved.');
-                    });
+                    void changeKidPin(clean);
                   } else {
                     setStatusNotice(fa ? 'پین باید دقیقاً ۴ رقم باشد.' : 'PIN must be exactly 4 digits.');
                   }
@@ -667,9 +676,7 @@ export function SettingsModal({
               {settings.kidPin && (
                 <Pressable
                   onPress={() => {
-                    void updateAppSettings({ kidPin: null }).then(() => {
-                      setStatusNotice(fa ? 'پین حالت کودک حذف شد.' : 'Kid Mode PIN removed.');
-                    });
+                    void changeKidPin(null);
                   }}
                   style={styles.dangerBtn}
                   accessibilityRole="button"

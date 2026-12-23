@@ -186,7 +186,7 @@ export default function App() {
     token, me, restoring, busy, totpPending, setTotpPending,
     profiles, profileId, profileRef,
     authHeaders, profileHeaders, chooseProfile, requestReauth,
-    persistSessionRef, logout, submit,
+    persistSession, persistSessionRef, logout, submit,
   } = useAuthSession({
     accountRef,
     announce: setMsg,
@@ -230,7 +230,7 @@ export default function App() {
   });
 
 
-  const { likedIds, setLikedIds } = useAccountLikes({
+  const { likedIds, likedTracks, setLikedIds } = useAccountLikes({
     token,
     userId: me?.id ?? null,
     serverReady,
@@ -280,17 +280,28 @@ export default function App() {
     [submit],
   );
 
+  /** SMS sign-in already verified the number server-side; persist and land home. */
+  const finishPhoneAuth = useCallback(
+    async (nextToken: string, user: { id: string; displayName: string; email?: string }) => {
+      await persistSession(nextToken, user);
+      setActiveTab('home');
+    },
+    [persistSession],
+  );
+
   const {
     pending, conflicts, deferredCount, offlineMode,
     queueOrSend, dismissOneConflict, dismissAll, retryConflict,
     conflictServerWins, conflictLocalWins, replayDeferred, toggleOfflineMode,
-    finishRestore,
+    finishRestore, clearLocalState,
   } = useOfflineSync({
     userId: me?.id ?? null,
     accountRef,
     requestReauth,
     announce: setMsg,
   });
+
+  clearLocalStateRef.current = clearLocalState;
 
   // Remember the queue so a reopened app starts from what was playing instead
   // of the catalogue's first rows: the playback service survives a swipe, and
@@ -529,7 +540,7 @@ export default function App() {
   }, [engine, current, tracksRef, reloadTracks]);
 
   // Audio lifecycle + MediaSession + the leaf-only position store.
-  const { position, buffering, seekBy, seekTo, setRate, setVolume, duckVolume, restoreVolume, reloadSound } = usePlayback({
+  const { position, buffering, seekBy, seekTo, setRate, setVolume, duckVolume, restoreVolume, reloadSound, unloadSound, resetPosition } = usePlayback({
     engine,
     currentId,
     current,
@@ -558,6 +569,8 @@ export default function App() {
       });
     },
   });
+  unloadSoundRef.current = unloadSound;
+  resetPositionRef.current = resetPosition;
   reloadSoundRef.current = reloadSound;
   positionStoreRef.current = position;
   seekToFnRef.current = seekTo;
@@ -720,7 +733,7 @@ export default function App() {
                 onPlayEpisode={(ep, list) => {
                   // Episode ids are `pod-<id>` once they become tracks; matching on the
                   // raw episode id never hit, so the queue always started at index 0.
-                  const trackId = `pod-${ep.id}`;
+                  const trackId = ep.id;
                   const q = list.length > 0 ? list : [];
                   const idx = Math.max(0, q.findIndex((t) => t.id === trackId));
                   if (q.length === 0) return;
@@ -743,6 +756,7 @@ export default function App() {
                 curated={curated}
                 onOpenAlbum={(artistName, albumTitle) => setDetailTarget({ kind: 'album', artistName, albumTitle })}
                 likedIds={likedIds}
+                likedSnapshot={likedTracks}
                 tracks={tracks}
                 pins={pins}
                 queue={player.queue}
@@ -770,6 +784,7 @@ export default function App() {
                   engine.play();
                 }}
                 onPlayQueueIndex={(index) => engine.playAt(index)}
+                onQueueTrack={(t) => queueAction(t, 'queue')}
                 onTogglePin={(track) => { void togglePin(track); }}
                 onReplayDeferred={() => void replayDeferred()}
                 onRetryConflict={retryConflict}
@@ -801,6 +816,7 @@ export default function App() {
                 needsTotp={totpPending !== null}
                 onCancelTotp={() => { setTotpPending(null); setMsg(''); }}
                 onAuthSubmit={submitAuth}
+                onPhoneAuthed={finishPhoneAuth}
                 onLogout={() => void logoutAndReset()}
                 onChooseProfile={chooseProfile}
                 onToggleRooms={toggleRooms}

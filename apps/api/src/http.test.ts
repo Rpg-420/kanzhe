@@ -377,7 +377,7 @@ withDb('GET /me/export needs a session and hands back an attachment without secr
 
   const res = await app!.inject({ method: 'GET', url: '/api/v1/me/export', headers: auth(owner.token) });
   assert.equal(res.statusCode, 200, res.body);
-  assert.match(res.headers['content-disposition'] as string, /^attachment; filename="jamio-export-\d{4}-\d{2}-\d{2}\.json"$/);
+  assert.match(res.headers['content-disposition'] as string, /^attachment; filename="kanzhe-export-\d{4}-\d{2}-\d{2}\.json"$/);
   const body = res.json() as {
     version: number;
     user: { email: string; createdAt: string };

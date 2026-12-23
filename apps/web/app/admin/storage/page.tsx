@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * /admin/storage — archive/storage posture from `/admin/storage/overview`.
+ * /admin/storage - archive/storage posture from `/admin/storage/overview`.
  * Read-only status plus the existing doctor/sync actions (bounded batches).
  */
 import { useState } from 'react';
@@ -88,7 +88,7 @@ export default function StoragePage() {
     [tr('storageAudioBytes'), fmtBytes(data.audio.bytes)],
     [tr('storageCoverBytes'), fmtBytes(data.cover.bytes)],
     [tr('storageObjects'), num(data.objects)],
-    [tr('storageDiskFree'), data.disk?.freeBytes !== undefined ? fmtBytes(data.disk.freeBytes) : '—'],
+    [tr('storageDiskFree'), data.disk?.freeBytes !== undefined ? fmtBytes(data.disk.freeBytes) : '–'],
   ] : [];
 
   return (
@@ -128,9 +128,9 @@ export default function StoragePage() {
                 <caption id="storage-routing-caption" style={srOnly}>{tr('storageRouting')}</caption>
                 <tbody>
                   <tr><th scope="row" style={th}>{tr('storageRoutingMode')}</th><td style={td}>{data.routing?.mode ?? data.mode}</td></tr>
-                  <tr><th scope="row" style={th}>{tr('storageHotBase')}</th><td style={{ ...td, direction: 'ltr' }}>{data.routing?.hotBase ?? data.hotPublicBase ?? '—'}</td></tr>
-                  <tr><th scope="row" style={th}>{tr('storageCoverBase')}</th><td style={{ ...td, direction: 'ltr' }}>{data.routing?.coverBase ?? data.coverBase ?? '—'}</td></tr>
-                  <tr><th scope="row" style={th}>{tr('storageLastVerified')}</th><td style={td}>{data.lastVerifiedAt ? dateTime(data.lastVerifiedAt) : '—'}</td></tr>
+                  <tr><th scope="row" style={th}>{tr('storageHotBase')}</th><td style={{ ...td, direction: 'ltr' }}>{data.routing?.hotBase ?? data.hotPublicBase ?? '–'}</td></tr>
+                  <tr><th scope="row" style={th}>{tr('storageCoverBase')}</th><td style={{ ...td, direction: 'ltr' }}>{data.routing?.coverBase ?? data.coverBase ?? '–'}</td></tr>
+                  <tr><th scope="row" style={th}>{tr('storageLastVerified')}</th><td style={td}>{data.lastVerifiedAt ? dateTime(data.lastVerifiedAt) : '–'}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -193,7 +193,7 @@ export default function StoragePage() {
                       {data.failedReplicas.map((r) => (
                         <tr key={r.id}>
                           <td style={td}>{r.backend}</td>
-                          <td style={{ ...td, direction: 'ltr' }}>{r.lastError ?? '—'}</td>
+                          <td style={{ ...td, direction: 'ltr' }}>{r.lastError ?? '–'}</td>
                           <td style={td}>{dateTime(r.updatedAt)}</td>
                         </tr>
                       ))}

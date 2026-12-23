@@ -5,7 +5,7 @@
  * episode rows at a steady 48px rhythm, and resume / bookmark state carried on
  * the row rather than in a separate panel.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -14,7 +14,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '../ui/Icon';
 import * as FileSystem from 'expo-file-system';
 import type { Track } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl } from '../config';
@@ -72,6 +72,8 @@ export function PodcastsScreen({
   const [bookmarks, setBookmarks] = useState<Array<{ id: string; title: string; atMs: number; streamUrl?: string; coverUrl?: string; author?: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [detailError, setDetailError] = useState(false);
+  const showRequest = useRef(0);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const BOOKMARKS_FILE = `${FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? ''}podcast_bookmarks.json`;
@@ -116,20 +118,31 @@ export function PodcastsScreen({
   }, [reloadNonce]);
 
   async function openShow(show: PodcastShow) {
+    const request = ++showRequest.current;
     setSelectedShow(show);
+    // Never show the previous show's episode list under the new title while
+    // the request is in flight or after it fails.
+    setEpisodes([]);
+    setDetailError(false);
     setLoading(true);
     try {
       const [res, saved] = await Promise.all([
         fetch(apiUrl(`/api/v1/podcasts/${encodeURIComponent(show.id)}`)),
         getAllPodcastResumeMs(),
       ]);
+      if (request !== showRequest.current) return;
       setResumeMap(saved);
       if (res.ok) {
         const d = (await res.json()) as { podcast?: { episodes?: PodcastEpisode[] }; episodes?: PodcastEpisode[] };
+        if (request !== showRequest.current) return;
         setEpisodes(d.podcast?.episodes ?? d.episodes ?? []);
+      } else {
+        setDetailError(true);
       }
-    } catch { /* ignore */ } finally {
-      setLoading(false);
+    } catch {
+      if (request === showRequest.current) setDetailError(true);
+    } finally {
+      if (request === showRequest.current) setLoading(false);
     }
   }
 
@@ -201,6 +214,21 @@ export function PodcastsScreen({
       ) : loading ? (
         <Spinner />
       ) : null}
+
+      {selectedShow && !loading && detailError && (
+        <Pressable
+          onPress={() => void openShow(selectedShow)}
+          style={[styles.showHero, { flexDirection: rowDir }]}
+          accessibilityRole="button"
+        >
+          <Ionicons name="cloud-offline-outline" size={22} color={theme.muted} />
+          <View style={{ flex: 1, gap: SPACE.xxs }}>
+            <Text style={[styles.showTitle, { textAlign: alignStart }]}>
+              {lang === 'fa' ? 'دریافت قسمت‌ها ناموفق بود — برای تلاش مجدد بزنید' : 'Could not load episodes — tap to retry'}
+            </Text>
+          </View>
+        </Pressable>
+      )}
 
       {selectedShow ? (
         <View style={{ gap: SPACE.sm }}>

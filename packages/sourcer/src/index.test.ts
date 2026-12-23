@@ -775,3 +775,25 @@ test('an artist link carrying &amp; and plus signs becomes a real name', () => {
   const post = parseRadioJavanPost(html, 'https://play.radiojavan.com/song/some-song');
   assert.equal(post?.artist, 'ali pishtaz & samir');
 });
+
+
+test('signed/flee URL fixtures: query tokens are preserved, markup is not', () => {
+  const html = `
+    <a href="https://cdn.example/a%20b.mp3?token=abc&sig=128&expires=999">ok</a>
+    <script>var u = "https://cdn.example/c.mp3?sig=x\u0026exp=1"; var bad="</script>`;
+  assert.deepEqual(extractMp3s(html), [
+    'https://cdn.example/a%20b.mp3?token=abc&sig=128&expires=999',
+    'https://cdn.example/c.mp3?sig=x&exp=1',
+  ]);
+  // A signature query must not change track identity or quality detection.
+  assert.equal(songKey('https://cdn.example/a%20b.mp3?token=abc&sig=128'), 'a b');
+  assert.equal(bitrateOf('https://cdn.example/a.mp3?sig=128'), 320);
+});
+
+test('stream slug parser rejects traversal, separators and encoded slashes', () => {
+  for (const bad of ['../evil', 'a/b', 'a b', '', '-lead', 'trail-', 'a%2Fb']) {
+    assert.equal(isValidSlug(bad), false, bad);
+    assert.throws(() => rjStream(bad), TypeError, bad);
+  }
+  assert.equal(isValidSlug('Band-Name_Song-01'), true);
+});

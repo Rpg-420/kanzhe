@@ -15,6 +15,7 @@ import { btnSolid, surface } from '@jamiomusic/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { toPlayerTrack, usePlayer } from '../player';
 import { useResource } from '../use-resource';
+import { api } from '../api';
 import { ResourceMessage } from '../resource-state';
 import { IconPlay, IconRadio } from '../components/Icons';
 
@@ -45,7 +46,7 @@ export default function RadioIndexPage() {
   const player = usePlayer();
   const { locale, num } = useLocale();
   const fa = locale === 'fa';
-  const { data, status, error, retry } = useResource<{ stations?: Station[] }>('/api/v1/radio/stations');
+  const { data, status, error, retry } = useResource<{ stations?: Station[] }>('/radio/stations');
   const loading = status === 'loading';
   const failed = status !== 'ok' && status !== 'loading' && status !== 'idle';
   const [stations, setStations] = useState<Station[]>([]);
@@ -54,15 +55,27 @@ export default function RadioIndexPage() {
     if (Array.isArray(data?.stations)) setStations(data.stations);
   }, [data]);
 
+  // Live stations advance continuously; revalidate the server clock while the
+  // page is visible so a long-open tab does not join a finished track.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      void api.get<{ stations?: Station[] }>('/radio/stations').then((res) => {
+        if (res.ok && Array.isArray(res.data?.stations)) setStations(res.data.stations);
+      });
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   return (
     <main id="main" className="jm-page">
       <header className="jm-page-head">
         <div>
           <h1 className="jm-page-title">
-            <IconRadio size={20} /> {fa ? 'رادیو کانژه' : 'Kanzhe Radio'}
+            <IconRadio size={20} /> {fa ? 'رادیو کانژه' : 'Radio Kanzhe'}
           </h1>
           <p className="jm-page-sub">
-            {fa ? 'پخش زندهٔ ۲۴ ساعته — بدون توقف، بدون نیاز به انتخاب' : 'Live, 24/7 — no stops, nothing to choose'}
+            {fa ? 'پخش زندهٔ ۲۴ ساعته، بدون توقف و بدون نیاز به انتخاب' : 'Live around the clock, no stops and nothing to choose'}
           </p>
         </div>
         <span className="jm-page-actions">
@@ -92,7 +105,7 @@ export default function RadioIndexPage() {
         <p className="jm-page-sub">
           {fa
             ? 'هنوز ایستگاهی ثبت نشده است. از پنل مدیریت می‌توانید ایستگاه بسازید.'
-            : 'No stations yet — create one from the admin panel.'}
+            : 'No stations yet. Create one from the admin panel.'}
         </p>
       )}
 
@@ -115,7 +128,7 @@ export default function RadioIndexPage() {
                 </p>
                 <p className="jm-page-sub" style={{ margin: 0, fontSize: 12, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.4 }}>
                   {st.currentTrack
-                    ? `${st.currentTrack.title} — ${st.currentTrack.artistName}`
+                    ? `${st.currentTrack.title} · ${st.currentTrack.artistName}`
                     : fa ? st.subtitleFa : st.subtitleEn}
                 </p>
               </div>
@@ -127,6 +140,11 @@ export default function RadioIndexPage() {
                   const playlist = queue.map(toPlayerTrack);
                   const start = Math.max(0, playlist.findIndex((t) => t.id === st.currentTrack?.id));
                   player.playTrack(playlist[start] ?? playlist[0]!, playlist);
+                  // Join the live broadcast at the position the server reported.
+                  const elapsed = st.elapsedSeconds ?? 0;
+                  if (elapsed > 0) {
+                    window.setTimeout(() => player.seek(elapsed), 700);
+                  }
                 }}
                 aria-label={fa ? `پخش ${st.nameFa}` : `Play ${st.nameEn}`}
               >

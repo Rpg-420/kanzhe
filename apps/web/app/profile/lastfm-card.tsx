@@ -4,12 +4,12 @@
  * Last.fm scrobbling card.
  *
  * Three real states, because the API distinguishes them:
- *  • `configured: false` — the server has no LASTFM_API_KEY/SECRET. Nothing the
+ *  • `configured: false` - the server has no LASTFM_API_KEY/SECRET. Nothing the
  *    listener can do, so this is read-only text (a button here would be dead).
- *  • configured but not linked — the two-step authorise flow: `start` returns a
+ *  • configured but not linked - the two-step authorise flow: `start` returns a
  *    Last.fm URL plus a request token; the page opens the URL, the listener
  *    approves there, then `complete { token }` stores the session key.
- *  • linked — username, queue health, an on/off switch and unlink.
+ *  • linked - username, queue health, an on/off switch and unlink.
  *
  * Failures always show the API's own `{ error }` text: `/me/lastfm/start` says
  * exactly why it refused (503 = not configured, 502 = Last.fm rejected us).
@@ -146,7 +146,7 @@ export function LastfmCard({ signedIn }: { signedIn: boolean }) {
         </div>
       )}
 
-      {/* Configured by the operator or not — nothing the listener can do here. */}
+      {/* Configured by the operator or not - nothing the listener can do here. */}
       {signedIn && state && !state.configured && (
         <p style={{ ...mutedText, marginBottom: 0 }}>{t('lastfmNotConfigured')}</p>
       )}

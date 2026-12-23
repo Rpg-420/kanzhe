@@ -93,6 +93,8 @@ export function describeMicError(err: unknown, locale: 'fa' | 'en' = 'fa'): stri
 
 /** One take at a time. Reuse a single instance for the page's lifetime. */
 export class MicRecorder {
+  private generation = 0;
+  private disposed = false;
   private stream: MediaStream | null = null;
   private recorder: MediaRecorder | null = null;
   private chunks: Blob[] = [];
@@ -106,8 +108,9 @@ export class MicRecorder {
 
   /** Ask for the mic and begin capturing. Replaces (and revokes) any old take. */
   async start(): Promise<void> {
-    if (this.isRecording) return;
+    if (this.disposed || this.isRecording) return;
     this.cancel();
+    const generation = this.generation;
 
     if (typeof MediaRecorder === 'undefined' || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       throw new MicError('unsupported', 'MediaRecorder/getUserMedia unavailable');
@@ -123,6 +126,10 @@ export class MicRecorder {
       throw new MicError(codeOf(err), 'getUserMedia failed');
     }
 
+    if (this.disposed || generation !== this.generation) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
     const mimeType = pickMimeType();
     let recorder: MediaRecorder;
     try {
@@ -194,6 +201,7 @@ export class MicRecorder {
 
   /** Drop the current take without producing a file; also frees the mic. */
   cancel(): void {
+    this.generation += 1;
     const recorder = this.recorder;
     if (recorder) {
       recorder.ondataavailable = null;
@@ -212,6 +220,7 @@ export class MicRecorder {
 
   /** Call on unmount: releases the mic and revokes the object URL. */
   dispose(): void {
+    this.disposed = true;
     this.cancel();
   }
 

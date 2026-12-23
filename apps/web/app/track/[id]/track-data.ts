@@ -6,6 +6,8 @@
  * server (where `NEXT_PUBLIC_API_URL` may be empty/same-origin), so an internal
  * URL wins when the deploy sets one.
  */
+import { serverApiBase } from '../../server-api-base';
+
 export interface TrackShareData {
   id: string;
   title: string;
@@ -19,14 +21,14 @@ export interface TrackShareData {
 }
 
 function apiBase(): string {
-  const explicit = process.env.API_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL;
-  return (explicit && /^https?:\/\//.test(explicit) ? explicit : 'http://localhost:4001').replace(/\/$/, '');
+  return serverApiBase();
 }
 
 export async function loadTrackForShare(id: string): Promise<TrackShareData | null> {
   if (!id) return null;
   try {
-    const res = await fetch(`${apiBase()}/api/v1/tracks/${encodeURIComponent(id)}`, {
+    const byId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    const res = await fetch(`${apiBase()}/api/v1/tracks/${byId ? '' : 'by-slug/'}${encodeURIComponent(id)}`, {
       // Share cards can be a few minutes stale; the API remains the source.
       next: { revalidate: 300 },
     });

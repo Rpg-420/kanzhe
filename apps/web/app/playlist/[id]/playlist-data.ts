@@ -3,6 +3,8 @@
  * component, so the layout needs its own loader; private lists stay 404 and
  * therefore get no preview, which is exactly the privacy contract.
  */
+import { serverApiBase } from '../../server-api-base';
+
 export interface PlaylistShareData {
   id: string;
   title: string;
@@ -24,8 +26,7 @@ export function isShareId(id: string): boolean {
 }
 
 function apiBase(): string {
-  const explicit = process.env.API_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL;
-  return (explicit && /^https?:\/\//.test(explicit) ? explicit : 'http://localhost:4001').replace(/\/$/, '');
+  return serverApiBase();
 }
 
 export async function loadPlaylistForShare(id: string): Promise<PlaylistShareData | null> {

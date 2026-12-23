@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { lyricsPatch } from './track-edit-patch';
 import { useLocale } from '../i18n';
 import { api } from '../api';
 import { IconCheck, IconClock } from '../components/Icons';
@@ -27,6 +28,7 @@ export default function TrackEditor({ t }: { t: T }) {
   const [releaseYear, setReleaseYear] = useState(t.releaseYear ? String(t.releaseYear) : '');
   const [cover, setCover] = useState(t.coverUrl ?? '');
   const [lyrics, setLyrics] = useState(t.syncedLyrics ?? '');
+  const [lyricsEdited, setLyricsEdited] = useState(false);
   const [showLyrics, setShowLyrics] = useState(false);
   const [featured, setFeatured] = useState(t.isFeatured);
   const [saved, setSaved] = useState('');
@@ -48,6 +50,7 @@ export default function TrackEditor({ t }: { t: T }) {
     if (res.ok && res.data) {
       if (res.data.syncedLyrics) {
         setLyrics(res.data.syncedLyrics);
+        setLyricsEdited(true);
         setShowLyrics(true);
         // Fetched text lands in the editor only; it is persisted when the
         // operator presses Save, so never claim it was saved here.
@@ -65,7 +68,7 @@ export default function TrackEditor({ t }: { t: T }) {
     const yearRaw = releaseYear.trim();
     if (yearRaw && !/^\d{4}$/.test(yearRaw)) {
       setSaved('');
-      setError('سال انتشار باید عدد چهاررقمی باشد.');
+      setError(tr('adminYearInvalid'));
       return;
     }
     const year = yearRaw ? Number(yearRaw) : null;
@@ -83,7 +86,7 @@ export default function TrackEditor({ t }: { t: T }) {
       releaseYear: year,
       coverUrl: cover.trim() || null,
       isFeatured: featured,
-      syncedLyrics: lyrics.trim() || null,
+      ...lyricsPatch(lyrics, lyricsEdited),
     });
     setBusyAction('');
     setError(res.ok ? '' : (res.error ?? tr('error')));
@@ -146,7 +149,7 @@ export default function TrackEditor({ t }: { t: T }) {
       {showLyrics && (
         <div style={{ display: 'grid', gap: 6 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <label style={{ fontSize: 12, color: 'var(--muted)' }}>متن LRC / متن ساده:</label>
+            <label style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('adminLyricsLabel')}</label>
             <button
               type="button"
               style={{ ...btnGhost, fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
@@ -160,14 +163,16 @@ export default function TrackEditor({ t }: { t: T }) {
                   return `[${mm}:${ss}.00] ${line}`;
                 });
                 setLyrics(stamped.join('\n'));
+                setLyricsEdited(true);
               }}
             >
-              <IconClock size={13} /> زمان‌بندی خودکار LRC
+              <IconClock size={13} /> {tr('adminAutoLrcTiming')}
             </button>
           </div>
           <textarea
             value={lyrics}
-            onChange={(e) => setLyrics(e.target.value)}
+            onChange={(e) => { setLyrics(e.target.value); setLyricsEdited(true); }}
+            aria-label={tr('adminLyricsLabel')}
             rows={6}
             dir="auto"
             style={{ ...field, width: '100%', fontFamily: 'monospace', fontSize: 12, resize: 'vertical' }}

@@ -12,6 +12,13 @@ test('a search URL keys by the lowercased query, the way the fallback path write
   assert.equal(resolutionKeyFor('/api/v1/discover/yt-search-stream?q=%20X%20'), 'x');
 });
 
+test('current path-form resolvers retain their exact lookup namespace', () => {
+  assert.equal(resolutionKeyFor('/api/v1/discover/yt-stream/abc123'), 'yt:abc123');
+  assert.equal(resolutionKeyFor('https://kanzhe.ir/api/v1/discover/yt-search/Amir%20Azimi'), 'amir azimi');
+  assert.equal(resolutionKeyFor('/api/v1/discover/yt-search/%ZZ'), null);
+  assert.equal(resolutionKeyFor('https://external.test/audio.mp3?id=abc'), null);
+});
+
 test('a direct stream has no resolver key', () => {
   assert.equal(resolutionKeyFor('https://dl.example.com/a.mp3'), null);
   assert.equal(resolutionKeyFor('/api/v1/stream/42'), null);

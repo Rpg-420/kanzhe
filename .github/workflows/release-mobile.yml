@@ -14,7 +14,10 @@ name: Release mobile
 #   DEPLOY_SSH_KEY            private key allowed to write /music/downloads
 #   DEPLOY_HOST               e.g. root@203.0.113.10
 #   DEPLOY_DIR                e.g. /music/downloads
-#   CDN_BASE                  e.g. https://edge14.example.cdn.ir/downloads
+#   CDN_BASE                  e.g. https://kanzhe.ir/downloads
+permissions:
+  contents: write
+
 on:
   push:
     tags: ['mobile-v*']
@@ -43,6 +46,25 @@ jobs:
 
       - name: Install
         run: npm ci --no-audit --no-fund
+
+      # Never publish an APK from a tree that fails the same gates CI runs on
+      # main. DB integration tests self-skip here (no Postgres service); the
+      # pure unit suites, typecheck, lint and design/secret/env gates all run.
+      - name: Quality gates
+        run: |
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+          npm run typecheck
+          npm run lint
+          npm run lint:secrets
+          npm run lint:env
+          npm run lint:admin-dto
+          npm run lint:tone
+          npm run lint:design
+          npm run tokens:check
+          npm run status
+          git diff --exit-code docs/STATUS.md
+          npm test
+          npm run test:scripts && npm run test:offsite
 
       # Same pinned SDK pieces the debug job installs: without them gradle stops
       # before compiling because the runner ships none of these exact versions.
@@ -76,8 +98,9 @@ jobs:
           DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
           CDN_BASE: ${{ secrets.CDN_BASE }}
           ANDROID_BUILD_TOOLS: '35.0.0'
+          RELEASE_NOTES: ${{ github.event.inputs.notes || github.ref_name }}
         run: |
-          node scripts/release-mobile.mjs --notes "${{ github.event.inputs.notes || github.ref_name }}"
+          node scripts/release-mobile.mjs --notes "$RELEASE_NOTES"
 
       - name: Keep artifacts
         uses: actions/upload-artifact@v4
@@ -86,3 +109,29 @@ jobs:
           path: |
             apps/mobile/android/app/build/outputs/apk/release/*.apk
             release.json
+
+      # The site (kanzhe.ir/downloads) is the primary channel; this mirrors the
+      # exact same verified bytes onto GitHub Releases so the files are also
+      # downloadable from the repo page.
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NOTES: ${{ github.event.inputs.notes || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./apps/mobile/app.json').expo.version")
+          TAG="mobile-v${VERSION}"
+          mkdir -p release-assets
+          cp apps/mobile/android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "release-assets/Kanzhe-${VERSION}-arm64.apk"
+          cp apps/mobile/android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk "release-assets/Kanzhe-${VERSION}-armv7.apk"
+          cp apps/mobile/android/app/build/outputs/apk/release/app-universal-release.apk "release-assets/Kanzhe-${VERSION}-universal.apk"
+          cp release.json release-assets/release.json
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release-assets/*
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Kanzhe Mobile ${VERSION}" \
+              --notes "${RELEASE_NOTES}" \
+              release-assets/*
+          fi

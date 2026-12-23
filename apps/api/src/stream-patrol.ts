@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { prisma } from './db';
+import { hotUrlForObject } from './storage/serve';
 import { probeStreamDetails } from './lib';
 import { resolutionKeyFor } from './lib/resolution-key';
 import { searchJioSaavn, sourceIdPrefix } from './discover';
@@ -76,6 +77,7 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
       source: true,
       duration: true,
       qualityBitrate: true,
+      mediaObjectId: true,
     },
     take,
     // Never-probed rows first, then the least recently probed: a row that keeps
@@ -98,7 +100,12 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
     let totalBytes: number | null = null;
     let unknown = false;
 
-    if (LOCAL_PREFIXES.some((prefix) => track.streamUrl.startsWith(prefix))) {
+    if (track.mediaObjectId && (await hotUrlForObject(track.mediaObjectId))) {
+      // A READY Hot replica is served by the download host: the patrol must not
+      // probe it through the origin (that would spend origin bandwidth on bytes
+      // the player never fetches from here).
+      isOk = true;
+    } else if (LOCAL_PREFIXES.some((prefix) => track.streamUrl.startsWith(prefix))) {
       isOk = Boolean(track.sourceUrl && fs.existsSync(track.sourceUrl));
     } else if (track.streamUrl.startsWith(RESOLVER_PREFIX)) {
       const direct = await cachedResolutionFor(track.streamUrl);

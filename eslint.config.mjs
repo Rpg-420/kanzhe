@@ -42,6 +42,16 @@ export default tseslint.config(
     ],
   },
 
+  // Next's build check asks ESLint for the resolved config of the config file
+  // and package.json, not a TS file, so the plugin is registered globally to be
+  // discoverable there. The rule stays off: <img> is load-bearing here (remote
+  // artwork through <Image> would need a remotePatterns allowlist for every
+  // source, and the proxy route exists).
+  {
+    plugins: { '@next/next': nextPlugin },
+    rules: { '@next/next/no-img-element': 'off' },
+  },
+
   // ── shared TS/TSX rules ────────────────────────────────────────────────
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -55,14 +65,9 @@ export default tseslint.config(
       sourceType: 'module',
       globals: { ...globals.browser, ...globals.es2021 },
     },
-    plugins: { 'react-hooks': reactHooks, '@next/next': nextPlugin },
+    plugins: { 'react-hooks': reactHooks },
     rules: {
       ...reactHooks.configs.recommended.rules,
-      // The Next plugin is registered so existing `eslint-disable-next-line
-      // @next/next/no-img-element` comments resolve (the rule itself stays off —
-      // <img> is load-bearing here: remote artwork through <Image> would need a
-      // remotePatterns allowlist for every source, and the proxy route exists).
-      '@next/next/no-img-element': 'off',
       // The dependency-array warnings are the point of adding the plugin, but
       // they are advisory here — the code already hand-manages several refs.
       'react-hooks/exhaustive-deps': 'warn',
@@ -84,6 +89,22 @@ export default tseslint.config(
   {
     files: ['apps/api/**/*.ts', 'apps/api/scripts/**/*.ts'],
     languageOptions: { globals: { ...globals.node, ...globals.es2021 } },
+  },
+
+  // The archive uploader is a CommonJS entrypoint copied to standalone worker
+  // hosts, and the static music catalogue is a browser script with one global
+  // assignment. Keep their runtime globals explicit without weakening the rest.
+  {
+    files: ['scripts/**/*.js'],
+    languageOptions: { globals: { ...globals.node, ...globals.es2021 } },
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off',
+      'no-empty': ['warn', { allowEmptyCatch: true }],
+    },
+  },
+  {
+    files: ['tools/music-catalog/site/**/*.js'],
+    languageOptions: { globals: { ...globals.browser, ...globals.es2021 } },
   },
 
   // ── config / build files (.mjs/.cjs) run under Node ────────────────────

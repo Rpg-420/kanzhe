@@ -22,6 +22,7 @@ const EXPORT_LIKES_LIMIT = 5000;
 const EXPORT_PLAYLISH_LIMIT = 500;
 const EXPORT_ITEMS_PER_PLAYLIST = 1000;
 const EXPORT_PROFILE_LIMIT = 50;
+export const EXPORT_CONTINUATION_ENDPOINT = '/api/v1/me/export/continuation';
 
 type DateLike = Date | string;
 
@@ -54,6 +55,11 @@ export interface ExportDocument {
   }>;
   likes: Array<{ title: string; artistName: string; likedAt: string }>;
   history: Array<{ title: string; artistName: string; playedAt: string }>;
+  /** Where to page the rest of the capped collections. */
+  continuation: { endpoint: string; sectionParam: string; offsetParam: string; limitParam: string };
+  /** Hard caps applied in this snapshot; exceeding a cap sets `truncated`. */
+  limits: Record<'profiles' | 'playlists' | 'playlistItems' | 'likes' | 'history', number>;
+  truncated: Record<'profiles' | 'playlists' | 'playlistItems' | 'likes' | 'history', boolean>;
 }
 
 const iso = (value: DateLike): string => (value instanceof Date ? value.toISOString() : new Date(value).toISOString());
@@ -69,32 +75,52 @@ export function buildExportDocument(input: ExportInput): ExportDocument {
   return {
     version: EXPORT_VERSION,
     exportedAt: iso(input.exportedAt ?? new Date()),
+    continuation: {
+      endpoint: EXPORT_CONTINUATION_ENDPOINT,
+      sectionParam: 'section',
+      offsetParam: 'offset',
+      limitParam: 'limit',
+    },
+    limits: {
+      profiles: EXPORT_PROFILE_LIMIT,
+      playlists: EXPORT_PLAYLISH_LIMIT,
+      playlistItems: EXPORT_ITEMS_PER_PLAYLIST,
+      likes: EXPORT_LIKES_LIMIT,
+      history: EXPORT_HISTORY_LIMIT,
+    },
+    truncated: {
+      profiles: input.profiles.length > EXPORT_PROFILE_LIMIT,
+      playlists: input.playlists.length > EXPORT_PLAYLISH_LIMIT,
+      playlistItems: input.playlists.some((playlist) => playlist.items.length > EXPORT_ITEMS_PER_PLAYLIST),
+      likes: input.likes.length > EXPORT_LIKES_LIMIT,
+      history: input.history.length > EXPORT_HISTORY_LIMIT,
+    },
     user: {
       email: input.user.email,
       displayName: input.user.displayName,
       role: input.user.role,
       createdAt: iso(input.user.createdAt),
     },
-    profiles: input.profiles.map((p) => ({ name: p.name, kidMode: p.kidMode, createdAt: iso(p.createdAt) })),
-    playlists: input.playlists.map((p) => ({
+    profiles: input.profiles.slice(0, EXPORT_PROFILE_LIMIT).map((p) => ({ name: p.name, kidMode: p.kidMode, createdAt: iso(p.createdAt) })),
+    playlists: input.playlists.slice(0, EXPORT_PLAYLISH_LIMIT).map((p) => ({
       title: p.title,
       description: p.description,
       isPublic: p.isPublic,
       createdAt: iso(p.createdAt),
-      items: p.items.map((item) => ({
+      items: p.items.slice(0, EXPORT_ITEMS_PER_PLAYLIST).map((item) => ({
         title: item.track.title,
         artistName: item.track.artistName,
         albumTitle: item.track.albumTitle,
         addedAt: null,
       })),
     })),
-    likes: input.likes.map((l) => ({ title: l.track.title, artistName: l.track.artistName, likedAt: iso(l.createdAt) })),
-    history: input.history.map((h) => ({ title: h.track.title, artistName: h.track.artistName, playedAt: iso(h.playedAt) })),
+    likes: input.likes.slice(0, EXPORT_LIKES_LIMIT).map((l) => ({ title: l.track.title, artistName: l.track.artistName, likedAt: iso(l.createdAt) })),
+    history: input.history.slice(0, EXPORT_HISTORY_LIMIT).map((h) => ({ title: h.track.title, artistName: h.track.artistName, playedAt: iso(h.playedAt) })),
   };
 }
 
 export function exportFilename(at: Date = new Date()): string {
-  return `jamio-export-${at.toISOString().slice(0, 10)}.json`;
+  return `kanzhe-export-${at.toISOString().slice(0, 10)}.json`;
 }
 
 export async function registerExportRoutes(app: FastifyInstance) {
@@ -113,7 +139,7 @@ export async function registerExportRoutes(app: FastifyInstance) {
         where: { userId: authed.id },
         select: { name: true, kidMode: true, createdAt: true },
         orderBy: { createdAt: 'asc' },
-        take: EXPORT_PROFILE_LIMIT,
+        take: EXPORT_PROFILE_LIMIT + 1,
       }),
       prisma.playlist.findMany({
         where: { ownerId: authed.id },
@@ -124,24 +150,24 @@ export async function registerExportRoutes(app: FastifyInstance) {
           createdAt: true,
           items: {
             orderBy: { position: 'asc' },
-            take: EXPORT_ITEMS_PER_PLAYLIST,
+            take: EXPORT_ITEMS_PER_PLAYLIST + 1,
             select: { track: { select: { title: true, artistName: true, albumTitle: true } } },
           },
         },
         orderBy: { createdAt: 'asc' },
-        take: EXPORT_PLAYLISH_LIMIT,
+        take: EXPORT_PLAYLISH_LIMIT + 1,
       }),
       prisma.like.findMany({
         where: { userId: authed.id },
         select: { createdAt: true, track: { select: { title: true, artistName: true } } },
         orderBy: { createdAt: 'desc' },
-        take: EXPORT_LIKES_LIMIT,
+        take: EXPORT_LIKES_LIMIT + 1,
       }),
       prisma.playEvent.findMany({
         where: { userId: authed.id },
         select: { playedAt: true, track: { select: { title: true, artistName: true } } },
         orderBy: { playedAt: 'desc' },
-        take: EXPORT_HISTORY_LIMIT,
+        take: EXPORT_HISTORY_LIMIT + 1,
       }),
     ]);
 
@@ -152,5 +178,37 @@ export async function registerExportRoutes(app: FastifyInstance) {
       .header('content-type', 'application/json; charset=utf-8')
       .header('content-disposition', `attachment; filename="${exportFilename()}"`)
       .send(JSON.stringify(document, null, 2));
+  });
+
+  // Page through the bounded likes/history lists without silently dropping rows.
+  app.get('/api/v1/me/export/continuation', async (req, reply) => {
+    const authed = await userFromRequest(req);
+    if (!authed || !hasPersonalAccess(authed)) return reply.code(401).send({ error: 'unauthenticated' });
+    const q = (req.query ?? {}) as { section?: string; offset?: string; limit?: string };
+    const section = String(q.section ?? '');
+    const offset = Math.max(0, Math.trunc(Number(q.offset) || 0));
+    const limit = Math.min(500, Math.max(1, Math.trunc(Number(q.limit) || 200)));
+    const take = limit + 1;
+    let rows: Array<{ at: Date; title: string; artistName: string }>;
+    if (section === 'likes') {
+      const raw = await prisma.like.findMany({ where: { userId: authed.id }, select: { createdAt: true, track: { select: { title: true, artistName: true } } }, orderBy: { createdAt: 'desc' }, skip: offset, take });
+      rows = raw.map((r) => ({ at: r.createdAt, title: r.track.title, artistName: r.track.artistName }));
+    } else if (section === 'history') {
+      const raw = await prisma.playEvent.findMany({ where: { userId: authed.id }, select: { playedAt: true, track: { select: { title: true, artistName: true } } }, orderBy: { playedAt: 'desc' }, skip: offset, take });
+      rows = raw.map((r) => ({ at: r.playedAt, title: r.track.title, artistName: r.track.artistName }));
+    } else {
+      return reply.code(400).send({ error: 'section نامعتبر است' });
+    }
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    return {
+      section,
+      offset,
+      limit,
+      nextOffset: hasMore ? offset + limit : null,
+      items: page.map((r) => section === 'likes'
+        ? { title: r.title, artistName: r.artistName, likedAt: iso(r.at) }
+        : { title: r.title, artistName: r.artistName, playedAt: iso(r.at) }),
+    };
   });
 }

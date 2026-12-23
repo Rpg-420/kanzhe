@@ -12,9 +12,10 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from './ui/Icon';
 import { StatusBar } from 'expo-status-bar';
 import { apiUrl } from './config';
+import { createOAuthPkce } from './oauth-pkce';
 import { useAppLang } from './i18n';
 import { useAppTheme } from './theme';
 import { PressableScale } from './ui';
@@ -27,6 +28,8 @@ export interface AuthScreenProps {
   /** Password already verified; the account has 2FA on and this is step two. */
   needsTotp?: boolean;
   onCancelTotp?: () => void;
+  /** SMS one-time-code sign-in succeeded: hand the session to the shell. */
+  onPhoneAuthed?: (token: string, user: { id: string; displayName: string; email?: string }) => Promise<void> | void;
   onSubmit: (
     path: 'login' | 'register',
     email: string,
@@ -37,7 +40,7 @@ export interface AuthScreenProps {
   ) => void;
 }
 
-export function AuthScreen({ busy, msg, onSubmit, compact = false, needsTotp = false, onCancelTotp }: AuthScreenProps) {
+export function AuthScreen({ busy, msg, onSubmit, compact = false, needsTotp = false, onCancelTotp, onPhoneAuthed }: AuthScreenProps) {
   const { lang, rowDir, alignStart, m } = useAppLang();
   const { theme, mode } = useAppTheme();
   const [modeTab, setModeTab] = useState<'login' | 'register'>('login');
@@ -48,10 +51,11 @@ export function AuthScreen({ busy, msg, onSubmit, compact = false, needsTotp = f
   const [displayName, setDisplayName] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [localErr, setLocalErr] = useState('');
-  const [providers, setProviders] = useState<{ google: boolean; telegram: boolean; telegramBotUsername: string | null }>({
+  const [providers, setProviders] = useState<{ google: boolean; telegram: boolean; telegramBotUsername: string | null; sms: boolean }>({
     google: false,
     telegram: false,
     telegramBotUsername: null,
+    sms: false,
   });
   const [providerHint, setProviderHint] = useState('');
   // Password recovery: `'email'` asks for a code, `'code'` spends it.
@@ -61,16 +65,25 @@ export function AuthScreen({ busy, msg, onSubmit, compact = false, needsTotp = f
   const [resetBusy, setResetBusy] = useState(false);
   const [resetErr, setResetErr] = useState('');
   const [resetHint, setResetHint] = useState('');
+  // SMS one-time-code sign-in (IPPanel): ask the number → spend the code →
+  // a number without an account finishes registration on the third step.
+  const [phoneStage, setPhoneStage] = useState<'phone' | 'code' | 'complete' | null>(null);
+  const [phone, setPhone] = useState('');
+  const [smsCode, setSmsCode] = useState('');
+  const [phoneTicket, setPhoneTicket] = useState('');
+  const [phoneBusy, setPhoneBusy] = useState(false);
+  const [phoneErr, setPhoneErr] = useState('');
 
   useEffect(() => {
     void fetch(apiUrl('/api/v1/auth/providers'))
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: { google?: boolean; telegram?: boolean; telegramBotUsername?: string | null } | null) => {
+      .then((d: { google?: boolean; telegram?: boolean; telegramBotUsername?: string | null; sms?: boolean } | null) => {
         if (d) {
           setProviders({
             google: Boolean(d.google),
             telegram: Boolean(d.telegram),
             telegramBotUsername: d.telegramBotUsername ?? null,
+            sms: Boolean(d.sms),
           });
         }
       })
@@ -167,6 +180,115 @@ export function AuthScreen({ busy, msg, onSubmit, compact = false, needsTotp = f
     }
   }
 
+  /** SMS step 1: ask the API to text a code to this number. */
+  async function requestPhoneCode() {
+    const value = phone.trim();
+    if (!value) {
+      setPhoneErr(lang === 'fa' ? 'شماره موبایل را وارد کنید' : 'Enter your mobile number');
+      return;
+    }
+    setPhoneErr('');
+    setPhoneBusy(true);
+    try {
+      const res = await fetch(apiUrl('/api/v1/auth/phone/request'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: value }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok) {
+        setPhoneErr(data?.error ?? (lang === 'fa' ? 'ارسال کد ممکن نشد؛ دوباره تلاش کنید.' : 'Could not send the code. Try again.'));
+        return;
+      }
+      setSmsCode('');
+      setPhoneStage('code');
+    } catch {
+      setPhoneErr(lang === 'fa' ? 'شبکه در دسترس نیست.' : 'Network unavailable.');
+    } finally {
+      setPhoneBusy(false);
+    }
+  }
+
+  /** SMS step 2: a known number signs in; a new one gets a registration ticket. */
+  async function verifyPhoneCode() {
+    if (smsCode.trim().length < 4) {
+      setPhoneErr(lang === 'fa' ? 'کد تایید را وارد کنید' : 'Enter the verification code');
+      return;
+    }
+    setPhoneErr('');
+    setPhoneBusy(true);
+    try {
+      const res = await fetch(apiUrl('/api/v1/auth/phone/verify'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: phone.trim(), code: smsCode.trim() }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        token?: string;
+        user?: { id: string; displayName: string; email?: string };
+        needsRegistration?: boolean;
+        registerTicket?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !data) {
+        setPhoneErr(data?.error ?? (lang === 'fa' ? 'کد تایید پذیرفته نشد.' : 'The code was refused.'));
+        return;
+      }
+      if (data.token && data.user) {
+        await onPhoneAuthed?.(data.token, data.user);
+        setPhoneStage(null);
+        return;
+      }
+      if (data.needsRegistration && data.registerTicket) {
+        setPhoneTicket(data.registerTicket);
+        setPhoneStage('complete');
+      }
+    } catch {
+      setPhoneErr(lang === 'fa' ? 'شبکه در دسترس نیست.' : 'Network unavailable.');
+    } finally {
+      setPhoneBusy(false);
+    }
+  }
+
+  /** SMS step 3: the verified number becomes the new account's verified phone. */
+  async function completePhoneRegister() {
+    if (!displayName.trim() || !email.trim() || password.length < 8) {
+      setPhoneErr(lang === 'fa'
+        ? 'نام نمایشی، ایمیل و رمز حداقل ۸ نویسه لازم است.'
+        : 'Display name, email and a password of at least 8 characters are required.');
+      return;
+    }
+    setPhoneErr('');
+    setPhoneBusy(true);
+    try {
+      const res = await fetch(apiUrl('/api/v1/auth/phone/register'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          registerTicket: phoneTicket,
+          displayName: displayName.trim(),
+          email: email.trim(),
+          password,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        token?: string;
+        user?: { id: string; displayName: string; email?: string };
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.token || !data.user) {
+        setPhoneErr(data?.error ?? (lang === 'fa' ? 'ساخت حساب ممکن نشد.' : 'Could not create the account.'));
+        return;
+      }
+      await onPhoneAuthed?.(data.token, data.user);
+      setPhoneStage(null);
+    } catch {
+      setPhoneErr(lang === 'fa' ? 'شبکه در دسترس نیست.' : 'Network unavailable.');
+    } finally {
+      setPhoneBusy(false);
+    }
+  }
+
   const fieldStyle = {
     backgroundColor: theme.surfaceElevated,
     borderColor: theme.border,
@@ -221,7 +343,127 @@ export function AuthScreen({ busy, msg, onSubmit, compact = false, needsTotp = f
           gap: SPACE.md,
         }}
       >
-        {resetStage ? (
+        {phoneStage ? (
+          <>
+            <Text style={[typeStyle(TYPE.heading), { color: theme.fg, textAlign: alignStart }]}>
+              {lang === 'fa' ? 'ورود با پیامک' : 'Sign in with SMS'}
+            </Text>
+            {phoneStage === 'phone' ? (
+              <>
+                <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: alignStart }]}>
+                  {lang === 'fa' ? 'شماره موبایلت را بنویس تا کد تایید پیامک شود.' : 'Enter your mobile number and we will text a code.'}
+                </Text>
+                <TextInput
+                  accessibilityLabel={lang === 'fa' ? 'شماره موبایل' : 'Mobile number'}
+                  style={fieldStyle}
+                  placeholder={lang === 'fa' ? '۰۹۱۲۳۴۵۶۷۸۹' : '09xxxxxxxxx'}
+                  placeholderTextColor={theme.placeholder}
+                  keyboardType="phone-pad"
+                  value={phone}
+                  onChangeText={setPhone}
+                  onSubmitEditing={() => void requestPhoneCode()}
+                />
+              </>
+            ) : phoneStage === 'code' ? (
+              <>
+                <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: alignStart }]}>
+                  {lang === 'fa' ? `کد ۶ رقمی به ${phone} پیامک شد.` : `We texted a 6-digit code to ${phone}.`}
+                </Text>
+                <TextInput
+                  accessibilityLabel={lang === 'fa' ? 'کد تایید پیامکی' : 'SMS verification code'}
+                  style={fieldStyle}
+                  placeholder={lang === 'fa' ? 'کد ۶ رقمی' : '6-digit code'}
+                  placeholderTextColor={theme.placeholder}
+                  keyboardType="number-pad"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={smsCode}
+                  onChangeText={setSmsCode}
+                  onSubmitEditing={() => void verifyPhoneCode()}
+                />
+              </>
+            ) : (
+              <>
+                <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: alignStart }]}>
+                  {lang === 'fa'
+                    ? 'شماره تایید شد. برای تکمیل ثبت‌نام، نام نمایشی، ایمیل و رمز را وارد کن.'
+                    : 'Number verified. Add a display name, email and password to finish your account.'}
+                </Text>
+                <TextInput
+                  accessibilityLabel={lang === 'fa' ? 'نام نمایشی' : 'Display name'}
+                  style={fieldStyle}
+                  placeholder={lang === 'fa' ? 'نام نمایشی' : 'Display name'}
+                  placeholderTextColor={theme.placeholder}
+                  value={displayName}
+                  onChangeText={setDisplayName}
+                />
+                <TextInput
+                  accessibilityLabel={lang === 'fa' ? 'ایمیل' : 'Email'}
+                  style={fieldStyle}
+                  placeholder={lang === 'fa' ? 'ایمیل' : 'Email'}
+                  placeholderTextColor={theme.placeholder}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  value={email}
+                  onChangeText={setEmail}
+                />
+                <TextInput
+                  accessibilityLabel={lang === 'fa' ? 'رمز عبور' : 'Password'}
+                  style={fieldStyle}
+                  placeholder={lang === 'fa' ? 'رمز عبور' : 'Password'}
+                  placeholderTextColor={theme.placeholder}
+                  secureTextEntry
+                  value={password}
+                  onChangeText={setPassword}
+                />
+              </>
+            )}
+            {phoneErr ? (
+              <Text style={[typeStyle(TYPE.caption), { color: theme.danger, textAlign: alignStart }]}>{phoneErr}</Text>
+            ) : null}
+            <PressableScale
+              disabled={phoneBusy}
+              accessibilityLabel={phoneStage === 'phone'
+                ? (lang === 'fa' ? 'ارسال کد تایید' : 'Send the verification code')
+                : phoneStage === 'code'
+                  ? (lang === 'fa' ? 'تایید و ورود' : 'Verify and sign in')
+                  : (lang === 'fa' ? 'ساخت حساب' : 'Create account')}
+              onPress={() => void (phoneStage === 'phone' ? requestPhoneCode() : phoneStage === 'code' ? verifyPhoneCode() : completePhoneRegister())}
+              style={{
+                backgroundColor: theme.accent,
+                borderRadius: RADIUS.sm,
+                paddingVertical: 13,
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexDirection: rowDir,
+                gap: 8,
+                opacity: phoneBusy ? 0.65 : 1,
+              }}
+            >
+              {phoneBusy ? <ActivityIndicator size="small" color={theme.onAccent} /> : null}
+              <Text style={{ fontFamily: FONT.bold, fontSize: 14.5, color: theme.onAccent }}>
+                {phoneStage === 'phone'
+                  ? (lang === 'fa' ? 'ارسال کد تایید' : 'Send the verification code')
+                  : phoneStage === 'code'
+                    ? (lang === 'fa' ? 'تایید و ورود' : 'Verify and sign in')
+                    : (lang === 'fa' ? 'ساخت حساب' : 'Create account')}
+              </Text>
+            </PressableScale>
+            <Pressable
+              onPress={() => {
+                setPhoneErr('');
+                if (phoneStage === 'code') { setPhoneStage('phone'); setSmsCode(''); } else { setPhoneStage(null); }
+              }}
+              style={{ alignItems: 'center', paddingTop: 4 }}
+            >
+              <Text style={{ color: theme.accent, fontFamily: FONT.medium, fontSize: 13 }}>
+                {phoneStage === 'code'
+                  ? (lang === 'fa' ? 'تغییر شماره' : 'Change number')
+                  : (lang === 'fa' ? 'بازگشت به ورود' : 'Back to sign in')}
+              </Text>
+            </Pressable>
+          </>
+        ) : resetStage ? (
           <>
             <Text style={[typeStyle(TYPE.heading), { color: theme.fg, textAlign: alignStart }]}>
               {lang === 'fa' ? 'بازیابی رمز عبور' : 'Password recovery'}
@@ -417,7 +659,16 @@ export function AuthScreen({ busy, msg, onSubmit, compact = false, needsTotp = f
                 onChangeText={setPassword}
                 onSubmitEditing={handleSubmit}
               />
-              <Pressable onPress={() => setShowPass((v) => !v)} hitSlop={10}>
+              <Pressable
+                onPress={() => setShowPass((v) => !v)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  lang === 'fa'
+                    ? (showPass ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور')
+                    : (showPass ? 'Hide password' : 'Show password')
+                }
+              >
                 <Ionicons name={showPass ? 'eye-off-outline' : 'eye-outline'} size={19} color={theme.muted} />
               </Pressable>
             </View>
@@ -473,6 +724,17 @@ export function AuthScreen({ busy, msg, onSubmit, compact = false, needsTotp = f
           </Pressable>
         ) : null}
 
+        {!needsTotp && providers.sms ? (
+          <Pressable
+            onPress={() => { setPhoneStage('phone'); setPhoneErr(''); setLocalErr(''); }}
+            style={{ alignItems: 'center', paddingTop: 2 }}
+          >
+            <Text style={{ color: theme.accent, fontFamily: FONT.medium, fontSize: 13 }}>
+              {lang === 'fa' ? 'ورود با کد پیامکی' : 'Sign in with an SMS code'}
+            </Text>
+          </Pressable>
+        ) : null}
+
         {/* Google & Telegram Quick Auth */}
         <View style={{ flexDirection: rowDir, gap: SPACE.sm }}>
           <PressableScale
@@ -481,7 +743,15 @@ export function AuthScreen({ busy, msg, onSubmit, compact = false, needsTotp = f
                 setProviderHint(lang === 'fa' ? 'کلید Google OAuth در پنل ادمین (بخش تنظیمات) وارد نشده است.' : 'Configure Google OAuth in Admin Settings.');
                 return;
               }
-              void Linking.openURL(apiUrl('/api/v1/auth/oauth/google?redirect=kanzhe://auth'));
+              void (async () => {
+                try {
+                  const challenge = await createOAuthPkce();
+                  const qs = new URLSearchParams({ redirect: 'kanzhe://auth', code_challenge: challenge });
+                  await Linking.openURL(apiUrl(`/api/v1/auth/oauth/google?${qs.toString()}`));
+                } catch {
+                  setProviderHint(lang === 'fa' ? 'شروع ورود با گوگل ممکن نشد.' : 'Could not start Google sign-in.');
+                }
+              })();
             }}
             style={{
               flex: 1,
@@ -506,7 +776,15 @@ export function AuthScreen({ busy, msg, onSubmit, compact = false, needsTotp = f
                 setProviderHint(lang === 'fa' ? 'ربات تلگرام در پنل ادمین (بخش تنظیمات) پیکربندی نشده است.' : 'Configure Telegram Bot in Admin Settings.');
                 return;
               }
-              void Linking.openURL(apiUrl('/api/v1/auth/telegram/widget?redirect=mobile'));
+              void (async () => {
+                try {
+                  const challenge = await createOAuthPkce();
+                  const qs = new URLSearchParams({ redirect: 'mobile', code_challenge: challenge });
+                  await Linking.openURL(apiUrl(`/api/v1/auth/telegram/widget?${qs.toString()}`));
+                } catch {
+                  setProviderHint(lang === 'fa' ? 'شروع ورود با تلگرام ممکن نشد.' : 'Could not start Telegram sign-in.');
+                }
+              })();
             }}
             style={{
               flex: 1,

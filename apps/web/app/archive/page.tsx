@@ -115,7 +115,7 @@ export default function ArchivePage() {
         {facets && facets.genres.length > 0 && (
           <div style={{ marginBottom: 10 }}>
             <div className="jm-section-count" style={{ marginBottom: 6 }}>{tr('archiveGenres')}</div>
-            <div className="jm-chips">
+            <div className="jm-chips jm-filter-rail" role="group" aria-label={tr('archiveGenres')} tabIndex={0}>
               {facets.genres.map((g) => (
                 <button
                   key={g.name}
@@ -134,7 +134,7 @@ export default function ArchivePage() {
         {facets && facets.years.length > 0 && (
           <div style={{ marginBottom: 10 }}>
             <div className="jm-section-count" style={{ marginBottom: 6 }}>{tr('archiveReleaseYear')}</div>
-            <div className="jm-chips">
+            <div className="jm-chips jm-filter-rail" role="group" aria-label={tr('archiveReleaseYear')} tabIndex={0}>
               {facets.years.map((y) => (
                 <button
                   key={y.year}
@@ -153,7 +153,7 @@ export default function ArchivePage() {
         {facets && facets.sources.length > 0 && (
           <div>
             <div className="jm-section-count" style={{ marginBottom: 6 }}>{tr('archiveSources')}</div>
-            <div className="jm-chips">
+            <div className="jm-chips jm-filter-rail" role="group" aria-label={tr('archiveSources')} tabIndex={0}>
               {facets.sources.map((src) => (
                 <button
                   key={src.source}

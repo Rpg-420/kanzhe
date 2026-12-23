@@ -12,7 +12,8 @@ import {
 } from 'react-native';
 import { FONT } from './ui/tokens';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from './ui/Icon';
+import { accentFor } from '@jamiomusic/design-tokens';
 import type { Track } from '@jamiomusic/core';
 import { CoverArt } from './CoverArt';
 import { directionStyle, useAppLang } from './i18n';
@@ -35,7 +36,7 @@ export function ShareCardModal({
   onClose: () => void;
 }) {
   const { theme } = useAppTheme();
-  const { lang, isRTL, rowDir, alignStart } = useAppLang();
+  const { lang, isRTL, rowDir, alignStart, m } = useAppLang();
   const styles = useMemo(() => createStyles(theme, rowDir, alignStart), [theme, rowDir, alignStart]);
   const [themeIdx, setThemeIdx] = useState(0);
   // Card gradients come from the canonical palette tokens (accentSoft/card/bg)
@@ -43,7 +44,8 @@ export function ShareCardModal({
   const cardThemes = useMemo<Array<{ label: string; colors: [string, string, string] }>>(
     () => CARD_THEME_LABELS.map((label, i) => {
       const pal = COLOR_PALETTES[i % COLOR_PALETTES.length] ?? COLOR_PALETTES[0]!;
-      return { label, colors: [pal.accentSoft, theme.card, theme.bg] as [string, string, string] };
+      const resolved = accentFor(theme.mode, pal.id);
+      return { label, colors: [resolved.accentSoft, theme.card, theme.bg] as [string, string, string] };
     }),
     [theme],
   );
@@ -51,7 +53,7 @@ export function ShareCardModal({
 
   async function handleShare() {
     const quote = lyricLine ? `\n«${normalizePersian(lyricLine)}»\n` : '\n';
-    const message = `${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}${quote}در Kanzhe Radio بشنو:\nkanzhe://track/${track.id}`;
+    const message = `${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}${quote}در Radio Kanzhe بشنو:\nkanzhe://track/${track.id}`;
     await Share.share({ message }).catch(() => {});
   }
 
@@ -60,13 +62,19 @@ export function ShareCardModal({
       <View style={[styles.backdrop, directionStyle(isRTL)]}>
         <View style={styles.sheet}>
           <View style={styles.topRow}>
-            <Pressable onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Pressable
+              onPress={onClose}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel={m.close}
+              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
               <Ionicons name="close" size={22} color={theme.fg} />
             </Pressable>
             <Text style={styles.sheetTitle}>
               {lang === 'fa' ? 'کارت استوری اشتراک‌گذاری' : 'Share Story Card'}
             </Text>
-            <View style={{ width: 22 }} />
+            <View style={{ width: 44 }} />
           </View>
 
           <LinearGradient colors={palette.colors} style={styles.card}>
@@ -84,7 +92,7 @@ export function ShareCardModal({
             </Text>
             <View style={styles.brandRow}>
               <Ionicons name="musical-notes" size={14} color={theme.accent} />
-              <Text style={styles.brandText}>Kanzhe Radio</Text>
+              <Text style={styles.brandText}>Radio Kanzhe</Text>
             </View>
           </LinearGradient>
 
@@ -102,7 +110,7 @@ export function ShareCardModal({
             ))}
           </View>
 
-          <Pressable onPress={() => void handleShare()} style={styles.shareBtn}>
+          <Pressable onPress={() => void handleShare()} style={styles.shareBtn} accessibilityRole="button">
             <Ionicons name="share-social-outline" size={18} color={theme.onAccent} />
             <Text style={styles.shareText}>
               {lang === 'fa' ? 'اشتراک‌گذاری لینک و متن' : 'Share track & lyric'}

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '../ui/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { EngineTrack, Track } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl } from '../config';
@@ -46,6 +46,7 @@ export interface LibraryScreenProps {
   /** Server-built public rails (charts, genres, moods). */
   curated?: Array<{ id: string; title: string; coverUrl: string | null; trackCount: number }>;
   likedIds: string[];
+  likedSnapshot?: Track[];
   tracks: Track[];
   pins: LocalPin[];
   queue: EngineTrack[];
@@ -56,6 +57,7 @@ export interface LibraryScreenProps {
   deferredCount: number;
   onPlayPlaylist: (playlist: Playlist) => void;
   onPlayTrack: (track: Track, list?: Track[]) => void;
+  onQueueTrack?: (track: Track) => void;
   onPlayQueueIndex: (index: number) => void;
   onTogglePin: (track: Track) => void;
   onReplayDeferred: () => void;
@@ -67,8 +69,8 @@ export interface LibraryScreenProps {
   /** Opens the album sheet; the archive groups by album title. */
   onOpenAlbum?: (artistName: string, albumTitle: string) => void;
   onCreateBlend?: (targetUser: string) => void;
-  onCreatePlaylist?: (name: string) => Promise<void>;
-  onImportPlaylistUrl?: (url: string) => Promise<void>;
+  onCreatePlaylist?: (name: string) => Promise<boolean>;
+  onImportPlaylistUrl?: (url: string) => Promise<boolean>;
   onDownloadPlaylist?: (playlist: Playlist) => void;
 }
 
@@ -153,7 +155,6 @@ const createStyles = (theme: Theme) =>
       paddingVertical: SPACE.sm,
       color: theme.fg,
       ...typeStyle(TYPE.body),
-      textAlign: 'left',
     },
     accentBtn: {
       minHeight: TOUCH_TARGET,
@@ -210,6 +211,7 @@ export function LibraryScreen({
   curated,
   onOpenAlbum,
   likedIds,
+  likedSnapshot,
   tracks,
   pins,
   queue,
@@ -220,6 +222,7 @@ export function LibraryScreen({
   deferredCount,
   onPlayPlaylist,
   onPlayTrack,
+  onQueueTrack,
   onPlayQueueIndex,
   onTogglePin,
   onReplayDeferred,
@@ -242,6 +245,8 @@ export function LibraryScreen({
   /** Server-side count: the page holds 60, the archive holds hundreds. */
   const [albumTotal, setAlbumTotal] = useState(0);
   const [albumsLoading, setAlbumsLoading] = useState(false);
+  const [albumsLoadingMore, setAlbumsLoadingMore] = useState(false);
+  const [albumBusyKey, setAlbumBusyKey] = useState<string | null>(null);
   const { width: winWidth } = useWindowDimensions();
   const albumTile = Math.floor((winWidth - GUTTER * 2 - SPACE.md) / 2);
   const [newPlaylistName, setNewPlaylistName] = useState('');
@@ -252,7 +257,18 @@ export function LibraryScreen({
   const [directFiles, setDirectFiles] = useState<DirectDownloadEntry[]>([]);
   // O(1) membership instead of `likedIds.includes` per row on every render.
   const likedSet = useMemo(() => new Set(likedIds), [likedIds]);
-  const likedTracks = useMemo(() => tracks.filter((t) => likedSet.has(t.id)), [tracks, likedSet]);
+  const likedTracks = useMemo(() => {
+    // Prefer the account likes snapshot so a cold offline library does not depend
+    // on the catalogue page having loaded; merge catalogue rows for older ids.
+    const seen = new Set<string>();
+    const out: Track[] = [];
+    for (const t of [...(likedSnapshot ?? []), ...tracks]) {
+      if (!likedSet.has(t.id) || seen.has(t.id)) continue;
+      seen.add(t.id);
+      out.push(t);
+    }
+    return out;
+  }, [likedSnapshot, tracks, likedSet]);
   const pinIds = useMemo(() => new Set(pins.map((p) => p.id)), [pins]);
   // A download exists on the device whether or not its row is on the catalogue
   // page this screen happened to load; filtering the page hid pinned tracks that
@@ -316,6 +332,55 @@ export function LibraryScreen({
     }
   }, [sub, albums.length]);
 
+  async function fetchAlbumTracks(a: LibraryAlbum): Promise<Track[]> {
+    try {
+      const qs = new URLSearchParams({ title: a.albumTitle, artist: a.artistName });
+      const res = await fetch(apiUrl(`/api/v1/albums/detail?${qs.toString()}`));
+      if (!res.ok) return [];
+      const d = (await res.json()) as { tracks?: Track[] };
+      return Array.isArray(d.tracks) ? d.tracks : [];
+    } catch { return []; }
+  }
+
+  async function playAlbum(a: LibraryAlbum) {
+    const key = `${a.artistName}|${a.albumTitle}`;
+    if (albumBusyKey) return;
+    setAlbumBusyKey(key);
+    const list = await fetchAlbumTracks(a);
+    setAlbumBusyKey(null);
+    if (list.length > 0) onPlayTrack(list[0]!, list);
+  }
+
+  async function queueAlbum(a: LibraryAlbum) {
+    const key = `${a.artistName}|${a.albumTitle}`;
+    if (albumBusyKey || !onQueueTrack) return;
+    setAlbumBusyKey(key);
+    const list = await fetchAlbumTracks(a);
+    setAlbumBusyKey(null);
+    for (const track of list) onQueueTrack(track);
+  }
+
+  async function loadMoreAlbums() {
+    if (albumsLoadingMore || albums.length >= albumTotal) return;
+    setAlbumsLoadingMore(true);
+    try {
+      const res = await fetch(apiUrl(`/api/v1/albums?limit=100&offset=${albums.length}`));
+      const d = (await res.json().catch(() => ({}))) as {
+        albums?: LibraryAlbum[];
+        total?: number;
+      };
+      if (Array.isArray(d.albums) && d.albums.length > 0) {
+        setAlbums((prev) => {
+          const seen = new Set(prev.map((a) => `${a.albumTitle}\u0000${a.artistName}`));
+          return [...prev, ...d.albums!.filter((a) => !seen.has(`${a.albumTitle}\u0000${a.artistName}`))];
+        });
+      }
+      if (typeof d.total === 'number') setAlbumTotal(d.total);
+    } catch { /* keep the loaded page */ } finally {
+      setAlbumsLoadingMore(false);
+    }
+  }
+
   /** Personal sections live in the first cluster, catalogue sections in the second. */
   const personalTabs: Array<{ key: LibrarySubTab; label: string }> = [
     { key: 'playlists', label: `${m.subPlaylists} ${num(playlists.length)}` },
@@ -377,6 +442,26 @@ export function LibraryScreen({
                 <Text numberOfLines={1} style={[styles.albumMeta, { textAlign: alignStart }]}>
                   {text(a.artistName)} · {num(a.trackCount)}
                 </Text>
+                <View style={{ flexDirection: rowDir, gap: SPACE.sm, alignItems: 'center' }}>
+                  <Pressable
+                    onPress={(e) => { e.stopPropagation(); void playAlbum(a); }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${lang === 'fa' ? 'پخش آلبوم' : 'Play album'}: ${text(a.albumTitle)}`}
+                    hitSlop={8}
+                  >
+                    <Ionicons name="play-circle" size={26} color={theme.accent} />
+                  </Pressable>
+                  {onQueueTrack && (
+                    <Pressable
+                      onPress={(e) => { e.stopPropagation(); void queueAlbum(a); }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${lang === 'fa' ? 'افزودن آلبوم به صف' : 'Queue album'}: ${text(a.albumTitle)}`}
+                      hitSlop={8}
+                    >
+                      <Ionicons name="add-circle-outline" size={24} color={theme.muted} />
+                    </Pressable>
+                  )}
+                </View>
               </PressableScale>
             ))}
           </View>
@@ -639,7 +724,7 @@ export function LibraryScreen({
                       onPress={() => {
                         const title = newPlaylistName.trim();
                         if (!title) return;
-                        void onCreatePlaylist(title).then(() => setNewPlaylistName(''));
+                        void onCreatePlaylist(title).then((ok) => { if (ok) setNewPlaylistName(''); });
                       }}
                       style={styles.accentBtn}
                       accessibilityRole="button"
@@ -667,7 +752,7 @@ export function LibraryScreen({
                         if (!u || importingUrl) return;
                         setImportingUrl(true);
                         void onImportPlaylistUrl(u)
-                          .then(() => setImportUrl(''))
+                          .then((ok) => { if (ok) setImportUrl(''); })
                           .finally(() => setImportingUrl(false));
                       }}
                       style={styles.outlineAccentBtn}
@@ -837,9 +922,28 @@ export function LibraryScreen({
     <EmptyState icon="list-outline" title={m.emptyQueue} hint={m.subQueue} />
   ) : null;
 
-  const listFooter = sub === 'playlists' && playlists.length === 0 ? (
-    <EmptyState icon="musical-notes-outline" title={m.emptyPlaylists} hint={m.newPlaylistPh} />
-  ) : null;
+  const listFooter = (
+    <>
+      {sub === 'playlists' && playlists.length === 0 ? (
+        <EmptyState icon="musical-notes-outline" title={m.emptyPlaylists} hint={m.newPlaylistPh} />
+      ) : null}
+      {sub === 'albums' && albums.length > 0 && albums.length < albumTotal ? (
+        <Pressable
+          disabled={albumsLoadingMore}
+          onPress={() => void loadMoreAlbums()}
+          style={[styles.outlineAccentBtn, { alignSelf: 'center', marginTop: SPACE.md }]}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: albumsLoadingMore }}
+        >
+          <Text style={styles.outlineAccentText}>
+            {albumsLoadingMore
+              ? (lang === 'fa' ? 'در حال بارگذاری…' : 'Loading…')
+              : `${lang === 'fa' ? 'بارگذاری آلبوم‌های بیشتر' : 'Load more albums'} (${num(albumTotal - albums.length)})`}
+          </Text>
+        </Pressable>
+      ) : null}
+    </>
+  );
 
   return (
     <FlatList

@@ -12,6 +12,9 @@ datasource db {
 model User {
   id                   String                @id @default(uuid())
   email                String                @unique
+  /** Verified mobile number in E.164 (+989xxxxxxxxx); login by SMS code proves ownership. */
+  phone                String?               @unique
+  phoneVerifiedAt      DateTime?
   username             String?               @unique
   googleId             String?               @unique
   githubId             String?               @unique
@@ -30,6 +33,8 @@ model User {
    * on read. Older rows written before encryption stay plaintext until rewrite.
    */
   totpSecret           String?
+  totpPendingSecret    String?
+  totpPendingExpiresAt DateTime?
   totpEnabled          Boolean               @default(false)
   /// Absolute TOTP time step last accepted for this account (replay guard).
   totpLastStep         Int?
@@ -177,6 +182,20 @@ model Track {
   source            String           @default("LOCAL")
   sourceId          String?          @unique
   /**
+   * Content-addressed archive object for this track's audio bytes. Null until
+   * the storage pipeline ingests the file; `url`/`streamUrl` stay the public
+   * fallback so existing rows and clients keep working.
+   */
+  mediaObjectId     String?
+  mediaObject       MediaObject?     @relation("TrackAudio", fields: [mediaObjectId], references: [id], onDelete: SetNull)
+  /**
+   * Cover archive object (kind='cover'). Null until the cover pipeline uploads
+   * the mirrored image; `coverUrl` stays the public fallback so rows without a
+   * verified cover replica keep serving from the API origin.
+   */
+  coverMediaObjectId String?
+  coverMediaObject   MediaObject?    @relation("TrackCover", fields: [coverMediaObjectId], references: [id], onDelete: SetNull)
+  /**
    * International Standard Recording Code, when upstream metadata provides it.
    */
   isrc              String?
@@ -254,6 +273,8 @@ model Track {
   @@index([coverCheckedAt])
   @@index([lyricsCheckedAt])
   @@index([warmCheckedAt])
+  @@index([mediaObjectId])
+  @@index([coverMediaObjectId])
 }
 
 /**
@@ -270,10 +291,14 @@ model TrackVariant {
   bitrate   Int      @default(320)
   format    String   @default("mp3")
   source    String   @default("LOCAL")
+  /** Content-addressed archive object for this variant's bytes (nullable). */
+  mediaObjectId String?
+  mediaObject   MediaObject? @relation(fields: [mediaObjectId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
 
   @@unique([trackId, url])
   @@index([trackId, bitrate])
+  @@index([mediaObjectId])
 }
 
 model Room {
@@ -647,8 +672,9 @@ model Profile {
   // migration 20261101000000_hardening; Prisma's schema language cannot express
   // a WHERE clause on an index.
 
+  // The unique composite starts with userId, so it already serves lookups by
+  // userId; the separate @@index([userId]) was a duplicate btree.
   @@unique([userId, name])
-  @@index([userId])
 }
 
 /**
@@ -807,9 +833,30 @@ model ScheduledJob {
   nextRunAt       DateTime?
   lastStatus      String?
   lastMessage     String?
+  lastOperationId String?
   createdAt       DateTime  @default(now())
 
   @@index([enabled, nextRunAt])
+}
+
+/// A trackable background operation (currently manual/scheduled job runs).
+/// The id is returned to the admin UI/API so progress and outcome can be read
+/// back later instead of relying on one synchronous response.
+model AdminOperation {
+  id          String   @id @default(uuid())
+  kind        String
+  resourceId  String?
+  status      String   @default("RUNNING") // RUNNING | SUCCEEDED | FAILED
+  progress    Int      @default(0)
+  total       Int?
+  message     String?
+  result      Json?
+  requestedBy String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([resourceId, createdAt])
 }
 
 /// Outbound Last.fm scrobble queue. A row is created only when a *real* play
@@ -955,6 +1002,75 @@ model StreamResolution {
   @@index([expiresAt])
 }
 
+/// Content-addressed media object: one row per unique byte content (sha256).
+/// The public URL is never stored here — it is derived from a replica's key
+/// plus the configured base, so a domain move never rewrites stored rows.
+model MediaObject {
+  id             String   @id @default(uuid())
+  sha256         String   @unique
+  /// Postgres bigint: a single upload.am file can be up to 5 GiB (> int4).
+  sizeBytes      BigInt
+  mimeType       String
+  /// audio | cover | backup | artifact
+  kind           String   @default("audio")
+  /// File extension without the dot (mp3, m4a, flac, jpg …).
+  ext            String
+  bitrate        Int?
+  durationMs     Int?
+  /// Set when this object is a derivative (128/192 transcode) of another one.
+  sourceObjectId String?
+  sourceObject   MediaObject?  @relation("MediaDerivative", fields: [sourceObjectId], references: [id], onDelete: SetNull)
+  derivatives    MediaObject[] @relation("MediaDerivative")
+  replicas       MediaReplica[]
+  tracks         Track[]        @relation("TrackAudio")
+  coverTracks    Track[]        @relation("TrackCover")
+  variants       TrackVariant[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+/// One copy of a MediaObject on one storage backend (hot FTP, master S3, cold
+/// upload.am …). A replica becomes READY only after its upload was verified —
+/// an interrupted upload stays PENDING/UPLOADING/FAILED and is never served.
+model MediaReplica {
+  id            String    @id @default(uuid())
+  objectId      String
+  object        MediaObject @relation(fields: [objectId], references: [id], onDelete: Cascade)
+  /// local | ftp-hot | s3-master | arvan | uploadam
+  backend       String
+  bucket        String    @default("")
+  key           String
+  /// PENDING | UPLOADING | READY | FAILED | RETIRED
+  status        String    @default("PENDING")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  lastError     String?
+  leaseUntil    DateTime?
+  verifiedAt    DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([backend, bucket, key])
+  @@index([objectId, status])
+  @@index([status, nextAttemptAt])
+}
+
+/// Daily bandwidth meter per route group (docs/STORAGE-CDN-PLAN-FA.md Phase 5).
+/// Lets the admin panel prove audio bytes stopped flowing through the Iran
+/// origin after the Hot bridge; only filled when MEDIA_BANDWIDTH_METER is on.
+model BandwidthSample {
+  /// UTC day, YYYY-MM-DD
+  day      String
+  /// stream | media | covers | downloads
+  route    String
+  bytes    BigInt   @default(0)
+  requests Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@id([day, route])
+  @@index([day])
+}
+
 /**
  * Alternative spellings for an artist (Persian/Latin/Finglish/Arabic ی-ک) used
  * for identity resolution and search. Lookup key is `normalized` (see
@@ -984,4 +1100,20 @@ model TrackCredit {
 
   @@index([trackId])
   @@index([role, name])
+}
+
+/** One live SMS one-time code per phone+purpose (see phone-otp.ts). */
+model PhoneOtp {
+  id        String   @id @default(cuid())
+  /// E.164 number the code was sent to.
+  phone     String
+  /// `auth` (login/register) or `link` (attach a number to a signed-in account).
+  purpose   String   @default("auth")
+  /// HMAC of the six digits; the plaintext never touches the database.
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@index([phone, purpose, createdAt])
 }

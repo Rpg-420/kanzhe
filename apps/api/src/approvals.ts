@@ -112,7 +112,18 @@ export async function registerApprovalRoutes(app: FastifyInstance) {
     // here locked every non-superadmin (an editor holds `config:read`) out of the
     // action list while `write` still implies `read` for the deciders.
     if (!(await requirePermission(req, APPROVAL_MODULE, 'read'))) return reply.code(403).send({ error: 'unauthorized' });
-    const query = (req.query ?? {}) as { status?: unknown; limit?: unknown; offset?: unknown };
+    const query = (req.query ?? {}) as { status?: unknown; limit?: unknown; offset?: unknown; id?: unknown };
+    if (typeof query.id === 'string' && query.id.trim()) {
+      const row = await prisma.approval.findUnique({ where: { id: query.id.trim() } });
+      return {
+        approvals: row ? [row] : [],
+        status: row?.status ?? parseApprovalStatus(query.status),
+        total: row ? 1 : 0,
+        limit: 1,
+        offset: 0,
+        selectedId: query.id.trim(),
+      };
+    }
     const status = parseApprovalStatus(query.status);
     const { take, skip } = approvalPage(query);
     const [approvals, total] = await Promise.all([

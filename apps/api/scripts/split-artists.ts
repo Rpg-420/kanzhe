@@ -28,6 +28,11 @@ async function artistIdFor(name: string): Promise<string | null> {
     artistCache.set(key, found.id);
     return found.id;
   }
+  if (!apply) {
+    const planned = `planned:${key}`;
+    artistCache.set(key, planned);
+    return planned;
+  }
   const base = slugify(name, 'artist');
   let slug = base;
   for (let i = 2; i < 60; i += 1) {

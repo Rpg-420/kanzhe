@@ -68,7 +68,8 @@ test('network failures and unusable bodies never throw', async () => {
 
   const garbage = createApiClient({ baseUrl: '', fetchImpl: stubFetch({ body: '<html>not json</html>' }) });
   const result = await garbage.get<{ tracks: unknown[] }>('/tracks');
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'Invalid JSON response');
   assert.equal(result.data, null);
 
   // Headers arrived, then the connection died mid-body: text() rejects.

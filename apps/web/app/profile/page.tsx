@@ -1,6 +1,6 @@
 'use client';
 
-/** Public profile & insights — family profiles, follows, release radar, all from real tables. */
+/** Public profile & insights - family profiles, follows, release radar, all from real tables. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { formatDuration, type Track } from '@jamiomusic/core';
@@ -19,8 +19,10 @@ import { LocaleToggle, useLocale } from '../i18n';
 import { EqualizerBars, IconBell, IconCheck, IconDownload, IconMedal, IconPin, IconPlay, IconStar } from '../components/Icons';
 import { usePlayer } from '../player';
 import { api } from '../api';
+import { clearPrivateServiceWorkerCaches } from '../sw-client';
 import { openAuthHome, storageGet, storageRemove, storageSet } from '../storage';
 import { ExportCard } from './export-card';
+import type { SavedAudio } from '../offline-audio';
 import { LastfmCard } from './lastfm-card';
 
 type Profile = {
@@ -32,7 +34,7 @@ type Profile = {
 };
 
 /** A track the service worker cached for offline playback (`jm_pins`). */
-type OfflinePin = { id: string; title: string; url: string };
+type OfflinePin = SavedAudio;
 
 type PlaylistRole = 'owner' | 'editor' | 'viewer';
 
@@ -155,6 +157,7 @@ export default function ProfilePage() {
 
     // An expired session is a signed-out state, not a broken page.
     if (meR && meR.status === 401) {
+      clearPrivateServiceWorkerCaches();
       storageRemove('jm_token');
       setToken(null);
       setSignedOut(true);
@@ -224,7 +227,7 @@ export default function ProfilePage() {
   }, [authReady, token, signedOut, load]);
 
   /** Offline pins live in localStorage and the service-worker cache, so they
-   *  need no network call — read them on mount and after the tab regains focus
+   *  need no network call - read them on mount and after the tab regains focus
    *  (another surface may have pinned something while we were away). */
   useEffect(() => {
     const readPins = () => {
@@ -249,7 +252,7 @@ export default function ProfilePage() {
     try {
       storageSet('jm_pins', JSON.stringify(next));
     } catch {
-      /* storage blocked — the cache entry is still dropped below */
+      /* storage blocked - the cache entry is still dropped below */
     }
     navigator.serviceWorker?.controller?.postMessage({ type: 'jm-unpin', url });
   };
@@ -292,7 +295,7 @@ export default function ProfilePage() {
 
   /**
    * Change password. The API keeps this session and revokes every other one, so
-   * a leaked token stops working — it answers 401 when the current password is
+   * a leaked token stops working - it answers 401 when the current password is
    * wrong (a 400 carries its own Persian reason, e.g. too short).
    */
   const changePassword = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -319,6 +322,7 @@ export default function ProfilePage() {
     if (!window.confirm(tr('logoutAllConfirm'))) return;
     const res = await api.post('/auth/logout-all');
     if (!res.ok) { setSecMsg(res.error ?? tr('msgGenericError')); return; }
+    clearPrivateServiceWorkerCaches();
     storageRemove('jm_token');
     setToken(null);
     // The player stops pushing DeviceSync once the token is gone.
@@ -346,7 +350,7 @@ export default function ProfilePage() {
   };
 
   const deleteProfile = async (id: string) => {
-    // Deleting a family profile drops its likes and history — confirm first, the
+    // Deleting a family profile drops its likes and history - confirm first, the
     // row is gone with no undo.
     const name = profiles.find((p) => p.id === id)?.name ?? '';
     if (!window.confirm(tr('profileDeleteConfirm', { name }))) return;
@@ -454,7 +458,7 @@ export default function ProfilePage() {
         >
           {tr('login')}
         </button>
-        {/* The account cards still render signed out — their own copy says what
+        {/* The account cards still render signed out - their own copy says what
             a signed-out visitor sees instead of a button that can only 401. */}
         <ExportCard signedIn={false} />
         <LastfmCard signedIn={false} />
@@ -491,7 +495,7 @@ export default function ProfilePage() {
             <div style={{
               width: 60,
               height: 60,
-              borderRadius: 18,
+              borderRadius: 16,
               background: 'var(--accent)',
               color: 'var(--on-accent)',
               display: 'flex',
@@ -642,7 +646,7 @@ export default function ProfilePage() {
               <button
                 onClick={() => switchProfile(p.id)}
                 aria-pressed={p.id === activeProfile}
-                aria-label={`${p.name} — ${tr('activateProfile')}`}
+                aria-label={`${p.name} · ${tr('activateProfile')}`}
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -743,7 +747,7 @@ export default function ProfilePage() {
         <ul style={{ listStyle: 'none', padding: 0 }}>
           {notifs.map((n) => (
             <li key={n.trackId} style={listRow}>
-              <b>{n.artistName}</b> — {n.title}
+              <b>{n.artistName}</b> · {n.title}
               <span style={{ ...mutedText, fontSize: 12, marginInlineStart: 8 }}>{date(n.at)}</span>
             </li>
           ))}
@@ -803,6 +807,14 @@ export default function ProfilePage() {
                 <span className="jm-row-title">{p.title || p.url}</span>
                 <span className="jm-row-sub">{tr('savedOnDevice')}</span>
               </div>
+              <button
+                type="button"
+                className="jm-ctl"
+                aria-label={`${tr('play')}: ${p.title || p.url}`}
+                onClick={() => player.playTrack(p.track ?? { id: p.id, title: p.title, artistName: '', streamUrl: p.url, duration: 0, coverUrl: '' })}
+              >
+                <IconPlay size={15} /> {tr('play')}
+              </button>
               <button
                 type="button"
                 className="jm-ctl jm-ctl-icon"

@@ -9,7 +9,8 @@
    Rules that keep it coherent:
    · one spacing scale (4 / 8 / 12 / 16 / 20 / 28 / 40)
    · one radius scale (8 controls, 12 rows, 16 cards, 999 pills)
-   · one type scale (11 label · 12.5 meta · 13.5 body · 16 title · 26 metric)
+   · one type scale: --adm-fs-xs 11 (labels) · -sm 12 (meta) · -md 13 (body)
+     · -lg 15 (titles) · -xl 22 (page title) · -2xl 26 (metric)
    · colour only encodes state — never decoration
    ══════════════════════════════════════════════════════════════════════════ */
 
@@ -18,6 +19,12 @@
   --adm-gap: 4px;
   --adm-pad: 28px;
   --adm-row: 40px;
+  --adm-fs-xs: 11px;
+  --adm-fs-sm: 12px;
+  --adm-fs-md: 13px;
+  --adm-fs-lg: 15px;
+  --adm-fs-xl: 22px;
+  --adm-fs-2xl: 26px;
   min-height: 100dvh;
   display: grid;
   grid-template-columns: var(--adm-rail) minmax(0, 1fr);
@@ -59,13 +66,13 @@
   display: grid;
   place-items: center;
   font-weight: 800;
-  font-size: 15px;
+  font-size: var(--adm-fs-lg);
   flex-shrink: 0;
 }
 
 .adm-brand-text { display: grid; gap: 1px; min-width: 0; }
-.adm-brand-title { font-size: 14px; font-weight: 800; }
-.adm-brand-sub { font-size: 11px; color: var(--muted); }
+.adm-brand-title { font-size: var(--adm-fs-lg); font-weight: 800; }
+.adm-brand-sub { font-size: var(--adm-fs-xs); color: var(--muted); }
 
 .adm-rail-scroll {
   flex: 1;
@@ -85,7 +92,7 @@
   gap: 8px;
   padding: 0 10px;
   margin: 0 0 6px;
-  font-size: 11px;
+  font-size: var(--adm-fs-xs);
   font-weight: 700;
   color: var(--muted);
 }
@@ -108,7 +115,7 @@
   padding: 0 10px;
   border-radius: 10px;
   color: var(--fg);
-  font-size: 13.5px;
+  font-size: var(--adm-fs-md);
   font-weight: 500;
   text-decoration: none;
   transition: background 0.14s ease, color 0.14s ease;
@@ -148,7 +155,30 @@
 .adm-nav-link:hover .adm-nav-icon { color: var(--fg); }
 .adm-nav-link[aria-current='page'] .adm-nav-icon { color: var(--accent); }
 
-.adm-nav-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-nav-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+
+.adm-nav-count {
+  margin-inline-start: auto;
+  min-width: 20px;
+  height: 18px;
+  padding-inline: 8px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--adm-fs-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--danger-fg, var(--danger));
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
+.adm-nav-count[data-tone='warn'] {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+}
 
 .adm-rail-foot {
   border-top: 1px solid var(--border);
@@ -164,7 +194,7 @@
   gap: 8px;
   padding: 8px 10px;
   border-radius: 10px;
-  font-size: 12px;
+  font-size: var(--adm-fs-sm);
   color: var(--muted);
   background: color-mix(in srgb, var(--fg) 4%, transparent);
 }
@@ -203,12 +233,12 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--adm-fs-sm);
   color: var(--muted);
 }
 .adm-crumbs a { color: var(--muted); text-decoration: none; }
 .adm-crumbs a:hover { color: var(--fg); }
-.adm-crumbs strong { color: var(--fg); font-size: 15px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adm-crumbs strong { color: var(--fg); font-size: var(--adm-fs-lg); font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .adm-topbar-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; }
 
@@ -233,7 +263,7 @@
   background: color-mix(in srgb, var(--fg) 4%, transparent);
   color: var(--fg);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--adm-fs-md);
   font-weight: 600;
   cursor: pointer;
   text-decoration: none;
@@ -260,7 +290,7 @@
   color: var(--danger-fg, var(--danger));
 }
 
-.adm-btn[data-size='sm'] { min-height: 30px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+.adm-btn[data-size='sm'] { min-height: 30px; padding: 0 10px; font-size: var(--adm-fs-sm); border-radius: 8px; }
 
 .adm-btn[data-busy='true'] { position: relative; color: transparent; }
 .adm-btn[data-busy='true']::after {
@@ -287,8 +317,8 @@
   flex-wrap: wrap;
   margin-bottom: 20px;
 }
-.adm-page-title { margin: 0; font-size: 22px; font-weight: 800; }
-.adm-page-desc { margin: 6px 0 0; font-size: 13px; color: var(--muted); max-width: 68ch; line-height: 1.6; }
+.adm-page-title { margin: 0; font-size: var(--adm-fs-xl); font-weight: 800; }
+.adm-page-desc { margin: 6px 0 0; font-size: var(--adm-fs-md); color: var(--muted); max-width: 68ch; line-height: 1.6; }
 .adm-page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* ── cards ─────────────────────────────────────────────────────────────── */
@@ -309,8 +339,8 @@
   flex-wrap: wrap;
   margin-bottom: 14px;
 }
-.adm-card-title { margin: 0; font-size: 15px; font-weight: 750; display: flex; align-items: center; gap: 8px; }
-.adm-card-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+.adm-card-title { margin: 0; font-size: var(--adm-fs-lg); font-weight: 750; display: flex; align-items: center; gap: 8px; }
+.adm-card-sub { margin: 4px 0 0; font-size: var(--adm-fs-sm); color: var(--muted); }
 .adm-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .adm-kpis {
@@ -331,9 +361,9 @@
   transition: border-color 0.14s ease, transform 0.14s ease;
 }
 a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); transform: translateY(-1px); }
-.adm-kpi-label { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
-.adm-kpi-value { font-size: 26px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.adm-kpi-hint { font-size: 11.5px; color: var(--muted); }
+.adm-kpi-label { font-size: var(--adm-fs-xs); color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.adm-kpi-value { font-size: var(--adm-fs-2xl); font-weight: 800; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.adm-kpi-hint { font-size: var(--adm-fs-xs); color: var(--muted); }
 .adm-kpi[data-tone='bad'] .adm-kpi-value { color: var(--danger-fg, var(--danger)); }
 .adm-kpi[data-tone='warn'] .adm-kpi-value { color: var(--warning); }
 
@@ -347,13 +377,13 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   background: var(--bg);
   margin-inline: -4px;
 }
-.adm-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.adm-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--adm-fs-md); }
 .adm-table thead th {
   position: sticky;
   top: 0;
   z-index: 1;
   text-align: start;
-  font-size: 11px;
+  font-size: var(--adm-fs-xs);
   font-weight: 700;
   color: var(--muted);
   background: color-mix(in srgb, var(--card) 92%, var(--bg));
@@ -370,7 +400,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
 .adm-table tbody tr:hover td { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 .adm-table tbody tr:last-child td { border-bottom: 0; }
 .adm-table .adm-num { font-variant-numeric: tabular-nums; }
-.adm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; direction: ltr; }
+.adm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--adm-fs-sm); direction: ltr; }
 
 /* ── badges ────────────────────────────────────────────────────────────── */
 
@@ -380,7 +410,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   gap: 5px;
   padding: 2px 9px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: var(--adm-fs-xs);
   font-weight: 650;
   border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
   background: color-mix(in srgb, var(--fg) 6%, transparent);
@@ -394,19 +424,19 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
 /* ── forms ─────────────────────────────────────────────────────────────── */
 
 .adm-field { display: grid; gap: 5px; min-width: 0; }
-.adm-label { font-size: 12px; font-weight: 650; color: var(--muted); }
+.adm-label { font-size: var(--adm-fs-sm); font-weight: 650; color: var(--muted); }
 .adm-input,
 .adm-select,
 .adm-textarea {
   width: 100%;
-  min-height: 38px;
-  padding: 7px 11px;
+  min-height: 44px;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--fg);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--adm-fs-md);
 }
 .adm-input:focus-visible,
 .adm-select:focus-visible,
@@ -415,7 +445,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   outline-offset: 0;
   border-color: var(--accent);
 }
-.adm-hint { font-size: 11.5px; color: var(--muted); }
+.adm-hint { font-size: var(--adm-fs-xs); color: var(--muted); }
 .adm-inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
 /* ── states ────────────────────────────────────────────────────────────── */
@@ -428,10 +458,10 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   border: 1px dashed color-mix(in srgb, var(--border) 90%, transparent);
   border-radius: 12px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--adm-fs-md);
   text-align: center;
 }
-.adm-empty strong { color: var(--fg); font-size: 13.5px; }
+.adm-empty strong { color: var(--fg); font-size: var(--adm-fs-md); }
 
 .adm-skeleton {
   border-radius: 10px;
@@ -453,7 +483,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--card);
-  font-size: 13px;
+  font-size: var(--adm-fs-md);
   line-height: 1.6;
   margin-bottom: 14px;
 }
@@ -473,7 +503,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   background: color-mix(in srgb, var(--fg) 2%, transparent);
   color: var(--fg);
   text-decoration: none;
-  font-size: 13px;
+  font-size: var(--adm-fs-md);
 }
 .adm-list-item:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 
@@ -493,7 +523,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   background: var(--card);
   box-shadow: var(--shadow-card);
-  font-size: 13px;
+  font-size: var(--adm-fs-md);
   animation: adm-in 0.18s ease-out;
 }
 .adm-toast[data-tone='error'] {
@@ -543,7 +573,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 13px;
+  font-size: var(--adm-fs-md);
 }
 
 .adm-card table thead th {
@@ -579,7 +609,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
 .adm-kbd {
   margin-inline-start: auto;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--adm-fs-xs);
   padding: 1px 5px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -604,7 +634,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--adm-fs-sm);
   font-weight: 650;
   cursor: pointer;
 }
@@ -648,7 +678,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 11.5px;
+  font-size: var(--adm-fs-xs);
   font-weight: 800;
 }
 
@@ -663,7 +693,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
 
 .adm-identity-sub {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--adm-fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -727,7 +757,7 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   padding: 8px 4px 0;
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--adm-fs-xs);
 }
 
 /* Touch screens: buttons, nav rows and fields grow to the 44px target. */
@@ -737,7 +767,8 @@ a.adm-kpi:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--bord
   .adm-nav-link,
   .adm-locale button,
   .adm-input,
-  .adm-select {
+  .adm-select,
+  .adm-textarea {
     min-height: 44px;
   }
 }

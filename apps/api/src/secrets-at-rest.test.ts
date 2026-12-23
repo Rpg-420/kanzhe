@@ -127,11 +127,12 @@ withDb('TOTP enrolment stores ciphertext and confirmation still accepts the code
   setKey(KEY);
   try {
     const secret = await setupTotp();
-    const row = await prisma.user.findUnique({ where: { id: userId }, select: { totpSecret: true } });
-    assert.ok(row?.totpSecret, 'the secret must be stored');
-    assert.ok(isSealed(row.totpSecret), 'the stored column must be an enc:v1 envelope');
-    assert.equal(row.totpSecret.includes(secret), false, 'the plaintext secret must not be recoverable from the column');
-    assert.equal(row.totpSecret.includes(KEY), false, 'the key must never be stored beside the value');
+    const row = await prisma.user.findUnique({ where: { id: userId }, select: { totpSecret: true, totpPendingSecret: true } });
+    assert.equal(row?.totpSecret, null, 'active factor stays unchanged until confirmation');
+    assert.ok(row?.totpPendingSecret, 'the pending secret must be stored');
+    assert.ok(isSealed(row.totpPendingSecret), 'the pending column must be an enc:v1 envelope');
+    assert.equal(row.totpPendingSecret.includes(secret), false, 'the plaintext secret must not be recoverable from the column');
+    assert.equal(row.totpPendingSecret.includes(KEY), false, 'the key must never be stored beside the value');
 
     const confirm = await app!.inject({
       method: 'POST',

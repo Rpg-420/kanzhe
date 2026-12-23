@@ -74,7 +74,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testMatch: /(smoke|hero|features|catalog-admin|hydration|routes)\.spec\.ts/,
+      testMatch: /(smoke|hero|features|catalog-admin|admin-state|hydration|routes)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], baseURL: CANONICAL_WEB_BASE },
     },
     // Selected only when a stack is present, so plain `npx playwright test`

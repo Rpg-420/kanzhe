@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>کانژه · آرشیو</title>
+<style>
+:root{
+  --bg:#0f0d0b; --panel:#17140f; --panel2:#1d1913; --line:#2a241c;
+  --text:#efe7da; --muted:#a49783; --accent:#e07a3f; --accent-dk:#b85f2b;
+  --ok:#7fa650;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:"Vazirmatn","IRANSans","Segoe UI",Tahoma,sans-serif;font-size:15px}
+body{padding-bottom:96px}
+h1,h2,h3{margin:0;font-weight:600}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input{font:inherit}
+a{color:inherit}
+::selection{background:var(--accent);color:#120d09}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#2a241c;border-radius:6px}
+
+header{display:flex;align-items:center;gap:18px;padding:18px 28px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(15,13,11,.94);backdrop-filter:blur(8px);z-index:20}
+.brand{display:flex;align-items:center;gap:10px}
+.brand .dot{width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px rgba(224,122,63,.12)}
+.brand b{font-size:17px;letter-spacing:.2px}
+.brand small{color:var(--muted);font-size:12px;margin-inline-start:6px}
+header .grow{flex:1}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:12px;color:var(--muted)}
+.chip b{color:var(--text);font-weight:600}
+
+.search{position:relative;flex:0 1 340px}
+.search input{width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 36px 9px 12px;color:var(--text);outline:none}
+.search input:focus{border-color:var(--accent-dk)}
+.search svg{position:absolute;right:11px;top:50%;transform:translateY(-50%);opacity:.5}
+.results{position:absolute;top:calc(100% + 6px);right:0;left:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;max-height:420px;overflow:auto;box-shadow:0 18px 40px rgba(0,0,0,.5);display:none;z-index:30}
+.results.open{display:block}
+.res-item{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid rgba(42,36,28,.6);cursor:pointer}
+.res-item:hover{background:var(--panel2)}
+.res-item img{width:38px;height:38px;border-radius:6px;object-fit:cover;background:var(--panel2)}
+.res-item .t{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.res-item .a{color:var(--muted);font-size:12px}
+.res-empty{padding:14px;color:var(--muted);font-size:13px}
+
+nav.tabs{display:flex;gap:6px;padding:14px 28px 0;border-bottom:1px solid var(--line);position:sticky;top:63px;background:var(--bg);z-index:15}
+nav.tabs button{padding:8px 14px;border-radius:8px 8px 0 0;color:var(--muted);font-size:13.5px;border:1px solid transparent;border-bottom:0}
+nav.tabs button.on{color:var(--text);background:var(--panel);border-color:var(--line)}
+
+main{padding:22px 28px}
+.section-head{display:flex;align-items:baseline;gap:12px;margin:6px 0 14px}
+.section-head h2{font-size:17px}
+.section-head span{color:var(--muted);font-size:12px}
+.rule{height:1px;background:var(--line);margin:26px 0}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:16px}
+.card{cursor:pointer}
+.card .art{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--panel2)}
+.card .art img{width:100%;height:100%;object-fit:cover;display:block}
+.card .art .play{position:absolute;left:8px;bottom:8px;width:34px;height:34px;border-radius:50%;background:var(--accent);color:#1a0d04;display:grid;place-items:center;opacity:0;transform:translateY(6px);transition:.18s}
+.card:hover .play{opacity:1;transform:none}
+.card:hover .art img{filter:brightness(.72)}
+.card .tt{margin-top:8px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .cc{color:var(--muted);font-size:11.5px;margin-top:2px}
+
+.pl-head{display:flex;gap:18px;align-items:flex-end;margin-bottom:18px}
+.pl-head .cover{width:150px;height:150px;border-radius:12px;object-fit:cover;background:var(--panel2)}
+.pl-head h2{font-size:24px}
+.pl-head .meta{color:var(--muted);font-size:12.5px;margin:6px 0 12px}
+.pl-actions{display:flex;gap:8px}
+.btn{border:1px solid var(--line);border-radius:9px;padding:8px 14px;font-size:13px;background:var(--panel);transition:.15s}
+.btn:hover{border-color:var(--accent-dk);color:#fff}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#1a0d04;font-weight:600}
+.btn.primary:hover{background:#ec8a50}
+
+table{width:100%;border-collapse:collapse}
+th{font-weight:500;font-size:11.5px;color:var(--muted);text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:7px 8px;border-bottom:1px solid rgba(42,36,28,.5);font-size:13px;vertical-align:middle}
+tr.track:hover td{background:rgba(29,25,19,.75)}
+tr.track.playing td{color:var(--accent)}
+.c-idx{color:var(--muted);width:34px}
+.c-dur{color:var(--muted);direction:ltr;text-align:left;white-space:nowrap;width:56px}
+.c-act{width:80px;text-align:left}
+.t-title{display:flex;gap:10px;align-items:center}
+.t-title img{width:36px;height:36px;border-radius:6px;object-fit:cover;background:var(--panel2)}
+.t-title .txt{min-width:0}
+.t-title .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
+.t-title .b{color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
+.tag{font-size:10.5px;border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--muted);margin-inline-start:6px}
+.tag.l{border-color:#4a3f2a;color:#d9b46f}
+.tag.d{border-color:#3a2a26;color:#c98a7a}
+.icon-btn{width:30px;height:30px;border-radius:8px;display:inline-grid;place-items:center;color:var(--muted)}
+.icon-btn:hover{background:var(--panel2);color:var(--text)}
+tr.track .play-i{color:var(--text)}
+.playable{opacity:.95}
+.no-play{opacity:.35;cursor:not-allowed}
+
+.empty{padding:40px 10px;color:var(--muted);font-size:13px;text-align:center}
+.two-col{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:26px}
+
+/* player */
+.player{position:fixed;bottom:0;right:0;left:0;background:rgba(23,20,15,.97);border-top:1px solid var(--line);backdrop-filter:blur(10px);z-index:50;display:flex;align-items:center;gap:14px;padding:10px 22px}
+.player .now{display:flex;gap:10px;align-items:center;min-width:0;flex:0 1 260px}
+.player .now img{width:44px;height:44px;border-radius:8px;object-fit:cover;background:var(--panel2)}
+.player .now .tx{min-width:0}
+.player .now .n{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
+.player .now .a{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
+.controls{display:flex;align-items:center;gap:6px}
+.controls button{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:var(--text)}
+.controls button:hover{background:var(--panel2)}
+.controls .main{width:42px;height:42px;background:var(--accent);color:#1a0d04}
+.controls .main:hover{background:#ec8a50}
+.seek{flex:1;display:flex;align-items:center;gap:10px;min-width:0}
+.seek .time{font-size:11px;color:var(--muted);direction:ltr;width:42px;text-align:center;flex:0 0 auto}
+.bar{height:4px;border-radius:3px;background:#2a241c;flex:1;position:relative;cursor:pointer}
+.bar i{position:absolute;right:0;top:0;bottom:0;background:var(--accent);border-radius:3px;display:block;width:0}
+.vol{display:flex;align-items:center;gap:6px;width:110px}
+.vol input{width:80px;accent-color:var(--accent)}
+.pl-dur{color:var(--muted);font-size:11.5px;direction:ltr}
+
+/* lyrics drawer */
+.drawer{position:fixed;top:0;bottom:0;left:0;width:min(420px,92vw);background:#12100d;border-right:1px solid var(--line);z-index:60;transform:translateX(-100%);transition:.25s;display:flex;flex-direction:column}
+.drawer.open{transform:none}
+.drawer .dh{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line)}
+.drawer .dh b{font-size:14px}
+.drawer .body{overflow:auto;padding:16px 22px;flex:1}
+.ly{line-height:2.1;color:var(--muted);font-size:14px}
+.ly.on{color:var(--text);font-weight:600}
+.ly .s{color:#5a4d3a;font-size:10.5px;direction:ltr;margin-inline-end:8px}
+.backdrop{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:55;display:none}
+.backdrop.open{display:block}
+footer{padding:26px 28px;color:#5f5546;font-size:11.5px;border-top:1px solid var(--line);margin-top:30px}
+@media(max-width:760px){
+  header{padding:12px 14px;gap:10px}.chips{display:none}main{padding:16px 14px}
+  .player{gap:8px;padding:8px 12px}.vol{display:none}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand"><span class="dot"></span><b>کانژه</b><small>آرشیو</small></div>
+  <div class="chips" id="chips"></div>
+  <div class="grow"></div>
+  <div class="search">
+    <input id="q" type="text" placeholder="جست‌وجوی ترک، هنرمند…" autocomplete="off">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    <div class="results" id="results"></div>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button data-tab="home" class="on">خانه</button>
+  <button data-tab="playlists">پلی‌لیست‌ها</button>
+  <button data-tab="artists">هنرمندان</button>
+</nav>
+
+<main id="main"></main>
+<footer id="foot"></footer>
+
+<div class="backdrop" id="backdrop"></div>
+<aside class="drawer" id="drawer">
+  <div class="dh"><b id="dtitle">متن آهنگ</b><button class="icon-btn" id="dclose" aria-label="بستن">✕</button></div>
+  <div class="body" id="dbody"></div>
+</aside>
+
+<div class="player" id="player">
+  <div class="now"><img id="pcover" alt=""><div class="tx"><div class="n" id="ptitle">—</div><div class="a" id="partist">برای پخش، ترک یا پلی‌لیستی را انتخاب کنید</div></div></div>
+  <div class="controls">
+    <button id="pprev" title="قبلی" aria-label="قبلی">⏮</button>
+    <button id="pplay" class="main" title="پخش/توقف" aria-label="پخش">▶</button>
+    <button id="pnext" title="بعدی" aria-label="بعدی">⏭</button>
+  </div>
+  <div class="seek"><span class="time" id="tcur">0:00</span><div class="bar" id="bar"><i id="barfill"></i></div><span class="time" id="tdur">0:00</span></div>
+  <div class="vol"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9h3l5-4v14l-5-4H4z"/></svg><input id="vol" type="range" min="0" max="1" step="0.01" value="0.9"></div>
+</div>
+<audio id="audio" preload="none"></audio>
+
+<script src="data.js"></script>
+<script>
+(() => {
+  const C = window.CATALOG;
+  const T = C.tracks, PL = C.playlists, AR = C.artists, LY = C.lyrics;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const fmt = s => { s = Math.max(0, Math.floor(s||0)); const m = Math.floor(s/60); return m + ':' + String(s%60).padStart(2,'0'); };
+  const cover = i => (T[i] && T[i].c) || '';
+  const face = i => { const c = cover(i); return c ? `<img src="${esc(c)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'">` : `<img alt="" style="visibility:hidden">`; };
+  const cdn = (t, q) => `https://s2-cdn.melodify.pw/serve/v1/track/${t.h}/${t.s}/track_${q}.mp3`;
+  const qs = (() => { const p = new URLSearchParams(); return p; })();
+
+  // ---------- state ----------
+  const S = { queue: [], pos: -1, view: 'home', pl: null, tab: 'home', lyricsOpen: false };
+
+  // ---------- header stats ----------
+  $('chips').innerHTML = [
+    ['ترک', C.stats.tracks.toLocaleString('fa-IR')],
+    ['هنرمند', C.stats.artists.toLocaleString('fa-IR')],
+    ['پلی‌لیست', C.stats.playlists.toLocaleString('fa-IR')],
+    ['لیریکس', (Object.keys(LY).length).toLocaleString('fa-IR')],
+    ['لینک پخش', C.stats.sigs.toLocaleString('fa-IR')],
+  ].map(([k, v]) => `<span class="chip"><b>${v}</b> ${k}</span>`).join('');
+
+  // ---------- tabs / router ----------
+  function setTab(tab) { S.tab = tab; document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab)); render(); }
+  document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.view = b.dataset.tab; S.pl = null; setTab(b.dataset.tab); });
+  $('dclose').onclick = () => closeDrawer();
+  $('backdrop').onclick = () => closeDrawer();
+
+  function show(view, data) { S.view = view; S.pl = data ?? null; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+
+  // ---------- render ----------
+  function render() {
+    const main = $('main');
+    if (S.view === 'playlist') return renderPlaylist(main);
+    if (S.view === 'artists') return renderArtists(main);
+    if (S.view === 'playlists') return renderPlaylists(main);
+    if (S.view === 'home') return renderHome(main);
+  }
+
+  function renderPlaylists() {
+    const list = PL.filter(p => p.tr.length && p.k !== 'chart');
+    const sort = (a, b) => b.tr.length - a.tr.length;
+    list.sort(sort);
+    $('main').innerHTML = `<div class="section-head"><h2>همه پلی‌لیست‌ها</h2><span>${list.length}</span></div><div class="grid">` +
+      list.slice(0, 600).map(p => card(p)).join('') + `</div>`;
+    bindCards();
+  }
+
+  function renderHome() {
+    const chips = ['chart', 'smart', 'curated', 'user'];
+    const names = { chart: 'چارت‌ها', smart: 'پلی‌لیست‌های هوشمند', curated: 'پلی‌لیست‌های سرویس', user: 'پلی‌لیست‌های کاربران' };
+    let html = '';
+    for (const k of chips) {
+      const list = PL.filter(p => p.k === k);
+      if (!list.length) continue;
+      html += `<div class="section-head"><h2>${names[k]}</h2><span>${list.length}</span></div><div class="grid">` +
+        list.slice(0, k === 'user' ? 12 : 60).map(p => card(p)).join('') + `</div><div class="rule"></div>`;
+    }
+    const topArtists = AR.slice(0, 12);
+    if (topArtists.length) {
+      html += `<div class="section-head"><h2>هنرمندان برتر</h2><span>${AR.length}</span></div><div class="grid">` +
+        topArtists.map(a => `<div class="card" data-artist="${esc(a.n)}"><div class="art">${a.img ? `<img src="${esc(a.img)}" loading="lazy" alt="">` : '<img alt="">'}</div><div class="tt">${esc(a.n)}</div><div class="cc">${a.t.length} ترک</div></div>`).join('') + `</div>`;
+    }
+    if (!html) html = `<div class="empty">هنوز داده‌ای توی کاتالوگ نیست.</div>`;
+    $('main').innerHTML = html;
+    bindCards();
+  }
+
+  function card(p) {
+    const img = p.c ? `<img src="${esc(p.c)}" loading="lazy" alt="">` : `<img alt="">`;
+    return `<div class="card" data-pl="${esc(p.id)}"><div class="art">${img}<button class="play" data-playpl="${esc(p.id)}" aria-label="پخش">▶</button></div><div class="tt">${esc(p.t)}</div><div class="cc">${p.tr.length} ترک${p.sub ? ' · ' + esc(p.sub) : ''}</div></div>`;
+  }
+
+  function bindCards() {
+    $('main').querySelectorAll('[data-pl]').forEach(el => el.onclick = (e) => {
+      if (e.target.closest('[data-playpl]')) { e.stopPropagation(); const p = PL.find(x => x.id === el.dataset.pl); playList(p); return; }
+      show('playlist', el.dataset.pl);
+    });
+    $('main').querySelectorAll('[data-artist]').forEach(el => el.onclick = () => {
+      const a = AR.find(x => x.n === el.dataset.artist);
+      if (a) playTracks(a.t.map(i => i));
+    });
+    $('main').querySelectorAll('.res-item').forEach(el => el.onclick = () => {
+      const i = +el.dataset.i; closeResults(); playOne(i);
+    });
+  }
+
+  function renderArtists() {
+    $('main').innerHTML = `<div class="section-head"><h2>هنرمندان</h2><span>${AR.length}</span></div><div class="grid">` +
+      AR.slice(0, 300).map(a => `<div class="card" data-artist="${esc(a.n)}"><div class="art">${a.img ? `<img src="${esc(a.img)}" loading="lazy" alt="">` : '<img alt="">'}</div><div class="tt">${esc(a.n)}</div><div class="cc">${a.t.length}${a.cnt > a.t.length ? ' از ' + a.cnt : ''} ترک</div></div>`).join('') + `</div>`;
+    bindCards();
+  }
+
+  function renderPlaylist() {
+    const p = PL.find(x => x.id === S.pl);
+    if (!p) return renderHome();
+    const total = p.tr.reduce((s, i) => s + (T[i]?.d || 0), 0);
+    let html = `<div class="pl-head">${p.c ? `<img class="cover" src="${esc(p.c)}" alt="">` : ''}<div><h2>${esc(p.t)}</h2><div class="meta">${p.tr.length} ترک · ${Math.round(total/60)} دقیقه${p.sub ? ' · ' + esc(p.sub) : ''}</div><div class="pl-actions"><button class="btn primary" id="playall">▶ پخش همه</button><button class="btn" id="shuffle">🔀 پخش تصادفی</button></div></div></div>`;
+    html += `<table><thead><tr><th class="c-idx">#</th><th>عنوان</th><th class="c-dur">مدت</th><th class="c-act"></th></tr></thead><tbody>` +
+      p.tr.map((i, n) => trackRow(i, n + 1)).join('') + `</tbody></table>`;
+    $('main').innerHTML = html;
+    $('playall').onclick = () => playList(p);
+    $('shuffle').onclick = () => playList(p, true);
+    bindRows();
+  }
+
+  function trackRow(i, n) {
+    const t = T[i]; if (!t) return '';
+    const playable = !!t.s;
+    return `<tr class="track ${playable ? '' : 'no-play'}" data-i="${i}" data-pl="1"><td class="c-idx">${n}</td>
+      <td><div class="t-title">${playable ? '' : ''}${face(i)}<div class="txt"><div class="n">${esc(t.t)}${t.x ? '<span class="tag d">دمو</span>' : ''}${t.l ? '<span class="tag l">متن</span>' : ''}</div><div class="b">${esc(t.a || '')}${t.al ? ' — ' + esc(t.al) : ''}</div></div></div></td>
+      <td class="c-dur">${fmt(t.d)}</td>
+      <td class="c-act">${t.l ? `<button class="icon-btn lyr" data-lyr="${i}" title="متن آهنگ" aria-label="متن">≡</button>` : ''}<button class="icon-btn play-i" data-playi="${i}" aria-label="پخش" ${playable ? '' : 'disabled'}>▶</button></td></tr>`;
+  }
+
+  function bindRows() {
+    $('main').querySelectorAll('tr.track').forEach(tr => {
+      const i = +tr.dataset.i;
+      tr.querySelector('[data-playi]')?.addEventListener('click', (e) => { e.stopPropagation(); if (T[i].s) playOne(i); });
+      tr.querySelector('[data-lyr]')?.addEventListener('click', (e) => { e.stopPropagation(); openLyrics(i); });
+      tr.addEventListener('click', () => { if (T[i].s) playOne(i); });
+    });
+  }
+
+  // ---------- search ----------
+  const norm = s => String(s || '').replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/[\u064b-\u0652\u200c\u200f\u200e]/g,' ').replace(/[آأإ]/g,'ا').replace(/ة/g,'ه').toLowerCase().replace(/\s+/g,' ').trim();
+  const searchIndex = T.map((t, i) => ({ i, n: norm(t.t + ' ' + t.a + ' ' + (t.al || '')) }));
+  let resTimer = null;
+  $('q').addEventListener('input', () => {
+    clearTimeout(resTimer);
+    resTimer = setTimeout(() => {
+      const q = norm($('q').value);
+      const box = $('results');
+      if (q.length < 2) { box.classList.remove('open'); return; }
+      const terms = q.split(' ');
+      const hits = [];
+      for (const it of searchIndex) { if (terms.every(w => it.n.includes(w))) { hits.push(it.i); if (hits.length >= 14) break; } }
+      box.innerHTML = hits.length ? hits.map(i => {
+        const t = T[i];
+        return `<div class="res-item" data-i="${i}"><img src="${esc(t.c)}" loading="lazy" onerror="this.style.visibility='hidden'"><div><div class="t">${esc(t.t)}${t.x ? ' <span class="tag d">دمو</span>' : ''}</div><div class="a">${esc(t.a)}</div></div></div>`;
+      }).join('') : `<div class="res-empty">چیزی پیدا نشد</div>`;
+      box.classList.add('open');
+      box.querySelectorAll('.res-item').forEach(el => el.onclick = () => { playOne(+el.dataset.i); closeResults(); });
+    }, 90);
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.search')) closeResults(); });
+  const closeResults = () => $('results').classList.remove('open');
+
+  // ---------- playback ----------
+  const A = $('audio');
+  let triedFallback = false;
+
+  function setNow(i) {
+    const t = T[i];
+    $('ptitle').textContent = t.t;
+    $('partist').textContent = t.a + (t.al ? ' — ' + t.al : '');
+    $('pcover').src = t.c || ''; $('pcover').style.visibility = t.c ? 'visible' : 'hidden';
+    document.querySelectorAll('tr.track').forEach(r => r.classList.toggle('playing', +r.dataset.i === i));
+  }
+
+  function playIndex(i, queue, pos) {
+    const t = T[i];
+    if (!t || !t.s) return;
+    S.queue = queue || [i]; S.pos = pos ?? S.queue.indexOf(i);
+    if (S.pos < 0) S.pos = 0;
+    current = i;
+    A.src = cdn(t, '160');
+    triedFallback = false;
+    A.play().catch(() => {});
+    setNow(i);
+    $('pplay').textContent = '⏸';
+    updateLyrics();
+  }
+  let current = -1;
+
+  function playOne(i) { playIndex(i, [i], 0); }
+  function playTracks(ids) {
+    ids = ids.filter(i => T[i] && T[i].s);
+    if (!ids.length) return toast('این بخش ترک قابل پخش نداره (باید لینک CDN resolve بشه)');
+    S.queue = ids; S.pos = 0; playIndex(ids[0]);
+  }
+  function playList(p, shuffle) {
+    if (!p) return;
+    let ids = p.tr.filter(i => T[i] && T[i].s);
+    if (!ids.length) return toast('هیچ‌کدوم از ترک‌های این لیست لینک پخش ندارن — هنوز resolve نشدن');
+    if (shuffle) { const sh = p.tr.filter(i => T[i] && T[i].s); for (let i = sh.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [sh[i], sh[j]] = [sh[j], sh[i]]; } ids = sh; }
+    S.queue = ids; S.pos = 0; playIndex(ids[0]);
+  }
+
+  $('pplay').onclick = () => { if (!A.src) { if (S.queue.length) playIndex(S.queue[0]); return; } if (A.paused) A.play(); else A.pause(); };
+  A.addEventListener('play', () => $('pplay').textContent = '⏸');
+  A.addEventListener('pause', () => $('pplay').textContent = '▶');
+  $('pnext').onclick = () => step(1);
+  $('pprev').onclick = () => { if (A.currentTime > 4) { A.currentTime = 0; return; } step(-1); };
+  function step(d) {
+    if (!S.queue.length) return;
+    S.pos = (S.pos + d + S.queue.length) % S.queue.length;
+    playIndex(S.queue[S.pos], S.queue, S.pos);
+  }
+  A.addEventListener('ended', () => step(1));
+  A.addEventListener('error', () => {
+    if (current < 0) return;
+    const t = T[current];
+    if (!triedFallback && t && t.s) {
+      triedFallback = true;
+      A.src = cdn(t, '160').replace('s2-cdn', 's1-cdn'); A.play().catch(() => {});
+      return;
+    }
+    toast('این لینک دیگه جواب نمی‌ده — از handle دوباره resolve کن');
+  });
+  A.addEventListener('timeupdate', () => {
+    const c = A.currentTime || 0, d = A.duration || 0;
+    $('tcur').textContent = fmt(c); $('tdur').textContent = isFinite(d) ? fmt(d) : fmt(T[current]?.d || 0);
+    $('barfill').style.width = (d ? (c / d * 100) : 0) + '%';
+    updateLyrics();
+  });
+  A.addEventListener('loadedmetadata', () => { if (isFinite(A.duration)) $('tdur').textContent = fmt(A.duration); });
+  $('bar').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); const x = (r.right - e.clientX) / r.width; if (isFinite(A.duration)) A.currentTime = x * A.duration; };
+  $('vol').oninput = (e) => { A.volume = +e.target.value; };
+  A.volume = 0.9;
+  document.addEventListener('keydown', (e) => { if (e.target.tagName === 'INPUT') return; if (e.code === 'Space') { e.preventDefault(); $('pplay').click(); } });
+
+  // ---------- lyrics ----------
+  function openLyrics(i) {
+    const t = T[i]; const ly = LY[i];
+    S.lyricsOpen = true;
+    $('dtitle').textContent = `${t.t} — ${t.a || ''}`.slice(0, 70);
+    const body = $('dbody');
+    if (!ly || (!ly.p && !ly.s)) { body.innerHTML = `<div class="empty">برای این ترک متنی ذخیره نشده.</div>`; }
+    else if (ly.s) {
+      body.innerHTML = ly.s.map(([tm, tx], n) => `<div class="ly" data-ln="${n}" data-t="${tm}"><span class="s">${fmt(tm)}</span>${esc(tx)}</div>`).join('');
+      S.lyNode = i;
+    } else {
+      body.innerHTML = String(ly.p).split('\n').map(l => `<div class="ly">${esc(l)}</div>`).join('');
+    }
+    $('drawer').classList.add('open'); $('backdrop').classList.add('open');
+    setTimeout(locateLine, 60);
+  }
+  function closeDrawer() { $('drawer').classList.remove('open'); $('backdrop').classList.remove('open'); S.lyOpen = false; }
+  function locateLine() {
+    const nodes = document.querySelectorAll('#dbody .ly[data-t]');
+    if (!nodes.length) return;
+    let act = null;
+    for (const n of nodes) { if (A.currentTime >= +n.dataset.t) act = n; else break; }
+    if (act && act !== S.lyLast) {
+      S.lyLast = act;
+      nodes.forEach(n => n.classList.toggle('on', n === act));
+      if (S.lyricsOpen && $('drawer').classList.contains('open')) act.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }
+  function updateLyrics() { if (S.lyricsOpen) locateLine(); }
+
+  // ---------- toast ----------
+  let toastEl = null, toastT = null;
+  function toast(msg) {
+    if (!toastEl) { toastEl = document.createElement('div'); toastEl.style.cssText = 'position:fixed;bottom:96px;right:50%;transform:translateX(50%);background:#2a1e12;border:1px solid #5a3a1c;color:#ffe3c2;padding:10px 16px;border-radius:10px;font-size:12.5px;z-index:120;max-width:80vw;text-align:center'; document.body.appendChild(toastEl); }
+    toastEl.textContent = msg; toastEl.style.display = 'block';
+    clearTimeout(toastT); toastT = setTimeout(() => toastEl.style.display = 'none', 3200);
+  }
+
+  // ---------- boot ----------
+  $('foot').textContent = `ساخته‌شده از ${C.stats.tracks} ترک · ${new Date(C.generatedAt * 1000).toLocaleString('fa-IR')} · کاتالوگ محلی کانژه`;
+  render();
+})();
+</script>
+</body>
+</html>

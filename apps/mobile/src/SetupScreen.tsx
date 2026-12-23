@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from './ui/Icon';
 import { StatusBar } from 'expo-status-bar';
 import { getApiBase, setRuntimeApiUrl } from './config';
 import { directionStyle, useAppLang } from './i18n';
@@ -41,7 +41,7 @@ export function SetupScreen({
     try {
       const res = await fetch(`${clean}/api/v1/health`, { signal: ctrl.signal });
       if (res.ok) {
-        setTestNote({ ok: true, text: lang === 'fa' ? 'اتصال به سرور برقرار شد ✓' : 'Server reachable ✓' });
+        setTestNote({ ok: true, text: lang === 'fa' ? 'اتصال به سرور برقرار شد' : 'Server reachable' });
       } else {
         setTestNote({ ok: false, text: `${lang === 'fa' ? 'پاسخ سرور:' : 'Server status:'} ${res.status}` });
       }
@@ -135,9 +135,12 @@ export function SetupScreen({
 
         {error ? <Text style={[typeStyle(TYPE.caption), { color: theme.danger, textAlign: alignStart }]}>{error}</Text> : null}
         {testNote ? (
-          <Text style={[typeStyle(TYPE.caption), { color: testNote.ok ? theme.accent : theme.danger, textAlign: alignStart }]}>
-            {testNote.text}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name={testNote.ok ? 'checkmark-circle' : 'alert-circle'} size={14} color={testNote.ok ? theme.accent : theme.danger} />
+            <Text style={[typeStyle(TYPE.caption), { color: testNote.ok ? theme.accent : theme.danger, textAlign: alignStart }]}>
+              {testNote.text}
+            </Text>
+          </View>
         ) : null}
 
         <View style={{ flexDirection: rowDir, gap: SPACE.sm }}>

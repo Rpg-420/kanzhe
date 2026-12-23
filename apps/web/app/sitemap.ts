@@ -1,14 +1,13 @@
 import type { MetadataRoute } from 'next';
+import { serverApiBase } from './server-api-base';
 
 export const dynamic = 'force-dynamic';
 
 const WEB_BASE = (process.env.NEXT_PUBLIC_WEB_URL ?? 'https://kanzhe.ir').replace(/\/+$/, '');
-// Keep in step with apps/api's default port (4001) and next.config.mjs rewrites.
-const API_BASE = (process.env.API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:4001').replace(/\/+$/, '');
 
 async function fetchJson<T>(path: string): Promise<T | null> {
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(`${serverApiBase()}${path}`, {
       signal: AbortSignal.timeout(4000),
       next: { revalidate: 300 },
     });
@@ -27,6 +26,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${WEB_BASE}/archive`, lastModified: now, changeFrequency: 'daily', priority: 0.8 },
     { url: `${WEB_BASE}/podcasts`, lastModified: now, changeFrequency: 'daily', priority: 0.7 },
     { url: `${WEB_BASE}/install`, lastModified: now, changeFrequency: 'monthly', priority: 0.8 },
+    { url: `${WEB_BASE}/privacy`, lastModified: now, changeFrequency: 'yearly', priority: 0.2 },
   ];
 
   // Paginate the catalogue with a modest ceiling: a fixed 10-page slice silently

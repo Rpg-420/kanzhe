@@ -46,7 +46,7 @@ export default function AdminCommentsPage() {
     const out = await adminRequest(`/admin/comments/${id}`, { method: 'DELETE' });
     setBusy('');
     if (out.ok) {
-      setMsg('نظر حذف شد');
+      setMsg(tr('adminCommentDeleted'));
       res.retry();
     } else {
       setMsg(out.error ?? tr('error'), 'error');
@@ -63,7 +63,7 @@ export default function AdminCommentsPage() {
           actions={<span style={muted}>{tr('adminShownOfTotal', { shown: num(comments.length), total: num(total || comments.length) })}</span>}
         >
           {comments.length === 0 ? (
-            <p style={{ ...muted, margin: 0 }}>هنوز نظری ثبت نشده است.</p>
+            <p style={{ ...muted, margin: 0 }}>{tr('adminNoComments')}</p>
           ) : (
             <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
               {comments.map((c) => (

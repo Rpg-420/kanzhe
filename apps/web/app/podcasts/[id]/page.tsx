@@ -67,7 +67,7 @@ export default function PodcastShowPage() {
   const params = useParams<{ id: string }>();
   const id = typeof params?.id === 'string' ? params.id : '';
   const { locale, t, num, date } = useLocale();
-  const { playTrack } = usePlayer();
+  const { playTrack, setRate } = usePlayer();
   const [speed, setSpeed] = useState<number>(1);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
@@ -92,6 +92,7 @@ export default function PodcastShowPage() {
       setMsg(res.error ?? t('podUnplayable'));
       return;
     }
+    setRate(res.data.playbackRate ?? speed);
     playTrack(res.data.track);
   };
 
@@ -135,7 +136,7 @@ export default function PodcastShowPage() {
             <div className="jm-detail-art" style={{ width: 160, height: 160, background: 'var(--card)' }} />
           )}
           <div className="jm-detail-main">
-            <p className="jm-detail-kicker">{locale === 'fa' ? 'پادکست' : 'Podcast'}</p>
+            <p className="jm-detail-kicker">{t('podKicker')}</p>
             <h1 className="jm-detail-title">{show.title}</h1>
             <p className="jm-detail-meta">
               {num(episodes.length)} {t('podEpisodeUnit')}
@@ -192,7 +193,7 @@ export default function PodcastShowPage() {
       {status === 'ok' && episodes.length === 0 && (
         <div className="jm-empty">
           <strong>{t('podNoEpisodes')}</strong>
-          <p>{locale === 'fa' ? 'وقتی قسمتی منتشر شود، همین‌جا با دکمهٔ پخش می‌آید.' : 'When an episode is published it will appear here with a play button.'}</p>
+          <p>{t('podEmptyHint')}</p>
         </div>
       )}
     </main>

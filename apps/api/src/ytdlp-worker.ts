@@ -220,7 +220,7 @@ export async function listChannelOrPlaylistWithYtdlp(
 }
 
 /** Search YouTube / YouTube Music for full-length tracks without downloading. */
-export async function searchYtdlp(query: string, limit = 15): Promise<ChannelCrawlEntry[]> {
+export async function searchYtdlp(query: string, limit = 15, signal?: AbortSignal): Promise<ChannelCrawlEntry[]> {
   const term = query.trim();
   if (!term) return [];
   const bin = resolveYtdlpBinary();
@@ -239,7 +239,7 @@ export async function searchYtdlp(query: string, limit = 15): Promise<ChannelCra
         '%(id)s\t%(title)s\t%(duration)s\t%(uploader)s',
         `ytsearch${maxItems}:${term}`,
       ],
-      { timeout: 40_000, maxBuffer: 4 * 1024 * 1024 },
+      { timeout: 40_000, maxBuffer: 4 * 1024 * 1024, signal },
     );
     return stdout
       .split(/\r?\n/)

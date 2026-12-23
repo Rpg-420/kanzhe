@@ -3,7 +3,8 @@
  */
 import { useMemo, useState, type ComponentProps } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { ROOM_REACTIONS, type RoomReactionId } from '@jamiomusic/core';
+import { Ionicons } from './ui/Icon';
 import { formatAppString, useAppLang } from './i18n';
 import { useAppTheme, type Theme } from './theme';
 import { FONT, SPACE, RADIUS, TYPE, typeStyle } from './ui/tokens';
@@ -34,25 +35,22 @@ export interface RoomPanelProps {
 type IonName = ComponentProps<typeof Ionicons>['name'];
 
 /**
- * Reaction menu. Vector icons replace the old OS emoji: they take the theme
- * colour and render identically on every device.
+ * Reaction icons. The reaction catalogue (wire emoji, order, labels) is shared
+ * with the web client via `@jamiomusic/core`; this maps each reaction id to
+ * the vector icon used as the button's glyph.
  *
  * `emoji` is the WIRE value: `{type:'react', emoji}` is what the API accepts and
  * broadcasts back to everyone in the room, and the other clients render it. The
  * icon is only the button's glyph, so sending the icon name instead would put
  * the string "flame" in everyone's reaction feed.
  */
-const REACTIONS: Array<{
-  name: IonName;
-  emoji: string;
-  labelKey: 'reactionFire' | 'reactionLove' | 'reactionListening' | 'reactionApplause' | 'reactionSparkle';
-}> = [
-  { name: 'flame', emoji: '🔥', labelKey: 'reactionFire' },
-  { name: 'heart', emoji: '❤️', labelKey: 'reactionLove' },
-  { name: 'headset', emoji: '🎧', labelKey: 'reactionListening' },
-  { name: 'hand-left', emoji: '👏', labelKey: 'reactionApplause' },
-  { name: 'sparkles', emoji: '✨', labelKey: 'reactionSparkle' },
-];
+const REACTION_ICONS: Record<RoomReactionId, IonName> = {
+  fire: 'flame',
+  heart: 'heart',
+  listening: 'headset',
+  applause: 'hand-left',
+  sparkle: 'sparkles',
+};
 
 export function RoomPanel({
   rooms, showRooms, roomCode, activeRoomId, partyQueue, onToggle, onChangeCode, onJoin, onCreate, onLeave, onReact, onVote,
@@ -122,21 +120,24 @@ export function RoomPanel({
 
           <View style={{ flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 }}>
             <View style={{ flexDirection: rowDir, gap: 6 }}>
-              {REACTIONS.map((reaction) => (
-                <Pressable
-                  key={reaction.name}
-                  onPress={() => {
-                    setLastReaction(reaction.name);
-                    onReact?.(reaction.emoji);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${m.reactAction} ${m[reaction.labelKey]}`}
-                  accessibilityState={{ selected: lastReaction === reaction.name }}
-                  style={[styles.reactionBtn, lastReaction === reaction.name && styles.reactionActive]}
-                >
-                  <Ionicons name={reaction.name} size={18} color={theme.accent} />
-                </Pressable>
-              ))}
+              {ROOM_REACTIONS.map((reaction) => {
+                const icon = REACTION_ICONS[reaction.id];
+                return (
+                  <Pressable
+                    key={reaction.id}
+                    onPress={() => {
+                      setLastReaction(icon);
+                      onReact?.(reaction.emoji);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${m.reactAction} ${m[reaction.labelKey]}`}
+                    accessibilityState={{ selected: lastReaction === icon }}
+                    style={[styles.reactionBtn, lastReaction === icon && styles.reactionActive]}
+                  >
+                    <Ionicons name={icon} size={18} color={theme.accent} />
+                  </Pressable>
+                );
+              })}
             </View>
             {lastReaction && (
               <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 4 }}>

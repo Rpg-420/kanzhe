@@ -7,12 +7,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as FileSystem from 'expo-file-system';
-import { absoluteUrl, trackStreamUrl } from '../../config';
+import { absoluteUrl, trackStreamUrl, getApiBase } from '../../config';
 import { inferAudioExt } from '../../api';
 import { MOBILE_STRINGS, tr } from '../../strings';
 import type { CoverEntry, LocalPin } from '../../types';
-import type { Track } from '@jamiomusic/core';
+import { credentialHeadersFor, type Track } from '@jamiomusic/core';
 import { CACHE_DIR, freshCover, PIN_DIR, PINS_FILE, readCache, writeCache } from './offline-cache';
+import { captureAsyncGeneration, invalidateAsyncGeneration, isAsyncGenerationCurrent } from '../../async-generation';
 
 export interface OfflineLibraryOptions {
   authHeaders: () => Record<string, string>;
@@ -42,17 +43,18 @@ export function useOfflineLibrary({ authHeaders, announce }: OfflineLibraryOptio
   // account switch that resets the in-memory list cannot be overwritten by a
   // stale read finishing later.
   useEffect(() => {
-    const generation = pinGenerationRef.current;
+    const generation = captureAsyncGeneration();
     void (async () => {
       try {
         const raw = await FileSystem.readAsStringAsync(PINS_FILE);
         const parsed = JSON.parse(raw) as LocalPin[];
-        if (Array.isArray(parsed) && pinGenerationRef.current === generation) setPins(parsed);
+        if (Array.isArray(parsed) && isAsyncGenerationCurrent(generation)) setPins(parsed);
       } catch { /* no manifest yet */ }
     })();
   }, []);
 
   const savePins = useCallback(async (next: LocalPin[]) => {
+    pinsRef.current = next;
     setPins(next);
     try { await FileSystem.writeAsStringAsync(PINS_FILE, JSON.stringify(next)); } catch { /* cache full */ }
   }, []);
@@ -61,6 +63,7 @@ export function useOfflineLibrary({ authHeaders, announce }: OfflineLibraryOptio
    * manifest, in-memory selection, and audio files on account isolation. */
   const clearPins = useCallback(async () => {
     pinGenerationRef.current += 1;
+    invalidateAsyncGeneration();
     const old = pinsRef.current;
     pinsRef.current = [];
     setPins([]);
@@ -71,6 +74,7 @@ export function useOfflineLibrary({ authHeaders, announce }: OfflineLibraryOptio
   }, []);
 
   const togglePin = useCallback(async (track: Track) => {
+    const generation = captureAsyncGeneration();
     const currentPins = pinsRef.current;
     const existing = currentPins.find((p) => p.id === track.id);
     if (existing) {
@@ -84,8 +88,9 @@ export function useOfflineLibrary({ authHeaders, announce }: OfflineLibraryOptio
     const ext = inferAudioExt(track.streamUrl);
     const uri = `${PIN_DIR}jm-pin-${encodeURIComponent(track.id)}${ext}`;
     try {
-      const result = await FileSystem.downloadAsync(trackStreamUrl(track), uri, { headers: authHeaders() });
+      const result = await FileSystem.downloadAsync(trackStreamUrl(track), uri, { headers: credentialHeadersFor(trackStreamUrl(track), getApiBase(), authHeaders()) });
       if (result.status < 200 || result.status >= 300) throw new Error(String(result.status));
+      if (!isAsyncGenerationCurrent(generation)) { await FileSystem.deleteAsync(result.uri, { idempotent: true }); return; }
       const next = [...pinsRef.current.filter((p) => p.id !== track.id), { id: track.id, title: track.title, uri: result.uri }];
       pinsRef.current = next;
       await savePins(next);
@@ -105,7 +110,7 @@ export function useOfflineLibrary({ authHeaders, announce }: OfflineLibraryOptio
     await Promise.all(targets.map(async (track) => {
       const file = `${CACHE_DIR}cover-${encodeURIComponent(track.id)}.jpg`;
       try {
-        const result = await FileSystem.downloadAsync(absoluteUrl(track.coverUrl), file, { headers: authHeaders() });
+        const result = await FileSystem.downloadAsync(absoluteUrl(track.coverUrl), file, { headers: credentialHeadersFor(absoluteUrl(track.coverUrl), getApiBase(), authHeaders()) });
         if (result.status < 200 || result.status >= 300) throw new Error(String(result.status));
         index[track.id] = { uri: result.uri, url: track.coverUrl, cachedAt: Date.now() };
         changed = true;

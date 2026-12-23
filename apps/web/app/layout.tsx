@@ -129,7 +129,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             __html: JSON.stringify({
               '@context': 'https://schema.org',
               '@type': 'WebSite',
-              name: 'Kanzhe Radio',
+              name: 'Radio Kanzhe',
               alternateName: 'کانژه',
               url: 'https://kanzhe.ir',
               potentialAction: {

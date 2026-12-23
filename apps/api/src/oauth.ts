@@ -16,10 +16,12 @@
  * Profile fetching is injectable so the flow is unit-testable offline.
  */
 import crypto from 'node:crypto';
+import { smsConfigured } from './sms';
 import type { FastifyInstance } from 'fastify';
 import { fetch as undiciFetch } from 'undici';
 import { prisma } from './db';
 import { createSession, hashPassword } from './auth';
+import { consumeTotp } from './step-up';
 import { requirePermission } from './acl';
 import { safeRequestOrigin } from './lib/origin';
 import { getConfigFlag } from './config';
@@ -72,6 +74,7 @@ export interface OAuthStatePayload {
   nonce: string;
   cid: string;
   redirect?: string;
+  challenge?: string;
 }
 
 export interface CreateStateOptions {
@@ -79,6 +82,20 @@ export interface CreateStateOptions {
   nonce?: string;
   clientId?: string;
   redirect?: string;
+  codeChallenge?: string;
+}
+
+/** PKCE S256 challenge from a verifier (RFC 7636). */
+export function pkceChallenge(verifier: string): string {
+  return crypto.createHash('sha256').update(verifier).digest('base64url');
+}
+
+export function isValidPkceVerifier(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9._~-]{43,128}$/.test(value);
+}
+
+export function isValidPkceChallenge(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{43,128}$/.test(value);
 }
 
 export interface VerifyStateOptions {
@@ -101,6 +118,7 @@ export function createOAuthState(secret: string, options: CreateStateOptions = {
     nonce: options.nonce ?? crypto.randomBytes(16).toString('hex'),
     cid: options.clientId ?? '',
     ...(options.redirect ? { redirect: options.redirect } : {}),
+    ...(isValidPkceChallenge(options.codeChallenge) ? { challenge: options.codeChallenge } : {}),
   };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return `${body}.${sign(body, secret)}`;
@@ -136,6 +154,7 @@ export function verifyOAuthState(state: unknown, secret: string, options: Verify
   if (payload.exp > now + OAUTH_STATE_TTL_MS) return { ok: false, error: 'invalid oauth state' };
   if (typeof payload.nonce !== 'string' || !payload.nonce) return { ok: false, error: 'invalid oauth state' };
   if (options.clientId && payload.cid !== options.clientId) return { ok: false, error: 'invalid oauth state' };
+  if (payload.challenge !== undefined && !isValidPkceChallenge(payload.challenge)) return { ok: false, error: 'invalid oauth state' };
   return { ok: true, payload };
 }
 
@@ -376,25 +395,123 @@ export function inlineScriptJson(value: unknown): string {
 
 export async function registerOAuthRoutes(app: FastifyInstance) {
   const seenTelegramAuths = new Map<string, number>();
+  // One-time PKCE-bound exchange code: the session token never travels in a
+  // redirect URL. The code is stored hashed for 2 minutes and consumed once.
+  async function issueExchangeCode(token: string, challenge: string): Promise<string> {
+    const code = crypto.randomBytes(32).toString('base64url');
+    const key = `auth.exchange.${crypto.createHash('sha256').update(code).digest('hex')}`;
+    await prisma.config.create({
+      data: { key, value: JSON.stringify({ token, challenge, expiresAt: Date.now() + 2 * 60_000 }) },
+    });
+    return code;
+  }
+
+  function appendCode(target: string, code: string): string {
+    const sep = target.includes('?') ? '&' : '?';
+    return `${target}${sep}code=${encodeURIComponent(code)}`;
+  }
+
+  async function redirectWithSession(
+    reply: { redirect(url: string, code?: number): unknown },
+    redirect: string,
+    token: string,
+    challenge?: string,
+  ) {
+    if (challenge && isValidPkceChallenge(challenge)) {
+      const exchangeCode = await issueExchangeCode(token, challenge);
+      return reply.redirect(appendCode(redirect, exchangeCode), 302);
+    }
+    return reply.redirect(appendToken(redirect, token), 302);
+  }
+
+  // Short-lived primary-auth proof, stored hashed, never a usable session token.
+  async function factorChallenge(userId: string, redirect?: string, codeChallenge?: string): Promise<string | null> {
+    const factor = await prisma.user.findUnique({ where: { id: userId }, select: { totpEnabled: true } });
+    if (!factor) throw new Error('authentication account unavailable');
+    if (!factor.totpEnabled) return null;
+    const raw = crypto.randomBytes(32).toString('hex');
+    const digest = crypto.createHash('sha256').update(raw).digest('hex');
+    await prisma.config.create({ data: { key: `auth.factor.${digest}`, value: JSON.stringify({ userId, redirect: safeClientRedirect(redirect), challenge: isValidPkceChallenge(codeChallenge) ? codeChallenge : undefined, expiresAt: Date.now() + 5 * 60_000 }) } });
+    return `/api/v1/auth/factor?challenge=${raw}`;
+  }
+
+  if (!app.hasContentTypeParser('application/x-www-form-urlencoded')) {
+    app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 2048 }, (_req, body, done) => { done(null, Object.fromEntries(new URLSearchParams(String(body)))); });
+  }
+  app.get('/api/v1/auth/factor', async (req, reply) => {
+    const raw = (req.query as { challenge?: unknown }).challenge;
+    if (typeof raw !== 'string' || !/^[a-f0-9]{64}$/.test(raw)) return reply.code(400).send({ error: 'invalid_challenge' });
+    return reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer').type('text/html; charset=utf-8').send(`<!doctype html><html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width"><title>تأیید دو مرحله‌ای</title><form method="POST" action="/api/v1/auth/factor/verify"><input type="hidden" name="challenge" value="${raw}"><label>کد شش رقمی <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label><button>تأیید و ادامه</button></form></html>`);
+  });
+  app.post('/api/v1/auth/factor/verify', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer');
+    const { challenge, code } = (req.body ?? {}) as { challenge?: unknown; code?: unknown };
+    if (typeof challenge !== 'string' || !/^[a-f0-9]{64}$/.test(challenge) || typeof code !== 'string') return reply.code(401).send({ error: 'invalid_challenge' });
+    const key = `auth.factor.${crypto.createHash('sha256').update(challenge).digest('hex')}`;
+    const row = await prisma.config.findUnique({ where: { key } });
+    if (!row) return reply.code(401).send({ error: 'invalid_challenge' });
+    let proof: { userId: string; redirect?: string; challenge?: string; expiresAt: number };
+    try { proof = JSON.parse(row.value); } catch { return reply.code(401).send({ error: 'invalid_challenge' }); }
+    if (proof.expiresAt <= Date.now()) { await prisma.config.deleteMany({ where: { key } }); return reply.code(401).send({ error: 'expired_challenge' }); }
+    const user = await prisma.user.findUnique({ where: { id: proof.userId } });
+    if (!user || !(await consumeTotp(user.id, code, user))) return reply.code(401).send({ error: 'invalid_factor' });
+    const spent = await prisma.config.deleteMany({ where: { key, value: row.value } });
+    if (spent.count !== 1) return reply.code(401).send({ error: 'spent_challenge' });
+    const { token } = await createSession(user.id);
+    const target = safeClientRedirect(proof.redirect) ?? '/';
+    if (proof.challenge && isValidPkceChallenge(proof.challenge)) {
+      const exchangeCode = await issueExchangeCode(token, proof.challenge);
+      return reply.redirect(appendCode(target, exchangeCode), 302);
+    }
+    return reply.redirect(appendToken(target, token), 302);
+  });
 
   function appendToken(target: string, token: string): string {
     const sep = target.includes('?') ? '&' : '?';
     return `${target}${sep}token=${encodeURIComponent(token)}`;
   }
 
+  /** Single-use code → session exchange (PKCE S256). Token never appears in a URL. */
+  app.post('/api/v1/auth/oauth/exchange', async (req, reply) => {
+    reply.header('cache-control', 'no-store').header('referrer-policy', 'no-referrer');
+    const { code, verifier } = (req.body ?? {}) as { code?: unknown; verifier?: unknown };
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{20,200}$/.test(code) || !isValidPkceVerifier(verifier)) {
+      return reply.code(400).send({ error: 'invalid_request' });
+    }
+    const key = `auth.exchange.${crypto.createHash('sha256').update(code).digest('hex')}`;
+    const row = await prisma.config.findUnique({ where: { key } });
+    if (!row) return reply.code(401).send({ error: 'invalid_code' });
+    let proof: { token?: string; challenge?: string; expiresAt?: number };
+    try { proof = JSON.parse(row.value) as typeof proof; } catch { return reply.code(401).send({ error: 'invalid_code' }); }
+    if (!proof.expiresAt || proof.expiresAt <= Date.now()) {
+      await prisma.config.deleteMany({ where: { key, value: row.value } });
+      return reply.code(401).send({ error: 'expired_code' });
+    }
+    if (!proof.challenge || !proof.token || pkceChallenge(verifier) !== proof.challenge) {
+      return reply.code(401).send({ error: 'invalid_verifier' });
+    }
+    const spent = await prisma.config.deleteMany({ where: { key, value: row.value } });
+    if (spent.count !== 1) return reply.code(401).send({ error: 'spent_code' });
+    return { token: proof.token };
+  });
+
   /** Public capability probe so the client can hide the sign-in button. */
   app.get('/api/v1/auth/oauth/status', async () => {
     const s = await loadAuthSettings();
-    const enabled = Boolean(s.githubClientId && s.githubClientSecret);
-    return { enabled, provider: enabled ? ('github' as const) : null };
+    const google = Boolean(s.googleClientId && s.googleClientSecret);
+    const github = Boolean(s.githubClientId && s.githubClientSecret);
+    return { enabled: google || github, google, github, provider: google ? 'google' : github ? 'github' : null };
   });
 
   app.get('/api/v1/auth/oauth/github', async (req, reply) => {
     const s = await loadAuthSettings();
     if (!s.githubClientId || !s.githubClientSecret) return reply.code(503).send({ error: OAUTH_DISABLED_ERROR });
-    const q = (req.query ?? {}) as { redirect?: unknown };
+    const q = (req.query ?? {}) as { redirect?: unknown; code_challenge?: unknown };
     const redirect = safeClientRedirect(q.redirect);
-    const state = createOAuthState(s.githubClientSecret, { clientId: s.githubClientId, redirect });
+    if (redirect && !isValidPkceChallenge(q.code_challenge)) {
+      return reply.code(400).send({ error: 'code_challenge لازم است' });
+    }
+    const state = createOAuthState(s.githubClientSecret, { clientId: s.githubClientId, redirect, codeChallenge: q.code_challenge as string | undefined });
     const redirectUri = deriveRedirectUri(
       {
         protocol: req.protocol,
@@ -493,9 +610,11 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
         }
       }
     }
+    const challenge = await factorChallenge(user.id, verified.payload.redirect, verified.payload.challenge);
+    if (challenge) return reply.redirect(challenge, 302);
     const { token, expiresAt } = await createSession(user.id);
     if (verified.payload.redirect) {
-      return reply.redirect(appendToken(verified.payload.redirect, token), 302);
+      return redirectWithSession(reply, verified.payload.redirect, token, verified.payload.challenge);
     }
     return { token, expiresAt: expiresAt.toISOString(), user: { id: user.id, email } };
   });
@@ -555,6 +674,9 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       github: Boolean(s.githubClientId && s.githubClientSecret),
       telegram: Boolean(s.telegramBotToken && s.telegramBotUsername),
       telegramBotUsername: s.telegramBotUsername || null,
+      // SMS one-time-code sign-in (IPPanel) is on when the deployment set the
+      // three IPPANEL_* values; the login screens read this to show the tab.
+      sms: smsConfigured(),
     };
   });
 
@@ -635,9 +757,12 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     if (!s.googleClientId || !s.googleClientSecret) {
       return reply.code(503).send({ error: 'ورود با گوگل در تنظیمات ادمین پیکربندی نشده است.' });
     }
-    const q = (req.query ?? {}) as { redirect?: unknown };
+    const q = (req.query ?? {}) as { redirect?: unknown; code_challenge?: unknown };
     const redirect = safeClientRedirect(q.redirect);
-    const state = createOAuthState(s.googleClientSecret, { clientId: s.googleClientId, redirect });
+    if (redirect && !isValidPkceChallenge(q.code_challenge)) {
+      return reply.code(400).send({ error: 'code_challenge لازم است' });
+    }
+    const state = createOAuthState(s.googleClientSecret, { clientId: s.googleClientId, redirect, codeChallenge: q.code_challenge as string | undefined });
     const origin = safeRequestOrigin({
       protocol: req.protocol,
       host: req.headers.host,
@@ -759,10 +884,12 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     }
 
     if (!user) return reply.code(500).send({ error: 'ورود گوگل ناتمام ماند.' });
-    const { token } = await createSession(user.id);
     const redirect = verified.payload.redirect ?? safeClientRedirect((req.query as { redirect?: unknown })?.redirect);
+    const challenge = await factorChallenge(user.id, redirect, verified.payload.challenge);
+    if (challenge) return reply.redirect(challenge, 302);
+    const { token } = await createSession(user.id);
     if (redirect) {
-      return reply.redirect(appendToken(redirect, token), 302);
+      return redirectWithSession(reply, redirect, token, verified.payload.challenge);
     }
     return { token, user };
   });
@@ -775,9 +902,10 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
         '<!doctype html><html dir="rtl" lang="fa"><body style="font-family:sans-serif;background:#0a0f12;color:#eef2f3;display:grid;place-items:center;min-height:100vh"><p>ورود با تلگرام در تنظیمات ادمین پیکربندی نشده است.</p></body></html>',
       );
     }
-    const { redirect } = (req.query ?? {}) as { redirect?: string };
+    const { redirect, code_challenge: rawChallenge } = (req.query ?? {}) as { redirect?: string; code_challenge?: unknown };
     const rawRedirect = typeof redirect === 'string' ? redirect.trim() : '';
     const isMobile = rawRedirect === 'mobile';
+    const mobileChallenge = isValidPkceChallenge(rawChallenge) ? rawChallenge : '';
     const safeWebRedirect = isMobile ? '/' : safeWidgetRedirect(rawRedirect, process.env.PUBLIC_ORIGIN);
     const bot = s.telegramBotUsername.replace(/[^a-zA-Z0-9_]/g, '');
 
@@ -786,7 +914,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>ورود با تلگرام — Kanzhe Radio</title>
+  <title>ورود با تلگرام — رادیو کانژه</title>
   <style>
     body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#081012;color:#f1f5f4;font-family:system-ui,-apple-system,sans-serif;padding:20px}
     .card{max-width:380px;width:100%;background:#101b1e;border:1px solid #1f3338;border-radius:18px;padding:28px 22px;text-align:center}
@@ -799,7 +927,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
 <body>
   <div class="card">
     <h1>ورود با تلگرام</h1>
-    <p>برای ورود به حساب Kanzhe Radio روی دکمه‌ی زیر بزنید و درخواست را در تلگرام تأیید کنید.</p>
+    <p>برای ورود به حساب رادیو کانژه روی دکمه‌ی زیر بزنید و درخواست را در تلگرام تأیید کنید.</p>
     <div id="widget-wrap">
       <script async src="https://telegram.org/js/telegram-widget.js?22"
         data-telegram-login="${bot}"
@@ -814,6 +942,26 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
   <script>
     var isMobile = ${inlineScriptJson(isMobile)};
     var webRedirect = ${inlineScriptJson(safeWebRedirect)};
+    var mobileChallenge = ${inlineScriptJson(mobileChallenge)};
+    var webVerifier = '';
+    var webChallenge = '';
+    function b64url(bytes) {
+      var bin = '';
+      for (var i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).split('+').join('-').split('/').join('_').replace(/=+$/, '');
+    }
+    function ensureChallenge() {
+      if (isMobile) return Promise.resolve(mobileChallenge);
+      if (webChallenge) return Promise.resolve(webChallenge);
+      if (!window.crypto || !window.crypto.subtle) return Promise.resolve('');
+      webVerifier = b64url(window.crypto.getRandomValues(new Uint8Array(32)));
+      return window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(webVerifier))
+        .then(function(buf) {
+          webChallenge = b64url(new Uint8Array(buf));
+          try { sessionStorage.setItem('jm_oauth_verifier', webVerifier); } catch (e) {}
+          return webChallenge;
+        }).catch(function() { return ''; });
+    }
     setTimeout(function(){
       var iframe = document.querySelector('#widget-wrap iframe');
       if (!iframe) document.getElementById('fallback').style.display = 'block';
@@ -821,17 +969,33 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     window.onTelegramAuth = function(user) {
       var st = document.getElementById('status');
       st.textContent = 'در حال ورود…';
-      fetch('/api/v1/auth/telegram', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(user)
-      }).then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); })
+      ensureChallenge().then(function(pkce) {
+        return fetch('/api/v1/auth/telegram', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Object.assign({}, user, {
+            clientRedirect: isMobile ? 'kanzhe://auth' : webRedirect,
+            codeChallenge: pkce || undefined
+          }))
+        }).then(function(r){ return r.json().then(function(d){ return { ok: r.ok, d: d }; }); });
+      })
         .then(function(res){
-          if (!res.ok || !res.d || !res.d.token) {
+          if (res.ok && res.d && res.d.totpRequired && res.d.challengeUrl) { window.location.href = res.d.challengeUrl; return; }
+          if (!res.ok || !res.d || (!res.d.token && !res.d.code)) {
             st.style.color = '#ef4444';
             st.textContent = (res.d && res.d.error) ? res.d.error : 'ورود ناموفق بود.';
             return;
           }
+          if (res.d.code) {
+            var code = encodeURIComponent(res.d.code);
+            if (isMobile) window.location.href = 'kanzhe://auth?code=' + code;
+            else {
+              var sepCode = webRedirect.indexOf('?') === -1 ? '?' : '&';
+              window.location.href = webRedirect + sepCode + 'code=' + code;
+            }
+            return;
+          }
+          // Legacy fallback only for a page whose browser cannot compute PKCE.
           var tok = encodeURIComponent(res.d.token);
           if (isMobile) {
             window.location.href = 'kanzhe://auth?token=' + tok;
@@ -870,7 +1034,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     }
 
     const checkString = Object.keys(data)
-      .filter((k) => k !== 'hash' && data[k] !== undefined && data[k] !== null && data[k] !== '')
+      .filter((k) => k !== 'hash' && k !== 'clientRedirect' && k !== 'codeChallenge' && data[k] !== undefined && data[k] !== null && data[k] !== '')
       .sort()
       .map((k) => `${k}=${String(data[k])}`)
       .join('\n');
@@ -934,7 +1098,15 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
         if (!user) throw err;
       }
     }
+    const redirect = safeClientRedirect(data.clientRedirect);
+    const codeChallenge = isValidPkceChallenge(data.codeChallenge) ? data.codeChallenge : undefined;
+    const challengeUrl = await factorChallenge(user.id, redirect, codeChallenge);
+    if (challengeUrl) return { totpRequired: true, challengeUrl };
     const { token } = await createSession(user.id);
+    if (redirect && codeChallenge) {
+      const exchangeCode = await issueExchangeCode(token, codeChallenge);
+      return { code: exchangeCode, user };
+    }
     return { token, user };
   });
 }

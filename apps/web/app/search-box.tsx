@@ -41,6 +41,8 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
   const [active, setActive] = useState(-1);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [reqMsg, setReqMsg] = useState('');
+  const [reqBusy, setReqBusy] = useState(false);
   // One keyboard cursor over both sections: artists first, then tracks.
   const total = artists.length + items.length;
 
@@ -57,6 +59,7 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
       return;
     }
     let cancelled = false;
+    setReqMsg('');
     setLoading(true);
     setFailed(false);
     const timer = window.setTimeout(() => {
@@ -114,6 +117,20 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
       setOpen(false);
       setActive(-1);
     }
+  };
+
+  const requestMissing = async () => {
+    const q = value.trim();
+    if (q.length < 2 || reqBusy) return;
+    setReqBusy(true);
+    // Split "artist - title" when present, otherwise send the whole query as title.
+    const parts = q.split(/\s+[-–—]\s+/);
+    const title = parts.length > 1 ? parts.slice(1).join(' - ') : q;
+    const artist = parts.length > 1 ? parts[0] : '';
+    const out = await api.post<{ request?: { status?: string }; alreadyInArchive?: boolean }>('/requests', { title, artist });
+    setReqBusy(false);
+    if (out.ok) setReqMsg(out.data?.alreadyInArchive ? 'این آهنگ از قبل در آرشیو است.' : `درخواست ثبت شد (${out.data?.request?.status === 'PENDING' ? 'در صف' : 'ثبت‌شده'})`);
+    else setReqMsg(out.error || 'ثبت درخواست ناموفق بود.');
   };
 
   const submit = () => {
@@ -218,6 +235,7 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
                       <span style={title}>{track.title}</span>
                       <span style={subtitle}>{track.artistName}</span>
                     </span>
+                    <span style={badge}>موجود در آرشیو</span>
                     <span style={{ color: 'var(--muted)', fontSize: 11 }} dir="ltr">{formatDuration(track.duration, locale)}</span>
                   </button>
                 ))}
@@ -226,7 +244,19 @@ export function SearchBox({ value, onChange, onSearch, onPick }: SearchBoxProps)
           </div>
           {items.length === 0 && artists.length === 0 && (
             <div role="status" style={empty}>
-              {loading ? tr('loading') : failed ? tr('errLoad') : tr('noResults')}
+              {loading ? tr('loading') : failed ? tr('errLoad') : (
+                <>
+                  <div>{tr('noResults')}</div>
+                  {value.trim().length >= 2 && (
+                    <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <button type="button" onClick={() => void requestMissing()} disabled={reqBusy} style={requestBtn}>
+                        {reqBusy ? '…' : 'درخواست این آهنگ'}
+                      </button>
+                      {reqMsg && <span>{reqMsg}</span>}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
           <button
@@ -277,6 +307,8 @@ const item: React.CSSProperties = {
   cursor: 'pointer',
   fontFamily: 'inherit',
 };
+const badge: React.CSSProperties = { fontSize: 10, padding: '2px 6px', borderRadius: 999, border: '1px solid var(--border)', color: 'var(--muted)', whiteSpace: 'nowrap' };
+const requestBtn: React.CSSProperties = { padding: '4px 10px', borderRadius: 8, border: '1px solid var(--border)', background: 'transparent', color: 'var(--accent)', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12 };
 const cover: React.CSSProperties = { width: 34, height: 34, borderRadius: 6, objectFit: 'cover', background: 'var(--border)' };
 const title: React.CSSProperties = { display: 'block', fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
 const subtitle: React.CSSProperties = { display: 'block', fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };

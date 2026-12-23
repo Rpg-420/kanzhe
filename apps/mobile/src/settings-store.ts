@@ -2,7 +2,6 @@
  * Unified mobile app settings store persisted in SecureStore.
  */
 import * as SecureStore from 'expo-secure-store';
-import { setDataSaverEnabled } from './data-saver';
 
 const SETTINGS_KEY = 'jm_app_settings_v1';
 
@@ -61,15 +60,18 @@ export async function loadAppSettings(): Promise<AppSettings> {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
       cached = { ...DEFAULT_APP_SETTINGS, ...parsed };
-      await setDataSaverEnabled(cached.cellularQuality === '128');
     }
   } catch { /* ignore */ }
   return cached;
 }
 
 export async function updateAppSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+  if (patch.kidPin !== undefined && patch.kidPin !== cached.kidPin && cached.kidPin) {
+    const { kidUnlockFresh, clearKidUnlock } = await import('./kid-lock');
+    if (!kidUnlockFresh()) throw new Error('Current parental PIN verification required');
+    clearKidUnlock();
+  }
   cached = { ...cached, ...patch };
-  await setDataSaverEnabled(cached.cellularQuality === '128');
   for (const fn of listeners) fn();
   try {
     await SecureStore.setItemAsync(SETTINGS_KEY, JSON.stringify(cached));

@@ -257,7 +257,7 @@ export function parseTelegramChannelHtml(html: string, username: string): Telegr
         : undefined;
 
     tracks.push({
-      id: `tg-${Buffer.from(postRef).toString('base64url').slice(0, 12)}`,
+      id: `tg-${Buffer.from(postRef).toString('base64url')}`,
       title,
       artist,
       coverUrl,

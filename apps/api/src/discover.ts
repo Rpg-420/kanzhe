@@ -9,8 +9,6 @@
  *      before it becomes a Track; a resolver URL cannot be probed up front, so
  *      it is stored unmeasured and the stream-health patrol verifies it later.
  */
-import { spawn } from 'node:child_process';
-import { PassThrough } from 'node:stream';
 import { ProxyAgent, fetch as undiciFetch } from 'undici';
 import type { FastifyInstance } from 'fastify';
 import { SOURCES, extractMp3s, parseJioSaavnItem, parseDeezerItem, USER_AGENT, type ExternalStreamTrack } from '@jamiomusic/sourcer';
@@ -26,6 +24,7 @@ import { userFromRequest } from './auth';
 import { requirePermission } from './acl';
 import { resolveOrCreateArtist } from './lib/artist-match';
 import { safeFetch } from './lib/safe-fetch';
+import { localizeAudioInput } from './lib/local-audio-input';
 import { assertPublicRedirect, assertPublicUrl } from './lib/url-guard';
 import { fetchSyncedLyricsFromLrclib } from './lyrics-lrclib';
 import { backfillLyrics } from './lyrics-backfill';
@@ -316,8 +315,19 @@ async function probeStreamWithin(url: string, ms: number): Promise<boolean> {
   return providerTimeout(probeStream(url).catch(() => false), ms, false);
 }
 
-function providerTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+function providerTimeout<T>(promise: Promise<T>, ms: number, fallback: T, onTimeout?: () => void): Promise<T> {
   return new Promise<T>((resolve) => {
+    if (onTimeout) {
+      // A cancellable child (yt-dlp): abort at the deadline and wait for the
+      // process to actually exit so the shared slot is not released while the
+      // old child is still running.
+      const timer = setTimeout(() => { onTimeout(); }, ms);
+      promise.then(
+        (v) => { clearTimeout(timer); resolve(v); },
+        () => { clearTimeout(timer); resolve(fallback); },
+      );
+      return;
+    }
     const timer = setTimeout(() => resolve(fallback), ms);
     promise.then(
       (v) => { clearTimeout(timer); resolve(v); },
@@ -697,6 +707,8 @@ async function searchJioSaavnRaw(query: string): Promise<Awaited<ReturnType<type
     return null;
   }
 }
+
+export const ytQueueStats = { queued: 0, inflight: 0, maxQueue: 24, maxInflight: 6 };
 
 export async function registerDiscoverRoutes(
   app: FastifyInstance,
@@ -1694,12 +1706,14 @@ export async function registerDiscoverRoutes(
         if (activeSources.has('youtube_music') || mode === 'search') {
           sourcesChecked.push('YOUTUBE_MUSIC');
           tasks.push((async () => {
+            const ytAbort = new AbortController();
             const yt = await withYtSlot(
               req.ip,
               () => providerTimeout(
-                searchYtdlp(`${term} official audio`, Math.min(perLimit, 18)).catch((e) => { noteSourceError('YOUTUBE', e); return []; }),
+                searchYtdlp(`${term} official audio`, Math.min(perLimit, 18), ytAbort.signal).catch((e) => { noteSourceError('YOUTUBE', e); return []; }),
                 7000,
                 [] as Awaited<ReturnType<typeof searchYtdlp>>,
+                () => ytAbort.abort(),
               ),
               { waitMs: 0 },
             );
@@ -2173,6 +2187,7 @@ export async function registerDiscoverRoutes(
         continue;
       }
       ytQueue.splice(i, 1);
+      ytQueueStats.queued = ytQueue.length;
       if (waiter.timer) clearTimeout(waiter.timer);
       if (claimYtSlot(waiter.ip)) {
         waiter.resolve(true);
@@ -2188,6 +2203,10 @@ export async function registerDiscoverRoutes(
     if (current <= 1) ytInflight.delete(ip);
     else ytInflight.set(ip, current - 1);
     ytGlobalInflight = Math.max(0, ytGlobalInflight - 1);
+    ytQueueStats.inflight = ytGlobalInflight;
+    ytQueueStats.queued = ytQueue.length;
+    ytQueueStats.maxQueue = YT_MAX_QUEUE;
+    ytQueueStats.maxInflight = YT_MAX_INFLIGHT_TOTAL;
     drainYtQueue();
   }
 
@@ -2213,6 +2232,9 @@ export async function registerDiscoverRoutes(
         }, waitMs);
         waiter.timer.unref?.();
         ytQueue.push(waiter);
+        ytQueueStats.queued = ytQueue.length;
+        ytQueueStats.maxQueue = YT_MAX_QUEUE;
+        ytQueueStats.maxInflight = YT_MAX_INFLIGHT_TOTAL;
       });
       if (!granted) return 'rate-limited';
     }
@@ -2245,59 +2267,18 @@ export async function registerDiscoverRoutes(
   async function streamAudioViaFfmpeg(url: string, req: { headers: Record<string, unknown> }, reply: any): Promise<boolean> {
     const configured = process.env.JAMIO_STREAM_BITRATE?.trim() || '';
     const bitrate = /^\d{2,3}k$/.test(configured) ? configured : '192k';
-    const cached = await ensureCachedAudio(url, url, ['-c:a', 'mp3', '-b:a', bitrate, '-f', 'mp3']).catch(() => null);
-    if (cached && await serveCachedAudio(cached, req, reply)) return true;
-    return pipeThroughFfmpeg(url, reply, ['-c:a', 'mp3', '-b:a', bitrate, '-f', 'mp3', '-'], 'audio/mpeg');
+    // Every HLS manifest/key/segment is fetched through the pinned transport.
+    // ffmpeg is local-only, so an embedded URL can never escape JS egress checks.
+    const local = await localizeAudioInput(url).catch(() => null);
+    if (!local) return false;
+    try {
+      const cached = await ensureCachedAudio(url, local.input, ['-c:a', 'mp3', '-b:a', bitrate, '-f', 'mp3']).catch(() => null);
+      if (cached && await serveCachedAudio(cached, req, reply)) return true;
+      return false;
+    } finally { await local.cleanup(); }
   }
 
-  /** Answer with the first bytes ffmpeg produces; false when it produces none. */
-  async function pipeThroughFfmpeg(url: string, reply: any, outArgs: string[], contentType: string): Promise<boolean> {
-    if (!(await assertPublicUrl(url).catch(() => null))) return false;
-    const bin = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
-    return new Promise((resolve) => {
-      const child = spawn(
-        bin,
-        ['-hide_banner', '-loglevel', 'error', '-i', url, '-vn', ...outArgs],
-        { stdio: ['ignore', 'pipe', 'ignore'] },
-      );
-      let answered = false;
-      const startupTimer = setTimeout(() => {
-        if (!answered) {
-          try { child.kill('SIGKILL'); } catch { /* already gone */ }
-          giveUp();
-        }
-      }, 30_000);
-      startupTimer.unref?.();
-      const giveUp = () => {
-        clearTimeout(startupTimer);
-        if (answered) return;
-        answered = true;
-        // The caller answers 502 now; drop the pipe so a late flush from the
-        // killed child cannot fire 'readable' and send a second reply
-        // (FST_ERR_REP_ALREADY_SENT, seen on the 30 s startup timeout).
-        out.destroy();
-        resolve(false);
-      };
-      child.once('error', giveUp);
-      // Wait for the first byte WITHOUT consuming it, then hand the stream to
-      // Fastify.
-      const out = new PassThrough();
-      child.stdout.pipe(out);
-      out.once('readable', () => {
-        clearTimeout(startupTimer);
-        if (answered) { out.destroy(); return; }
-        answered = true;
-        reply.code(200);
-        reply.header('content-type', contentType);
-        reply.header('accept-ranges', 'none');
-        void reply.send(out);
-        resolve(true);
-      });
-      child.once('close', giveUp);
-      // The listener went away: stop paying for the transcode.
-      reply.raw?.once?.('close', () => { clearTimeout(startupTimer); try { child.kill('SIGKILL'); } catch { /* already gone */ } });
-    });
-  }
+
 
   /**
    * Write a resolved stream to the database so a restart (or another replica)

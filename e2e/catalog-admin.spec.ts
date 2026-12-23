@@ -36,11 +36,7 @@ test('/archive renders faceted genres and tracks from API', async ({ page }) => 
 });
 
 test('/albums and /album render album catalog and track ordering', async ({ page }) => {
-  // Known drift: the album page was reworked (h1 + track ordering) after this
-  // fixture was written, so the assertions no longer match the DOM. Kept as an
-  // expected failure instead of a silent deletion — the coverage is still wanted.
-  test.fixme(true, 'stale fixture: the album page was reworked after this spec');
-  await page.route(/\/api\/v1\/albums/, async (route) => {
+  await page.route(/\/api\/v1\/albums(\?|$)/, async (route) => {
     await route.fulfill({
       headers: { 'access-control-allow-origin': '*' },
       json: {
@@ -59,14 +55,20 @@ test('/albums and /album render album catalog and track ordering', async ({ page
       },
     });
   });
-  await page.route(/\/api\/v1\/album\?/, async (route) => {
+  await page.route(/\/api\/v1\/albums\/detail/, async (route) => {
     await route.fulfill({
       headers: { 'access-control-allow-origin': '*' },
       json: {
-        albumTitle: 'آلبوم نمونه',
-        artistName: 'شجریان',
-        artistSlug: 'shajarian',
-        coverUrl: null,
+        album: {
+          albumTitle: 'آلبوم نمونه',
+          artistName: 'شجریان',
+          artistId: null,
+          coverUrl: null,
+          releaseYear: null,
+          genre: null,
+          trackCount: 1,
+          totalDuration: 210,
+        },
         tracks: [SAMPLE_TRACK],
       },
     });
@@ -81,21 +83,18 @@ test('/albums and /album render album catalog and track ordering', async ({ page
 });
 
 test('/admin/comments and /admin/rooms render for superadmin', async ({ page }) => {
-  // Known drift: the rooms panel replaced the stubbed room list with a different
-  // heading, so 'اتاق شبانه' never renders. Expected failure, not a silent drop.
-  test.fixme(true, 'stale fixture: the admin rooms panel no longer renders this stub');
   await page.addInitScript(() => localStorage.setItem('jm_token', 'e2e-admin-token'));
   await page.route(/\/api\/v1\//, async (route) => {
     const url = new URL(route.request().url());
     const map: Record<string, unknown> = {
       '/api/v1/auth/me': { user: { id: 'admin-1', displayName: 'مدیر', email: 'admin@example.test', role: 'superadmin', totpEnabled: true } },
-      '/api/v1/admin/acl': { mine: { config: ['read', 'write'], tracks: ['read', 'write'], audit: ['read'] } },
+      '/api/v1/admin/acl': { mine: { config: ['read', 'write'], tracks: ['read', 'write'], audit: ['read'], users: ['read'] } },
       '/api/v1/admin/comments': {
         comments: [{ id: 'c1', body: 'عالی بود', createdAt: new Date().toISOString(), user: { id: 'u1', displayName: 'شنونده' }, track: { id: 't1', title: 'شب آفتابی', artistName: 'شجریان' } }],
         total: 1,
       },
       '/api/v1/admin/rooms': {
-        rooms: [{ id: 'r1', code: 'JM-101', title: 'اتاق شبانه', host: { id: 'u1', displayName: 'میزبان' }, _count: { members: 3, messages: 5, queueItems: 2 }, createdAt: new Date().toISOString() }],
+        rooms: [{ id: 'r1', code: 'JM-101', title: 'اتاق شبانه', host: { id: 'u1', displayName: 'میزبان' }, memberCount: 3, onlineCount: 2, queueCount: 2, messageCount: 5, createdAt: new Date().toISOString() }],
       },
     };
     const payload = map[url.pathname];

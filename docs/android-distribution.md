@@ -39,7 +39,7 @@
 
 ```bash
 # نسخه را در apps/mobile/app.json زیاد کن (version + versionCode)
-export JAMIO_RELEASE_STORE_*    # از D:\srv.txt
+export JAMIO_RELEASE_STORE_*    # از مخزن رمز محرمانهٔ بیرون از مخزن
 npm run release:mobile -- --notes "شرح تغییرات"
 # APKهای arm64 / v7a / universal + release.json + AAB روی سرور
 ```

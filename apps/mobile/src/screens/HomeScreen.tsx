@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '../ui/Icon';
 import type { Track } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl } from '../config';
 import { authHeader } from '../api';
@@ -399,9 +399,12 @@ export function HomeScreen({
         </View>
 
         {refreshNote ? (
-          <Text style={[typeStyle(TYPE.caption), { color: refreshFailed ? theme.danger : theme.accent, fontFamily: FONT.semi, textAlign: dynAlign }]}>
-            {refreshFailed ? refreshNote : `✓ ${refreshNote}`}
-          </Text>
+          <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 4, alignSelf: dynAlign === 'right' ? 'flex-end' : 'flex-start' }}>
+            {refreshFailed ? null : <Ionicons name="checkmark-circle" size={14} color={theme.accent} />}
+            <Text style={[typeStyle(TYPE.caption), { color: refreshFailed ? theme.danger : theme.accent, fontFamily: FONT.semi, textAlign: dynAlign }]}>
+              {refreshNote}
+            </Text>
+          </View>
         ) : null}
 
         {/* Filter chips — the shared Chip, so selection reads the same here as everywhere */}

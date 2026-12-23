@@ -6,7 +6,7 @@
  * shuffle/repeat and DeviceSync state are shared.
  *
  * The provider owns two <audio> decks: one plays the current track, the other is
- * preloaded with the next one so the handover is gapless — and, when a crossfade
+ * preloaded with the next one so the handover is gapless - and, when a crossfade
  * is set, the two overlap with a volume ramp instead of switching. PlayerEngine
  * remains the source of truth for queue order and transport state.
  */
@@ -37,7 +37,8 @@ import { AudioFx, EQ_PRESETS, type EqBands, type EqPresetName } from './audio-gr
 import { cachedWaveform } from './waveform-cache';
 import { createPlaybackOwnership, type PlaybackOwnership } from './playback-owner';
 import { useLocale } from './i18n';
-import { api as client, authHeaders } from './api';
+import { pinnedSource } from './offline-audio';
+import { api as client, mediaAuthHeaders } from './api';
 import { resolveTrackSource, useRoutingConfig } from './media-routing';
 import {
   WEB_THEME_EVENT,
@@ -131,9 +132,9 @@ interface GaplessVoice {
   gain: GainNode;
   /** Context that owns `source`/`gain`; its clock is where `startAt` lives. */
   ctx: AudioContext;
-  /** AudioContext time passed to `start()` — exact, on the audio clock. */
+  /** AudioContext time passed to `start()` - exact, on the audio clock. */
   startAt: number;
-  /** Offset passed to `start()` — how far into the buffer playback begins. */
+  /** Offset passed to `start()` - how far into the buffer playback begins. */
   offset: number;
 }
 
@@ -163,7 +164,7 @@ function readNetworkHint(): NetworkHint {
 /**
  * Quality ladders already fetched in this session, keyed by track id. The list
  * is a property of the archive row, not of the listener, so one request per
- * track is enough — and the cache keeps a re-render from becoming a re-fetch.
+ * track is enough - and the cache keeps a re-render from becoming a re-fetch.
  */
 const variantCache = new Map<string, StreamVariantLike[]>();
 const VARIANT_CACHE_LIMIT = 100;
@@ -180,13 +181,20 @@ function rememberVariants(trackId: string, list: StreamVariantLike[]): void {
 const deckKey = (trackId: string, source: string): string => `${trackId}|${source}`;
 
 /**
- * Compare two stream URLs ignoring only the `variant` query parameter. Two
- * URLs that differ just in that suffix are the same audio track at different
- * quality tiers — recognising that lets us avoid reloading a song that has
- * already started when the adaptive pick arrives a moment late.
+ * Compare two stream URLs ignoring only the variant tier. Two URLs that differ
+ * just in that suffix are the same audio track at different quality tiers -
+ * recognising that lets us avoid reloading a song that has already started when
+ * the adaptive pick arrives a moment late.
+ *
+ * Variant ids moved into the path (`/stream/:id/variant/:variantId`) because the
+ * CDN drops query strings; both shapes are stripped so cached decks and old
+ * query URLs still compare equal.
  */
 function withoutVariant(url: string): string {
-  return url.replace(/([?&])variant=[^&]*/, '$1').replace(/[?&]$/, '');
+  return url
+    .replace(/\/variant\/[^/?#]+/, '')
+    .replace(/([?&])variant=[^&]*/, '$1')
+    .replace(/[?&]$/, '');
 }
 
 /**
@@ -211,7 +219,9 @@ export interface PlayerTrack extends EngineTrack {
   albumTitle?: string | null;
   qualityBitrate?: number;
   slug?: string;
-  /** Measured loudness (dB) and true peak (0…1) — absent until the API analysed it. */
+  /** Server-built Hot/CDN URL (only present when mediaRouting.preferHot is on). */
+  playbackUrl?: string | null;
+  /** Measured loudness (dB) and true peak (0…1) - absent until the API analysed it. */
   gainDb?: number | null;
   peak?: number | null;
 }
@@ -233,8 +243,8 @@ export interface PlayableTrackInput {
 
 /**
  * Complete a partial API row into a real `PlayerTrack`. When the payload has no
- * stream URL we point at the API's own proxy for that id — the same URL the
- * player would derive anyway — instead of fabricating an empty placeholder.
+ * stream URL we point at the API's own proxy for that id - the same URL the
+ * player would derive anyway - instead of fabricating an empty placeholder.
  */
 export function toPlayerTrack(input: PlayableTrackInput): PlayerTrack {
   const streamUrl = typeof input.streamUrl === 'string' ? input.streamUrl.trim() : '';
@@ -261,7 +271,7 @@ interface PlayerApi {
   notice: string | null;
   error: string | null;
   /**
-   * The audible deck has a source but has not produced data yet — the resolver is
+   * The audible deck has a source but has not produced data yet - the resolver is
    * still working. A cold chart row takes ~36 s, so the UI must say so instead of
    * showing a play button that appears to do nothing.
    */
@@ -336,7 +346,7 @@ interface PlayerApi {
   setSpatialOn(on: boolean): void;
 }
 
-/** The transport state minus the playhead — what `usePlayer().state` carries. */
+/** The transport state minus the playhead - what `usePlayer().state` carries. */
 export type PlayerTransportState = Omit<PlayerState, 'position'>;
 
 const PlayerCtx = createContext<PlayerApi | null>(null);
@@ -366,7 +376,7 @@ function createPositionStore(engine: PlayerEngine): PositionStore {
   const listeners = new Set<() => void>();
   let value = engine.getState().position;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  /** Attached only while something is subscribed — a store nobody reads costs nothing. */
+  /** Attached only while something is subscribed - a store nobody reads costs nothing. */
   let detachEngine: (() => void) | null = null;
 
   const flush = () => {
@@ -425,7 +435,7 @@ const readToken = (): string | null => {
 
 /** An in-flight volume ramp from one deck to the other. */
 interface Fade {
-  /** Media seconds the ramp covers — measured on the outgoing deck's own clock. */
+  /** Media seconds the ramp covers - measured on the outgoing deck's own clock. */
   span: number;
   /** The outgoing deck's position when the ramp opened. */
   startAt: number;
@@ -466,7 +476,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const gaplessCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
   /** In-flight fetches, so a 250ms clock tick cannot start a dozen decodes. */
   const gaplessPendingRef = useRef<Set<string>>(new Set());
-  /** Keys that failed to decode — never retry them in a loop. */
+  /** Keys that failed to decode - never retry them in a loop. */
   const gaplessFailedRef = useRef<Set<string>>(new Set());
   /** The source the listener is currently hearing, if it is a buffer source. */
   const gaplessActiveRef = useRef<GaplessVoice | null>(null);
@@ -534,7 +544,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [tier, setTier] = useState<{ trackId: string; variantId: string } | null>(null);
   /**
    * The variant adaptive bitrate settled on, tied to the track it was picked
-   * for — a track change must never inherit the previous track's rung.
+   * for - a track change must never inherit the previous track's rung.
    */
   const [adaptive, setAdaptive] = useState<{ trackId: string; variantId: string; bitrate: number } | null>(null);
   /**
@@ -629,7 +639,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    * Bring the Web Audio graph in line with the listener's preferences.
    *
    * Two features share one chain: the equaliser, loudness normalisation, and
-   * spatial mode. The graph is only built when one of them actually needs it —
+   * spatial mode. The graph is only built when one of them actually needs it -
    * otherwise a browser keeps the plain playback path.
    */
   const syncGraph = useCallback((next: AudioPrefs) => {
@@ -655,6 +665,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /** The URL a deck must request for a track, honouring the picked tier. */
   const sourceFor = useCallback(
     (track: PlayerTrack) => {
+      const offline = pinnedSource(track.id);
+      if (offline) return offline;
       // A pinned tier always wins; otherwise the adaptive pick (if it landed on
       // a real variant row) is the rung we ask for. Both live behind the
       // gateway (variants are separate rows the API resolves), so they always
@@ -671,7 +683,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   /**
    * Tracks that failed to play straight from their CDN and were retried through
    * `/stream/:id`. The audio graph needs CORS, so a CDN that sends no
-   * `Access-Control-Allow-Origin` makes a direct load fail outright — the
+   * `Access-Control-Allow-Origin` makes a direct load fail outright - the
    * gateway is the only way that track will ever play.
    */
   const gatewayFallback = useRef<Set<string>>(new Set());
@@ -755,7 +767,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     // A fresh deck still waits for its `playing` event before a listen counts.
     // A crossfade/standby promotion is already decoding, however, and that event
-    // fired while it was not active — claim it here. The shared pending guard
+    // fired while it was not active - claim it here. The shared pending guard
     // keeps a subsequent `playing` event from posting it twice.
     if (!el.paused) recordListen(track.id);
 
@@ -862,7 +874,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (gaplessPendingRef.current.has(key)) return null;
     gaplessPendingRef.current.add(key);
     try {
-      const res = await fetch(url, { headers: authHeaders() });
+      const res = await fetch(url, { headers: mediaAuthHeaders(url), redirect: 'error' });
       if (!res.ok) return null;
       const bytes = await res.arrayBuffer();
       const { ctx } = gaplessRoute();
@@ -1075,7 +1087,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const next = engine.peekNext(true) as PlayerTrack | null;
     // A wrap onto the track already playing (repeat on a one-song queue) is a
-    // restart, not a handover — crossfading it would layer the song on itself.
+    // restart, not a handover - crossfading it would layer the song on itself.
     const upcoming = next && next.id !== cur.id ? next : null;
     const wantedKey = upcoming ? deckKey(upcoming.id, sourceFor(upcoming)) : null;
 
@@ -1093,7 +1105,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     if (xf <= 0 || !s.playing || !upcoming) return;
     if (inn.dataset.jmTrack !== wantedKey) return;
-    if (inn.readyState < 3) return; // HAVE_FUTURE_DATA — never fade into an empty buffer
+    if (inn.readyState < 3) return; // HAVE_FUTURE_DATA - never fade into an empty buffer
     if (remaining > xf) return;
 
     const f: Fade = {
@@ -1142,7 +1154,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     if (active.dataset.jmTrack === key) {
-      // Already the audible source — the engine just caught up with a handover.
+      // Already the audible source - the engine just caught up with a handover.
       tick();
       return;
     }
@@ -1169,7 +1181,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // A deliberate switch — stop any ramp and restart the audible deck in place.
+    // A deliberate switch - stop any ramp and restart the audible deck in place.
     cancelFade();
     // Switching quality for the same track is not a new listen: carry the
     // position over instead of restarting at 0.
@@ -1284,7 +1296,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (a.paused) {
         void a.play().catch((err: DOMException) => {
           engine.pause();
-          // Autoplay policy blocks resume without a gesture — stay paused quietly.
+          // Autoplay policy blocks resume without a gesture - stay paused quietly.
           if (err?.name !== 'NotAllowedError') setError(tRef.current('streamPlayFailed'));
         });
       }
@@ -1296,7 +1308,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [state.playing, currentId, activeEl, cancelFade, engine, gaplessPosition, gaplessRoute, gaplessStart, gaplessStop, recordListen, tick, ownerEpoch, ownershipReady]);
 
   /**
-   * The deck clock — the only thing that decides when to preload and how far the
+   * The deck clock - the only thing that decides when to preload and how far the
    * ramp has come. Media events cannot be that: their cadence belongs to the
    * element, not to us.
    */
@@ -1363,7 +1375,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (claimed) return; // the listener advances (shared room)
 
         // Gapless handover: if the standby deck already holds the track that
-        // follows, promote it before React re-renders — that is the whole gap.
+        // follows, promote it before React re-renders - that is the whole gap.
         const upcoming = engine.peekNext(true) as PlayerTrack | null;
         if (upcoming) {
           const source = sourceForRef.current(upcoming);
@@ -1409,7 +1421,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         // Direct mode can fail for a reason the listener cannot fix: a CDN that
         // sends no CORS headers refuses the media element outright (the graph
-        // needs CORS). Retry that track through our gateway once — and remember
+        // needs CORS). Retry that track through our gateway once - and remember
         // it, so the rest of the queue does not hit the same wall.
         const failedId = a.dataset.jmTrack?.split('|')[0];
         const cur = engine.current();
@@ -1429,7 +1441,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setError(tRef.current('streamUnplayable'));
       };
 
-      // A listen is counted only once the browser is actually decoding audio —
+      // A listen is counted only once the browser is actually decoding audio -
       // a 404/HTML/blocked stream never fires this. `recordListen` also handles
       // an already-playing crossfade deck at promotion, with the same claim guard.
       const onPlaying = () => {
@@ -1528,7 +1540,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    */
   useEffect(() => {
     // A pinned tier is a promise: never second-guess it. Settling immediately
-    // is fine here — the pinned source is already known and needs no fetch.
+    // is fine here - the pinned source is already known and needs no fetch.
     const pinned = tier !== null && tier.trackId === currentId;
     if (!currentId || pinned) {
       setAdaptive(null);
@@ -1562,7 +1574,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         prev && chosen && prev.trackId === chosen.trackId && prev.variantId === chosen.variantId ? prev : chosen
       ));
       // Both updates batch into one render, so the source effect sees the
-      // settled gate and the final URL together — one assignment, one load.
+      // settled gate and the final URL together - one assignment, one load.
       setVariantReadyFor(trackId);
     };
 
@@ -1573,7 +1585,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       .then(({ ok, data }) => {
         if (cancelled) return;
         const list = ok && Array.isArray(data?.variants) ? data.variants : [];
-        // A single row means the default only — no ladder to choose from. That
+        // A single row means the default only - no ladder to choose from. That
         // is also what a 404 leaves behind: play the default URL as before.
         if (ok) rememberVariants(trackId, list);
         apply(list);
@@ -1647,13 +1659,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    */
   useEffect(() => {
     const base = tRef.current('appName');
-    if (current && state.playing) document.title = `${current.title} — ${current.artistName} ▶ ${base}`;
+    if (current && state.playing) document.title = `${current.title} · ${current.artistName} · ${base}`;
     else document.title = base;
   }, [current, state.playing]);
 
   /**
    * Real-unmount teardown. `PlayerProvider` sits in the root layout, so route
-   * navigation does not run this — only a full app teardown does. Closing the
+   * navigation does not run this - only a full app teardown does. Closing the
    * lazily built Web Audio contexts and clearing MediaSession handlers prevents
    * the browser from keeping an audio clock (and stale callbacks) alive.
    */
@@ -1930,7 +1942,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // Another tab took the audio over. Release every source, not just the pause:
       // a paused element keeps its buffered connection, and the whole point of the
       // election is that exactly one tab is streaming. The Web Audio gapless voices
-      // must be silenced too — they are not attached to the decks.
+      // must be silenced too - they are not attached to the decks.
       gaplessStop(gaplessActiveRef.current);
       gaplessStop(gaplessArmedRef.current);
       gaplessActiveRef.current = null;
@@ -2051,7 +2063,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         else if (remote()) ownershipRef.current?.claim();
         engine.play();
       },
-      stop,
+      stop: () => {
+        if (remote()) ownershipRef.current?.send({ kind: 'stop' });
+        stop();
+      },
       next: () => {
         if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'next' });
         next();
@@ -2204,6 +2219,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (!engine.current()) return;
+      if (target?.closest('button, a, [role=menuitem], [role=option], [role=slider], [role=combobox]') || document.querySelector('[aria-modal="true"], dialog[open]')) return;
 
       if (e.code === 'Space') {
         // Space must not hijack a focused button/link/menu item or a dialog
@@ -2216,8 +2232,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         );
         if (interactive || dialogOpen) return;
         e.preventDefault();
-        if (engine.getState().playing) engine.pause();
-        else engine.play();
+        // Use the ownership-aware transport: in a follower tab this ends up as
+        // a command to the audible owner instead of mutating this dead engine.
+        apiRef.current?.toggle();
       } else if (e.code === 'ArrowRight') {
         e.preventDefault();
         skipBy(10);

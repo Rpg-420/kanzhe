@@ -9,6 +9,7 @@ import {
   appendRoomQueueItem,
   broadcastRoom,
   broadcastRoomMessage,
+  broadcastQueueVotes,
   closeSocketsForUser,
   isMemberMuted,
   isMemberOnline,
@@ -205,7 +206,10 @@ export async function registerRoomRoutes(app: FastifyInstance) {
       }
       throw err;
     }
-    if (departure) await finishHostDeparture(departure.roomId, departure.outcome);
+    if (departure) {
+      closeSocketsForUser(user.id, 4403, 'room changed');
+      await finishHostDeparture(departure.roomId, departure.outcome);
+    }
     return { room: createdRoom };
   });
 
@@ -244,7 +248,10 @@ export async function registerRoomRoutes(app: FastifyInstance) {
       }
       throw err;
     }
-    if (departure) await finishHostDeparture(departure.roomId, departure.outcome);
+    if (departure) {
+      closeSocketsForUser(user.id, 4403, 'room changed');
+      await finishHostDeparture(departure.roomId, departure.outcome);
+    }
     await broadcastRoom(room.id);
     return { room };
   });
@@ -398,6 +405,7 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     const queueItem = await prisma.roomQueueItem.findUnique({ where: { id: itemId } });
     if (!queueItem || queueItem.roomId !== member.roomId) return reply.code(404).send({ error: 'آیتم صف پیدا نشد.' });
     const voteRes = toggleQueueVote(itemId, user.id, member.roomId);
+    broadcastQueueVotes(member.roomId, itemId);
     await broadcastRoom(member.roomId);
     return { ok: true, ...voteRes };
   });
@@ -490,7 +498,10 @@ export async function registerRoomRoutes(app: FastifyInstance) {
     // bound to the room, so the ex-member kept receiving snapshots and could
     // still queue tracks / chat until the tab was closed.
     closeSocketsForUser(user.id);
-    if (departure) await finishHostDeparture(departure.roomId, departure.outcome);
+    if (departure) {
+      closeSocketsForUser(user.id, 4403, 'room changed');
+      await finishHostDeparture(departure.roomId, departure.outcome);
+    }
     return { ok: true };
   });
 

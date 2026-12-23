@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '../ui/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Track } from '@jamiomusic/core';
 import { accentPalettes } from '@jamiomusic/design-tokens';
@@ -126,6 +126,8 @@ export function ExploreScreen({
    * list: anything past that window came back empty.
    */
   const [archiveResults, setArchiveResults] = useState<Track[] | null>(null);
+  const [archiveTotal, setArchiveTotal] = useState(0);
+  const [archiveLoadingMore, setArchiveLoadingMore] = useState(false);
   const [archiveSearching, setArchiveSearching] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [importingId, setImportingId] = useState<string | null>(null);
@@ -292,6 +294,7 @@ export function ExploreScreen({
     const term = query.trim();
     if (mode !== 'local' || selectedGenre || term.length < 2) {
       setArchiveResults(null);
+      setArchiveTotal(0);
       setArchiveSearching(false);
       return;
     }
@@ -300,14 +303,36 @@ export function ExploreScreen({
       setArchiveSearching(true);
       void fetch(apiUrl(`/api/v1/archive?search=${encodeURIComponent(term)}&limit=60`))
         .then((res) => (res.ok ? res.json() : null))
-        .then((d: { tracks?: Track[] } | null) => {
-          if (active) setArchiveResults(Array.isArray(d?.tracks) ? d.tracks : []);
+        .then((d: { tracks?: Track[]; total?: number } | null) => {
+          if (active) {
+            setArchiveResults(Array.isArray(d?.tracks) ? d.tracks : []);
+            setArchiveTotal(typeof d?.total === 'number' ? d.total : 0);
+          }
         })
         .catch(() => { if (active) setArchiveResults(null); })
         .finally(() => { if (active) setArchiveSearching(false); });
     }, 320);
     return () => { active = false; clearTimeout(timer); };
   }, [query, mode, selectedGenre]);
+
+  async function loadMoreArchiveResults() {
+    const term = query.trim();
+    if (!archiveResults || archiveLoadingMore || term.length < 2 || archiveResults.length >= archiveTotal) return;
+    setArchiveLoadingMore(true);
+    try {
+      const res = await fetch(apiUrl(`/api/v1/archive?search=${encodeURIComponent(term)}&limit=60&offset=${archiveResults.length}`));
+      if (!res.ok) return;
+      const d = (await res.json()) as { tracks?: Track[]; total?: number };
+      const incoming = Array.isArray(d.tracks) ? d.tracks : [];
+      setArchiveResults((prev) => {
+        const seen = new Set((prev ?? []).map((t) => t.id));
+        return [...(prev ?? []), ...incoming.filter((t) => !seen.has(t.id))];
+      });
+      if (typeof d.total === 'number') setArchiveTotal(d.total);
+    } catch { /* keep loaded rows */ } finally {
+      setArchiveLoadingMore(false);
+    }
+  }
 
   // Smart Search Fallback: if local catalog has 0 matches for a query, search crawlers in background
   useEffect(() => {
@@ -656,7 +681,7 @@ export function ExploreScreen({
               title={selectedGenre ? `${m.genreLabel}: ${genreLabel(selectedGenre, lang)}` : query.trim() ? m.searchResults : m.allTracks}
               icon={selectedGenre ? 'musical-notes-outline' : query.trim() ? 'search-outline' : 'library-outline'}
             />
-            {displayed.slice(0, 40).map((item) => {
+            {displayed.slice(0, selectedGenre ? 40 : archiveResults ? displayed.length : 40).map((item) => {
               const cover = absoluteUrl(item.coverUrl);
               const isCurrent = item.id === currentTrackId;
               return (
@@ -702,6 +727,22 @@ export function ExploreScreen({
                 </View>
               );
             })}
+
+            {!selectedGenre && archiveResults && archiveResults.length < archiveTotal && (
+              <Pressable
+                disabled={archiveLoadingMore}
+                onPress={() => void loadMoreArchiveResults()}
+                style={{ alignSelf: 'center', marginTop: SPACE.md, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: theme.accent }}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: archiveLoadingMore }}
+              >
+                <Text style={{ color: theme.accent, fontWeight: '700', fontSize: 13 }}>
+                  {archiveLoadingMore
+                    ? (lang === 'fa' ? 'در حال بارگذاری…' : 'Loading…')
+                    : `${lang === 'fa' ? 'نتایج بیشتر' : 'Load more results'} (${num(archiveTotal - archiveResults.length)})`}
+                </Text>
+              </Pressable>
+            )}
 
             {displayed.length === 0 && query.trim().length >= 2 && (
               <View style={{ marginTop: SPACE.md, gap: SPACE.sm }}>

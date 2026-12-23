@@ -543,7 +543,7 @@ unexercised here.
 
 - [x] **WebAudio DSP Engine** — 10-band graphic equalizer (32Hz–16kHz), bass boost, and presets (Rock, Pop, Acoustic, Bass Boost, Vocal, Flat) in `apps/web` (`audio-graph.ts`, `sound-panel.tsx`, `prefs.ts`) with persistent storage and spatial crossfeed virtualization.
 - [x] **Seamless Playback** — Gapless audio pre-buffering (dual-deck crossfade engine: configurable fade-in/fade-out and exact gapless handover in `apps/web/app/player.tsx`).
-- [x] **Desktop Audiophile Engine (WASAPI Exclusive / CoreAudio)** — Native Rust playback pipeline capabilities exposed in `apps/desktop` (`src-tauri/src/main.rs`) via `AudioEngineCapabilities` bypassing the OS shared audio mixer for bit-perfect output.
+- [ ] **Desktop Audiophile Engine (WASAPI Exclusive / CoreAudio)** — not implemented yet: `apps/desktop/src-tauri/src/main.rs` exposes `AudioEngineCapabilities` but reports `backend: "WebView HTML audio (system mixer)"`, `bit_perfect: false`, `exclusive_mode_supported: false`.
 - [x] **Dynamic ReplayGain & EBU R128 Normalization** — Server-side loudness scanning during track ingest (`ffmpeg` r128 filter in `lib/loudness-scan.ts`) and client-side target gain normalisation.
 
 ## Phase 5 — Multi-Source Content Aggregation & Resilient Crawlers ✅ IN PROGRESS

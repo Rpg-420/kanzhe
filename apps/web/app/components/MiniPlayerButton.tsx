@@ -73,7 +73,7 @@ export function MiniPlayerButton({ style }: { style?: React.CSSProperties }) {
     const artistEl = doc.getElementById('jm-pip-artist');
     const coverEl = doc.getElementById('jm-pip-cover') as HTMLImageElement | null;
     const toggleBtn = doc.getElementById('jm-pip-toggle');
-    if (titleEl) titleEl.textContent = current?.title || 'Kanzhe Radio';
+    if (titleEl) titleEl.textContent = current?.title || 'Radio Kanzhe';
     if (artistEl) artistEl.textContent = current?.artistName || '';
     if (coverEl) coverEl.src = current?.coverUrl || '/icon.svg';
     if (toggleBtn) toggleBtn.replaceChildren(glyph(doc, state.playing ? 'pause' : 'play'));
@@ -122,7 +122,7 @@ export function MiniPlayerButton({ style }: { style?: React.CSSProperties }) {
 
       const title = doc.createElement('div');
       title.id = 'jm-pip-title';
-      title.textContent = current?.title || 'Kanzhe Radio';
+      title.textContent = current?.title || 'Radio Kanzhe';
       title.style.cssText = 'font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
 
       const artist = doc.createElement('div');

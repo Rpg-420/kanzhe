@@ -18,7 +18,7 @@ export interface PlaylistActionDeps {
 }
 
 /** Import a public user playlist by URL into the listener's account. */
-export async function importPlaylistUrl(url: string, deps: PlaylistActionDeps): Promise<void> {
+export async function importPlaylistUrl(url: string, deps: PlaylistActionDeps): Promise<boolean> {
   const { authHeaders, setPlaylists, announce, reloadTracks } = deps;
   announce('در حال وارد کردن پلی‌لیست...');
   try {
@@ -30,15 +30,17 @@ export async function importPlaylistUrl(url: string, deps: PlaylistActionDeps): 
     const d = (await res.json()) as { playlist?: ApiPlaylistLike; importedCount?: number; error?: string };
     if (!res.ok) {
       announce(d.error ?? 'خطا در ایمپورت پلی‌لیست');
-      return;
+      return false;
     }
     if (d.playlist?.id) {
       setPlaylists((prev) => [mapApiPlaylist(d.playlist!), ...prev]);
     }
     announce(`پلی‌لیست «${d.playlist?.title ?? ''}» با ${d.importedCount ?? 0} قطعه اضافه شد`);
     void reloadTracks(true);
+    return true;
   } catch {
     announce('خطا در اتصال به سرور');
+    return false;
   }
 }
 

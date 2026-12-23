@@ -40,7 +40,9 @@ export type RoomBusEvent =
   | { kind: 'message'; roomId: string; message: unknown }
   | { kind: 'mute'; roomId: string; userId: string; muted: boolean }
   | { kind: 'presence'; roomId: string; userId: string; online: boolean }
-  | { kind: 'kick'; userId: string; code?: number; reason?: string };
+  | { kind: 'kick'; userId: string; code?: number; reason?: string }
+  | { kind: 'votes'; roomId: string; queueItemId: string; voters: string[] }
+  | { kind: 'seek'; roomId: string; position: number; at: number };
 
 export interface RoomBusHandlers {
   onRoom(roomId: string): void;
@@ -48,6 +50,8 @@ export interface RoomBusHandlers {
   onMute(roomId: string, userId: string, muted: boolean): void;
   onPresence(roomId: string, userId: string, online: boolean): void;
   onKick(userId: string, code?: number, reason?: string): void;
+  onVotes(roomId: string, queueItemId: string, voters: string[]): void;
+  onSeek(roomId: string, position: number, at: number): void;
 }
 
 const handlers: RoomBusHandlers = {
@@ -56,6 +60,8 @@ const handlers: RoomBusHandlers = {
   onMute: () => {},
   onPresence: () => {},
   onKick: () => {},
+  onVotes: () => {},
+  onSeek: () => {},
 };
 
 export function setRoomBusHandlers(next: Partial<RoomBusHandlers>): void {
@@ -82,6 +88,12 @@ export function parseRoomEvent(payload: string | undefined | null): RoomBusEvent
     if (event.kind === 'kick' && typeof event.userId === 'string' && event.userId) {
       return { kind: 'kick', userId: event.userId, code: typeof event.code === 'number' ? event.code : undefined, reason: typeof event.reason === 'string' ? event.reason : undefined };
     }
+    if (event.kind === 'votes' && typeof event.roomId === 'string' && event.roomId && typeof event.queueItemId === 'string' && event.queueItemId && Array.isArray(event.voters) && event.voters.every((v) => typeof v === 'string')) {
+      return { kind: 'votes', roomId: event.roomId, queueItemId: event.queueItemId, voters: event.voters };
+    }
+    if (event.kind === 'seek' && typeof event.roomId === 'string' && event.roomId && typeof event.position === 'number' && Number.isFinite(event.position) && event.position >= 0 && typeof event.at === 'number') {
+      return { kind: 'seek', roomId: event.roomId, position: event.position, at: event.at };
+    }
     return null;
   } catch {
     return null;
@@ -96,6 +108,11 @@ let listenClient: Client | null = null;
 let publishClient: Client | null = null;
 let publishConnecting: Promise<Client> | null = null;
 let started = false;
+
+/** True after startRoomBus() registered the SETUP listener loop. */
+export function isRoomBusStarted(): boolean {
+  return started;
+}
 let generation = 0;
 let retryTimer: NodeJS.Timeout | null = null;
 let retryWake: (() => void) | null = null;
@@ -128,6 +145,8 @@ function dispatch(event: RoomBusEvent): void {
     else if (event.kind === 'message') handlers.onMessage(event.roomId, event.message);
     else if (event.kind === 'mute') handlers.onMute(event.roomId, event.userId, event.muted);
     else if (event.kind === 'presence') handlers.onPresence(event.roomId, event.userId, event.online);
+    else if (event.kind === 'votes') handlers.onVotes(event.roomId, event.queueItemId, event.voters);
+    else if (event.kind === 'seek') handlers.onSeek(event.roomId, event.position, event.at);
     else handlers.onKick(event.userId, event.code, event.reason);
   } catch (err) {
     console.warn('[room-bus] handler failed:', (err as Error)?.message ?? err);
@@ -188,6 +207,16 @@ export async function closeRoomBus(): Promise<void> {
   // Wait for the supervisor to finish closing a connection that was still
   // connecting when stop() ran (the old code leaked that client).
   if (loop) await loop.catch(() => undefined);
+  // A fire-and-forget publish can still be connecting while shutdown begins.
+  // Await and close that client too; otherwise it gets installed after cleanup.
+  const connecting = publishConnecting;
+  if (connecting) {
+    const late = await connecting.catch(() => null);
+    if (late) {
+      if (publishClient === late) publishClient = null;
+      endInBackground(late);
+    }
+  }
   await Promise.allSettled([...pendingEnds]);
 }
 

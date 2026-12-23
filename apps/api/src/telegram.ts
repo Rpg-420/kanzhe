@@ -569,7 +569,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
           description: t.artistName,
           ...(t.coverUrl && t.coverUrl.startsWith('http') ? { thumbnail_url: t.coverUrl } : {}),
           input_message_content: {
-            message_text: `🎵 <b>${t.title.replace(/[<>&]/g, '')}</b>\n🎤 ${t.artistName.replace(/[<>&]/g, '')}\n\n🔗 <a href="${trackUrl}">پخش در Kanzhe Radio</a>`,
+            message_text: `🎵 <b>${t.title.replace(/[<>&]/g, '')}</b>\n🎤 ${t.artistName.replace(/[<>&]/g, '')}\n\n🔗 <a href="${trackUrl}">پخش در رادیو کانژه</a>`,
             parse_mode: 'HTML',
           },
         };
@@ -589,7 +589,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     if (chatId !== undefined && parsed) {
       let replyText = '';
       if (parsed.command === 'start') {
-        replyText = `به ربات رسمی <b>Kanzhe Radio</b> خوش آمدید!\n\n• در هر چت می‌توانید بنویسید: <code>@JamioMusicBot نام آهنگ</code>\n• یا همین‌جا بفرستید: <code>/search نام آهنگ</code>\n• برای اتصال این چت به حساب سایت: <code>/linktoken</code> را بزنید و توکن را در بخش پروفایل وارد کنید.\n• رمز را فراموش کرده‌اید؟ در صفحه ورود سایت «بازیابی رمز» را بزنید؛ کد راه‌اندازی مجدد همین‌جا می‌آید.\n• ورود به سایت: ${origin}`;
+        replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید!\n\n• در هر چت می‌توانید بنویسید: <code>@JamioMusicBot نام آهنگ</code>\n• یا همین‌جا بفرستید: <code>/search نام آهنگ</code>\n• برای اتصال این چت به حساب سایت: <code>/linktoken</code> را بزنید و توکن را در بخش پروفایل وارد کنید.\n• رمز را فراموش کرده‌اید؟ در صفحه ورود سایت «بازیابی رمز» را بزنید؛ کد راه‌اندازی مجدد همین‌جا می‌آید.\n• ورود به سایت: ${origin}`;
       } else if (parsed.command === 'linktoken') {
         // The token embeds this chat id and is redeemable only from an
         // authenticated website session; no chat id is trusted on its own.

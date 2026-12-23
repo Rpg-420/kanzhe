@@ -4,7 +4,8 @@
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::time::Duration;
 use std::sync::{Mutex, OnceLock};
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
@@ -97,15 +98,40 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let player_menu = Submenu::with_items(app, "پخش", true, &[&play_pause, &next, &prev, &quality])?;
     // macOS only allows submenus in the global menubar; the app submenu keeps
     // the address/quit actions reachable on every platform.
-    let app_menu = Submenu::with_items(app, "Kanzhe Radio", true, &[&show_window, &change_server, &quit])?;
+    let app_menu = Submenu::with_items(app, "Radio Kanzhe", true, &[&show_window, &change_server, &quit])?;
     Menu::with_items(app, &[&app_menu, &player_menu])
 }
 
 /// Shared click handler for both menus. `MenuId` wraps a String; comparing the
 /// inner str avoids the ambiguous `AsRef` impls (`str` vs `Path`).
-fn dispatch(app: &AppHandle, id: &str) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuAction {
+    ChangeServer,
+    ShowWindow,
+    PlayPause,
+    NextTrack,
+    PrevTrack,
+    CycleQuality,
+    Quit,
+    Unknown,
+}
+
+fn parse_menu_action(id: &str) -> MenuAction {
     match id {
-        CHANGE_SERVER => {
+        CHANGE_SERVER => MenuAction::ChangeServer,
+        SHOW_WINDOW => MenuAction::ShowWindow,
+        PLAY_PAUSE => MenuAction::PlayPause,
+        NEXT_TRACK => MenuAction::NextTrack,
+        PREV_TRACK => MenuAction::PrevTrack,
+        CYCLE_QUALITY => MenuAction::CycleQuality,
+        QUIT => MenuAction::Quit,
+        _ => MenuAction::Unknown,
+    }
+}
+
+fn dispatch(app: &AppHandle, id: &str) {
+    match parse_menu_action(id) {
+        MenuAction::ChangeServer => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
                 match tauri::Url::parse(ADDRESS_SCREEN_URL) {
                     Ok(url) => {
@@ -117,34 +143,35 @@ fn dispatch(app: &AppHandle, id: &str) {
                 }
             }
         }
-        SHOW_WINDOW => {
+        MenuAction::ShowWindow => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                let _ = window.unminimize();
                 let _ = window.show();
                 let _ = window.set_focus();
             }
         }
-        PLAY_PAUSE => {
+        MenuAction::PlayPause => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
                 let _ = window.eval(PLAY_PAUSE_JS);
             }
         }
-        NEXT_TRACK => {
+        MenuAction::NextTrack => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
                 let _ = window.eval(NEXT_JS);
             }
         }
-        PREV_TRACK => {
+        MenuAction::PrevTrack => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
                 let _ = window.eval(PREV_JS);
             }
         }
-        CYCLE_QUALITY => {
+        MenuAction::CycleQuality => {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
                 let _ = window.eval(QUALITY_JS);
             }
         }
-        QUIT => app.exit(0),
-        _ => {}
+        MenuAction::Quit => app.exit(0),
+        MenuAction::Unknown => {}
     }
 }
 
@@ -283,11 +310,12 @@ struct AudioEngineCapabilities {
 
 /// Only http(s), the bundled tauri:// scheme and file:// may call shell
 /// commands. Anything else (data:, about:, javascript:) is refused.
+fn scheme_allowed(scheme: &str) -> bool {
+    matches!(scheme, "http" | "https" | "tauri" | "file")
+}
+
 fn caller_allowed(window: &WebviewWindow) -> bool {
-    window
-        .url()
-        .map(|url| matches!(url.scheme(), "http" | "https" | "tauri" | "file"))
-        .unwrap_or(false)
+    window.url().map(|url| scheme_allowed(url.scheme())).unwrap_or(false)
 }
 
 /// Query desktop audio engine capabilities.
@@ -330,7 +358,7 @@ type DiscordStream = std::os::unix::net::UnixStream;
 #[cfg(windows)]
 type DiscordStream = std::fs::File;
 
-static DISCORD_TX: OnceLock<Mutex<Option<Sender<DiscordMessage>>>> = OnceLock::new();
+static DISCORD_TX: OnceLock<Mutex<Option<SyncSender<DiscordMessage>>>> = OnceLock::new();
 
 #[cfg(unix)]
 fn connect_discord() -> Option<DiscordStream> {
@@ -338,6 +366,10 @@ fn connect_discord() -> Option<DiscordStream> {
     let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
     for index in 0..10 {
         if let Ok(stream) = UnixStream::connect(format!("{runtime}/discord-ipc-{index}")) {
+            // Discord IPC is best-effort: an unresponsive local pipe must never
+            // block the worker thread or the UI command that posts to it.
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(1_000)));
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(120)));
             return Some(stream);
         }
     }
@@ -358,12 +390,146 @@ fn connect_discord() -> Option<DiscordStream> {
     None
 }
 
+/// Read frames Discord has already queued (handshake READY, errors, PING) before
+/// writing another activity. A PING must be answered with PONG carrying the same
+/// payload or Discord closes the pipe after a few minutes of listening.
+#[cfg(unix)]
+fn drain_discord(stream: &mut DiscordStream) -> std::io::Result<()> {
+    use std::io::Read;
+    loop {
+        let mut header = [0u8; 8];
+        match stream.read_exact(&mut header) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock
+                || err.kind() == std::io::ErrorKind::TimedOut => return Ok(()),
+            Err(err) => return Err(err),
+        }
+        let opcode = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+        let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+        if len > 65_536 { return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "discord frame too large")); }
+        let mut payload = vec![0u8; len];
+        stream.read_exact(&mut payload)?;
+        if opcode == 3 {
+            log_pong(stream, &payload)?;
+            return Ok(());
+        }
+    }
+}
+
+fn log_pong(stream: &mut DiscordStream, payload: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    stream.write_all(&4u32.to_le_bytes())?;
+    stream.write_all(&(payload.len() as u32).to_le_bytes())?;
+    stream.write_all(payload)?;
+    stream.flush()
+}
+
+#[cfg(windows)]
+mod win_pipe {
+    use std::os::windows::io::AsRawHandle;
+
+    #[allow(non_snake_case)]
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn PeekNamedPipe(
+            hNamedPipe: *mut core::ffi::c_void,
+            lpBuffer: *mut core::ffi::c_void,
+            nBufferSize: u32,
+            lpBytesRead: *mut u32,
+            lpTotalBytesAvail: *mut u32,
+            lpBytesLeftThisMessage: *mut u32,
+        ) -> i32;
+    }
+
+    pub fn available(stream: &std::fs::File) -> std::io::Result<u32> {
+        let mut avail = 0u32;
+        let ok = unsafe {
+            PeekNamedPipe(
+                stream.as_raw_handle() as _,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut avail,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(avail) }
+    }
+
+    /// Peek the 8-byte frame header without consuming it; `None` when fewer
+    /// than 8 bytes are queued on the pipe.
+    pub fn peek_header(stream: &std::fs::File) -> std::io::Result<Option<[u8; 8]>> {
+        if available(stream)? < 8 {
+            return Ok(None);
+        }
+        let mut header = [0u8; 8];
+        let mut read = 0u32;
+        let mut total = 0u32;
+        let ok = unsafe {
+            PeekNamedPipe(
+                stream.as_raw_handle() as _,
+                header.as_mut_ptr() as _,
+                header.len() as u32,
+                &mut read,
+                &mut total,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if read < 8 {
+            return Ok(None);
+        }
+        Ok(Some(header))
+    }
+}
+
+/// Windows named-pipe handles have no std read timeout, so drain only complete
+/// frames that PeekNamedPipe reports as already queued. Never blocks waiting
+/// for data; the worker also polls this every 5 seconds while idle so Discord's
+/// PING frames are answered before Discord closes the pipe.
+#[cfg(windows)]
+fn drain_discord(stream: &mut DiscordStream) -> std::io::Result<()> {
+    use std::io::Read;
+    loop {
+        let Some(header) = win_pipe::peek_header(stream)? else { return Ok(()); };
+        let opcode = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+        let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+        if len > 65_536 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "discord frame too large"));
+        }
+        if (win_pipe::available(stream)? as usize) < 8 + len {
+            return Ok(());
+        }
+        let mut consumed = [0u8; 8];
+        stream.read_exact(&mut consumed)?;
+        let mut payload = vec![0u8; len];
+        if len > 0 {
+            stream.read_exact(&mut payload)?;
+        }
+        if opcode == 3 {
+            log_pong(stream, &payload)?;
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn drain_discord(_stream: &mut DiscordStream) -> std::io::Result<()> { Ok(()) }
+
+fn encode_discord_frame(opcode: u32, payload: &str) -> Vec<u8> {
+    let bytes = payload.as_bytes();
+    let mut frame = Vec::with_capacity(8 + bytes.len());
+    frame.extend_from_slice(&opcode.to_le_bytes());
+    frame.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    frame.extend_from_slice(bytes);
+    frame
+}
+
 fn write_discord_frame(stream: &mut DiscordStream, opcode: u32, payload: &str) -> std::io::Result<()> {
     use std::io::Write;
-    let bytes = payload.as_bytes();
-    stream.write_all(&opcode.to_le_bytes())?;
-    stream.write_all(&(bytes.len() as u32).to_le_bytes())?;
-    stream.write_all(bytes)?;
+    let frame = encode_discord_frame(opcode, payload);
+    stream.write_all(&frame)?;
     stream.flush()
 }
 
@@ -371,7 +537,25 @@ fn discord_worker(rx: Receiver<DiscordMessage>, client_id: String) {
     let handshake = serde_json::json!({ "v": 1, "client_id": client_id });
     let mut connection: Option<DiscordStream> = None;
     let mut sequence: u64 = 1;
-    while let Ok(message) = rx.recv() {
+    loop {
+        // Wake regularly while idle as well as on updates: Discord sends PING
+        // frames over the IPC pipe and closes it after a few minutes if they are
+        // not answered. The old blocking recv() meant an idle player never read.
+        let mut message = match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(message) => message,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(stream) = connection.as_mut() {
+                    if drain_discord(stream).is_err() {
+                        connection = None;
+                    }
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        // Coalesce queued updates: while paused on a dead pipe, only the newest
+        // presence matters; replaying hundred stale SET_ACTIVITY frames is waste.
+        while let Ok(newer) = rx.try_recv() { message = newer; }
         if connection.is_none() {
             connection = connect_discord();
             if let Some(stream) = connection.as_mut() {
@@ -380,14 +564,22 @@ fn discord_worker(rx: Receiver<DiscordMessage>, client_id: String) {
                 }
             }
         }
-        let Some(stream) = connection.as_mut() else { continue };
+        let Some(stream) = connection.as_mut() else {
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        };
+        if drain_discord(stream).is_err() {
+            connection = None;
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        }
         let activity = if message.playing {
             serde_json::json!({
                 "details": message.title,
                 "state": format!("در حال گوش دادن · {}", message.artist),
                 "assets": {
                     "large_image": "jamiomusic",
-                    "large_text": "Kanzhe Radio"
+                    "large_text": "Radio Kanzhe"
                 }
             })
         } else {
@@ -405,11 +597,11 @@ fn discord_worker(rx: Receiver<DiscordMessage>, client_id: String) {
     }
 }
 
-fn discord_sender(client_id: &str) -> Option<Sender<DiscordMessage>> {
+fn discord_sender(client_id: &str) -> Option<SyncSender<DiscordMessage>> {
     let cell = DISCORD_TX.get_or_init(|| Mutex::new(None));
     let mut guard = cell.lock().ok()?;
     if guard.is_none() {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(4);
         let id = client_id.to_string();
         std::thread::spawn(move || discord_worker(rx, id));
         *guard = Some(tx);
@@ -435,7 +627,7 @@ fn set_discord_presence(
     };
     match discord_sender(&client_id) {
         Some(sender) => sender
-            .send(DiscordMessage { title, artist, playing })
+            .try_send(DiscordMessage { title, artist, playing })
             .is_ok(),
         None => false,
     }
@@ -480,6 +672,12 @@ fn main() {
                 let play = Shortcut::new(None::<Modifiers>, Code::MediaPlayPause);
                 let next = Shortcut::new(None::<Modifiers>, Code::MediaTrackNext);
                 let prev = Shortcut::new(None::<Modifiers>, Code::MediaTrackPrevious);
+                // Must match the menubar accelerator: Command+Alt on macOS,
+                // Control+Alt elsewhere. A hard-coded CONTROL meant the printed
+                // Cmd shortcut did nothing on macOS.
+                #[cfg(target_os = "macos")]
+                let combo_mods = Some(Modifiers::SUPER | Modifiers::ALT);
+                #[cfg(not(target_os = "macos"))]
                 let combo_mods = Some(Modifiers::CONTROL | Modifiers::ALT);
                 let alt_play = Shortcut::new(combo_mods, Code::Space);
                 let alt_next = Shortcut::new(combo_mods, Code::ArrowRight);
@@ -521,5 +719,58 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("error while running the Kanzhe Radio desktop shell");
+        .expect("error while running the Radio Kanzhe desktop shell");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_control_dispatch_maps_known_ids_and_ignores_unknown() {
+        assert_eq!(parse_menu_action(CHANGE_SERVER), MenuAction::ChangeServer);
+        assert_eq!(parse_menu_action(SHOW_WINDOW), MenuAction::ShowWindow);
+        assert_eq!(parse_menu_action(PLAY_PAUSE), MenuAction::PlayPause);
+        assert_eq!(parse_menu_action(NEXT_TRACK), MenuAction::NextTrack);
+        assert_eq!(parse_menu_action(PREV_TRACK), MenuAction::PrevTrack);
+        assert_eq!(parse_menu_action(CYCLE_QUALITY), MenuAction::CycleQuality);
+        assert_eq!(parse_menu_action(QUIT), MenuAction::Quit);
+        assert_eq!(parse_menu_action("something-else"), MenuAction::Unknown);
+    }
+
+    #[test]
+    fn discord_frames_use_little_endian_length_and_utf8_byte_count() {
+        let frame = encode_discord_frame(1, "سلام");
+        assert_eq!(&frame[0..4], &1u32.to_le_bytes());
+        let expected_len = "سلام".as_bytes().len() as u32;
+        assert_eq!(&frame[4..8], &expected_len.to_le_bytes());
+        assert_eq!(&frame[8..], "سلام".as_bytes());
+    }
+
+    #[test]
+    fn shell_commands_allow_only_safe_schemes() {
+        for scheme in ["http", "https", "tauri", "file"] {
+            assert!(scheme_allowed(scheme), "{scheme} should be allowed");
+        }
+        for scheme in ["javascript", "data", "about", "blob"] {
+            assert!(!scheme_allowed(scheme), "{scheme} must be refused");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_folder_lists_real_audio_and_skips_symlinks() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("kanzhe-desktop-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real.mp3");
+        fs::write(&real, b"x").unwrap();
+        symlink(&real, dir.join("linked.mp3")).unwrap();
+        fs::write(dir.join("notes.txt"), b"x").unwrap();
+        let selection = scan_folder(&dir);
+        assert_eq!(selection.files.len(), 1, "only the real audio file is listed: {:?}", selection.files);
+        assert!(selection.files[0].ends_with("real.mp3"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

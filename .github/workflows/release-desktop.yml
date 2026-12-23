@@ -17,8 +17,42 @@ permissions:
   contents: write
 
 jobs:
+  # One Linux quality job gates all three platform builds: a release must not be
+  # published from a tree that would fail CI (typecheck, lint, gates, unit tests).
+  quality:
+    name: quality gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install workspace
+        run: npm ci --no-audit --no-fund
+
+      - name: Quality gates
+        run: |
+          npx prisma generate --schema apps/api/prisma/schema.prisma
+          npm run typecheck
+          npm run lint
+          npm run lint:secrets
+          npm run lint:env
+          npm run lint:admin-dto
+          npm run lint:tone
+          npm run lint:design
+          npm run tokens:check
+          npm run status
+          git diff --exit-code docs/STATUS.md
+          npm test
+          npm run test:scripts && npm run test:offsite
+
   build:
     name: ${{ matrix.label }}
+    needs: quality
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 45
     strategy:

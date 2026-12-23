@@ -6,7 +6,10 @@
  * its behaviour: the lyrics fetch still follows the shared player's current
  * track and the sleep timer still pauses that same player at zero.
  */
-import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useSleepTimer } from './sleep-timer';
+
+export { useSleepTimer };
 import { parseLrc, type LrcLine } from '@jamiomusic/core';
 import { api } from './api';
 
@@ -34,35 +37,6 @@ export function useLyrics(currentId: string | null): {
   return { lyrics, setLyrics, parsedLyrics };
 }
 
-/** Countdown that pauses playback at zero. `onStop` reads live callbacks via a ref. */
-export function useSleepTimer(onStop: () => void): {
-  sleepMinutes: number;
-  setSleepMinutes: Dispatch<SetStateAction<number>>;
-  /** Wall-clock deadline (ms) of the running timer, or null. */
-  sleepEndsAt: number | null;
-} {
-  const [sleepMinutes, setSleepMinutes] = useState(0);
-  const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
-  const onStopRef = useRef(onStop);
-  onStopRef.current = onStop;
-
-  // One timeout per timer instead of a 1 Hz state tick: the whole home view
-  // used to re-render every second just to update the countdown label. The
-  // label now runs its own `useSleepRemaining` in a leaf component.
-  useEffect(() => {
-    if (sleepMinutes <= 0) { setSleepEndsAt(null); return; }
-    const ms = sleepMinutes * 60_000;
-    setSleepEndsAt(Date.now() + ms);
-    const id = setTimeout(() => {
-      onStopRef.current();
-      setSleepMinutes(0);
-      setSleepEndsAt(null);
-    }, ms);
-    return () => clearTimeout(id);
-  }, [sleepMinutes]);
-
-  return { sleepMinutes, setSleepMinutes, sleepEndsAt };
-}
 
 /** Seconds left until `endsAt`; ticks only inside the component that shows it. */
 export function useSleepRemaining(endsAt: number | null): number {

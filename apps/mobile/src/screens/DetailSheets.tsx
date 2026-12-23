@@ -21,7 +21,7 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '../ui/Icon';
 import type { Track } from '@jamiomusic/core';
 import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';

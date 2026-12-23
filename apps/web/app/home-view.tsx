@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Kanzhe Radio player — Phase-1 single-surface client.
+ * Kanzhe Radio player - Phase-1 single-surface client.
  * Real login → real catalogue → real playback (queue, next/prev, likes,
  * playlists, play-events). Everything hits the live API; nothing is mocked.
  */
@@ -67,7 +67,7 @@ import { MiniPlayerButton } from './components/MiniPlayerButton';
 import { WebThemePicker, setWebThemeMode } from './components/WebThemePicker';
 import { useLyrics, useSleepRemaining, useSleepTimer } from './player-hooks';
 import { LocaleToggle, useLocale } from './i18n';
-import { usePlayer, usePlayerPosition } from './player';
+import { usePlayer, usePlayerPosition, type PlayerTrack } from './player';
 import { WaveformSeekBar } from './waveform-seek';
 import { SoundPanel } from './sound-panel';
 import { SearchBox } from './search-box';
@@ -76,17 +76,21 @@ import { TrackQueueMenu } from './track-queue-menu';
 import { VoiceSearchButton } from './voice-search';
 import { accentVars, useCoverAccent } from './cover-color';
 import { API, api, downloadUrl } from './api';
-import { resolveTrackSource, routingOrDefault, useRoutingConfig } from './media-routing';
+import { resolveTrackSource, routingOrDefault } from './media-routing';
 import { useDialog } from './use-dialog';
 import { storageGet, storageJson, storageRemove, storageSet } from './storage';
+import { clearPrivateServiceWorkerCaches } from './sw-client';
 import { PulseHeart } from './components/pulse-heart';
+import { pinAudio, reconcileAudio, savedAudio } from './offline-audio';
+import { createPkcePair, exchangeOAuthCode } from './oauth-pkce';
 
 interface OfflinePin {
   id: string;
   title: string;
   /** The track's own stream URL, kept so routing changes recompute the same key. */
   streamUrl?: string;
-  /** Absolute URL — the exact key the service worker caches and <audio> requests. */
+  track?: PlayerTrack;
+  /** Absolute URL - the exact key the service worker caches and <audio> requests. */
   url: string;
 }
 
@@ -130,7 +134,6 @@ const QUEUE_RENDER_LIMIT = 500;
 export default function PlayerPage() {
   const { locale, t: tr, num } = useLocale();
   const player = usePlayer();
-  const routing = useRoutingConfig();
   const branding = useBranding();
   /** Stable handle for effects that must not re-subscribe on every position tick. */
   const playerRef = useRef(player);
@@ -142,7 +145,7 @@ export default function PlayerPage() {
   const { playing, shuffle, repeat } = playerState;
   /**
    * The queue panel is a plain list with no virtualisation, so it renders a cap
-   * — but the header counts exactly what is on screen (it used to say the full
+   * - but the header counts exactly what is on screen (it used to say the full
    * length while rendering 30 rows).
    */
   const queueRows = queue.slice(0, QUEUE_RENDER_LIMIT);
@@ -151,7 +154,14 @@ export default function PlayerPage() {
 
   const [token, setToken] = useState<string | null>(null);
   /** GitHub sign-in is opt-in: shown only when the server reports OAuth ready. */
-  const [oauthEnabled, setOauthEnabled] = useState(false);
+  const [oauthProviders, setOauthProviders] = useState({ google: false, github: false, sms: false });
+  /** Phone sign-in (IPPanel SMS codes): 'phone' asks for the number, 'code' spends the
+   *  code, 'complete' finishes a brand-new account whose number was just verified. */
+  const [phoneStage, setPhoneStage] = useState<'phone' | 'code' | 'complete' | null>(null);
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [phoneCode, setPhoneCode] = useState('');
+  const [phoneTicket, setPhoneTicket] = useState('');
+  const [phoneBusy, setPhoneBusy] = useState(false);
   const [me, setMe] = useState<{ displayName: string; role: string } | null>(null);
   /**
    * Password accepted but the account has 2FA on: the pending credentials are
@@ -193,7 +203,7 @@ export default function PlayerPage() {
   const [chosenTier, setChosenTier] = useState<string | null>(null);
   const [profiles, setProfiles] = useState<FamilyProfile[]>([]);
   const [activeProfile, setActiveProfile] = useState<string | null>(null);
-  /** Real like/follow state — the old buttons fired a POST and always said "done". */
+  /** Real like/follow state - the old buttons fired a POST and always said "done". */
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
   const [announcement, setAnnouncement] = useState<{ text: string; level: 'info' | 'warning' } | null>(null);
   const [annDismissed, setAnnDismissed] = useState(false);
@@ -209,15 +219,32 @@ export default function PlayerPage() {
   const closeAuth = useCallback(() => {
     setAuthOpen(false);
     setTotpPending(null);
+    setPhoneStage(null);
+    setPhoneCode('');
     setMsg('');
+  }, []);
+  // The dialog only offers what the server can actually do: SMS sign-in stays
+  // hidden until the deployment fills IPPANEL_* (the API reports `sms: true`).
+  useEffect(() => {
+    void api.get<{ google?: boolean; github?: boolean; sms?: boolean }>('/auth/providers').then((res) => {
+      if (!res.ok || !res.data) return;
+      setOauthProviders({
+        google: Boolean(res.data.google),
+        github: Boolean(res.data.github),
+        sms: Boolean(res.data.sms),
+      });
+    });
   }, []);
   useDialog(authRef, Boolean(!me && (authOpen || totpPending)), closeAuth);
 
+  const tracksRequest = useRef(0);
   const loadTracks = useCallback(async (q = '') => {
+    const request = ++tracksRequest.current;
     setLoading(true);
     setTracksFailed(false);
     try {
       const res = await api.get<{ tracks: Track[]; suggestion?: string }>('/tracks', q ? { q } : undefined);
+      if (request !== tracksRequest.current) return;
       if (!res.ok) {
         setTracks([]);
         setSuggestion(null);
@@ -227,13 +254,21 @@ export default function PlayerPage() {
       setTracks(res.data?.tracks ?? []);
       setSuggestion(res.data?.suggestion ?? null);
     } catch {
-      setTracks([]);
-      setSuggestion(null);
-      setTracksFailed(true);
+      if (request === tracksRequest.current) {
+        setTracks([]);
+        setSuggestion(null);
+        setTracksFailed(true);
+      }
     } finally {
-      setLoading(false);
+      if (request === tracksRequest.current) setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    const onCatalogue = () => { void loadTracks(query); };
+    window.addEventListener('jm-catalogue-changed', onCatalogue);
+    return () => window.removeEventListener('jm-catalogue-changed', onCatalogue);
+  }, [loadTracks, query]);
 
   const loadPlaylists = useCallback(async () => {
     if (!token) return;
@@ -244,7 +279,7 @@ export default function PlayerPage() {
   useEffect(() => {
     const saved = storageGet('jm_token');
     if (saved) setToken(saved);
-    // A pin is keyed by the exact URL <audio> requests and the worker caches —
+    // A pin is keyed by the exact URL <audio> requests and the worker caches -
     // the proxy path for that track. Entries from before the proxy have no track
     // id to rebuild it from, so they are dropped rather than left unclosable.
     const stored: unknown = storageJson<unknown>('jm_pins', []);
@@ -256,17 +291,16 @@ export default function PlayerPage() {
       return [{
         id,
         title: String(pin.title ?? ''),
-        streamUrl,
-        url: resolveTrackSource({ id, streamUrl }, routingOrDefault(), API),
+        streamUrl, track: pin.track,
+        url: pin.url || resolveTrackSource({ id, streamUrl }, routingOrDefault(), API),
       }];
     });
     setPins(migrated);
     storageSet('jm_pins', JSON.stringify(migrated));
     loadTracks();
-    // GitHub sign-in is a server capability: hide it entirely unless OAuth is
-    // actually configured, so a default install never shows a dead button.
-    void api.get<{ enabled: boolean; provider: string | null }>('/auth/oauth/status').then((r) => {
-      setOauthEnabled(r.ok && r.data?.enabled === true);
+    // Hide each provider button unless its credentials are configured.
+    void api.get<{ google?: boolean; github?: boolean }>('/auth/oauth/status').then((r) => {
+      setOauthProviders((prev) => ({ ...prev, google: r.ok && r.data?.google === true, github: r.ok && r.data?.github === true }));
     });
     void api.get<Rails>('/rails').then((r) => { if (r.ok && r.data) setRails(r.data); });
     void api.get<{ playlists: Array<CuratedPlaylist & { _count?: { items?: number } }> }>('/playlists/discover').then((r) => {
@@ -278,37 +312,87 @@ export default function PlayerPage() {
     });
   }, [loadTracks]);
 
+  // Capture an OAuth redirect result: PKCE code is exchanged for a session
+  // token and the URL is cleaned so a refresh cannot replay it.
   useEffect(() => {
-    if (pins.length === 0) return;
-    // Repair the cache after a deploy/eviction: the worker skips files it has.
-    navigator.serviceWorker?.ready
-      .then((reg) => { for (const p of pins) reg.active?.postMessage({ type: 'jm-pin', url: p.url }); })
-      .catch(() => { });
-  }, [pins]);
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const legacyToken = params.get('token');
+    if (!code && !legacyToken) return;
+    params.delete('code');
+    params.delete('token');
+    const clean = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', clean);
+    if (code) {
+      let verifier = '';
+      try { verifier = sessionStorage.getItem('jm_oauth_verifier') ?? ''; sessionStorage.removeItem('jm_oauth_verifier'); } catch { /* storage blocked */ }
+      if (!verifier) { setMsg(tr('error')); return; }
+      void exchangeOAuthCode(API, code, verifier).then((newToken) => {
+        if (!newToken) { setMsg(tr('error')); return; }
+        storageSet('jm_token', newToken);
+        setToken(newToken);
+      });
+      return;
+    }
+    if (legacyToken) {
+      storageSet('jm_token', legacyToken);
+      setToken(legacyToken);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Routing can arrive after mount (or change on focus): re-key existing pins
-  // with the same resolver playback uses and move the worker cache with them.
+  async function startGithubOAuth() {
+    try {
+      const { verifier, challenge } = await createPkcePair();
+      sessionStorage.setItem('jm_oauth_verifier', verifier);
+      const qs = new URLSearchParams({ redirect: '/', code_challenge: challenge });
+      window.location.href = `${API}/api/v1/auth/oauth/github?${qs.toString()}`;
+    } catch {
+      setMsg(tr('error'));
+    }
+  }
+
+  async function startGoogleOAuth() {
+    try {
+      const { verifier, challenge } = await createPkcePair();
+      sessionStorage.setItem('jm_oauth_verifier', verifier);
+      const qs = new URLSearchParams({ redirect: '/', code_challenge: challenge });
+      window.location.href = `${API}/api/v1/auth/oauth/google?${qs.toString()}`;
+    } catch {
+      setMsg(tr('error'));
+    }
+  }
+
   useEffect(() => {
-    let changed = false;
-    const next = pins.map((p) => {
-      const url = resolveTrackSource({ id: p.id, streamUrl: p.streamUrl }, routing, API);
-      if (url === p.url) return p;
-      changed = true;
-      navigator.serviceWorker?.controller?.postMessage({ type: 'jm-unpin', url: p.url });
-      return { ...p, url };
-    });
-    if (!changed) return;
-    setPins(next);
-    try { localStorage.setItem('jm_pins', JSON.stringify(next)); } catch { /* storage blocked */ }
-    for (const p of next) navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url: p.url });
-  }, [routing, pins]);
+    const sync = () => setPins(savedAudio());
+    void reconcileAudio().then(setPins).catch(() => undefined);
+    window.addEventListener('jm-pins-changed', sync);
+    return () => window.removeEventListener('jm-pins-changed', sync);
+  }, []);
+
+  // Login/logout in another tab is a storage change: mirror the token here so
+  // the header, playlists and likes switch account (or disappear) together.
+  useEffect(() => {
+    const syncAuth = () => {
+      const saved = storageGet('jm_token');
+      setToken(saved);
+      if (!saved) {
+        setMe(null);
+        setPlaylists([]);
+        setProfiles([]);
+      }
+    };
+    window.addEventListener('jm-auth-changed', syncAuth);
+    return () => window.removeEventListener('jm-auth-changed', syncAuth);
+  }, []);
 
   useEffect(() => {
     if (!token) { setProfiles([]); return; }
     void (async () => {
       const meR = await api.get<{ user: { displayName: string; role: string } }>('/auth/me');
       if (meR.ok && meR.data) setMe(meR.data.user);
-      // Only the server saying "no" signs us out — a dead network must not.
+      // Only the server saying "no" signs us out - a dead network must not.
       else if (meR.status === 401 || meR.status === 403) { setToken(null); storageRemove('jm_token'); }
     })();
     loadPlaylists();
@@ -332,7 +416,7 @@ export default function PlayerPage() {
   }, [token, loadPlaylists]);
 
   // Transport keys (Space, ←/→, Shift+N/P, M) are owned by the player in
-  // player.tsx. This page used to add a second, unguarded set — ArrowRight then
+  // player.tsx. This page used to add a second, unguarded set - ArrowRight then
   // seeked 10+10+15s and Space toggled twice. Only the page-level extras live here.
 
   useEffect(() => {
@@ -358,7 +442,7 @@ export default function PlayerPage() {
 
   // Another surface (the /profile page) may switch the family profile. It
   // writes localStorage and fires this event, so the header select and the
-  // hearts follow without a full reload — which was the old behaviour.
+  // hearts follow without a full reload - which was the old behaviour.
   useEffect(() => {
     const sync = () => {
       let saved: string | null = null;
@@ -472,7 +556,7 @@ export default function PlayerPage() {
     else playerRef.current.prev();
   }, []);
 
-  /** 15-second skip — the standard transport modifier (buttons, keys, headset). */
+  /** 15-second skip - the standard transport modifier (buttons, keys, headset). */
   const skipBy = useCallback((seconds: number) => playerRef.current.skipBy(seconds), []);
 
   // Quality ladder: load the available tiers for the current track.
@@ -531,31 +615,22 @@ export default function PlayerPage() {
   /** Drag-to-reorder (the ↑/↓ buttons remain for keyboard users). */
   const reorderQueue = (fromId: string, toId: string) => playerRef.current.moveInQueue(fromId, toId);
 
-  // Playback speed (0.75×–2×) with pitch preservation — safe on every source.
+  // Playback speed (0.75×–2×) with pitch preservation - safe on every source.
   useEffect(() => { playerRef.current.setRate(speed); }, [speed]);
 
-  /** The absolute key the service worker caches and <audio> requests. */
-  const pinUrl = useCallback(
-    (track: Pick<Track, 'id' | 'streamUrl'>) => resolveTrackSource(track, routing, API),
-    [routing],
-  );
   const isPinned = useCallback(
-    (track: Pick<Track, 'id' | 'streamUrl'>) => pins.some((p) => p.url === pinUrl(track)),
-    [pins, pinUrl],
+    (track: Pick<Track, 'id' | 'streamUrl'>) => pins.some((p) => p.id === track.id),
+    [pins],
   );
 
-  const pinOffline = (track: Pick<Track, 'id' | 'title' | 'streamUrl'>) => {
-    const url = pinUrl(track);
-    navigator.serviceWorker?.controller?.postMessage({ type: 'jm-pin', url });
-    setPins((prev) => {
-      if (prev.some((p) => p.url === url)) return prev;
-      const next: OfflinePin[] = [...prev, { id: track.id, title: track.title, streamUrl: track.streamUrl, url }];
-      try { localStorage.setItem('jm_pins', JSON.stringify(next)); } catch { /* storage blocked */ }
-      return next;
-    });
-    setMsg(trRef.current('pinnedOffline'));
+  const pinOffline = async (track: PlayerTrack) => {
+    setMsg(trRef.current('loading'));
+    try {
+      await pinAudio(track);
+      setPins(savedAudio());
+      setMsg(trRef.current('pinnedOffline'));
+    } catch (error) { setMsg(error instanceof Error ? error.message : trRef.current('msgGenericError')); }
   };
-
   const unpin = (url: string) => {
     setPins((prev) => {
       const next = prev.filter((p) => p.url !== url);
@@ -564,6 +639,22 @@ export default function PlayerPage() {
     });
     navigator.serviceWorker?.controller?.postMessage({ type: 'jm-unpin', url });
   };
+
+  /** Shared tail of every sign-in path (password, TOTP, SMS): keep the
+   *  token, flip the header user, close the dialog, wake the player. */
+  function applySession(token: string, user: { displayName: string; role: string }) {
+    clearPrivateServiceWorkerCaches();
+    storageSet('jm_token', token);
+    setToken(token);
+    setMe(user);
+    setAuthOpen(false);
+    setTotpPending(null);
+    setPhoneStage(null);
+    setPhoneCode('');
+    setMsg('');
+    // The global player picks up the token and resumes the synced session.
+    window.dispatchEvent(new Event('jm-auth-changed'));
+  }
 
   async function auth(path: 'login' | 'register', form: FormData) {
     const payload = Object.fromEntries(form) as Record<string, string>;
@@ -577,14 +668,59 @@ export default function PlayerPage() {
       return;
     }
     if (!res.ok || !res.data) { setMsg(res.error ?? trRef.current('msgGenericError')); return; }
-    storageSet('jm_token', res.data.token);
-    setToken(res.data.token);
-    setMe(res.data.user);
-    setAuthOpen(false);
-    setTotpPending(null);
+    applySession(res.data.token, res.data.user);
+  }
+
+  /** SMS step 1 — ask the API to text a code to this number. */
+  async function requestPhoneCode(rawPhone: string) {
+    const phone = rawPhone.trim();
+    if (!phone) return;
+    setPhoneBusy(true);
+    const res = await api.post<{ ok: boolean }>('/auth/phone/request', { phone });
+    setPhoneBusy(false);
+    if (!res.ok) { setMsg(res.error ?? trRef.current('msgGenericError')); return; }
+    setPhoneNumber(phone);
+    setPhoneCode('');
+    setPhoneStage('code');
     setMsg('');
-    // The global player picks up the token and resumes the synced session.
-    window.dispatchEvent(new Event('jm-auth-changed'));
+  }
+
+  /** SMS step 2 — a number that already has an account signs in; a new one gets
+   *  a short-lived ticket for the profile step. */
+  async function verifyPhoneCode() {
+    if (!phoneNumber.trim() || phoneCode.trim().length < 4) return;
+    setPhoneBusy(true);
+    const res = await api.post<{
+      token?: string;
+      user?: { displayName: string; role: string };
+      needsRegistration?: boolean;
+      registerTicket?: string;
+    }>('/auth/phone/verify', { phone: phoneNumber.trim(), code: phoneCode.trim() });
+    setPhoneBusy(false);
+    if (!res.ok || !res.data) { setMsg(res.error ?? trRef.current('msgGenericError')); return; }
+    if (res.data.token && res.data.user) {
+      applySession(res.data.token, res.data.user);
+      return;
+    }
+    if (res.data.needsRegistration && res.data.registerTicket) {
+      setPhoneTicket(res.data.registerTicket);
+      setPhoneStage('complete');
+      setMsg('');
+    }
+  }
+
+  /** SMS step 3 — finish the new account; the server stores the number as verified. */
+  async function completePhoneRegister(form: FormData) {
+    setPhoneBusy(true);
+    const res = await api.post<{ token: string; user: { displayName: string; role: string } }>('/auth/phone/register', {
+      registerTicket: phoneTicket,
+      displayName: String(form.get('displayName') ?? ''),
+      email: String(form.get('email') ?? ''),
+      password: String(form.get('password') ?? ''),
+    });
+    setPhoneBusy(false);
+    if (!res.ok || !res.data) { setMsg(res.error ?? trRef.current('msgGenericError')); return; }
+    applySession(res.data.token, res.data.user);
   }
 
   /** Second step of a 2FA login: the password was already verified. */
@@ -596,19 +732,15 @@ export default function PlayerPage() {
       totpCode: String(form.get('totpCode') ?? ''),
     });
     if (!res.ok || !res.data) { setMsg(res.error ?? trRef.current('msgGenericError')); return; }
-    storageSet('jm_token', res.data.token);
-    setToken(res.data.token);
-    setMe(res.data.user);
-    setAuthOpen(false);
-    setTotpPending(null);
-    setMsg('');
-    window.dispatchEvent(new Event('jm-auth-changed'));
+    applySession(res.data.token, res.data.user);
   }
 
-  const logout = () => {
-    // The client adds the bearer token itself, so the call must be started
-    // before the token leaves storage; the response is not worth waiting on.
-    if (storageGet('jm_token')) void api.post('/auth/logout');
+  const logout = async () => {
+    if (storageGet('jm_token')) {
+      const result = await api.post('/auth/logout');
+      if (!result.ok) { setMsg(result.error ?? trRef.current('msgGenericError')); return; }
+    }
+    clearPrivateServiceWorkerCaches();
     storageRemove('jm_token');
     setToken(null); setMe(null); setPlaylists([]);
     setAuthOpen(false); setTotpPending(null); setMsg('');
@@ -619,7 +751,10 @@ export default function PlayerPage() {
   const pathname = usePathname() ?? '/';
 
   useEffect(() => {
-    const open = () => setAuthOpen(true);
+    const open = () => {
+      try { sessionStorage.removeItem('jm_auth_open'); } catch { /* storage blocked */ }
+      setAuthOpen(true);
+    };
     window.addEventListener('jm-auth-open', open);
     // Coming from another route via the header "ورود" button: SiteHeader sets
     // this flag before navigating here so the dialog opens on arrival.
@@ -806,6 +941,17 @@ export default function PlayerPage() {
 
         <section id="hero-showcase" className="jm-lead">
           <article className="jm-lead-card" style={current ? accentVars(coverAccent) : undefined}>
+            {heroTrack?.coverUrl && (
+              <Image
+                src={heroTrack.coverUrl}
+                alt=""
+                fill
+                priority
+                unoptimized
+                sizes="(max-width: 760px) 100vw, 40vw"
+                className="jm-lead-art"
+              />
+            )}
             <div>
               <span className="jm-live-pill">
                 <i aria-hidden="true" />
@@ -1013,16 +1159,70 @@ export default function PlayerPage() {
               </form>
             </div>
             )}
-            {oauthEnabled && (
+            {oauthProviders.sms && (
+              <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+                {phoneStage === null && (
+                  <form method="post" onSubmit={(e) => { e.preventDefault(); void requestPhoneCode(new FormData(e.currentTarget).get('phone') as string ?? ''); }} style={formGrid}>
+                    <b>{tr('phoneLoginTitle')}</b>
+                    <input name="phone" type="tel" inputMode="tel" autoComplete="tel" defaultValue={phoneNumber} placeholder={tr('phoneNumber')} aria-label={tr('phoneNumber')} required style={input} />
+                    <button style={btn} disabled={phoneBusy}>{tr('phoneSendCode')}</button>
+                  </form>
+                )}
+                {phoneStage === 'code' && (
+                  <form method="post" onSubmit={(e) => { e.preventDefault(); void verifyPhoneCode(); }} style={formGrid}>
+                    <b>{tr('phoneLoginTitle')}</b>
+                    <p style={{ margin: 0, fontSize: 13, opacity: 0.8 }}>{tr('phoneCodeSent')}</p>
+                    <input
+                      value={phoneCode}
+                      onChange={(e) => setPhoneCode(e.target.value)}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      pattern="[0-9]*"
+                      maxLength={6}
+                      autoFocus
+                      placeholder={tr('phoneCode')}
+                      aria-label={tr('phoneCode')}
+                      required
+                      style={input}
+                    />
+                    <button style={btn} disabled={phoneBusy}>{tr('phoneVerify')}</button>
+                    <button type="button" style={btnGhost} onClick={() => { setPhoneStage('phone'); setPhoneCode(''); setMsg(''); }}>
+                      {tr('phoneChangeNumber')}
+                    </button>
+                  </form>
+                )}
+                {phoneStage === 'complete' && (
+                  <form method="post" onSubmit={(e) => { e.preventDefault(); void completePhoneRegister(new FormData(e.currentTarget)); }} style={formGrid}>
+                    <b>{tr('phoneLoginTitle')}</b>
+                    <p style={{ margin: 0, fontSize: 13, opacity: 0.8 }}>{tr('phoneNewAccountHint')}</p>
+                    <input name="displayName" autoComplete="nickname" placeholder={tr('displayName')} aria-label={tr('displayName')} required style={input} />
+                    <input name="email" type="email" autoComplete="email" placeholder={tr('email')} aria-label={tr('email')} required style={input} />
+                    <input name="password" type="password" autoComplete="new-password" placeholder={tr('password')} aria-label={tr('password')} required style={input} />
+                    <button style={btn} disabled={phoneBusy}>{tr('register')}</button>
+                  </form>
+                )}
+              </div>
+            )}
+            {(oauthProviders.google || oauthProviders.github) && (
               <div style={{ marginTop: 14, textAlign: 'center' }}>
-                {/* Real GET /api/v1/auth/oauth/github — the server redirects to
-                  GitHub; a plain anchor lets the browser follow that redirect. */}
-                <a
-                  href={`${API}/api/v1/auth/oauth/github`}
-                  style={{ ...btnGhost, display: 'inline-block', textDecoration: 'none' }}
-                >
-                  {locale === 'en' ? 'Continue with GitHub' : 'با GitHub ادامه دهید'}
-                </a>
+                {oauthProviders.google && (
+                  <button
+                    type="button"
+                    onClick={() => void startGoogleOAuth()}
+                    style={{ ...btnGhost, display: 'inline-block', marginInlineEnd: oauthProviders.github ? 8 : 0 }}
+                  >
+                    {tr('continueWithGoogle')}
+                  </button>
+                )}
+                {oauthProviders.github && (
+                  <button
+                    type="button"
+                    onClick={() => void startGithubOAuth()}
+                    style={{ ...btnGhost, display: 'inline-block' }}
+                  >
+                    {tr('continueWithGithub')}
+                  </button>
+                )}
               </div>
             )}
           </section>
@@ -1041,8 +1241,8 @@ export default function PlayerPage() {
                 {/* Cover hosts are arbitrary; `unoptimized` keeps the original URL. */}
                 <Image src={current.coverUrl ?? '/icon.svg'} alt="" width={52} height={52} unoptimized loading="lazy" className="jm-player-cover" />
                 <span className="jm-player-text">
-                  <span className="jm-player-title">{current.title || '—'}</span>
-                  <span className="jm-player-artist">{current.artistName || '—'}</span>
+                  <span className="jm-player-title">{current.title || '–'}</span>
+                  <span className="jm-player-artist">{current.artistName || '–'}</span>
                 </span>
               </button>
             </div>
@@ -1055,7 +1255,7 @@ export default function PlayerPage() {
                 </button>
                 <button onClick={() => step(-1)} data-jm-action="prev" className="jm-tbtn" title={tr('previousTrack')} aria-label={tr('previousTrack')}>
                   {/* Mirrored page: the right-hand button points right (back), the
-                      left-hand one points left (forward) — same as the app player. */}
+                      left-hand one points left (forward) · same as the app player. */}
                   {locale === 'fa' ? <IconNext size={19} /> : <IconPrev size={19} />}
                 </button>
                 <button onClick={() => skipBy(-15)} className="jm-tbtn jm-tbtn-15" title={tr('skipBack15')} aria-label={tr('skipBack15')}>
@@ -1172,7 +1372,7 @@ export default function PlayerPage() {
                     <button type="button" role="menuitem" className="jm-menu-item" onClick={() => setSoundOpen((v) => !v)} aria-expanded={soundOpen}>
                       <IconSliders size={16} /> {tr('sound')}
                     </button>
-                    <button type="button" role="menuitem" className="jm-menu-item" onClick={() => { setPinsOpen(false); setShowPins(true); document.getElementById('pinned-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} aria-expanded={showPins}>
+                    <button type="button" role="menuitem" className="jm-menu-item" onClick={() => { setPinsOpen(false); setShowPins(true); document.getElementById('pinned-section')?.scrollIntoView({ behavior: (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) ? 'auto' : 'smooth', block: 'start' }); }} aria-expanded={showPins}>
                       <IconPin size={16} /> {tr('pinsAction')}
                     </button>
                     <span className="jm-menu-sep" />
@@ -1283,8 +1483,8 @@ export default function PlayerPage() {
                   />
                 </div>
                 <div className="jm-fs-meta">
-                  <h2 className="jm-fs-title">{current.title || '—'}</h2>
-                  <p className="jm-fs-artist">{current.artistName || '—'}</p>
+                  <h2 className="jm-fs-title">{current.title || '–'}</h2>
+                  <p className="jm-fs-artist">{current.artistName || '–'}</p>
                   <p className="jm-fs-sub">
                     {[current.albumTitle, current.qualityBitrate ? `${num(current.qualityBitrate)} kbps` : null]
                       .filter(Boolean)
@@ -1524,6 +1724,7 @@ export default function PlayerPage() {
               {pins.map((p) => (
                 <li key={p.url} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '4px 0', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
                   <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title || p.url}</span>
+                  <button onClick={() => playerRef.current.playTrack(p.track ?? { id: p.id, title: p.title, artistName: '', streamUrl: p.url, duration: 0, coverUrl: '' })} style={btnGhost}>{tr('play')}</button>
                   <button onClick={() => unpin(p.url)} style={btnGhost}>{tr('deleteAction')}</button>
                 </li>
               ))}
@@ -1583,7 +1784,7 @@ export default function PlayerPage() {
                 <button style={btn}>{tr('createAction')}</button>
               </form>
               {/* Joining with an invite code existed in the API but had no door on
-                the main surface — it lives beside "new playlist". */}
+                the main surface · it lives beside "new playlist". */}
               <form onSubmit={async (e) => {
                 e.preventDefault();
                 const formEl = e.currentTarget;
@@ -1630,7 +1831,7 @@ export default function PlayerPage() {
         <section>
           <div className="jm-section-head">
             <h2>{tr('archiveTitle', { n: num(tracks.length) })}</h2>
-            <Link href="/archive" className="jm-section-more">{tr('fullArchiveLink')}</Link>
+            <Link href={query.trim() ? `/archive?search=${encodeURIComponent(query.trim())}` : '/archive'} className="jm-section-more">{tr('fullArchiveLink')}</Link>
           </div>
           <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 6 }}>
             {tracks.slice(0, 24).map((track) => (
@@ -1645,7 +1846,7 @@ export default function PlayerPage() {
                   </span>
                 </div>
                 <button title={tr('pinOfflineTitle')} aria-label={tr('pinOfflineTitle')} aria-pressed={isPinned(track)} style={isPinned(track) ? { ...btnGhost, color: 'var(--accent)' } : btnGhost}
-                  onClick={() => (isPinned(track) ? unpin(pinUrl(track)) : pinOffline(track))}><IconPin size={15} /></button>
+                  onClick={() => (isPinned(track) ? unpin(pins.find((p) => p.id === track.id)!.url) : pinOffline(track))}><IconPin size={15} /></button>
                 <RadioButton track={track} style={btnGhost} />
                 <TrackQueueMenu track={track} />
                 <PulseHeart
@@ -1688,7 +1889,7 @@ export default function PlayerPage() {
           </ul>
           {tracks.length > 24 && (
             <div style={{ paddingTop: 10 }}>
-              <Link href="/archive" style={{ ...btnGhost, textDecoration: 'none', display: 'inline-flex' }}>{tr('archiveTitle', { n: num(tracks.length) })} ←</Link>
+              <Link href={query.trim() ? `/archive?search=${encodeURIComponent(query.trim())}` : '/archive'} style={{ ...btnGhost, textDecoration: 'none', display: 'inline-flex' }}>{tr('archiveTitle', { n: num(tracks.length) })} ←</Link>
             </div>
           )}
         </section>
@@ -1703,7 +1904,7 @@ export default function PlayerPage() {
  * re-render. They share the page's card/btn style tokens above.
  */
 
-/** Countdown label for the sleep timer — re-renders only this leaf, once a second. */
+/** Countdown label for the sleep timer - re-renders only this leaf, once a second. */
 function SleepCountdown({ endsAt, locale }: { endsAt: number; locale: Locale }) {
   const left = useSleepRemaining(endsAt);
   return <> · {formatDuration(left, locale)}</>;
@@ -1735,7 +1936,7 @@ function FsLyrics({ cues }: { cues: LrcLine[] }) {
     const box = boxRef.current;
     const line = activeRef.current;
     if (!box || !line) return;
-    box.scrollTo({ top: line.offsetTop - box.clientHeight / 2 + line.clientHeight / 2, behavior: 'smooth' });
+    box.scrollTo({ top: line.offsetTop - box.clientHeight / 2 + line.clientHeight / 2, behavior: (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) ? 'auto' : 'smooth' });
   }, [activeLine]);
 
   return (
@@ -1769,7 +1970,7 @@ function LyricsSheet({ cues, raw, onClose }: { cues: LrcLine[]; raw: string | nu
     if (!activeRef.current || !boxRef.current) return;
     const box = boxRef.current;
     const line = activeRef.current;
-    box.scrollTo({ top: line.offsetTop - box.clientHeight / 2 + line.clientHeight / 2, behavior: 'smooth' });
+    box.scrollTo({ top: line.offsetTop - box.clientHeight / 2 + line.clientHeight / 2, behavior: (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) ? 'auto' : 'smooth' });
   }, [activeLine]);
 
   return (

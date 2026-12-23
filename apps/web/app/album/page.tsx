@@ -1,12 +1,12 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { formatDuration, streamProxyUrl, type Track } from '@jamiomusic/core';
+import { formatDuration, type Track } from '@jamiomusic/core';
 import { btnSolid, btnGhost as btnGhostToken, surface } from '@jamiomusic/ui';
-import { API } from '../api';
+import { pinAudio } from '../offline-audio';
 import { LocaleToggle, useLocale } from '../i18n';
 import { usePlayer } from '../player';
 import { useResource } from '../use-resource';
@@ -45,9 +45,14 @@ function AlbumDetailContent() {
   const album = data?.album;
   const tracks = data?.tracks ?? [];
   const [albumNotice, setAlbumNotice] = useState('');
+  const [pinProgress, setPinProgress] = useState<{ total: number; done: number; failed: number; cancelled: boolean } | null>(null);
+  const pinAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => { pinAbortRef.current?.abort(); }, []);
 
   const pinAlbumOffline = async () => {
     if (tracks.length === 0) return;
+    if (pinProgress && !pinProgress.cancelled) return;
     const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
     if (!sw) {
       setAlbumNotice(locale === 'fa' ? 'این مرورگر از ذخیره آفلاین پشتیبانی نمی‌کند.' : 'This browser does not support offline saving.');
@@ -69,11 +74,31 @@ function AlbumDetailContent() {
       setAlbumNotice(locale === 'fa' ? 'سرویس آفلاین هنوز آماده نیست؛ کمی بعد دوباره تلاش کنید.' : 'The offline service is not ready yet; try again in a moment.');
       return;
     }
-    for (const t of tracks) {
-      const url = streamProxyUrl(t.id, API);
-      worker.postMessage({ type: 'jm-pin', url });
+    const controller = new AbortController();
+    pinAbortRef.current = controller;
+    let ready = 0;
+    let failed = 0;
+    setAlbumNotice('');
+    setPinProgress({ total: tracks.length, done: 0, failed: 0, cancelled: false });
+    for (const track of tracks) {
+      if (controller.signal.aborted) break;
+      try {
+        await pinAudio(track, controller.signal);
+        ready += 1;
+      } catch {
+        if (controller.signal.aborted) break;
+        failed += 1;
+      }
+      setPinProgress({ total: tracks.length, done: ready, failed, cancelled: controller.signal.aborted });
     }
-    setAlbumNotice(tr('albumOfflineQueued', { n: num(tracks.length) }));
+    const cancelled = controller.signal.aborted;
+    setPinProgress(cancelled ? { total: tracks.length, done: ready, failed, cancelled: true } : null);
+    pinAbortRef.current = null;
+    setAlbumNotice(
+      cancelled
+        ? `${tr('cancel')}: ${num(ready)} / ${num(tracks.length)}`
+        : `${tr('pinnedOffline')}: ${num(ready)} / ${num(tracks.length)}${failed > 0 ? ` (${num(failed)} ${tr('error')})` : ''}`,
+    );
   };
 
   const enqueueAlbum = () => {
@@ -159,18 +184,35 @@ function AlbumDetailContent() {
                 >
                   <IconList size={15} /> {tr('queueAddAction')}
                 </button>
-                <button
-                  type="button"
-                  className="jm-ctl"
-                  disabled={tracks.length === 0}
-                  onClick={() => void pinAlbumOffline()}
-                >
-                  <IconPin size={15} /> {tr('albumPinOffline')}
-                </button>
+                {pinProgress && !pinProgress.cancelled ? (
+                  <button
+                    type="button"
+                    className="jm-ctl"
+                    onClick={() => pinAbortRef.current?.abort()}
+                  >
+                    {tr('cancel')} · {num(pinProgress.done)} / {num(pinProgress.total)}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="jm-ctl"
+                    disabled={tracks.length === 0}
+                    onClick={() => void pinAlbumOffline()}
+                  >
+                    <IconPin size={15} /> {tr('albumPinOffline')}
+                  </button>
+                )}
+                {pinProgress && pinProgress.cancelled && (
+                  <button type="button" className="jm-ctl" onClick={() => void pinAlbumOffline()}>
+                    {tr('retryAction')}
+                  </button>
+                )}
               </div>
-              {albumNotice && (
+              {(albumNotice || pinProgress) && (
                 <p role="status" style={{ color: 'var(--accent-text)', fontSize: 13, margin: '10px 0 0' }}>
-                  {albumNotice}
+                  {pinProgress && !pinProgress.cancelled
+                    ? `${tr('pinnedOffline')}: ${num(pinProgress.done)} / ${num(pinProgress.total)}${pinProgress.failed ? ` (${num(pinProgress.failed)} ${tr('error')})` : ''}`
+                    : albumNotice}
                 </p>
               )}
             </div>

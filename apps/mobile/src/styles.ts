@@ -46,7 +46,7 @@ export const s = StyleSheet.create({
   cover: { width: 44, height: 44, borderRadius: 8, marginEnd: 10, backgroundColor: theme.card },
   trackMain: { flex: 1 },
   actionBtn: { paddingHorizontal: 6, paddingVertical: 6, minWidth: 46, alignItems: 'center' },
-  actionText: { color: theme.accent, fontSize: 10, textAlign: 'center' },
+  actionText: { color: theme.accent, fontSize: 12, textAlign: 'center' },
   miniActions: { flexDirection: 'row', gap: 12, marginTop: 4 },
   miniText: { color: theme.accent, fontSize: 11 },
   picker: { marginBottom: 8, padding: 8, borderRadius: 10, borderWidth: 1, borderColor: theme.border },

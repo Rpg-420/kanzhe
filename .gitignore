@@ -13,8 +13,6 @@ coverage/
 !.env.example
 
 # personal server / credential notes (kept on disk only, never in git)
-srv.txt
-*.srv.txt
 
 # OS
 .DS_Store
@@ -106,3 +104,11 @@ blob-report/
 release.json
 # deploy bundle artifact
 jamio-deploy.tar.gz
+
+# tools/music-catalog local generated crawler data
+/tools/music-catalog/catalog.sqlite
+/tools/music-catalog/catalog.sqlite-wal
+/tools/music-catalog/catalog.sqlite-shm
+/tools/music-catalog/*.log
+/tools/music-catalog/__pycache__/
+/tools/music-catalog/site/data.js

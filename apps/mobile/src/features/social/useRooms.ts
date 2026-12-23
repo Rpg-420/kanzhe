@@ -2,7 +2,7 @@
  * Listen-together rooms: list, join by code, create, leave, react and poll the
  * vote-ordered party queue.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiUrl } from '../../config';
 import { MOBILE_STRINGS } from '../../strings';
 import type { RoomSummary } from '../../types';
@@ -41,18 +41,30 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
   const [roomCode, setRoomCode] = useState('');
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [partyQueue, setPartyQueue] = useState<PartyQueueEntry[]>([]);
+  // Responses and timers from a previous login or server must not write into
+  // the new session's rooms/queue or report the new account as logged out.
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+  const roomsRequest = useRef(0);
+  const queueRequest = useRef(0);
 
   const loadRooms = useCallback(async () => {
+    const startedToken = tokenRef.current;
+    const request = ++roomsRequest.current;
     try {
       const res = await fetch(apiUrl('/api/v1/rooms'), { headers: authHeaders() });
+      if (tokenRef.current !== startedToken || request !== roomsRequest.current) return;
       if (!res.ok) return;
       const data = (await res.json().catch(() => ({}))) as { rooms?: RoomSummary[] };
+      if (tokenRef.current !== startedToken || request !== roomsRequest.current) return;
       setRooms(Array.isArray(data.rooms) ? data.rooms : []);
     } catch { /* offline — the list is a nicety, playback still works */ }
   }, [authHeaders]);
 
   const loadPartyQueue = useCallback(async (roomId: string) => {
     if (!roomId) return;
+    const startedToken = tokenRef.current;
+    const request = ++queueRequest.current;
     try {
       // There is no per-room queue route: /rooms/state is the one REST snapshot
       // (room + members + messages + the vote-ordered queue) the API exposes.
@@ -63,6 +75,7 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
             queue?: Array<{ id: string; votes?: number; track?: { title?: string; artistName?: string } }>;
           };
         };
+        if (tokenRef.current !== startedToken || request !== queueRequest.current) return;
         setPartyQueue(
           (data.room?.queue ?? []).map((item) => ({
             id: item.id,
@@ -77,27 +90,31 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
 
   const votePartyItem = useCallback(async (itemId: string) => {
     if (!activeRoomId) return;
+    const startedToken = tokenRef.current;
     try {
       // The vote endpoint keys off the queue item id, not the room id.
       const res = await fetch(apiUrl(`/api/v1/rooms/queue/${encodeURIComponent(itemId)}/vote`), {
         method: 'POST',
         headers: authHeaders(),
       });
-      if (res.ok) void loadPartyQueue(activeRoomId);
+      if (res.ok && tokenRef.current === startedToken) void loadPartyQueue(activeRoomId);
     } catch { /* ignore */ }
   }, [activeRoomId, authHeaders, loadPartyQueue]);
 
   const joinRoom = useCallback(async () => {
     const code = roomCode.trim().toUpperCase();
     if (!code) return;
+    const startedToken = tokenRef.current;
     try {
       const res = await fetch(apiUrl('/api/v1/rooms/join'), {
         method: 'POST',
         headers: { ...authHeaders(), 'content-type': 'application/json' },
         body: JSON.stringify({ code }),
       });
+      if (tokenRef.current !== startedToken) return;
       if (!res.ok) { announce(MOBILE_STRINGS.roomJoinFailed); return; }
       const joined = (await res.json()) as { room?: { id?: string } };
+      if (tokenRef.current !== startedToken) return;
       if (joined.room?.id) {
         setActiveRoomId(joined.room.id);
         void loadPartyQueue(joined.room.id);
@@ -106,20 +123,23 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
       setRoomCode('');
       void loadRooms();
     } catch {
-      announce(MOBILE_STRINGS.roomJoinFailed);
+      if (tokenRef.current === startedToken) announce(MOBILE_STRINGS.roomJoinFailed);
     }
   }, [authHeaders, loadPartyQueue, loadRooms, roomCode, announce]);
 
   const createRoom = useCallback(async () => {
     if (!token) return;
+    const startedToken = tokenRef.current;
     try {
       const res = await fetch(apiUrl('/api/v1/rooms'), {
         method: 'POST',
         headers: { ...authHeaders(), 'content-type': 'application/json' },
         body: JSON.stringify({ title: `${displayName ?? 'Kanzhe'} Room` }),
       });
+      if (tokenRef.current !== startedToken) return;
       if (!res.ok) { announce('ساخت اتاق ناموفق بود'); return; }
       const d = (await res.json()) as { room?: { id?: string; code?: string } };
+      if (tokenRef.current !== startedToken) return;
       if (d.room?.id) {
         setActiveRoomId(d.room.id);
         void loadPartyQueue(d.room.id);
@@ -127,16 +147,18 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
       announce(d.room?.code ? `اتاق ساخته شد (کد: ${d.room.code})` : 'اتاق ساخته شد');
       void loadRooms();
     } catch {
-      announce('خطا در اتصال به سرور');
+      if (tokenRef.current === startedToken) announce('خطا در اتصال به سرور');
     }
   }, [authHeaders, displayName, loadPartyQueue, loadRooms, token, announce]);
 
   const leaveRoom = useCallback(async () => {
     if (!token) return;
+    const startedToken = tokenRef.current;
     await fetch(apiUrl('/api/v1/rooms/leave'), {
       method: 'POST',
       headers: authHeaders(),
     }).catch(() => undefined);
+    if (tokenRef.current !== startedToken) return;
     setActiveRoomId(null);
     setPartyQueue([]);
     announce('از اتاق خارج شدی');
@@ -145,11 +167,13 @@ export function useRooms({ token, displayName, authHeaders, announce }: RoomsOpt
 
   const reactRoom = useCallback(async (emoji: string) => {
     if (!token || !activeRoomId) return;
+    const startedToken = tokenRef.current;
     await fetch(apiUrl('/api/v1/rooms/messages'), {
       method: 'POST',
       headers: { ...authHeaders(), 'content-type': 'application/json' },
       body: JSON.stringify({ body: emoji }),
     }).catch(() => undefined);
+    if (tokenRef.current !== startedToken) return;
   }, [activeRoomId, authHeaders, token]);
 
   const toggleRooms = useCallback((next: boolean) => {

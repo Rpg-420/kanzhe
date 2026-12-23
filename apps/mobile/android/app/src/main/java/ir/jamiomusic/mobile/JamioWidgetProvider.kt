@@ -43,7 +43,7 @@ class JamioWidgetProvider : AppWidgetProvider() {
       if (ids.isEmpty()) return
 
       val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-      val title = prefs.getString("title", "جامیو موزیک") ?: "جامیو موزیک"
+      val title = prefs.getString("title", "کانژه") ?: "کانژه"
       val artist = prefs.getString("artist", "برای پخش لمس کنید") ?: "برای پخش لمس کنید"
       val isPlaying = prefs.getBoolean("isPlaying", false)
 

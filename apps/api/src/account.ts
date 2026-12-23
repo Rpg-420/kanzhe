@@ -25,7 +25,7 @@ import {
 } from './totp';
 
 export const ACCOUNT_EXPORT_VERSION = 1;
-const ISSUER = 'Kanzhe Radio';
+const ISSUER = 'Radio Kanzhe';
 
 // Export is a bounded snapshot of one account, not a stream of the whole DB.
 const LIMIT = 5000;
@@ -70,6 +70,8 @@ export interface AccountExportInput {
     updatedAt: DateLike;
   } | null;
   comments: Array<{ body: string; atSeconds: number; createdAt: DateLike; track: { title: string; artistName: string } }>;
+  profileLikes?: Array<{ createdAt: DateLike; profile: { name: string }; track: { title: string; artistName: string } }>;
+  profilePlays?: Array<{ playedAt: DateLike; profile: { name: string }; track: { title: string; artistName: string } }>;
   exportedAt?: DateLike;
 }
 
@@ -98,6 +100,14 @@ export interface AccountExportDocument {
     updatedAt: string;
   } | null;
   comments: Array<{ title: string; artistName: string; atSeconds: number; body: string; createdAt: string }>;
+  profileLikes: Array<{ profileName: string; title: string; artistName: string; likedAt: string }>;
+  profilePlays: Array<{ profileName: string; title: string; artistName: string; playedAt: string }>;
+  /** Where to page the rest of any capped collection. */
+  continuation: { endpoint: string; sectionParam: string; offsetParam: string; limitParam: string };
+  /** Hard caps applied to list collections in this bounded snapshot. */
+  limits: Record<'profiles' | 'playlists' | 'playlistItems' | 'likes' | 'playEvents' | 'artistFollows' | 'userFollows' | 'comments' | 'profileLikes' | 'profilePlays', number>;
+  /** True when a collection reached its cap and may hold more rows server-side. */
+  truncated: Record<'profiles' | 'playlists' | 'playlistItems' | 'likes' | 'playEvents' | 'artistFollows' | 'userFollows' | 'comments' | 'profileLikes' | 'profilePlays', boolean>;
 }
 
 /**
@@ -106,10 +116,44 @@ export interface AccountExportDocument {
  * the output, which is what keeps password hashes / token hashes / TOTP secret
  * / invite codes / stream URLs out of a file the user may email or publish.
  */
+export const ACCOUNT_EXPORT_CONTINUATION_ENDPOINT = '/api/v1/me/account/export/continuation';
+
 export function buildAccountExport(input: AccountExportInput): AccountExportDocument {
+  const profileLikes = input.profileLikes ?? [];
+  const profilePlays = input.profilePlays ?? [];
   return {
     version: ACCOUNT_EXPORT_VERSION,
     exportedAt: iso(input.exportedAt ?? new Date()),
+    continuation: {
+      endpoint: ACCOUNT_EXPORT_CONTINUATION_ENDPOINT,
+      sectionParam: 'section',
+      offsetParam: 'offset',
+      limitParam: 'limit',
+    },
+    limits: {
+      profiles: PROFILE_LIMIT,
+      playlists: PLAYLIST_LIMIT,
+      playlistItems: ITEMS_PER_PLAYLIST,
+      likes: LIMIT,
+      playEvents: LIMIT,
+      artistFollows: FOLLOW_LIMIT,
+      userFollows: FOLLOW_LIMIT,
+      comments: COMMENT_LIMIT,
+      profileLikes: LIMIT,
+      profilePlays: LIMIT,
+    },
+    truncated: {
+      profiles: input.profiles.length >= PROFILE_LIMIT,
+      playlists: input.playlists.length >= PLAYLIST_LIMIT,
+      playlistItems: input.playlists.some((playlist) => playlist.items.length >= ITEMS_PER_PLAYLIST),
+      likes: input.likes.length >= LIMIT,
+      playEvents: input.playEvents.length >= LIMIT,
+      artistFollows: input.artistFollows.length >= FOLLOW_LIMIT,
+      userFollows: input.userFollows.length >= FOLLOW_LIMIT,
+      comments: input.comments.length >= COMMENT_LIMIT,
+      profileLikes: profileLikes.length >= LIMIT,
+      profilePlays: profilePlays.length >= LIMIT,
+    },
     account: {
       id: input.account.id,
       email: input.account.email,
@@ -168,11 +212,23 @@ export function buildAccountExport(input: AccountExportInput): AccountExportDocu
       body: comment.body,
       createdAt: iso(comment.createdAt),
     })),
+    profileLikes: profileLikes.map((like) => ({
+      profileName: like.profile.name,
+      title: like.track.title,
+      artistName: like.track.artistName,
+      likedAt: iso(like.createdAt),
+    })),
+    profilePlays: profilePlays.map((play) => ({
+      profileName: play.profile.name,
+      title: play.track.title,
+      artistName: play.track.artistName,
+      playedAt: iso(play.playedAt),
+    })),
   };
 }
 
 export function accountExportFilename(at: Date = new Date()): string {
-  return `jamio-account-${at.toISOString().slice(0, 10)}.json`;
+  return `kanzhe-account-${at.toISOString().slice(0, 10)}.json`;
 }
 
 /**
@@ -201,6 +257,7 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
 
+    if (user.kind !== 'session') return reply.code(403).send({ error: 'interactive_session_required' });
     const current = await prisma.user.findUnique({
       where: { id: user.id },
       select: { totpEnabled: true },
@@ -219,11 +276,8 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     const secret = generateTotpSecret();
     await prisma.user.update({
       where: { id: user.id },
-      // Stored sealed, returned in the clear below: the response is the one and
-      // only time the user needs the raw secret, the column does not. Never
-      // clear totpEnabled here — an existing enrolment stays active until the
-      // new secret is confirmed, so a setup call cannot weaken 2FA.
-      data: { totpSecret: sealSecret(secret), totpLastStep: null },
+      // Keep the active factor and replay claim intact until a fresh seed is proven.
+      data: { totpPendingSecret: sealSecret(secret), totpPendingExpiresAt: new Date(Date.now() + 10 * 60_000) },
     });
     return {
       otpauthUri: buildOtpauthUri(secret, { issuer: ISSUER, accountName: user.email }),
@@ -239,36 +293,35 @@ export async function registerAccountRoutes(app: FastifyInstance) {
   app.post('/api/v1/me/totp/confirm', async (req, reply) => {
     const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (user.kind !== 'session') return reply.code(403).send({ error: 'interactive_session_required' });
     const { code } = (req.body ?? {}) as { code?: unknown };
     if (typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) {
       return reply.code(400).send({ error: 'کد شش رقمی لازم است' });
     }
     const record = await prisma.user.findUnique({
       where: { id: user.id },
-      select: { totpSecret: true, totpLastStep: true },
+      select: { totpPendingSecret: true, totpPendingExpiresAt: true, totpSecret: true, totpLastStep: true },
     });
-    if (!record?.totpSecret) {
+    if (!record?.totpPendingSecret || !record.totpPendingExpiresAt || record.totpPendingExpiresAt.getTime() <= Date.now()) {
       return reply.code(400).send({ error: 'ابتدا تنظیم رمز دو مرحله‌ای را آغاز کنید' });
     }
     // A wrong or reused code never mutates state — retries are allowed for
     // clock drift, but one step's code can only be accepted once.
-    const matchedStep = matchTotpStep(code, openSecretSafe(record.totpSecret) ?? '', {
-      lastStep: record.totpLastStep,
-    });
+    const matchedStep = matchTotpStep(code, openSecretSafe(record.totpPendingSecret) ?? '');
     if (matchedStep === null) return reply.code(400).send({ error: 'کد نامعتبر است' });
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { totpEnabled: true, totpLastStep: matchedStep },
+    const claimed = await prisma.user.updateMany({
+      where: { id: user.id, totpSecret: record.totpSecret, totpPendingSecret: record.totpPendingSecret, totpPendingExpiresAt: { gt: new Date() } },
+      data: { totpSecret: record.totpPendingSecret, totpEnabled: true, totpLastStep: matchedStep, totpPendingSecret: null, totpPendingExpiresAt: null },
     });
+    if (claimed.count !== 1) return reply.code(400).send({ error: 'کد نامعتبر است' });
     return { ok: true, enabled: true };
   });
 
   app.delete('/api/v1/me/totp', async (req, reply) => {
     const user = await meWrite(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    // A stolen session must not be able to defeat 2FA in one request. Bot keys
-    // already carry the `personal:write` grant and have no password to re-enter.
-    if (user.kind === 'session' && !(await requireStepUp(user.id, req.body))) {
+    if (user.kind !== 'session') return reply.code(403).send({ error: 'interactive_session_required' });
+    if (!(await requireStepUp(user.id, req.body))) {
       return reply.code(403).send({
         error: 'برای غیرفعال کردن دو مرحلهای، رمز عبور یا کد فعلی لازم است.',
         stepUpRequired: true,
@@ -276,7 +329,7 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     }
     await prisma.user.update({
       where: { id: user.id },
-      data: { totpSecret: null, totpEnabled: false, totpLastStep: null },
+      data: { totpSecret: null, totpEnabled: false, totpLastStep: null, totpPendingSecret: null, totpPendingExpiresAt: null },
     });
     return { ok: true, enabled: false };
   });
@@ -294,7 +347,7 @@ export async function registerAccountRoutes(app: FastifyInstance) {
     });
     if (!account) return reply.code(401).send({ error: 'unauthenticated' });
 
-    const [profiles, playlists, likes, playEvents, artistFollows, userFollows, deviceSync, comments] = await Promise.all([
+    const [profiles, playlists, likes, playEvents, artistFollows, userFollows, deviceSync, comments, profileLikes, profilePlays] = await Promise.all([
       prisma.profile.findMany({
         where: { userId: user.id },
         select: { name: true, kidMode: true, isDefault: true, createdAt: true },
@@ -351,13 +404,74 @@ export async function registerAccountRoutes(app: FastifyInstance) {
         orderBy: { createdAt: 'desc' },
         take: COMMENT_LIMIT,
       }),
+      prisma.profileLike.findMany({
+        where: { profile: { userId: user.id } },
+        select: { createdAt: true, profile: { select: { name: true } }, track: { select: { title: true, artistName: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: LIMIT,
+      }),
+      prisma.profilePlay.findMany({
+        where: { profile: { userId: user.id } },
+        select: { playedAt: true, profile: { select: { name: true } }, track: { select: { title: true, artistName: true } } },
+        orderBy: { playedAt: 'desc' },
+        take: LIMIT,
+      }),
     ]);
 
-    const document = buildAccountExport({ account, profiles, playlists, likes, playEvents, artistFollows, userFollows, deviceSync, comments });
+    const document = buildAccountExport({ account, profiles, playlists, likes, playEvents, artistFollows, userFollows, deviceSync, comments, profileLikes, profilePlays });
     return reply
       .header('content-type', 'application/json; charset=utf-8')
       .header('content-disposition', `attachment; filename="${accountExportFilename()}"`)
       .send(JSON.stringify(document, null, 2));
+  });
+
+  // Continuation for the bounded collections in the export: a pageable,
+  // owner-scoped reader with the same field shapes, so nothing is silently lost
+  // behind a cap.
+  app.get('/api/v1/me/account/export/continuation', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const q = (req.query ?? {}) as { section?: string; offset?: string; limit?: string };
+    const section = String(q.section ?? '');
+    const offset = Math.max(0, Math.trunc(Number(q.offset) || 0));
+    const limit = Math.min(500, Math.max(1, Math.trunc(Number(q.limit) || 200)));
+    const take = limit + 1;
+    const paging = { skip: offset, take };
+    let rows: unknown[];
+    let map: (row: never) => unknown;
+    if (section === 'likes') {
+      rows = await prisma.like.findMany({ where: { userId: user.id }, select: { createdAt: true, track: { select: { title: true, artistName: true } } }, orderBy: { createdAt: 'desc' }, ...paging });
+      map = ((r: { createdAt: Date; track: { title: string; artistName: string } }) => ({ title: r.track.title, artistName: r.track.artistName, likedAt: iso(r.createdAt) })) as (row: never) => unknown;
+    } else if (section === 'playEvents') {
+      rows = await prisma.playEvent.findMany({ where: { userId: user.id }, select: { playedAt: true, track: { select: { title: true, artistName: true } } }, orderBy: { playedAt: 'desc' }, ...paging });
+      map = ((r: { playedAt: Date; track: { title: string; artistName: string } }) => ({ title: r.track.title, artistName: r.track.artistName, playedAt: iso(r.playedAt) })) as (row: never) => unknown;
+    } else if (section === 'profileLikes') {
+      rows = await prisma.profileLike.findMany({ where: { profile: { userId: user.id } }, select: { createdAt: true, profile: { select: { name: true } }, track: { select: { title: true, artistName: true } } }, orderBy: { createdAt: 'desc' }, ...paging });
+      map = ((r: { createdAt: Date; profile: { name: string }; track: { title: string; artistName: string } }) => ({ profileName: r.profile.name, title: r.track.title, artistName: r.track.artistName, likedAt: iso(r.createdAt) })) as (row: never) => unknown;
+    } else if (section === 'profilePlays') {
+      rows = await prisma.profilePlay.findMany({ where: { profile: { userId: user.id } }, select: { playedAt: true, profile: { select: { name: true } }, track: { select: { title: true, artistName: true } } }, orderBy: { playedAt: 'desc' }, ...paging });
+      map = ((r: { playedAt: Date; profile: { name: string }; track: { title: string; artistName: string } }) => ({ profileName: r.profile.name, title: r.track.title, artistName: r.track.artistName, playedAt: iso(r.playedAt) })) as (row: never) => unknown;
+    } else if (section === 'comments') {
+      rows = await prisma.trackComment.findMany({ where: { userId: user.id }, select: { body: true, atSeconds: true, createdAt: true, track: { select: { title: true, artistName: true } } }, orderBy: { createdAt: 'desc' }, ...paging });
+      map = ((r: { body: string; atSeconds: number; createdAt: Date; track: { title: string; artistName: string } }) => ({ title: r.track.title, artistName: r.track.artistName, atSeconds: r.atSeconds, body: r.body, createdAt: iso(r.createdAt) })) as (row: never) => unknown;
+    } else if (section === 'artistFollows') {
+      rows = await prisma.artistFollow.findMany({ where: { userId: user.id }, select: { since: true, artist: { select: { name: true } } }, orderBy: { since: 'desc' }, ...paging });
+      map = ((r: { since: Date; artist: { name: string } }) => ({ name: r.artist.name, since: iso(r.since) })) as (row: never) => unknown;
+    } else if (section === 'userFollows') {
+      rows = await prisma.userFollow.findMany({ where: { followerId: user.id }, select: { since: true, following: { select: { displayName: true } } }, orderBy: { since: 'desc' }, ...paging });
+      map = ((r: { since: Date; following: { displayName: string } }) => ({ displayName: r.following.displayName, since: iso(r.since) })) as (row: never) => unknown;
+    } else {
+      return reply.code(400).send({ error: 'section نامعتبر است' });
+    }
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    return {
+      section,
+      offset,
+      limit,
+      nextOffset: hasMore ? offset + limit : null,
+      items: page.map((row) => map(row as never)),
+    };
   });
 
   // ── sessions ──────────────────────────────────────────────────────────

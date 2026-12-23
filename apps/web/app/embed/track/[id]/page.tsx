@@ -123,7 +123,7 @@ export default function EmbedTrackPage({ params }: { params: Promise<{ id: strin
                 target="_blank"
                 style={{ marginInlineStart: 'auto', fontSize: 12, color: 'var(--accent)', textDecoration: 'none' }}
               >
-                Kanzhe Radio
+                Radio Kanzhe
               </Link>
             </div>
             {audioError && (

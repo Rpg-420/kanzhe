@@ -1,16 +1,18 @@
 'use client';
 
 /**
- * /admin/tracks — everything that changes the catalogue: create (URL / folder
+ * /admin/tracks - everything that changes the catalogue: create (URL / folder
  * import, generated playlists), edit, bulk edit/delete/export, and restore from
  * quarantine. Reads only `/admin/quarantine`; the edit search is a user-triggered
  * `/tracks?q=`.
  *
  * Bulk operations call the three routes in api/src/bulk.ts. Saved filters are a
- * pure browser preference kept in localStorage — never sent to the server, so a
+ * pure browser preference kept in localStorage - never sent to the server, so a
  * stale filter in one browser cannot affect another operator's panel.
  */
-import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { LatestRequest, selectedResultIds } from '../request-state';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
@@ -90,7 +92,7 @@ function EnrichPanel() {
       </div>
       {preview?.found && (
         <p style={{ fontSize: 12, color: 'var(--muted)' }}>
-          {preview.release?.title} — {preview.release?.artist} · {preview.preview?.releaseYear == null ? tr('dash') : num(preview.preview.releaseYear)}
+          {preview.release?.title} · {preview.release?.artist} · {preview.preview?.releaseYear == null ? tr('dash') : num(preview.preview.releaseYear)}
         </p>
       )}
       {msg && <p style={{ fontSize: 12, color: 'var(--accent)' }}>{msg}</p>}
@@ -131,11 +133,21 @@ export default function TracksPage() {
       setAutoFixResult(res.error ?? tr('error'));
       return;
     }
-    setAutoFixResult(`بررسی شد: ${num(res.data?.scanned ?? 0)} ترک — اصلاح‌شده: ${num(res.data?.fixed ?? 0)} ترک`);
+    setAutoFixResult(tr('adminAutoFixResult', { scanned: num(res.data?.scanned ?? 0), fixed: num(res.data?.fixed ?? 0) }));
   }
 
+  useEffect(() => {
+    try {
+      if (approvalId) return;
+      const saved = new URLSearchParams(window.location.search).get('approval') ?? sessionStorage.getItem('jm_admin_track_approval') ?? '';
+      if (saved) setApprovalId(saved);
+    } catch { /* storage blocked */ }
+    // Deliberately once on mount: later selections are owned by bulkDelete.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Read the saved preferences once. A corrupt or blocked localStorage never
-  // breaks the page — the in-memory defaults simply win.
+  // breaks the page - the in-memory defaults simply win.
   useEffect(() => {
     try {
       const raw = localStorage.getItem(FILTER_KEY);
@@ -147,7 +159,7 @@ export default function TracksPage() {
         featured: parsed.featured === 'yes' || parsed.featured === 'no' ? parsed.featured : 'all',
       });
     } catch {
-      /* blocked storage or bad JSON — keep the defaults */
+      /* blocked storage or bad JSON - keep the defaults */
     }
   }, []);
 
@@ -183,7 +195,8 @@ export default function TracksPage() {
   const visiblePageCount = Math.max(1, Math.ceil(visible.length / VISIBLE_PAGE_SIZE));
   const currentVisiblePage = Math.min(visiblePage, visiblePageCount - 1);
   const pageRows = visible.slice(currentVisiblePage * VISIBLE_PAGE_SIZE, (currentVisiblePage + 1) * VISIBLE_PAGE_SIZE);
-  const selectedCount = [...selected].filter((id) => editList.some((t) => t.id === id)).length;
+  const selectedIds = selectedResultIds(selected, visible);
+  const selectedCount = selectedIds.length;
   const allVisibleSelected = visible.length > 0 && visible.every((t) => selected.has(t.id));
 
   function resetSelection() {
@@ -215,13 +228,18 @@ export default function TracksPage() {
     setApprovalId('');
   }
 
+  const searches = useRef(new LatestRequest());
   async function findTracks(q: string) {
+    const requestId = searches.current.begin();
+    setEditList([]);
     setMsg('');
     setSearched(true);
     setLastQuery(q);
     setVisiblePage(0);
     resetSelection();
     const out = await adminRequest<{ tracks?: EditTrackRow[] }>(`/tracks?q=${encodeURIComponent(q)}&limit=${SEARCH_LIMIT}`);
+    if (!searches.current.isCurrent(requestId)) return;
+    resetSelection();
     if (!out.ok) {
       setMsg(out.error ?? tr('error'));
       return;
@@ -231,6 +249,7 @@ export default function TracksPage() {
   }
 
   async function restoreTrack(id: string) {
+    if (!window.confirm(tr('quarantineRestoreWarning'))) return;
     setBusy(id);
     setMsg('');
     const out = await adminRequest(`/admin/quarantine/${id}/restore`, { method: 'POST' });
@@ -253,7 +272,7 @@ export default function TracksPage() {
   }
 
   async function bulkPatch(patch: Record<string, unknown>, success: string) {
-    const ids = [...selected];
+    const ids = selectedIds;
     if (ids.length === 0) return;
     setBusy('bulk');
     setMsg('');
@@ -267,14 +286,14 @@ export default function TracksPage() {
       return;
     }
     const ignored = out.data?.ignored ?? [];
-    const successMsg = `${success} (${num(out.data?.updated ?? ids.length)})${ignored.length ? ` — ${ignored.join(', ')}` : ''}`;
+    const successMsg = `${success} (${num(out.data?.updated ?? ids.length)})${ignored.length ? ` · ${ignored.join(', ')}` : ''}`;
     await findTracks(lastQuery);
     setMsg(successMsg);
   }
 
   /** Echo the retained approval or legacy token for the exact selected id set. */
   async function bulkDelete() {
-    const ids = [...selected];
+    const ids = selectedIds;
     if (ids.length === 0) return;
     setBusy('bulk');
     setMsg('');
@@ -296,8 +315,9 @@ export default function TracksPage() {
         return;
       }
       setApprovalId(proposedId);
+      try { sessionStorage.setItem('jm_admin_track_approval', proposedId); } catch { /* storage blocked */ }
       setConfirmToken('');
-      const proposedStatus = (out.data.status ?? 'PENDING') === 'PENDING' ? 'در انتظار' : (out.data.status ?? '');
+      const proposedStatus = (out.data.status ?? 'PENDING') === 'PENDING' ? tr('adminStatusPending') : (out.data.status ?? '');
       setMsg(tr('approvalDeletePending', { id: proposedId, status: proposedStatus }));
       return;
     }
@@ -410,9 +430,9 @@ export default function TracksPage() {
                 onClick={() => void bulkPatch({ isFeatured: true }, tr('featuredState'))}>{tr('featureAction')}</button>
               <button style={btnGhost} disabled={selectedCount === 0 || busy === 'bulk'}
                 onClick={() => void bulkPatch({ isFeatured: false }, tr('unfeaturedState'))}>{tr('unfeatureAction')}</button>
-              <input aria-label="genre" placeholder="genre" value={bulkGenre}
+              <input aria-label={tr('fieldGenre')} placeholder={tr('fieldGenre')} value={bulkGenre}
                 onChange={(e) => setBulkGenre(e.target.value)} style={input} />
-              <input aria-label="releaseYear" placeholder="releaseYear" value={bulkYear}
+              <input aria-label={tr('fieldYear')} placeholder={tr('fieldYear')} value={bulkYear}
                 onChange={(e) => setBulkYear(e.target.value)} style={input} dir="ltr" />
               <button style={btnGhost} disabled={selectedCount === 0 || busy === 'bulk' || (!bulkGenre.trim() && !bulkYear.trim())}
                 onClick={() => {
@@ -424,7 +444,7 @@ export default function TracksPage() {
                   void bulkPatch({
                     ...(bulkGenre.trim() ? { genre: bulkGenre.trim() } : {}),
                     ...(yearRaw ? { releaseYear: Number(yearRaw) } : {}),
-                  }, tr('msgFlagUpdated', { key: 'genre/releaseYear' }));
+                  }, tr('msgFlagUpdated', { key: `${tr('fieldGenre')} / ${tr('fieldYear')}` }));
                 }}>{tr('save')}</button>
               <button style={{ ...btnGhost, color: 'var(--danger-fg)' }} disabled={selectedCount === 0 || busy === 'bulk'}
                 onClick={() => void bulkDelete()}>
@@ -435,7 +455,12 @@ export default function TracksPage() {
               {(confirmToken || approvalId) && (
                 <button style={btnGhost} onClick={() => { setConfirmToken(''); setApprovalId(''); setMsg(''); }}>{tr('cancel')}</button>
               )}
-              {approvalId && <code style={muted} dir="ltr">{approvalId}</code>}
+              {approvalId && (
+                <>
+                  <code style={muted} dir="ltr">{approvalId}</code>
+                  <Link style={{ ...btnGhost, textDecoration: 'none' }} href={`/admin/approvals?id=${encodeURIComponent(approvalId)}`}>{tr('adminApprovalOpen')}</Link>
+                </>
+              )}
               <button style={btnGhost} onClick={exportCsv}>{tr('exportCsv')}</button>
             </div>
           )}
@@ -470,10 +495,11 @@ export default function TracksPage() {
           {quarantine.data !== null && (
             <AdminSection title={tr('quarantineTitle', { n: num(quarantined.length) })}>
               <p style={{ ...muted, marginTop: 0 }}>{tr('quarantineDesc')}</p>
+              <p role="note" style={{ ...muted, color: 'var(--danger-fg)' }}>{tr('quarantineRestoreWarning')}</p>
               <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 6 }}>
                 {quarantined.map((q) => (
                   <li key={q.id} style={row}>
-                    <span><b>{q.title}</b> — <span style={{ color: 'var(--muted)' }}>{q.artistName}</span></span>
+                    <span><b>{q.title}</b> · <span style={{ color: 'var(--muted)' }}>{q.artistName}</span></span>
                     {canEdit && (
                       <button style={btnGhost} disabled={busy === q.id} onClick={() => void restoreTrack(q.id)}>{tr('restoreAction')}</button>
                     )}
@@ -487,13 +513,13 @@ export default function TracksPage() {
       )}
 
       {canEdit && (
-        <AdminSection title="پاکسازی خودکار متادیتا (Auto-Fix Metadata)">
+        <AdminSection title={tr('adminAutoFixTitle')}>
           <p style={{ ...muted, marginTop: 0 }}>
-            حذف پیشوندهای اضافی مثل rj-، برچسب‌های (Official Video)/(Lyrics) و تفکیک خودکار نام خواننده و آهنگ برای ترک‌های ناشناس.
+            {tr('adminAutoFixDesc')}
           </p>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <button style={btnGhost} disabled={busy === 'auto-fix'} onClick={() => void runAutoFixMetadata()}>
-              {busy === 'auto-fix' ? tr('loading') : 'اجرای پاکسازی خودکار ۵۰۰ ترک اخیر'}
+              {busy === 'auto-fix' ? tr('loading') : tr('adminAutoFixAction')}
             </button>
             {autoFixResult && <span style={{ color: 'var(--accent)', fontSize: 13 }}>{autoFixResult}</span>}
           </div>

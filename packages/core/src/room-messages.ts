@@ -18,6 +18,37 @@ export interface IdentifiableMessage {
 export const ROOM_MESSAGE_CAP = 100;
 
 /**
+ * Canonical room reaction set, shared by web and mobile so both clients show
+ * the same buttons in the same order.
+ *
+ * `emoji` is the WIRE value: `{type:'react', emoji}` is what the API accepts
+ * and echoes back to everyone in the room, so it must stay exactly as-is.
+ * `id` is the stable lookup key the UIs map to their own vector icon.
+ */
+export type RoomReactionId = 'fire' | 'heart' | 'listening' | 'applause' | 'sparkle';
+
+export interface RoomReaction {
+  id: RoomReactionId;
+  /** Wire value broadcast to every client in the room. */
+  emoji: string;
+  /** Mobile i18n key used for the reaction's accessible label. */
+  labelKey: 'reactionFire' | 'reactionLove' | 'reactionListening' | 'reactionApplause' | 'reactionSparkle';
+}
+
+export const ROOM_REACTIONS: readonly RoomReaction[] = [
+  { id: 'fire', emoji: '🔥', labelKey: 'reactionFire' },
+  { id: 'heart', emoji: '❤️', labelKey: 'reactionLove' },
+  { id: 'listening', emoji: '🎧', labelKey: 'reactionListening' },
+  { id: 'applause', emoji: '👏', labelKey: 'reactionApplause' },
+  { id: 'sparkle', emoji: '✨', labelKey: 'reactionSparkle' },
+];
+
+/** Look up a reaction by its wire emoji; unknown values come from older clients. */
+export function roomReactionByEmoji(emoji: string): RoomReaction | undefined {
+  return ROOM_REACTIONS.find((reaction) => reaction.emoji === emoji);
+}
+
+/**
  * Merge `incoming` into `prev`: keep first-seen order per id, sort by
  * `createdAt`, and retain the newest `cap` messages. Returns `prev`
  * untouched when there is nothing new, so React state stays referentially

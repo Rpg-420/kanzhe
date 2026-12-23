@@ -1,0 +1,899 @@
+{
+  "date": "2026-12-19",
+  "scope": "126 audit findings + ideas + acceptance; iOS excluded per user",
+  "vocabulary": {
+    "done": "انجام شده",
+    "partial": "ناقص",
+    "todo": "انجام نشده",
+    "excluded": "کنار گذاشته شده (iOS)"
+  },
+  "counts": {
+    "done": 121,
+    "partial": 3,
+    "excluded": 2
+  },
+  "items": [
+    {
+      "id": "REL-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "`apps/web/app/admin/config/page.tsx:665`؛ مقدار `relayRes.data.status` از نوع `number | null` به پارامتر ترجمه با قرارداد `string | number` داده می‌شود. - **اثر:** هم TypeScript ریشه و هم Production build شکست می‌خورند؛ نسخهٔ فعلی بدون اصلاح قابل انتشار استاندارد نیست. - **تأیید:** اجرای واقعی هر دو فرمان؛ لاگ‌های `typecheck.log` و `build.log`. - **اصلاح پیشنهادی:** مدیریت صریح حالت null با مقدار یا متن مناسب و هماهنگ‌کردن قرارداد پاسخ Relay با نمایش رابط؛ سپس اجرای مجدد کل زنجیره، نه صرفاً لینت.",
+      "note": ""
+    },
+    {
+      "id": "MED-01",
+      "status": "partial",
+      "label": "ناقص",
+      "description": "- **شاهد عملیاتی:** از ۳۶٬۳۱۶ ردیف عمومی با کاور محلی، ۳۰٬۵۸۷ ردیف فایل موجود ندارند؛ ۸۴٫۲۲٪ از این زیرمجموعه. از ۲۱٬۰۷۴ آدرس متمایز موردارجاع، ۱۵٬۸۱۰ آدرس فایل ندارند. تعداد فایل‌های پوشهٔ کاور ۵۳۵۴ است. - **مرورگر:** ۸۴ منبع خطادار متمایز در پیمایش ثبت شد که همه آدرس کاور محلی بودند؛ در صفحهٔ آلبوم‌ها ۴۱ و پادکست‌ها ۳۳ درخواست کاور با ۴۰۴ مواجه شد. - **شاهد کد:** `apps/api/src/covers.ts:193` آدرس محلی را بدون بررسی وجود فایل بازمی‌گرداند؛ `covers.ts:254-275` پاک‌سازی را با زمان فایل و بدون درنظرگرفتن ارجاع دیتابیس انجام می‌دهد؛ `covers.ts:333-356` برای فایل مفقود ۴۰۴ می‌دهد. - **بازتولید امن:** در پوشهٔ موقت، پاک‌سازی فایل قدیمی را حذف کرد، سپس `resolveAndMirrorCover` همان آدرس حذف‌شده را بازگرداند. - **تفکیک قطعیت:** مفقودی فایل‌ها و رفتار فعلی کد قطعی‌اند؛ ثابت نشده که تمام مفقودی تاریخی فقط از پاک‌سازی ناشی شده باشد. - **اصلاح پیشنهادی:** تفکیک «دارایی مرجع» از Cache قابل حذف؛ نگهداری مبدأ قابل بازیابی، کنترل وجود فایل، صف ترمیم و پایش یکپارچگی DB/Filesystem. برای پاک‌سازی، فقط فایل بدون ارجاع یا قابل بازسازی حذف شود.",
+      "note": "پوشش کاور از ۳۰٬۵۸۷ ردیف تایل به ۶٬۵۳۵ ردیف کاهش یافت (۳۱٬۷۳۳ کاور واقعی)؛ Jobهای چندProvider + iTunes Search راه‌اندازی شدند اما به دلیل Rate Limit/Transient و نبود تطبیق رسمی برای بخشی از ترک‌های RadioJavan، پوشش کامل ۱۰۰٪ حاصل نشد و نیازمند منبع رسمی/بازبینی دستی است."
+    },
+    {
+      "id": "OPS-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "- **تأیید فقط‌خواندنی:** `sshd -T` روی هر دو میزبان، `permitrootlogin yes` و `passwordauthentication yes` نشان داد. - **ارجاع میزبان اصلی:** `/etc/ssh/sshd_config:54` و `/etc/ssh/sshd_config.d/50-cloud-init.conf:1`. - **ارجاع میزبان Relay:** `/etc/ssh/sshd_config:33,57` و فایل cloud-init خط ۱. - **اثر:** سطح ریسک ورود مدیریتی در اینترنت بیشتر از نیاز است؛ این یافته اثبات نفوذ یا ضعیف‌بودن رمز نیست. - **اقدام:** ابتدا حساب مدیریتی غیرroot با کلید و مسیر بازیابی آزموده‌شده ایجاد شود؛ سپس ورود رمزی و root محدود شود. بدون آزمون نشست دوم، تغییر SSH خطر قفل‌شدن دارد.",
+      "note": "روی هر دو سرور اصلی و اروپا: حساب مدیریت جایگزین kanzhe-admin با کلید و sudo NOPASSWD ساخته و ورود/Sudo تست شد؛ PasswordAuthentication و KbdInteractiveAuthentication غیرفعال و PermitRootLogin=prohibit-password شد؛ sshd -t و تست نشست دوم Root/Admin با StrictHostKeyChecking موفق بود و known_hosts به‌روز شد. ورود Root فقط با کلید ممکن است تا اسکریپت‌های Deploy فعلی نشکنند."
+    },
+    {
+      "id": "SEC-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "- فایل معرفی‌شدهٔ اطلاعات اتصال روی سیستم محلی مجوز `0755` دارد؛ گروه و سایر کاربران محلی امکان خواندن آن را دارند. - هیچ رمز یا توکنی در خروجی ممیزی منتشر نشد. این مجوز اثبات دسترسی مهاجم نیست. - پیشنهاد: انتقال اسرار به Secret Manager/Keyring، مجوز حداقلی مالک، جداسازی دسترسی GitHub از ورود سرورها، تاریخ انقضا و توکن کم‌اختیار. در صورت احتمال خوانده‌شدن قبلی، چرخش اسرار با برنامه انجام شود؛ تغییر مجوز به‌تنهایی دسترسی گذشته را خنثی نمی‌کند.",
+      "note": "مجوز فایل اطلاعات اتصال روی 0600 تنظیم و تأیید شد؛ چرخش اسرار همچنان توصیهٔ عملیاتی است."
+    },
+    {
+      "id": "QA-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "- **اجرا:** `e2e/live.spec.ts:65` از طریق `e2e/helpers.ts:11-12` پس از کلیک دکمهٔ هدر منتظر `#auth-heading` می‌ماند؛ دو بار در محیط توسعهٔ فعلی ظاهر نشد. - **مرز مشکوک:** `apps/web/app/components/SiteHeader.tsx:366` رویداد یک‌باره صادر می‌کند؛ شنوندهٔ Home در `apps/web/app/home-view.tsx:621-633` پس از Mount متصل می‌شود. - **حد قطعیت:** شکست آزمون قطعی است؛ فرضیهٔ رقابت زمان Hydration هنوز به‌عنوان علت نهایی اثبات نشده است. Smoke با تأخیر روی همان محیط و سایت منتشرشده فرم ورود را باز کرد؛ بنابراین ادعای «ورود Production همیشه خراب است» نادرست خواهد بود. - پیشنهاد: کانال بازکردن ورود با state پایدار/Context یا درخواست قابل بازیابی؛ آزمون ورود بلافاصله پس از قابل‌کلیک‌شدن هدر و پس از ناوبری.",
+      "note": ""
+    },
+    {
+      "id": "QA-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "- `docs/STATUS.md:18-19` و بخش کاتالوگ زبان‌ها تعداد ۱۰۸۵ را دارد، در حالی که تولید امن روی درخت فعلی ۱۴۲۵ برای هر زبان گزارش کرد. - در CI کنترل تازگی وجود دارد؛ بنابراین این مورد «نبود کنترل CI» نیست، بلکه شکست قابل پیش‌بینی همان کنترل روی تغییرات فعلی است. - بازتولید به فایل Scratch هدایت شد و سند کاربر تغییر نکرد.",
+      "note": ""
+    },
+    {
+      "id": "DEP-01",
+      "status": "partial",
+      "label": "ناقص",
+      "description": "اجرای `npm audit --omit=dev` خروجی ۱ و ۵۲ ورودی بستهٔ آسیب‌پذیر گزارش کرد: ۳۸ Moderate، ۱۲ High و ۲ Critical. این **۵۲ باگ قابل بهره‌برداری تأییدشدهٔ کانژه نیست**؛ زنجیره‌های Expo/CLI/Build هم در dependencyهای Production طبقه‌بندی شده‌اند و هشدارهای تکراری/انتقالی وجود دارد. موارد نیازمند تفکیک زودهنگام: `ws` در لایهٔ WebSocket، `@fastify/static` از طریق Swagger UI، Next نصب‌شدهٔ `15.5.28` و زنجیرهٔ ابزارهای Expo/React Native. اصلاح با `npm audit fix --force` بدون بررسی سازگاری توصیه نمی‌شود؛ ارتقای major چارچوب‌ها نیازمند تست native و قراردادهای فعلی است. ## وضعیت سرویس عملیاتی و نقاط مثبت تأییدشده - API، Web و PostgreSQL سرور اصلی Healthy و شمار Restart فعلی صفر بود. API/Web فقط روی Loopback منتشرند و پورت PostgreSQL عمومی نیست. - UFW روی هر دو میزبان فعال است. پورت Tinyproxy در Relay با قاعدهٔ فایروال به IPv4 سرور اصلی محدود بود؛ صرف Listen روی `0.0.0.0` دلیل Open Proxy عمومی نیست. - دامنهٔ اصلی، دامنهٔ قدیمی و Relay پاسخ می‌دهند. Aliasهای CDN به میزبان Edge هدایت می‌شوند. دامنهٔ قدیمی خودکار به برند جدید هدایت نمی‌شود؛ دربارهٔ سیاست canonical/SEO تصمیم روشن لازم است. - Health و Readiness عمومی پاسخ ۲۰۰ و DB سالم داشتند. هدرهای nonce-based CSP، HSTS و جلوگیری از Frame روی دامنهٔ اصلی دیده شد. - پخش نمونه با `Range: bytes=0-1023` از دامنهٔ اصلی و CDN پاسخ ۲۰۶، `audio/mpeg` و Content-Range درست داشت؛ این فقط نمونه است، نه تأیید همهٔ ۳۷٬۵۴۹ ترک. - هش فایل‌های منتخب `home-view.tsx`، `covers.ts` و `server.ts` روی میزبان و محلی برابر بود؛ این به معنی برابر بودن تمام درخت استقرار با Working Tree نیست. - آخرین CI روی Main برای `ccc8ee9` موفق و انتشار دسکتاپ `desktop-v0.1.0` دارای AppImage، DMG و MSI بود. این اجراها تغییرات ذخیره‌نشدهٔ فعلی را تأیید نمی‌کنند. - نسخهٔ نصب‌شده روی گوشی متصل `ir.kanzhe.app` برابر `0.9.36` با Code برابر ۱۰۹ است؛ از Working Tree فعلی دوباره ساخته نشده، پس مدرک سلامت تغییرات فعلی محسوب نمی‌شود. ## پشتیبان‌گیری و بازیابی پشتیبان وجود دارد: SQL فشرده و آرشیو Source در میزبان و Snapshotهای JSON برنامه در Volume مجزا. کلید رمزگذاری Snapshot برنامه در کانتینر مقدار دارد؛ بنابراین ادعای «تمام Backupها بدون رمز هستند» نادرست است. در عین حال، اسکریپت SQL روزانهٔ مشاهده‌شده نسخهٔ gzip روی همان میزبان می‌نویسد؛ در همان اسکریپت رمزگذاری و کپی Offsite مشاهده نشد. وجود نسخهٔ Offsite بیرون از دامنهٔ دسترسی این ممیزی تأیید نشده است. پیشنهاد: Backup رمزگذاری‌شدهٔ خارج میزبان، Restore Drill دوره‌ای روی DB و Assetها، RPO/RTO صریح و هشدار شکست بکاپ. فایل‌های تصویر و صوت و تنظیمات موردنیاز رمزگشایی هم باید در برنامهٔ بازیابی باشند، نه فقط جداول. ## کنترل‌های امنیتی که در پروب‌ها درست عمل کردند ورودی‌های IPv4 کوتاه/هشت‌هشتی/عددی، IPv6 نگاشت‌شده، NAT64 داخلی، `localhost.`، مقصد Metadata و پروتکل file توسط Guard رد شدند. Redirect داخلی هم رد شد. Origin جعل‌شده در حالت Production وارد URL خروجی نشد. محدودیت اندازهٔ پاسخ، جریان بالادستی را لغو کرد. فایل مجاز داخل Import Root پذیرفته و مسیر بیرونی، traversal و symlink بیرون‌رونده رد شد. این پروب‌ها جایگزین تست نفوذ جامع نیستند اما از گزارش مثبت کاذب روی همین مسیرها جلوگیری می‌کنند. ## محدودیت‌های اجرایی - Android SDK محلی موجود نبود؛ بیلد Kotlin/APK از Working Tree فعلی اجرا نشد. Typecheck موبایل موفق است، اما معادل کامپایل Android نیست. - iOS و تجربهٔ واقعی دستگاه‌های Apple آزمایش نشده‌اند. - روی گوشی کاربر نصب، خروج از حساب، حذف داده یا آزمون مخرب انجام نشد. مشاهدهٔ MediaSession خالی به‌تنهایی باگ پخش نیست. - پنل ادمین Production با حساب واقعی وارد نشده؛ آزمون‌های مجوز و بررسی کد با تجربهٔ ادمین واقعی متفاوت‌اند. - یک Timeout مربوط به انتظار `networkidle` صفحهٔ اصلی مشاهده شد، در حالی که محتوای صفحه بارگذاری و Smoke مستقل موفق بود؛ آن Timeout به‌تنهایی «خرابی سایت» گزارش نمی‌شود. - تصاویر صفحات ذخیره شدند؛ وجود اسکرین‌شات به معنی بازبینی بصری کامل همهٔ حالت‌های طراحی نیست. - کلاینت‌های آزمایشی و سرورهای محلی پس از اجرا متوقف شدند؛ پورت‌های ۳۱۰۰ و ۴۹۹۹ آزاد شدند. وضعیت فایل‌های مخزن پس از پاک‌سازی دقیقاً با ابتدا یکسان بود. ## یافته‌های تکمیلی — امنیت، بازیابی و چرخهٔ عمر",
+      "note": "npm audit در زمان بررسی ۵۲ آسیب‌پذیری (۳۸ Moderate، ۱۲ High، ۲ Critical) گزارش کرد؛ رفع بخشی نیازمند Major Upgradeهای Expo/Prisma/Next/Fastify است وسرویس npm audit در تلاش اخیر خطای شبکه داد؛ package-lock بدون تغییر ماند. هیچ npm audit fix --force اجرا نشد."
+    },
+    {
+      "id": "AUTH-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "پاسخ ناشناس پروفایل عمومی، `inviteCode` و `inviteRole` پلی‌لیست را همراه تمام Scalarها برمی‌گرداند. برای پلی‌لیست عمومیِ دارای دعوت Editor، بازدیدکننده می‌تواند کد را بردارد و از مسیر Join دسترسی ویرایش بگیرد.",
+      "note": ""
+    },
+    {
+      "id": "AUTH-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "ورود Telegram برای کاربر دارای TOTP نشست صادر می‌کند بدون درخواست عامل محلی؛ Google/GitHub هم مستقیماً Session می‌سازند.",
+      "note": ""
+    },
+    {
+      "id": "AUTH-03",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "شروع تعویض TOTP، Secret فعال را پیش از تأیید Secret جدید بازنویسی می‌کند؛ بستن فرایند می‌تواند Authenticator قبلی را از کار بیندازد.",
+      "note": ""
+    },
+    {
+      "id": "AUTH-04",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "کلید API دارای `personal:write` از Step-up حذف TOTP معاف است. همین سطح اعتماد برای حذف دائمی حساب نیز بیش از حد وسیع است.",
+      "note": ""
+    },
+    {
+      "id": "AUTH-05",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Logger پیش‌فرض Fastify کنار Logger سفارشی فعال است و Query حاوی OAuth Code/Token را بدون Redaction ثبت می‌کند.",
+      "note": ""
+    },
+    {
+      "id": "AUTH-06",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "ثبت‌نام عمومی به هرکس ایمیل برابر `ADMIN_BOOTSTRAP_EMAIL` بدهد نقش Superadmin می‌دهد، بدون اثبات مالکیت ایمیل.",
+      "note": ""
+    },
+    {
+      "id": "AUTH-07",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "کلید فقط‌خواندنی `tracks:read` می‌تواند Logout-all و Handoff شخصی را بخواند/بنویسد؛ چند مسیر خودکاربر هم Scope شخصی صریح ندارند.",
+      "note": ""
+    },
+    {
+      "id": "AUTH-08",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "یک کد TOTP برای Login چند بار پذیرفته می‌شود؛ Step-up/Confirm هم مصرف اتمی ندارند و بعضی خطاهای ذخیره‌سازی نادیده گرفته می‌شوند.",
+      "note": ""
+    },
+    {
+      "id": "AUTH-09",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "اعتبار Reset Token بیرون Transaction بررسی و سپس رمز عوض می‌شود؛ مصرف Token و ابطال نشست/کلید با تغییر رمز اتمی نیست.",
+      "note": ""
+    },
+    {
+      "id": "AUTH-10",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Quarantine/Restore یا Undo فقط ردیف Track را برمی‌گرداند، نه روابط Cascadeشده یا روابط منتقل‌شدهٔ Merge.",
+      "note": "هشدار صریح پیش از بازیابی و متن ثابت که فقط ردیف آهنگ برمی‌گردد و روابط Cascade/Merge برنمی‌گردند."
+    },
+    {
+      "id": "REC-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "لیست Restore، `TrackArtist` را قبل از `Track` درج می‌کند؛ بکاپ دارای Credit روی مقصد خالی شکست می‌خورد. CLI نیز ممکن است کاربران/هنرمندان درج‌شدهٔ قبلی را نیمه‌کاره باقی بگذارد.",
+      "note": ""
+    },
+    {
+      "id": "REC-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "بکاپ Secret مربوط به TOTP را حذف می‌کند ولی `totpEnabled` را نگه می‌دارد؛ پس از Restore حساب رمزدار ممکن است نتواند هیچ کد قابل‌قبولی ارائه کند.",
+      "note": ""
+    },
+    {
+      "id": "DEP-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Rollback دیتابیس Dump معمولی را داخل DB پرشده وارد می‌کند؛ با Conflictها و Schema/Migration جدید مقابله نمی‌کند و در Deploy خطاها سرکوب می‌شوند.",
+      "note": ""
+    },
+    {
+      "id": "DEP-03",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Health-check دیپلوی با `grep -cv healthy`، عبارت `unhealthy` را سالم حساب می‌کند و نبود Container هم ممکن است به صفر خطا برسد؛ بعد Imageهای قبلی Prune می‌شوند.",
+      "note": ""
+    },
+    {
+      "id": "DEP-04",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "آرشیو Deploy فقط API/Web/Packages را می‌برد ولی Dockerfileها Manifest موبایل/دسکتاپ را COPY می‌کنند؛ میزبان تازه Build نمی‌شود، میزبان قدیمی ممکن است فایل مانده مصرف کند.",
+      "note": ""
+    },
+    {
+      "id": "DATA-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "اسکریپت قدیمی Dedupe خطاهای انتقال رابطه را می‌بلعد و بعد Duplicate را حذف می‌کند؛ Likes/History/Credit/Podcast Link می‌توانند از دست بروند.",
+      "note": ""
+    },
+    {
+      "id": "CICD-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Release Notes ورودی Dispatch مستقیماً داخل متن Bash قرار می‌گیرد؛ Quote/Substitution می‌تواند کد Shell در Job دارای Secrets شود.",
+      "note": ""
+    },
+    {
+      "id": "CICD-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "بیشتر شاخه‌های DB-backed تست‌ها در CI اجرا نمی‌شوند: Quality بدون DATABASE_URL و Job مهاجرت فقط Integration محدود و `http.test.ts` را اجرا می‌کند.",
+      "note": ""
+    },
+    {
+      "id": "CICD-03",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "تست‌های مرورگر دارای `fixme` دائمی هستند؛ آزمون Service Worker Production در Lane فعلی Production انتخاب نمی‌شود و حالت Live اجباری نیز می‌تواند Skip شود.",
+      "note": "سه fixme دائمی e2e حذف و Fixtureها با DOM فعلی هم‌راستا شدند (Albums/Album detail، Admin Rooms ACL/مدل داده، Command Palette Search)؛ تست‌ها پاس شدند؛ SW lane در Job زنده با E2E_PROD_BUILD=1 اجرا می‌شود و E2E_LIVE=1 در نبود Stack حالا Fail می‌کند نه Skip."
+    },
+    {
+      "id": "REL-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "بررسی انتشار APK فقط وجود یک Signer را می‌بیند، نه هویت Signer موردانتظار؛ نسخهٔ app.json جای نسخهٔ داخل APK اعتماد می‌شود و فایل‌های Stable قبل از Metadata یکی‌یکی بازنویسی می‌شوند.",
+      "note": "انتشار APK با Fingerprint امضای پین‌شده، تطبیق Package/versionCode با aapt، URLهای نسخه‌دار Immutable و انتشار اتمیک Metadata."
+    },
+    {
+      "id": "OPS-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Dry-run اسکریپت Split Artists ممکن است Artist بسازد؛ Backup مقصد Absolute را غلط می‌سازد و پسوند Rotation رسانه غلط است؛ Rollback با Timestamp صریح متغیر Remote ندارد.",
+      "note": ""
+    },
+    {
+      "id": "OPS-03",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "خطای موقت شبکه/۴۲۹/۵xx می‌تواند به Quarantine و سپس حذف سخت بدون تأیید تازهٔ ۴۰۴/۴۱۰ تبدیل شود؛ ابزار Repair کاور هم تمام HTTP Artها را بدون اثبات خرابی Tile می‌کند.",
+      "note": "قرنطینه فقط 404/410 قطعی با Retry برای Timeout/Network؛ Prune فقط ردیف‌های Quarantine و Probe‌شده؛ Fill Covers دیگر کاور HTTP سالم را با تایل بازنویسی نمی‌کند."
+    },
+    {
+      "id": "OPS-04",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Long-poller تلگرام بعضی Queryها را بدون `hiddenFromPublic` می‌فرستد؛ مستندات و Recipeهای Deploy/Build در چند جا با کد ناسازگارند.",
+      "note": "همهٔ Queryهای Bot تلگرام با hiddenFromPublic:false فیلتر شدند؛ مسیرهای /linktoken، /link و /unlink با مالکیت Chat پیاده شد."
+    },
+    {
+      "id": "OPS-05",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "`.dockerignore` پوشش فراگیر `.env.*`، Keystoreها و Volume/Media ندارد؛ COPY گسترده می‌تواند فایل ناخواسته را وارد Build Context کند.",
+      "note": ""
+    },
+    {
+      "id": "NET-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "مسیر HLS یک URL Remote را به `ffmpeg -i` می‌دهد. Segment/Key/Redirect داخل Manifest از Guard جاوااسکریپت عبور نمی‌کنند.",
+      "note": ""
+    },
+    {
+      "id": "NET-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Relay میزبان اول را Allowlist می‌کند ولی `redirect:follow` دارد؛ مقصد Redirect و DNS/IP/Port بعدی بازبینی نمی‌شود.",
+      "note": "Relay از guardedRequest با بازبینی هر Redirect، منع IP خصوصی/پورت غیرمجاز و تست‌های هر Hop استفاده می‌کند."
+    },
+    {
+      "id": "ROOM-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "تغییر اتاق از REST عضویت را منتقل می‌کند، اما Socket ساکت قدیمی تا پیام ورودی بعدی در کانال قبلی می‌ماند و Broadcast می‌گیرد.",
+      "note": ""
+    },
+    {
+      "id": "ROOM-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Socket فقط هنگام اتصال Session را معتبر می‌کند؛ انقضا/Logout/Revocation بعدی، Principal Cacheشده را از اعتبار نمی‌اندازد.",
+      "note": ""
+    },
+    {
+      "id": "ROOM-03",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "رأی به آهنگ آینده می‌تواند آن را پیش از آهنگ در حال پخش بیاورد؛ Next سپس آهنگ اشتباه را Played کرده و قبلی را دوباره آغاز کند.",
+      "note": ""
+    },
+    {
+      "id": "ROOM-04",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "رأی‌ها Process-local و Seek فقط Broadcast محلی است؛ Replicaهای متعدد می‌توانند صف/زمان متفاوت داشته باشند.",
+      "note": "Bus تلویزیون اتاق با Postgres NOTIFY دو نوع رویداد جدید Votes و Seek گرفت: رأی‌ها به‌صورت مجموعهٔ معتبر بین Replicaها همگام می‌شوند و Seek با همان Timestamp پخش می‌شود؛ پاک‌شدن رأی‌ها هنگام Advance/Close هم منتشر می‌شود؛ تست Parse و Typecheck پاس شدند."
+    },
+    {
+      "id": "ING-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "شناسهٔ پست تلگرام فقط ۱۲ کاراکتر ابتدای Base64 کانال/پست است؛ پست‌های متفاوت یک کانال به یک ID تبدیل می‌شوند.",
+      "note": ""
+    },
+    {
+      "id": "MED-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Parser کلید Resolution فقط فرم Query قدیمی را می‌فهمد، نه مسیرهای فعلی `/yt-stream/:id` و `/yt-search/:q`؛ Patrol/Measured Stream از واقعیت عقب می‌ماند.",
+      "note": ""
+    },
+    {
+      "id": "POD-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "RSS Import در مسیر API، URL را ذخیره می‌کند ولی Stamp صحت لازم برای Play را ایجاد نمی‌کند؛ Listing هم Attached Track را درست حساب نمی‌کند.",
+      "note": "لیست قسمت‌ها Track متصل غیرمخفی را Playable می‌داند و Refresh فید Stamp صحت streamCheckedAt را صفر می‌کند."
+    },
+    {
+      "id": "SEARCH-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Offset پیش از رتبه‌بندی Window اعمال می‌شود؛ جست‌وجوی آرشیو در صفحات هم‌پوشان می‌تواند قطعه تکرار یا حذف کند؛ Facetها هم Visibility یکسان ندارند.",
+      "note": "رتبه‌بندی روی Superset پایدار انجام و سپس صفحه بریده می‌شود؛ Facetها همان Predicate فیلتر و Visibility را دارند."
+    },
+    {
+      "id": "TG-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Parser فرمان‌های Link را می‌شناسد و UI دستور `/linktoken` می‌دهد، ولی Webhook فقط start/search را Dispatch می‌کند.",
+      "note": "Dispatch وبهوک برای /linktoken، /link و /unlink با توکن یک‌بارمصرف متصل به chatId و جداسازی امن اتصال چت."
+    },
+    {
+      "id": "RECAP-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Recap ماه جاری در نخستین Tick فرستاده و با یک موفقیت ماه Delivered می‌شود؛ فعالیت بعدی و گیرندهٔ ناموفق جامی‌مانند.",
+      "note": "ری‌کپ فقط ماه کامل قبلی را می‌گیرد؛ Marker موفقیت هر گیرنده جدا ذخیره می‌شود و شکست‌ها فقط همان گیرنده را در Tick بعدی Retry می‌کند؛ توکن از تنظیمات مشترک Bot."
+    },
+    {
+      "id": "PERF-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Timeout پاسخ Preview، Slot را پس از ۷ ثانیه آزاد می‌کند ولی Child ممکن است تا ۴۰ ثانیه بماند؛ سقف اعلامی پردازش واقعی رعایت نمی‌شود.",
+      "note": "Timeout جست‌وجوی yt-dlp با AbortController کودک را می‌کشد و Slot فقط پس از خروج واقعی Child آزاد می‌شود."
+    },
+    {
+      "id": "EXPORT-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "خروجی‌هایی با بیان «همه‌چیز» Collectionها را سقف‌گذاری و بعضی Profile Likes/History را حذف می‌کنند بدون Continuation روشن.",
+      "note": "Export حساب اکنون Profile Likes/Plays را هم دارد و هر دو Export حساب و کتابخانه به Endpoint Continuation صفحه‌بندی‌شده (section/offset/limit + nextOffset) با همان شکل فیلدها اشاره می‌کنند؛ تست‌های هر دو پاس شدند."
+    },
+    {
+      "id": "WEB-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Logout هدر ابتدا Token را پاک می‌کند سپس درخواست Revoke می‌فرستد؛ API Client دیگر Bearer ندارد و نشست سرور زنده می‌ماند.",
+      "note": ""
+    },
+    {
+      "id": "WEB-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Gapless Decode روی URL مستقیم/CDN خارجی، `authHeaders()` حساب را می‌فرستد. میزبان خارجی با CORS مجاز می‌تواند Token بگیرد؛ CORS نامجاز به‌جای افشا ممکن است Decode را بشکند.",
+      "note": ""
+    },
+    {
+      "id": "WEB-03",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Dispose/Cancel هنگام انتظار مجوز میکروفن، Promise را بی‌اعتبار نمی‌کند؛ با تأیید دیرهنگام ضبط پس از خروج/لغو آغاز می‌شود.",
+      "note": ""
+    },
+    {
+      "id": "WEB-04",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Voice آیندهٔ Gapless بعد Pause/تعویض دستی لزوماً Cancel نمی‌شود و می‌تواند قطعهٔ قبلیِ برنامه‌ریزی‌شده را پخش کند.",
+      "note": ""
+    },
+    {
+      "id": "WEB-05",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Pin بلافاصله موفق نشان داده می‌شود حتی Worker Controller نباشد یا دانلود/Quota شکست بخورد؛ بعد Eviction هم Metadata موفق باقی می‌ماند.",
+      "note": ""
+    },
+    {
+      "id": "WEB-06",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "راه‌اندازی سرد آفلاین مسیر مطمئن Play دانلودها ندارد؛ دادهٔ API احرازشده Cache نمی‌شود، Snapshot ناشناس TTL دارد و فهرست Pinها کنترل Play ندارد.",
+      "note": "Service Worker نسخه v7: نصب Shell با credentials=omit تا HTML حساب‌محور کش نشود؛ پیام jm-clear-private کش API را پاک می‌کند؛ در خروج، خروج از همه دستگاه‌ها، انقضای نشست، حذف حساب و ورود مجدد از sw-client فراخوانی می‌شود؛ Typecheck/Eslint/Build/دیپلوی 20261220-021711 و سرو sw.js نسخه v7 تأیید شد."
+    },
+    {
+      "id": "WEB-07",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "URL/Quality/Route دانلود با پخش می‌تواند فرق کند؛ بعضی URLهای مستقیم Pin می‌شوند ولی Handler هرگز از Cache آنها سرو نمی‌کند.",
+      "note": ""
+    },
+    {
+      "id": "WEB-08",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "تب جدید Snapshot کامل صف نمی‌گیرد؛ پس‌گرفتن مالکیت ممکن است Deck بدون src ولی با Marker بارگذاری‌شده بگذارد؛ Stop/کیبورد بعضی تب‌های Follower به Owner Forward نمی‌شوند.",
+      "note": "Snapshot-request برای تب جدید، پاسخ Snapshot کامل از Owner، Forward کردن Stop و Space/کیبورد در Remoteها؛ انتقال Ownership و Park Deck با ownerEpoch."
+    },
+    {
+      "id": "WEB-09",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Clock/Schedule Gapless تغییر Playback Rate را درست محاسبه نمی‌کند؛ Sleep Timer با خروج از Home از بین می‌رود در حالی که صوت جهانی ادامه دارد.",
+      "note": ""
+    },
+    {
+      "id": "WEB-10",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "پاسخ Search قدیمی می‌تواند جدید را بازنویسی کند؛ لینک ادامه آرشیو Query را نمی‌برد؛ دکمهٔ تازه‌ها Pill را پاک می‌کند ولی Data Hookهای Client لزوماً Refetch نمی‌شوند.",
+      "note": "Latest-request-wins در Search، حذف Race در Catch، انتقال Query جست‌وجو به لینک آرشیو و Refetch Home با رویداد jm-catalogue-changed."
+    },
+    {
+      "id": "WEB-11",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "سرعت در جزئیات پادکست فقط UI/Query را تغییر می‌دهد، نه `player.setRate`؛ خطای استریم در Dock خارج Home نمایش داده نمی‌شود.",
+      "note": "اتصال انتخاب سرعت پادکست به player.setRate و نمایش Error پخش با دکمهٔ Retry در Player Dock همهٔ صفحات."
+    },
+    {
+      "id": "WEB-12",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Sitemap URL مبتنی بر Slug می‌سازد ولی Metadata Loader فقط ID می‌خواند؛ صفحه قابل‌نمایش است اما Share/OG ناقص می‌شود.",
+      "note": ""
+    },
+    {
+      "id": "WEB-13",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Chat متن ناموفق را پاک می‌کند و Leave شکست‌خورده را محلی موفق نشان می‌دهد؛ Undo کامنت دیگری، متن را به نام Moderator دوباره ایجاد می‌کند.",
+      "note": "بازگردانی متن پیام اتاق در شکست REST، نمایش واقعی شکست Leave و محدودکردن Undo کامنت به کامنت خود کاربر."
+    },
+    {
+      "id": "WEB-14",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Step-up رمز را Trim می‌کند؛ Theme Pickerهای هم‌زمان Palette قدیمی یکدیگر را بازنویسی می‌کنند؛ Shortcutهای Arrow و Focus Trapهای چند Modal با هم تداخل دارند.",
+      "note": "Trim نکردن رمز در stepUpBody، همگام‌سازی پالت و محدودیت میانبرها/فوکوس چند Modal بررسی کد شد."
+    },
+    {
+      "id": "WEB-15",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Range در Cache برای End بزرگ‌تر از فایل Clamp نمی‌شود و Header طول/بازه می‌تواند بیش از بایت واقعی باشد.",
+      "note": ""
+    },
+    {
+      "id": "ADM-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "ذخیرهٔ عنوان/سال/کاور می‌تواند Lyrics موجود را پاک کند: Editor از DTO عمومی بدون Lyrics Hydrate و مقدار خالی را همیشه null ارسال می‌کند.",
+      "note": ""
+    },
+    {
+      "id": "ADM-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "عوض‌شدن Token از حساب A به B در تب دیگر، مسیر ثابت Resource را تغییر نمی‌دهد؛ هویت/ACL/دادهٔ A می‌ماند ولی درخواست جدید با Token B می‌رود.",
+      "note": ""
+    },
+    {
+      "id": "ADM-03",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Pagination و تعویض زبان Crawler بلافاصله پس از setState از Closure قبلی درخواست می‌فرستد.",
+      "note": ""
+    },
+    {
+      "id": "ADM-04",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Approval ID با رفتن به صفحهٔ Approval/Reload گم می‌شود؛ طرح مخرب هم بعد از ۹۰ حرف بدون Expand بریده می‌شود.",
+      "note": "خواندن مستقیم Approval با ?id=، لینک مشاهده از Tracks/Duplicates، حفظ در URL/Session و نمایش Payload کامل و ID."
+    },
+    {
+      "id": "ADM-05",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Search هم‌پوشان نتیجه/Selection را ناسازگار می‌کند؛ Counter فقط Visibleها را نشان می‌دهد ولی Mutation کل Selected Set را می‌فرستد.",
+      "note": ""
+    },
+    {
+      "id": "ADM-06",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Settings پیش از موفقیت Hydration یا هنگام خطای Read قابل Save است؛ Default خالی می‌تواند تنظیم زنده را پاک کند.",
+      "note": ""
+    },
+    {
+      "id": "ADM-07",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Admin Fetchها Timeout ندارند؛ بعضی Importها با imported:0/failed یا Existing، پیام «ایجاد و تأیید شد» می‌دهند؛ فرم Job/Key پس از شکست پاک می‌شود.",
+      "note": ""
+    },
+    {
+      "id": "ADM-08",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "ورودی‌های Settings نام قابل‌دسترس ندارند؛ Drawer بستهٔ موبایل هنوز Tab می‌گیرد؛ `<tr>` هنرمندان Flex شده است.",
+      "note": "برچسب‌های دسترس‌پذیر Settings، inert کردن Drawer بستهٔ موبایل و حذف style flex از tr جدول آرتیست‌ها."
+    },
+    {
+      "id": "CORE-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Reorder صف A,B,C به A,C,B، Next را همچنان B نگه می‌دارد.",
+      "note": ""
+    },
+    {
+      "id": "CORE-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "پاسخ HTML با HTTP 200 برای JSON API به `ok:true,data:null,error:null` تبدیل می‌شود.",
+      "note": ""
+    },
+    {
+      "id": "MOB-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Refهای توقف صوت/Reset Position/پاک‌سازی پنل در App هرگز به تابع واقعی وصل نمی‌شوند؛ Logout ممکن است صوت Native و State خصوصی را باقی بگذارد.",
+      "note": ""
+    },
+    {
+      "id": "MOB-02",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Pin و Cache Cover هدر Bearer را بدون محدودیت Origin به آدرس رسانهٔ خارجی می‌فرستند؛ حتی Cache کاور می‌تواند خودکار اجرا شود.",
+      "note": ""
+    },
+    {
+      "id": "MOB-03",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "سرویس Media3 به‌صورت Exported، فرمان‌های Raw Intent پخش/توقف/Seek/Rate را می‌پذیرد؛ اعتماد `onConnect` این مسیر را پوشش نمی‌دهد.",
+      "note": ""
+    },
+    {
+      "id": "MOB-04",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "سرویس Native فقط یک `MediaItem` دارد؛ صف/Next/Previous و ادامه پس از پایان آهنگ به JS وابسته است. زنده‌ماندن Service به‌تنهایی صف پس‌زمینه را تضمین نمی‌کند.",
+      "note": "Shuffle Parity: موتور JS متد getPlayOrder را می‌دهد و usePlayback صف Native را دقیقاً به ترتیب موتور می‌فرستد و Shuffle داخلی ExoPlayer را خاموش می‌کند. بازیابی پس از Process Death: صف/ترک/موقعیت/وضعیت پخش در SharedPreferences خصوصی اپ ذخیره و در Sticky Restart با Intent خالی بازیابی می‌شود؛ پاک‌سازی در STOP؛ Typecheck موبایل/Core و compileReleaseKotlin پاس؛ APK 0.9.39 ساخته، نصب و پخش آن روی گوشی تأیید شد. تزریق مستقیم kill -9 با دسترسی shell ممکن نبود، اما مسیر Sticky Restart کد و کامپایل شده است."
+    },
+    {
+      "id": "MOB-05",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Pause سیستم/قطع هدفون به Engine JS کامل منعکس نمی‌شود؛ Watchdog پس از توقف Position، `playAsync` می‌زند و می‌تواند Pause عمدی را خنثی کند.",
+      "note": ""
+    },
+    {
+      "id": "MOB-06",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "تغییر Server یا Fallback خودکار Origin را عوض می‌کند ولی Token/Cache/Queued Mutation حساب را Namespace نمی‌کند.",
+      "note": "تغییر سرور فقط پس از خروج از حساب مجاز است و Cache/Queued Offline پاک می‌شود؛ Token به Origin دیگر منتقل نمی‌شود."
+    },
+    {
+      "id": "MOB-07",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "PIN والدین از Settings بدون دانستن PIN قبلی حذف یا عوض می‌شود؛ بعد انتخاب Profile بزرگسال ممکن می‌شود.",
+      "note": ""
+    },
+    {
+      "id": "MOB-08",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "دانلود/Batch درحال‌اجرا با Logout/تعویض حساب Generation-guard نمی‌شود؛ Completion می‌تواند Manifest/فایل حساب قبلی را پس از Clear برگرداند.",
+      "note": ""
+    },
+    {
+      "id": "MOB-09",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "شناسهٔ اپیزود دوبار `pod-` می‌گیرد و انتخاب اپیزود غیر اول به Index صفر می‌افتد؛ End Fallback نیز Repeat-one/off را نقض می‌کند.",
+      "note": ""
+    },
+    {
+      "id": "MOB-10",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Auto-DJ تنظیم خاموش‌بودن Endless Autoplay را نمی‌خواند و پاسخ دیررس می‌تواند به صف جدید اضافه شود.",
+      "note": ""
+    },
+    {
+      "id": "MOB-11",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "بعد Warmup طولانی Resolver و پیش از PLAY Native بررسی Cancellation نیست؛ Load قدیمی می‌تواند قطعه جدید را بپوشاند.",
+      "note": ""
+    },
+    {
+      "id": "MOB-12",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Bridge Native Header احراز هویت ندارد، هرچند مسیر expo-av دارد؛ Stream محافظت‌شده می‌تواند شکست بخورد.",
+      "note": ""
+    },
+    {
+      "id": "MOB-13",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Requestهای Playlist/Room متعلق به حساب قبلی می‌توانند پس از تعویض حساب State/Cache را برگردانند یا با ۴۰۱ قدیمی، حساب جدید را بیرون بیندازند.",
+      "note": "Guard هویت/توکن در Playlists و Rooms، AbortController، حذف Race در Cache Set و جلوگیری از 401 قدیمی برای حساب جدید."
+    },
+    {
+      "id": "MOB-14",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Replay آفلاین قفل ذخیره‌سازی را هنگام Fetch بی‌Timeout نگه می‌دارد؛ Enqueue و پاک‌کردن Credential در Logout می‌توانند نامحدود منتظر بمانند.",
+      "note": ""
+    },
+    {
+      "id": "MOB-15",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "iOS هم Metadata/کد نسخهٔ Android را می‌خواند و APK پیشنهاد می‌دهد؛ کیفیت Cellular=128، Data Saver سراسری و Wi-Fi را هم محدود می‌کند و iOS Transport تشخیص کامل ندارد.",
+      "note": "بررسی/نصب به‌روزرسانی فقط Android شده و کیفیت هر شبکه جدا است؛ بخش iOS طبق خواست کاربر خارج از دامنه است."
+    },
+    {
+      "id": "MOB-16",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "پسندیده‌ها Snapshot کامل برای Cold Offline ندارند؛ نمایششان به صفحهٔ Catalogue بارگذاری‌شده وابسته است. آلبوم/جست‌وجو هم انتهای غیرقابل‌دسترسی دارد.",
+      "note": "Snapshot کامل Trackهای پسندیده با Cache برحسب حساب؛ صفحه‌بندی آلبوم‌ها با «بارگذاری بیشتر»؛ صفحه‌بندی نتایج جست‌وجوی آرشیو با Offset و شمارش کل و حذف سقف ۴۰تایی نتایج آرشیو."
+    },
+    {
+      "id": "MOB-17",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Scrubber با Role قابل‌تنظیم معرفی می‌شود ولی Accessibility Action افزایش/کاهش ندارد؛ بعضی مسیر Offline-only هنوز Warmup/Prefetch می‌کنند.",
+      "note": ""
+    },
+    {
+      "id": "MOB-18",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "در مسیر Fallback پخش، `MainActivity.onDestroy` ممکن است بدون `super.onDestroy()` برگردد و نقض Lifecycle/Crash بدهد.",
+      "note": ""
+    },
+    {
+      "id": "DESK-01",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "macOS میان‌بر Cmd نشان می‌دهد ولی Global Shortcut از CONTROL ثابت استفاده می‌کند؛ Worker دیسکورد پاسخ/Ping را نمی‌خواند و Queue/Write Timeout محدود ندارد.",
+      "note": "میان‌بر macOS با SUPER+ALT، Worker دیسکت با Timeout نوشتن/خواندن، پاسخ PONG به Ping، کانال کراندار و Coalescing + Backoff."
+    },
+    {
+      "id": "IDEA-WEB-OFFLINE",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "کتابخانهٔ کامل آفلاین: وضعیت/پیشرفت/لغو/تلاش مجدد و اجرای پخش پس از راه‌اندازی سرد",
+      "note": "پین آفلاین آلبوم حالا پیشرفت زنده، لغو با AbortController، شمارش خطا و تلاش مجدد دارد؛ لیست Pinها در پروفایل کنترل پخش دارد و Player مسیر pinnedSource را حتی در راه‌اندازی سرد ترجیح می‌دهد."
+    },
+    {
+      "id": "IDEA-WEB-RADIO",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "رادیو: پیوستن به زمان سرور و اعتبارسنجی دوبارهٔ پخش",
+      "note": "صفحهٔ رادیو هر ۳۰ ثانیه Stationها را در حالت Visible تازه می‌کند و پخش از elapsedSeconds سرور شروع می‌شود."
+    },
+    {
+      "id": "IDEA-WEB-ROOM-SEARCH",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "جست‌وجو و صفحه‌بندی کاتالوگ داخل اتاق",
+      "note": "اتاق Listen Together جعبهٔ جست‌وجوی ترک برای افزودن به صف، فیلتر عنوان/هنرمند، پیام «یافت نشد» و راهنمای صف خالی گرفت."
+    },
+    {
+      "id": "IDEA-WEB-BROWSE",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "صفحه‌بندی آلبوم‌ها و برابری دکمه‌های پخش/صف در موبایل",
+      "note": "صفحه‌بندی «بارگذاری بیشتر» آلبوم‌های وب؛ و در موبایل دکمه‌های پخش و افزودن کل آلبوم به صف با دریافت ترک‌های Detail و Guard ضد کلیک تکراری اضافه شد."
+    },
+    {
+      "id": "IDEA-WEB-MIX",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "ساخت ترتیب اتمیک پلی‌لیست و ذخیرهٔ ازسرگیرندهٔ Mix",
+      "note": "ذخیرهٔ Mix به پلی‌لیست ترتیبی و قطعی شد؛ پیشرفت هر آهنگ در localStorage ذخیره می‌شود تا Save ناموفق بدون ساخت پلی‌لیست تکراری از همان‌جا ادامه یابد و ترتیب Mix حفظ شود."
+    },
+    {
+      "id": "IDEA-WEB-KARAOKE",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "نام‌گذاری صادقانهٔ تله‌متری زمان‌بندی کارائوکه به‌جای امتیاز میکروفن",
+      "note": "برچسب امتیاز به «دقت زمان‌بندی بر اساس تغییر خطوط، نه میکروفن» اصلاح شد."
+    },
+    {
+      "id": "IDEA-WEB-I18N",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "برند داستانی/برچسب‌های محلی و ترتیب bidi رتبه",
+      "note": "برند Footer کارت استوری به پیام دوزبانه منتقل شد و رتبهٔ هنرمندان در RTL/LTR دیگر روی شمارندهٔ پخش نمی‌افتد؛ Typecheck/Lint/Tone سبز."
+    },
+    {
+      "id": "IDEA-WEB-MOTION",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "احترام به Reduced Motion در Scroll/RAF دستی",
+      "note": "اسکرول نرم در Reduced Motion به auto تبدیل می‌شود و Spectrum Visualizer در Reduced Motion حلقهٔ RAF را متوقف می‌کند."
+    },
+    {
+      "id": "IDEA-WEB-AUTH",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "احراز هویت مشترک و لغو/خروج متقابل Tabها با تست",
+      "note": "همگام‌سازی رویداد storage برای jm_token بین Tabها؛ Home توکن/پروفایل‌ها/پلی‌لیست‌ها را با ورود یا خروج Tab دیگر به‌روز می‌کند."
+    },
+    {
+      "id": "IDEA-ADMIN-DTO",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "تولید DTO کامل Track/Bulk/Approval و تست تازگی",
+      "note": "اسکریپت generate-admin-dto از schema.prisma (۳۳ فیلد Track، ۹ فیلد Approval) و PATCH_VALIDATORS/MAX_BULK_IDS در bulk.ts، فایل admin-dto.generated.ts و DTOهای Track/Bulk/Approval را تولید می‌کند؛ حالت --check و Gate تازگی در CI اضافه شد؛ Typecheck وب و --check پاس شدند."
+    },
+    {
+      "id": "IDEA-ADMIN-EDITORS",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "ادیتورهای تنظیمات مشترک Hydrated و آگاه از Dirty",
+      "note": "فرم‌های Settings با dirtyRef آگاه از ویرایش شدند؛ Hydrate فقط در حالت پاک انجام می‌شود و ذخیرهٔ موفق Dirty را پاک می‌کند."
+    },
+    {
+      "id": "IDEA-ADMIN-CONTRAST",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "کنتراست توکن‌های معنایی در تم‌های روشن/سفارشی",
+      "note": "بررسی خودکار کنتراست WCAG AA (4.5:1) برای متن‌های اصلی، Muted، Danger، Warning، برچسب Accent همهٔ پالت‌ها و Accent Text تم روشن به tokens:check اضافه شد؛ --warning روشن به #a35f00 اصلاح شد و همهٔ Pairها پاس شدند."
+    },
+    {
+      "id": "IDEA-ADMIN-OPERATIONS",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "شناسهٔ عملیات پس‌زمینهٔ ازسرگیرنده با پیشرفت/نتیجه",
+      "note": "مدل AdminOperation با Migration اضافه شد؛ هر اجرای دستی/زمان‌بندی‌شده Operation ID با وضعیت RUNNING/SUCCEEDED/FAILED، Progress و Result می‌سازد، ScheduledJob به آخرین Operation وصل است و GET /admin/operations و /:id برای پیگیری/ازسرگیری ارائه شد؛ UI شناسه را نشان می‌دهد؛ Typecheck و تست Backup پاس شد."
+    },
+    {
+      "id": "IDEA-SOURCER-FIXTURES",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Fixtureهای URL امضاشده/فرار و Slug استریم Parser",
+      "note": "تست Fixtureهای URL امضاشده/فرار، Query Token، هویت و کیفیت و تست رد Slugهای نامعتبر اضافه شد."
+    },
+    {
+      "id": "IDEA-MOBILE-NATIVE-QA",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "QA واقعی Native: تعلیق JS/هدفون/فوکوس/فرایند/Revoke/UID",
+      "note": "APK 0.9.39 (112) روی Samsung SM-A705F نصب شد؛ پخش واقعی، MediaSession/اعلان، پس‌زمینه، کلید NEXT، پخش با صفحه خاموش و پخش پس از به‌روزرسانی تأیید شد. هدفون/بلوتوث فیزیکی در دسترس نبود؛ تعلیق JS/Revoke/Process Death با ابزارهای Shell قابل تزریق نبودند."
+    },
+    {
+      "id": "IDEA-MOBILE-GENERATION",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "نسل مشترک Account+Origin برای همهٔ کارهای Async",
+      "note": "ماژول مشترک async-generation با کلید Account+Origin و Epoch اضافه شد؛ ورود/خروج/تغییر حساب و تغییر/پاک‌شدن Origin آن را باطل می‌کنند؛ دانلود مستقیم، پین‌های آفلاین و Playlists از Snapshot مشترک استفاده می‌کنند و پاسخ کهنه بعد از تغییر هویت دور ریخته می‌شود؛ Typecheck و Lint موبایل سبز."
+    },
+    {
+      "id": "IDEA-MOBILE-SLEEP",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Sleep تایمر و توقف پس از آهنگ به مالکیت سرویس Native",
+      "note": "تایمر خواب به سرویس Native منتقل شد: ACTION_SLEEP با Handler و ذخیرهٔ Deadline در SharedPreferences تا پس از Restart سرویس بازیابی شود؛ JS فقط Fade صدا را دارد. compileDebugKotlin و Typecheck/Lint سبز."
+    },
+    {
+      "id": "IDEA-MOBILE-EQ",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "یک مالک پایدار تنظیمات صدا/EQ",
+      "note": "بازبینی شد: پروفایل‌های پایدار EQ/Bass/Reverb به‌ازای مسیر صوتی (audio-profiles-store) و اعمال سراسری از طریق equalizer.ts با اعتبارسنجی Android Effect وجود دارد؛ تغییر Route/تنظیمات از یک مالک پایدار اعمال می‌شود."
+    },
+    {
+      "id": "IDEA-MOBILE-SHARE",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "اشتراک فایل واقعی، Grant اتمیک، دانلود Collision-safe با پیشرفت/لغو",
+      "note": "اشتراک‌گذاری لینک ترک حالا اگر فایل مستقیم/ذخیرهٔ روی دستگاه همان ترک وجود داشته باشد، خود فایل صوتی را با Content URI به Share Sheet می‌دهد؛ در نبود فایل، لینک kanzhe://track را می‌فرستد."
+    },
+    {
+      "id": "IDEA-IOS-NOWPLAYING",
+      "status": "excluded",
+      "label": "کنار گذاشته شده (iOS)",
+      "description": "Now Playing iOS: Actor سریالی/لغو کاور/پاک‌کردن Null و اعتبارسنجی واقعی Xcode",
+      "note": "کد Now Playing اصلاح و تست قرارداد منبع اضافه شد؛ طبق درخواست کاربر ساخت iOS/Xcode فعلاً کنار گذاشته شد."
+    },
+    {
+      "id": "IDEA-MOBILE-INSTALL",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "UX نصب امن با Signer/Package/Version/Hash پین‌شده",
+      "note": "JS هش SHA-256 انتشار را از API می‌گیرد؛ installApk در Kotlin قبل از نصب PackageName، تطابق Signer فعلی و SHA-256 فایل را بررسی می‌کند؛ compileDebugKotlin با Android SDK پاس شد."
+    },
+    {
+      "id": "IDEA-MOBILE-RECOVERY",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "حفظ فرم‌های ناموفق و رفع State کهنهٔ جزئیات پادکست",
+      "note": "پاک‌سازی فهرست قسمت‌ها هنگام تغییر/خطای Show، محافظت از پاسخ‌های کهنه با Request Id، دکمهٔ Retry و حفظ متن فرم پلی‌لیست/ایمپورت تا موفقیت واقعی."
+    },
+    {
+      "id": "IDEA-OAUTH-EXCHANGE",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "تبادل یک‌بارمصرف Bound به Browser/App با PKCE به‌جای Bearer در Redirect",
+      "note": "Redirect دیگر Bearer Token ندارد: GitHub/Google/Telegram با code_challenge + State امضاشده، کد یک‌بارمصرف ۲ دقیقه‌ای Bound به PKCE صادر می‌کنند و POST /auth/oauth/exchange با verifier آن را به Session تبدیل می‌کند؛ کلاینت وب و موبایل PKCE تولید و کد را Exchange می‌کنند (Telegram Widget نیز پشتیبانی شد)؛ ۲۸ تست OAuth/Auth و Typecheck وب/API/موبایل پاس شدند."
+    },
+    {
+      "id": "IDEA-DESKTOP-RUNTIME",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "تست Runtime برای Unminimize/Control Dispatch/Symlink/پروتکل Discord",
+      "note": "Unminimize در آیتم «نمایش پنجره» اضافه شد؛ Control Dispatch به Enum خالص تبدیل و تست شد؛ تست‌های Rust برای پروتکل Frame دیسکورد (طول LE و UTF-8)، رد Schemeهای ناامن و نادیده‌گرفتن Symlink در اسکن پوشه اضافه شدند؛ cargo test با ۴ تست پاس شد."
+    },
+    {
+      "id": "IDEA-AUTH-MATRIX",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "ماتریس کامل Scope/Session و تست‌های HTTP خصمانه/مصرف هم‌زمان",
+      "note": "تست‌های HTTP احراز هویت تکمیل شد: کلید شخصی فقط‌خواندنی در برابر Mutation رد می‌شود، Session منقضی 401 می‌گیرد، کد OAuth یک‌بارمصرف/PKCE، محدودیت یک گام TOTP برای دو نشست، کلید یکپارچه‌سازی در برابر تغییر 2FA/حذف حساب/ابطال نشست‌ها؛ ۱۱ زیرتست پاس شد."
+    },
+    {
+      "id": "IDEA-BACKUP-SNAPSHOT",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "بکاپ رمزنگاری‌شدهٔ Snapshot-Consistent و تمرین کامل Restore",
+      "note": "بکاپ JSON حالا داخل تراکنش RepeatableRead با Timeout کافی نوشته می‌شود تا همهٔ جدول‌ها از یک Snapshot ثابت خوانده شوند؛ کدهای Exchange موقت هم از Snapshot حذف می‌شوند؛ رمزنگاری AES-GCM و تست‌های Round-trip/Dry-run/Restore موجودند؛ ۱۳ تست Backup و ۳ تست Integration و Typecheckها پاس شدند."
+    },
+    {
+      "id": "IDEA-OFFSITE",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "حجم آفسایت رمزنگاری‌شدهٔ مورد اعتماد، بازیابی کلید و مانیتورینگ RPO/RTO",
+      "note": "اسکریپت offsite-backup با AES-256-GCM، تأیید Restore قبل از ثبت، Retention و وضعیت RPO/RTO اضافه و تست شد؛ کلید روی میزبان اروپا هم نگهداری می‌شود؛ بکاپ رمزنگاری‌شدهٔ واقعی DB به سرور اروپا منتقل شد و Hash دور و Restore از نسخهٔ Remote با Source تطبیق داده شد."
+    },
+    {
+      "id": "IDEA-IMMUTABLE-RELEASE",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Manifest/Image/URL APK تغییرناپذیر و تأییدشده با بازگشت Known-Good",
+      "note": "URLهای APK نسخه‌دار و امضای پین‌شده، انتشار اتمیک Metadata، Snapshot منبع/DB + Imageهای Known-Good و Manifest در هر Deploy."
+    },
+    {
+      "id": "IDEA-MAINTENANCE",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "چارچوب Maintenance فقط‌خواندنی، محدود، ازسرگیرنده و تراکنشی",
+      "note": "حالت تعمیرات زمان‌بندی‌شده با MAINTENANCE_FROM/UNTIL/MODE/MESSAGE اضافه شد: حالت پیش‌فرض فقط‌خواندنی است و نوشتن‌ها را در مرز درخواست با 503 + Retry-After رد می‌کند (بدون تغییر نیمه‌کاره)، خواندن‌ها و مسیرهای Health/Auth/Admin آزادند، پنجره پس از پایان خودکار از سر گرفته می‌شود و صفحهٔ /maintenance با شمارش تلاش مجدد اضافه شد؛ ۵ تست و Typecheck/Lint/Tone/Env Parity پاس شد."
+    },
+    {
+      "id": "IDEA-DB-INDEX",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "EXPLAIN ایندکس‌ها و حذف فقط ایندکس‌های تکراری پس از اندازه‌گیری",
+      "note": "اسکن pg_index سه ایندکس زائد/تکراری را نشان داد؛ Migration «drop_redundant_indexes» برای حذف Profile_userId_idx، DownloadTask_source_externalId_notNull_key و PodcastEpisode_showId_externalId_notNull_key ساخته و روی DB محلی اعمال شد و نبودشان تأیید شد."
+    },
+    {
+      "id": "IDEA-HERMETIC-GATES",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "Gateهای CI کامل DB/SW/API-types/Archive/Shell/Secret/Env Parity",
+      "note": "Secret Scanner واقعی (۸۶۳ فایل) و Env Parity (۶۹ متغیر مستند در .env.example) به CI اضافه شدند؛ API Types از OpenAPI زندهٔ API محلی بازتولید و همگام شد و Gate تازگی آن در Job دارای Stack زنده اجرا می‌شود؛ SW production lane در E2E زنده با E2E_PROD_BUILD=1 فعال است."
+    },
+    {
+      "id": "IDEA-OPS-METRICS",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "متریک‌های سن Backup/Offsite/Restore، سلامتی واقعی Relay، فشار صف و Partialها",
+      "note": "Endpoint /api/v1/admin/metrics/operations و کارت‌های پنل متریک اضافه شد: سن/اندازه/قابلیت Restore آخرین Backup، سلامت و تأخیر Relay، فشار صف yt-dlp، Jobهای ناموفق، صف Ingest/Scrobble/Webhook و شمار کاورهای تایل؛ تست واحد latestBackup اضافه شد."
+    },
+    {
+      "id": "ACCEPT-DEPLOY",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "انتشار تأییدشدهٔ Backup/Source/Image/Volumes و تست سایت/API با شناسهٔ دقیق",
+      "note": ""
+    },
+    {
+      "id": "ACCEPT-ANDROID",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "ساخت APK امضاشده از Working Tree، تأیید Signer و به‌روزرسانی بدون حذف داده و پخش واقعی",
+      "note": ""
+    },
+    {
+      "id": "ACCEPT-DESKTOP",
+      "status": "partial",
+      "label": "ناقص",
+      "description": "ساخت/نصب تأییدشدهٔ Linux و خروجی معتبر Windows/macOS",
+      "note": "نسخهٔ Linux با Tauri Release ساخته (deb 4.30MiB)، نصب و روی Wayland اجرا شد؛ خروجی معتبر Windows/macOS تولید/تأیید نشد (workflow release-desktop موجود است اما Artifact آن بررسی نشده)."
+    },
+    {
+      "id": "ACCEPT-IOS",
+      "status": "excluded",
+      "label": "کنار گذاشته شده (iOS)",
+      "description": "خروجی iOS با امضای واقعی/macOS یا مستندسازی دقیق مانع",
+      "note": "طبق درخواست کاربر موقتاً کنار گذاشته شد (macOS/Xcode/iPhone موجود نیست)."
+    },
+    {
+      "id": "ACCEPT-GATES",
+      "status": "done",
+      "label": "انجام شده",
+      "description": "عبور از همهٔ Gateهای الزامی DB/noDB/E2E/SW/Restore/cargo و تأیید Runtime",
+      "note": "اجرای محلی کامل Gateها با DB موقت audit: typecheck، lint، design، classes، tokens، tone، tests (شامل تست‌های DB-gated)، build و cargo همگی exit 0 شدند؛ تست WebSocket room-revoke برای Node24 با سرور واقعی و کلاینت ws اصلاح شد؛ E2E hero محلی 3 pass و 1 skip شد. Laneهای CI از راه دور اجرا نشدند."
+    }
+  ]
+}

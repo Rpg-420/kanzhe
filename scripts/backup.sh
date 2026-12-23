@@ -17,7 +17,9 @@ MEDIA_DIR="${MEDIA_DIR:-apps/api/.media}"
 KEEP="${BACKUP_KEEP:-7}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/$DEST"
+case "$DEST" in /*) OUT="$DEST" ;; *) OUT="$ROOT/$DEST" ;; esac
+case "$MEDIA_DIR" in /*) MEDIA_ROOT="$MEDIA_DIR" ;; *) MEDIA_ROOT="$ROOT/$MEDIA_DIR" ;; esac
+umask 077
 
 mkdir -p "$OUT"
 
@@ -25,11 +27,14 @@ echo "→ database"
 pg_dump --no-owner --clean --if-exists "$DATABASE_URL" | gzip -9 > "$OUT/jamio-db-$STAMP.sql.gz"
 
 echo "→ media"
-if [ -d "$ROOT/$MEDIA_DIR" ]; then
-  tar -C "$ROOT/$MEDIA_DIR" -czf "$OUT/jamio-media-$STAMP.tar.gz" .
+if [ -d "$MEDIA_ROOT" ]; then
+  tar -C "$MEDIA_ROOT" -czf "$OUT/jamio-media-$STAMP.tar.gz" .
 else
-  echo "  (no $MEDIA_DIR — skipping)"
+  echo "Required media directory absent: $MEDIA_ROOT" >&2
+  exit 1
 fi
+gzip -t "$OUT/jamio-db-$STAMP.sql.gz"
+tar -tzf "$OUT/jamio-media-$STAMP.tar.gz" >/dev/null
 
 echo "→ checksums"
 ( cd "$OUT" && shasum -a 256 jamio-*-"$STAMP".* > "jamio-$STAMP.sha256" 2>/dev/null || sha256sum jamio-*-"$STAMP".* > "jamio-$STAMP.sha256" )
@@ -39,7 +44,7 @@ echo "→ checksums"
 ls -1t "$OUT"/jamio-db-*.sql.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
   echo "  pruning $(basename "$old")"
   stamp="${old##*/jamio-db-}"; stamp="${stamp%.sql.gz}"
-  rm -f "$old" "${old/jamio-db-/jamio-media-}" "$OUT/jamio-$stamp.sha256" || true
+  rm -f "$old" "$OUT/jamio-media-$stamp.tar.gz" "$OUT/jamio-$stamp.sha256" || true
 done
 
 echo "done → $OUT"

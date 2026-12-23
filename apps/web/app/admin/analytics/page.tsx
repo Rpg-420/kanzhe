@@ -41,7 +41,7 @@ export default function AnalyticsPage() {
               has one menu entry («آمار و متریک») and is reached from here. */}
           <p style={{ margin: '0 0 10px' }}>
             <Link href="/admin/metrics" style={{ color: 'var(--accent)', fontSize: 13, fontWeight: 700 }}>
-              تابلوی متریک‌های سیستم — شمارنده‌ها و سری ۱۴ روزه →
+              {tr('adminAnalyticsOpsLink')}
             </Link>
           </p>
           <div style={statGrid}>
@@ -123,11 +123,11 @@ export default function AnalyticsPage() {
           </AdminSection>
         )}
         {retentionData && (
-          <AdminSection title="نرخ تعامل، ساعات اوج و محبوبیت هنرمندان">
-            <h3 style={{ ...h3, marginTop: 0 }}>توزیع ساعات گوش‌سپاری (۲۴ ساعته)</h3>
-            <div style={chart} role="img" aria-label="توزیع ساعتی">
+          <AdminSection title={tr('adminAnalyticsRetentionTitle')}>
+            <h3 style={{ ...h3, marginTop: 0 }}>{tr('adminAnalyticsHourlyTitle')}</h3>
+            <div style={chart} role="img" aria-label={tr('adminHourlyA11y')}>
               {retentionData.byHour.map((h) => (
-                <div key={h.hour} style={barCol} title={`${num(h.hour)}:۰۰ — ${num(h.plays)} پخش`}>
+                <div key={h.hour} style={barCol} title={tr('adminHourlyTooltip', { hour: num(h.hour), plays: num(h.plays) })}>
                   <div style={{ ...bar, height: `${Math.max((h.plays / hourMax) * 100, 2)}%` }} />
                   <span style={barLabel}>{num(h.hour)}</span>
                 </div>
@@ -136,13 +136,13 @@ export default function AnalyticsPage() {
 
             <div className="jm-cols-2" style={{ marginTop: 18 }}>
               <div>
-                <h3 style={h3}>بیشترین نرخ پسند (Like / Play)</h3>
+                <h3 style={h3}>{tr('adminLikeRatioTitle')}</h3>
                 <ol style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
                   {retentionData.engagementTop.map((t) => (
                     <li key={t.id} style={{ marginBottom: 4 }}>
                       <Link href={`/track/${t.id}`} style={{ color: 'var(--fg)' }}>{t.title}</Link>
                       <span style={{ color: 'var(--muted)', display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                        {' '}— {t.artistName} · {num(t.likeRatioPercent)}٪ ({num(t.likes)} <IconHeart size={12} /> / {num(t.plays)} <IconPlay size={12} />)
+                        {' '}— {t.artistName} · {tr('adminPercent', { value: num(t.likeRatioPercent) })} ({num(t.likes)} <IconHeart size={12} /> / {num(t.plays)} <IconPlay size={12} />)
                       </span>
                     </li>
                   ))}
@@ -150,12 +150,12 @@ export default function AnalyticsPage() {
                 </ol>
               </div>
               <div>
-                <h3 style={h3}>هنرمندان پرمخاطب (دنبال‌کنندگان)</h3>
+                <h3 style={h3}>{tr('adminFollowedArtistsTitle')}</h3>
                 <ol style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
                   {retentionData.topFollowedArtists.map((a) => (
                     <li key={a.id} style={{ marginBottom: 4 }}>
                       <Link href={`/artist/${encodeURIComponent(a.slug)}`} style={{ color: 'var(--fg)' }}>{a.name}</Link>
-                      <span style={{ color: 'var(--muted)' }}> · {num(a.followers)} دنبال‌کننده ({num(a.tracks)} ترک)</span>
+                      <span style={{ color: 'var(--muted)' }}> · {tr('adminFollowerLine', { followers: num(a.followers), tracks: num(a.tracks) })}</span>
                     </li>
                   ))}
                   {retentionData.topFollowedArtists.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('analyticsNoData')}</li>}

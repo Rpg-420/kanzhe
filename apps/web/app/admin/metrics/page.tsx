@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * /admin/metrics — the detailed operations board.
+ * /admin/metrics - the detailed operations board.
  *
  * One read from `/admin/metrics/dashboard`: real DB counts, a 14-day play
  * series from PlayEvent, and the in-memory counter registry with its label
@@ -54,11 +54,22 @@ interface MetricsDashboard {
   counters: CounterEntry[];
 }
 
+interface OpsMetrics {
+  generatedAt: string;
+  backup: { latestName: string | null; latestAt: string | null; ageSeconds: number | null; bytes: number | null; restorable: boolean };
+  relay: { configured: boolean; ok: boolean; status: number | null; latencyMs: number | null };
+  queue: { ytQueued: number; ytInflight: number; ytMaxQueue: number; ytMaxInflight: number; scheduledFailed: number; ingestPending: number };
+  backlogs: { scrobblePending: number; scrobbleFailed: number; webhookFailed: number };
+  coverage: { tileTracks: number };
+}
+
 export default function MetricsPage() {
   const { t: tr, num, date, dateTime } = useLocale();
   const { canRead } = useAdmin();
   const allowed = canRead('analytics');
   const res = useResource<MetricsDashboard>(allowed ? '/admin/metrics/dashboard' : null);
+  const opsRes = useResource<OpsMetrics>(allowed ? '/admin/metrics/operations' : null);
+  const ops = opsRes.data;
   const data = res.data;
   const [counterLimit, setCounterLimit] = useState(50);
   const counters = data?.counters ?? [];
@@ -100,7 +111,7 @@ export default function MetricsPage() {
               {res.status === 'loading' ? ` · ${tr('loading')}` : ''}
             </span>
             <span style={muted}>
-              {tr('analyticsByDay')}: {num(data.window.days)} ({date(`${data.window.from}T00:00:00`)} — {date(`${data.window.to}T00:00:00`)})
+              {tr('analyticsByDay')}: {num(data.window.days)} ({date(`${data.window.from}T00:00:00`)} · {date(`${data.window.to}T00:00:00`)})
             </span>
           </div>
 
@@ -119,7 +130,7 @@ export default function MetricsPage() {
               <div
                 key={point.day}
                 style={barCol}
-                title={`${date(`${point.day}T00:00:00`)} — ${num(point.plays)}`}
+                title={`${date(`${point.day}T00:00:00`)} · ${num(point.plays)}`}
               >
                 <div style={{ ...bar, height: `${Math.max((point.plays / chartMax) * 100, 2)}%` }} />
                 <span style={barLabel}>{date(`${point.day}T00:00:00`, { month: 'short', day: 'numeric' })}</span>
@@ -151,7 +162,7 @@ export default function MetricsPage() {
                       <td style={td}>{num(counter.total)}</td>
                       <td style={td}>
                         {labels.length === 0 ? (
-                          <span style={muted}>—</span>
+                          <span style={muted}>·</span>
                         ) : (
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                             {labels.map(([key, count]) => (
@@ -185,6 +196,41 @@ export default function MetricsPage() {
               </button>
             </div>
           )}
+        </AdminSection>
+      )}
+      {ops && (
+        <AdminSection title={`Operations / ${tr('adminNavMetrics')}`}>
+          <div style={statGrid}>
+            <div style={statCard}>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>Backup age</div>
+              <div style={statValue}>{ops.backup.ageSeconds === null ? '–' : `${num(Math.round(ops.backup.ageSeconds / 60))} min`}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>{ops.backup.restorable ? 'restorable' : 'not restorable'}</div>
+            </div>
+            <div style={statCard}>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>Relay</div>
+              <div style={statValue}>{!ops.relay.configured ? '–' : ops.relay.ok ? `${num(ops.relay.latencyMs ?? 0)} ms` : 'DOWN'}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>{ops.relay.status ?? ''}</div>
+            </div>
+            <div style={statCard}>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>YT queue / inflight</div>
+              <div style={statValue} dir="ltr">{num(ops.queue.ytQueued)} / {num(ops.queue.ytInflight)}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }} dir="ltr">max {num(ops.queue.ytMaxQueue)} / {num(ops.queue.ytMaxInflight)}</div>
+            </div>
+            <div style={statCard}>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>Failed scheduled jobs</div>
+              <div style={statValue}>{num(ops.queue.scheduledFailed)}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>ingest pending {num(ops.queue.ingestPending)}</div>
+            </div>
+            <div style={statCard}>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>Delivery backlogs</div>
+              <div style={statValue}>{num(ops.backlogs.scrobblePending + ops.backlogs.webhookFailed)}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }} dir="ltr">scrobble {num(ops.backlogs.scrobblePending)}/{num(ops.backlogs.scrobbleFailed)} · webhook {num(ops.backlogs.webhookFailed)}</div>
+            </div>
+            <div style={statCard}>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>Temporary tile covers</div>
+              <div style={statValue}>{num(ops.coverage.tileTracks)}</div>
+            </div>
+          </div>
         </AdminSection>
       )}
     </AdminGate>

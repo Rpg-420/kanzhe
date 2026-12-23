@@ -2,7 +2,7 @@ import { ImageResponse } from 'next/og';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-export const alt = 'Kanzhe Radio Album';
+export const alt = 'Radio Kanzhe Album';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
@@ -44,13 +44,13 @@ export default async function Image() {
         }}
       >
         <div style={{ fontSize: 28, color: '#1db9a3', fontWeight: 700, marginBottom: 16 }}>
-          JAMIO MUSIC
+          KANZHE
         </div>
         <div style={{ fontSize: 54, fontWeight: 800, textAlign: 'center' }}>
           Album Archive
         </div>
         <div style={{ fontSize: 24, color: '#9aa3ad', marginTop: 14 }}>
-          Listen in full quality on Kanzhe Radio
+          Listen in full quality on Radio Kanzhe
         </div>
       </div>
     ),

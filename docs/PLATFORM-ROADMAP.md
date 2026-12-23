@@ -1,10 +1,15 @@
-# Platform apps — design brief (not implemented in this repo)
+# Platform apps — design brief (mostly not implemented in this repo)
 
 These features are **separate deliverables** with their own build targets and
 review processes. They cannot be shipped by adding a route to this Next.js app;
 pretending otherwise would produce a fake toggle, not a widget. This document
 records the contracts they would consume so the work can start without
 rediscovering the API.
+
+> Status (2026-12-21): an Android **home-screen widget already exists** in the
+> mobile app (`JamioWidgetProvider.kt` + `res/layout/jamio_widget.xml`, registered
+> in `AndroidManifest.xml`). The iOS WidgetKit widget, the Android Glance rewrite
+> and the other sections below are still unimplemented.
 
 ## Home-screen widget (iOS WidgetKit / Android Glance)
 

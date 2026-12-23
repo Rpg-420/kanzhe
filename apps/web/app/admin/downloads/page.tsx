@@ -25,14 +25,16 @@ interface ExternalResultItem {
   source: string;
 }
 
-const DOWNLOAD_STATUS_LABELS: Record<string, string> = {
-  PENDING: 'در انتظار',
-  QUEUED: 'در صف',
-  RUNNING: 'در حال اجرا',
-  DONE: 'انجام‌شده',
-  FAILED: 'ناموفق',
-  CANCELLED: 'لغوشده',
-};
+const DOWNLOAD_STATUS_LABEL_KEYS = {
+  PENDING: 'adminDlPending',
+  QUEUED: 'adminDlQueued',
+  RUNNING: 'adminDlRunning',
+  DONE: 'adminDlDone',
+  FAILED: 'adminDlFailed',
+  CANCELLED: 'adminDlCancelled',
+} as const;
+const downloadStatusLabel = (tr: ReturnType<typeof useLocale>['t'], s: string) =>
+  s in DOWNLOAD_STATUS_LABEL_KEYS ? tr(DOWNLOAD_STATUS_LABEL_KEYS[s as keyof typeof DOWNLOAD_STATUS_LABEL_KEYS]) : s;
 
 export default function DownloadsPage() {
   const { t: tr, num, dateTime } = useLocale();
@@ -59,7 +61,7 @@ export default function DownloadsPage() {
     });
     setResolvingUrl(false);
     if (out.ok && out.data?.resolved) {
-      setMsg(`${out.data.resolved.title} — ${out.data.resolved.artist} استخراج و به آرشیو اضافه شد`);
+      setMsg(tr('adminResolvedAdded', { title: out.data.resolved.title, artist: out.data.resolved.artist }));
       setMediaUrl('');
       res.retry();
     } else {
@@ -98,7 +100,7 @@ export default function DownloadsPage() {
       },
     });
     setBusy('');
-    setMsg(out.ok ? 'با موفقیت به آرشیو افزوده شد' : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('adminAddedToArchive') : (out.error ?? tr('error')));
     res.retry();
   }
 
@@ -166,28 +168,28 @@ export default function DownloadsPage() {
           <p style={{ ...muted, marginTop: 0 }}>{tr('downloadsDesc')}</p>
           {writable && (
             <div style={{ marginBottom: 20, padding: 12, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card)' }}>
-              <h3 style={{ fontSize: '0.95rem', margin: '0 0 8px 0' }}>جستجو و افزودن آنی از JioSaavn / Deezer (کیفیت ۳۲۰Kbps)</h3>
+              <h3 style={{ fontSize: '0.95rem', margin: '0 0 8px 0' }}>{tr('adminDiscoverHeading')}</h3>
               <form onSubmit={searchExternal} style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
                 <input
                   value={extQuery}
                   onChange={(e) => setExtQuery(e.target.value)}
-                  placeholder="نام آهنگ یا خواننده را وارد کنید…"
+                  placeholder={tr('adminDiscoverPlaceholder')}
                   style={{ ...input, flex: 1 }}
                 />
                 <button type="submit" style={btn} disabled={extSearching}>
-                  {extSearching ? 'در حال جستجو…' : 'جستجوی آنلاین'}
+                  {extSearching ? tr('adminDiscoverSearching') : tr('adminDiscoverSearchAction')}
                 </button>
               </form>
               <form onSubmit={resolveMediaUrl} style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
                 <input
                   value={mediaUrl}
                   onChange={(e) => setMediaUrl(e.target.value)}
-                  placeholder="لینک مستقیم YouTube / SoundCloud (استخراج با yt-dlp)…"
+                  placeholder={tr('adminResolvePlaceholder')}
                   style={{ ...input, flex: 1 }}
                   dir="ltr"
                 />
                 <button type="submit" style={btnGhost} disabled={resolvingUrl || !mediaUrl.trim()}>
-                  {resolvingUrl ? 'در حال استخراج…' : 'استخراج لینک'}
+                  {resolvingUrl ? tr('adminResolveBusy') : tr('adminResolveAction')}
                 </button>
               </form>
               {extItems.length > 0 && (
@@ -207,7 +209,7 @@ export default function DownloadsPage() {
                         disabled={busy === `import-${item.id}`}
                         onClick={() => void importExternal(item)}
                       >
-                        {busy === `import-${item.id}` ? '…' : '+ افزودن به آرشیو'}
+                        {busy === `import-${item.id}` ? '…' : tr('adminAddToArchive')}
                       </button>
                     </div>
                   ))}
@@ -237,7 +239,7 @@ export default function DownloadsPage() {
                   <div style={{ flex: 1 }}>
                     <b>{d.title}</b> — <span style={muted}>{d.artist}</span>
                     <span dir="ltr" style={{ marginInlineStart: 8, fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? 'var(--danger-fg)' : 'var(--muted)' }}>
-                      {DOWNLOAD_STATUS_LABELS[d.status] ?? d.status} · {d.source}
+                      {downloadStatusLabel(tr, d.status)} · {d.source}
                     </span>
                     {d.attempts > 0 && (
                       <span style={{ marginInlineStart: 8, fontSize: 12, color: 'var(--muted)' }}>

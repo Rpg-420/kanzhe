@@ -9,7 +9,7 @@
  * nested inside each other, so keyboard and screen-reader users get independent
  * targets (>=36px, visible focus ring, aria-label on every icon button).
  *
- * The cover itself is the single primary "play" action — the footer controls are
+ * The cover itself is the single primary "play" action - the footer controls are
  * secondary and never repeat it.
  */
 import Image from 'next/image';
@@ -20,7 +20,7 @@ import { useLocale } from '../i18n';
 export interface TrackCardProps {
   track: Track;
   onPlay: (track: Track) => void;
-  /** True when this track is the current one — swaps the cover to a pause icon. */
+  /** True when this track is the current one - swaps the cover to a pause icon. */
   playing?: boolean;
   /** Only passed when signed in; without it the Like control is omitted. */
   liked?: boolean;
@@ -58,7 +58,7 @@ export function TrackCard({ track, onPlay, playing = false, liked = false, onTog
               <IconMusic size={30} />
             </span>
           )}
-          {/* Round play/pause badge — mirrors the state set by the button. */}
+          {/* Round play/pause badge - mirrors the state set by the button. */}
           <span className="jm-mcard-play" aria-hidden="true">
             {playing ? <IconPause size={20} /> : <IconPlay size={20} />}
           </span>
@@ -67,7 +67,7 @@ export function TrackCard({ track, onPlay, playing = false, liked = false, onTog
         <div className="jm-mcard-artist">{track.artistName}</div>
       </button>
 
-      {/* Secondary, independent controls — siblings of the cover button. */}
+      {/* Secondary, independent controls - siblings of the cover button. */}
       <div className="jm-mcard-actions">
         {onToggleLike && (
           <button
@@ -89,13 +89,13 @@ export function TrackCard({ track, onPlay, playing = false, liked = false, onTog
 
 /** Stable per-track hue so cover-less cards get varied, intentional colour. */
 function coverGradient(seed: string): string {
-  // Muted, low-saturation slate tints (NOT vivid colour) — cover-less cards read
+  // Muted, low-saturation slate tints (NOT vivid colour) - cover-less cards read
   // as quiet intentional placeholders, not bright green blobs competing with
   // real artwork.
   let h = 0;
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 360;
   const hue = 200 + (h % 60);   // stay in the cool blue→violet band
-  const sat = 12 + (h % 10);    // 12–21% — deliberately desaturated
+  const sat = 12 + (h % 10);    // 12–21% - deliberately desaturated
   const l1 = 22 + (h % 8);
   const l2 = 12 + (h % 6);
   return `linear-gradient(140deg, hsl(${hue} ${sat}% ${l1}%), hsl(${(hue + 30) % 360} ${sat}% ${l2}%))`;

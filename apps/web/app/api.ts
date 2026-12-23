@@ -5,7 +5,7 @@
  * one place (packages/core), so a deploy that serves the API on the same origin
  * needs no code change — and a page can no longer invent its own default.
  */
-import { createApiClient, streamProxyUrl } from '@jamiomusic/core';
+import { createApiClient, streamProxyUrl, credentialHeadersFor } from '@jamiomusic/core';
 
 const readToken = (): string | null => {
   try { return localStorage.getItem('jm_token'); } catch { return null; }
@@ -33,6 +33,12 @@ export const downloadUrl = (trackId: string, variantId?: string | null): string 
   const base = streamProxyUrl(trackId, api.baseUrl, variantId);
   return `${base}${base.includes('?') ? '&' : '?'}download=1`;
 };
+
+/** Credentials only for media requested from the API origin; redirects must fail closed. */
+export function mediaAuthHeaders(url: string): Record<string, string> {
+  const origin = API || (typeof window !== 'undefined' ? window.location.origin : '');
+  return credentialHeadersFor(url, origin, authHeaders());
+}
 
 /** Authorization header for the rare raw call (exports download a Blob). */
 export const authHeaders = (): Record<string, string> => {

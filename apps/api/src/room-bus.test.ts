@@ -170,3 +170,15 @@ test('publishing tags the event, and one replica always sees the same tag', asyn
     else process.env.DATABASE_URL = previousDsn;
   }
 });
+
+
+test('vote and seek events parse with their payloads and reject bad shapes', () => {
+  assert.deepEqual(parseRoomEvent(JSON.stringify({ kind: 'votes', roomId: 'r1', queueItemId: 'q1', voters: ['u1', 'u2'] })), {
+    kind: 'votes', roomId: 'r1', queueItemId: 'q1', voters: ['u1', 'u2'],
+  });
+  assert.deepEqual(parseRoomEvent(JSON.stringify({ kind: 'seek', roomId: 'r1', position: 1250, at: 42 })), {
+    kind: 'seek', roomId: 'r1', position: 1250, at: 42,
+  });
+  assert.equal(parseRoomEvent(JSON.stringify({ kind: 'votes', roomId: 'r1', queueItemId: 'q1', voters: [1] })), null);
+  assert.equal(parseRoomEvent(JSON.stringify({ kind: 'seek', roomId: 'r1', position: -1, at: 1 })), null);
+});

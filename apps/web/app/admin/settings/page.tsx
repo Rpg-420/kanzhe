@@ -1,20 +1,20 @@
 'use client';
 
 /**
- * /admin/settings — the one screen where the *product* is configured, not the
+ * /admin/settings - the one screen where the *product* is configured, not the
  * catalogue.
  *
  * The panel already had the endpoints (branding, mobile-app, announcement,
  * media-routing) but they were scattered: branding had its own page, the app
  * version and the announcement were only editable by hand against the API. This
- * screen gathers the settings that change what the site and the app *are* —
+ * screen gathers the settings that change what the site and the app *are* -
  * their name, colours, store/update behaviour, the banner, and where audio is
- * fetched from — and links out to the screens that own the rest.
+ * fetched from - and links out to the screens that own the rest.
  *
  * Permission model is unchanged: everything here is gated by `config:read` /
- * `config:write`, and hiding a control is presentation only — the API enforces.
+ * `config:write`, and hiding a control is presentation only - the API enforces.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useLocale } from '../../i18n';
 import { IconRefresh, IconSave } from '../../components/Icons';
@@ -80,7 +80,7 @@ const inputBox: React.CSSProperties = {
 };
 
 export default function AdminSettingsPage() {
-  const { t: tr } = useLocale();
+  const { t: tr, num } = useLocale();
   const { canRead, canWrite, setMsg } = useAdmin();
   const allowed = canRead('config');
   const writable = canWrite('config');
@@ -95,16 +95,20 @@ export default function AdminSettingsPage() {
   const [hosts, setHosts] = useState('');
   const [mode, setMode] = useState<'proxy' | 'direct'>('proxy');
   const [busy, setBusy] = useState<string | null>(null);
+  const configReady = cfgRes.status === 'ok' && cfgRes.data !== null;
+  // Hydrate a form from a fresh response only while it is clean: a reload or
+  // another admin's save must not overwrite what this admin is currently typing.
+  const dirtyRef = useRef({ branding: false, app: false, announcement: false, routing: false });
 
-  // Sync whenever a fresh response arrives — including the «بازخوانی» reload —
+  // Sync whenever a fresh response arrives - including the «بازخوانی» reload -
   // so the form reflects the server instead of freezing the first payload.
   useEffect(() => {
-    if (brandingRes.data?.branding) setBranding(brandingRes.data.branding);
+    if (brandingRes.data?.branding && !dirtyRef.current.branding) setBranding(brandingRes.data.branding);
   }, [brandingRes.data]);
 
   useEffect(() => {
     const res = appRes.data;
-    if (res && !app) {
+    if (res && !dirtyRef.current.app) {
       // A fresh install has no row yet: the fields still need a sensible start,
       // so it seeds from what is actually published rather than from zero.
       setApp(
@@ -117,26 +121,29 @@ export default function AdminSettingsPage() {
         },
       );
     }
-  }, [appRes.data, app]);
+  }, [appRes.data]);
 
   useEffect(() => {
     const cfg = cfgRes.data;
     if (!cfg) return;
-    if (cfg.announcement) setAnnouncement(cfg.announcement);
-    if (cfg.mediaRouting?.hosts) setHosts(cfg.mediaRouting.hosts.join('\n'));
-    if (cfg.mediaRouting?.mode) setMode(cfg.mediaRouting.mode);
+    if (!dirtyRef.current.announcement) setAnnouncement(cfg.announcement ?? { text: '', level: 'info' });
+    if (!dirtyRef.current.routing) {
+      setHosts(cfg.mediaRouting?.hosts?.join('\n') ?? '');
+      setMode(cfg.mediaRouting?.mode ?? 'proxy');
+    }
   }, [cfgRes.data]);
 
   async function saveBranding(e: React.FormEvent) {
     e.preventDefault();
-    if (!branding) return;
+    if (!branding || !writable || brandingRes.status !== 'ok' || busy) return;
     setBusy('branding');
     setMsg('');
     const out = await adminRequest<{ branding?: SiteBranding }>('/admin/branding', { method: 'PATCH', body: branding });
     setBusy(null);
     if (out.ok && out.data?.branding) {
+      dirtyRef.current.branding = false;
       setBranding(out.data.branding);
-      setMsg('هویت سایت ذخیره و در کل سایت اعمال شد.');
+      setMsg(tr('adminSettingsBrandingSaved'));
       window.dispatchEvent(new CustomEvent('jm-branding-updated', { detail: out.data.branding }));
       brandingRes.retry();
     } else {
@@ -146,7 +153,7 @@ export default function AdminSettingsPage() {
 
   async function saveApp(e: React.FormEvent) {
     e.preventDefault();
-    if (!app) return;
+    if (!app || !writable || appRes.status !== 'ok' || busy) return;
     setBusy('app');
     setMsg('');
     const out = await adminRequest<{ mobileApp?: MobileApp }>('/admin/config/mobile-app', {
@@ -161,8 +168,9 @@ export default function AdminSettingsPage() {
     });
     setBusy(null);
     if (out.ok && out.data?.mobileApp) {
+      dirtyRef.current.app = false;
       setApp(out.data.mobileApp);
-      setMsg('تنظیمات اپلیکیشن ذخیره شد؛ اپ در اجرای بعدی همان را می‌بیند.');
+      setMsg(tr('adminSettingsAppSaved'));
       appRes.retry();
     } else {
       setMsg(out.error ?? tr('error'));
@@ -171,6 +179,7 @@ export default function AdminSettingsPage() {
 
   async function saveAnnouncement(e: React.FormEvent) {
     e.preventDefault();
+    if (!writable || !configReady || busy) return;
     setBusy('announce');
     setMsg('');
     const out = await adminRequest<{ announcement?: Announcement | null }>('/admin/config/announcement', {
@@ -179,8 +188,9 @@ export default function AdminSettingsPage() {
     });
     setBusy(null);
     if (out.ok) {
+      dirtyRef.current.announcement = false;
       setAnnouncement(out.data?.announcement ?? { text: '', level: 'info' });
-      setMsg(announcement.text.trim() ? 'اطلاعیه روی صفحهٔ خانه نمایش داده می‌شود.' : 'اطلاعیه پاک شد.');
+      setMsg(announcement.text.trim() ? tr('adminSettingsAnnouncementShown') : tr('adminSettingsAnnouncementCleared'));
       cfgRes.retry();
     } else {
       setMsg(out.error ?? tr('error'));
@@ -189,6 +199,7 @@ export default function AdminSettingsPage() {
 
   async function saveRouting(e: React.FormEvent) {
     e.preventDefault();
+    if (!writable || !configReady || busy) return;
     setBusy('routing');
     setMsg('');
     const out = await adminRequest<{ mediaRouting?: MediaRouting }>('/admin/config/media-routing', {
@@ -197,7 +208,8 @@ export default function AdminSettingsPage() {
     });
     setBusy(null);
     if (out.ok) {
-      setMsg('مسیر رسانه ذخیره شد؛ کلاینت‌ها از آدرس جدید صدا می‌گیرند.');
+      dirtyRef.current.routing = false;
+      setMsg(tr('adminSettingsRoutingSaved'));
       cfgRes.retry();
     } else {
       setMsg(out.error ?? tr('error'));
@@ -211,67 +223,67 @@ export default function AdminSettingsPage() {
       <AdminLoading status={brandingRes.status} hasData={Boolean(branding)} />
 
       <AdminSection
-        title="هویت سایت"
-        actions={<Link href="/admin/branding" style={{ ...btnGhost, textDecoration: 'none' }}>تنظیمات کامل برند</Link>}
+        title={tr('adminSettingsBrandingTitle')}
+        actions={<Link href="/admin/branding" style={{ ...btnGhost, textDecoration: 'none' }}>{tr('adminSettingsFullBranding')}</Link>}
       >
         {!branding ? (
           <ResourceMessage status={brandingRes.status} error={brandingRes.error} retry={brandingRes.retry} />
         ) : (
-          <form onSubmit={saveBranding} style={{ display: 'grid', gap: 12 }}>
+          <form onSubmit={saveBranding} onChange={() => { dirtyRef.current.branding = true; }} style={{ display: 'grid', gap: 12 }}>
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
               <div style={field}>
-                <span style={label}>نام سایت</span>
-                <input style={inputBox} value={branding.brandName} disabled={!writable}
+                <span style={label}>{tr('adminSettingsSiteName')}</span>
+                <input style={inputBox} aria-label={tr('adminSettingsSiteName')} value={branding.brandName} disabled={!writable}
                   onChange={(e) => setBranding({ ...branding, brandName: e.target.value })} />
               </div>
               <div style={field}>
-                <span style={label}>شعار</span>
-                <input style={inputBox} value={branding.tagline} disabled={!writable}
+                <span style={label}>{tr('adminSettingsTagline')}</span>
+                <input style={inputBox} aria-label={tr('adminSettingsTagline')} value={branding.tagline} disabled={!writable}
                   onChange={(e) => setBranding({ ...branding, tagline: e.target.value })} />
               </div>
               <div style={field}>
-                <span style={label}>عنوان هیرو</span>
-                <input style={inputBox} value={branding.heroTitle} disabled={!writable}
+                <span style={label}>{tr('adminSettingsHeroTitle')}</span>
+                <input style={inputBox} aria-label={tr('adminSettingsHeroTitle')} value={branding.heroTitle} disabled={!writable}
                   onChange={(e) => setBranding({ ...branding, heroTitle: e.target.value })} />
               </div>
               <div style={field}>
-                <span style={label}>زیرعنوان هیرو</span>
-                <input style={inputBox} value={branding.heroSubtitle} disabled={!writable}
+                <span style={label}>{tr('adminSettingsHeroSubtitle')}</span>
+                <input style={inputBox} aria-label={tr('adminSettingsHeroSubtitle')} value={branding.heroSubtitle} disabled={!writable}
                   onChange={(e) => setBranding({ ...branding, heroSubtitle: e.target.value })} />
               </div>
               <div style={field}>
-                <span style={label}>رنگ اصلی</span>
+                <span style={label}>{tr('accentColorLabel')}</span>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <input type="color" value={branding.accentColor} disabled={!writable}
+                  <input type="color" aria-label={tr('accentColorLabel')} value={branding.accentColor} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, accentColor: e.target.value })}
                     style={{ width: 46, height: 38, padding: 2, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--card)' }} />
-                  <input style={inputBox} value={branding.accentColor} disabled={!writable}
+                  <input style={inputBox} aria-label={tr('accentColorLabel')} value={branding.accentColor} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, accentColor: e.target.value })} />
                 </div>
               </div>
               <div style={field}>
-                <span style={label}>رنگ دوم</span>
+                <span style={label}>{tr('adminSettingsSecondary')}</span>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <input type="color" value={branding.secondaryColor} disabled={!writable}
+                  <input type="color" aria-label={tr('adminSettingsSecondary')} value={branding.secondaryColor} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, secondaryColor: e.target.value })}
                     style={{ width: 46, height: 38, padding: 2, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--card)' }} />
-                  <input style={inputBox} value={branding.secondaryColor} disabled={!writable}
+                  <input style={inputBox} aria-label={tr('adminSettingsSecondary')} value={branding.secondaryColor} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, secondaryColor: e.target.value })} />
                 </div>
               </div>
               <div style={field}>
-                <span style={label}>متن فوتر</span>
-                <input style={inputBox} value={branding.footerText} disabled={!writable}
+                <span style={label}>{tr('adminSettingsFooterText')}</span>
+                <input style={inputBox} aria-label={tr('adminSettingsFooterText')} value={branding.footerText} disabled={!writable}
                   onChange={(e) => setBranding({ ...branding, footerText: e.target.value })} />
               </div>
             </div>
             {writable && (
               <div style={{ display: 'flex', gap: 10 }}>
                 <button type="submit" style={btn} disabled={busy === 'branding'}>
-                  <IconSave size={16} /> {busy === 'branding' ? 'در حال ذخیره…' : 'ذخیرهٔ هویت'}
+                  <IconSave size={16} /> {busy === 'branding' ? tr('savingAction') : tr('adminSettingsSaveIdentity')}
                 </button>
                 <button type="button" style={btnGhost} disabled={brandingRes.status === 'loading'} onClick={() => brandingRes.retry()}>
-                  <IconRefresh size={16} /> بازخوانی
+                  <IconRefresh size={16} /> {tr('adminSettingsReload')}
                 </button>
               </div>
             )}
@@ -279,14 +291,17 @@ export default function AdminSettingsPage() {
         )}
       </AdminSection>
 
-      <AdminSection title="اپلیکیشن اندروید">
+      <AdminSection title={tr('adminSettingsAndroidTitle')}>
         {appTop ? (
           <p style={{ ...muted, marginBottom: 10 }}>
-            آخرین نسخهٔ منتشرشده روی سرور: <b>{appTop.versionName}</b> (کد {appTop.versionCode}) — حداقل نسخهٔ مجاز{' '}
-            <b>{appTop.minSupportedVersionCode ?? 1}</b>
+            {tr('adminSettingsLatestRelease', {
+              name: appTop.versionName,
+              code: num(appTop.versionCode),
+              min: num(appTop.minSupportedVersionCode ?? 1),
+            })}
           </p>
         ) : (
-          <p style={{ ...muted, marginBottom: 10 }}>هنوز نسخه‌ای در تنظیمات ثبت نشده؛ اولین ذخیره آن را ایجاد می‌کند.</p>
+          <p style={{ ...muted, marginBottom: 10 }}>{tr('adminSettingsNoRelease')}</p>
         )}
         {!app ? (
           <>
@@ -294,38 +309,38 @@ export default function AdminSettingsPage() {
             <ResourceMessage status={appRes.status} error={appRes.error} retry={appRes.retry} />
           </>
         ) : (
-          <form onSubmit={saveApp} style={{ display: 'grid', gap: 12 }}>
+          <form onSubmit={saveApp} onChange={() => { dirtyRef.current.app = true; }} style={{ display: 'grid', gap: 12 }}>
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
               <div style={field}>
                 <span style={label}>versionName</span>
-                <input style={inputBox} value={app.versionName} disabled={!writable}
+                <input style={inputBox} aria-label="versionName" value={app.versionName} disabled={!writable}
                   onChange={(e) => setApp({ ...app, versionName: e.target.value })} />
               </div>
               <div style={field}>
                 <span style={label}>versionCode</span>
-                <input style={inputBox} type="number" min={1} value={app.versionCode} disabled={!writable}
+                <input style={inputBox} type="number" min={1} aria-label="versionCode" value={app.versionCode} disabled={!writable}
                   onChange={(e) => setApp({ ...app, versionCode: Number(e.target.value) })} />
               </div>
               <div style={field}>
-                <span style={label}>حداقل نسخهٔ مجاز (اجبار به آپدیت)</span>
-                <input style={inputBox} type="number" min={1} value={app.minSupportedVersionCode ?? 1} disabled={!writable}
+                <span style={label}>{tr('adminSettingsMinVersion')}</span>
+                <input style={inputBox} type="number" min={1} aria-label={tr('adminSettingsMinVersion')} value={app.minSupportedVersionCode ?? 1} disabled={!writable}
                   onChange={(e) => setApp({ ...app, minSupportedVersionCode: Number(e.target.value) })} />
               </div>
               <div style={field}>
-                <span style={label}>آدرس دانلود</span>
-                <input style={inputBox} dir="ltr" value={app.downloadUrl} disabled={!writable}
+                <span style={label}>{tr('adminSettingsDownloadUrl')}</span>
+                <input style={inputBox} dir="ltr" aria-label={tr('adminSettingsDownloadUrl')} value={app.downloadUrl} disabled={!writable}
                   onChange={(e) => setApp({ ...app, downloadUrl: e.target.value })} />
               </div>
             </div>
             <div style={field}>
-              <span style={label}>توضیح تغییرات (در اپ نمایش داده می‌شود)</span>
-              <textarea style={{ ...inputBox, minHeight: 74 }} value={app.releaseNotes} disabled={!writable}
+              <span style={label}>{tr('adminSettingsChangelog')}</span>
+              <textarea style={{ ...inputBox, minHeight: 74 }} aria-label={tr('adminSettingsChangelog')} value={app.releaseNotes} disabled={!writable}
                 onChange={(e) => setApp({ ...app, releaseNotes: e.target.value })} />
             </div>
             {writable && (
               <div>
                 <button type="submit" style={btn} disabled={busy === 'app'}>
-                  <IconSave size={16} /> {busy === 'app' ? 'در حال ذخیره…' : 'ذخیرهٔ اپ'}
+                  <IconSave size={16} /> {busy === 'app' ? tr('savingAction') : tr('adminSettingsSaveApp')}
                 </button>
               </div>
             )}
@@ -333,88 +348,95 @@ export default function AdminSettingsPage() {
         )}
       </AdminSection>
 
-      <AdminSection title="اطلاعیهٔ سراسری">
-        <form onSubmit={saveAnnouncement} style={{ display: 'grid', gap: 12 }}>
+      <AdminSection title={tr('adminSettingsAnnouncementTitle')}>
+        <ResourceMessage status={cfgRes.status} error={cfgRes.error} retry={cfgRes.retry} />
+        <form onSubmit={saveAnnouncement} onChange={() => { dirtyRef.current.announcement = true; }} style={{ display: 'grid', gap: 12 }}>
+          <fieldset disabled={!writable || !configReady || busy !== null} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, display: 'grid', gap: 12 }}>
           <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
             <div style={field}>
-              <span style={label}>متن</span>
-              <input style={inputBox} value={announcement.text} disabled={!writable}
-                placeholder="مثلاً: امشب ساعت ۲۳ پخش زنده داریم"
+              <span style={label}>{tr('adminSettingsText')}</span>
+              <input style={inputBox} aria-label={tr('adminSettingsText')} value={announcement.text} disabled={!writable}
+                placeholder={tr('adminSettingsAnnouncementPlaceholder')}
                 onChange={(e) => setAnnouncement({ ...announcement, text: e.target.value })} />
             </div>
             <div style={field}>
-              <span style={label}>نوع</span>
-              <select style={inputBox} value={announcement.level} disabled={!writable}
+              <span style={label}>{tr('adminSettingsType')}</span>
+              <select style={inputBox} aria-label={tr('adminSettingsType')} value={announcement.level} disabled={!writable}
                 onChange={(e) => setAnnouncement({ ...announcement, level: e.target.value === 'warning' ? 'warning' : 'info' })}>
-                <option value="info">عادی</option>
-                <option value="warning">هشدار</option>
+                <option value="info">{tr('adminSettingsInfo')}</option>
+                <option value="warning">{tr('adminSettingsWarning')}</option>
               </select>
             </div>
           </div>
           {writable && (
             <div style={{ display: 'flex', gap: 10 }}>
               <button type="submit" style={btn} disabled={busy === 'announce'}>
-                <IconSave size={16} /> {busy === 'announce' ? 'در حال ذخیره…' : 'ذخیرهٔ اطلاعیه'}
+                <IconSave size={16} /> {busy === 'announce' ? tr('savingAction') : tr('adminSettingsSaveAnnouncement')}
               </button>
               <button type="button" style={btnGhost} disabled={busy === 'announce'}
                 onClick={() => {
-                  setAnnouncement({ text: '', level: 'info' });
+                  if (!writable || !configReady || busy) return;
+                  setBusy('announce');
                   void adminRequest('/admin/config/announcement', { method: 'PATCH', body: { text: '', level: 'info' } }).then((out) => {
-                    if (out.ok) { setMsg('اطلاعیه پاک شد.'); cfgRes.retry(); } else setMsg(out.error ?? tr('error'));
+                    setBusy(null);
+                    if (out.ok) { setAnnouncement({ text: '', level: 'info' }); setMsg(tr('adminSettingsAnnouncementCleared')); cfgRes.retry(); } else setMsg(out.error ?? tr('error'));
                   });
                 }}>
-                پاک کردن
+                {tr('adminSettingsClear')}
               </button>
             </div>
           )}
+          </fieldset>
         </form>
       </AdminSection>
 
-      <AdminSection title="مسیر رسانه و CDN">
+      <AdminSection title={tr('adminSettingsRoutingTitle')}>
         <p style={{ ...muted, marginBottom: 10 }}>
-          کلاینت‌ها وقتی به فایل صوتی می‌رسند، اول این میزبان‌ها را امتحان می‌کنند. در حالت «direct» دامنهٔ خود سایت
-          استفاده می‌شود.
+          {tr('adminSettingsRoutingHint')}
         </p>
-        <form onSubmit={saveRouting} style={{ display: 'grid', gap: 12 }}>
+        <ResourceMessage status={cfgRes.status} error={cfgRes.error} retry={cfgRes.retry} />
+        <form onSubmit={saveRouting} onChange={() => { dirtyRef.current.routing = true; }} style={{ display: 'grid', gap: 12 }}>
+          <fieldset disabled={!writable || !configReady || busy !== null} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, display: 'grid', gap: 12 }}>
           <div style={field}>
-            <span style={label}>میزبان‌ها (هر خط یک دامنه)</span>
-            <textarea style={{ ...inputBox, minHeight: 84 }} dir="ltr" value={hosts} disabled={!writable}
+            <span style={label}>{tr('adminSettingsHosts')}</span>
+            <textarea style={{ ...inputBox, minHeight: 84 }} dir="ltr" aria-label={tr('adminSettingsHosts')} value={hosts} disabled={!writable}
               onChange={(e) => setHosts(e.target.value)} />
           </div>
           <div style={field}>
-            <span style={label}>حالت</span>
-            <select style={inputBox} value={mode} disabled={!writable}
+            <span style={label}>{tr('adminSettingsMode')}</span>
+            <select style={inputBox} aria-label={tr('adminSettingsMode')} value={mode} disabled={!writable}
               onChange={(e) => setMode(e.target.value === 'direct' ? 'direct' : 'proxy')}>
-              <option value="proxy">proxy — از خود سرور عبور می‌دهد</option>
-              <option value="direct">direct — مستقیم از دامنهٔ کلاینت</option>
+              <option value="proxy">{tr('adminSettingsProxyOption')}</option>
+              <option value="direct">{tr('adminSettingsDirectOption')}</option>
             </select>
           </div>
           {writable && (
             <div>
               <button type="submit" style={btn} disabled={busy === 'routing'}>
-                <IconSave size={16} /> {busy === 'routing' ? 'در حال ذخیره…' : 'ذخیرهٔ مسیر'}
+                <IconSave size={16} /> {busy === 'routing' ? tr('savingAction') : tr('adminSettingsSaveRouting')}
               </button>
             </div>
           )}
+          </fieldset>
         </form>
       </AdminSection>
 
-      <AdminSection title="سایر تنظیمات سیستم">
+      <AdminSection title={tr('adminSettingsOtherTitle')}>
         <div style={row}>
-          <span>پرچم‌های ویژگی و بازهٔ نگهداشت داده</span>
-          <Link href="/admin/config" style={{ ...btnGhost, textDecoration: 'none' }}>باز کردن</Link>
+          <span>{tr('adminSettingsFlagsAndRetention')}</span>
+          <Link href="/admin/config" style={{ ...btnGhost, textDecoration: 'none' }}>{tr('adminSettingsOpen')}</Link>
         </div>
         <div style={row}>
-          <span>پشتیبان‌گیری و بازیابی</span>
-          <Link href="/admin/backups" style={{ ...btnGhost, textDecoration: 'none' }}>باز کردن</Link>
+          <span>{tr('adminSettingsBackupRestore')}</span>
+          <Link href="/admin/backups" style={{ ...btnGhost, textDecoration: 'none' }}>{tr('adminSettingsOpen')}</Link>
         </div>
         <div style={row}>
-          <span>بررسی سلامت سرویس‌ها</span>
-          <Link href="/admin/health" style={{ ...btnGhost, textDecoration: 'none' }}>باز کردن</Link>
+          <span>{tr('adminSettingsServicesHealth')}</span>
+          <Link href="/admin/health" style={{ ...btnGhost, textDecoration: 'none' }}>{tr('adminSettingsOpen')}</Link>
         </div>
         <div style={row}>
-          <span>گزارش تغییرات (Audit)</span>
-          <Link href="/admin/audit" style={{ ...btnGhost, textDecoration: 'none' }}>باز کردن</Link>
+          <span>{tr('adminSettingsAuditReport')}</span>
+          <Link href="/admin/audit" style={{ ...btnGhost, textDecoration: 'none' }}>{tr('adminSettingsOpen')}</Link>
         </div>
       </AdminSection>
     </AdminGate>

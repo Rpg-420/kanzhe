@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { FONT } from './ui/tokens';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from './ui/Icon';
 import type { Track } from '@jamiomusic/core';
 import { directionStyle, useAppLang } from './i18n';
 import { useAppTheme, type Theme } from './theme';
@@ -62,7 +62,7 @@ export function RecapModal({
           `• ${m.topGenre}: ${text(stats.topGenre)}\n` +
           `• ${m.likedStat}: ${num(stats.likedCount)}\n` +
           `• ${m.playlistStat}: ${num(playlistCount)}`
-        : `${text(displayName)}'s ${m.recapTitle} on Kanzhe Radio:\n` +
+        : `${text(displayName)}'s ${m.recapTitle} on Radio Kanzhe:\n` +
           `• ${m.topArtist}: ${text(stats.topArtist)}\n` +
           `• ${m.topGenre}: ${text(stats.topGenre)}\n` +
           `• ${m.likedStat}: ${num(stats.likedCount)}\n` +
@@ -75,11 +75,17 @@ export function RecapModal({
       <View style={[styles.backdrop, directionStyle(isRTL)]}>
         <LinearGradient colors={[theme.accentSoft, theme.card, theme.bg]} style={styles.card}>
           <View style={[styles.topRow, { flexDirection: rowDir }]}>
-            <Pressable onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Pressable
+              onPress={onClose}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel={m.close}
+              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
               <Ionicons name="close" size={22} color={theme.fg} />
             </Pressable>
             <Text style={styles.title}>{m.recapTitle}</Text>
-            <View style={{ width: 22 }} />
+            <View style={{ width: 44 }} />
           </View>
 
           <Text style={styles.subtitle}>{text(displayName)}</Text>
@@ -119,7 +125,11 @@ export function RecapModal({
             <Text style={styles.heroName}>{text(stats.topArtist)}</Text>
           </View>
 
-          <Pressable onPress={() => void shareRecap()} style={[styles.shareBtn, { flexDirection: rowDir }]}>
+          <Pressable
+            onPress={() => void shareRecap()}
+            style={[styles.shareBtn, { flexDirection: rowDir }]}
+            accessibilityRole="button"
+          >
             <Ionicons name="share-social-outline" size={18} color={theme.onAccent} />
             <Text style={styles.shareText}>{m.shareStats}</Text>
           </Pressable>

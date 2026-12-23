@@ -18,7 +18,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from './Icon';
 import { useAppLang } from '../i18n';
 import { useAppTheme, type Theme } from '../theme';
 import { ELEVATION, FONT, GUTTER, MOTION, RADIUS, SPACE, TYPE, typeStyle } from './tokens';
@@ -190,14 +190,19 @@ export function Chip({
   const { theme } = useAppTheme();
   const { rowDir } = useAppLang();
   return (
-    <PressableScale onPress={onPress}>
+    <PressableScale
+      onPress={onPress}
+      accessibilityLabel={label}
+      accessibilityState={{ selected: Boolean(active) }}
+    >
       <View
         style={{
           flexDirection: rowDir,
           alignItems: 'center',
           gap: 6,
-          paddingHorizontal: SPACE.md,
-          paddingVertical: 7,
+          justifyContent: 'center',
+          minHeight: 44,
+          paddingHorizontal: SPACE.lg,
           borderRadius: RADIUS.pill,
           backgroundColor: active ? theme.accent : 'transparent',
           borderWidth: 1,
@@ -356,7 +361,7 @@ export function Badge({ label, tone = 'accent' }: { label: string; tone?: 'accen
         backgroundColor: tone === 'accent' ? theme.accentSoft : theme.surfaceElevated,
       }}
     >
-      <Text style={[typeStyle(TYPE.micro), { fontSize: 10, color: tone === 'accent' ? theme.accent : theme.muted }]}>{label}</Text>
+      <Text style={[typeStyle(TYPE.micro), { color: tone === 'accent' ? theme.accent : theme.muted }]}>{label}</Text>
     </View>
   );
 }

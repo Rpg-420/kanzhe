@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
 import { prisma } from './db';
 import { runSource } from './sourcer';
 import { createBackup } from './backup';
@@ -10,6 +11,12 @@ import { refreshArtists } from './artist-refresh';
 import { runMonitor } from './monitor';
 import { backfillLyrics } from './lyrics-backfill';
 import { auditFromReq } from './audit';
+import { runReplicaLoop } from './storage/worker';
+import { flushBandwidth } from './storage/bandwidth';
+import { diskStatus, pruneStaging } from './storage/policy';
+import { IMPORT_ROOT } from './lib/media-input';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { requirePermission } from './acl';
 
 /**
@@ -20,10 +27,12 @@ import { requirePermission } from './acl';
  */
 export type JobType =
   | 'source.run' | 'backup' | 'playlist.generate' | 'chart.sync'
-  | 'stream.health' | 'genre.refresh' | 'artist.refresh' | 'monitor.alert' | 'lyrics.backfill';
+  | 'stream.health' | 'genre.refresh' | 'artist.refresh' | 'monitor.alert' | 'lyrics.backfill'
+  | 'storage.sync' | 'storage.cleanup' | 'bandwidth.flush';
 export const JOB_TYPES: JobType[] = [
   'source.run', 'backup', 'playlist.generate', 'chart.sync',
   'stream.health', 'genre.refresh', 'artist.refresh', 'monitor.alert', 'lyrics.backfill',
+  'storage.sync', 'storage.cleanup', 'bandwidth.flush',
 ];
 
 type JobRow = { type: string; payload: unknown; intervalMinutes: number };
@@ -41,6 +50,7 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
     key?: string; limit?: number; source?: string; warm?: number;
     genresPerRun?: number; langs?: Array<'fa' | 'en' | 'finglish'>; runIndex?: number;
     artistsPerRun?: number; perArtist?: number; always?: boolean; skipSources?: string[];
+    staleHours?: number;
   };
   try {
     if (job.type === 'source.run') {
@@ -83,6 +93,30 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
         // as OK cleared its warning while the problem was still on the board.
         status: r.dead > 0 ? 'FAILED' : 'OK',
         message: `scanned=${r.scanned} healthy=${r.healthy} dead=${r.dead} unchecked=${r.unchecked} repaired=${r.repaired} warmed=${warm.warmed}`,
+      };
+    }
+    if (job.type === 'bandwidth.flush') {
+      const r = await flushBandwidth();
+      return { status: 'OK', message: `flushed=${r.flushed} bytes=${r.bytes} requests=${r.requests}` };
+    }
+    if (job.type === 'storage.sync') {
+      // Drain due MediaReplica rows (PENDING / FAILED-due / expired lease):
+      // claim → upload → verify → READY. An unverified upload never goes READY.
+      const r = await runReplicaLoop({ limit: Number(payload.limit) || 5 });
+      return {
+        status: r.failed > 0 ? 'FAILED' : 'OK',
+        message: `scanned=${r.scanned} ready=${r.ready} failed=${r.failed} skipped=${r.skipped}`,
+      };
+    }
+    if (job.type === 'storage.cleanup') {
+      // Disk hygiene: drop stale .part/.measure-* temp files and report free space.
+      const cacheDir = process.env.JAMIO_AUDIO_CACHE?.trim() || path.join(tmpdir(), 'jamio-audio-cache');
+      const pruned = await pruneStaging({ dirs: [IMPORT_ROOT, cacheDir], olderThanMs: Number(payload.staleHours || 24) * 60 * 60 * 1000 });
+      const disk = diskStatus(IMPORT_ROOT);
+      const low = disk?.low ?? false;
+      return {
+        status: low ? 'FAILED' : 'OK',
+        message: `removed=${pruned.removed} (${pruned.bytes} bytes)${disk ? ` diskUsed=${disk.usedPct}% free=${(disk.freeBytes / 1024 ** 3).toFixed(1)}GB` : ''}${low ? ' LOW_DISK' : ''}`,
       };
     }
     if (job.type === 'genre.refresh') {
@@ -205,6 +239,36 @@ async function leaseJobRun(id: string): Promise<boolean> {
   return res.count > 0;
 }
 
+async function startOperation(job: JobRow & { id: string }, requestedBy: string | null): Promise<string> {
+  const operationId = randomUUID();
+  await prisma.adminOperation.create({
+    data: {
+      id: operationId,
+      kind: `job:${job.type}`,
+      resourceId: job.id,
+      status: 'RUNNING',
+      progress: 5,
+      requestedBy,
+    },
+  }).catch(() => {});
+  await prisma.scheduledJob
+    .update({ where: { id: job.id }, data: { lastOperationId: operationId } })
+    .catch(() => {});
+  return operationId;
+}
+
+async function finishOperation(operationId: string, outcome: { status: 'OK' | 'FAILED'; message: string }): Promise<void> {
+  await prisma.adminOperation.update({
+    where: { id: operationId },
+    data: {
+      status: outcome.status === 'OK' ? 'SUCCEEDED' : 'FAILED',
+      progress: 100,
+      message: outcome.message,
+      result: outcome as never,
+    },
+  }).catch(() => {});
+}
+
 /** Run every enabled job whose `nextRunAt` is due. Called by the scheduler tick. */
 export async function runDueJobs(limit = 10): Promise<number> {
   let due;
@@ -228,11 +292,13 @@ export async function runDueJobs(limit = 10): Promise<number> {
     }).catch(() => ({ count: 0 }));
     if (claim.count === 0) continue;
     if (!(await leaseJobRun(job.id))) continue; // a manual run owns it
+    const operationId = await startOperation(job, null);
     const outcome = await execute(job);
+    await finishOperation(operationId, outcome);
     await prisma.scheduledJob
       .update({
         where: { id: job.id },
-        data: { lastRunAt: new Date(), nextRunAt, lastStatus: outcome.status, lastMessage: outcome.message },
+        data: { lastRunAt: new Date(), nextRunAt, lastStatus: outcome.status, lastMessage: outcome.message, lastOperationId: operationId },
       })
       .catch(() => {});
     ran += 1;
@@ -282,15 +348,39 @@ export async function registerScheduleRoutes(app: FastifyInstance) {
     if (job.type === 'backup' && user.role !== 'superadmin') return reply.code(403).send({ error: 'اجرای backup فقط برای سوپرادمین است' });
     // A second click (or a scheduled run of the same job) must not run it twice.
     if (!(await leaseJobRun(id))) return reply.code(409).send({ error: 'این جاب همین حالا در حال اجراست.' });
+    const operationId = await startOperation(job, user.id);
     const outcome = await execute(job);
+    await finishOperation(operationId, outcome);
     // A manual run must not move the schedule: rewriting `nextRunAt` here made
     // every "run now" click push the job's cadence out (accumulating drift).
     const updated = await prisma.scheduledJob.update({
       where: { id },
-      data: { lastRunAt: new Date(), lastStatus: outcome.status, lastMessage: outcome.message },
+      data: { lastRunAt: new Date(), lastStatus: outcome.status, lastMessage: outcome.message, lastOperationId: operationId },
     });
-    await auditFromReq(req, 'job.run', { type: 'job', id }, undefined, outcome);
-    return { job: updated, outcome };
+    await auditFromReq(req, 'job.run', { type: 'job', id }, undefined, { ...outcome, operationId });
+    return { job: updated, outcome, operationId };
+  });
+
+  // Trackable operation status: the run response carries operationId, and this
+  // endpoint lets the admin panel/automation read the final outcome or poll a
+  // long scheduled run without holding the original request open.
+  app.get('/api/v1/admin/operations', async (req, reply) => {
+    if (!(await requirePermission(req, 'jobs', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    const resourceId = (req.query as { resourceId?: string } | undefined)?.resourceId;
+    const operations = await prisma.adminOperation.findMany({
+      where: resourceId ? { resourceId } : undefined,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    return { operations };
+  });
+
+  app.get('/api/v1/admin/operations/:id', async (req, reply) => {
+    if (!(await requirePermission(req, 'jobs', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const operation = await prisma.adminOperation.findUnique({ where: { id } });
+    if (!operation) return reply.code(404).send({ error: 'not found' });
+    return { operation };
   });
 
   // Charts are the day-to-day growth path, so an operator needs a one-click way to

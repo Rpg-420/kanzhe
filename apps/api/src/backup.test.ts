@@ -51,6 +51,15 @@ test('every snapshotted table has a restore delegate', () => {
 /** Parents must come before children: `createMany` cannot satisfy a missing FK. */
 test('backup tables are ordered parents-first', () => {
   const idx = (key: string) => BACKUP_TABLES.findIndex(([, k]) => k === key);
+  const modelOrder = new Map(BACKUP_TABLES.map(([model], i) => [model as string, i]));
+  for (const model of Prisma.dmmf.datamodel.models) {
+    for (const field of model.fields) {
+      if (field.kind !== 'object' || !field.relationFromFields?.length) continue;
+      const parent = modelOrder.get(field.type);
+      const child = modelOrder.get(model.name);
+      if (parent !== undefined && child !== undefined) assert.ok(parent < child, `${model.name} requires ${field.type} first`);
+    }
+  }
   assert.ok(idx('users') < idx('tracks'));
   assert.ok(idx('artists') < idx('tracks'));
   assert.ok(idx('playlists') < idx('playlistItems'));
@@ -165,6 +174,11 @@ test('sanitizeRestoredUsers keeps real hashes and marks stripped ones for reset'
   assert.deepEqual(needingReset, ['reset@example.com', 'blank@example.com']);
   // A fixed placeholder would give every stripped account the same password.
   assert.notEqual(out[1].passwordHash, out[2].passwordHash);
+});
+
+test('legacy enabled factors without a seed require explicit operator recovery', () => {
+  const hash = `${'a'.repeat(32)}:${'b'.repeat(128)}`;
+  assert.throws(() => sanitizeRestoredUsers([{ id: 'u', passwordHash: hash, totpEnabled: true }], []), /factor recovery/);
 });
 
 test('writeChunk writes sequentially and leaves no per-chunk error listeners', async () => {

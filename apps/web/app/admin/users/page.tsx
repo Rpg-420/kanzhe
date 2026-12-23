@@ -20,13 +20,14 @@ import { useConfirm } from '../../components/confirm-dialog';
 import { AdminGate, AdminLoading, AdminSection, btnGhost, cellSelect, input, muted, srOnly, table, td, th } from '../admin-ui';
 import type { UserRow } from '../types';
 
-/** API role values with the Persian label a person reads. */
-const ROLE_LABELS: Record<string, string> = {
-  user: 'کاربر',
-  moderator: 'ناظر',
-  editor: 'ویرایشگر',
-  superadmin: 'مدیر کل',
-};
+const ROLE_LABEL_KEYS = {
+  user: 'adminRoleUser',
+  moderator: 'adminRoleModerator',
+  editor: 'adminRoleEditor',
+  superadmin: 'adminRoleSuperadmin',
+} as const;
+const roleLabel = (tr: ReturnType<typeof useLocale>['t'], role: string) =>
+  role in ROLE_LABEL_KEYS ? tr(ROLE_LABEL_KEYS[role as keyof typeof ROLE_LABEL_KEYS]) : role;
 
 /** Two initials from a display name, for the identity avatar. */
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('');
@@ -74,8 +75,8 @@ export default function UsersPage() {
       u.displayName.toLowerCase().includes(needle)
       || u.email.toLowerCase().includes(needle)
       || u.role.toLowerCase().includes(needle)
-      || (ROLE_LABELS[u.role] ?? '').includes(needle));
-  }, [rows, q]);
+      || roleLabel(tr, u.role).includes(needle));
+  }, [rows, q, tr]);
 
   const shownLabel = tr('adminShownOfTotal', { shown: num(rows.length), total: num(total ?? rows.length) });
   const moreLabel = tr('loadMore');
@@ -84,7 +85,7 @@ export default function UsersPage() {
   async function changeRole(user: UserRow, role: string, select: HTMLSelectElement) {
     if (role === user.role) return;
     // A role change can grant or remove every admin permission in one select.
-    if (!(await confirm(tr('adminRoleChangeConfirm', { name: user.displayName, role })))) {
+    if (!(await confirm(tr('adminRoleChangeConfirm', { name: user.displayName, role: roleLabel(tr, role) })))) {
       // Nothing re-renders on cancel, so put the control back where it was.
       select.value = user.role;
       return;
@@ -94,7 +95,7 @@ export default function UsersPage() {
     const res = await adminRequest<{ user?: { displayName?: string } }>(`/admin/users/${user.id}`, { method: 'PATCH', body: { role } });
     setBusy('');
     setMsg(res.ok
-      ? tr('adminRoleUpdated', { name: res.data?.user?.displayName ?? user.displayName, role })
+      ? tr('adminRoleUpdated', { name: res.data?.user?.displayName ?? user.displayName, role: roleLabel(tr, role) })
       : (res.error ?? tr('error')));
     users.retry();
   }
@@ -125,13 +126,13 @@ export default function UsersPage() {
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="جست‌وجو با نام، ایمیل یا نقش…"
-              aria-label="جست‌وجوی کاربران"
+              placeholder={tr('adminUsersSearchPlaceholder')}
+              aria-label={tr('adminUsersSearchA11y')}
               style={{ ...input, maxWidth: 320 }}
             />
             {q && (
               <button type="button" className="adm-btn" data-size="sm" data-variant="ghost" onClick={() => setQ('')}>
-                پاک کردن
+                {tr('adminClear')}
               </button>
             )}
           </div>
@@ -149,7 +150,7 @@ export default function UsersPage() {
               <tbody>
                 {visible.length === 0 && (
                   <tr><td colSpan={canWrite('users') ? 5 : 4} style={{ ...td, ...muted, textAlign: 'center' }}>
-                    کاربری با این جست‌وجو پیدا نشد.
+                    {tr('adminUsersNotFound')}
                   </td></tr>
                 )}
                 {visible.map((u) => (
@@ -173,11 +174,11 @@ export default function UsersPage() {
                           style={cellSelect}
                         >
                           {['user', 'moderator', 'editor', 'superadmin'].map((r) => (
-                            <option key={r} value={r}>{ROLE_LABELS[r] ?? r}</option>
+                            <option key={r} value={r}>{roleLabel(tr, r)}</option>
                           ))}
                         </select>
                       ) : (
-                        <span className="adm-badge">{ROLE_LABELS[u.role] ?? u.role}</span>
+                        <span className="adm-badge">{roleLabel(tr, u.role)}</span>
                       )}
                     </td>
                     <td style={td} className="adm-num">{num(u.followers)}</td>

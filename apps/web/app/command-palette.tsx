@@ -315,7 +315,7 @@ const shortcutsGrid: React.CSSProperties = { display: 'grid', gridTemplateColumn
 const shortcutRow: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10, padding: '4px 0' };
 const kbd: React.CSSProperties = {
   fontFamily: 'inherit', fontSize: 11, color: 'var(--fg)',
-  border: '1px solid var(--border)', borderRadius: 5,
+  border: '1px solid var(--border)', borderRadius: 6,
   padding: '1px 6px', minWidth: 20, textAlign: 'center',
   background: 'var(--bg)', flexShrink: 0,
 };

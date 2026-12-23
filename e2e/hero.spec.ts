@@ -87,7 +87,7 @@ test.describe('offline service worker', () => {
       // takes over. Let that navigation (and its load listener) settle before
       // evaluating, rather than racing the controller's first appearance.
       await page.waitForTimeout(1200);
-      await page.waitForLoadState('networkidle');
+      await page.waitForLoadState('domcontentloaded');
       await page.evaluate(async (url) => {
         const registration = await navigator.serviceWorker.ready;
         registration.active?.postMessage({ type: 'jm-pin', url });

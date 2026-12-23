@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '../ui/Icon';
 import type { Track } from '@jamiomusic/core';
 import { AuthScreen } from '../AuthScreen';
 import { absoluteUrl, apiUrl } from '../config';
@@ -87,6 +87,8 @@ export interface SocialProfileScreenProps {
   /** Password verified, 2FA code outstanding. */
   needsTotp?: boolean;
   onCancelTotp?: () => void;
+  /** SMS one-time-code sign-in succeeded; the shell persists the session. */
+  onPhoneAuthed?: (token: string, user: { id: string; displayName: string; email?: string }) => Promise<void> | void;
   onAuthSubmit: (
     path: 'login' | 'register',
     email: string,
@@ -132,6 +134,7 @@ export function SocialProfileScreen({
   needsTotp,
   onCancelTotp,
   onAuthSubmit,
+  onPhoneAuthed,
   onLogout,
   onChooseProfile,
   onToggleRooms,
@@ -626,6 +629,7 @@ export function SocialProfileScreen({
             needsTotp={needsTotp}
             onCancelTotp={onCancelTotp}
             onSubmit={onAuthSubmit}
+            onPhoneAuthed={onPhoneAuthed}
           />
 
           {recentTracks.length > 0 && onPlayTrack && (
@@ -725,7 +729,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   section: { gap: SPACE.md },
   railItem: { width: 120, gap: 6, alignItems: 'flex-start' },
   plName: { color: theme.fg, fontSize: 12.5, fontFamily: FONT.bold },
-  plMeta: { color: theme.muted, fontSize: 10.5 },
+  plMeta: { color: theme.muted, fontSize: 12 },
   playAll: { alignItems: 'center', gap: 5, backgroundColor: theme.accent, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   playAllText: { color: theme.bg, fontSize: 11, fontFamily: FONT.black },
   likedRow: { alignItems: 'center', gap: SPACE.sm, minHeight: 48, paddingVertical: SPACE.xs },

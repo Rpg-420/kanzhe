@@ -11,12 +11,12 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const { slug } = await params;
   const data = await loadArtistForShare(slug);
   if (!data) {
-    return { title: 'Kanzhe Radio', description: 'Artist not found' };
+    return { title: 'Radio Kanzhe', description: 'Artist not found' };
   }
 
   const { artist, tracks } = data;
   const count = tracks.length;
-  const description = `${count} ${count === 1 ? 'track' : 'tracks'} on Kanzhe Radio`;
+  const description = `${count} ${count === 1 ? 'track' : 'tracks'} on Radio Kanzhe`;
   // The generated route always renders a branded 1200×630 card, even when the
   // artist has no avatar (and even when the avatar host is unreachable). A raw
   // avatar URL is a square, sometimes relative, and not a share card. The
@@ -25,7 +25,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const images = [{ url: image, width: 1200, height: 630, alt: artist.name }];
 
   return {
-    title: `${artist.name} — Kanzhe Radio`,
+    title: `${artist.name} — Radio Kanzhe`,
     description,
     openGraph: {
       title: artist.name,

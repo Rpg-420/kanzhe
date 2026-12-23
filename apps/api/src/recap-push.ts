@@ -3,6 +3,7 @@
  * this module only reads real rows, talks to the Bot API and records the month
  * as delivered so a restart or a second replica cannot send it twice.
  */
+import { resolveBotToken } from './telegram';
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { getConfigFlag } from './config';
@@ -51,6 +52,17 @@ export interface RecapWindow {
  * builder and the window use the same `monthWindow` definition so a play just
  * after local midnight on the 1st is never counted in the previous month.
  */
+export function previousMonthKey(now: Date = new Date()): string {
+  const [year, month] = yearMonthKey(now).split('-').map(Number) as [number, number];
+  const prev = new Date(Date.UTC(year, month - 2, 1));
+  return `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/** Per-recipient delivery marker: a success is never resent while a failure retries. */
+export function recapDeliveryKey(month: string, chatId: string): string {
+  return `recap.sent.${month}.${chatId}`;
+}
+
 export function recapMonthWindow(now: Date = new Date()): RecapWindow {
   const month = yearMonthKey(now);
   const win = monthWindow(month);
@@ -163,8 +175,8 @@ export async function claimRecapMonth(month: string, now = Date.now()): Promise<
 }
 
 /** Send in batches of RECAP_SEND_BATCH with a short per-request timeout. */
-async function sendRecaps(token: string, items: Array<{ chatId: string; text: string }>): Promise<number> {
-  let sent = 0;
+async function sendRecaps(token: string, items: Array<{ chatId: string; text: string }>): Promise<boolean[]> {
+  const delivered: boolean[] = [];
   for (let i = 0; i < items.length; i += RECAP_SEND_BATCH) {
     const batch = items.slice(i, i + RECAP_SEND_BATCH);
     const results = await Promise.all(batch.map(async (item) => {
@@ -178,22 +190,30 @@ async function sendRecaps(token: string, items: Array<{ chatId: string; text: st
         });
         return response.ok;
       } catch {
-        // One dead chat must not stop the others; the month is only marked once
-        // at least one delivery succeeded.
+        // One dead chat must not stop the others; its marker stays absent so the
+        // next scheduler tick retries only that recipient.
         return false;
       }
     }));
-    sent += results.filter(Boolean).length;
+    delivered.push(...results);
   }
-  return sent;
+  return delivered;
 }
 
 export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPushResult> {
   if (!(await getConfigFlag(RECAP_FLAG, true))) return { sent: 0, skipped: true };
-  const token = process.env.TELEGRAM_BOT_TOKEN;
+  // Same env/config resolution as the webhook so rotating the bot token in the
+  // admin settings reaches recaps without a redeploy.
+  const token = await resolveBotToken();
   if (!token) return { sent: 0, skipped: true }; // no credentials, no fake sends
 
-  const { month, start, end } = recapMonthWindow(now);
+  // A recap covers the last COMPLETE calendar month, never the live month:
+  // sending on the first tick used to mark a month delivered on day one and drop
+  // all activity after that tick.
+  const month = previousMonthKey(now);
+  const win = monthWindow(month);
+  if (!win) throw new Error(`invalid recap month key: ${month}`);
+  const { start, end } = win;
   const key = recapSentKey(month);
 
   const links = await allTelegramLinks();
@@ -201,27 +221,41 @@ export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPu
 
   const userIds = [...new Set(links.map((link) => link.userId))];
   const texts = await recapsByUser(userIds, start, end, month);
-  const pending = links.flatMap((link) => {
+  const pending: Array<{ chatId: string; text: string }> = [];
+  for (const link of links) {
     const text = texts.get(link.userId);
-    return text ? [{ chatId: link.chatId, text }] : [];
-  });
+    if (!text) continue;
+    const delivered = await prisma.config.findUnique({ where: { key: recapDeliveryKey(month, link.chatId) } });
+    if (!delivered) pending.push({ chatId: link.chatId, text });
+  }
   if (pending.length === 0) return { sent: 0, skipped: true, month };
 
   // Claim only after a real message exists so empty months do not leave a marker.
   const claim = await claimRecapMonth(month, now.getTime());
   if (!claim) return { sent: 0, skipped: true, month };
 
-  let sent = 0;
+  let results: boolean[] = [];
   try {
-    sent = await sendRecaps(token, pending);
+    results = await sendRecaps(token, pending);
   } catch (err) {
     await prisma.config.deleteMany({ where: { key, value: claim } }).catch(() => undefined);
     throw err;
   }
-  if (sent > 0) {
+  let sent = 0;
+  for (let i = 0; i < pending.length; i += 1) {
+    if (!results[i]) continue;
+    sent += 1;
+    await prisma.config.upsert({
+      where: { key: recapDeliveryKey(month, pending[i]!.chatId) },
+      create: { key: recapDeliveryKey(month, pending[i]!.chatId), value: new Date(now.getTime()).toISOString() },
+      update: { value: new Date(now.getTime()).toISOString() },
+    }).catch(() => undefined);
+  }
+  if (sent === pending.length) {
     await prisma.config.updateMany({ where: { key, value: claim }, data: { value: new Date().toISOString() } });
   } else {
-    // No delivery happened: release only our own claim so a later tick retries.
+    // Some recipients failed: release our claim so the next tick retries only
+    // the chats without a delivery marker.
     await prisma.config.deleteMany({ where: { key, value: claim } });
   }
   return { sent, skipped: sent === 0, month };

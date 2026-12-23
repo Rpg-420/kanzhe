@@ -93,19 +93,19 @@ export default function CarModePage() {
           }}
         >
           <IconClose size={18} />
-          {locale === 'fa' ? 'خروج از حالت رانندگی' : 'Exit car mode'}
+          {tr('carExit')}
         </Link>
         {wakeLocked && (
           <span style={{ fontSize: '0.85rem', color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 6 }}>
             <IconCheck size={16} />
-            {locale === 'fa' ? 'صفحه روشن' : 'Screen on'}
+            {tr('carScreenOn')}
           </span>
         )}
       </header>
 
       {/* Center content: Cover & Track metadata */}
       <section style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', margin: '20px 0' }}>
-        <div style={{ position: 'relative', width: 220, height: 220, marginBottom: 24, borderRadius: 18, overflow: 'hidden', boxShadow: '0 8px 30px rgba(0,0,0,0.8)' }}>
+        <div style={{ position: 'relative', width: 220, height: 220, marginBottom: 24, borderRadius: 20, overflow: 'hidden', boxShadow: '0 8px 30px rgba(0,0,0,0.8)' }}>
           <Image
             src={current?.coverUrl || '/icon.svg'}
             alt=""
@@ -116,10 +116,10 @@ export default function CarModePage() {
         </div>
 
         <h1 style={{ fontSize: '2rem', fontWeight: 800, margin: '0 0 10px', lineHeight: 1.2, maxWidth: '90%' }}>
-          {current?.title || (locale === 'fa' ? 'هیچ ترانه‌ای در حال پخش نیست' : 'Nothing playing')}
+          {current?.title || tr('carNothingPlaying')}
         </h1>
         <p style={{ fontSize: '1.3rem', color: 'var(--muted)', margin: 0, fontWeight: 500 }}>
-          {current?.artistName || 'Kanzhe Radio'}
+          {current?.artistName || 'Radio Kanzhe'}
         </p>
 
         {/* Live WebAudio Spectrum Visualizer */}
@@ -236,7 +236,7 @@ export default function CarModePage() {
             }}
           >
             <IconRewind15 size={20} />
-            {locale === 'fa' ? `${num(15)} ثانیه به عقب` : `Back ${num(15)}s`}
+            {tr('carBack', { seconds: num(15) })}
           </button>
           <button
             type="button"
@@ -261,7 +261,7 @@ export default function CarModePage() {
             }}
           >
             <IconForward15 size={20} />
-            {locale === 'fa' ? `${num(15)} ثانیه به جلو` : `Forward ${num(15)}s`}
+            {tr('carForward', { seconds: num(15) })}
           </button>
         </div>
       </footer>

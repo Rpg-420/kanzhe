@@ -46,6 +46,7 @@ export function SiteFooter() {
         <Link href="/archive" style={{ color: 'var(--muted)' }}>{tr('topNavArchive')}</Link>
         <Link href="/albums" style={{ color: 'var(--muted)' }}>{tr('topNavAlbums')}</Link>
         <Link href="/karaoke" style={{ color: 'var(--muted)' }}>{tr('navKaraoke')}</Link>
+        <Link href="/privacy" style={{ color: 'var(--muted)' }}>{tr('privacyPolicy')}</Link>
         <a
           href="https://kanzhe.ir/downloads/jamio-mobile.apk"
           style={{

@@ -161,7 +161,7 @@ Method: live-rendered screenshots of the deployed web home (Playwright), direct 
 
 - The 1765-line `apps/web/app/home-view.tsx` concentrates home logic + render; broad rewrites are high-risk. Prefer incremental, focused patches.
 - A prior CSS edit broke `.jm-shell` (missing brace) and briefly mis-nested the sidebar into the header; root-caused, fixed, and now gated behind a build check before deploy.
-- `D:\srv.txt` (server/domain/CDN reference) is empty; deploy targets were taken from the repo deploy files.
+- `operator secret store (outside the repo)` (server/domain/CDN reference) is empty; deploy targets were taken from the repo deploy files.
 - Mobile (Phase 6) and full inner-route alignment (Phase 5 remainder) are NOT done in this pass.
 
 ---

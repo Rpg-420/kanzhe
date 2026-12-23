@@ -19,7 +19,6 @@ import {
   btnGhost,
   input,
   muted,
-  row,
   srOnly,
   table,
   td,
@@ -141,7 +140,7 @@ export default function AdminArtistsPage() {
     const out = await adminRequest<{ scanned?: number; updated?: number }>('/admin/metadata/enrich-batch', { method: 'POST' });
     setEnriching(false);
     if (out.ok && out.data) {
-      setMsg(`غنی‌سازی متادیتا انجام شد: ${num(out.data.updated ?? 0)} از ${num(out.data.scanned ?? 0)} قطعه تکمیل شد`);
+      setMsg(tr('adminArtistEnriched', { updated: num(out.data.updated ?? 0), scanned: num(out.data.scanned ?? 0) }));
     } else {
       setMsg(out.error ?? tr('error'), 'error');
     }
@@ -156,7 +155,7 @@ export default function AdminArtistsPage() {
           <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
             {canEdit && (
               <button type="button" style={btnGhost} disabled={enriching} onClick={() => void runBatchEnrich()}>
-                {enriching ? tr('loading') : (<><IconSparkles size={16} /> تکمیل خودکار متادیتای خالی</>)}
+                {enriching ? tr('loading') : (<><IconSparkles size={16} /> {tr('adminArtistEnrichAction')}</>)}
               </button>
             )}
             {total !== null && <span style={muted}>{num(total)}</span>}
@@ -197,7 +196,7 @@ export default function AdminArtistsPage() {
               <input
                 value={editBanner}
                 onChange={(e) => setEditBanner(e.target.value)}
-                placeholder="آدرس بنر عریض هنرمند (https://...)"
+                placeholder={tr('adminArtistBannerPlaceholder')}
                 dir="ltr"
                 style={input}
               />
@@ -205,7 +204,7 @@ export default function AdminArtistsPage() {
             <textarea
               value={editBio}
               onChange={(e) => setEditBio(e.target.value)}
-              placeholder="بیوگرافی کوتاه هنرمند..."
+              placeholder={tr('adminArtistBioPlaceholder')}
               rows={2}
               style={{ ...input, width: '100%', marginBottom: 10 }}
             />
@@ -215,7 +214,7 @@ export default function AdminArtistsPage() {
                 checked={editVerified}
                 onChange={(e) => setEditVerified(e.target.checked)}
               />
-              نشان هنرمند تاییدشده (Verified Badge)
+              {tr('adminArtistVerifiedBadge')}
             </label>
             <div style={{ display: 'flex', gap: 8 }}>
               <button style={btn} disabled={busy === editingArtist.id} onClick={saveEdit}>
@@ -247,7 +246,7 @@ export default function AdminArtistsPage() {
               </thead>
               <tbody>
                 {rows.map((a) => (
-                  <tr key={a.id} style={row}>
+                  <tr key={a.id}>
                     <td style={td}>
                       <Image
                         src={a.avatarUrl ?? '/icon.svg'}
@@ -264,10 +263,10 @@ export default function AdminArtistsPage() {
                     <td style={{ ...td, fontSize: 12, fontFamily: 'monospace' }} dir="ltr">
                       <button
                         style={{ ...btnGhost, padding: '2px 6px', fontSize: 11 }}
-                        title="کپی شناسه"
+                        title={tr('adminCopyIdTitle')}
                         onClick={() => {
                           void navigator.clipboard.writeText(a.id);
-                          setMsg(`کپی شد: ${a.id}`);
+                          setMsg(tr('adminCopiedId', { id: a.id }));
                         }}
                       >
                         {a.id.slice(0, 8)}…

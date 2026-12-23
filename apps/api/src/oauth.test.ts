@@ -10,6 +10,9 @@ import {
   OAUTH_DISABLED_ERROR,
   createOAuthState,
   verifyOAuthState,
+  pkceChallenge,
+  isValidPkceVerifier,
+  isValidPkceChallenge,
   deriveRedirectUri,
   buildGithubAuthorizeUrl,
   fetchGithubIdentity,
@@ -262,4 +265,27 @@ test('inlineScriptJson cannot break out of a script tag', () => {
   assert.ok(!encoded.includes('>'));
   assert.ok(encoded.includes('\\u003c'));
   assert.equal(JSON.parse(encoded.replace(/\\u003c/g, '<').replace(/\\u003e/g, '>')), '/</script><script>alert(1)</script>');
+});
+
+
+test('PKCE S256 helpers match a fixed vector and reject weak inputs', () => {
+  const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+  assert.equal(pkceChallenge(verifier), 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
+  assert.equal(isValidPkceVerifier(verifier), true);
+  assert.equal(isValidPkceChallenge(pkceChallenge(verifier)), true);
+  assert.equal(isValidPkceVerifier('short'), false);
+  assert.equal(isValidPkceChallenge('has spaces and /+=' + 'x'.repeat(50)), false);
+});
+
+test('OAuth state carries a validated PKCE challenge only when supplied', () => {
+  const secret = 'state-secret';
+  const challenge = pkceChallenge('a'.repeat(64));
+  const withChallenge = createOAuthState(secret, { clientId: 'cid', redirect: '/', codeChallenge: challenge });
+  const verified = verifyOAuthState(withChallenge, secret, { clientId: 'cid' });
+  assert.equal(verified.ok, true);
+  if (verified.ok) assert.equal(verified.payload.challenge, challenge);
+  const without = createOAuthState(secret, { clientId: 'cid' });
+  const plain = verifyOAuthState(without, secret, { clientId: 'cid' });
+  assert.equal(plain.ok, true);
+  if (plain.ok) assert.equal(plain.payload.challenge, undefined);
 });

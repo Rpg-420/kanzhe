@@ -17,8 +17,17 @@
  * needs no event channel that dies with the React instance.
  */
 import { NativeModules, Platform } from 'react-native';
+import type { NativeQueue } from './native-playback-contract';
+
+export interface NativeState {
+  trackId: string | null; positionMs: number; durationMs: number; playing: boolean;
+  playWhenReady: boolean; buffering: boolean; ended: boolean; error?: string | null; stopAfterTriggered: boolean;
+}
 
 interface JamioMediaAudio {
+  audioPlayQueue?: (queue: string, positionMs: number, shouldPlay: boolean) => Promise<boolean>;
+  audioUpdateQueue?: (queue: string) => Promise<boolean>;
+  audioState?: () => Promise<string | null>;
   audioPlay?: (
     url: string,
     title: string,
@@ -34,6 +43,7 @@ interface JamioMediaAudio {
   audioStop?: () => Promise<boolean>;
   audioVolume?: (volume: number) => Promise<boolean>;
   audioRate?: (rate: number) => Promise<boolean>;
+  audioSleepTimer?: (ms: number) => Promise<boolean>;
   audioPosition?: () => Promise<number>;
   audioDuration?: () => Promise<number>;
   audioPlaying?: () => Promise<boolean>;
@@ -51,6 +61,16 @@ const media = (NativeModules as { JamioMedia?: JamioMediaAudio }).JamioMedia;
 /** True only where the service's bridge exists (Android release/debug builds). */
 export const nativeAudioAvailable: boolean =
   Platform.OS === 'android' && typeof media?.audioPlay === 'function';
+export const nativeQueueAvailable = nativeAudioAvailable && typeof media?.audioPlayQueue === 'function' && typeof media?.audioState === 'function';
+
+type NativeQueueRequest = NativeQueue & { apiOrigin: string; headers: Record<string, string> };
+export function updateNativeQueue(queue: NativeQueueRequest): Promise<boolean> {
+  return media?.audioUpdateQueue?.(JSON.stringify(queue)).catch(() => false) ?? Promise.resolve(false);
+}
+export async function audioState(): Promise<NativeState | null> {
+  const raw = await call(media?.audioState, null);
+  try { return raw ? JSON.parse(raw) as NativeState : null; } catch { return null; }
+}
 
 function call<T>(fn: (() => Promise<T>) | undefined, fallback: T): Promise<T> {
   if (!fn) return Promise.resolve(fallback);
@@ -70,6 +90,10 @@ export function audioStop(): Promise<boolean> { return call(media?.audioStop, fa
 export function audioSeek(positionMs: number): Promise<boolean> {
   const fn = media?.audioSeek;
   return fn ? fn(positionMs).catch(() => false) : Promise.resolve(false);
+}
+export function audioSleepTimer(ms: number): Promise<boolean> {
+  const fn = media?.audioSleepTimer;
+  return fn ? fn(ms).catch(() => false) : Promise.resolve(false);
 }
 export function audioVolume(volume: number): Promise<boolean> {
   const fn = media?.audioVolume;
@@ -121,6 +145,8 @@ export function eqSetBand(index: number, levelMb: number): Promise<boolean> {
 
 /** The subset of expo-av's `AVPlaybackStatus` the player reads. */
 export interface NativeDeckStatus {
+  nativeState?: NativeState;
+  playWhenReady?: boolean;
   isLoaded: boolean;
   /** Set only on a failed status: the service's player error, once. */
   error?: string;
@@ -138,6 +164,7 @@ export interface NativeDeckStatus {
  * `usePlayback` stores it as `Audio.Sound` and never learns the difference.
  */
 export interface NativeDeck {
+  adopted?: boolean;
   getStatusAsync(): Promise<NativeDeckStatus>;
   playAsync(): Promise<void>;
   pauseAsync(): Promise<void>;
@@ -158,6 +185,9 @@ export interface NativeDeck {
 let activeDeck: ServiceDeck | null = null;
 
 class ServiceDeck implements NativeDeck {
+  constructor(public adopted = false) {
+    this.timer = setInterval(() => { void this.poll(); }, 1000);
+  }
   private cb: ((status: NativeDeckStatus) => void) | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
@@ -166,22 +196,23 @@ class ServiceDeck implements NativeDeck {
   private positionMs = 0;
   private durationMs = 0;
   private playing = false;
-
-  constructor() {
-    this.timer = setInterval(() => { void this.poll(); }, 1000);
-  }
+  private playWhenReady = false;
 
   private async poll(): Promise<void> {
     if (this.polling || activeDeck !== this) return;
     this.polling = true;
     try {
-      const [positionMs, durationMs, playing, buffering, ended, error] = await Promise.all([
+      const state = nativeQueueAvailable ? await audioState() : null;
+      const [positionMs, durationMs, playing, buffering, ended, error] = state
+        ? [state.positionMs, state.durationMs, state.playing, state.buffering, state.ended, state.error]
+        : await Promise.all([
         audioPosition(), audioDuration(), audioPlaying(), audioBuffering(), audioEnded(), audioError(),
       ]);
       if (activeDeck !== this) return;
       this.positionMs = positionMs;
       this.durationMs = durationMs;
       this.playing = playing;
+      this.playWhenReady = state?.playWhenReady ?? playing;
       if (error) {
         // A failed source: report it once, in expo-av's shape, so usePlayback's
         // existing recovery (skip forward, bounded) runs instead of a session
@@ -189,7 +220,7 @@ class ServiceDeck implements NativeDeck {
         if (!this.errorReported) {
           this.errorReported = true;
           this.cb?.({
-            isLoaded: false, error, isPlaying: false, isBuffering: false,
+            nativeState: state ?? undefined, isLoaded: false, error, isPlaying: false, isBuffering: false,
             positionMillis: positionMs, durationMillis: durationMs, didJustFinish: false,
           });
         }
@@ -201,7 +232,7 @@ class ServiceDeck implements NativeDeck {
       const didJustFinish = ended && !this.endedReported;
       this.endedReported = ended;
       this.cb?.({
-        isLoaded: true, isPlaying: playing, isBuffering: buffering,
+        nativeState: state ?? undefined, playWhenReady: this.playWhenReady, isLoaded: true, isPlaying: playing, isBuffering: buffering,
         positionMillis: positionMs, durationMillis: durationMs, didJustFinish,
       });
     } finally {
@@ -211,7 +242,7 @@ class ServiceDeck implements NativeDeck {
 
   async getStatusAsync(): Promise<NativeDeckStatus> {
     return {
-      isLoaded: !this.errorReported, isPlaying: this.playing, isBuffering: false,
+      playWhenReady: this.playWhenReady, isLoaded: !this.errorReported, isPlaying: this.playing, isBuffering: false,
       positionMillis: this.positionMs, durationMillis: this.durationMs, didJustFinish: false,
     };
   }
@@ -220,11 +251,13 @@ class ServiceDeck implements NativeDeck {
     this.endedReported = false;
     this.errorReported = false;
     this.playing = true;
+    this.playWhenReady = true;
     await audioResume();
   }
 
   async pauseAsync(): Promise<void> {
     this.playing = false;
+    this.playWhenReady = false;
     await audioPause();
   }
 
@@ -265,6 +298,8 @@ class ServiceDeck implements NativeDeck {
 }
 
 export interface NativeDeckOptions {
+  queue?: NativeQueueRequest;
+  isCurrent?: () => boolean;
   uri: string;
   title: string;
   artist: string;
@@ -285,27 +320,36 @@ export interface NativeDeckOptions {
 export async function createNativeDeck(opts: NativeDeckOptions): Promise<NativeDeck | null> {
   const play = media?.audioPlay;
   if (!nativeAudioAvailable || !play) return null;
+  if (opts.isCurrent && !opts.isCurrent()) return null;
   if (opts.restart) {
     // An error retry must not adopt the deck that just failed: stop it so the
     // fresh hand-off creates a new ExoPlayer instance instead of re-attaching
     // to the broken one.
     await audioStop().catch(() => false);
+    if (opts.isCurrent && !opts.isCurrent()) return null;
   } else {
     // The app was reopened while the service kept playing this very row: adopt it
     // instead of re-handing it, because a second hand-off resets the media item
     // and cuts the audio. The poll then feeds the real position back to the UI.
     const serviceTrackId = await audioCurrentTrackId();
     const ended = await audioEnded();
+    if (opts.isCurrent && !opts.isCurrent()) return null;
     if (serviceTrackId && serviceTrackId === opts.trackId && !ended) {
-      const deck = new ServiceDeck();
+      if (opts.queue && nativeQueueAvailable) await updateNativeQueue(opts.queue);
+      if (opts.isCurrent && !opts.isCurrent()) return null;
+      const deck = new ServiceDeck(true);
       activeDeck = deck;
       return deck;
     }
   }
-  const started = await play(
+  if (opts.isCurrent && !opts.isCurrent()) return null;
+  const started = opts.queue && nativeQueueAvailable
+    ? await media!.audioPlayQueue!(JSON.stringify(opts.queue), opts.positionMs, opts.shouldPlay).catch(() => false)
+    : await play(
     opts.uri, opts.title, opts.artist, opts.artwork, opts.positionMs, opts.shouldPlay, opts.trackId,
   ).catch(() => false);
   if (!started) return null;
+  if (opts.isCurrent && !opts.isCurrent()) return null;
   const deck = new ServiceDeck();
   activeDeck = deck;
   return deck;

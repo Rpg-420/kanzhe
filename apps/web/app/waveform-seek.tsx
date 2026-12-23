@@ -3,15 +3,15 @@
 /**
  * The seek bar with a waveform behind it.
  *
- * One control, not two: the `<input type=range>` is still the real slider — it
+ * One control, not two: the `<input type=range>` is still the real slider - it
  * keeps focus, keyboard stepping, screen-reader semantics and the click/drag
- * maths — and the canvas on top is `aria-hidden` decoration with
+ * maths - and the canvas on top is `aria-hidden` decoration with
  * `pointer-events: none`, so every gesture lands on the input exactly as before.
  *
  * The strip is painted from the 200 bins the API stores (`waveformColumns` is
  * the pure geometry). While they load we draw a flat placeholder; when the
  * track has no measure (404/503) the canvas disappears and the plain slider is
- * all that is left — a missing waveform is not an error worth a message.
+ * all that is left - a missing waveform is not an error worth a message.
  */
 import { useEffect, useRef, useState } from 'react';
 import { WAVEFORM_MIN_BAR_HEIGHT, waveformColumns } from '@jamiomusic/core';
@@ -53,7 +53,7 @@ export function WaveformSeekBar({ trackId, max, label, height = 30, style }: {
     return () => observer.disconnect();
   }, [drawable]);
 
-  // Draw (and redraw on every playhead tick — 200 rects are cheap).
+  // Draw (and redraw on every playhead tick - 200 rects are cheap).
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !drawable) return;
@@ -103,7 +103,7 @@ export function WaveformSeekBar({ trackId, max, label, height = 30, style }: {
     }
   }, [bins, drawable, height, progress, width]);
 
-  // Fade in once the real shape is there — unless the listener asked for less
+  // Fade in once the real shape is there - unless the listener asked for less
   // motion, in which case it appears instantly (globals.css also zeroes it).
   useEffect(() => {
     if (status !== 'ready') {

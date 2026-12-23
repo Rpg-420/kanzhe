@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Kanzhe Radio",
+  "productName": "Radio Kanzhe",
   "version": "0.1.0",
   "identifier": "ir.kanzhe.desktop",
   "build": {

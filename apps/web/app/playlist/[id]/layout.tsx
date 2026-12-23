@@ -8,14 +8,14 @@ import { loadPlaylistForShare } from './playlist-data';
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
   const playlist = await loadPlaylistForShare(id);
-  if (!playlist) return { title: 'Kanzhe Radio' };
+  if (!playlist) return { title: 'Radio Kanzhe' };
 
   const count = playlist.items.length;
   const description = playlist.description
     || `${playlist.owner.displayName} · ${count} ${count === 1 ? 'track' : 'tracks'}`;
 
   return {
-    title: `${playlist.title} — Kanzhe Radio`,
+    title: `${playlist.title} — Radio Kanzhe`,
     description,
     openGraph: {
       title: playlist.title,

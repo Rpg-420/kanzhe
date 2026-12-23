@@ -1,4 +1,6 @@
 import type { Prisma } from '@prisma/client';
+import { getPlaybackSnapshot } from './config';
+import { playbackUrlFromReplica } from './storage/serve';
 import { assertPublicUrl } from './lib/url-guard';
 import { safeFetch } from './lib/safe-fetch';
 
@@ -66,11 +68,35 @@ export const TRACK_SECRET_KEYS = [
   // Quarantine bookkeeping: a client never needs to know a row is hidden.
   'hiddenFromPublic',
   'hiddenReason',
+  // Storage internals: only the derived `playbackUrl` / rewritten coverUrl leave.
+  'mediaObject',
+  'coverMediaObject',
 ] as const;
 
 export function publicTrack<T extends object>(track: T): T {
   const copy = { ...track } as Record<string, unknown>;
+  // Derived playbackUrl/coverUrl are built from READY Hot replicas before the
+  // internal relations are stripped. Off by default (`preferHot` false), so
+  // existing payloads are unchanged unless an operator turns the bridge on.
+  const media = (copy.mediaObject as { replicas?: Array<{ key?: string }> } | null | undefined) ?? null;
+  const coverMedia = (copy.coverMediaObject as { replicas?: Array<{ key?: string }> } | null | undefined) ?? null;
   for (const key of TRACK_SECRET_KEYS) delete copy[key];
+  const snapshot = getPlaybackSnapshot();
+  if (snapshot.preferHot) {
+    const playback = playbackUrlFromReplica(snapshot.hotBase, media?.replicas?.[0]?.key);
+    if (playback) copy.playbackUrl = playback;
+    // Rewrite the cover only when this track's cover object has a READY Hot
+    // replica: a configured coverBase with no uploaded covers must never turn
+    // every cover into a 404. Rows without a cover replica keep the API URL.
+    const coverReplicaKey = coverMedia?.replicas?.[0]?.key;
+    if (
+      snapshot.coverBase && coverReplicaKey?.startsWith('covers/v1/')
+      && typeof copy.coverUrl === 'string' && copy.coverUrl.startsWith('/api/v1/covers/')
+    ) {
+      const rewritten = playbackUrlFromReplica(snapshot.coverBase, coverReplicaKey);
+      if (rewritten) copy.coverUrl = rewritten;
+    }
+  }
   return copy as T;
 }
 
@@ -105,6 +131,34 @@ export const TRACK_PUBLIC_SELECT = {
   isrc: true,
   hasMeasuredStream: true,
   isFeatured: true,
+  /**
+   * Latest READY Hot replica, so publicTrack() can derive `playbackUrl` when
+   * the Hot bridge is switched on. Stripped from every payload right after.
+   */
+  mediaObject: {
+    select: {
+      replicas: {
+        where: { status: 'READY', backend: 'ftp-hot' },
+        select: { key: true },
+        orderBy: { verifiedAt: 'desc' },
+        take: 1,
+      },
+    },
+  },
+  /**
+   * Latest READY Hot replica of the cover object, so publicTrack() can rewrite
+   * coverUrl to the Hot base only when the cover bytes are actually uploaded.
+   */
+  coverMediaObject: {
+    select: {
+      replicas: {
+        where: { status: 'READY', backend: 'ftp-hot' },
+        select: { key: true },
+        orderBy: { verifiedAt: 'desc' },
+        take: 1,
+      },
+    },
+  },
   /** Loudness normalisation inputs (lib/loudness.ts turns them into a factor). */
   gainDb: true,
   peak: true,
@@ -178,15 +232,28 @@ function totalBytesFrom(res: Response): number | null {
  * rarely knows a track's length, and `bytes / (bitrate/8)` is an exact duration
  * for a constant-bitrate MP3, which is what those sources serve.
  */
-export async function probeStreamDetails(url: string): Promise<StreamProbe> {
+/**
+ * Probe a stream URL. With `{ headOnly: true }` the probe stops after a HEAD
+ * (status + content-type, no audio bytes read) — for callers that only need to
+ * know the Hot/CDN URL answers without pulling media through the origin. The
+ * default keeps the archive-first rule (a body prefix must look like audio).
+ */
+export async function probeStreamDetails(url: string, options: { headOnly?: boolean } = {}): Promise<StreamProbe> {
   try {
     let current = await assertPublicUrl(url);
     for (let hop = 0; hop < 4; hop += 1) {
-      const res = await safeFetch(current, {
-        redirect: 'manual',
-        headers: { Range: 'bytes=0-511', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-        signal: AbortSignal.timeout(15000),
-      });
+      const res = options.headOnly
+        ? await safeFetch(current, {
+            method: 'HEAD',
+            redirect: 'manual',
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+            signal: AbortSignal.timeout(15000),
+          })
+        : await safeFetch(current, {
+            redirect: 'manual',
+            headers: { Range: 'bytes=0-511', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+            signal: AbortSignal.timeout(15000),
+          });
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
         await res.body?.cancel().catch(() => undefined);
@@ -204,6 +271,10 @@ export async function probeStreamDetails(url: string): Promise<StreamProbe> {
         return { ok: false, totalBytes: null }; // error page / JSON API, not audio
       }
       const totalBytes = totalBytesFrom(res);
+      if (options.headOnly) {
+        await res.body?.cancel().catch(() => undefined);
+        return { ok: true, totalBytes };
+      }
       // A content-type is client-controlled; the archive-first rule says the bytes
       // themselves must be audio. The old order accepted `audio/*` without ever
       // looking at the body, so a page served as `audio/mpeg` entered the archive.

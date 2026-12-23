@@ -265,3 +265,16 @@ pure parsers + `runSource`/`persist` above.
 - GitHub Actions: `npm ci` + typecheck + test + monorepo build + Docker image
   builds (`.github/workflows/ci.yml`); tag-driven release workflow
   (`.github/workflows/release.yml`). Docker image publishing is planned.
+
+---
+
+## لایهٔ ذخیره‌سازی رسانه (فاز ۱–۵ طرح ذخیره‌سازی)
+
+- مدل داده: `MediaObject` (sha256 یکتا، `sizeBytes BIGINT`) و `MediaReplica` (backend/bucket/key یکتا، PENDING→UPLOADING→READY|FAILED|RETIRED)؛ `Track.mediaObjectId` و `TrackVariant.mediaObjectId` nullable. `url` در DB ذخیره نمی‌شود و از key+base ساخته می‌شود.
+- درایورها در `apps/api/src/storage/`: `local`، `ftp-hot`، `s3` (Master/Arvan)، `uploadam`، `mock` با قرارداد مشترک `put/head/delete/publicUrl/healthy/verify`.
+- سرو: `storage/serve.ts` + مسیرهای ۳۰۲ در `stream.ts` (`/stream/:id`، `/stream/:id/variant/:vid`، `/media/:slug`؛ `download=1` مستثنی) و `publicTrack` (`playbackUrl`/بازنویسی کاور). serializer از snapshot تنظیمات `mediaRouting` استفاده می‌کند که در `config.ts` نگه داشته می‌شود.
+- خط لوله: `ingest.ts` (sha→MediaObject+replica PENDING) → `worker.ts` (claim/lease→put→verify→READY) → `archive.ts` (archive-on-play از کش resolver) → `migrate.ts` + `scripts/storage-migrate.mjs` (مهاجرت idempotent با manifest/AdminOperation/نردبان بیتریت در `ladder.ts`).
+- سیاست دیسک: `policy.ts` (پاک‌سازی `.part`/`.measure-*` قدیمی، `diskStatus`)؛ `eviction.ts` پلنر غیرفعال working-set بر اساس `PlayEvent`.
+- پایش: مدل `BandwidthSample` + هوک `onResponse` (با `MEDIA_BANDWIDTH_METER`)؛ ادمین `storage/*` + `storagePlan` در `system-health`.
+- بکاپ/بازیابی: `scripts/offsite-backup.mjs` (لوکال/`s3://`)، `cold-crypto.mjs` (KZCOLD1 چانکی)، `cold-copy.mjs` (upload.am ×۳ + manifest + resume)، `recovery-kit.mjs` (کیت آروان)، `docs/RECOVERY-RUNBOOK-FA.md`.
+

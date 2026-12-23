@@ -24,6 +24,7 @@ export function storageSet(key: string, value: string): void {
   } catch {
     /* storage blocked or full — the in-memory state still works */
   }
+  if (key === 'jm_token') notifyAuthChanged();
 }
 
 /** Remove a key without ever failing the caller. */
@@ -33,6 +34,20 @@ export function storageRemove(key: string): void {
   } catch {
     /* storage blocked — nothing to remove */
   }
+  if (key === 'jm_token') notifyAuthChanged();
+}
+
+function notifyAuthChanged(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('jm-auth-changed'));
+}
+
+// Token changes written by another tab must update this tab too. The storage
+// event fires only in the *other* documents, so it is bridged to the same
+// in-page `jm-auth-changed` event every auth-aware screen already listens to.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === 'jm_token' || event.key === null) notifyAuthChanged();
+  });
 }
 
 /** Read and parse a JSON key, falling back to `fallback` on any failure. */

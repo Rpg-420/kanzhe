@@ -2,7 +2,7 @@
  * In-app update check and APK install for the Android build.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Linking, NativeModules } from 'react-native';
+import { Linking, NativeModules, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import { apiUrl } from '../../config';
 import { APP_VERSION_CODE } from '../../version';
@@ -11,6 +11,7 @@ export interface AppUpdate {
   versionName: string;
   downloadUrl: string;
   releaseNotes?: string;
+  sha256?: string | null;
 }
 
 export interface AppUpdateState {
@@ -29,20 +30,21 @@ export function useAppUpdate(serverReady: boolean): AppUpdateState {
   const [updateError, setUpdateError] = useState('');
 
   useEffect(() => {
-    if (!serverReady) return;
+    if (!serverReady || Platform.OS !== 'android') return;
     let active = true;
     void (async () => {
       try {
         const installedCode: number = await NativeModules.JamioMedia?.getAppVersionCode?.().catch(() => APP_VERSION_CODE) ?? APP_VERSION_CODE;
         const r = await fetch(apiUrl('/api/v1/app/version'));
         if (!r.ok || !active) return;
-        const d = (await r.json()) as { android?: { versionCode?: number; versionName?: string; downloadUrl?: string; releaseNotes?: string } };
+        const d = (await r.json()) as { android?: { versionCode?: number; versionName?: string; downloadUrl?: string; releaseNotes?: string; sha256?: string | null } };
         const a = d?.android;
         if (a && (a.versionCode ?? 0) > installedCode && a.downloadUrl) {
           setAvailableUpdate({
             versionName: a.versionName ?? '',
             downloadUrl: a.downloadUrl,
             releaseNotes: a.releaseNotes,
+            sha256: a.sha256 ?? null,
           });
         }
       } catch { /* ignore offline update check */ }
@@ -51,7 +53,7 @@ export function useAppUpdate(serverReady: boolean): AppUpdateState {
   }, [serverReady]);
 
   const installInAppUpdate = useCallback(async () => {
-    if (!availableUpdate || updateBusy) return;
+    if (Platform.OS !== 'android' || !availableUpdate || updateBusy) return;
     setUpdateBusy(true);
     setUpdateProgress(0);
     setUpdateError('');
@@ -72,7 +74,9 @@ export function useAppUpdate(serverReady: boolean): AppUpdateState {
       if (!res?.uri) throw new Error('download failed');
       setUpdateProgress(100);
       if (NativeModules.JamioMedia?.installApk) {
-        await NativeModules.JamioMedia.installApk(res.uri);
+        // Native verifies package, signer certificate and SHA-256 before
+        // handing the file to the system installer.
+        await NativeModules.JamioMedia.installApk(res.uri, availableUpdate.sha256 ?? '');
       } else {
         await Linking.openURL(availableUpdate.downloadUrl);
       }

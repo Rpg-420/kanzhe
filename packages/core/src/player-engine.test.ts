@@ -154,6 +154,21 @@ test('move reorders the queue and keeps the current track playing', () => {
   assert.equal(e.getState().position, 0);
 });
 
+test('sequential next follows an explicitly reordered queue', () => {
+  const e = new PlayerEngine();
+  e.setQueue(THREE);
+  e.play();
+  e.setPosition(12);
+  e.move(2, 1);
+  assert.equal(e.current()?.id, 'a');
+  assert.equal(e.getState().position, 12);
+  assert.equal(e.peekNext()?.id, 'c');
+  e.next();
+  assert.equal(e.current()?.id, 'c');
+  e.next();
+  assert.equal(e.current()?.id, 'b');
+});
+
 test('move respects the shuffle order and never drops a track', () => {
   const e = new PlayerEngine();
   e.setQueue(THREE);

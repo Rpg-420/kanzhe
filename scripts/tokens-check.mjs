@@ -228,6 +228,44 @@ for (const name of Object.keys(palettes)) {
   }
 }
 
+// 4. Text/surface pairs must clear WCAG AA (4.5:1): dark, OLED and light
+//    themes plus every accent palette's label and light-theme accent text.
+function luminance(hex) {
+  const h = hex.replace('#', '');
+  const rgb = [0, 2, 4].map((i) => {
+    const c = parseInt(h.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+for (const theme of ['dark', 'oled', 'light']) {
+  const t = themes[theme];
+  const pairs = [
+    ['fg/bg', t.fg, t.bg],
+    ['muted/bg', t.muted, t.bg],
+    ['muted/card', t.muted, t.card],
+    ['dangerFg/bg', t.dangerFg, t.bg],
+    ['warning/bg', t.warning, t.bg],
+  ];
+  for (const [name, fg, bg] of pairs) {
+    if (typeof fg === 'string' && typeof bg === 'string' && contrast(fg, bg) < 4.5) {
+      problems.push(`${theme} ${name} contrast ${contrast(fg, bg).toFixed(2)} < 4.5 (${fg} on ${bg})`);
+    }
+  }
+}
+for (const [name, p] of Object.entries(palettes)) {
+  if (contrast(p.onAccent, p.accent) < 4.5) {
+    problems.push(`${name} onAccent/accent contrast ${contrast(p.onAccent, p.accent).toFixed(2)} < 4.5`);
+  }
+  if (contrast(p.accentText.light, themes.light.bg) < 4.5) {
+    problems.push(`${name} light accentText/bg contrast ${contrast(p.accentText.light, themes.light.bg).toFixed(2)} < 4.5`);
+  }
+}
+
 if (problems.length > 0) {
   console.error(`tokens:check FAILED — ${problems.length} drift issue(s):`);
   for (const p of problems) console.error(`  - ${p}`);

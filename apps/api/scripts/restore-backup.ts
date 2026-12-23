@@ -10,11 +10,10 @@
  * unusable placeholder hash, so every one of them must reset its password.
  * Webhook secrets are never snapshotted, so restored hooks need a rotation.
  */
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { prisma } from '../src/db';
-import { backupKey, decryptBackup, BACKUP_TABLES } from '../src/backup';
+import { backupKey, decryptBackup, BACKUP_TABLES, sanitizeRestoredUsers } from '../src/backup';
 
 type Snapshot = {
   version?: number;
@@ -44,8 +43,6 @@ function tables(snapshot: Snapshot): Record<string, unknown[]> {
   ) as Record<string, unknown[]>;
 }
 
-const PLACEHOLDER_HASH = `${crypto.randomBytes(16).toString('hex')}:${crypto.randomBytes(64).toString('hex')}`;
-
 async function main() {
   const fileArg = process.argv[2];
   if (!fileArg) {
@@ -59,28 +56,27 @@ async function main() {
   }
   const t = tables(snapshot);
 
-  const users = (t.users ?? []).map((row) => {
-    const user = row as Record<string, unknown>;
-    return { ...user, passwordHash: typeof user.passwordHash === 'string' && user.passwordHash.includes(':') ? user.passwordHash : PLACEHOLDER_HASH };
-  });
+  const needingReset: string[] = [];
+  const users = sanitizeRestoredUsers((t.users ?? []) as Array<Record<string, unknown>>, needingReset);
 
   // Dependency order comes from BACKUP_TABLES — the same list the snapshot
   // walks — so a table can never be captured but not restored.
   let total = 0;
+  await prisma.$transaction(async (tx) => {
   for (const [model, key] of BACKUP_TABLES) {
     const rows = key === 'users' ? users : (t[key] ?? []);
     if (rows.length === 0) continue;
     const delegateName = model.charAt(0).toLowerCase() + model.slice(1);
-    const delegate = (prisma as unknown as Record<string, { createMany?: (args: unknown) => Promise<{ count: number }> }>)[delegateName];
+    const delegate = (tx as unknown as Record<string, { createMany?: (args: unknown) => Promise<{ count: number }> }>)[delegateName];
     if (!delegate?.createMany) {
-      console.warn(`[restore] ${model}: createMany در دسترس نیست، رد شد.`);
-      continue;
+      throw new Error(`[restore] missing restore delegate: ${model}`);
     }
     const result = await delegate.createMany({ data: rows, skipDuplicates: true });
     total += result.count;
     console.log(`[restore] ${model}: ${result.count}/${rows.length}`);
   }
-  console.log(`[restore] done — ${total} row(s) inserted (duplicates skipped).`);
+  }, { timeout: 120_000, maxWait: 30_000 });
+  console.log(`[restore] done — ${total} row(s) inserted (duplicates skipped); ${needingReset.length} account(s) require operator recovery.`);
 }
 
 main()

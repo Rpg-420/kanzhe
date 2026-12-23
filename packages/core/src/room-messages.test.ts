@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeRoomMessages, type IdentifiableMessage } from './room-messages';
+import { mergeRoomMessages, ROOM_REACTIONS, roomReactionByEmoji, type IdentifiableMessage } from './room-messages';
 
 type Msg = IdentifiableMessage & { body: string };
 
@@ -38,4 +38,11 @@ test('mergeRoomMessages does not mutate its inputs', () => {
   mergeRoomMessages(prev, incoming);
   assert.deepEqual(prev.map((m) => m.id), ['a']);
   assert.deepEqual(incoming.map((m) => m.id), ['b']);
+});
+
+test('ROOM_REACTIONS exposes unique ids and wire emojis in canonical order', () => {
+  assert.deepEqual(ROOM_REACTIONS.map((r) => r.id), ['fire', 'heart', 'listening', 'applause', 'sparkle']);
+  assert.equal(new Set(ROOM_REACTIONS.map((r) => r.emoji)).size, ROOM_REACTIONS.length);
+  assert.equal(roomReactionByEmoji('🎧')?.id, 'listening');
+  assert.equal(roomReactionByEmoji('🎵'), undefined, 'retired web-only reactions resolve to none');
 });

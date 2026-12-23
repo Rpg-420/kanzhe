@@ -38,6 +38,18 @@ m.jamio.ir {
 	}
 }
 
+# Edge vhost pulled by CDN.ir for /api/v1/health, /stream, /media, /discover, /covers and /downloads.
+#
+# Header policy (recorded in docs/STORAGE-CDN-PLAN-FA.md §10; applied with the
+# Phase 2 302 bridge, not before):
+#   - 302 responses (Hot/CDN redirect):  Cache-Control: no-store + Vary: Origin
+#   - /api/v1/stream/*, /api/v1/media/*, /api/v1/discover/*, /api/v1/health:
+#        Cache-Control: private, no-store   (never cache a private/dynamic reply)
+#   - /api/v1/covers/* and versioned /downloads/*: keep public, immutable
+#   - The CDN drops query strings, so no cacheable URL may carry one; variant ids
+#     live in the path (`/api/v1/stream/:id/variant/:variantId`).
+# Do NOT apply this block to the m.jamio.ir origin vhost: downloads there need
+# the API's Content-Disposition attachment header, not a cached redirect.
 http://edge14.843445.ir.cdn.ir, https://edge14.843445.ir.cdn.ir, http://jmo.425015.ir.cdn.ir, https://jmo.425015.ir.cdn.ir {
 	tls internal
 

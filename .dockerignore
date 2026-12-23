@@ -19,3 +19,17 @@ coverage
 # secrets stay out of the image; compose passes DATABASE_URL explicitly
 .env
 **/.env
+**/.env.*
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+**/*.pem
+**/*.key
+**/.media
+/media
+/imports
+**/*.tgz
+**/target
+**/android/.gradle
+**/android/app/build

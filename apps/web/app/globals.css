@@ -60,7 +60,7 @@ html[data-theme='light'] {
   --danger: #c62828;
   --danger-fg: #b71c1c;
   --on-accent: #04211d;
-  --warning: #b26a00;
+  --warning: #a35f00;
   --qr-bg: #ffffff;
   color-scheme: light;
   /* On a light page the accent must be darkened, not lightened, to stay AA as
@@ -89,6 +89,14 @@ html[data-theme='light'][data-palette='ocean'] { --accent-text: #1d4ed8; --on-ac
 html[data-theme='light'][data-palette='emerald'] { --accent: #059669; --accent-text: #047857; --on-accent: #01110d; }
 
 * { box-sizing: border-box; }
+
+/* Keep the visual size calm while giving every native control a usable hit
+   area. Anchors that act as controls use the shared jm-ctl/jm-chip styles. */
+:where(button, select, input:not([type='checkbox']):not([type='radio'])) {
+  min-height: 44px;
+}
+
+:where(button, select) { min-width: 44px; }
 
 html, body {
   margin: 0;
@@ -256,15 +264,74 @@ img { max-width: 100%; height: auto; }
   .jm-mobile-nav {
     display: flex;
     position: fixed;
-    inset-inline: 0;
-    bottom: 0;
+    inset-inline: 12px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     z-index: 40;
-    background: rgba(11, 13, 16, 0.92);
-    backdrop-filter: blur(14px);
-    border-top: 1px solid var(--border);
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
-    justify-content: space-around;
+    background: color-mix(in srgb, var(--surface-elevated) 88%, transparent);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    border: 1px solid color-mix(in srgb, var(--fg) 10%, var(--border));
+    border-radius: 20px;
+    box-shadow: var(--shadow-card);
+    padding: 4px;
+    justify-content: space-between;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .jm-mobile-nav-link {
+    flex: 1;
+    min-width: 0;
+    min-height: 48px;
+    display: flex;
+    flex-direction: column;
     align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 4px 6px;
+    border-radius: 16px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted);
+    background: transparent;
+    text-decoration: none;
+    transition: background 180ms ease-out, color 180ms ease-out, transform 150ms ease-out;
+  }
+  .jm-mobile-nav-link:active {
+    transform: scale(0.96);
+  }
+  .jm-mobile-nav-link.is-active {
+    font-weight: 700;
+    color: var(--accent-text);
+  }
+  .jm-mobile-nav-glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 12px;
+    border-radius: 999px;
+    background: transparent;
+    transition: background 180ms ease-out;
+  }
+  .jm-mobile-nav-link.is-active .jm-mobile-nav-glyph {
+    background: var(--accent-soft);
+  }
+  .jm-mobile-nav-label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.3;
+  }
+  .jm-mobile-nav-marker {
+    width: 14px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--accent);
+    opacity: 0;
+    transition: opacity 180ms ease-out;
+  }
+  .jm-mobile-nav-link.is-active .jm-mobile-nav-marker {
+    opacity: 1;
   }
   /* The mobile dock sits above the bottom navigation (and its safe-area pad),
      and stacks above it too so the seek row and the more-menu are never
@@ -272,8 +339,15 @@ img { max-width: 100%; height: auto; }
   .jm-nowplaying,
   .jm-dock,
   .jm-player {
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+    inset-inline: 12px;
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
     z-index: 50;
+    border-radius: 20px;
+    border: 1px solid color-mix(in srgb, var(--fg) 10%, var(--border));
+    background: color-mix(in srgb, var(--surface-elevated) 90%, transparent);
+    backdrop-filter: blur(18px) saturate(145%);
+    -webkit-backdrop-filter: blur(18px) saturate(145%);
+    box-shadow: var(--shadow-card);
   }
   body {
     padding-bottom: 168px;
@@ -413,9 +487,9 @@ html[data-theme='light'] .jm-magic-card {
    viewport above the player bar without a hidden, clipped item. 38px rows keep
    them all visible and still clear the 36px touch-target floor. */
 .jm-nav-list .jm-nav-item {
-  min-height: 38px;
+  min-height: 44px;
   padding: 4px 10px;
-  font-size: 13px;
+  font-size: 13.5px;
   gap: 9px;
 }
 
@@ -439,9 +513,9 @@ html[data-theme='light'] .jm-magic-card {
   }
 
   .jm-nav-list .jm-nav-item {
-    min-height: 32px;
-    padding: 2px 9px;
-    font-size: 12.5px;
+    min-height: 44px;
+    padding: 5px 9px;
+    font-size: 13px;
     gap: 8px;
     border-radius: 9px;
   }
@@ -469,7 +543,7 @@ html[data-theme='light'] .jm-magic-card {
   }
 
   .jm-nav-list .jm-nav-item {
-    min-height: 30px;
+    min-height: 44px;
   }
 
   .jm-nav-group {
@@ -553,7 +627,7 @@ html[data-theme='light'] .jm-magic-card {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 38px;
+  min-height: 44px;
   padding: 6px 10px;
   border-radius: 10px;
   color: color-mix(in srgb, var(--fg) 78%, transparent);
@@ -710,6 +784,21 @@ html[data-theme='light'] .jm-magic-card {
     radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--accent) 20%, var(--card)) 0%, var(--card) 56%);
 }
 
+/* A listener should recognise the current track before reading the title. Keep
+   the artwork on the quiet side of the RTL card so controls stay legible. */
+.jm-lead-art {
+  z-index: 0;
+  object-fit: cover;
+  opacity: 0.34;
+  mask-image: linear-gradient(90deg, #000 0%, transparent 100%);
+  pointer-events: none;
+}
+
+.jm-lead-card > div:first-of-type,
+.jm-lead-card > .jm-lead-actions {
+  max-width: 78%;
+}
+
 .jm-lead-card > * { position: relative; z-index: 1; }
 
 .jm-live-pill {
@@ -857,6 +946,9 @@ html[data-theme='light'] .jm-magic-card {
 }
 
 .jm-section-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   margin-inline-start: auto;
   color: var(--muted);
   font-size: 12.5px;
@@ -877,12 +969,35 @@ html[data-theme='light'] .jm-magic-card {
   gap: 8px;
 }
 
+/* Long archive facets stay one compact, swipeable shelf each. The old wrapped
+   rows pushed the results several screens below the search field on phones. */
+.jm-filter-rail {
+  flex-wrap: nowrap;
+  overflow-inline: auto;
+  overscroll-behavior-inline: contain;
+  padding-block: 2px 6px;
+  scrollbar-width: thin;
+}
+
+.jm-filter-rail > .jm-chip { flex: 0 0 auto; }
+
+.jm-album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 14px;
+}
+
+.jm-album-skeleton {
+  aspect-ratio: 1 / 1.24;
+  border-radius: 16px;
+}
+
 .jm-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 30px;
-  padding: 5px 12px;
+  min-height: 44px;
+  padding: 8px 14px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: transparent;
@@ -1010,8 +1125,26 @@ html[data-theme='light'] .jm-magic-card {
 }
 
 @media (max-width: 560px) {
-  .jm-lead-card { padding: 18px; border-radius: 18px; }
-  .jm-lead-actions { margin-top: 8px; }
+  .jm-album-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .jm-lead-card { padding: 18px; border-radius: 20px; }
+  .jm-lead-art { opacity: 0.2; mask-image: linear-gradient(90deg, #000 0%, transparent 74%); }
+  .jm-lead-card > div:first-of-type,
+  .jm-lead-card > .jm-lead-actions { max-width: 100%; }
+  .jm-lead-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .jm-lead-actions > * {
+    width: 100%;
+    justify-content: center;
+    text-align: center;
+    min-height: 44px;
+    padding-inline: 8px !important;
+    font-size: 13px;
+    white-space: nowrap;
+  }
   .jm-station-now { max-width: 22ch; }
 }
 
@@ -1787,6 +1920,7 @@ html[data-theme='light'] .jm-magic-card {
 .jm-tbar-field {
   flex: 1 1 220px;
   min-width: 0;
+  min-height: 44px;
 }
 
 .jm-tbar-spacer {
@@ -1799,7 +1933,7 @@ html[data-theme='light'] .jm-magic-card {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -1832,7 +1966,8 @@ html[data-theme='light'] .jm-magic-card {
 }
 
 .jm-ctl-icon {
-  width: 36px;
+  width: 44px;
+  min-width: 44px;
   padding: 0;
 }
 
@@ -2209,6 +2344,7 @@ html[data-theme='light'] .jm-row:hover {
 .jm-top-link {
   display: inline-flex;
   align-items: center;
+  min-height: 44px;
   gap: 7px;
   padding: 8px 11px;
   border: 1px solid transparent;
@@ -2969,8 +3105,7 @@ select.jm-karaoke-focus-ring {
   margin: 0;
   font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0;
   color: var(--accent-text);
 }
 
@@ -3358,4 +3493,13 @@ html, body { overflow-x: clip; }
   .jm-mix-submit { min-height: 44px; }
   .jm-mix-range { height: 40px; }
   .jm-chip { min-height: 44px; }
+}
+
+/* AI mix: the DJ's spoken intro card. */
+.jm-ai-dj-card {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--warning) 12%, transparent), var(--card));
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
 }

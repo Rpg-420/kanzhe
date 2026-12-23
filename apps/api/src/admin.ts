@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import fs from 'node:fs';
 import path from 'node:path';
 import { prisma } from './db';
+import { hotUrlForObject } from './storage/serve';
 import { SOURCES, runSource, sourceHealth, persist, sourceRunHttpStatus } from './sourcer';
 import { slugify, probeStream, asBool, publicTrack } from './lib';
 import { buildTrackSearchText, foldConsonants } from './lib/search-core';
@@ -591,6 +592,18 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const { slug } = req.params as { slug: string };
     const track = await prisma.track.findUnique({ where: { slug } });
     if (!track || !track.streamUrl.startsWith('/api/v1/media/')) return reply.code(404).send({ error: 'not found' });
+    // Hot bridge: a READY Hot replica + `preferHot` turns this into the same
+    // bodyless no-store 302 as /api/v1/stream/:id. Downloads (?download=1) keep
+    // the local/attachment path.
+    const download = ((req.query ?? {}) as { download?: string }).download === '1';
+    if (!download) {
+      const hotUrl = await hotUrlForObject(track.mediaObjectId);
+      if (hotUrl) {
+        reply.header('Cache-Control', 'no-store');
+        reply.header('Vary', 'Origin');
+        return reply.code(302).header('location', hotUrl).send();
+      }
+    }
     return streamLocalFile(reply, track.sourceUrl ?? '', req.headers.range);
   });
 

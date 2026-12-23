@@ -1,13 +1,13 @@
 'use client';
 
 /**
- * Timed comments (Phase 6) — the timeline under a track's details.
+ * Timed comments (Phase 6) - the timeline under a track's details.
  *
  * Every row is pinned to a second of the track; the time chip drives the ONE
  * shared player (seek when this track is loaded, otherwise queue it and seek
  * once the deck actually holds it). Reads and writes are the public
  * `/tracks/:id/comments` endpoints, so this section works for a signed-out
- * visitor too — they just get an explanation instead of a composer, and a
+ * visitor too - they just get an explanation instead of a composer, and a
  * failed read stays inside this card instead of taking the player down with it.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -19,6 +19,7 @@ import { relativeTime } from '../../relative-time';
 import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { storageGet } from '../../storage';
+import { IconClose } from '../../components/Icons';
 
 /** Mirrors the API's ceiling; the counter is enforced on the textarea too. */
 const COMMENT_MAX_LENGTH = 300;
@@ -63,7 +64,7 @@ function CommentComposer({ track, signedIn, onPosted }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Prefilled from the shared player — but only while THIS track is the one
+  // Prefilled from the shared player - but only while THIS track is the one
   // loaded, otherwise the honest anchor is the start of the track.
   const maxAt = Math.max(0, Math.floor(track.duration || 0));
   const liveAt = player.current?.id === track.id ? Math.floor(position) : 0;
@@ -180,7 +181,7 @@ export function TrackComments({ track }: { track: PlayerTrack }) {
   /**
    * A pending jump to a track the player had to load first. The provider
    * assigns the deck's source in its own effect, so the seek is retried for a
-   * couple of seconds instead of guessing a delay — and it stops as soon as the
+   * couple of seconds instead of guessing a delay - and it stops as soon as the
    * playhead actually reports the target.
    */
   const pendingSeekRef = useRef<number | null>(null);
@@ -236,7 +237,9 @@ export function TrackComments({ track }: { track: PlayerTrack }) {
       return;
     }
     setRemoved((prev) => [...prev, comment.id]);
-    setUndoComment(comment);
+    // Undo recreates through POST, so it may only offer itself for the
+    // viewer's own comment; reposting a moderated comment would change author.
+    setUndoComment(comment.author.id === viewerId ? comment : null);
     retry();
   };
 
@@ -272,7 +275,7 @@ export function TrackComments({ track }: { track: PlayerTrack }) {
         <p style={{ display: 'flex', gap: 10, alignItems: 'center', color: 'var(--accent)', fontSize: 13 }}>
           <span>{tr('undoDeletePrompt')}</span>
           <button type="button" onClick={() => void undoRemove()} style={chip}>{tr('undo')}</button>
-          <button type="button" onClick={() => setUndoComment(null)} style={chip}>✕</button>
+          <button type="button" onClick={() => setUndoComment(null)} style={chip} aria-label={tr('close')}><IconClose size={12} /></button>
         </p>
       )}
 
@@ -314,7 +317,7 @@ export function TrackComments({ track }: { track: PlayerTrack }) {
                     disabled={deleting === comment.id}
                     onClick={() => void remove(comment)}
                   >
-                    ✕
+                    <IconClose size={14} />
                   </button>
                 )}
               </li>
@@ -360,7 +363,7 @@ const chip: React.CSSProperties = {
   background: 'var(--bg)',
   color: 'var(--accent)',
   border: '1px solid var(--border)',
-  borderRadius: 7,
+  borderRadius: 8,
   padding: '3px 8px',
   cursor: 'pointer',
   fontSize: 13,
@@ -381,7 +384,7 @@ const deleteBtn: React.CSSProperties = {
   background: 'transparent',
   color: 'var(--muted)',
   border: '1px solid var(--border)',
-  borderRadius: 7,
+  borderRadius: 8,
   padding: '2px 8px',
   cursor: 'pointer',
   fontFamily: 'inherit',

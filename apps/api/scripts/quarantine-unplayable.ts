@@ -77,6 +77,11 @@ async function main(): Promise<void> {
   if (restore) {
     // Only rows this script hid: the reason carries its own prefix, so a row the
     // crawler hid on purpose (import-junk-title) is never made public again.
+    if (!apply) {
+      const candidates = await db.track.count({ where: { hiddenFromPublic: true, hiddenReason: { startsWith: 'quarantine:' } } });
+      console.log(`[dry run] would restore ${candidates} quarantined tracks`);
+      return;
+    }
     const restored = await db.track.updateMany({
       where: { hiddenFromPublic: true, hiddenReason: { startsWith: 'quarantine:' } },
       data: { hiddenFromPublic: false, hiddenReason: null },
@@ -108,7 +113,7 @@ async function main(): Promise<void> {
       const result = await probe(row.streamUrl);
       if (result.ok) {
         ok += 1;
-      } else if (result.reason === 'blocked') {
+      } else if (result.reason !== 'http-404' && result.reason !== 'http-410') {
         blocked += 1;
       } else {
         dead.push({ id: row.id, reason: result.reason ?? 'unknown', title: row.title, artist: row.artistName });

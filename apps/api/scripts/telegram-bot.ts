@@ -97,7 +97,7 @@ async function composeReply(parsed: ParsedCommand, chatId: number): Promise<stri
       // Same folded/skeleton match the web player uses — the trigram-indexed
       // `searchText` column, one shared definition in lib/search-core.
       const tracks = await prisma.track.findMany({
-        where: { OR: trackSearchArms(q) },
+        where: { hiddenFromPublic: false, OR: trackSearchArms(q) },
         select: { id: true, title: true, artistName: true },
         orderBy: [{ isFeatured: 'desc' }, { createdAt: 'desc' }],
         take: 5,
@@ -111,7 +111,7 @@ async function composeReply(parsed: ParsedCommand, chatId: number): Promise<stri
       const since = new Date(Date.now() - 7 * 24 * 3600 * 1000);
       const ev = await prisma.playEvent.groupBy({ by: ['trackId'], where: { playedAt: { gte: since } }, _count: true, orderBy: { _count: { trackId: 'desc' } }, take: 5 });
       const ids = ev.map((e) => e.trackId);
-      const tracks = ids.length ? await prisma.track.findMany({ where: { id: { in: ids } }, select: { id: true, title: true, artistName: true } }) : [];
+      const tracks = ids.length ? await prisma.track.findMany({ where: { id: { in: ids }, hiddenFromPublic: false }, select: { id: true, title: true, artistName: true } }) : [];
       // `findMany({ in })` does not preserve the groupBy ranking; rebuild it.
       const byId = new Map(tracks.map((t) => [t.id, t]));
       const ranked = ids.flatMap((id) => {
@@ -219,7 +219,7 @@ async function radarLoop() {
         try { seen = JSON.parse(fs.readFileSync(seenFile, 'utf8')); } catch {}
         const since = new Date(Date.now() - 24 * 3600 * 1000);
         const fresh = await prisma.track.findMany({
-          where: { createdAt: { gte: since } },
+          where: { hiddenFromPublic: false, createdAt: { gte: since } },
           orderBy: { createdAt: 'desc' },
           take: 50,
         });

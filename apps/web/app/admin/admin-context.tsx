@@ -67,7 +67,26 @@ function readToken(): string | null {
  */
 const ERROR_PATTERN = /(خطا|ناموفق|نامعتبر|ناموجود|یافت نشد|اجازه|منع|منقضی|الزامی|تکراری|لغو شد|انجام نشد|پیدا نشد|ذخیره نشد|error|forbidden|unauthorized|not found|failed|invalid|required|denied|expired|cancelled|could not|cannot)/i;
 
+/** Remount all principal-owned resources and drafts when browser identity changes. */
 export function AdminProvider({ children }: { children: React.ReactNode }) {
+  const [identity, setIdentity] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    const sync = () => setIdentity(readToken());
+    sync();
+    const storage = (event: StorageEvent) => { if (!event.key || event.key === 'jm_token') sync(); };
+    window.addEventListener('storage', storage);
+    window.addEventListener('focus', sync);
+    window.addEventListener('jm-auth-changed', sync);
+    return () => {
+      window.removeEventListener('storage', storage);
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('jm-auth-changed', sync);
+    };
+  }, []);
+  return <AdminSessionProvider key={identity === undefined ? 'boot' : identity ?? 'anonymous'}>{children}</AdminSessionProvider>;
+}
+
+function AdminSessionProvider({ children }: { children: React.ReactNode }) {
   /** undefined = not read yet; null = signed out; string = present. */
   const [token, setToken] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState('');

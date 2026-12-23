@@ -154,7 +154,10 @@ async function badgesFor(userId: string): Promise<ListenerBadge[]> {
 }
 
 export async function registerUserRoutes(app: FastifyInstance) {
-  const viewerOf = (req: { headers: Record<string, string | string[] | undefined> }): Promise<Viewer> => userFromRequest(req);
+  const viewerOf = async (req: { headers: Record<string, string | string[] | undefined> }): Promise<Viewer> => {
+    const user = await userFromRequest(req);
+    return user && hasPersonalAccess(user) ? user : null;
+  };
 
   const writerOf = async (req: { headers: Record<string, string | string[] | undefined> }): Promise<Viewer> => {
     const viewer = await viewerOf(req);
@@ -207,7 +210,12 @@ export async function registerUserRoutes(app: FastifyInstance) {
         showActivity: user.showActivity,
         counts: { followers, following, publicPlaylists },
       },
-      playlists,
+      playlists: playlists.map((playlist) => ({
+        id: playlist.id, title: playlist.title, description: playlist.description,
+        coverUrl: playlist.coverUrl, isPublic: playlist.isPublic,
+        ownerId: playlist.ownerId, createdAt: playlist.createdAt, updatedAt: playlist.updatedAt,
+        items: playlist.items, _count: playlist._count,
+      })),
       activity: user.showActivity ? await activityFor(user.id) : null,
       badges: user.showActivity || viewer?.id === user.id ? await badgesFor(user.id) : [],
       isFollowing: Boolean(isFollowing),

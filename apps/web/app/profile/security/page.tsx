@@ -34,6 +34,7 @@ import { LocaleToggle, useLocale } from '../../i18n';
 import { useConfirm } from '../../components/confirm-dialog';
 import { TotpSetupPanel, SessionsPanel, DangerZonePanel, type TotpSetup, type UserSession } from './sections';
 import { storageGet, storageRemove } from '../../storage';
+import { clearPrivateServiceWorkerCaches } from '../../sw-client';
 
 /** The server accepts erasure only with this exact phrase (no trim/case folding). */
 const DELETE_PHRASE = 'DELETE MY ACCOUNT';
@@ -55,7 +56,7 @@ function stepUpBody(value: string): Record<string, string> {
   // The API checks `password` first, then `code` when 2FA is on. Sending the
   // value as a password and also as a code when it is 6 digits covers both a
   // numeric password and a verification code.
-  return /^\d{6}$/.test(trimmed) ? { password: trimmed, code: trimmed } : { password: trimmed };
+  return /^\d{6}$/.test(trimmed) ? { password: value, code: trimmed } : { password: value };
 }
 
 /** The API answers 403 with `{ stepUpRequired: true }` when a password/code is needed. */
@@ -215,18 +216,24 @@ export default function SecurityPage() {
     say(tr('secDisabled'));
   };
 
+  const loading = busy === 'export';
+
   const exportAccount = async () => {
     setBusy('export');
     say('');
     try {
-      const res = await fetch(`${API}/api/v1/me/account/export`, { headers: authHeaders() });
+      const res = await fetch(`${API}/api/v1/me/account/export`, { headers: authHeaders(), signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
+      if (blob.size === 0) throw new Error('Empty export');
       const url = URL.createObjectURL(blob);
       const matched = /filename="?([^";]+)"?/i.exec(res.headers.get('content-disposition') ?? '');
+      const headerName = matched?.[1]?.trim() ?? '';
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = matched?.[1]?.trim() || `jamio-account-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.download = headerName.length === 0
+        ? `kanzhe-account-${new Date().toISOString().slice(0, 10)}.json`
+        : headerName;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
@@ -273,6 +280,7 @@ export default function SecurityPage() {
       return;
     }
     say(tr('secDangerSuccess'));
+    clearPrivateServiceWorkerCaches();
     storageRemove('jm_token');
     storageRemove('jm_profile');
     window.dispatchEvent(new Event('jm-auth-changed'));
@@ -337,8 +345,8 @@ export default function SecurityPage() {
           <Card>
             <SectionTitle>{tr('secExportTitle')}</SectionTitle>
             <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('secExportDesc')}</p>
-            <Button onClick={() => void exportAccount()} disabled={busy !== ''} aria-busy={busy === 'export'}>
-              {busy === 'export' ? tr('secExportBusy') : tr('secExportAction')}
+            <Button onClick={() => void exportAccount()} disabled={busy !== ''} aria-busy={loading}>
+              {loading ? tr('secExportBusy') : tr('secExportAction')}
             </Button>
             <p style={{ ...mutedText, fontSize: 12, marginBottom: 0 }}>
               <Link href="/profile" style={{ color: 'var(--accent)' }}>{tr('secBackProfile')}</Link>

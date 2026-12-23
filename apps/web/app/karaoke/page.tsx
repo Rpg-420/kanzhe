@@ -267,6 +267,7 @@ export default function KaraokePage() {
     setRecStatus('requesting');
     try {
       await take.start();
+      if (!take.isRecording) return;
       changesRef.current = [];
       // Anchor changes to the song's playhead so a mid-song start or a seek
       // still scores against the real cue times, not wall-clock guesswork.

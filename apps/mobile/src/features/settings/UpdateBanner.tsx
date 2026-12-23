@@ -5,7 +5,7 @@
  */
 import { Pressable, Text, View } from 'react-native';
 import { FONT } from '../../ui/tokens';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '../../ui/Icon';
 import { useAppLang } from '../../i18n';
 import { toPersianDigits } from '../../persian';
 import { useAppTheme } from '../../theme';

@@ -49,7 +49,8 @@ type Message =
   | { type: 'snapshot'; snapshot: PlaybackSnapshot }
   | { type: 'position'; position: number }
   | { type: 'cmd'; command: PlaybackCommand }
-  | { type: 'step-down' };
+  | { type: 'step-down' }
+  | { type: 'snapshot-request' };
 
 /**
  * The election is deliberately *not* the Web Locks API: in the browser profile this
@@ -121,6 +122,7 @@ export function createPlaybackOwnership(): PlaybackOwnership {
   let beat: ReturnType<typeof setInterval> | null = null;
   let claimTimer: ReturnType<typeof setTimeout> | null = null;
   let started = false;
+  let lastSnapshot: PlaybackSnapshot | null = null;
 
   /** Write the heartbeat and verify it survived: false means another tab won. */
   const publish = (): boolean => {
@@ -217,6 +219,10 @@ export function createPlaybackOwnership(): PlaybackOwnership {
         if (wasOwner) lostHandler?.();
         return;
       }
+      if (msg.type === 'snapshot-request') {
+        if (owned && lastSnapshot) channel?.postMessage({ type: 'snapshot', snapshot: lastSnapshot } satisfies Message);
+        return;
+      }
       if (msg.type === 'cmd') {
         if (owned) commandHandler?.(msg.command);
         return;
@@ -248,12 +254,16 @@ export function createPlaybackOwnership(): PlaybackOwnership {
       if (started) return;
       started = true;
       round();
+      // A newly opened follower needs the owner's whole queue immediately; a
+      // position-only frame is not enough to render the deck or the queue drawer.
+      window.setTimeout(() => { if (!disposed && !owned) channel?.postMessage({ type: 'snapshot-request' } satisfies Message); }, 220);
       if (!beat) beat = setInterval(round, BEAT_MS);
       // A tab restored from the background must not look dead to the next tab that
       // opens, so every wake-up re-runs the election immediately.
       const wake = () => {
         if (disposed) return;
         round();
+        if (!owned) channel?.postMessage({ type: 'snapshot-request' } satisfies Message);
       };
       window.addEventListener('visibilitychange', wake);
       window.addEventListener('focus', wake);
@@ -266,6 +276,7 @@ export function createPlaybackOwnership(): PlaybackOwnership {
       lostHandler = handler;
     },
     sendSnapshot(snapshot) {
+      lastSnapshot = snapshot;
       channel?.postMessage({ type: 'snapshot', snapshot } satisfies Message);
     },
     sendPosition(position) {

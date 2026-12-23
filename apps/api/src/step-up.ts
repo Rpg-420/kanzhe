@@ -3,8 +3,8 @@
  *
  * A 30-day session (or a stolen one) must not be enough to disable 2FA or erase
  * an account: those routes ask for either the account password or a current
- * 6-digit TOTP code. Bot keys are deliberately exempt — they authenticate with
- * their own scoped grant (`personal:write`) and have no password to type.
+ * 6-digit TOTP code. Sensitive routes require an interactive session; generic
+ * personal integration scopes never replace this assurance.
  *
  * The pure core (`stepUpValid`) is separated from the DB read so it can be
  * unit-tested without a database, matching the pattern used elsewhere in this
@@ -54,6 +54,26 @@ export async function stepUpResult(
   return { ok: false, totpStep: null };
 }
 
+/** Compare-and-swap the exact factor version and previous step; DB errors fail closed. */
+async function claimTotpStep(userId: string, record: StepUpRecord, step: number): Promise<boolean> {
+  try {
+    const result = await prisma.user.updateMany({
+      where: { id: userId, totpSecret: record.totpSecret, totpEnabled: true, totpLastStep: record.totpLastStep ?? null },
+      data: { totpLastStep: step },
+    });
+    return result.count === 1;
+  } catch {
+    return false;
+  }
+}
+
+/** All active-factor consumers share the same atomic replay claim. */
+export async function consumeTotp(userId: string, code: string, record: StepUpRecord): Promise<boolean> {
+  if (!record.totpEnabled || !record.totpSecret) return false;
+  const step = matchTotpStep(code, openSecretSafe(record.totpSecret) ?? '', { lastStep: record.totpLastStep ?? null });
+  return step !== null && await claimTotpStep(userId, record, step);
+}
+
 /** Boolean form for pure callers/tests. */
 export async function stepUpValid(input: unknown, record: StepUpRecord | null): Promise<boolean> {
   return (await stepUpResult(input, record)).ok;
@@ -69,10 +89,8 @@ export async function requireStepUp(userId: string, body: unknown): Promise<bool
     select: { passwordHash: true, totpSecret: true, totpEnabled: true, totpLastStep: true },
   });
   const result = await stepUpResult(body, record);
-  if (result.ok && result.totpStep !== null) {
-    await prisma.user
-      .update({ where: { id: userId }, data: { totpLastStep: result.totpStep } })
-      .catch(() => undefined);
+  if (result.ok && result.totpStep !== null && record) {
+    return claimTotpStep(userId, record, result.totpStep);
   }
   return result.ok;
 }

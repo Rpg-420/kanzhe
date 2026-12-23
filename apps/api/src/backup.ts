@@ -7,6 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
+import { openSecretSafe, sealSecret } from './lib/secrets';
 
 /**
  * Backups (docs/ADMIN.md §0 — "backups"). A self-contained JSON snapshot of the
@@ -42,10 +43,12 @@ export const BACKUP_VERSION = 3;
 export const BACKUP_TABLES = [
   ['User', 'users'],
   ['Artist', 'artists'],
+  ['ArtistAlias', 'artistAliases'],
   // Credits live in their own table: without it a restore resurrects tracks whose
   // artist pages are empty (the audit's backup test caught exactly this).
-  ['TrackArtist', 'trackArtists'],
   ['Track', 'tracks'],
+  ['TrackCredit', 'trackCredits'],
+  ['TrackArtist', 'trackArtists'],
   ['Playlist', 'playlists'],
   ['PlaylistItem', 'playlistItems'],
   ['PlaylistReaction', 'playlistReactions'],
@@ -62,6 +65,7 @@ export const BACKUP_TABLES = [
   ['DownloadTask', 'downloadTasks'],
   ['DeviceSync', 'deviceSyncs'],
   ['ScheduledJob', 'scheduledJobs'],
+  ['AdminOperation', 'adminOperations'],
   ['Profile', 'profiles'],
   ['ProfileLike', 'profileLikes'],
   ['ProfilePlay', 'profilePlays'],
@@ -97,6 +101,14 @@ export const BACKUP_EXCLUDED_MODELS = [
   // A hash of a live password-reset code. A snapshot is a replayable credential
   // and would outlive the 15-minute expiry the code is supposed to have.
   'PasswordResetToken',
+  // Storage-plan metadata (docs/STORAGE-CDN-PLAN-FA.md). MediaObject.sizeBytes is
+  // a BIGINT that the JSON snapshot cannot serialise, and the replica keys are
+  // content-addressed facts rebuilt by the storage inventory / manifest backup
+  // (Phase 4) rather than restored from a row dump. Tracks keep their own
+  // streamUrl/sourceUrl, so a restore without these rows still plays today.
+  'MediaObject', 'MediaReplica',
+  // Disposable telemetry: per-day bandwidth counters are rebuilt by the meter.
+  'BandwidthSample',
 ] as const;
 
 /** The subset of Prisma's delegate surface a restore needs, so one map can cover every table. */
@@ -120,8 +132,10 @@ function tableDelegates(client: DelegateSource): Record<string, TableDelegate> {
   return {
     users: client.user as unknown as TableDelegate,
     artists: client.artist as unknown as TableDelegate,
+    artistAliases: client.artistAlias as unknown as TableDelegate,
     trackArtists: client.trackArtist as unknown as TableDelegate,
     tracks: client.track as unknown as TableDelegate,
+    trackCredits: client.trackCredit as unknown as TableDelegate,
     playlists: client.playlist as unknown as TableDelegate,
     playlistItems: client.playlistItem as unknown as TableDelegate,
     playlistReactions: client.playlistReaction as unknown as TableDelegate,
@@ -138,6 +152,7 @@ function tableDelegates(client: DelegateSource): Record<string, TableDelegate> {
     downloadTasks: client.downloadTask as unknown as TableDelegate,
     deviceSyncs: client.deviceSync as unknown as TableDelegate,
     scheduledJobs: client.scheduledJob as unknown as TableDelegate,
+    adminOperations: client.adminOperation as unknown as TableDelegate,
     profiles: client.profile as unknown as TableDelegate,
     profileLikes: client.profileLike as unknown as TableDelegate,
     profilePlays: client.profilePlay as unknown as TableDelegate,
@@ -219,11 +234,14 @@ class Base64Encoder extends Transform {
 /** Strip the columns a snapshot must never carry. */
 function scrub(table: string, row: Record<string, unknown>, key: Buffer | null): Record<string, unknown> {
   if (table === 'users') {
-    // A TOTP seed is a bearer credential for 2FA: a leaked snapshot would let
-    // anyone mint valid codes. It is dropped even from encrypted backups, and a
-    // restored account simply re-enrolls -- the safe direction.
-    const { totpSecret: _totpSecret, ...userRow } = row;
-    if (key) return userRow;
+    // Pending enrolments never survive a restore. Active factors are portable only
+    // inside the authenticated encrypted envelope, independent of the old sealing key.
+    const { totpSecret, totpPendingSecret: _pending, totpPendingExpiresAt: _expires, ...userRow } = row;
+    if (key) {
+      const plain = typeof totpSecret === 'string' ? openSecretSafe(totpSecret) : null;
+      if (row.totpEnabled && !plain) throw new Error('factor recovery required: active TOTP secret is unreadable');
+      return { ...userRow, totpSecret: plain };
+    }
     const { passwordHash: _passwordHash, ...rest } = userRow;
     return rest;
   }
@@ -278,6 +296,40 @@ async function* tablePages(
   }
 }
 
+async function writeDataSnapshot(
+  plain: fs.WriteStream,
+  delegates: Record<string, TableDelegate>,
+  key: Buffer | null,
+  counts: Record<string, number>,
+  createdAt: string,
+  restorable: boolean,
+): Promise<void> {
+  await writeChunk(
+    plain,
+    `{"version":${BACKUP_VERSION},"createdAt":${JSON.stringify(createdAt)},"encrypted":${Boolean(key)},"restorable":${restorable},"data":{`,
+  );
+  let firstTable = true;
+  for (const [, table] of BACKUP_TABLES) {
+    const delegate = delegates[table] as TableDelegate | undefined;
+    const findMany = delegate && (delegate as unknown as { findMany?: unknown }).findMany;
+    if (!delegate || typeof findMany !== 'function') continue;
+    await writeChunk(plain, `${firstTable ? '' : ','}${JSON.stringify(table)}:[`);
+    firstTable = false;
+    let firstRow = true;
+    for await (const rows of tablePages(delegate as never)) {
+      for (const row of rows) {
+        if (table === 'configs' && typeof row.key === 'string' && (row.key.startsWith('auth.factor.') || row.key.startsWith('auth.exchange.'))) continue;
+        const safe = scrub(table, row, key);
+        await writeChunk(plain, `${firstRow ? '' : ','}${JSON.stringify(safe)}`);
+        firstRow = false;
+        counts[table] = (counts[table] ?? 0) + 1;
+      }
+    }
+    await writeChunk(plain, ']');
+  }
+  await writeChunk(plain, `},"counts":${JSON.stringify(counts)}}`);
+}
+
 export async function createBackup(): Promise<{ file: string; bytes: number; counts: Record<string, number>; encrypted: boolean; restorable: boolean }> {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   const key = backupKey();
@@ -301,29 +353,13 @@ export async function createBackup(): Promise<{ file: string; bytes: number; cou
     const onPlainError = (err: Error) => { plainError = err; };
     plain.on('error', onPlainError);
     try {
-      await writeChunk(
-        plain,
-        `{"version":${BACKUP_VERSION},"createdAt":${JSON.stringify(createdAt)},"encrypted":${Boolean(key)},"restorable":${restorable},"data":{`,
-      );
-      let firstTable = true;
-      for (const [, table] of BACKUP_TABLES) {
-        const delegate = DELEGATES[table] as TableDelegate | undefined;
-        const findMany = delegate && (delegate as unknown as { findMany?: unknown }).findMany;
-        if (!delegate || typeof findMany !== 'function') continue;
-        await writeChunk(plain, `${firstTable ? '' : ','}${JSON.stringify(table)}:[`);
-        firstTable = false;
-        let firstRow = true;
-        for await (const rows of tablePages(delegate as never)) {
-          for (const row of rows) {
-            const safe = scrub(table, row, key);
-            await writeChunk(plain, `${firstRow ? '' : ','}${JSON.stringify(safe)}`);
-            firstRow = false;
-            counts[table] = (counts[table] ?? 0) + 1;
-          }
-        }
-        await writeChunk(plain, ']');
-      }
-      await writeChunk(plain, `},"counts":${JSON.stringify(counts)}}`);
+      // Repeatable-read transaction: every table page is read from one
+      // consistent database snapshot even while live writes continue, so the
+      // exported rows and their counts describe the same moment.
+      await prisma.$transaction(async (tx) => {
+        const delegates = tableDelegates(tx as unknown as DelegateSource);
+        await writeDataSnapshot(plain, delegates, key, counts, createdAt, restorable);
+      }, { isolationLevel: 'RepeatableRead', timeout: 3_600_000, maxWait: 10_000 });
     } finally {
       await new Promise<void>((resolve, reject) => {
         plain.end((err?: Error | null) => {
@@ -419,7 +455,8 @@ function parseJson(text: string): { format?: string; version?: number; createdAt
 export function parseBackupBody(body: string): BackupContents {
   let text = body;
   const probe = parseJson(text);
-  if (probe && typeof probe === 'object' && probe.format === ENVELOPE_FORMAT) {
+  const authenticatedEnvelope = Boolean(probe && typeof probe === 'object' && probe.format === ENVELOPE_FORMAT);
+  if (authenticatedEnvelope) {
     const key = backupKey();
     if (!key) throw new Error('this backup is encrypted and JAMIO_BACKUP_KEY is not set');
     text = decryptBackup(text, key);
@@ -439,6 +476,9 @@ export function parseBackupBody(body: string): BackupContents {
     if (!Array.isArray(value) || value.some((row) => row === null || typeof row !== 'object' || Array.isArray(row))) {
       throw new Error(`bad rows for table: ${key}`);
     }
+  }
+  if (!authenticatedEnvelope && (parsed.data.users as Array<Record<string, unknown>> | undefined)?.some((row) => row.totpSecret)) {
+    throw new Error('TOTP seeds require an authenticated encrypted backup');
   }
   return {
     version: parsed.version,
@@ -538,7 +578,7 @@ export async function restoreBackup(
         tables.push({ table: key, inBackup: rows.length, existing: existingCounts.get(key) ?? 0, written: 0 });
         continue;
       }
-      const prepared = key === 'users' ? sanitizeRestoredUsers(rows, usersNeedingReset) : rows;
+      const prepared = key === 'users' ? sanitizeRestoredUsers(rows, usersNeedingReset) : key === 'configs' ? rows.filter((row) => typeof row.key !== 'string' || !row.key.startsWith('auth.factor.')) : rows;
       const res = await delegate.createMany({ data: prepared as never[], skipDuplicates: true });
       tables.push({ table: key, inBackup: rows.length, existing: existingCounts.get(key) ?? 0, written: res.count });
     }
@@ -550,8 +590,11 @@ export async function restoreBackup(
 /** A snapshot taken without JAMIO_BACKUP_KEY has no password hashes; never restore a blank one. */
 export function sanitizeRestoredUsers(rows: Array<Record<string, unknown>>, needingReset: string[]): Array<Record<string, unknown>> {
   return rows.map((row) => {
+    const { totpPendingSecret: _pending, totpPendingExpiresAt: _expires, ...rest } = row;
+    const plain = typeof row.totpSecret === 'string' ? openSecretSafe(row.totpSecret) : null;
+    if (row.totpEnabled && !plain) throw new Error('factor recovery required: backup lacks a usable active TOTP seed; use a validated SQL recovery with the original key');
+    row = { ...rest, totpSecret: plain ? sealSecret(plain) : null, totpPendingSecret: null, totpPendingExpiresAt: null };
     // hashPassword() produces exactly `32-hex-salt:128-hex-scrypt-hash`.
-    // A backup whose hash does not match this shape is treated as stripped.
     if (typeof row.passwordHash === 'string' && /^[0-9a-f]{32}:[0-9a-f]{128}$/i.test(row.passwordHash)) return row;
     const email = typeof row.email === 'string' ? row.email : String(row.id ?? 'unknown');
     needingReset.push(email);

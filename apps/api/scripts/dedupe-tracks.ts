@@ -1,4 +1,5 @@
 import { prisma } from '../src/db';
+import { mergeTracks } from '../src/duplicates';
 
 /**
  * One-off merge for tracks that entered twice because the (title, artistName) index
@@ -8,7 +9,7 @@ import { prisma } from '../src/db';
  * the oldest. Everything pointing at the duplicate is repointed before it is
  * deleted, so nothing a user saved disappears with the row.
  */
-const dryRun = process.argv.includes('--dry-run');
+const dryRun = !process.argv.includes('--apply') || process.argv.includes('--dry-run');
 
 const groups = (await prisma.$queryRawUnsafe(
   `SELECT lower(title) AS t, lower("artistName") AS a, count(*)::int AS n
@@ -40,36 +41,17 @@ for (const group of groups) {
   );
   if (dryRun) continue;
 
-  for (const loser of losers) {
-    const items = await prisma.playlistItem.findMany({ where: { trackId: loser.id }, select: { id: true, playlistId: true } });
-    for (const item of items) {
-      const exists = await prisma.playlistItem
-        .findUnique({ where: { playlistId_trackId: { playlistId: item.playlistId, trackId: canonical.id } }, select: { id: true } })
-        .catch(() => null);
-      if (exists) await prisma.playlistItem.delete({ where: { id: item.id } }).catch(() => {});
-      else await prisma.playlistItem.update({ where: { id: item.id }, data: { trackId: canonical.id } }).catch(() => skipped++);
-    }
-
-    for (const model of ['playEvent', 'scrobble', 'like', 'trackComment', 'roomQueueItem'] as const) {
-      await (prisma[model] as unknown as { updateMany: (args: unknown) => Promise<unknown> })
-        .updateMany({ where: { trackId: loser.id }, data: { trackId: canonical.id } })
-        .catch(() => skipped++);
-    }
-
-    // Per-row artifacts cannot be merged: a variant or a download belongs to one row.
-    await prisma.trackVariant.deleteMany({ where: { trackId: loser.id } }).catch(() => {});
-    await prisma.downloadTask.deleteMany({ where: { trackId: loser.id } }).catch(() => {});
-
-    try {
-      await prisma.track.delete({ where: { id: loser.id } });
-      merged += 1;
-    } catch {
-      skipped += 1;
-      console.log(`  ! could not delete ${loser.id} (${loser.source}) - still referenced`);
-    }
+  try {
+    const result = await mergeTracks(canonical.id, losers.map((row) => row.id));
+    if (!result) throw new Error('merge target changed; rerun the dry-run plan');
+    merged += result.merged;
+  } catch {
+    skipped += 1;
+    console.error(`Merge group failed atomically: ${canonical.id}`);
   }
 }
 
 const total = await prisma.track.count();
 console.log(`merged ${merged} duplicate row(s); ${skipped} step(s) skipped | tracks now ${total}`);
-process.exit(0);
+await prisma.$disconnect();
+process.exit(skipped > 0 ? 1 : 0);

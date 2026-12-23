@@ -29,7 +29,7 @@
       android:layout_height="wrap_content"
       android:ellipsize="end"
       android:maxLines="1"
-      android:text="جامیو موزیک"
+      android:text="کانژه"
       android:textColor="#F4F7FA"
       android:textSize="14sp"
       android:textStyle="bold" />

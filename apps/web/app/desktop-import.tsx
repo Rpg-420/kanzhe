@@ -46,7 +46,7 @@ function desktopImportAvailable(): boolean {
 export default function DesktopImport() {
   const { t: tr } = useLocale();
   const [available, setAvailable] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
 
   // Reading `window` during render would break Next's server pre-render.
@@ -60,12 +60,16 @@ export default function DesktopImport() {
       setMessage(tr('desktopImportUnavailable'));
       return;
     }
-    setBusy(true);
+    setLoading(true);
     setMessage('');
     try {
       const picked = await invoke<ImportSelection>('pick_music_folder');
       if (!picked || !picked.path) {
         setMessage(tr('desktopImportCancelled'));
+        return;
+      }
+      if (picked.files.length === 0) {
+        setMessage(tr('desktopImportEmpty'));
         return;
       }
 
@@ -74,6 +78,7 @@ export default function DesktopImport() {
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         // Exact body shape of POST /api/v1/admin/import-dir: `{ dir?: string }`.
         body: JSON.stringify({ dir: picked.path }),
+        signal: AbortSignal.timeout(15_000),
       });
       const result = (await response.json().catch(() => ({}))) as {
         error?: string;
@@ -89,7 +94,7 @@ export default function DesktopImport() {
     } catch (err) {
       setMessage((err as Error)?.message ?? String(err));
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
   }, [tr]);
 
@@ -97,8 +102,8 @@ export default function DesktopImport() {
 
   return (
     <div className="desktop-import">
-      <button type="button" onClick={onImport} disabled={busy}>
-        {busy ? tr('desktopImportBusy') : tr('desktopImportAction')}
+      <button type="button" onClick={onImport} disabled={loading}>
+        {loading ? tr('desktopImportBusy') : tr('desktopImportAction')}
       </button>
       {message ? <p role="status">{message}</p> : null}
     </div>

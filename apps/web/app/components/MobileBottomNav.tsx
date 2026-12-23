@@ -29,23 +29,14 @@ export function MobileBottomNav() {
           <Link
             key={href}
             href={href}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 3,
-              fontSize: 11,
-              fontWeight: active ? 700 : 500,
-              color: active ? 'var(--accent)' : 'var(--muted)',
-              background: active ? 'var(--accent-soft)' : 'transparent',
-              padding: '6px 12px',
-              borderRadius: 12,
-              textDecoration: 'none',
-              transition: 'background 0.15s ease, color 0.15s ease',
-            }}
+            aria-current={active ? 'page' : undefined}
+            className={active ? 'jm-mobile-nav-link is-active' : 'jm-mobile-nav-link'}
           >
-            <Icon size={18} />
-            <span>{tr(key)}</span>
+            <span className="jm-mobile-nav-glyph">
+              <Icon size={20} />
+            </span>
+            <span className="jm-mobile-nav-label">{tr(key)}</span>
+            <span className="jm-mobile-nav-marker" aria-hidden="true" />
           </Link>
         );
       })}

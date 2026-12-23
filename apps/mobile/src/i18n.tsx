@@ -234,7 +234,7 @@ const STRINGS = {
     previousA11y: 'قبلی',
   },
   en: {
-    brand: 'Kanzhe Radio',
+    brand: 'Radio Kanzhe',
     preparingStream: 'Preparing…',
     morning: 'Good morning',
     afternoon: 'Good afternoon',

@@ -4,8 +4,7 @@
  * touching the legacy password-based `DELETE /api/v1/auth/account`.
  *
  * Safety model:
- *  - the caller must have personal WRITE access (interactive session, or a key
- *    explicitly granted `personal:write`), exactly like the other mutations;
+ *  - the caller must have an interactive session; integration keys cannot erase accounts;
  *  - an explicit confirmation phrase is required, so a stray DELETE cannot end
  *    an account, and an interactive session must also pass step-up (password or
  *    a current TOTP code) so a stolen session cannot erase the account;
@@ -122,11 +121,12 @@ export async function registerAccountDeleteRoutes(app: FastifyInstance) {
     const user = await userFromRequest(req);
     if (!user || !hasPersonalWrite(user)) return reply.code(401).send({ error: 'unauthenticated' });
 
+    if (user.kind !== 'session') return reply.code(403).send({ error: 'interactive_session_required' });
     const confirmation = validateDeleteConfirmation(req.body);
     if (!confirmation.ok) return reply.code(400).send({ error: confirmation.error });
     // The confirmation phrase stops a stray DELETE; step-up stops a stolen
-    // session from erasing the account. Bot keys carry personal:write already.
-    if (user.kind === 'session' && !(await requireStepUp(user.id, req.body))) {
+    // session from erasing the account. Integration keys cannot erase accounts.
+    if (!(await requireStepUp(user.id, req.body))) {
       return reply.code(403).send({
         error: 'برای حذف حساب، رمز عبور یا کد فعلی لازم است.',
         stepUpRequired: true,

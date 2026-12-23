@@ -15,19 +15,10 @@ import rateLimit from '@fastify/rate-limit';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { registerRoutes } from './routes';
-import { registerSubsonicRoutes } from './subsonic';
-import { registerArchiveWorkerRoutes } from './archive-worker-routes';
-import { registerArchiveCompletenessRoutes } from './archive-completeness';
-import { registerPersianIdentityRoutes } from './persian-identity';
-import { registerArchiveTransparencyRoutes } from './archive-transparency';
-import { registerMetadataWorkerRoutes } from './metadata-worker-routes';
-import { registerTrackCreditRoutes } from './track-credits';
-import { registerP5ExtrasRoutes } from './p5-extras';
-import { registerSocialRailsRoutes } from './social-rails';
-import { registerGamesRoutes } from './games';
-import { registerAudioFeatureRoutes } from './audio-features';
 import { why } from './lib';
 import { registerStreamRoutes, streamStats } from './stream';
+import { registerStorageAdminRoutes } from './storage/admin-routes';
+import { bandwidthMeterEnabled, recordBandwidth } from './storage/bandwidth';
 import { prisma } from './db';
 import { registerAdminRoutes } from './admin';
 import { registerCoverRoutes } from './covers';
@@ -40,7 +31,7 @@ import { registerRoomWs } from './rooms-ws';
 import { registerWebhookRoutes } from './webhooks';
 import { registerDownloadRoutes } from './downloads';
 import { registerApiKeyRoutes } from './api-keys';
-import { registerConfigRoutes } from './config';
+import { refreshPlaybackSnapshot, registerConfigRoutes } from './config';
 import { registerAuditRoutes } from './audit';
 import { registerAclRoutes } from './acl';
 import { registerBackupRoutes } from './backup';
@@ -60,6 +51,7 @@ import { registerCommentRoutes } from './comments';
 import { registerPlaylistRuleRoutes } from './playlist-rules';
 import { registerTelegramRoutes } from './telegram';
 import { registerPasswordResetRoutes } from './password-reset';
+import { registerPhoneOtpRoutes } from './phone-otp';
 import { startScheduler } from './scheduler';
 import { ensureAutoIngestJobs } from './auto-ingest';
 import { registerCatalogLiveRoutes } from './catalog-live';
@@ -72,6 +64,7 @@ import { registerAccountRoutes } from './account';
 import { registerApprovalRoutes } from './approvals';
 import { registerRetentionRoutes } from './retention';
 import { registerBulkRoutes } from './bulk';
+import { maintenanceBlocksRequest, maintenanceState } from './maintenance-mode';
 import { registerRecapRoutes } from './recap-routes';
 import { registerPodcastRoutes } from './podcasts';
 import { registerAccountDeleteRoutes } from './account-delete';
@@ -80,6 +73,7 @@ import { registerEnrichmentRoutes } from './enrichment-routes';
 import { registerPodcastPlaybackRoutes } from './podcast-playback';
 import { registerLiveRadioRoutes } from './live-radio';
 import { registerMetricsDetailRoutes } from './metrics-detail';
+import { registerOpsMetricsRoutes } from './ops-metrics';
 import { registerSourceBreakerRoutes } from './sourcer';
 import { registerPodcastOfflineRoutes } from './podcast-offline';
 import { registerKaraokeRoutes } from './karaoke';
@@ -87,6 +81,17 @@ import { registerBlendRoutes } from './playlists-blend';
 import { registerAiRoutes } from './ai-engine';
 import { registerAdminOpsRoutes } from './admin-ops';
 import { registerArchiveRoutes } from './archive';
+import { registerSubsonicRoutes } from './subsonic';
+import { registerArchiveWorkerRoutes } from './archive-worker-routes';
+import { registerArchiveCompletenessRoutes } from './archive-completeness';
+import { registerPersianIdentityRoutes } from './persian-identity';
+import { registerArchiveTransparencyRoutes } from './archive-transparency';
+import { registerMetadataWorkerRoutes } from './metadata-worker-routes';
+import { registerTrackCreditRoutes } from './track-credits';
+import { registerP5ExtrasRoutes } from './p5-extras';
+import { registerSocialRailsRoutes } from './social-rails';
+import { registerGamesRoutes } from './games';
+import { registerAudioFeatureRoutes } from './audio-features';
 
 const VERSION = (() => {
   // One source of truth: the workspace manifest. `VERSION` had drifted to
@@ -132,6 +137,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   // is the address our proxy appended.
   const app = Fastify({
     logger: process.env.NODE_TEST_CONTEXT ? false : { transport: undefined },
+    logController: new Fastify.LogController({ disableRequestLogging: true }),
     trustProxy: process.env.TRUST_PROXY === '1' ? 'loopback, linklocal, uniquelocal' : false,
   });
   // Hooks must exist before any route is registered; keep the test runner quiet.
@@ -226,6 +232,22 @@ export async function buildApp(): Promise<FastifyInstance> {
     }
   });
 
+  // Scheduled maintenance window: rejects writes atomically at the request
+  // boundary with Retry-After while keeping health, auth and admin reachable.
+  app.addHook('onRequest', async (req, reply) => {
+    const state = maintenanceState();
+    const path = (req.url ?? '').split('?')[0] ?? '';
+    if (!maintenanceBlocksRequest(req.method, path, state)) return;
+    reply.header('retry-after', String(state.retryAfterSeconds));
+    return reply.code(503).send({
+      error: 'maintenance',
+      code: 'MAINTENANCE',
+      message: state.message,
+      retryAfterSeconds: state.retryAfterSeconds,
+      until: state.until,
+    });
+  });
+
   /**
    * An empty `application/json` body means "no fields", not a client error.
    * Fastify's default parser rejects it (FST_ERR_CTP_EMPTY_JSON_BODY), which broke
@@ -258,7 +280,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(swagger, {
     openapi: {
       info: {
-        title: 'Kanzhe Radio API',
+        title: 'Radio Kanzhe API',
         description: 'Persian-first, self-hostable music API. Archive-first: tracks exist only after a live stream probe.',
         version: VERSION,
       },
@@ -327,7 +349,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       getMobileAppConfig().catch(() => null),
       readPublishedRelease(),
     ]);
-    const downloadUrlFallback = 'https://edge14.425015.ir.cdn.ir/downloads/jamio-mobile.apk';
+    const downloadUrlFallback = 'https://kanzhe.ir/downloads/jamio-mobile.apk';
     return {
       ok: true,
       android: {
@@ -347,17 +369,6 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   await registerRoutes(app);
-  await registerSubsonicRoutes(app);
-  await registerArchiveWorkerRoutes(app);
-  await registerArchiveCompletenessRoutes(app);
-  await registerPersianIdentityRoutes(app);
-  await registerArchiveTransparencyRoutes(app);
-  await registerMetadataWorkerRoutes(app);
-  await registerTrackCreditRoutes(app);
-  await registerP5ExtrasRoutes(app);
-  await registerSocialRailsRoutes(app);
-  await registerGamesRoutes(app);
-  await registerAudioFeatureRoutes(app);
   await registerStreamRoutes(app);
   await registerCoverRoutes(app);
   await registerAdminRoutes(app);
@@ -371,6 +382,22 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerDownloadRoutes(app);
   await registerApiKeyRoutes(app);
   await registerConfigRoutes(app);
+  await registerStorageAdminRoutes(app);
+  // Mirror the storage-plan routing switches into the serializer snapshot.
+  await refreshPlaybackSnapshot().catch(() => undefined);
+  // Bandwidth meter (Phase 5): counts response bytes per route group when
+  // MEDIA_BANDWIDTH_METER is on. Content-Length is what the client receives on
+  // normal and 206 stream responses; a chunked/unknown-length reply is skipped
+  // rather than guessed. Best-effort: never breaks a response.
+  app.addHook('onResponse', (req, reply, done) => {
+    try {
+      if (bandwidthMeterEnabled()) {
+        const len = Number(reply.getHeader('content-length') ?? 0) || 0;
+        if (len > 0) recordBandwidth({ url: req.url, bytes: len });
+      }
+    } catch { /* meter is best-effort */ }
+    done();
+  });
   await registerAuditRoutes(app);
   await registerAclRoutes(app);
   await registerBackupRoutes(app);
@@ -401,6 +428,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerPodcastPlaybackRoutes(app);
 await registerLiveRadioRoutes(app);
   await registerMetricsDetailRoutes(app);
+  await registerOpsMetricsRoutes(app);
   await registerSourceBreakerRoutes(app);
   await registerPodcastOfflineRoutes(app);
   await registerKaraokeRoutes(app);
@@ -409,10 +437,22 @@ await registerLiveRadioRoutes(app);
   await registerPlaylistRuleRoutes(app);
   await registerTelegramRoutes(app);
   await registerPasswordResetRoutes(app);
+  await registerPhoneOtpRoutes(app);
   await registerBlendRoutes(app);
   await registerAiRoutes(app);
   await registerAdminOpsRoutes(app);
   await registerArchiveRoutes(app);
+  await registerSubsonicRoutes(app);
+  await registerArchiveWorkerRoutes(app);
+  await registerArchiveCompletenessRoutes(app);
+  await registerPersianIdentityRoutes(app);
+  await registerArchiveTransparencyRoutes(app);
+  await registerMetadataWorkerRoutes(app);
+  await registerTrackCreditRoutes(app);
+  await registerP5ExtrasRoutes(app);
+  await registerSocialRailsRoutes(app);
+  await registerGamesRoutes(app);
+  await registerAudioFeatureRoutes(app);
   await registerCatalogLiveRoutes(app);
 
   // Served last so every route above is in the generated document. The Swagger UI

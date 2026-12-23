@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { prisma } from '../src/db';
@@ -19,6 +19,7 @@ import { COVER_DIR } from '../src/covers';
  *   npx tsx scripts/fill-missing-covers.ts [--dry-run]
  */
 const dryRun = process.argv.includes('--dry-run');
+const backupArg = process.argv.find((a) => a.startsWith('--backup='))?.slice('--backup='.length);
 
 const SIZE = 384;
 const HUES = 24;
@@ -111,40 +112,62 @@ async function main() {
   }
   console.log(`tiles: ${HUES}${dryRun ? ' (dry run)' : ''} -> ${names[0]} … ${names[names.length - 1]}`);
 
-  // Rows whose art is gone: never had one, points at a dead host, or — from the
-  // first pass — at an SVG a phone cannot draw.
-  const rows = await prisma.track.findMany({
-    where: { OR: [{ coverUrl: null }, { coverUrl: { startsWith: 'http' } }, { coverUrl: { endsWith: '.svg' } }] },
-    select: { id: true, artistName: true, title: true },
-  });
-  console.log(`tracks needing a tile: ${rows.length}`);
+  const files = new Set(await readdir(COVER_DIR));
+  const localMissing = (url: string | null, prefix: string): boolean => {
+    if (!url) return true;
+    // A remote cover is not proof of broken art: filling it with a colour tile
+    // used to destroy working artwork on every run. Dead remote art is handled by
+    // the explicit recovery/integrity tools, never by this fallback filler.
+    if (url.startsWith('http')) return false;
+    if (url.endsWith('.svg')) return true;
+    if (!url.startsWith(prefix)) return false;
+    return !files.has(path.basename(url));
+  };
+
+  // Rows whose art is gone: never had one, points at a dead host, an SVG tile
+  // a phone cannot draw, or a mirrored filename whose file has disappeared.
+  const rows = await prisma.track.findMany({ select: { id: true, artistName: true, title: true, coverUrl: true } });
+  const needsTile = rows.filter((row) => localMissing(row.coverUrl, '/api/v1/covers/'));
+  const artistsAll = await prisma.artist.findMany({ select: { id: true, name: true, avatarUrl: true } });
+  const artistsNeed = artistsAll.filter((artist) => localMissing(artist.avatarUrl, '/api/v1/covers/'));
+  console.log(`tracks needing a tile: ${needsTile.length} | artists needing a tile: ${artistsNeed.length}`);
+  if (!dryRun && backupArg) {
+    const backup = {
+      createdAt: new Date().toISOString(),
+      tracks: needsTile.map((r) => ({ id: r.id, coverUrl: r.coverUrl })),
+      artists: artistsNeed.map((r) => ({ id: r.id, avatarUrl: r.avatarUrl })),
+    };
+    await writeFile(backupArg, JSON.stringify(backup));
+    console.log(`backup: ${backupArg} (${needsTile.length + artistsNeed.length} rows)`);
+  }
+
+  // Group by tile so a 30k-row repair is 24 UPDATEs rather than 30k round trips.
   let written = 0;
-  for (const row of rows) {
-    if (!dryRun) {
-      await prisma.track.update({
-        where: { id: row.id },
-        data: { coverUrl: names[hueOf(`${row.artistName}|${row.title}`)]! },
-      });
-    }
-    written += 1;
+  const buckets = new Map<string, string[]>();
+  for (const row of needsTile) {
+    const url = names[hueOf(`${row.artistName}|${row.title}`)]!;
+    const ids = buckets.get(url) ?? [];
+    ids.push(row.id);
+    buckets.set(url, ids);
   }
-
-  const artists = await prisma.artist.findMany({
-    where: { OR: [{ avatarUrl: null }, { avatarUrl: { startsWith: 'http' } }, { avatarUrl: { endsWith: '.svg' } }] },
-    select: { id: true, name: true },
-  });
-  console.log(`artists needing a tile: ${artists.length}`);
-  for (const artist of artists) {
+  for (const [coverUrl, ids] of buckets) {
     if (!dryRun) {
-      await prisma.artist.update({ where: { id: artist.id }, data: { avatarUrl: names[hueOf(artist.name)]! } });
+      for (let i = 0; i < ids.length; i += 1000) {
+        await prisma.track.updateMany({ where: { id: { in: ids.slice(i, i + 1000) } }, data: { coverUrl } });
+      }
     }
-    written += 1;
+    written += ids.length;
   }
-
-  const left = await prisma.track.count({
-    where: { OR: [{ coverUrl: null }, { coverUrl: { startsWith: 'http' } }, { coverUrl: { endsWith: '.svg' } }] },
-  });
-  console.log(`assigned: ${written} | tracks still without a raster cover: ${left}`);
+  const artistBuckets = new Map<string, string[]>();
+  for (const artist of artistsNeed) {
+    const url = names[hueOf(artist.name)]!;
+    artistBuckets.set(url, [...(artistBuckets.get(url) ?? []), artist.id]);
+  }
+  for (const [avatarUrl, ids] of artistBuckets) {
+    if (!dryRun) await prisma.artist.updateMany({ where: { id: { in: ids } }, data: { avatarUrl } });
+    written += ids.length;
+  }
+  console.log(`assigned: ${written}${dryRun ? ' (dry run)' : ''} | tracks checked: ${rows.length} | artists checked: ${artistsAll.length}`);
 }
 
 try {

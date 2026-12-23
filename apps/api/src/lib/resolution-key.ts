@@ -10,12 +10,19 @@
  * resolver key at all.
  */
 export function resolutionKeyFor(streamUrl: string): string | null {
-  const qs = streamUrl.split('?')[1];
-  if (!qs) return null;
-  const params = new URLSearchParams(qs);
-  const id = params.get('id');
-  if (id) return `yt:${id}`;
-  const q = params.get('q');
-  if (q && q.trim()) return q.trim().toLowerCase();
+  try {
+    const url = new URL(streamUrl, 'https://resolver.invalid');
+    const path = url.pathname;
+    const idRoute = /^\/api\/v1\/discover\/yt-stream(?:\/([^/]+))?$/.exec(path);
+    const searchRoute = /^\/api\/v1\/discover\/(?:yt-search|yt-search-stream)(?:\/([^/]+))?$/.exec(path);
+    if (idRoute) {
+      const id = idRoute[1] ? decodeURIComponent(idRoute[1]) : url.searchParams.get('id');
+      return id ? `yt:${id}` : null;
+    }
+    if (searchRoute) {
+      const query = searchRoute[1] ? decodeURIComponent(searchRoute[1]) : url.searchParams.get('q');
+      return query?.trim().toLowerCase() || null;
+    }
+  } catch { /* malformed URL/encoding has no lookup key */ }
   return null;
 }

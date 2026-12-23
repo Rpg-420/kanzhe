@@ -34,6 +34,7 @@ interface StoryLabels {
   topTracks: string;
   topArtists: string;
   playsCount: (count: string) => string;
+  footer: string;
 }
 
 function drawCard(
@@ -79,7 +80,7 @@ function drawCard(
   ctx.fillStyle = '#e8a33d';
   ctx.font = 'bold 38px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('JAMIO MUSIC', width / 2, 160);
+  ctx.fillText('KANZHE', width / 2, 160);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '900 76px system-ui, -apple-system, sans-serif';
@@ -163,7 +164,7 @@ function drawCard(
 
     ctx.fillStyle = '#38bdf8';
     ctx.font = 'bold 32px system-ui, -apple-system, sans-serif';
-    ctx.fillText(`#${num(idx + 1)}`, width - 140, y + 10);
+    ctx.fillText(`#${num(idx + 1)}`, rtl ? width - 140 : 140, y + 10);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '600 32px system-ui, -apple-system, sans-serif';
@@ -180,7 +181,7 @@ function drawCard(
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
   ctx.font = '500 26px system-ui, -apple-system, sans-serif';
-  ctx.fillText('Kanzhe Radio • Your Personal Audio Universe', width / 2, 1780);
+  ctx.fillText(labels.footer, width / 2, 1780);
   return true;
 }
 
@@ -211,9 +212,10 @@ export function StoryCardModal({
       topTracks: tr('storyTopTracks'),
       topArtists: tr('storyTopArtists'),
       playsCount: (count) => tr('playsCount', { n: count }),
+      footer: tr('storyFooter'),
     };
     if (!drawCard(canvas, data, num, labels, locale === 'fa')) {
-      setError(locale === 'fa' ? 'نمایش پیش‌نمایش کارت ممکن نشد.' : 'Could not render the card preview.');
+      setError(tr('storyPreviewError'));
     }
   }, [data, locale, num, tr]);
 
@@ -225,13 +227,13 @@ export function StoryCardModal({
     canvas.toBlob((blob) => {
       if (!blob) {
         setDownloading(false);
-        setError(locale === 'fa' ? 'ساخت تصویر ممکن نشد. دوباره تلاش کنید.' : 'Could not create the image. Please try again.');
+        setError(tr('storyImageError'));
         return;
       }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `jamio-wrapped-${data.year}.png`;
+      a.download = `kanzhe-wrapped-${data.year}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -278,17 +280,15 @@ export function StoryCardModal({
         }}
       >
         <h3 id="jm-story-title" style={{ margin: '0 0 10px', fontSize: 20 }}>
-          {locale === 'fa' ? `کارت استوری Wrapped ${num(data.year)}` : `Wrapped story card ${num(data.year)}`}
+          {tr('storyCardTitle', { year: num(data.year) })}
         </h3>
         <p style={{ color: 'var(--muted)', fontSize: 13, margin: '0 0 16px' }}>
-          {locale === 'fa'
-            ? 'تصویر اختصاصی با کیفیت عالی برای استوری اینستاگرام و تلگرام آماده ذخیره است.'
-            : 'A high-resolution card ready to save for Instagram or Telegram stories.'}
+          {tr('storyCardDesc')}
         </p>
 
         <canvas
           ref={canvasRef}
-          aria-label={locale === 'fa' ? 'پیش‌نمایش کارت استوری' : 'Story card preview'}
+          aria-label={tr('storyPreviewAria')}
           style={{
             display: 'block',
             width: '100%',

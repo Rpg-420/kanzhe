@@ -17,6 +17,7 @@ class JamioMedia: NSObject {
   private var commandsRegistered = false
   private var lastCoverUrl: String?
   private var lastArtwork: MPMediaItemArtwork?
+  private var artworkGeneration = 0
   private var nowPlayingInfo: [String: Any] = [:]
 
   private func emitCommand(_ cmd: String) {
@@ -69,45 +70,68 @@ class JamioMedia: NSObject {
 
   @objc(updateNowPlaying:artist:coverUrl:isPlaying:)
   func updateNowPlaying(_ title: String, artist: String, coverUrl: String?, isPlaying: Bool) {
-    ensureRegistered()
-    nowPlayingInfo[MPMediaItemPropertyTitle] = title
-    nowPlayingInfo[MPMediaItemPropertyArtist] = artist
-    nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+    // Serialize every mutation of nowPlayingInfo/lastArtwork on the main
+    // queue. A late image download from the previous track must never replace
+    // the current track's artwork or write the dictionary from a URLSession queue.
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.ensureRegistered()
+      self.artworkGeneration += 1
+      let generation = self.artworkGeneration
+      self.nowPlayingInfo[MPMediaItemPropertyTitle] = title
+      self.nowPlayingInfo[MPMediaItemPropertyArtist] = artist
+      self.nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
 
-    if let art = lastArtwork, coverUrl == lastCoverUrl {
-      nowPlayingInfo[MPMediaItemPropertyArtwork] = art
-    } else if let urlStr = coverUrl, let url = URL(string: urlStr) {
-      lastCoverUrl = urlStr
-      URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-        guard let self = self, let data = data, let img = UIImage(data: data), self.lastCoverUrl == urlStr else { return }
-        let artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
-        self.lastArtwork = artwork
-        self.nowPlayingInfo[MPMediaItemPropertyArtwork] = artwork
-        DispatchQueue.main.async {
-          MPNowPlayingInfoCenter.default().nowPlayingInfo = self.nowPlayingInfo
+      if coverUrl == self.lastCoverUrl {
+        if let art = self.lastArtwork {
+          self.nowPlayingInfo[MPMediaItemPropertyArtwork] = art
+        } else {
+          self.nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyArtwork)
         }
-      }.resume()
-    }
-
-    DispatchQueue.main.async {
+      } else {
+        // Clear stale artwork immediately when the new row has no remote cover
+        // (local file, absent image) while an old request may still be in flight.
+        self.lastCoverUrl = coverUrl
+        self.lastArtwork = nil
+        self.nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyArtwork)
+        if let urlStr = coverUrl, let url = URL(string: urlStr),
+           let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+          URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let data = data, let img = UIImage(data: data) else { return }
+            DispatchQueue.main.async {
+              guard let self = self, self.artworkGeneration == generation,
+                    self.lastCoverUrl == urlStr else { return }
+              let artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+              self.lastArtwork = artwork
+              self.nowPlayingInfo[MPMediaItemPropertyArtwork] = artwork
+              MPNowPlayingInfoCenter.default().nowPlayingInfo = self.nowPlayingInfo
+            }
+          }.resume()
+        }
+      }
       MPNowPlayingInfoCenter.default().nowPlayingInfo = self.nowPlayingInfo
     }
   }
 
   @objc(updateProgress:durationMs:)
   func updateProgress(_ positionMs: Double, durationMs: Double) {
-    nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(0.0, positionMs / 1000.0)
-    if durationMs > 0 {
-      nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = durationMs / 1000.0
-    }
-    DispatchQueue.main.async {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(0.0, positionMs / 1000.0)
+      if durationMs > 0 {
+        self.nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = durationMs / 1000.0
+      }
       MPNowPlayingInfoCenter.default().nowPlayingInfo = self.nowPlayingInfo
     }
   }
 
   @objc func clearNotification() {
-    nowPlayingInfo.removeAll()
-    DispatchQueue.main.async {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.artworkGeneration += 1
+      self.lastCoverUrl = nil
+      self.lastArtwork = nil
+      self.nowPlayingInfo.removeAll()
       MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
   }

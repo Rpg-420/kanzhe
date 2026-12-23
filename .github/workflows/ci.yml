@@ -42,6 +42,12 @@ jobs:
         run: npm run typecheck
       - name: Lint
         run: npm run lint
+      - name: Secret scan (no committed credentials)
+        run: npm run lint:secrets
+      - name: Env parity (.env.example documents every API variable)
+        run: npm run lint:env
+      - name: Admin DTO freshness (Track/Bulk/Approval)
+        run: npm run lint:admin-dto
       - name: Tone audit (Persian microcopy)
         run: npm run lint:tone
       - name: Design rules (jm-* coverage + unslop)
@@ -58,6 +64,8 @@ jobs:
         run: npm run status && git diff --exit-code docs/STATUS.md
       - name: Test
         run: npm test
+      - name: Script tests (storage inventory/doctor + lint helpers)
+        run: npm run test:scripts && npm run test:offsite
       # A green `npm test` is not proof the crawler suites still exist: if their
       # test files are deleted or stop being discovered, the run stays green with
       # zero tests. Run both sourcer suites explicitly with the TAP reporter and
@@ -198,8 +206,10 @@ jobs:
       # regression tests; elsewhere they self-skip.
       - name: Database & HTTP integration tests
         run: |
-          npm run test:integration --workspace apps/api
-          node --import tsx --test apps/api/src/http.test.ts
+          set -euo pipefail
+          (cd apps/api && node --import tsx --import ./src/test-db-preflight.ts --test --test-reporter=tap "src/**/*.test.ts") > api-db.tap 2>&1 || { cat api-db.tap; exit 1; }
+          cat api-db.tap
+          if grep -Eq '# (SKIP|skipped [1-9])' api-db.tap; then echo 'Unexpected DB test skip'; exit 1; fi
       # The stub suite in the `e2e` job never crosses the wire, so it cannot see
       # a register/login that 500s or a client bundle that never hydrates — both
       # shipped once. This job already has the database; boot the API and a
@@ -229,6 +239,12 @@ jobs:
           echo "::error::the stack never came up"
           tail -40 /tmp/api.log || true
           tail -40 /tmp/web.log || true
+      - name: API types freshness (generated client matches live OpenAPI)
+        env:
+          API_URL: http://127.0.0.1:4001
+        run: |
+          npm run generate:api-types
+          git diff --exit-code -- packages/api-types/src/index.ts
           exit 1
       - name: Live browser suite
         env:
@@ -236,7 +252,7 @@ jobs:
           E2E_API_URL: http://127.0.0.1:4001
           E2E_WEB_URL: http://127.0.0.1:3100
           E2E_PROD_BUILD: '1'
-        run: npx playwright test e2e/live.spec.ts e2e/auth-2fa.spec.ts --reporter=line
+        run: npx playwright test e2e/live.spec.ts e2e/auth-2fa.spec.ts e2e/hero.spec.ts --reporter=line
 
   # The Android app is half Kotlin (the playback service, the RN bridge):
   # none of the Node jobs compile it, so a Kotlin error only surfaced on the

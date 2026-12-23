@@ -8,6 +8,7 @@ import { Platform, Share } from 'react-native';
 import type { Track } from '@jamiomusic/core';
 import { inferAudioExt } from './api';
 import { apiUrl } from './config';
+import { captureAsyncGeneration, invalidateAsyncGeneration, isAsyncGenerationCurrent } from './async-generation';
 
 const DOWNLOAD_DIR = `${FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? ''}downloads/`;
 
@@ -24,6 +25,7 @@ export async function downloadTrackDirect(
   if (track.id.startsWith('dl-') || track.streamUrl.startsWith('file://')) {
     throw new Error('این فایل همین حالا روی دستگاه ذخیره است');
   }
+  const myGeneration = captureAsyncGeneration();
   await FileSystem.makeDirectoryAsync(DOWNLOAD_DIR, { intermediates: true });
   const safeName = `${track.artistName}-${track.title}`
     .replace(/[\\/:*?"<>|]/g, '_')
@@ -40,6 +42,7 @@ export async function downloadTrackDirect(
   const dest = `${DOWNLOAD_DIR}${safeName}-${idPart}${ext}`;
   console.info('[download] start', url, dest);
   const result = await FileSystem.downloadAsync(url, dest, { headers });
+  if (!isAsyncGenerationCurrent(myGeneration)) { await FileSystem.deleteAsync(dest, { idempotent: true }); throw new Error('Download cancelled by account change'); }
   console.info('[download] status', result.status, String(result.headers?.['content-type'] ?? ''));
   if (result.status < 200 || result.status >= 300) {
     await FileSystem.deleteAsync(dest, { idempotent: true }).catch(() => {});
@@ -92,6 +95,7 @@ export async function listDirectDownloads(): Promise<DirectDownloadEntry[]> {
 
 /** Remove every direct download (logout / account switch on a shared device). */
 export async function clearDirectDownloads(): Promise<void> {
+  invalidateAsyncGeneration();
   await FileSystem.deleteAsync(DOWNLOAD_DIR, { idempotent: true }).catch(() => undefined);
 }
 

@@ -18,7 +18,7 @@
  * When the read fails the cached table is kept (proxy/empty at cold start).
  */
 import { useEffect, useState } from 'react';
-import { normaliseRoutingHosts, resolvePlaybackUrl, streamProxyUrl } from '@jamiomusic/core';
+import { normaliseRoutingHosts, pickDirectPlaybackUrl, resolvePlaybackUrl, streamProxyUrl } from '@jamiomusic/core';
 import { api } from './api';
 
 export type PlaybackMode = 'proxy' | 'direct';
@@ -29,10 +29,17 @@ export interface RoutingConfig {
   hosts: string[];
   /** Optional CDN origin dedicated to streaming and downloading audio. */
   streamCdnUrl: string | null;
+  /**
+   * Storage-plan Hot bridge (docs/STORAGE-CDN-PLAN-FA.md §3). Off by default;
+   * when the API sends `mediaRouting.preferHot` the player prefers the
+   * server-built `playbackUrl`, falls back to the gateway, and still honours
+   * per-track variants through `/stream/:id/variant/:id`.
+   */
+  preferHot: boolean;
 }
 
 interface ConfigPayload {
-  mediaRouting?: { hosts?: unknown; mode?: unknown };
+  mediaRouting?: { hosts?: unknown; mode?: unknown; preferHot?: unknown };
   streamCdnUrl?: unknown;
 }
 
@@ -44,7 +51,7 @@ function readEnvCdn(): string | null {
   return /^https?:\/\//i.test(raw) ? raw : null;
 }
 
-const FALLBACK: RoutingConfig = { mode: 'proxy', hosts: [], streamCdnUrl: readEnvCdn() };
+const FALLBACK: RoutingConfig = { mode: 'proxy', hosts: [], streamCdnUrl: readEnvCdn(), preferHot: false };
 
 let cached: RoutingConfig | null = null;
 let inflight: Promise<RoutingConfig> | null = null;
@@ -60,12 +67,14 @@ function readRouting(payload: ConfigPayload | null): RoutingConfig {
       ? normaliseRoutingHosts(hosts.filter((h): h is string => typeof h === 'string'))
       : [],
     streamCdnUrl: /^https?:\/\//i.test(rawCdn) ? rawCdn : readEnvCdn(),
+    preferHot: payload?.mediaRouting?.preferHot === true,
   };
 }
 
 function same(a: RoutingConfig, b: RoutingConfig): boolean {
   return (
     a.mode === b.mode &&
+    a.preferHot === b.preferHot &&
     a.streamCdnUrl === b.streamCdnUrl &&
     a.hosts.length === b.hosts.length &&
     a.hosts.every((h, i) => h === b.hosts[i])
@@ -79,7 +88,7 @@ export function cachedStreamCdn(): string | null {
 
 /** The cached table, or the safe proxy default when `/config` has not answered yet. */
 export function routingOrDefault(): RoutingConfig {
-  return cached ?? { mode: 'proxy', hosts: [], streamCdnUrl: cachedStreamCdn() };
+  return cached ?? { mode: 'proxy', hosts: [], streamCdnUrl: cachedStreamCdn(), preferHot: false };
 }
 
 /**
@@ -89,16 +98,27 @@ export function routingOrDefault(): RoutingConfig {
  * including the stream CDN and `direct` routing table.
  */
 export function resolveTrackSource(
-  track: { id: string; streamUrl?: string | null },
+  track: { id: string; streamUrl?: string | null; playbackUrl?: string | null },
   routing: RoutingConfig,
   apiBase: string,
-  options?: { variantId?: string | null; fallback?: boolean },
+  options?: { variantId?: string | null; fallback?: boolean; preferGateway?: boolean },
 ): string {
   // Resolver rows (/api/v1/discover/...) are proxied by our own /stream/:id and
   // the CDN in front of the player rejects those responses in the browser; play
   // them from the API origin instead. Direct-file rows keep the CDN.
   const isResolverRow = typeof track.streamUrl === 'string' && track.streamUrl.startsWith('/api/v1/discover/');
   const streamBase = !options?.fallback && routing.streamCdnUrl && !isResolverRow ? routing.streamCdnUrl : apiBase;
+  // Offline pins must be cached same-origin by the service worker, so they pass
+  // `preferGateway` and never jump to Hot.
+  if (!options?.preferGateway) {
+    const direct = pickDirectPlaybackUrl(track.playbackUrl, {
+      preferHot: routing.preferHot,
+      variantId: options?.variantId,
+      fallback: options?.fallback,
+    });
+    if (direct) return direct;
+  }
+  if (options?.preferGateway) return streamProxyUrl(track.id, apiBase, options.variantId);
   if (options?.variantId) return streamProxyUrl(track.id, streamBase, options.variantId);
   if (routing.mode !== 'direct') return streamProxyUrl(track.id, streamBase);
   if (options?.fallback) return streamProxyUrl(track.id, apiBase);

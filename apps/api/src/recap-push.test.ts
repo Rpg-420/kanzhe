@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { recapMonthWindow, recapSentKey, truncateMessage, pushMonthlyRecaps, claimRecapMonth } from './recap-push';
+import { recapMonthWindow, previousMonthKey, recapSentKey, truncateMessage, pushMonthlyRecaps, claimRecapMonth } from './recap-push';
 import { prisma } from './db';
 
 test('recapSentKey is stable per month key', () => {
@@ -46,7 +46,8 @@ test('an existing monthly claim wins atomically before any delivery', async () =
   };
   try {
     const result = await pushMonthlyRecaps(new Date('2026-11-20T12:00:00.000Z'));
-    assert.deepEqual(result, { sent: 0, skipped: true, month: '2026-11' });
+    // November's recap covers the last complete month, October.
+    assert.deepEqual(result, { sent: 0, skipped: true, month: '2026-10' });
     assert.equal(deliveries, 0, 'a competing claimant stops all Telegram sends');
   } finally {
     Object.assign(prisma.config, { findUnique: originals.configFindUnique, create: originals.configCreate });
@@ -106,5 +107,19 @@ test('recapMonthWindow starts at local midnight in Asia/Tehran', () => {
   } finally {
     if (previous === undefined) delete process.env.TZ;
     else process.env.TZ = previous;
+  }
+});
+
+
+test('previousMonthKey crosses the year boundary in Tehran time', () => {
+  const prev = process.env.TZ;
+  try {
+    process.env.TZ = 'Asia/Tehran';
+    assert.equal(previousMonthKey(new Date(2026, 0, 1, 0, 30)), '2025-12');
+    assert.equal(previousMonthKey(new Date(2026, 11, 31, 23, 59)), '2026-11');
+    assert.equal(previousMonthKey(new Date(2026, 9, 15, 12, 0)), '2026-09');
+  } finally {
+    if (prev === undefined) delete process.env.TZ;
+    else process.env.TZ = prev;
   }
 });

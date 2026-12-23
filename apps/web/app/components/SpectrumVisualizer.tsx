@@ -26,6 +26,9 @@ export function SpectrumVisualizer({
   useEffect(() => {
     let raf = 0;
     let phase = 0;
+    const reducedMotion = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const tick = () => {
       const playing = state.playing;
@@ -50,7 +53,7 @@ export function SpectrumVisualizer({
         el.style.opacity = playing ? '0.92' : '0.35';
       }
 
-      if (playing) raf = window.requestAnimationFrame(tick);
+      if (playing && !reducedMotion) raf = window.requestAnimationFrame(tick);
     };
 
     tick();

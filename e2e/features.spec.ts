@@ -19,9 +19,6 @@ const PLAYLIST = {
 };
 
 test('a zero-hit search offers the server spelling correction', async ({ page }) => {
-  // Known drift: the suggestion dialog is rendered by the reworked search box and
-  // no longer opens for this stub. Expected failure so the suite stays actionable.
-  test.fixme(true, 'stale fixture: the search box was reworked after this spec');
   await page.route(/\/api\/v1\/tracks\?/, async (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.get('q')) {
@@ -34,8 +31,8 @@ test('a zero-hit search offers the server spelling correction', async ({ page })
     await route.continue();
   });
   await page.goto('/');
-  // Search lives in the command palette, not in a standalone home-page input.
-  await page.getByRole('button', { name: /پالت فرمان|Command palette/ }).click();
+  // Search lives in the command palette; the header button advertises Ctrl+K.
+  await page.getByRole('button', { name: /جست‌وجو \(Ctrl\+K\)|Search \(Ctrl\+K\)/ }).first().click();
   const dialog = page.getByRole('dialog', { name: /پالت فرمان|Command palette/ });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('combobox').fill('همایون شجر یان');

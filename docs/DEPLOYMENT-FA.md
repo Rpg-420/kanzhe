@@ -438,3 +438,21 @@ npm run secrets:seal -- --apply # اعمال؛ idempotent است
 | کاورها | `apps/api/.media/covers` (۱۰٬۷۱۰ فایل، ۷۰۱MB) |
 | ffmpeg | `C:/Users/Ahmad/AppData/Local/hermes/tools/ffmpeg-9.0.1-win32-x64/bin/` |
 | adb | `C:/Users/Ahmad/AppData/Local/Android/Sdk/platform-tools/adb.exe` |
+
+---
+
+## ذخیره‌سازی Hot/CDN و بکاپ (طرح ذخیره‌سازی)
+
+جزئیات در `docs/STORAGE-CDN-PLAN-FA.md` و runbook بازیابی در `docs/RECOVERY-RUNBOOK-FA.md` است. خلاصهٔ عملیاتی:
+
+- پخش مستقیم از Hot با `mediaRouting.preferHot` + `hotBase` (پیش‌فرض خاموش)؛ دامنهٔ Hot: `https://dl.kanzhe.ir`. برگشت فوری با `PATCH /api/v1/admin/config/media-routing` (`preferHot:false`).
+- متغیرهای `MEDIA_*` فقط در `.env` سرور (از `مخزن رمز محرمانهٔ بیرون از مخزن`)؛ `npm run storage:doctor` برای probe واقعی و `npm run cdn:check -- --base https://dl.kanzhe.ir --origin https://kanzhe.ir` برای CORS/Range/302.
+- روی هاست پارس‌پک حتماً `MEDIA_HOT_FTP_ROOT=/public_html` (docroot دامنه `dl.kanzhe.ir`؛ ریشهٔ `/` پوشهٔ خانگی FTP است و فایل‌هایش سرو نمی‌شود) و `MEDIA_HOT_FTP_ALLOW_SELF_SIGNED=true` (تأییدشده ۲۰۲۶-۱۲-۲۱ به‌دلیل گواهی منقضی سرور FTP؛ بعد از اصلاح گواهی توسط میزبان خاموش شود).
+- مهاجرت آرشیو: `npm run storage:migrate -- --dry-run` سپس `--to both --manifest ./storage-manifest.json` (با `--ladder` مشتق‌های ۱۲۸/۱۹۲ روی Hot).
+- تست‌های دیتابیس‌محور: `npm run test:db` (DATABASE_URL را از env می‌گیرد و در نبودش `postgresql://harmoniq@127.0.0.1:5434/jamiomusic?schema=public` را استفاده می‌کند؛ برای اجرای کامل بدون skip).
+- پروب تولید: `node scripts/probe-prod.mjs --base https://kanzhe.ir --hot https://dl.kanzhe.ir` — سلامت API، تحویل کاور، Range صوت و preflight کورس Hot را می‌سنجد (خروجی JSON و exit غیرصفر در خطا).
+- کاورها: `npm run storage:covers -- --dry-run` سپس `npm run storage:covers -- --verify --manifest ./covers-manifest.json` (Hot + Master؛ `coverUrl` فقط برای ترک‌هایی که replica READY کاور روی Hot دارند به `coverBase` بازنویسی می‌شود، بقیه روی مبدأ API می‌مانند).
+- ادمین: `GET /api/v1/admin/storage/status|usage`، `POST /api/v1/admin/storage/sync|doctor|bandwidth/flush`؛ `system-health` بلوک `storagePlan` دارد.
+- جاب‌های زمان‌بندی: `storage.sync`، `storage.cleanup`، `bandwidth.flush` و `bandwidth` با `MEDIA_BANDWIDTH_METER=true`.
+- بکاپ بیرونی: `npm run offsite:backup -- --source <file> --dest s3://<bucket>/<prefix>`؛ کیت بازیابی: `npm run recovery:kit -- --out <dir> --db-dump ... --json-backup ...`؛ کپی سرد: `npm run cold:copy -- --file <path> --account acc1` و `npm run cold:plan -- --plan --total-gb <N>`.
+

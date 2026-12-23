@@ -12,6 +12,8 @@
  */
 import { useEffect, useRef, type RefObject } from 'react';
 
+const dialogStack: HTMLElement[] = [];
+
 const FOCUSABLE = [
   'a[href]',
   'button:not([disabled])',
@@ -35,6 +37,7 @@ export function useDialog(ref: RefObject<HTMLElement | null>, open: boolean, onC
     if (!open) return;
     const node = ref.current;
     const previous = document.activeElement as HTMLElement | null;
+    if (node) dialogStack.push(node);
 
     // Move focus in: the dialog itself when it holds nothing focusable yet.
     if (node && !node.contains(document.activeElement)) {
@@ -43,6 +46,7 @@ export function useDialog(ref: RefObject<HTMLElement | null>, open: boolean, onC
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (node && dialogStack[dialogStack.length - 1] !== node) return;
       if (event.key === 'Escape') {
         // Capture phase: the page's global Escape handler must not also run.
         event.stopPropagation();
@@ -72,6 +76,7 @@ export function useDialog(ref: RefObject<HTMLElement | null>, open: boolean, onC
     document.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('keydown', onKeyDown, true);
+      if (node) { const at = dialogStack.lastIndexOf(node); if (at >= 0) dialogStack.splice(at, 1); }
       // The opener may have been unmounted (e.g. the track changed) — only
       // restore focus to an element that is still in the document.
       if (previous && previous.isConnected) previous.focus?.();

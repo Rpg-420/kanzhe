@@ -4,7 +4,9 @@ import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { safeFetch, withByteBudget } from './lib/safe-fetch';
+import { prisma } from './db';
 import { assertPublicRedirect, assertPublicUrl } from './lib/url-guard';
+import { fallbackCoverPng } from './lib/cover-placeholder';
 
 /**
  * Cover mirroring.
@@ -66,12 +68,42 @@ export const isLocalCover = (url: string | null | undefined): boolean => Boolean
 // Hosts this deployment cannot reach directly (blocked or no route from Iran) but
 // the EU relay can: their covers go straight to the relay instead of waiting out
 // a doomed direct attempt first. rjassets.com is Radio Javan's artwork CDN.
-const COVER_PROXY_HOSTS = ['.ytimg.com', '.ggpht.com', '.scdn.co', '.spotifycdn.com', '.rjassets.com'];
+const COVER_PROXY_HOSTS = [
+  '.ytimg.com', '.ggpht.com', '.scdn.co', '.spotifycdn.com', '.rjassets.com',
+  // Audius content nodes and album-art CDNs are frequently unreachable from
+  // Iranian egress even when the metadata API answers. The EU relay validates
+  // every public destination and byte budget, so use it as a safe fallback.
+  '.figment.io', '.audiusindex.org', '.staked.cloud', '.monophonic.digital',
+  '.dzcdn.net', '.mzstatic.com',
+];
 const coverProxyCache = new Map<string, string>();
 
 function needsCoverRelay(hostname: string): boolean {
   const h = hostname.toLowerCase();
   return COVER_PROXY_HOSTS.some((s) => h.endsWith(s) || h === s.slice(1));
+}
+
+/**
+ * Public image proxy used when the EU relay is absent or unreachable. The
+ * service runs outside Iran so it can reach CDNs blocked from our egress, and
+ * our own mirror still validates content-type/size and stores a local copy.
+ */
+export function weservCoverUrl(remoteUrl: string): string {
+  const stripped = remoteUrl.replace(/^https?:\/\//i, '');
+  return `https://images.weserv.nl/?url=${encodeURIComponent(stripped)}`;
+}
+
+async function fetchCoverViaWeserv(remoteUrl: string, timeoutMs: number): Promise<Response | null> {
+  try {
+    const res = await safeFetch(weservCoverUrl(remoteUrl), {
+      maxResponseBytes: MAX_COVER_BYTES,
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JamioCoverMirror/1.0' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return withByteBudget(res, MAX_COVER_BYTES);
+  } catch {
+    return null;
+  }
 }
 
 async function fetchCoverViaRelay(remoteUrl: string, timeoutMs: number): Promise<Response | null> {
@@ -109,12 +141,20 @@ export async function mirrorCover(remoteUrl: string, timeoutMs = 20_000): Promis
 
   let res: Response | null = null;
   let finalUrl = parsedInitial.toString();
+  const relayConfigured = Boolean(process.env.EU_RELAY_URL?.trim() && process.env.EU_RELAY_SECRET?.trim());
   if (needsCoverRelay(parsedInitial.hostname)) {
-    res = await fetchCoverViaRelay(finalUrl, timeoutMs);
-  }
-  if (!res || !res.ok) {
-    await res?.body?.cancel().catch(() => undefined);
-    res = null;
+    // These hosts have no usable route from the API VPS. Prefer the EU relay
+    // when configured, then fall back to the public weserv image proxy so
+    // covers keep working with no EU server at all.
+    if (relayConfigured) {
+      res = await fetchCoverViaRelay(finalUrl, timeoutMs);
+      if (!res || !res.ok) {
+        await res?.body?.cancel().catch(() => undefined);
+        res = null;
+      }
+    }
+    if (!res) res = await fetchCoverViaWeserv(finalUrl, timeoutMs);
+  } else {
     let current = await assertPublicUrl(remoteUrl).catch(() => null);
     if (!current) return null;
     for (let hop = 0; hop <= 3; hop += 1) {
@@ -140,9 +180,13 @@ export async function mirrorCover(remoteUrl: string, timeoutMs = 20_000): Promis
       break;
     }
     if (current) finalUrl = current.toString();
-    if ((!res || !res.ok) && !needsCoverRelay(parsedInitial.hostname)) {
+    if (!res || !res.ok) {
       await res?.body?.cancel().catch(() => undefined);
-      res = await fetchCoverViaRelay(finalUrl, timeoutMs);
+      res = relayConfigured ? await fetchCoverViaRelay(finalUrl, timeoutMs) : null;
+      if (!res || !res.ok) {
+        await res?.body?.cancel().catch(() => undefined);
+        res = await fetchCoverViaWeserv(finalUrl, timeoutMs);
+      }
     }
   }
   if (!res || !res.ok) {
@@ -190,7 +234,7 @@ export async function resolveAndMirrorCover(
   title: string,
   timeoutMs = 6000,
 ): Promise<string | null> {
-  if (rawCoverUrl && isLocalCover(rawCoverUrl)) return rawCoverUrl;
+  if (rawCoverUrl && isLocalCover(rawCoverUrl) && existsSync(path.join(COVER_DIR, path.basename(rawCoverUrl)))) return rawCoverUrl;
   if (rawCoverUrl && /^https?:\/\//i.test(rawCoverUrl.trim())) {
     const direct = await mirrorCover(rawCoverUrl.trim(), timeoutMs).catch(() => null);
     if (direct) return direct.url;
@@ -263,12 +307,23 @@ export async function pruneCoverStore(maxBytes = coverStoreBudgetBytes()): Promi
     );
     let total = entries.reduce((sum, e) => sum + (e?.size ?? 0), 0);
     if (total <= maxBytes) return 0;
+    // Fail closed on DB failure: a disk budget never authorizes deleting durable art.
+    const refs = await Promise.all([
+      prisma.track.findMany({ where: { coverUrl: { startsWith: '/api/v1/covers/' } }, select: { coverUrl: true } }),
+      prisma.artist.findMany({ select: { avatarUrl: true, bannerUrl: true } }),
+      prisma.podcastShow.findMany({ where: { coverUrl: { startsWith: '/api/v1/covers/' } }, select: { coverUrl: true } }),
+      prisma.podcastEpisode.findMany({ where: { coverUrl: { startsWith: '/api/v1/covers/' } }, select: { coverUrl: true } }),
+      prisma.playlist.findMany({ where: { coverUrl: { startsWith: '/api/v1/covers/' } }, select: { coverUrl: true } }),
+    ]);
+    const referenced = new Set(refs.flat().flatMap((row) => Object.values(row).filter((v): v is string => typeof v === 'string')).map((url) => path.basename(url)));
     let removed = 0;
     const sorted = entries
       .filter((e): e is { path: string; size: number; at: number } => e !== null)
       .sort((a, b) => a.at - b.at);
     for (const entry of sorted) {
       if (total <= maxBytes) break;
+      // A fresh mirror can be committed to the DB just after this reference snapshot.
+      if (referenced.has(path.basename(entry.path)) || Date.now() - entry.at < 24 * 3600_000) continue;
       await unlink(entry.path).catch(() => undefined);
       total -= entry.size;
       removed += 1;
@@ -353,7 +408,22 @@ export async function registerCoverRoutes(app: FastifyInstance): Promise<void> {
         .header('Cache-Control', cacheControl)
         .send(createReadStream(full));
     } catch {
-      return reply.code(404).send({ error: 'not found' });
+      // A lost mirror file must not turn every catalogue card into a broken
+      // image. Serve a valid, short-lived tile; if an operator restores or
+      // re-mirrors the real file, the next refresh picks up the actual image.
+      const png = fallbackCoverPng(name);
+      const etag = `"fallback-${name.slice(0, 24)}"`;
+      const cacheControl = 'public, max-age=300';
+      if (ifNoneMatchMatches(req.headers['if-none-match'], etag)) {
+        return reply.code(304).header('ETag', etag).header('Cache-Control', cacheControl).send();
+      }
+      return reply
+        .code(200)
+        .header('Content-Type', 'image/png')
+        .header('Content-Length', png.length)
+        .header('ETag', etag)
+        .header('Cache-Control', cacheControl)
+        .send(png);
     }
   });
 }

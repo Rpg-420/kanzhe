@@ -9,6 +9,13 @@
  */
 import type { CSSProperties } from 'react';
 
+/**
+ * The transitions below are decoration. Web surfaces honour motion sensitivity
+ * through `@media (prefers-reduced-motion: reduce)` in globals.css; this query
+ * is exported for callers that must check the same preference in JavaScript.
+ */
+export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
 /** Centered reading column for a whole page. */
 export const pageWrap: CSSProperties = {
   maxWidth: 1020,

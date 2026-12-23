@@ -15,7 +15,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '../ui/Icon';
 import { apiUrl } from '../config';
 import { directionStyle, useAppLang } from '../i18n';
 import { normalizePersian, toPersianDigits } from '../persian';

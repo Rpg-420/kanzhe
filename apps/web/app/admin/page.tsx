@@ -32,12 +32,19 @@ interface SystemHealth {
   };
 }
 
-/** Human size in Persian words and Persian digits, so it reads as a sentence. */
-const sizeWords = (n: number): { value: number; unit: string } => {
-  const units = ['بایت', 'کیلوبایت', 'مگابایت', 'گیگابایت', 'ترابایت'];
-  if (!n) return { value: 0, unit: units[0]! };
-  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
-  return { value: n / 1024 ** i, unit: units[i]! };
+const SIZE_UNIT_KEYS = [
+  'adminSizeUnitBytes',
+  'adminSizeUnitKB',
+  'adminSizeUnitMB',
+  'adminSizeUnitGB',
+  'adminSizeUnitTB',
+] as const;
+
+/** Human-readable size in the active locale's units. */
+const sizeWords = (n: number, tr: ReturnType<typeof useLocale>['t']): { value: number; unit: string } => {
+  if (!n) return { value: 0, unit: tr(SIZE_UNIT_KEYS[0]) };
+  const i = Math.min(SIZE_UNIT_KEYS.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  return { value: n / 1024 ** i, unit: tr(SIZE_UNIT_KEYS[i]!) };
 };
 
 export default function AdminOverviewPage() {
@@ -73,11 +80,11 @@ export default function AdminOverviewPage() {
 
   const health = sysHealth.data;
   const attention = [
-    { show: canRead('jobs'), action: 'جاب‌های ناموفق را بررسی کن', count: failedJobs, href: '/admin/jobs' },
-    { show: canRead('downloads'), action: 'دانلودهای ناموفق را دوباره بفرست', count: failedDownloads, href: '/admin/downloads' },
-    { show: canRead('webhooks'), action: 'تحویل‌های مردهٔ وبهوک را تلاش مجدد کن', count: failedDeliveries, href: '/admin/webhooks' },
-    { show: canRead('tracks'), action: 'ترک‌های قرنطینه را بازبینی کن', count: quarantined, href: '/admin/tracks' },
-    { show: canRead('tracks'), action: 'خوشه‌های تکراری را ادغام کن', count: duplicateClusters, href: '/admin/duplicates' },
+    { show: canRead('jobs'), action: tr('adminAttentionJobAction'), count: failedJobs, href: '/admin/jobs' },
+    { show: canRead('downloads'), action: tr('adminAttentionDownloadAction'), count: failedDownloads, href: '/admin/downloads' },
+    { show: canRead('webhooks'), action: tr('adminAttentionDeliveryAction'), count: failedDeliveries, href: '/admin/webhooks' },
+    { show: canRead('tracks'), action: tr('adminAttentionQuarantineAction'), count: quarantined, href: '/admin/tracks' },
+    { show: canRead('tracks'), action: tr('adminAttentionDuplicateAction'), count: duplicateClusters, href: '/admin/duplicates' },
   ].filter((i) => i.show && i.count > 0);
   const attentionTotal = attention.reduce((n, i) => n + i.count, 0);
 
@@ -91,7 +98,7 @@ export default function AdminOverviewPage() {
       ? await api.get<{ checked?: number; broken?: Array<unknown>; scanned?: number; updated?: number }>(path)
       : await api.post<{ checked?: number; broken?: Array<unknown>; scanned?: number; updated?: number }>(path);
     setHealthBusy(false);
-    setHealthMsg(res.ok && res.data ? ok(res.data) : res.error ?? 'خطا');
+    setHealthMsg(res.ok && res.data ? ok(res.data) : res.error ?? tr('error'));
   };
 
   return (
@@ -99,7 +106,7 @@ export default function AdminOverviewPage() {
       {!hasAnyAccess && (
         <EmptyState
           title={tr('errForbidden')}
-          hint="هیچ‌یک از بخش‌های این داشبورد برای نقش تو قابل خواندن نیست؛ از منوی کناری بخشی را که به آن دسترسی داری باز کن."
+          hint={tr('adminNoDashboardAccess')}
         />
       )}
 
@@ -121,24 +128,24 @@ export default function AdminOverviewPage() {
         <>
           <div className="adm-kpis">
             <Kpi
-              label="نیاز به توجه"
+              label={tr('adminAttentionLabel')}
               value={num(attentionTotal)}
-              hint={attentionTotal === 0 ? tr('adminAttentionClear') : 'مورد باز'}
+              hint={attentionTotal === 0 ? tr('adminAttentionClear') : tr('adminOpenItems', { n: num(attentionTotal) })}
               tone={attentionTotal === 0 ? 'ok' : 'warn'}
             />
             {canTracks && (
               <>
-                <Kpi label="ترک در حبس" value={num(quarantined)} href="/admin/tracks"
-                  hint={quarantined ? 'فایل خراب یا حذف‌شده' : 'همه قابل پخش‌اند'}
+                <Kpi label={tr('adminKpiQuarantined')} value={num(quarantined)} href="/admin/tracks"
+                  hint={quarantined ? tr('adminKpiQuarantinedBroken') : tr('adminKpiQuarantinedAllPlayable')}
                   tone={quarantined ? 'warn' : 'ok'} />
-                <Kpi label="خوشه‌های تکراری" value={num(duplicateClusters)} href="/admin/duplicates"
-                  hint={duplicateClusters ? 'آمادهٔ ادغام' : 'تکراری‌ای نیست'}
+                <Kpi label={tr('adminKpiDuplicateClusters')} value={num(duplicateClusters)} href="/admin/duplicates"
+                  hint={duplicateClusters ? tr('adminKpiDuplicateReady') : tr('adminKpiDuplicateNone')}
                   tone={duplicateClusters ? 'warn' : 'ok'} />
               </>
             )}
             {canJobs && (
               <Kpi
-                label="جاب‌های ناموفق"
+                label={tr('adminKpiFailedJobs')}
                 value={num(failedJobs)}
                 tone={failedJobs ? 'bad' : 'ok'}
                 href="/admin/jobs"
@@ -147,11 +154,11 @@ export default function AdminOverviewPage() {
           </div>
 
           <AdminSection
-            title="قدم بعدی"
+            title={tr('adminNextStepTitle')}
             actions={<span className="adm-hint">{tr('adminNeedsAttention', { n: num(attentionTotal) })}</span>}
           >
             {attention.length === 0 ? (
-              <EmptyState title={tr('adminAttentionClear')} hint="هیچ لجر باز یا خطایی ثبت نشده است." />
+              <EmptyState title={tr('adminAttentionClear')} hint={tr('adminNoOpenLedgers')} />
             ) : (
               <ul className="adm-list">
                 {attention.map((item) => (
@@ -173,8 +180,8 @@ export default function AdminOverviewPage() {
 
       {health && (
         <AdminSection
-          title="وضعیت سیستم و وابستگی‌ها"
-          actions={<Badge tone={health.db.ok ? 'ok' : 'bad'}>{health.db.ok ? 'سالم' : 'قطع'}</Badge>}
+          title={tr('adminSystemStatusTitle')}
+          actions={<Badge tone={health.db.ok ? 'ok' : 'bad'}>{health.db.ok ? tr('adminDbHealthy') : tr('adminDbDown')}</Badge>}
         >
           <div className="adm-kpis" style={{ marginBottom: 14 }}>
             <div className="adm-kpi">
@@ -183,7 +190,7 @@ export default function AdminOverviewPage() {
                 className="adm-kpi-value"
                 style={{ fontSize: 18, color: health.db.ok ? 'var(--accent)' : 'var(--danger-fg)' }}
               >
-                {health.db.ok ? `سالم · ${num(health.db.latencyMs)}ms` : 'قطع'}
+                {health.db.ok ? tr('adminDbHealthyLatency', { ms: num(health.db.latencyMs) }) : tr('adminDbDown')}
               </span>
             </div>
             <div className="adm-kpi">
@@ -198,22 +205,22 @@ export default function AdminOverviewPage() {
               </span>
             </div>
             <div className="adm-kpi">
-              <span className="adm-kpi-label">حافظه API</span>
+              <span className="adm-kpi-label">{tr('adminApiMemory')}</span>
               <span className="adm-kpi-value" dir="ltr" style={{ fontSize: 18, textAlign: 'start' }}>
                 {num(health.process.memoryRssMb)} MB
               </span>
               <span className="adm-kpi-hint adm-mono" dir="ltr">{health.process.nodeVersion}</span>
             </div>
             <div className="adm-kpi">
-              <span className="adm-kpi-label">آرشیو روی دیسک</span>
+              <span className="adm-kpi-label">{tr('adminDiskArchive')}</span>
               <span className="adm-kpi-value" style={{ fontSize: 15 }}>
-                {num(health.storage.imports.files)} فایل
+                {tr('adminFileCount', { n: num(health.storage.imports.files) })}
                 {' · '}
-                {num(Number(sizeWords(health.storage.imports.bytes).value.toFixed(1)))}{' '}
-                {sizeWords(health.storage.imports.bytes).unit}
+                {num(Number(sizeWords(health.storage.imports.bytes, tr).value.toFixed(1)))}{' '}
+                {sizeWords(health.storage.imports.bytes, tr).unit}
               </span>
               <span className="adm-kpi-hint">
-                قرنطینه: {num(health.storage.quarantine.files)} فایل · کارائوکه: {num(health.storage.karaoke.files)} فایل
+                {tr('adminDiskQuarantineKaraoke', { q: num(health.storage.quarantine.files), k: num(health.storage.karaoke.files) })}
               </span>
             </div>
           </div>
@@ -226,9 +233,9 @@ export default function AdminOverviewPage() {
                 data-busy={healthBusy}
                 disabled={healthBusy}
                 onClick={() => runHealthAction('/admin/health/broken-links', 'GET', (d) =>
-                  `اسکن ${num(d.checked ?? 0)} ترک: ${num(d.broken?.length ?? 0)} لینک خراب`)}
+                  tr('adminBrokenLinksScanDone', { checked: num(d.checked ?? 0), broken: num(d.broken?.length ?? 0) }))}
               >
-                <IconStethoscope size={15} /> اسکن لینک‌های خراب
+                <IconStethoscope size={15} /> {tr('adminScanBrokenLinks')}
               </button>
             )}
             {canSourcesWrite && (
@@ -238,9 +245,9 @@ export default function AdminOverviewPage() {
                 data-busy={healthBusy}
                 disabled={healthBusy}
                 onClick={() => runHealthAction('/admin/health/enrich-covers', 'POST', (d) =>
-                  `کاور HD: ${num(d.updated ?? 0)} از ${num(d.scanned ?? 0)} ترک`)}
+                  tr('adminCoversHdDone', { updated: num(d.updated ?? 0), scanned: num(d.scanned ?? 0) }))}
               >
-                <IconImage size={15} /> تکمیل کاورهای HD
+                <IconImage size={15} /> {tr('adminFillHdCovers')}
               </button>
             )}
             {healthMsg && <span className="adm-hint" role="status">{healthMsg}</span>}

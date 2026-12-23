@@ -2,9 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import type { Track } from '@prisma/client';
 import crypto from 'node:crypto';
 import { prisma } from './db';
+import { hotUrlForObject } from './storage/serve';
 import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions, revokeApiKeys } from './auth';
 import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT , why } from './lib';
-import { normalizeFa, buildTrackSearchText, foldConsonants, trackSearchArms, rankSearchResults } from './lib/search-core';
+import { normalizeFa, buildTrackSearchText, foldConsonants, trackSearchArms, wordFoldArm, rankSearchResults } from './lib/search-core';
 import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
 import { warmDirectAudioCache } from './audio-cache';
@@ -16,10 +17,9 @@ import { canEditPlaylist, canManagePlaylist, isMemberRole, playlistRole } from '
 import { requirePermission, hasPersonalAccess, hasPersonalWrite, ADMIN_MODULES, can } from './acl';
 import { enqueueScrobble } from './lastfm';
 import { buildM3U, jalaliYearOfTehran, jalaliYearStartUtc } from '@jamiomusic/core';
-import { verifyTotp } from './totp';
+import { consumeTotp } from './step-up';
 import { suggestCorrection } from './search-suggest';
 import { safeRequestOrigin } from './lib/origin';
-import { openSecretSafe } from './lib/secrets';
 
 /**
  * Single-flight for waveform cache misses. A public cache miss otherwise downloads
@@ -190,24 +190,11 @@ export async function registerRoutes(app: FastifyInstance) {
       const uExists = await prisma.user.findUnique({ where: { username: rawUsername } });
       if (uExists) return reply.code(409).send({ error: 'این نام کاربری قبلاً انتخاب شده است.' });
     }
-    // ADMIN_BOOTSTRAP_EMAIL pins the owner account. Falling back to "first
-    // registrant wins" keeps a local `docker compose up` usable, but on a public
-    // host it hands superadmin to whoever finds the server first — warn loudly.
-    const bootstrapEmail = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
-    // The count() and the create used to run as separate statements, so two
-    // simultaneous first registrations both saw an empty table and BOTH became
-    // superadmin. Serializable isolation 500'd under a 4-way race in testing
-    // (the abort surfaced as a generic transaction error), so the registrations
-    // are serialized with a Postgres transaction-scoped advisory lock instead:
-    // whichever session takes the lock first sees the truly-empty table; the
-    // rest then see it non-empty and become plain users. Exactly one wins.
+    // Claimed email and first-registration races never confer operator privileges.
+    // Provision initial administrators through the local operator seed command.
     const user = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(74291)`;
-      const isFirst = (await tx.user.count()) === 0;
-      const role = bootstrapEmail ? (normalizedEmail === bootstrapEmail ? 'superadmin' : 'user') : isFirst ? 'superadmin' : 'user';
-      if (!bootstrapEmail && isFirst) {
-        console.warn('[auth] ADMIN_BOOTSTRAP_EMAIL is not set — the first registered account became superadmin.');
-      }
+      const role = 'user';
       return tx.user.create({
         data: {
           email: normalizedEmail,
@@ -263,7 +250,7 @@ export async function registerRoutes(app: FastifyInstance) {
       if (!code) {
         return reply.code(401).send({ error: 'کد تأیید دو مرحله‌ای لازم است.', totpRequired: true });
       }
-      if (!user.totpSecret || !verifyTotp(code, openSecretSafe(user.totpSecret) ?? '')) {
+      if (!(await consumeTotp(user.id, code, user))) {
         return reply.code(401).send({ error: 'کد تأیید دو مرحله‌ای نادرست است.', totpRequired: true });
       }
     }
@@ -343,6 +330,7 @@ export async function registerRoutes(app: FastifyInstance) {
   app.post('/api/v1/auth/logout-all', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    if (user.kind !== 'session') return reply.code(403).send({ error: 'interactive_session_required' });
     const revoked = await revokeAllSessions(user.id);
     return { ok: true, revokedSessions: revoked };
   });
@@ -474,6 +462,16 @@ export async function registerRoutes(app: FastifyInstance) {
       searchArms = or;
       total = await prisma.track.count({ where: { hiddenFromPublic: false, OR: or } });
     }
+    // Last-resort tier for Finglish/compound names: whole-query skeleton fails
+    // when words are split differently or one vowel/consonant is doubled wrong.
+    // Require every word's consonant fold instead of the full query run.
+    if (total === 0) {
+      const wordArm = wordFoldArm(raw);
+      if (wordArm) {
+        searchArms = [...or, wordArm];
+        total = await prisma.track.count({ where: { hiddenFromPublic: false, OR: searchArms } });
+      }
+    }
     const rows = total > 0
       ? await prisma.track.findMany({
           where: { hiddenFromPublic: false, OR: searchArms },
@@ -522,7 +520,29 @@ export async function registerRoutes(app: FastifyInstance) {
     const { slug } = req.params as { slug: string };
     const track = await prisma.track.findFirst({
       where: { slug, hiddenFromPublic: false },
-      include: { artist: { select: { id: true, name: true, slug: true, avatarUrl: true } } },
+      include: {
+        artist: { select: { id: true, name: true, slug: true, avatarUrl: true } },
+        mediaObject: {
+          select: {
+            replicas: {
+              where: { status: 'READY', backend: 'ftp-hot' },
+              select: { key: true },
+              orderBy: { verifiedAt: 'desc' },
+              take: 1,
+            },
+          },
+        },
+        coverMediaObject: {
+          select: {
+            replicas: {
+              where: { status: 'READY', backend: 'ftp-hot' },
+              select: { key: true },
+              orderBy: { verifiedAt: 'desc' },
+              take: 1,
+            },
+          },
+        },
+      },
     });
     if (!track) return reply.code(404).send({ error: 'not found' });
     return { track: publicTrack(track) };
@@ -534,7 +554,29 @@ export async function registerRoutes(app: FastifyInstance) {
     // the slug route and every list go through publicTracks, this one did not.
     const track = await prisma.track.findFirst({
       where: { id, hiddenFromPublic: false },
-      include: { artist: { select: { id: true, name: true, slug: true, avatarUrl: true } } },
+      include: {
+        artist: { select: { id: true, name: true, slug: true, avatarUrl: true } },
+        mediaObject: {
+          select: {
+            replicas: {
+              where: { status: 'READY', backend: 'ftp-hot' },
+              select: { key: true },
+              orderBy: { verifiedAt: 'desc' },
+              take: 1,
+            },
+          },
+        },
+        coverMediaObject: {
+          select: {
+            replicas: {
+              where: { status: 'READY', backend: 'ftp-hot' },
+              select: { key: true },
+              orderBy: { verifiedAt: 'desc' },
+              take: 1,
+            },
+          },
+        },
+      },
     });
     if (!track) return reply.code(404).send({ error: 'not found' });
     return { track: publicTrack(track) };
@@ -689,7 +731,8 @@ export async function registerRoutes(app: FastifyInstance) {
     config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
   }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const user = await userFromRequest(req);
+    const principal = await userFromRequest(req);
+    const user = principal && hasPersonalWrite(principal) ? principal : null;
     const track = await prisma.track.findUnique({
       where: { id },
       select: { id: true, title: true, artistName: true, albumTitle: true, duration: true },
@@ -1924,6 +1967,7 @@ async function artistAlbums(artistId: string) {
   app.put('/api/v1/handoff', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthorized' });
+    if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'personal_write_required' });
     const body = (req.body ?? {}) as { trackId?: unknown; positionSec?: unknown; deviceName?: unknown };
     const trackId = typeof body.trackId === 'string' ? body.trackId.trim().slice(0, 100) : '';
     if (!trackId) return reply.code(400).send({ error: 'trackId required' });
@@ -1946,6 +1990,7 @@ async function artistAlbums(artistId: string) {
   app.get('/api/v1/handoff', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthorized' });
+    if (!hasPersonalAccess(user)) return reply.code(403).send({ error: 'personal_read_required' });
     const entry = handoffStateMap.get(user.id);
     if (!entry || Date.now() - entry.updatedAt > HANDOFF_TTL_MS) {
       if (entry) handoffStateMap.delete(user.id);
@@ -1980,9 +2025,15 @@ async function artistAlbums(artistId: string) {
     const { quality = '' } = (req.query ?? {}) as { quality?: string };
     const track = await prisma.track.findFirst({
       where: { id, hiddenFromPublic: false },
-      select: { id: true, streamUrl: true },
+      select: { id: true, streamUrl: true, mediaObjectId: true },
     });
     if (!track?.streamUrl) return { ok: false, warmed: false };
+    // A track with a READY Hot replica is served directly from Hot/CDN: warming
+    // it into the origin disk cache would pull audio bytes through this server
+    // for no reason (and the origin cache is not part of that path anymore).
+    if (track.mediaObjectId && (await hotUrlForObject(track.mediaObjectId))) {
+      return { ok: true, warmed: false, skipped: 'hot' };
+    }
     // A resolver row (Spotify / YouTube / Deezer / iTunes imports) has no file to
     // download: its audio only exists after the resolver runs. Hitting the
     // resolver here — on our own origin, for 64 KB — makes it persist the
