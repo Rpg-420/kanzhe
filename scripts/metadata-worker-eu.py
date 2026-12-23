@@ -4,7 +4,7 @@
 Runs on the EU relay; talks only tiny JSON to the Iran API and uploads cover
 images straight to Hot FTP. MusicBrainz is rate-limited to 1 request/second.
 """
-import argparse, hashlib, json, os, subprocess, tempfile, time, urllib.request, urllib.parse
+import argparse, hashlib, json, os, re, subprocess, tempfile, time, urllib.request, urllib.parse
 
 def load_env(path):
     out = {}
@@ -146,7 +146,10 @@ def process_track(env, env_path, t, state):
             data, _ = http_get(url); j = json.loads(data); res = (j.get("results") or [{}])[0]
             genres = res.get("genre") or []; styles = res.get("style") or []
             genre = (genres[0] if genres else (styles[0] if styles else ""))
-            if genre:
+            rtitle = str(res.get("title") or "").lower()
+            tokens = [w for w in re.split(r"\W+", (artist + " " + title).lower()) if len(w) >= 3][:6]
+            relevant = bool(tokens) and any(tok in rtitle for tok in tokens)
+            if genre and relevant:
                 api(env, "POST", "/api/v1/internal/metadata/apply", {"trackId": t["id"], "genre": genre})
                 result["fields"].append("genre")
         except Exception as e:

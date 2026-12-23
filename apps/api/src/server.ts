@@ -25,6 +25,7 @@ import { registerTrackCreditRoutes } from './track-credits';
 import { registerP5ExtrasRoutes } from './p5-extras';
 import { registerSocialRailsRoutes } from './social-rails';
 import { registerGamesRoutes } from './games';
+import { registerAudioFeatureRoutes } from './audio-features';
 import { why } from './lib';
 import { registerStreamRoutes, streamStats } from './stream';
 import { prisma } from './db';
@@ -356,6 +357,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerP5ExtrasRoutes(app);
   await registerSocialRailsRoutes(app);
   await registerGamesRoutes(app);
+  await registerAudioFeatureRoutes(app);
   await registerStreamRoutes(app);
   await registerCoverRoutes(app);
   await registerAdminRoutes(app);

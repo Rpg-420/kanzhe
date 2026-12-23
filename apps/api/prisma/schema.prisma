@@ -197,6 +197,11 @@ model Track {
    * ReplayGain track peak (0–1+); guards the gain against clipping.
    */
   peak              Float?
+  /// Audio intelligence (off-Iran worker): BPM, dominant key, energy 0..1.
+  bpm            Int?
+  musicalKey     String?
+  energy         Float?
+  audioCheckedAt DateTime?
   /**
    * Cached waveform: an array of 0–100 integers, one per seek-bar column.
    * null = not computed yet (a missing waveform is never faked as a flat line).
