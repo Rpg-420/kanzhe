@@ -18,6 +18,13 @@ export default async function manifest(): Promise<MetadataRoute.Manifest> {
     display: 'standalone',
     background_color: '#0b0d10',
     theme_color: '#0b0d10',
+    // PWA share target: share a link/title from another app -> song request page.
+    share_target: {
+      action: '/requests',
+      method: 'GET',
+      enctype: 'application/x-www-form-urlencoded',
+      params: { title: 'title', text: 'text', url: 'url' },
+    } as unknown as NonNullable<MetadataRoute.Manifest['share_target']>,
     lang: localeTag(locale),
     dir: dir(locale),
     icons: [

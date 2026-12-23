@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '../api';
 
@@ -12,6 +12,14 @@ export default function RequestsPage() {
   const [title, setTitle] = useState(''); const [artist, setArtist] = useState('');
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState('');
   const [req, setReq] = useState<Req | null>(null);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const raw = (q.get('title') || q.get('text') || '').trim();
+    if (!raw) return;
+    const parts = raw.split(/\s+[-–—]\s+/);
+    if (parts.length > 1) { setArtist(parts[0].trim()); setTitle(parts.slice(1).join(' - ').trim()); }
+    else setTitle(raw.slice(0, 200));
+  }, []);
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setMsg(''); setBusy(true);
     const out = await api.post<{ request: Req; alreadyInArchive?: boolean }>('/requests', { title, artist });

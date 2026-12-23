@@ -1753,7 +1753,7 @@ async function artistAlbums(artistId: string) {
     schema: {
       querystring: {
         type: 'object',
-        properties: { format: { type: 'string', enum: ['m3u', 'json'] } },
+        properties: { format: { type: 'string', enum: ['m3u', 'json', 'xspf'] } },
       },
     },
   }, async (req, reply) => {
@@ -1783,8 +1783,15 @@ async function artistAlbums(artistId: string) {
         streamUrl: /^https?:\/\//i.test(item.track.streamUrl) ? item.track.streamUrl : `${origin}${item.track.streamUrl}`,
       }));
     const safeName = playlist.title.replace(/[\\/:*?"<>|\r\n]+/g, '').trim().slice(0, 60) || 'playlist';
-    const ext = format === 'json' ? 'json' : 'm3u';
+    const ext = format === 'json' ? 'json' : format === 'xspf' ? 'xspf' : 'm3u';
     const disposition = `attachment; filename="playlist.${ext}"; filename*=UTF-8''${encodeURIComponent(`${safeName}.${ext}`)}`;
+    if (format === 'xspf') {
+      const eq = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const xml = ['<?xml version="1.0" encoding="UTF-8"?>', '<playlist version="1" xmlns="http://xspf.org/ns/0/">', `<title>${eq(playlist.title)}</title>`, '<trackList>',
+        ...entries.map((e) => `<track><location>${eq(e.streamUrl)}</location><title>${eq(e.title)}</title><creator>${eq(e.artistName)}</creator><duration>${Math.round((e.duration || 0) * 1000)}</duration></track>`),
+        '</trackList></playlist>'].join('\n');
+      return reply.type('application/xspf+xml; charset=utf-8').header('Content-Disposition', disposition).send(xml);
+    }
     if (format === 'json') {
       return reply
         .type('application/json; charset=utf-8')
