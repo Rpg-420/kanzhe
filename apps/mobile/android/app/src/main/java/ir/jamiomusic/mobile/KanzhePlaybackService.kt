@@ -13,11 +13,17 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import org.json.JSONObject
 
 /**
  * The audio engine that outlives the UI.
@@ -29,21 +35,72 @@ import androidx.media3.session.MediaSessionService
  * `dumpsys audio` showed no player for our uid.
  *
  * A `MediaSessionService` owns an ExoPlayer in the *service*, not the Activity.
- * Android keeps it (and the media notification) alive across a task removal, a
- * screen lock and even a low-memory process reclaim, so the stream simply keeps
- * running. Controls (notification, lock screen, headset buttons) talk to the same
+ * Android can keep it (and the media notification) alive across task removal and
+ * screen lock. Process death still requires a durable restoration implementation.
+ * Controls (notification, lock screen, headset buttons) talk to the same
  * session.
  *
  * The service is driven by intents so the JS bridge never has to hold a binding:
  * ACTION_PLAY carries the resolved URL and metadata, the rest are transport
  * commands. `KanzhePlayer` (Kotlin) is the single entry point the RN module calls.
  */
-class KanzhePlaybackService : MediaSessionService() {
+class KanzhePlaybackService : MediaLibraryService() {
 
   private var player: ExoPlayer? = null
-  private var session: MediaSession? = null
+
+  // Native sleep timer: owned by the service so it fires while the JS runtime is
+  // suspended or the app is swiped away. The deadline is persisted so a service
+  // restart restores the pending timer instead of losing it.
+  private val sleepHandler = Handler(Looper.getMainLooper())
+  private var sleepRunnable: Runnable? = null
+  private var sleepDeadline = 0L
+  private val audioPrefs by lazy { getSharedPreferences("kanzhe_audio", MODE_PRIVATE) }
+  private var session: MediaLibrarySession? = null
   private var equalizer: Equalizer? = null
   private var equalizerSessionId = 0
+  @Volatile private var requestCredentials = Pair("", emptyMap<String, String>())
+  private var queueDefinition = ""
+  private var queueRaw = ""
+  private var lastPersistAt = 0L
+  private var stopAfterTriggered = false
+
+  /** Persist the live queue/current row in app-private storage for process-death recovery. */
+  private fun persistQueueState() {
+    val p = player ?: return
+    val raw = queueRaw
+    if (raw.isEmpty()) return
+    val trackId = p.currentMediaItem?.mediaId ?: lastTrackId ?: ""
+    audioPrefs.edit()
+      .putString(KEY_QUEUE_RAW, raw)
+      .putString(KEY_QUEUE_TRACK, trackId)
+      .putLong(KEY_QUEUE_POS, p.currentPosition.coerceAtLeast(0L))
+      .putBoolean(KEY_QUEUE_PLAYING, p.playWhenReady)
+      .apply()
+  }
+
+  private fun clearPersistedQueue() {
+    queueRaw = ""
+    audioPrefs.edit()
+      .remove(KEY_QUEUE_RAW)
+      .remove(KEY_QUEUE_TRACK)
+      .remove(KEY_QUEUE_POS)
+      .remove(KEY_QUEUE_PLAYING)
+      .apply()
+  }
+
+  private fun restorePersistedQueue(): Boolean {
+    val raw = audioPrefs.getString(KEY_QUEUE_RAW, null) ?: return false
+    if (raw.isBlank()) return false
+    val trackId = audioPrefs.getString(KEY_QUEUE_TRACK, null)
+    val position = audioPrefs.getLong(KEY_QUEUE_POS, 0L)
+    val playing = audioPrefs.getBoolean(KEY_QUEUE_PLAYING, false)
+    return runCatching {
+      applyQueue(raw, true, position, playing, trackId)
+    }.getOrElse { e ->
+      Log.w(TAG, "Persisted queue restore failed: ${e.message}")
+      false
+    }
+  }
 
   /**
    * The player's own audio session, created on demand.
@@ -80,9 +137,7 @@ class KanzhePlaybackService : MediaSessionService() {
     // cold origin is not much faster; media3's default 8 s read timeout turns
     // that wait into a source error. This is a background streamer, not an
     // interactive request, so it waits like a download would instead of giving up.
-    val http = DefaultHttpDataSource.Factory()
-      .setConnectTimeoutMs(15_000)
-      .setReadTimeoutMs(30_000)
+    val http = DataSource.Factory { OriginScopedDataSource { requestCredentials } }
     val mediaSourceFactory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
     val exo = ExoPlayer.Builder(this, mediaSourceFactory).build().apply {
       setAudioAttributes(
@@ -96,24 +151,86 @@ class KanzhePlaybackService : MediaSessionService() {
       setHandleAudioBecomingNoisy(true)
     }
     player = exo
+    val savedSleep = audioPrefs.getLong(KEY_SLEEP_AT, 0L)
+    if (savedSleep > 0L) {
+      val remaining = savedSleep - android.os.SystemClock.elapsedRealtime()
+      if (remaining > 0L) {
+        sleepDeadline = savedSleep
+        scheduleSleep(remaining)
+      } else {
+        audioPrefs.edit().remove(KEY_SLEEP_AT).apply()
+      }
+    }
+    exo.addListener(object : Player.Listener {
+      override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        lastTrackId = mediaItem?.mediaId
+        persistQueueState()
+      }
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+          stopAfterTriggered = true
+          exo.setPauseAtEndOfMediaItems(false)
+        }
+        persistQueueState()
+      }
+    })
     // The service must stay exported for the system's media controllers
     // (notification, bluetooth, lockscreen, Assistant), which also lets ANY
     // installed app bind and drive playback. The callback closes that gap: only
     // trusted controllers, the system UI, bluetooth and our own package connect.
-    val callback = object : MediaSession.Callback {
+    val callback = object : MediaLibrarySession.Callback {
       override fun onConnect(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,
       ): MediaSession.ConnectionResult {
         val pkg = controller.packageName
+        // Android Auto / Assistant / system media controllers arrive as trusted
+        // or as these packages; keep the allow-list for everything else.
         val allowed = controller.isTrusted || pkg == packageName ||
           pkg == "com.android.systemui" || pkg == "android" ||
-          pkg == "com.google.android.bluetooth"
+          pkg == "com.google.android.bluetooth" || pkg.startsWith("com.google.android.projection") ||
+          pkg == "com.google.android.gms"
         return if (allowed) super.onConnect(session, controller) else MediaSession.ConnectionResult.reject()
       }
+
+      override fun onGetLibraryRoot(
+        session: MediaLibrarySession,
+        browser: MediaSession.ControllerInfo,
+        params: MediaLibraryService.LibraryParams?,
+      ): ListenableFuture<LibraryResult<MediaItem>> {
+        val root = MediaItem.Builder()
+          .setMediaId("kanzhe_root")
+          .setMediaMetadata(
+            MediaMetadata.Builder()
+              .setTitle("Kanzhe Radio")
+              .setIsBrowsable(true)
+              .setIsPlayable(false)
+              .build()
+          )
+          .build()
+        return Futures.immediateFuture(LibraryResult.ofItem(root, params))
+      }
+
+      override fun onGetChildren(
+        session: MediaLibrarySession,
+        browser: MediaSession.ControllerInfo,
+        parentId: String,
+        page: Int,
+        pageSize: Int,
+        params: MediaLibraryService.LibraryParams?,
+      ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+        // Expose the current playing queue as the browsable folder; Android Auto
+        // can pick any item and start playback immediately.
+        val items = if (parentId == "kanzhe_root") {
+          val p = player
+          if (p != null) (0 until p.mediaItemCount).map { p.getMediaItemAt(it) } else emptyList()
+        } else emptyList()
+        val paged = items.drop(page * pageSize).take(pageSize)
+        return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(paged), params))
+      }
+
     }
-    session = MediaSession.Builder(this, exo)
-      .setCallback(callback)
+    session = MediaLibrarySession.Builder(this, exo, callback)
       .setSessionActivity(openAppIntent())
       .build()
     // Register the session with the service's notification manager. Media3 only
@@ -127,7 +244,7 @@ class KanzhePlaybackService : MediaSessionService() {
     instance = this
   }
 
-  override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+  override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
   /**
    * Swiping the task away must not stop the audio; only an empty or paused player
@@ -140,15 +257,50 @@ class KanzhePlaybackService : MediaSessionService() {
     }
   }
 
+  fun setSleepTimer(ms: Long) {
+    sleepRunnable?.let { sleepHandler.removeCallbacks(it) }
+    sleepRunnable = null
+    sleepDeadline = 0L
+    if (ms <= 0L) {
+      audioPrefs.edit().remove(KEY_SLEEP_AT).apply()
+      return
+    }
+    val deadline = android.os.SystemClock.elapsedRealtime() + ms
+    sleepDeadline = deadline
+    audioPrefs.edit().putLong(KEY_SLEEP_AT, deadline).apply()
+    scheduleSleep(ms)
+  }
+
+  private fun scheduleSleep(delayMs: Long) {
+    val runnable = Runnable {
+      sleepRunnable = null
+      sleepDeadline = 0L
+      audioPrefs.edit().remove(KEY_SLEEP_AT).apply()
+      player?.pause()
+    }
+    sleepRunnable = runnable
+    sleepHandler.postDelayed(runnable, delayMs.coerceAtLeast(0L))
+  }
+
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     // MediaSessionService owns foregrounding: without this call the platform sees
     // `startForegroundService()` and no `startForeground()` and kills the process.
+    val custom = intent?.action?.startsWith("ir.jamiomusic.mobile.audio.") == true
+    if (custom && intent?.getStringExtra(EXTRA_CONTROL_TOKEN) != controlToken) return START_NOT_STICKY
     val handled = super.onStartCommand(intent, flags, startId)
     Log.i(TAG, "cmd=${intent?.action} state=${player?.playbackState}")
+    // Sticky restart after process death: the system invokes us with a null intent.
+    if (intent == null && queueRaw.isEmpty()) {
+      if (restorePersistedQueue()) Log.i(TAG, "Restored persisted queue after process death")
+    }
     when (intent?.action) {
+      ACTION_QUEUE -> runCatching {
+        applyQueue(intent.getStringExtra(EXTRA_QUEUE) ?: "", true,
+          intent.getLongExtra(EXTRA_POSITION, 0L), intent.getBooleanExtra(EXTRA_SHOULD_PLAY, false))
+      }.onFailure { Log.w(TAG, "Invalid playback queue") }
       ACTION_PLAY -> {
         val url = intent.getStringExtra(EXTRA_URL)
-        if (!url.isNullOrBlank()) {
+        if (!url.isNullOrBlank() && android.net.Uri.parse(url).scheme?.lowercase() in setOf("https", "http", "file", "content")) {
           play(
             url = url,
             title = intent.getStringExtra(EXTRA_TITLE) ?: "",
@@ -163,21 +315,87 @@ class KanzhePlaybackService : MediaSessionService() {
         }
       }
       ACTION_PAUSE -> player?.pause()
-      ACTION_RESUME -> player?.play()
-      ACTION_SEEK -> player?.seekTo(intent.getLongExtra(EXTRA_POSITION, 0L))
-      ACTION_VOLUME -> player?.volume = intent.getFloatExtra(EXTRA_VOLUME, 1f)
-      ACTION_RATE -> player?.playbackParameters =
-        PlaybackParameters(intent.getFloatExtra(EXTRA_RATE, 1f))
+      ACTION_RESUME -> player?.let { p ->
+        if (p.playbackState == Player.STATE_ENDED) p.seekTo(p.currentMediaItemIndex, 0L)
+        p.play()
+      }
+      ACTION_SEEK -> player?.seekTo(intent.getLongExtra(EXTRA_POSITION, 0L).coerceAtLeast(0L))
+      ACTION_VOLUME -> intent.getFloatExtra(EXTRA_VOLUME, 1f).let { if (it.isFinite()) player?.volume = it.coerceIn(0f, 1f) }
+      ACTION_RATE -> intent.getFloatExtra(EXTRA_RATE, 1f).let { if (it.isFinite() && it in 0.25f..4f) player?.playbackParameters = PlaybackParameters(it) }
+      ACTION_SLEEP -> setSleepTimer(intent.getLongExtra(EXTRA_SLEEP_MS, 0L))
       ACTION_STOP -> {
         player?.stop()
         player?.clearMediaItems()
+        requestCredentials = Pair("", emptyMap())
+        queueDefinition = ""
+        clearPersistedQueue()
         lastTrackId = null
+        setSleepTimer(0L)
         stopSelf()
       }
     }
-    // START_STICKY while something is loaded: if the OS reclaims the process under
-    // memory pressure the session comes back instead of vanishing silently.
-    return if ((player?.mediaItemCount ?: 0) > 0) START_STICKY else handled
+    // Queue survives both JS teardown and process death (app-private prefs).
+    if (custom || intent == null) return if (queueRaw.isNotEmpty()) START_STICKY else START_NOT_STICKY
+    return handled
+  }
+
+  /** Queue/credentials stay in the service; system controllers need no JS. */
+  private fun applyQueue(raw: String, select: Boolean, positionMs: Long = 0L, shouldPlay: Boolean = false, selectTrackId: String? = null): Boolean {
+    val p = player ?: return false
+    if (raw.length > 500_000) return false
+    val payload = JSONObject(raw)
+    val rows = payload.getJSONArray("items")
+    if (rows.length() == 0) return false
+    val payloadIndex = payload.getInt("index")
+    if (payloadIndex !in 0 until rows.length()) return false
+    val items = (0 until rows.length()).map { i ->
+      val row = rows.getJSONObject(i)
+      val uri = android.net.Uri.parse(row.getString("uri"))
+      require(uri.scheme?.lowercase() in setOf("https", "http", "file", "content"))
+      require(!row.getString("id").isBlank())
+      val metadata = MediaMetadata.Builder().setTitle(row.optString("title")).setArtist(row.optString("artist"))
+      row.optString("artwork").takeIf { it.isNotBlank() && it != "null" }?.let { metadata.setArtworkUri(android.net.Uri.parse(it)) }
+      MediaItem.Builder().setMediaId(row.getString("id")).setUri(uri).setMediaMetadata(metadata.build()).build()
+    }
+    val selectedFromId = if (selectTrackId != null) items.indexOfFirst { it.mediaId == selectTrackId } else -1
+    val selected = if (selectedFromId >= 0) selectedFromId else payloadIndex
+    val headers = payload.optJSONObject("headers")
+    val values = mutableMapOf<String, String>()
+    headers?.let { source ->
+      source.keys().forEach { key ->
+        if (key.lowercase() in setOf("authorization", "x-profile-id")) values[key] = source.getString(key)
+      }
+    }
+    requestCredentials = Pair(payload.optString("apiOrigin"), values.toMap())
+    val currentId = p.currentMediaItem?.mediaId
+    val existingIndex = items.indexOfFirst { it.mediaId == currentId }
+    // Updating future rows/repeat must not seek or revive a remotely paused item.
+    val keepCurrent = existingIndex >= 0 && (!select || currentId == items[selected].mediaId) && p.playbackState != Player.STATE_ENDED
+    val definition = rows.toString()
+    if (definition != queueDefinition || p.mediaItemCount == 0) {
+      val at = if (keepCurrent) existingIndex else selected
+      val position = if (keepCurrent) p.currentPosition else positionMs.coerceAtLeast(0L)
+      val wasPlaying = if (keepCurrent || !select) p.playWhenReady else shouldPlay
+      val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this,
+        DataSource.Factory { OriginScopedDataSource { requestCredentials } }))
+      p.setMediaSources(items.map { factory.createMediaSource(it) }, at, position)
+      p.prepare()
+      p.playWhenReady = wasPlaying
+    } else if (select && !keepCurrent) {
+      p.seekTo(selected, positionMs.coerceAtLeast(0L))
+      if (p.playbackState == Player.STATE_ENDED || p.playbackState == Player.STATE_IDLE) p.prepare()
+      p.playWhenReady = shouldPlay
+    }
+    p.repeatMode = when (payload.optString("repeat")) { "all" -> Player.REPEAT_MODE_ALL; "one" -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
+    p.shuffleModeEnabled = payload.optBoolean("shuffle")
+    val stopAfter = payload.optBoolean("stopAfterTrack")
+    p.setPauseAtEndOfMediaItems(stopAfter)
+    if (!stopAfter) stopAfterTriggered = false
+    lastTrackId = p.currentMediaItem?.mediaId ?: lastTrackId
+    queueDefinition = definition
+    queueRaw = raw
+    persistQueueState()
+    return true
   }
 
   private fun play(
@@ -199,7 +417,7 @@ class KanzhePlaybackService : MediaSessionService() {
     // (CDN vs origin) is re-resolved per app start, so comparing URIs alone
     // misses the track the listener hears and resets it.
     val sameTrack = trackId != null && trackId == lastTrackId
-    Log.i(TAG, "play trackId=$trackId sameUri=${currentUri == url} sameTrack=$sameTrack state=${p.playbackState} shouldPlay=$shouldPlay pos=${p.currentPosition} url=${url.take(90)}")
+    Log.i(TAG, "play state=${p.playbackState} shouldPlay=$shouldPlay")
     if ((sameTrack || currentUri == url) && p.playbackState != Player.STATE_ENDED) {
       if (trackId != null) lastTrackId = trackId
       // Never pause here. This handoff runs on app boot too, where the restored
@@ -224,6 +442,7 @@ class KanzhePlaybackService : MediaSessionService() {
       .apply { if (!artwork.isNullOrBlank()) setArtworkUri(android.net.Uri.parse(artwork)) }
       .build()
     val item = MediaItem.Builder()
+      .setMediaId(trackId ?: "")
       .setUri(url)
       .setMediaMetadata(metadata)
       .build()
@@ -245,6 +464,8 @@ class KanzhePlaybackService : MediaSessionService() {
   }
 
   override fun onDestroy() {
+    sleepRunnable?.let { sleepHandler.removeCallbacks(it) }
+    sleepRunnable = null
     if (instance === this) instance = null
     equalizer?.release()
     equalizer = null
@@ -260,14 +481,27 @@ class KanzhePlaybackService : MediaSessionService() {
   }
 
   companion object {
+    private val controlToken = java.util.UUID.randomUUID().toString()
+    private const val EXTRA_CONTROL_TOKEN = "privateControlToken"
+    private const val KEY_QUEUE_RAW = "queue_raw"
+    private const val KEY_QUEUE_TRACK = "queue_track"
+    private const val KEY_QUEUE_POS = "queue_position"
+    private const val KEY_QUEUE_PLAYING = "queue_playing"
+    /** Process-private capability; never persisted, logged or exported to JavaScript. */
+    fun authorizeControl(intent: Intent): Intent = intent.putExtra(EXTRA_CONTROL_TOKEN, controlToken)
     const val TAG = "KanzhePlay"
     const val ACTION_PLAY = "ir.jamiomusic.mobile.audio.PLAY"
+    const val ACTION_QUEUE = "ir.jamiomusic.mobile.audio.QUEUE"
+    const val EXTRA_QUEUE = "queue"
     const val ACTION_PAUSE = "ir.jamiomusic.mobile.audio.PAUSE"
     const val ACTION_RESUME = "ir.jamiomusic.mobile.audio.RESUME"
     const val ACTION_SEEK = "ir.jamiomusic.mobile.audio.SEEK"
     const val ACTION_STOP = "ir.jamiomusic.mobile.audio.STOP"
     const val ACTION_VOLUME = "ir.jamiomusic.mobile.audio.VOLUME"
     const val ACTION_RATE = "ir.jamiomusic.mobile.audio.RATE"
+    const val ACTION_SLEEP = "ir.jamiomusic.mobile.audio.SLEEP"
+    const val EXTRA_SLEEP_MS = "sleepMs"
+    private const val KEY_SLEEP_AT = "sleep_at_elapsed"
     const val EXTRA_URL = "url"
     const val EXTRA_TITLE = "title"
     const val EXTRA_ARTIST = "artist"
@@ -335,7 +569,24 @@ class KanzhePlaybackService : MediaSessionService() {
     /** The row the service holds right now; null when nothing was ever handed over. */
     @Volatile
     private var lastTrackId: String? = null
-    fun currentTrackId(): String? = lastTrackId
+    fun currentTrackId(): String? = onMain { instance?.player?.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() } }
+    fun updateQueue(raw: String): Boolean = onMain {
+      runCatching { instance?.applyQueue(raw, false) ?: false }.getOrDefault(false)
+    } ?: false
+    fun stateSnapshot(): String? = onMain {
+      val service = instance ?: return@onMain null
+      val p = service.player ?: return@onMain null
+      val now = android.os.SystemClock.elapsedRealtime()
+      if (now - service.lastPersistAt >= 5000L) {
+        service.lastPersistAt = now
+        service.persistQueueState()
+      }
+      JSONObject().put("trackId", p.currentMediaItem?.mediaId).put("positionMs", p.currentPosition)
+        .put("durationMs", p.duration.coerceAtLeast(0L)).put("playing", p.isPlaying)
+        .put("playWhenReady", p.playWhenReady).put("buffering", p.playbackState == Player.STATE_BUFFERING)
+        .put("ended", p.playbackState == Player.STATE_ENDED).put("stopAfterTriggered", service.stopAfterTriggered)
+        .put("error", p.playerError?.errorCodeName).toString()
+    }
     /** True while the service holds a track that is meant to be audible. */
     fun hasActivePlayback(): Boolean = onMain {
       val p = instance?.player ?: return@onMain false
