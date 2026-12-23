@@ -1753,7 +1753,7 @@ async function artistAlbums(artistId: string) {
     schema: {
       querystring: {
         type: 'object',
-        properties: { format: { type: 'string', enum: ['m3u', 'json', 'xspf'] } },
+        properties: { format: { type: 'string', enum: ['m3u', 'json', 'xspf', 'csv', 'nfo'] } },
       },
     },
   }, async (req, reply) => {
@@ -1779,12 +1779,34 @@ async function artistAlbums(artistId: string) {
       .map((item) => ({
         title: item.track.title,
         artistName: item.track.artistName,
+        albumTitle: item.track.albumTitle,
+        releaseYear: item.track.releaseYear,
         duration: item.track.duration,
         streamUrl: /^https?:\/\//i.test(item.track.streamUrl) ? item.track.streamUrl : `${origin}${item.track.streamUrl}`,
       }));
     const safeName = playlist.title.replace(/[\\/:*?"<>|\r\n]+/g, '').trim().slice(0, 60) || 'playlist';
-    const ext = format === 'json' ? 'json' : format === 'xspf' ? 'xspf' : 'm3u';
+    const ext = format === 'json' ? 'json' : format === 'xspf' ? 'xspf' : format === 'csv' ? 'csv' : format === 'nfo' ? 'nfo' : 'm3u';
     const disposition = `attachment; filename="playlist.${ext}"; filename*=UTF-8''${encodeURIComponent(`${safeName}.${ext}`)}`;
+    if (format === 'csv') {
+      const cell = (v: unknown) => {
+        let t = String(v ?? '').replace(/\r?\n/g, ' ');
+        if (/^[=+\-@]/.test(t)) t = `'${t}`;
+        return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+      };
+      const rows = [['title', 'artist', 'album', 'year', 'duration', 'url'].map(cell).join(','),
+        ...entries.map((e) => [e.title, e.artistName, e.albumTitle, e.releaseYear, e.duration, e.streamUrl].map(cell).join(','))];
+      return reply.type('text/csv; charset=utf-8').header('Content-Disposition', disposition).send('\uFEFF' + rows.join('\r\n') + '\r\n');
+    }
+    if (format === 'nfo') {
+      const lines = [
+        `Playlist: ${playlist.title}`,
+        `Tracks: ${entries.length}`,
+        ...(playlist.description ? [`Description: ${playlist.description}`] : []),
+        '',
+        ...entries.map((e, i) => `${String(i + 1).padStart(2, '0')}. ${e.artistName} - ${e.title}${e.albumTitle ? ` [${e.albumTitle}${e.releaseYear ? `, ${e.releaseYear}` : ''}]` : ''} (${Math.floor((e.duration || 0) / 60)}:${String(Math.floor((e.duration || 0) % 60)).padStart(2, '0')})`),
+      ];
+      return reply.type('text/plain; charset=utf-8').header('Content-Disposition', disposition).send(lines.join('\r\n') + '\r\n');
+    }
     if (format === 'xspf') {
       const eq = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
       const xml = ['<?xml version="1.0" encoding="UTF-8"?>', '<playlist version="1" xmlns="http://xspf.org/ns/0/">', `<title>${eq(playlist.title)}</title>`, '<trackList>',
