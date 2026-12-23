@@ -40,6 +40,31 @@ export async function registerTrackCreditRoutes(app: FastifyInstance): Promise<v
     return { role, count: tracks.length, tracks };
   });
 
+
+  /** Credits across an artist's tracks (for the artist page Credits tab). */
+  app.get('/api/v1/artists/:slug/credits', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const artist = await prisma.artist.findFirst({ where: { OR: [{ slug }, { name: { equals: slug, mode: 'insensitive' } }] }, select: { id: true, name: true, slug: true } });
+    let artistName = artist?.name ?? '';
+    if (!artist) {
+      const t = await prisma.track.findFirst({ where: { artistName: { equals: slug, mode: 'insensitive' } }, select: { artistName: true } });
+      if (!t) return reply.code(404).send({ error: 'not found' });
+      artistName = t.artistName;
+    }
+    const tracks = await prisma.track.findMany({ where: { artistName, hiddenFromPublic: false }, select: { id: true }, take: 10000 });
+    const ids = tracks.map((t) => t.id);
+    const credits = ids.length ? await prisma.trackCredit.findMany({ where: { trackId: { in: ids } }, select: { name: true, role: true, trackId: true } }) : [];
+    const grouped: Record<string, Record<string, { name: string; trackCount: number }>> = {};
+    for (const c of credits) {
+      grouped[c.role] ??= {};
+      grouped[c.role][c.name] ??= { name: c.name, trackCount: 0 };
+      grouped[c.role][c.name].trackCount += 1;
+    }
+    const roles: Record<string, Array<{ name: string; trackCount: number }>> = {};
+    for (const [role, map] of Object.entries(grouped)) roles[role] = Object.values(map).sort((a, b) => b.trackCount - a.trackCount);
+    return { artist: { name: artistName, slug: artist?.slug ?? slug }, credits: roles };
+  });
+
   app.post('/api/v1/admin/tracks/:id/credits', async (req, reply) => {
     if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };

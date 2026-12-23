@@ -17,7 +17,7 @@ import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { api } from '../../api';
 import { storageGet } from '../../storage';
-import { EqualizerBars, IconList, IconPlay, IconStar } from '../../components/Icons';
+import { EqualizerBars, IconCheck, IconList, IconPlay, IconStar } from '../../components/Icons';
 
 interface SimilarArtist {
   id: string;
@@ -172,7 +172,11 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
     <main id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
         <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
-        <LocaleToggle />
+        <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Link href={`/artist/${slug}/aliases`} className="jm-ctl">نام‌های دیگر</Link>
+          <Link href={`/artist/${slug}/credits`} className="jm-ctl">اعتبارها</Link>
+          <LocaleToggle />
+        </span>
       </div>
       {data && (
         <header
@@ -186,13 +190,13 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
             />
           )}
           {/* Arbitrary avatar hosts; `unoptimized` keeps the original URL. */}
-          <Image src={data.artist.avatarUrl ?? '/icon.svg'} alt="" width={104} height={104} unoptimized loading="lazy" style={{ position: 'relative', zIndex: 1, borderRadius: 22, objectFit: 'cover', background: 'var(--border)', boxShadow: '0 14px 36px rgba(0,0,0,0.45)' }} />
+          <Image src={data.artist.avatarUrl ?? '/icon.svg'} alt="" width={104} height={104} unoptimized loading="lazy" style={{ position: 'relative', zIndex: 1, borderRadius: 20, objectFit: 'cover', background: 'var(--border)', boxShadow: '0 14px 36px rgba(0,0,0,0.45)' }} />
           <div style={{ position: 'relative', zIndex: 1 }}>
             <h1 style={{ margin: 0, fontSize: 30, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span>{data.artist.name}</span>
               {data.artist.verified && (
-                <span style={{ fontSize: 12, background: 'var(--accent)', color: 'var(--on-accent)', padding: '2px 8px', borderRadius: 999 }}>
-                  ✓ {tr('artistVerified')}
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, background: 'var(--accent)', color: 'var(--on-accent)', padding: '2px 8px', borderRadius: 999 }}>
+                  <IconCheck size={12} /> {tr('artistVerified')}
                 </span>
               )}
             </h1>
@@ -355,8 +359,8 @@ export default function ArtistPage({ params }: { params: Promise<{ slug: string 
                       unoptimized
                       style={{ borderRadius: 999, objectFit: 'cover', background: 'var(--border)' }}
                     />
-                    <div style={{ fontSize: 13, fontWeight: 600, marginTop: 6 }}>
-                      {sim.name}{sim.verified ? ' ✓' : ''}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, fontWeight: 600, marginTop: 6 }}>
+                      {sim.name}{sim.verified ? <IconCheck size={12} /> : null}
                     </div>
                   </Link>
                 ))}

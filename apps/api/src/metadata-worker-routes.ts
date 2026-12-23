@@ -75,4 +75,29 @@ export async function registerMetadataWorkerRoutes(app: FastifyInstance): Promis
     await prisma.track.update({ where: { id: trackId }, data: { coverMediaObjectId: object.id } });
     return { ok: true, objectId: object.id, key };
   });
+  /** Worker: attach lyricist/composer/arranger/producer credits from MusicBrainz. */
+  app.post('/api/v1/internal/metadata/credits', async (req, reply) => {
+    if (!okKey(req)) return deny(reply);
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const trackId = typeof b.trackId === 'string' ? b.trackId : '';
+    const raw = Array.isArray(b.credits) ? b.credits : [];
+    if (!trackId) return reply.code(400).send({ error: 'trackId required' });
+    const allowed = new Set(['lyricist', 'composer', 'arranger', 'producer', 'publisher', 'writer']);
+    const credits: Array<{ name: string; role: string }> = [];
+    for (const item of raw) {
+      const x = item as { name?: unknown; role?: unknown };
+      const name = typeof x.name === 'string' ? x.name.trim().replace(/\s+/g, ' ').slice(0, 160) : '';
+      const role = typeof x.role === 'string' ? x.role.toLowerCase() : '';
+      if (name && allowed.has(role)) credits.push({ name, role });
+    }
+    const track = await prisma.track.findFirst({ where: { id: trackId, hiddenFromPublic: false }, select: { id: true } });
+    if (!track) return reply.code(404).send({ error: 'not found' });
+    let created = 0;
+    for (const c of credits) {
+      const exists = await prisma.trackCredit.findFirst({ where: { trackId, role: c.role, name: c.name }, select: { id: true } });
+      if (!exists) { await prisma.trackCredit.create({ data: { trackId, role: c.role, name: c.name, source: 'MusicBrainz' } }); created += 1; }
+    }
+    return { ok: true, submitted: credits.length, created };
+  });
+
 }

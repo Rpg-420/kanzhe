@@ -22,7 +22,7 @@ export default function CreditsPage() {
           {entries.map(([role, list]) => (
             <section key={role} style={{ padding: 14, borderRadius: 12, border: '1px solid var(--border)' }}>
               <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>{ROLE_LABELS[role] ?? role}</h2>
-              <ul style={{ margin: 0, paddingRight: 18 }}>{list.map((c) => <li key={c.id}>{c.name}</li>)}</ul>
+              <ul style={{ margin: 0, paddingRight: 18 }}>{list.map((c) => <li key={c.id}><Link href={`/credits/${encodeURIComponent(role)}?name=${encodeURIComponent(c.name)}`} style={{ color: 'inherit' }}>{c.name}</Link></li>)}</ul>
             </section>
           ))}
         </div>

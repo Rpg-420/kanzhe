@@ -59,6 +59,39 @@ def upload_cover(env, env_path, tmp, ext, size):
         raise RuntimeError("cover FTP upload failed: " + (p.stderr or p.stdout or "").strip().splitlines()[-1])
     return sha, key
 
+
+CREDIT_ROLE_MAP = {"lyricist": "lyricist", "composer": "composer", "writer": "writer", "arranger": "arranger", "producer": "producer", "publisher": "publisher"}
+
+def _mb_wait(state):
+    w = max(0, 1.15 - (time.time() - state["last_mb"]))
+    if w > 0: time.sleep(w)
+    state["last_mb"] = time.time()
+
+def mb_credits(env, rec_id, state):
+    _mb_wait(state)
+    data, _ = http_get(f"https://musicbrainz.org/ws/2/recording/{rec_id}?inc=artist-rels+work-rels&fmt=json")
+    rec = json.loads(data)
+    out = []; seen = set()
+    def add(name, typ):
+        role = CREDIT_ROLE_MAP.get(str(typ or "").lower())
+        if not role or not name: return
+        name = str(name).strip()
+        key = (role, name.lower())
+        if name and key not in seen:
+            seen.add(key); out.append({"name": name, "role": role})
+    for rel in rec.get("relations") or []:
+        add((rel.get("artist") or {}).get("name"), rel.get("type"))
+    works = [rel.get("work") for rel in (rec.get("relations") or []) if isinstance(rel.get("work"), dict) and rel["work"].get("id")]
+    for w in works[:3]:
+        try:
+            _mb_wait(state)
+            wd, _ = http_get(f"https://musicbrainz.org/ws/2/work/{w['id']}?inc=artist-rels&fmt=json")
+            for wr in json.loads(wd).get("relations") or []:
+                add((wr.get("artist") or {}).get("name"), wr.get("type"))
+        except Exception:
+            continue
+    return out
+
 def process_track(env, env_path, t, state):
     title = (t.get("title") or "").strip(); artist = (t.get("artistName") or "").strip()
     result = {"id": t["id"], "fields": []}
@@ -78,6 +111,14 @@ def process_track(env, env_path, t, state):
             payload["isrc"] = isrcs[0]; result["fields"].append("isrc")
         if len(payload) > 1:
             api(env, "POST", "/api/v1/internal/metadata/apply", payload)
+        try:
+            credits = mb_credits(env, cand["id"], state)
+            if credits:
+                r = api(env, "POST", "/api/v1/internal/metadata/credits", {"trackId": t["id"], "credits": credits})
+                if r.get("created"):
+                    result["fields"].append("credits"); result["creditsCreated"] = r.get("created")
+        except Exception as e:
+            result["creditsError"] = str(e)[:120]
         # Cover Art Archive when the track has no cover yet
         if not t.get("coverMediaObjectId") and not t.get("coverUrl") and rel.get("id"):
             try:
