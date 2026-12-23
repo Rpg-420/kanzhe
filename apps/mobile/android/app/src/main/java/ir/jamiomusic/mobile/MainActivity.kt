@@ -1,5 +1,7 @@
 package ir.jamiomusic.mobile
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 
@@ -11,12 +13,31 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 import expo.modules.ReactActivityDelegateWrapper
 
 class MainActivity : ReactActivity() {
+  /**
+   * Turn an Android SEND (share text/link from another app) into our own
+   * deep link so the JS layer can route it to the song-request flow.
+   */
+  private fun forwardShareIntent(intent: Intent?) {
+    if (intent?.action != Intent.ACTION_SEND) return
+    if (intent.type?.startsWith("text/") != true) return
+    val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+      ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()
+    if (shared.isNullOrEmpty()) return
+    intent.data = Uri.parse("kanzhe://share?text=" + Uri.encode(shared.take(1000)))
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
+    forwardShareIntent(intent)
     // Set the theme to AppTheme BEFORE onCreate to support
     // coloring the background, status bar, and navigation bar.
     // This is required for expo-splash-screen.
     setTheme(R.style.AppTheme);
     super.onCreate(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    forwardShareIntent(intent)
+    super.onNewIntent(intent)
   }
 
   /**
@@ -57,9 +78,7 @@ class MainActivity : ReactActivity() {
    * reason. The React host is re-attached to the next Activity in `onCreate`.
    */
   override fun onDestroy() {
-    if (JamioPlaybackService.isPlaying()) {
-      return
-    }
+    // Playback lifetime belongs to its Service, not an incomplete Activity lifecycle.
     super.onDestroy()
   }
 
