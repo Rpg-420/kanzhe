@@ -22,7 +22,7 @@ export default function StatsPage() {
     <main id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
         <h1 className="jm-page-title">آمار آرشیو کانژه</h1>
-        <Link href="/" className="jm-ctl">بازگشت به پلیر</Link>
+        <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><Link href="/offline" className="jm-ctl">کتابخانهٔ آفلاین</Link><Link href="/requests" className="jm-ctl">درخواست آهنگ</Link><Link href="/" className="jm-ctl">بازگشت به پلیر</Link></span>
       </div>
       <p style={{ color: 'var(--muted)' }}>یک کتابخانهٔ موسیقی فارسی‌محور؛ آرشیو-اول، پروب‌محور و مستقل از سرور پخش.</p>
       <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginTop: 16 }}>
