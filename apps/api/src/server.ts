@@ -19,6 +19,7 @@ import { registerSubsonicRoutes } from './subsonic';
 import { registerArchiveWorkerRoutes } from './archive-worker-routes';
 import { registerArchiveCompletenessRoutes } from './archive-completeness';
 import { registerPersianIdentityRoutes } from './persian-identity';
+import { registerArchiveTransparencyRoutes } from './archive-transparency';
 import { why } from './lib';
 import { registerStreamRoutes, streamStats } from './stream';
 import { prisma } from './db';
@@ -344,6 +345,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await registerArchiveWorkerRoutes(app);
   await registerArchiveCompletenessRoutes(app);
   await registerPersianIdentityRoutes(app);
+  await registerArchiveTransparencyRoutes(app);
   await registerStreamRoutes(app);
   await registerCoverRoutes(app);
   await registerAdminRoutes(app);
