@@ -1210,9 +1210,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const els = [activeEl(), standbyEl()].filter((el): el is HTMLAudioElement => Boolean(el));
     if (els.length === 0) return;
-    const started = () => setPreparingStream(true);
-    const ready = () => setPreparingStream(false);
-    for (const el of els) {
+    const listeners = els.map((el) => {
+      const started = () => { if (el === activeEl()) setPreparingStream(true); };
+      const ready = () => { if (el === activeEl()) setPreparingStream(false); };
       el.addEventListener('loadstart', started);
       el.addEventListener('waiting', started);
       el.addEventListener('stalled', started);
@@ -1220,9 +1220,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       el.addEventListener('playing', ready);
       el.addEventListener('error', ready);
       el.addEventListener('emptied', ready);
-    }
-    return () => {
-      for (const el of els) {
+      return () => {
         el.removeEventListener('loadstart', started);
         el.removeEventListener('waiting', started);
         el.removeEventListener('stalled', started);
@@ -1230,7 +1228,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         el.removeEventListener('playing', ready);
         el.removeEventListener('error', ready);
         el.removeEventListener('emptied', ready);
-      }
+      };
+    });
+    return () => {
+      for (const off of listeners) off();
     };
     // `currentId` is the dependency that matters: the decks may not exist yet on
     // the first run, and this is what re-attaches once a track is actually loaded.
@@ -1398,19 +1399,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // Endless Smart Radio: if we were on the last track (repeat off) and no upcoming track exists,
         // fetch a recommended track and continue playback seamlessly.
         if (!upcoming && engine.getState().repeat === 'off' && endlessRadioRef.current && before) {
-          const seenIds = new Set(engine.getState().queue.map((t) => t.id));
+          const queueSnapshot = engine.getState().queue;
+          const seenIds = new Set(queueSnapshot.map((t) => t.id));
           void (async () => {
-            const recRes = await client.get<{ tracks?: PlayerTrack[] }>(`/tracks/${encodeURIComponent(before)}/similar`, { limit: 8 });
-            let candidates = recRes.ok ? (recRes.data?.tracks ?? []) : [];
-            if (candidates.length === 0) {
-              const fallbackRes = await client.get<{ tracks?: PlayerTrack[] }>('/tracks', { limit: 15 });
-              candidates = fallbackRes.ok ? (fallbackRes.data?.tracks ?? []) : [];
-            }
-            const nextTrack = candidates.find((t: PlayerTrack) => !seenIds.has(t.id));
-            if (nextTrack) {
-              engine.enqueue(nextTrack);
-              engine.next(true);
-            }
+            try {
+              const recRes = await client.get<{ tracks?: PlayerTrack[] }>(`/tracks/${encodeURIComponent(before)}/similar`, { limit: 8 });
+              let candidates = recRes.ok ? (recRes.data?.tracks ?? []) : [];
+              if (candidates.length === 0) {
+                const fallbackRes = await client.get<{ tracks?: PlayerTrack[] }>('/tracks', { limit: 15 });
+                candidates = fallbackRes.ok ? (fallbackRes.data?.tracks ?? []) : [];
+              }
+              const latest = engine.getState();
+              if (latest.queue !== queueSnapshot || engine.current()?.id !== before) return;
+              const nextTrack = candidates.find((t: PlayerTrack) => !seenIds.has(t.id));
+              if (nextTrack) {
+                engine.enqueue(nextTrack);
+                engine.next(true);
+              }
+            } catch { /* ignore transient radio fetch failures */ }
           })();
         }
       };
@@ -1463,7 +1469,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
 
     if ('mediaSession' in navigator) {
-      navigator.mediaSession.playbackState = 'playing';
+      navigator.mediaSession.playbackState = engine.getState().playing ? 'playing' : 'paused';
       navigator.mediaSession.setActionHandler('play', () => {
         if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
         engine.play();
@@ -1581,17 +1587,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const cached = variantCache.get(trackId);
     if (cached) { apply(cached); return () => { cancelled = true; clearTimeout(timer); }; }
 
+    // Unblock playback immediately on the default URL instead of stalling for up
+    // to 2.5s while the variant ladder is fetched; the ladder still populates
+    // the cache in the background for quality switching and subsequent plays.
+    setVariantReadyFor(trackId);
+
     void client.get<{ variants: StreamVariantLike[] }>(`/tracks/${trackId}/variants`)
       .then(({ ok, data }) => {
         if (cancelled) return;
         const list = ok && Array.isArray(data?.variants) ? data.variants : [];
-        // A single row means the default only - no ladder to choose from. That
-        // is also what a 404 leaves behind: play the default URL as before.
         if (ok) rememberVariants(trackId, list);
         apply(list);
       })
       .catch(() => {
-        // Offline: settle on the default URL instead of leaving the gate shut.
         if (cancelled || !finish()) return;
         setVariantReadyFor(trackId);
       });
@@ -1801,6 +1809,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const stop = useCallback(() => {
     setError(null);
+    setPreparingStream(false);
     cancelFade();
     engine.pause();
     engine.setQueue([]);

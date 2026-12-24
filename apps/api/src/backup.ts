@@ -98,9 +98,9 @@ export const BACKUP_EXCLUDED_MODELS = [
   // A cache of resolved external stream URLs. Restoring it would resurrect
   // signed URLs that have long expired, so it is rebuilt on demand instead.
   'StreamResolution',
-  // A hash of a live password-reset code. A snapshot is a replayable credential
-  // and would outlive the 15-minute expiry the code is supposed to have.
-  'PasswordResetToken',
+  // A hash of a live password-reset code or phone OTP. A snapshot is a replayable
+  // credential and would outlive the short expiry the code is supposed to have.
+  'PasswordResetToken', 'PhoneOtp',
   // Storage-plan metadata (docs/STORAGE-CDN-PLAN-FA.md). MediaObject.sizeBytes is
   // a BIGINT that the JSON snapshot cannot serialise, and the replica keys are
   // content-addressed facts rebuilt by the storage inventory / manifest backup

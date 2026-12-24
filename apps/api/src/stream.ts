@@ -93,9 +93,44 @@ const IDLE_TIMEOUT_MS = 30_000;
 let activeStreams = 0;
 const perIp = new Map<string, number>();
 
-/** Live relay load, for the health endpoint and capacity alarms. */
-export function streamStats(): { active: number; max: number; ips: number } {
-  return { active: activeStreams, max: MAX_CONCURRENT_STREAMS, ips: perIp.size };
+const streamMetrics = {
+  totalRequests: 0,
+  cacheHits: 0,
+  relayFallbacks: 0,
+  errors: 0,
+  ttfbSumMs: 0,
+  ttfbSamples: 0,
+};
+
+function recordTtfb(startedAtMs: number): void {
+  const elapsed = Math.max(0, Date.now() - startedAtMs);
+  streamMetrics.ttfbSumMs += elapsed;
+  streamMetrics.ttfbSamples += 1;
+}
+
+/** Live relay load and startup metrics, for the health endpoint and capacity alarms. */
+export function streamStats(): {
+  active: number;
+  max: number;
+  ips: number;
+  totalRequests: number;
+  cacheHits: number;
+  relayFallbacks: number;
+  errors: number;
+  avgTtfbMs: number;
+} {
+  return {
+    active: activeStreams,
+    max: MAX_CONCURRENT_STREAMS,
+    ips: perIp.size,
+    totalRequests: streamMetrics.totalRequests,
+    cacheHits: streamMetrics.cacheHits,
+    relayFallbacks: streamMetrics.relayFallbacks,
+    errors: streamMetrics.errors,
+    avgTtfbMs: streamMetrics.ttfbSamples > 0
+      ? Math.round(streamMetrics.ttfbSumMs / streamMetrics.ttfbSamples)
+      : 0,
+  };
 }
 
 /** The file behind an `/api/v1/media/<slug>` URL, or null when the URL is remote. */
@@ -129,11 +164,13 @@ function safeContentType(upstream: Response): string | null {
 }
 
 function relayHeaders(upstream: Response, contentType: string): Record<string, string> {
+  const upstreamCc = (upstream.headers.get('cache-control') ?? '').trim();
+  const unsafeCc = !upstreamCc || /\b(no-store|private|max-age=0)\b/i.test(upstreamCc);
   const headers: Record<string, string> = {
     'Content-Type': contentType,
     'Accept-Ranges': 'bytes',
-    // Upstreams that send no cache policy make every seek a fresh origin fetch.
-    'Cache-Control': upstream.headers.get('cache-control') ?? 'public, max-age=3600',
+    // Upstreams that send no cache policy or no-store/private make every seek a fresh origin fetch.
+    'Cache-Control': unsafeCc ? 'public, max-age=3600' : upstreamCc,
   };
   // `content-length` matters for progressive audio: ExoPlayer needs the segment
   // length to compute a position, and without it a podcast reported position 0
@@ -317,6 +354,7 @@ export async function streamRemote(
       if (!relayable) throw err;
       current = new URL(rawUrl);
       viaRelay = true;
+      streamMetrics.relayFallbacks += 1;
     }
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
       const controller = new AbortController();
@@ -335,6 +373,7 @@ export async function streamRemote(
         if (upstream.status === 403 && !viaRelay && relayAvailable) {
           await upstream.body?.cancel().catch(() => undefined);
           viaRelay = true;
+          streamMetrics.relayFallbacks += 1;
           continue;
         }
       } catch (err) {
@@ -343,6 +382,7 @@ export async function streamRemote(
         if (err instanceof UnsafeUrlError) throw err;
         if (!viaRelay && relayAvailable) {
           viaRelay = true;
+          streamMetrics.relayFallbacks += 1;
           continue;
         }
         throw err;
@@ -448,6 +488,8 @@ interface StreamTarget {
 
 /** Shared handler for the legacy query route and the path-based variant route. */
 async function handleStream(req: FastifyRequest, reply: FastifyReply, target: StreamTarget) {
+  const startedAt = Date.now();
+  streamMetrics.totalRequests += 1;
   const { trackId, variant, download, quality } = target;
     const wantsDownload = download === '1';
     const track = await prisma.track.findUnique({
@@ -513,6 +555,27 @@ async function handleStream(req: FastifyRequest, reply: FastifyReply, target: St
     // client to it is what lets `/stream/:id` play a chart row whose audio is
     // resolved on demand. Only allow our known discover resolver routes.
     if (url.startsWith('/api/v1/discover/')) {
+      if (activeStreams >= MAX_CONCURRENT_STREAMS) {
+        streamMetrics.errors += 1;
+        return reply.code(503).header('retry-after', '5').send({ error: 'too many concurrent streams' });
+      }
+      const forIp = perIp.get(req.ip) ?? 0;
+      if (forIp >= MAX_STREAMS_PER_IP) {
+        streamMetrics.errors += 1;
+        return reply.code(429).header('retry-after', '5').send({ error: 'too many concurrent streams from this address' });
+      }
+      activeStreams += 1;
+      perIp.set(req.ip, forIp + 1);
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        activeStreams -= 1;
+        const left = (perIp.get(req.ip) ?? 1) - 1;
+        if (left <= 0) perIp.delete(req.ip);
+        else perIp.set(req.ip, left);
+      };
+
       let target = url;
       if (wantsDownload && downloadBasename) {
         const sep = url.includes('?') ? '&' : '?';
@@ -533,16 +596,43 @@ async function handleStream(req: FastifyRequest, reply: FastifyReply, target: St
         clearTimeout(timer);
         if (!upstream.ok && upstream.status !== 206) {
           await upstream.body?.cancel().catch(() => undefined);
+          streamMetrics.errors += 1;
+          release();
           return reply.code(upstream.status === 404 ? 404 : 502).send({ error: 'resolver unavailable' });
         }
+        const contentType = safeContentType(upstream);
+        if (!contentType || !upstream.body) {
+          await upstream.body?.cancel().catch(() => undefined);
+          streamMetrics.errors += 1;
+          release();
+          return reply.code(502).send({ error: 'resolver did not return audio' });
+        }
         reply.code(upstream.status);
-        for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition']) {
+        reply.header('content-type', contentType);
+        for (const h of ['content-length', 'content-range', 'accept-ranges', 'content-disposition']) {
           const value = upstream.headers.get(h);
           if (value) reply.header(h, value);
         }
-        return reply.send(upstream.body);
+        const source = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
+        let guard: { stream: Transform; stop: () => void } | null = null;
+        const onFatal = () => {
+          guard?.stop();
+          source.destroy();
+          if (!reply.raw.writableEnded) reply.raw.destroy();
+          release();
+        };
+        guard = guarded(source, onFatal);
+        source.on('end', () => { guard?.stop(); release(); });
+        source.on('error', onFatal);
+        guard.stream.on('error', onFatal);
+        reply.raw.on('close', () => { guard?.stop(); source.destroy(); release(); });
+        const out = guardPipeline(source, guard.stream, onFatal);
+        recordTtfb(startedAt);
+        return reply.send(out);
       } catch {
         clearTimeout(timer);
+        streamMetrics.errors += 1;
+        release();
         return reply.code(502).send({ error: 'resolver unavailable' });
       }
     }
@@ -561,12 +651,8 @@ async function handleStream(req: FastifyRequest, reply: FastifyReply, target: St
       const cachedPath = audioCachePath(cacheKey, 'mp3');
       const cachedType = await cachedAudioContentType(cachedPath, 'audio/mpeg');
       if (await serveCachedAudio(cachedPath, req as unknown as { headers: Record<string, unknown> }, reply, cachedType)) {
-        // Archive-on-play: a resolver row served from the local cache is a real
-        // file we can content-address; the next play then goes straight to Hot.
-        // Best-effort and a no-op unless storage is configured.
-        if (track.streamUrl.startsWith('/api/v1/discover/')) {
-          void archiveCachedAudioForTrack(trackId, cacheKey).catch(() => undefined);
-        }
+        streamMetrics.cacheHits += 1;
+        recordTtfb(startedAt);
         return reply;
       }
     }
@@ -607,12 +693,14 @@ async function handleStream(req: FastifyRequest, reply: FastifyReply, target: St
       // stays unmeasured until this happens, and the flag is written here rather
       // than guessed by an import path.
       if (reply.statusCode < 400) {
+        recordTtfb(startedAt);
         void prisma.track
           .update({ where: { id: trackId }, data: { hasMeasuredStream: true, lastProbedAt: new Date() } })
           .catch(() => {});
       }
       return served;
     } catch (err) {
+      streamMetrics.errors += 1;
       if (err instanceof UnsafeUrlError) return reply.code(403).send({ error: 'untrusted stream target' });
       return reply.code(502).send({ error: 'stream unavailable' });
     }

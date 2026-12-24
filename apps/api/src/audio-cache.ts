@@ -11,10 +11,10 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { safeFetch } from './lib/safe-fetch';
 
 const CACHE_DIR = process.env.JAMIO_AUDIO_CACHE?.trim() || join(tmpdir(), 'jamio-audio-cache');
@@ -114,7 +114,7 @@ export async function ensureCachedAudio(
   outArgs: string[],
   timeoutMs = 240_000,
 ): Promise<string | null> {
-  if (!source.startsWith('/') || !(await stat(source).catch(() => null))?.isFile()) throw new Error('ffmpeg input must be a local file');
+  if (!isAbsolute(source) || !(await stat(source).catch(() => null))?.isFile()) throw new Error('ffmpeg input must be a local file');
   const target = audioCachePath(key);
   if ((await exists(target)) >= MIN_BYTES) return target;
 
@@ -140,7 +140,12 @@ export async function ensureCachedAudio(
     return (await exists(target)) >= MIN_BYTES ? target : null;
   }
   await rename(part, target).catch(() => undefined);
-  return (await exists(target)) >= MIN_BYTES ? target : null;
+  const finalSize = await exists(target);
+  if (finalSize >= MIN_BYTES) {
+    void pruneCache();
+    return target;
+  }
+  return null;
 }
 
 /** Serve a cached file with byte-range support, which is what a player needs. */
@@ -211,13 +216,18 @@ export async function warmDirectAudioCache(
   if (warmingKeys.has(key)) return null;
   warmingKeys.add(key);
   const part = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.part`;
+  let idleTimer: NodeJS.Timeout | null = null;
+  const connectController = new AbortController();
+  const connectTimer = setTimeout(() => connectController.abort(), 20_000);
+  connectTimer.unref?.();
   try {
     await mkdir(CACHE_DIR, { recursive: true }).catch(() => undefined);
     const res = await safeFetch(fetchUrl, {
       headers,
-      signal: AbortSignal.timeout(45_000),
+      signal: connectController.signal,
       maxResponseBytes: maxBytes,
     });
+    clearTimeout(connectTimer);
     if (!res.ok || !res.body) {
       await res.body?.cancel().catch(() => undefined);
       return null;
@@ -232,7 +242,21 @@ export async function warmDirectAudioCache(
       await res.body.cancel().catch(() => undefined);
       return null;
     }
-    await pipeline(Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream), createWriteStream(part));
+    const source = Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream);
+    const resetIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => source.destroy(new Error('warm idle timeout')), 30_000);
+      idleTimer.unref?.();
+    };
+    const idleGuard = new Transform({
+      transform(chunk, _enc, cb) {
+        resetIdle();
+        cb(null, chunk);
+      },
+    });
+    resetIdle();
+    await pipeline(source, idleGuard, createWriteStream(part));
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
     if ((await exists(part)) < MIN_BYTES) {
       await unlink(part).catch(() => undefined);
       return null;
@@ -252,6 +276,8 @@ export async function warmDirectAudioCache(
     await unlink(part).catch(() => undefined);
     return null;
   } finally {
+    clearTimeout(connectTimer);
+    if (idleTimer) clearTimeout(idleTimer);
     warmingKeys.delete(key);
   }
 }

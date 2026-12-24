@@ -2705,18 +2705,26 @@ export async function registerDiscoverRoutes(
         duration: Math.max(0, Math.round(Number(best.duration) || 0)),
       };
     };
-    for (const variant of variants) {
-      // 1) App API2 answers directly from the Iranian server with desktop-client
-      // headers — no Worker hop and the new rjmda-ircontent mirrors.
-      const api2 = await fetchRjApi2<{ mp3s?: RjApi2Track[] }>('search', { query: variant }, 6500).catch(() => null);
-      const fromApi2 = pickRj(api2?.mp3s ?? [], variant);
-      if (fromApi2) return fromApi2;
-      // 2) Legacy web API through the edge worker's Durable Object as fallback.
-      const data = await getJson<{ mp3s?: RjApi2Track[] }>(
-        `https://play.radiojavan.com/api/p/search?query=${encodeURIComponent(variant)}`,
-      ).catch(() => null);
-      const fromLegacy = pickRj(data?.mp3s ?? [], variant);
-      if (fromLegacy) return fromLegacy;
+    // Race the primary cleaned variant across App API2 and legacy web API first,
+    // then race any fallback variants in parallel to avoid stacking 6.5s × 3 serial timeouts.
+    const queryVariant = async (variant: string) => {
+      const [api2, legacy] = await Promise.all([
+        fetchRjApi2<{ mp3s?: RjApi2Track[] }>('search', { query: variant }, 4500).catch(() => null),
+        getJson<{ mp3s?: RjApi2Track[] }>(
+          `https://play.radiojavan.com/api/p/search?query=${encodeURIComponent(variant)}`,
+        ).catch(() => null),
+      ]);
+      return pickRj(api2?.mp3s ?? [], variant) ?? pickRj(legacy?.mp3s ?? [], variant);
+    };
+    const [primary, ...rest] = variants;
+    if (primary) {
+      const first = await queryVariant(primary);
+      if (first) return first;
+    }
+    if (rest.length > 0) {
+      const settled = await Promise.all(rest.map((v) => queryVariant(v)));
+      const found = settled.find((item): item is NonNullable<typeof item> => Boolean(item));
+      if (found) return found;
     }
     return null;
   }
@@ -2739,6 +2747,10 @@ export async function registerDiscoverRoutes(
     // ExoPlayer read timeout) and the phone reported "این استریم پخش نشد".
     const warmPath = audioCachePath(`ytq:${key}`, 'm4a');
     if (await serveCachedAudio(warmPath, req as unknown as { headers: Record<string, unknown> }, reply, 'audio/mp4')) {
+      return reply;
+    }
+    const warmMp3Path = audioCachePath(`ytq:${key}`, 'mp3');
+    if (await serveCachedAudio(warmMp3Path, req as unknown as { headers: Record<string, unknown> }, reply, 'audio/mpeg')) {
       return reply;
     }
     const cachedFallbackUrl = ytStreamCache.get(`fb:${key}`);
@@ -2772,7 +2784,10 @@ export async function registerDiscoverRoutes(
         create: { query: key, streamUrl: rjTrack.link, source: 'RADIOJAVAN', expiresAt: new Date(rjExp) },
         update: { streamUrl: rjTrack.link, source: 'RADIOJAVAN', expiresAt: new Date(rjExp), failures: 0 },
       }).catch(() => undefined);
-      if (await serveUpstream(rjTrack.link, req as unknown as { headers: Record<string, unknown> }, USER_AGENT, reply)) return reply;
+      if (await serveUpstream(rjTrack.link, req as unknown as { headers: Record<string, unknown> }, USER_AGENT, reply)) {
+        void warmDirectAudioCache(`ytq:${key}`, rjTrack.link, { 'User-Agent': USER_AGENT }, 'mp3').catch(() => undefined);
+        return reply;
+      }
     }
 
     // Fallback for non-Persian queries: Audius (full-length, reachable through the
@@ -2791,6 +2806,7 @@ export async function registerDiscoverRoutes(
             create: { query: key, streamUrl: relayTarget, source: 'AUDIUS', expiresAt: new Date(exp) },
             update: { streamUrl: relayTarget, source: 'AUDIUS', expiresAt: new Date(exp), failures: 0 },
           }).catch(() => undefined);
+          void warmDirectAudioCache(`ytq:${key}`, relayTarget, { 'User-Agent': USER_AGENT, 'x-relay-secret': euRelaySecret }, 'mp3').catch(() => undefined);
           return reply;
         }
       }

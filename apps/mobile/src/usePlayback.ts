@@ -146,8 +146,11 @@ export interface Playback {
  * to run the resolver, so the expensive part happens on a fetch that may legally
  * take 20 s instead of inside ExoPlayer's 8 s read timeout.
  */
-async function warmResolverRow(url: string): Promise<void> {
+async function warmResolverRow(url: string, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return;
   const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), 20_000);
   try {
     const res = await fetch(url, { headers: { Range: 'bytes=0-1' }, signal: controller.signal });
@@ -157,6 +160,7 @@ async function warmResolverRow(url: string): Promise<void> {
     /* the player still gets its own attempt below */
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -423,6 +427,7 @@ export function usePlayback({
     }
     let cancelled = false;
     const myGen = ++loadGenRef.current;
+    const warmController = new AbortController();
     loadingRef.current = true;
     const knownTrackDurationMs = Math.max(0, (track.duration ?? 0) * 1000);
     lastEngineSecond.current = -1;
@@ -507,8 +512,10 @@ export function usePlayback({
           // the ranged GET forces the resolver (fetch has no read timeout) and
           // the player's own request then hits the server's byte cache.
           const isResolverRow = track.streamUrl.startsWith('/api/v1/discover/');
+          let resolverWarmed = false;
           if (nativeAudioAvailable && isResolverRow && !local && !appSettings.offlineOnly) {
-            await warmResolverRow(apiUrl(track.streamUrl));
+            await warmResolverRow(apiUrl(track.streamUrl), warmController.signal);
+            resolverWarmed = true;
           }
           if (cancelled || loadGenRef.current !== myGen) return;
           const nativeDeck = nativeAudioAvailable
@@ -538,13 +545,14 @@ export function usePlayback({
               // Resolver rows (YouTube/Spotify/Deezer) have no file until the relay
               // runs yt-dlp; a cold resolve over the EU hop legitimately takes
               // 7–15 s, well past the 6 s used for direct files.
-              if (isResolverRow && !local && !appSettings.offlineOnly) {
+              if (isResolverRow && !local && !appSettings.offlineOnly && !resolverWarmed) {
                 // Warm the resolution with a tiny ranged GET first. The player cannot
                 // do this itself: ExoPlayer's read timeout is 8 s and a cold resolve
                 // answers later than that, which is the `HttpDataSourceException`
                 // measured on the device. Fetch has no such ceiling, and the second
                 // request the player makes then hits the server's byte cache.
-                await warmResolverRow(apiUrl(track.streamUrl));
+                await warmResolverRow(apiUrl(track.streamUrl), warmController.signal);
+                resolverWarmed = true;
               }
               if (cancelled || loadGenRef.current !== myGen) return;
               const loadTimeoutMs = isResolverRow ? 25_000 : PRIMARY_LOAD_TIMEOUT_MS;
@@ -886,7 +894,10 @@ export function usePlayback({
         }
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      warmController.abort();
+    };
     // `playing`, `authHeaders` and `queueOrSend` are intentionally read from
     // refs: a token refresh must never unload/recreate a Sound mid-track.
     // eslint-disable-next-line react-hooks/exhaustive-deps

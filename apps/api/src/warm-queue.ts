@@ -44,11 +44,14 @@ export function warmStats(): { queued: number; active: number; done: number } {
 
 /** True when the cache file for this resolver path already exists. */
 function looksWarm(path: string): boolean {
-  const m = /[?&]q=([^&]+)/.exec(path);
-  if (!m) return false;
+  const queryMatch = /[?&]q=([^&]+)/.exec(path);
+  const pathMatch = /^\/api\/v1\/discover\/yt-search\/([^/?#]+)/.exec(path);
+  const raw = queryMatch?.[1] ?? pathMatch?.[1];
+  if (!raw) return false;
   try {
-    const key = decodeURIComponent(m[1]).toLowerCase();
-    return fs.existsSync(audioCachePath(`ytq:${key}`, 'm4a'));
+    const key = decodeURIComponent(raw).trim().toLowerCase();
+    return fs.existsSync(audioCachePath(`ytq:${key}`, 'm4a'))
+      || fs.existsSync(audioCachePath(`ytq:${key}`, 'mp3'));
   } catch {
     return false;
   }

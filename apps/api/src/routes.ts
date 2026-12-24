@@ -10,6 +10,7 @@ import { normalizePersianName } from './persian-identity';
 import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
 import { warmDirectAudioCache } from './audio-cache';
+import { streamCacheKey } from './stream';
 import { enqueueWarm } from './warm-queue';
 import { asWaveform, computeWaveform } from './lib/waveform';
 import { FfmpegUnavailableError } from './lib/loudness-scan';
@@ -2062,7 +2063,7 @@ async function artistAlbums(artistId: string) {
     // Warm the DISK cache under the same key `/stream/:id` reads, not just the
     // upstream socket: a throwaway 32 KB fetch only warmed the edge, so the next
     // play still paid the full remote round-trip and could still fail.
-    const key = `stream:${track.id}:${quality || 'default'}`;
+    const key = streamCacheKey(track.id, quality || undefined, target);
     const primary = await warmDirectAudioCache(key, target, { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }, 'mp3');
     if (!primary) {
       // Best effort: leave the upstream warm even when the file is too large or
