@@ -6,6 +6,7 @@ import { hotUrlForObject } from './storage/serve';
 import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions, revokeApiKeys } from './auth';
 import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT , why } from './lib';
 import { normalizeFa, buildTrackSearchText, foldConsonants, trackSearchArms, wordFoldArm, rankSearchResults } from './lib/search-core';
+import { normalizePersianName } from './persian-identity';
 import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
 import { warmDirectAudioCache } from './audio-cache';
@@ -887,7 +888,14 @@ export async function registerRoutes(app: FastifyInstance) {
     const where = {
       tracks: { some: { hiddenFromPublic: false } },
       ...(raw
-        ? { OR: [{ name: { contains: raw, mode: 'insensitive' as const } }, { name: { contains: normalizeFa(raw) } }] }
+        ? {
+            OR: [
+              { name: { contains: raw, mode: 'insensitive' as const } },
+              { name: { contains: normalizeFa(raw) } },
+              // Persian alias (ArtistAlias) so «محسن چاوشی» finds "Mohsen Chavoshi".
+              { aliases: { some: { normalized: { contains: normalizePersianName(raw) } } } },
+            ],
+          }
         : {}),
     };
     const [artists, total] = await Promise.all([

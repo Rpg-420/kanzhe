@@ -187,7 +187,7 @@ footer{padding:26px 28px;color:#5f5546;font-size:11.5px;border-top:1px solid var
   const fmt = s => { s = Math.max(0, Math.floor(s||0)); const m = Math.floor(s/60); return m + ':' + String(s%60).padStart(2,'0'); };
   const cover = i => (T[i] && T[i].c) || '';
   const face = i => { const c = cover(i); return c ? `<img src="${esc(c)}" loading="lazy" alt="" onerror="this.style.visibility='hidden'">` : `<img alt="" style="visibility:hidden">`; };
-  const cdn = (t, q) => `https://s2-cdn.melodify.pw/serve/v1/track/${t.h}/${t.s}/track_${q}.mp3`;
+  const cdn = (t, q) => t.u || `https://s2-cdn.melodify.pw/serve/v1/track/${t.h}/${t.s}/track_${q}.mp3`;
   const qs = (() => { const p = new URLSearchParams(); return p; })();
 
   // ---------- state ----------
@@ -288,7 +288,7 @@ footer{padding:26px 28px;color:#5f5546;font-size:11.5px;border-top:1px solid var
 
   function trackRow(i, n) {
     const t = T[i]; if (!t) return '';
-    const playable = !!t.s;
+    const playable = !!(t.s || t.u);
     return `<tr class="track ${playable ? '' : 'no-play'}" data-i="${i}" data-pl="1"><td class="c-idx">${n}</td>
       <td><div class="t-title">${playable ? '' : ''}${face(i)}<div class="txt"><div class="n">${esc(t.t)}${t.x ? '<span class="tag d">دمو</span>' : ''}${t.l ? '<span class="tag l">متن</span>' : ''}</div><div class="b">${esc(t.a || '')}${t.al ? ' — ' + esc(t.al) : ''}</div></div></div></td>
       <td class="c-dur">${fmt(t.d)}</td>
@@ -298,9 +298,9 @@ footer{padding:26px 28px;color:#5f5546;font-size:11.5px;border-top:1px solid var
   function bindRows() {
     $('main').querySelectorAll('tr.track').forEach(tr => {
       const i = +tr.dataset.i;
-      tr.querySelector('[data-playi]')?.addEventListener('click', (e) => { e.stopPropagation(); if (T[i].s) playOne(i); });
+      tr.querySelector('[data-playi]')?.addEventListener('click', (e) => { e.stopPropagation(); if (T[i].s || T[i].u) playOne(i); });
       tr.querySelector('[data-lyr]')?.addEventListener('click', (e) => { e.stopPropagation(); openLyrics(i); });
-      tr.addEventListener('click', () => { if (T[i].s) playOne(i); });
+      tr.addEventListener('click', () => { if (T[i].s || T[i].u) playOne(i); });
     });
   }
 
@@ -342,7 +342,7 @@ footer{padding:26px 28px;color:#5f5546;font-size:11.5px;border-top:1px solid var
 
   function playIndex(i, queue, pos) {
     const t = T[i];
-    if (!t || !t.s) return;
+    if (!t || !(t.s || t.u)) return;
     S.queue = queue || [i]; S.pos = pos ?? S.queue.indexOf(i);
     if (S.pos < 0) S.pos = 0;
     current = i;
@@ -357,15 +357,15 @@ footer{padding:26px 28px;color:#5f5546;font-size:11.5px;border-top:1px solid var
 
   function playOne(i) { playIndex(i, [i], 0); }
   function playTracks(ids) {
-    ids = ids.filter(i => T[i] && T[i].s);
+    ids = ids.filter(i => T[i] && (T[i].s || T[i].u));
     if (!ids.length) return toast('این بخش ترک قابل پخش نداره (باید لینک CDN resolve بشه)');
     S.queue = ids; S.pos = 0; playIndex(ids[0]);
   }
   function playList(p, shuffle) {
     if (!p) return;
-    let ids = p.tr.filter(i => T[i] && T[i].s);
+    let ids = p.tr.filter(i => T[i] && (T[i].s || T[i].u));
     if (!ids.length) return toast('هیچ‌کدوم از ترک‌های این لیست لینک پخش ندارن — هنوز resolve نشدن');
-    if (shuffle) { const sh = p.tr.filter(i => T[i] && T[i].s); for (let i = sh.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [sh[i], sh[j]] = [sh[j], sh[i]]; } ids = sh; }
+    if (shuffle) { const sh = p.tr.filter(i => T[i] && (T[i].s || T[i].u)); for (let i = sh.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [sh[i], sh[j]] = [sh[j], sh[i]]; } ids = sh; }
     S.queue = ids; S.pos = 0; playIndex(ids[0]);
   }
 
@@ -383,7 +383,7 @@ footer{padding:26px 28px;color:#5f5546;font-size:11.5px;border-top:1px solid var
   A.addEventListener('error', () => {
     if (current < 0) return;
     const t = T[current];
-    if (!triedFallback && t && t.s) {
+    if (!triedFallback && t && t.s && !t.u) {
       triedFallback = true;
       A.src = cdn(t, '160').replace('s2-cdn', 's1-cdn'); A.play().catch(() => {});
       return;

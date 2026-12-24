@@ -35,14 +35,14 @@ def build():
         out_tracks.append({
             "i": t["uid"], "t": t["title"], "a": "، ".join(json.loads(t["artist_names"] or "[]")),
             "al": t["album"] or "", "d": t["duration"] or 0, "c": local_or_small(t["cover_local"], t["cover"] or ""),
-            "h": t["audio_hash"] or "", "s": t["audio_sig"] or "",
+            "h": t["audio_hash"] or "", "s": t["audio_sig"] or "", "u": (t["stream_url"] or "") if "stream_url" in t.keys() else "",
             "l": 1 if t["has_lyrics"] else 0, "x": 1 if t["is_demo"] else 0,
             "ir": t["isrc"] or "", "src": t["source"],
         })
     # playlists
     pls = []
     rows = db.execute("""
-        SELECT p.pid, p.title, p.cover, p.kind, p.subtitle, p.tracks_count,
+        SELECT p.pid, p.title, p.cover, p.cover_local, p.kind, p.subtitle, p.tracks_count,
                (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.pid = p.pid) AS n
         FROM playlists p ORDER BY p.kind='chart' DESC, n DESC
     """).fetchall()
@@ -55,7 +55,7 @@ def build():
                     "sub": p["subtitle"] or "", "cnt": p["tracks_count"] or len(tids), "tr": tids})
     # artists
     artist_index = {}
-    rows = db.execute("SELECT name, name_norm, image, tracks_count, tracks_crawled FROM artists").fetchall()
+    rows = db.execute("SELECT name, name_norm, image, image_local, tracks_count, tracks_crawled FROM artists").fetchall()
     name_to_tracks = {}
     for i, t in enumerate(out_tracks):
         for part in json.loads(tracks[i]["artist_names"] or "[]"):
@@ -112,7 +112,7 @@ def build():
     add_smart("smart:new", "تازه‌ها", list(range(min(120, len(out_tracks)))), "آخرین ترک‌های خزیده‌شده")
     lyr_idx = [i for i in lyrics.keys()]
     add_smart("smart:lyrics", "با لیریکس", lyr_idx[:150], "ترک‌های دارای متن ذخیره‌شده")
-    playable = [i for i, t in enumerate(out_tracks) if t["s"]]
+    playable = [i for i, t in enumerate(out_tracks) if t["s"] or t["u"]]
     add_smart("smart:playable", "قابل پخش", playable[:200], "لینک CDN فعال دارند")
 
     cat = {
