@@ -221,6 +221,8 @@ model Track {
   musicalKey     String?
   energy         Float?
   audioCheckedAt DateTime?
+  /// Set when an off-Iran worker learned the source URL is permanently dead (403/404); excluded from pending.
+  archiveSkippedAt DateTime?
   /**
    * Cached waveform: an array of 0–100 integers, one per seek-bar column.
    * null = not computed yet (a missing waveform is never faked as a flat line).

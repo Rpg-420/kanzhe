@@ -37,6 +37,7 @@ export async function registerArchiveWorkerRoutes(app: FastifyInstance): Promise
     const after = q.after ? new Date(q.after) : null;
     const where: Record<string, unknown> = {
       mediaObjectId: null,
+      archiveSkippedAt: null,
       hiddenFromPublic: false,
       streamUrl: { startsWith: 'http' },
       ...(source !== 'ALL' ? { source } : {}),
@@ -90,4 +91,14 @@ export async function registerArchiveWorkerRoutes(app: FastifyInstance): Promise
     await prisma.track.update({ where: { id: trackId }, data: { mediaObjectId: object.id } });
     return { ok: true, objectId: object.id, key };
   });
+  /** Worker: mark a source URL permanently dead (403/404) so pending doesn't retry it forever. */
+  app.post('/api/v1/internal/archive/mark-failed', async (req, reply) => {
+    if (!workerKeyOk(req)) return deny(reply);
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const trackId = typeof b.trackId === 'string' ? b.trackId : '';
+    if (!trackId) return reply.code(400).send({ error: 'trackId required' });
+    const r = await prisma.track.updateMany({ where: { id: trackId, mediaObjectId: null }, data: { archiveSkippedAt: new Date() } });
+    return { ok: r.count > 0 };
+  });
+
 }

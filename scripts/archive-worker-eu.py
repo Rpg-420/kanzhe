@@ -211,7 +211,13 @@ def main() -> int:
                 print(json.dumps({"event": "archived", **r}), flush=True)
             except Exception as e:
                 failed += 1
-                print(json.dumps({"event": "failed", "id": t.get("id"), "error": str(e)[:220]}), flush=True)
+                emsg = str(e)[:220]
+                print(json.dumps({"event": "failed", "id": t.get("id"), "error": emsg}), flush=True)
+                if any(code in emsg for code in ("HTTP Error 403", "HTTP Error 404", "HTTP Error 410")):
+                    try:
+                        api_request(env, "POST", "/api/v1/internal/archive/mark-failed", {"trackId": t["id"]})
+                    except Exception:
+                        pass
             remaining -= 1
         next_cursor = payload.get("next")
         if not next_cursor or next_cursor == after:
