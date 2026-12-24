@@ -28,19 +28,26 @@ function deny(reply: FastifyReply): FastifyReply {
 }
 
 export async function registerArchiveWorkerRoutes(app: FastifyInstance): Promise<void> {
-  /** Pending http-direct tracks in createdAt order; cursor via `after` ISO date. */
+  /**
+   * Pending http-direct tracks in createdAt order; cursor via `after` ISO date.
+   * `played=1` restricts the queue to tracks that actually have a PlayEvent, so a
+   * catalogue-wide source (Aparat, 240k rows) does not archive dead rows nobody
+   * listens to — only what is played gets its own copy on Hot.
+   */
   app.get('/api/v1/internal/archive/pending', async (req, reply) => {
     if (!workerKeyOk(req)) return deny(reply);
     const q = req.query as Record<string, string | undefined>;
     const source = (q.source || 'AUDIUS').trim();
     const limit = Math.max(1, Math.min(Number(q.limit) || 20, 200));
     const after = q.after ? new Date(q.after) : null;
+    const playedOnly = ['1', 'true', 'yes'].includes(String(q.played ?? '').toLowerCase());
     const where: Record<string, unknown> = {
       mediaObjectId: null,
       archiveSkippedAt: null,
       hiddenFromPublic: false,
       streamUrl: { startsWith: 'http' },
       ...(source !== 'ALL' ? { source } : {}),
+      ...(playedOnly ? { playEvents: { some: {} } } : {}),
       ...(after && !Number.isNaN(after.getTime()) ? { createdAt: { gt: after } } : {}),
     };
     const tracks = await prisma.track.findMany({
