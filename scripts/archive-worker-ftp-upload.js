@@ -16,7 +16,9 @@ async function main() {
   const rootPath = root === '//' ? '/' : root;
   const remote = rootPath === '/' ? '/' + key : rootPath + '/' + key;
   const expected = fs.statSync(file).size;
-  const client = new Client(45000);
+  // Long uploads over a slow link keep the data socket busy; a short control
+  // timeout made basic-ftp drop the connection mid-upload.
+  const client = new Client(240000);
   try {
     const opts = { host: env.MEDIA_HOT_FTP_HOST, port: Number(env.MEDIA_HOT_FTP_PORT || 21), user: env.MEDIA_HOT_FTP_USER, password: env.MEDIA_HOT_FTP_PASS, secure: env.MEDIA_HOT_FTP_TLS !== 'false' };
     if (env.MEDIA_HOT_FTP_ALLOW_SELF_SIGNED === 'true') opts.secureOptions = { rejectUnauthorized: false };

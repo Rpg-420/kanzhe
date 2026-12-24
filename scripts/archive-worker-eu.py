@@ -115,14 +115,18 @@ def upload_hot(env: dict[str, str], key: str, tmp: str, size: int, env_path: str
     """
     here = os.path.dirname(os.path.abspath(__file__))
     helper = env.get("ARCHIVE_FTP_HELPER") or os.path.join(here, "ftp-upload.js")
-    proc = subprocess.run(
-        ["node", helper, key, tmp, env_path or ""],
-        capture_output=True, text=True, timeout=240,
-    )
-    if proc.returncode != 0:
+    last_detail = ""
+    for attempt in range(3):
+        proc = subprocess.run(
+            ["node", helper, key, tmp, env_path or ""],
+            capture_output=True, text=True, timeout=300,
+        )
+        if proc.returncode == 0:
+            return True
         detail = (proc.stderr or proc.stdout or "").strip().splitlines()
-        raise RuntimeError("ftp upload failed: " + (detail[-1] if detail else f"exit {proc.returncode}")[:220])
-    return True
+        last_detail = detail[-1] if detail else f"exit {proc.returncode}"
+        time.sleep(2 * (attempt + 1))
+    raise RuntimeError("ftp upload failed: " + last_detail[:220])
 
 
 def api_request(env: dict[str, str], method: str, path: str, payload: dict | None = None):
