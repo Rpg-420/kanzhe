@@ -17,9 +17,8 @@ import { PlayerEngine, type Track } from '@kanzhe/core';
 import { absoluteUrl } from './config';
 import { accessibleSeekSeconds } from './accessible-seek';
 import { CoverArt } from './CoverArt';
-import { EqualizerBars } from './EqualizerBars';
 import { useAppLang } from './i18n';
-import { useAppTheme } from './theme';
+import { ambientForTrack, useAppTheme } from './theme';
 import { ELEVATION, FONT, RADIUS, SPACE, TYPE, typeStyle } from './ui/tokens';
 import type { PositionStore, Store } from './usePlayback';
 
@@ -102,6 +101,9 @@ export function NowPlayingBar({
   const totalMs = clock.durationMs > 0 ? clock.durationMs : Math.max(0, (track.duration ?? 0) * 1000);
   const progress = totalMs > 0 ? Math.max(0, Math.min(1, clock.positionMs / totalMs)) : 0;
   const src = coverUri || absoluteUrl(track.coverUrl);
+  // Same deterministic glow as the full player, tuned down to a tint on the dock.
+  const ambientHex = theme.mode === 'light' ? theme.accent : ambientForTrack(`${track.id}:${track.artistName}`);
+  const ambientTint = `${ambientHex}${theme.mode === 'light' ? '14' : '2e'}`;
   const barRef = useRef<View>(null);
   const barMetricsRef = useRef({ left: 0, width: 0 });
   const measureMiniBar = () => {
@@ -113,7 +115,7 @@ export function NowPlayingBar({
   return (
     <View style={[styles.dock, { marginHorizontal: SPACE.md, marginBottom: SPACE.sm }]} {...swipeResponder.panHandlers}>
       <LinearGradient
-        colors={[theme.surfaceElevated, theme.card]}
+        colors={[ambientTint, theme.card]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[
@@ -123,8 +125,6 @@ export function NowPlayingBar({
           },
         ]}
       >
-        {/* Accent edge at the top: the playing state is visible from across the room. */}
-        <View style={[styles.accentEdge, { backgroundColor: playing ? theme.accent : 'transparent' }]} />
         <Pressable
           onPress={onPressBar}
           accessibilityRole="button"
@@ -132,16 +132,15 @@ export function NowPlayingBar({
           style={({ pressed }) => [styles.cardRow, { flexDirection: rowDir }, pressed && { opacity: 0.86 }]}
         >
           <View style={{ flexDirection: rowDir, alignItems: 'center', flex: 1, gap: SPACE.md, minWidth: 0 }}>
-            <CoverArt uri={src} size={48} radius={RADIUS.sm} />
-            <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start', gap: SPACE.xxs }}>
-              <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6, maxWidth: '100%' }}>
-                <EqualizerBars playing={playing && !isBuffering} size={11} color={theme.accent} />
-                <Text numberOfLines={1} style={[styles.title, typeStyle(TYPE.bodyStrong), { color: theme.fg, flexShrink: 1, textAlign: alignStart }]}>
-                  {text(track.title)}
-                </Text>
-              </View>
+            <CoverArt uri={src} size={42} radius={10} />
+            <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 1 }}>
+              <Text numberOfLines={1} style={[styles.title, typeStyle(TYPE.bodyStrong), { color: theme.fg, flexShrink: 1, textAlign: alignStart }]}>
+                {text(track.title)}
+              </Text>
               <Text numberOfLines={1} style={[styles.artist, typeStyle(TYPE.caption), { color: theme.muted, textAlign: alignStart }]}>
-                {playing && isBuffering ? `${text(track.artistName)} — ${m.preparingStream}` : text(track.artistName)}
+                {playing && isBuffering
+                  ? `${text(track.artistName)} · ${m.preparingStream}`
+                  : `${text(track.artistName)} · ${playing ? m.nowPlaying : lang === 'fa' ? 'متوقف' : 'Paused'}`}
               </Text>
             </View>
           </View>
@@ -194,12 +193,12 @@ export function NowPlayingBar({
                 if (onResume) { onResume(); return; }
                 engine.play();
               }}
-                style={[styles.playBtn, { backgroundColor: theme.accent }]}
+                style={[styles.playBtn, { backgroundColor: theme.fg }]}
               >
                 {playing && isBuffering ? (
-                  <ActivityIndicator size="small" color={theme.onAccent} />
+                  <ActivityIndicator size="small" color={theme.bg} />
                 ) : (
-                  <Ionicons name={playing ? 'pause' : 'play'} size={22} color={theme.onAccent} />
+                  <Ionicons name={playing ? 'pause' : 'play'} size={20} color={theme.bg} />
                 )}
               </Pressable>
               {isRTL ? (
@@ -304,8 +303,8 @@ const styles = StyleSheet.create({
     gap: SPACE.xs,
   },
   playBtn: {
-    width: 48, // compact bar: a 48px accent FAB so the primary control clears the 48px floor
-    height: 48,
+    width: 44,
+    height: 44,
     borderRadius: RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',

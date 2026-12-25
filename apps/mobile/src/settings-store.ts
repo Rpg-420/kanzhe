@@ -8,7 +8,7 @@ const SETTINGS_KEY = 'jm_app_settings_v1';
 export type AudioQuality = '128' | '192' | '320';
 export type CrossfadeSec = 0 | 2 | 4 | 6;
 export type ThemeMode = 'dark' | 'oled' | 'light';
-export type PaletteId = 'teal' | 'violet' | 'sunset' | 'rose' | 'ocean' | 'emerald';
+export type PaletteId = 'crimson' | 'teal' | 'violet' | 'sunset' | 'rose' | 'ocean' | 'emerald';
 
 export interface AppSettings {
   wifiQuality: AudioQuality;
@@ -36,7 +36,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   offlineOnly: false,
   showLyricsOnCover: true,
   themeMode: 'dark',
-  paletteId: 'teal',
+  paletteId: 'crimson',
   kidPin: null,
   eqEnabled: false,
   eqLevels: null,

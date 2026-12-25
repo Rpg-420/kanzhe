@@ -29,6 +29,16 @@ import {
   rn,
 } from '@kanzhe/design-tokens';
 
+/** Per-track ambient glow palette (stage colour, never the action accent). */
+export const AMBIENT_COLORS = ['#e11d48', '#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#a855f7'] as const;
+
+/** Deterministic ambient colour for a track: same song, same glow. */
+export function ambientForTrack(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  return AMBIENT_COLORS[hash % AMBIENT_COLORS.length]!;
+}
+
 /** Numeric design tokens (space / radius / fontSize / fontWeight / motionMs / zIndex)
  *  and the 48px minimum touch target, straight from the RN adapter. */
 export { rn, TOUCH_TARGET };
@@ -48,6 +58,8 @@ export interface Theme {
   glass: string;
   overlay: string;
   accentSoft: string;
+  /** Accent used as normal-size text on the page background (per-theme variant). */
+  accentText: string;
   warning: string;
   /** Text that sits on the dark scrim/overlay (always light, on every mode). */
   onOverlay: string;
@@ -95,6 +107,7 @@ const MODE_EXTRAS: Record<ThemeMode, {
 /** Mobile-only per-palette warning colour. Not a canonical token (the canonical
  *  `themes[].warning` is a theme-level value), so it stays here unchanged. */
 const PALETTE_WARNINGS: Record<PaletteId, string> = {
+  crimson: '#f59e0b',
   teal: '#e8a33d',
   violet: '#f59e0b',
   sunset: '#eab308',
@@ -109,6 +122,7 @@ const PALETTE_WARNINGS: Record<PaletteId, string> = {
 const PALETTE_KEYS = Object.keys(accentPalettes) as PaletteId[];
 
 const PALETTE_LABELS: Record<PaletteId, { labelFa: string; labelEn: string }> = {
+  crimson: { labelFa: 'زرشکی کانژه', labelEn: 'Kanzhe Crimson' },
   teal: { labelFa: 'فیروزه‌ای', labelEn: 'Kanzhe Teal' },
   violet: { labelFa: 'بنفش نئون', labelEn: 'Neon Violet' },
   sunset: { labelFa: 'طلایی غروب', labelEn: 'Sunset Gold' },
@@ -153,12 +167,13 @@ export function resolveTheme(mode: ThemeMode, paletteId: PaletteId): Theme {
     warning: extras.warning,
     accent: resolved.accent,
     accentSoft: resolved.accentSoft,
+    accentText: accentPalettes[paletteId]?.accentText[mode] ?? resolved.accent,
     onAccent: pal.onAccent,
     onOverlay: '#ffffff',
   };
 }
 
-export const theme: Theme = resolveTheme('dark', 'teal');
+export const theme: Theme = resolveTheme('dark', 'crimson');
 
 interface ThemeContextValue {
   theme: Theme;
@@ -172,7 +187,7 @@ interface ThemeContextValue {
 const ThemeCtx = createContext<ThemeContextValue>({
   theme,
   mode: 'dark',
-  paletteId: 'teal',
+  paletteId: 'crimson',
   revision: 0,
   setMode: () => { },
   setPaletteId: () => { },

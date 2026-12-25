@@ -6,8 +6,11 @@ import React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   DeviceEventEmitter,
+  Easing,
   FlatList,
+  Image,
   Modal,
   NativeModules,
   PanResponder,
@@ -42,7 +45,8 @@ import {
   type EqPresetKey,
   type ReverbPresetKey,
 } from './audio-profiles-store';
-import { CoverArt } from './CoverArt';
+import { BrandMark } from './BrandMark';
+import { CoverArt, resolveCoverUri } from './CoverArt';
 import { downloadTrackDirect, listDirectDownloads, shareDirectDownload } from './direct-downloads';
 import { EqualizerBars } from './EqualizerBars';
 import { formatAppString, directionStyle, useAppLang, type AppStrings } from './i18n';
@@ -51,8 +55,9 @@ import { splitCreditLine } from './credits';
 import { QueueSheetModal } from './QueueSheetModal';
 import { getAppSettings, subscribeAppSettings } from './settings-store';
 import { ShareCardModal } from './ShareCardModal';
-import { TOUCH_TARGET, useAppTheme, type Theme } from './theme';
-import { ELEVATION, FONT, RADIUS, SPACE, TYPE, typeStyle } from './ui/tokens';
+import { ambientForTrack, TOUCH_TARGET, useAppTheme, type Theme } from './theme';
+import { useReducedMotion } from './ui/reduced-motion';
+import { FONT, RADIUS, SPACE, TYPE, typeStyle } from './ui/tokens';
 import type { PositionStore, Store } from './usePlayback';
 import { audioSleepTimer, eqInfo } from './nativeAudio';
 
@@ -66,7 +71,28 @@ const EQ_PRESET_BANDS: Record<'flat' | 'bass' | 'pop' | 'vocal' | 'classic', num
   vocal: [-0.3, -0.1, 0.65, 0.55, 0.2],
   classic: [0.45, 0.25, -0.1, 0.3, 0.5],
 };
-const SLEEP_PRESETS = [0, 15, 30, 60] as const;
+const TIMER_OPTIONS = [5, 15, 30, 45, 60] as const;
+const WAVEFORM_BARS = 44;
+
+/** Deterministic bar heights (0.18–1) for the waveform scrubber. */
+function waveformHeights(seed: string, count = WAVEFORM_BARS): number[] {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const out: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    hash ^= hash << 13;
+    hash ^= hash >>> 17;
+    hash ^= hash << 5;
+    const t = Math.abs(hash % 1000) / 1000;
+    // Gentle bell envelope so the middle bars read louder, like real audio.
+    const envelope = 0.72 + 0.28 * Math.sin((i / Math.max(1, count - 1)) * Math.PI);
+    out.push(Math.max(0.18, (0.22 + t * 0.78) * envelope));
+  }
+  return out;
+}
 
 export interface NowPlayingModalProps {
   visible: boolean;
@@ -109,14 +135,21 @@ interface TimedComment {
   author?: { displayName?: string };
 }
 
-function ambientPaletteFor(_seed: string, theme: Theme): [string, string, string] {
-  // One palette from the active theme tokens: per-track colour literals made
-  // the same sheet look like a different app on every song and ignored the
-  // listener's accent/theme choice.
-  if (theme.mode === 'light') {
-    return [theme.accentSoft, theme.bg, theme.bg];
-  }
-  return [theme.accentSoft, theme.bg, theme.card];
+/**
+ * Stage glow for the full player: one deterministic ambient hue per track (the
+ * same song always glows the same colour). The action accent elsewhere stays
+ * the listener's palette so controls never turn into a rainbow.
+ */
+function ambientFor(seed: string, theme: Theme): string {
+  if (theme.mode === 'light') return theme.accent;
+  return ambientForTrack(seed || 'kanzhe');
+}
+
+function withAlpha(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const a = Math.round(Math.max(0, Math.min(1, alpha)) * 255).toString(16).padStart(2, '0');
+  return `#${clean}${a}`;
 }
 
 function NowPlayingModalComponent({
@@ -150,7 +183,7 @@ function NowPlayingModalComponent({
   onToggleStopAfterTrack,
   onAnnounce,
 }: NowPlayingModalProps) {
-  const { lang, isRTL, rowDir, alignStart: dynAlign, m, num, text } = useAppLang();
+  const { lang, isRTL, rowDir, alignStart: dynAlign, m, num } = useAppLang();
   const mRef = useRef(m);
   mRef.current = m;
   const { theme } = useAppTheme();
@@ -169,11 +202,41 @@ function NowPlayingModalComponent({
   const artSize = Math.min(308, Math.max(186, Math.min(winWidth - 52, Math.round(winHeight * 0.36))));
   const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) + 8 : 52;
 
+  const reduceMotion = useReducedMotion();
   const [rateIndex, setRateIndex] = useState(0);
   const [panelMode, setPanelMode] = useState<'art' | 'lyrics' | 'comments'>('art');
   const [carMode, setCarMode] = useState(false);
+  const [playerMode, setPlayerMode] = useState<'cover' | 'vinyl'>('cover');
   const [showToolsSheet, setShowToolsSheet] = useState(false);
+  const [showEqSheet, setShowEqSheet] = useState(false);
+  const [showDevicesSheet, setShowDevicesSheet] = useState(false);
+  const [showTimerSheet, setShowTimerSheet] = useState(false);
+  const [posterLine, setPosterLine] = useState<string | null>(null);
+  const [shareLyricOverride, setShareLyricOverride] = useState<string | undefined>(undefined);
+  const [volume, setVolume] = useState(0.8);
   const [showShareCard, setShowShareCard] = useState(false);
+  const spin = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (playerMode !== 'vinyl' || reduceMotion || !visible || !playing || carMode) {
+      spin.stopAnimation();
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: 14000,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [playerMode, reduceMotion, visible, playing, carMode, spin]);
+  const spinDeg = spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  const stageAmbient = ambientFor(`${track.id}:${track.artistName}`, theme);
+  const labelText = track.albumTitle
+    ? formatAppString(m.playingFrom, { name: normalizePersian(track.albumTitle) })
+    : m.nowPlaying;
   const [showQueueSheet, setShowQueueSheet] = useState(false);
   const [showPlaylistPicker, setShowPlaylistPicker] = useState(false);
   const [playlistStatus, setPlaylistStatus] = useState('');
@@ -474,619 +537,1055 @@ function NowPlayingModalComponent({
     }
   }
 
-  function cycleSleepTimer() {
-    const idx = SLEEP_PRESETS.indexOf(sleepMinutes as (typeof SLEEP_PRESETS)[number]);
-    setSleepMinutes(SLEEP_PRESETS[(idx + 1) % SLEEP_PRESETS.length] ?? 0);
-  }
+  const setBandValue = (idx: number, value: number) => {
+    // Pad to the device's band count first: a 5-entry saved profile on a device
+    // with more bands must never leave the extra bands unreachable.
+    const base = Array.from({ length: eqBandCount }, (_, i) => eqBands[i] ?? 0);
+    const next = base.map((v, i) => (i === idx ? Math.max(-1, Math.min(1, Number(value.toFixed(2)))) : v));
+    setEqBands(next);
+    (NativeModules as { KanzheMedia?: { setEqualizerBands?: (b: number[]) => void } })
+      .KanzheMedia?.setEqualizerBands?.(next);
+    persistActiveRouteAudio(eqPreset, next, bassBoost, reverbPreset);
+  };
+  const setBassBoostValue = (next: boolean) => {
+    setBassBoost(next);
+    (NativeModules as { KanzheMedia?: { setBassBoost?: (s: number) => void } })
+      .KanzheMedia?.setBassBoost?.(next ? 700 : 0);
+    persistActiveRouteAudio(eqPreset, eqBands, next, reverbPreset);
+  };
+  const setReverbValue = (next: ReverbPresetKey) => {
+    setReverbPreset(next);
+    (NativeModules as { KanzheMedia?: { setReverbPreset?: (p: string) => void } })
+      .KanzheMedia?.setReverbPreset?.(next);
+    persistActiveRouteAudio(eqPreset, eqBands, bassBoost, next);
+  };
+  const applyEqPreset = (key: EqPresetKey) => {
+    const nextBands = EQ_PRESET_BANDS[key];
+    setEqPreset(key);
+    setEqBands(nextBands);
+    (NativeModules as { KanzheMedia?: { setEqualizerPreset?: (p: string) => void } })
+      .KanzheMedia?.setEqualizerPreset?.(key);
+    persistActiveRouteAudio(key, nextBands, bassBoost, reverbPreset);
+  };
+
+  const togglePlay = () => {
+    if (playing) { engine.pause(); return; }
+    if (onResume) { onResume(); return; }
+    engine.play();
+  };
+
+  const bandwidthKbps = track.qualityBitrate || 128;
+  const posterResolved = resolveCoverUri(coverUri);
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <LinearGradient
-        colors={ambientPaletteFor(track.id + track.artistName, theme)}
-        style={[styles.root, { paddingTop: topInset }, directionStyle(isRTL)]}
-      >
-        {/* Minimal Luxury Top Bar */}
-        <View style={[styles.header, { flexDirection: rowDir }]}>
-          <Pressable
-            accessibilityLabel={m.close}
-            accessibilityRole="button"
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            onPress={onClose}
-            style={styles.iconPill}
-          >
-            <Ionicons name="chevron-down" size={22} color={theme.fg} />
-          </Pressable>
+      <View style={[styles.root, directionStyle(isRTL), { paddingTop: topInset }]}>
+        {/* Deterministic per-track ambient stage glow (never the action accent). */}
+        <LinearGradient
+          pointerEvents="none"
+          colors={[withAlpha(stageAmbient, theme.mode === 'light' ? 0.16 : 0.34), theme.bg, theme.bg]}
+          locations={[0, 0.46, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+        <View
+          pointerEvents="none"
+          style={[styles.ambientBlob, { backgroundColor: stageAmbient, opacity: theme.mode === 'light' ? 0.1 : 0.16 }]}
+        />
 
-          <Pressable
-            onPress={() => {
-              if (!carMode && track.albumTitle && onOpenAlbum) {
-                onOpenAlbum(track.artistName, track.albumTitle);
-                onClose();
-              }
-            }}
-            style={styles.headerCenter}
-          >
-            <EqualizerBars playing={playing && visible} bars={5} size={15} color={theme.accent} />
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              {carMode ? m.carMode : track.albumTitle ? text(track.albumTitle) : m.nowPlaying}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            accessibilityLabel={m.toolsTab}
-            accessibilityRole="button"
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            onPress={() => setShowToolsSheet(true)}
-            style={styles.iconPill}
-          >
-            <Ionicons name="ellipsis-horizontal" size={20} color={theme.fg} />
-          </Pressable>
-        </View>
-
-        {/* Center Stage */}
-        {carMode ? (
-          <View
-            style={styles.carWrap}
-            onTouchStart={(e) => { carSwipeXRef.current = e.nativeEvent.pageX; }}
-            onTouchEnd={(e) => {
-              const startX = carSwipeXRef.current;
-              carSwipeXRef.current = null;
-              if (startX === null) return;
-              const dx = e.nativeEvent.pageX - startX;
-              if (Math.abs(dx) > 65) {
-                const goNext = isRTL ? dx > 0 : dx < 0;
-                if (goNext) handleNext();
-                else handlePrev();
-              }
-            }}
-          >
-            <Ionicons name="car-sport" size={44} color={theme.accent} />
-            <Text style={styles.carTitle} numberOfLines={2}>{normalizePersian(track.title)}</Text>
-            <Text style={styles.carArtist} numberOfLines={1}>{normalizePersian(track.artistName)}</Text>
-            <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: 'center' }]}>
-              {m.swipeToSkip}
-            </Text>
-            <View style={[styles.carControls, { flexDirection: 'row' }]}>
-              <Pressable
-                onPress={isRTL ? handleNext : handlePrev}
-                style={styles.carBtn}
-                accessibilityRole="button"
-                accessibilityLabel={isRTL ? m.nextA11y : m.previousA11y}
-              >
-                <Ionicons name={isRTL ? 'play-skip-forward' : 'play-skip-back'} size={38} color={theme.fg} />
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  if (playing) { engine.pause(); return; }
-                  if (onResume) { onResume(); return; }
-                  engine.play();
-                }}
-                style={styles.carPlayBtn}
-                accessibilityRole="button"
-                accessibilityLabel={playing ? m.pauseA11y : m.playA11y}
-              >
-                {playing && isBuffering ? (
-                  <ActivityIndicator size="large" color={theme.onAccent} />
-                ) : (
-                  <Ionicons name={playing ? 'pause' : 'play'} size={44} color={theme.onAccent} />
-                )}
-              </Pressable>
-              <Pressable
-                onPress={isRTL ? handlePrev : handleNext}
-                style={styles.carBtn}
-                accessibilityRole="button"
-                accessibilityLabel={isRTL ? m.previousA11y : m.nextA11y}
-              >
-                <Ionicons name={isRTL ? 'play-skip-back' : 'play-skip-forward'} size={38} color={theme.fg} />
-              </Pressable>
-            </View>
-          </View>
-        ) : panelMode === 'comments' ? (
-          <CommentsPanel
-            visible={visible}
-            position={position}
-            lang={lang}
-            m={m}
-            num={num}
-            comments={comments}
-            commentInput={commentInput}
-            onChangeInput={setCommentInput}
-            onPost={() => void postTimedComment()}
-            onClose={() => setPanelMode('art')}
-            onSeekTo={onSeekTo}
-            styles={styles}
-            theme={theme}
-          />
-        ) : showLyrics ? (
-          <LyricsPanel
-            visible={visible}
-            position={position}
-            m={m}
-            cues={cues}
-            lyricsText={lyricsText}
-            translatedLines={translatedLines}
-            showTranslation={showTranslation}
-            loading={loadingLyrics}
-            onToggleTranslate={() => void toggleTranslateLyrics()}
-            onClose={() => setPanelMode('art')}
-            onSeekTo={onSeekTo}
-            styles={styles}
-            theme={theme}
-          />
-        ) : (
-          <View style={styles.artworkWrap}>
-            <View style={styles.artworkShadow} {...artPanResponder.panHandlers}>
-              <CoverArt uri={coverUri} size={artSize} radius={24} />
-              <CoverLyricOverlay
-                visible={visible}
-                enabled={lyricsOnCover && panelMode === 'art'}
-                position={position}
-                cues={cues}
-                styles={styles}
-              />
-            </View>
-            {(playing && isBuffering) || PLAYBACK_RATES[rateIndex] !== 1 ? (
-              <View style={[styles.statusPillsRow, { flexDirection: rowDir }]}>
-                {playing && isBuffering && (
-                  <View style={styles.statusChip}>
-                    <ActivityIndicator size={11} color={theme.accent} />
-                    <Text style={styles.statusChipText}>{m.preparingStream}</Text>
-                  </View>
-                )}
-                {PLAYBACK_RATES[rateIndex] !== 1 && (
-                  <Pressable onPress={toggleRate} style={styles.statusChip}>
-                    <Text style={styles.statusChipText}>{num(PLAYBACK_RATES[rateIndex])}x</Text>
-                  </Pressable>
-                )}
+        <View style={styles.content}>
+          {carMode ? (
+            <>
+              <View style={[styles.header, { flexDirection: rowDir }]}>
+                <Pressable
+                  accessibilityLabel={m.close}
+                  accessibilityRole="button"
+                  hitSlop={10}
+                  onPress={onClose}
+                  style={styles.iconBtn}
+                >
+                  <Ionicons name="chevron-down" size={22} color={theme.fg} />
+                </Pressable>
+                <View style={[styles.carBadge, { flexDirection: rowDir }]}>
+                  <Ionicons name="car-sport" size={14} color={theme.accentText} />
+                  <Text style={styles.carBadgeText}>{m.carMode}</Text>
+                </View>
+                <Pressable
+                  accessibilityLabel={m.devicesTitle}
+                  accessibilityRole="button"
+                  hitSlop={10}
+                  onPress={() => setShowDevicesSheet(true)}
+                  style={styles.iconBtn}
+                >
+                  <Ionicons
+                    name={audioRoute.route === 'bluetooth' ? 'bluetooth' : audioRoute.route === 'wired' ? 'headset-outline' : 'volume-high-outline'}
+                    size={20}
+                    color={theme.fg}
+                  />
+                </Pressable>
               </View>
-            ) : null}
-            <View style={styles.metaRow}>
-              <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start' }}>
-                <Text style={[styles.trackTitle, { textAlign: dynAlign }]} numberOfLines={2}>{normalizePersian(track.title)}</Text>
-                {/* Each name on the credit line opens that artist, not the first one:
-                    "Sina Alam, Homayoun Nasiri & Afshin Babaei" is three pages.
-                    Nested <Text> keeps the line as one paragraph — separate views
-                    wrapped and swallowed the spaces between names. */}
-                <View style={styles.creditRow}>
-                  {splitCreditLine(track.artistName).map((name, index, all) => (
-                    <React.Fragment key={`credit-${index}`}>
-                      <Pressable hitSlop={8} onPress={() => { onOpenArtist?.(name, null); onClose(); }}>
-                        <Text style={[styles.artistName, { textAlign: dynAlign }]} numberOfLines={1}>
-                          {normalizePersian(name)}
-                        </Text>
-                      </Pressable>
-                      {index < all.length - 1 ? <Text style={styles.artistName}>{m.creditSeparator}</Text> : null}
-                    </React.Fragment>
-                  ))}
+
+              <View
+                style={styles.carWrap}
+                onTouchStart={(e) => { carSwipeXRef.current = e.nativeEvent.pageX; }}
+                onTouchEnd={(e) => {
+                  const startX = carSwipeXRef.current;
+                  carSwipeXRef.current = null;
+                  if (startX === null) return;
+                  const dx = e.nativeEvent.pageX - startX;
+                  if (Math.abs(dx) > 65) {
+                    const goNext = isRTL ? dx > 0 : dx < 0;
+                    if (goNext) handleNext();
+                    else handlePrev();
+                  }
+                }}
+              >
+                <View style={styles.carNow}>
+                  <View style={styles.carArt}>
+                    <CoverArt uri={coverUri} size={Math.min(210, Math.round(winWidth * 0.48))} radius={28} />
+                  </View>
+                  <Text style={styles.carTitle} numberOfLines={2}>{normalizePersian(track.title)}</Text>
+                  <Text style={styles.carArtist} numberOfLines={1}>
+                    {normalizePersian(track.artistName)}{track.albumTitle ? ` · ${normalizePersian(track.albumTitle)}` : ''}
+                  </Text>
+                </View>
+
+                <CarProgress
+                  visible={visible}
+                  position={position}
+                  fallbackDurationMs={Math.max(0, (track.duration ?? 0) * 1000)}
+                  accent={theme.accent}
+                  trackColor={theme.border}
+                />
+
+                <View style={[styles.carControls, { flexDirection: 'row' }]}>
+                  <Pressable
+                    onPress={isRTL ? handleNext : handlePrev}
+                    style={styles.carBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={isRTL ? m.nextA11y : m.previousA11y}
+                  >
+                    <Ionicons name={isRTL ? 'play-skip-forward' : 'play-skip-back'} size={36} color={theme.fg} />
+                  </Pressable>
+                  <Pressable
+                    onPress={togglePlay}
+                    style={styles.carPlayBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={playing ? m.pauseA11y : m.playA11y}
+                  >
+                    {playing && isBuffering ? (
+                      <ActivityIndicator size="large" color={theme.bg} />
+                    ) : (
+                      <Ionicons name={playing ? 'pause' : 'play'} size={42} color={theme.bg} />
+                    )}
+                  </Pressable>
+                  <Pressable
+                    onPress={isRTL ? handlePrev : handleNext}
+                    style={styles.carBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={isRTL ? m.previousA11y : m.nextA11y}
+                  >
+                    <Ionicons name={isRTL ? 'play-skip-back' : 'play-skip-forward'} size={36} color={theme.fg} />
+                  </Pressable>
+                </View>
+
+                <View style={[styles.carActions, { flexDirection: rowDir }]}>
+                  {onToggleLike && (
+                    <Pressable onPress={onToggleLike} style={[styles.carPill, liked && styles.carPillOn]}>
+                      <Ionicons name={liked ? 'heart' : 'heart-outline'} size={18} color={liked ? theme.accentText : theme.fg} />
+                      <Text style={[styles.carPillText, liked && { color: theme.accentText }]}>
+                        {liked ? m.unlikeAction : m.likeAction}
+                      </Text>
+                    </Pressable>
+                  )}
+                  <Pressable onPress={() => setShowQueueSheet(true)} style={styles.carPill}>
+                    <Ionicons name="list-outline" size={18} color={theme.fg} />
+                    <Text style={styles.carPillText}>{m.queueTab}</Text>
+                  </Pressable>
+                </View>
+                <Text style={styles.carNote}>{m.carSafeNote}</Text>
+              </View>
+            </>
+          ) : (
+            <>
+              {/* Top bar: close, source label, car + more */}
+              <View style={[styles.header, { flexDirection: rowDir }]}>
+                <Pressable
+                  accessibilityLabel={m.close}
+                  accessibilityRole="button"
+                  hitSlop={10}
+                  onPress={onClose}
+                  style={styles.iconBtn}
+                >
+                  <Ionicons name="chevron-down" size={22} color={theme.fg} />
+                </Pressable>
+
+                <Pressable
+                  onPress={() => {
+                    if (track.albumTitle && onOpenAlbum) {
+                      onOpenAlbum(track.artistName, track.albumTitle);
+                      onClose();
+                    }
+                  }}
+                  style={styles.headerCenter}
+                >
+                  <Text numberOfLines={1} style={styles.headerLabel}>{labelText}</Text>
+                </Pressable>
+
+                <View style={[styles.headerActions, { flexDirection: 'row' }]}>
+                  <Pressable
+                    accessibilityLabel={m.carMode}
+                    accessibilityRole="button"
+                    hitSlop={8}
+                    onPress={() => setCarMode(true)}
+                    style={styles.iconBtn}
+                  >
+                    <Ionicons name="car-sport-outline" size={19} color={theme.fg} />
+                  </Pressable>
+                  <Pressable
+                    accessibilityLabel={m.toolsTab}
+                    accessibilityRole="button"
+                    hitSlop={8}
+                    onPress={() => setShowToolsSheet(true)}
+                    style={styles.iconBtn}
+                  >
+                    <Ionicons name="ellipsis-horizontal" size={19} color={theme.fg} />
+                  </Pressable>
                 </View>
               </View>
-              {onToggleLike && (
-                <Pressable
-                  onPress={onToggleLike}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  style={styles.heartBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel={lang === 'fa' ? (liked ? 'برداشتن پسند' : 'پسندیدن') : liked ? 'Unlike' : 'Like'}
-                >
-                  <Ionicons name={liked ? 'heart' : 'heart-outline'} size={24} color={liked ? theme.danger : theme.fg} />
-                </Pressable>
-              )}
-            </View>
-          </View>
-        )}
 
-        {/* Scrubber + Primary Controls + Bottom Dock */}
-        <View style={styles.bottomBlock}>
-          <PlaybackProgress
-            visible={visible}
-            position={position}
-            fallbackDurationMs={Math.max(0, (track.duration ?? 0) * 1000)}
-            measureKey={`${carMode ? 1 : 0}-${panelMode}`}
-            isRTL={isRTL}
-            lang={lang}
-            m={m}
-            num={num}
-            sleepMinutes={sleepMinutes}
-            stopAfterTrack={stopAfterTrack}
-            onSeekTo={onSeekTo}
-            styles={styles}
-            theme={theme}
-          />
-
-          {/* direction is iOS-only: on Android an RTL container lays `row` out
-              right-to-left, so the children are mirrored for fa to keep the
-              RIGHT button as "next". */}
-          <View style={[styles.controlsRow, { flexDirection: 'row' }]}>
-            {track.id.startsWith('pod-') ? (
-              <Pressable accessibilityLabel="-15s" onPress={() => onSeekTo(Math.max(0, position.getSnapshot().positionMs - 15_000))} style={styles.secondaryIcon}>
-                <Ionicons name="play-back-outline" size={20} color={theme.accent} />
-                <Text style={[typeStyle(TYPE.micro), { color: theme.accent }]}>-15s</Text>
-              </Pressable>
-            ) : (
-              <Pressable accessibilityLabel={m.shuffleA11y} onPress={() => engine.toggleShuffle()} style={styles.secondaryIcon}>
-                <Ionicons name="shuffle" size={22} color={shuffle ? theme.accent : theme.muted} />
-              </Pressable>
-            )}
-            <Pressable accessibilityLabel={isRTL ? m.nextA11y : m.previousA11y} onPress={isRTL ? handleNext : handlePrev} style={styles.transportBtn}>
-              <Ionicons name={isRTL ? 'play-skip-forward' : 'play-skip-back'} size={30} color={theme.fg} />
-            </Pressable>
-            <Pressable
-              accessibilityLabel={playing ? m.pauseA11y : m.playA11y}
-              onPress={() => {
-                if (playing) { engine.pause(); return; }
-                if (onResume) { onResume(); return; }
-                engine.play();
-              }}
-              style={styles.playBtn}
-            >
-              {playing && isBuffering ? (
-                <ActivityIndicator size="large" color={theme.onAccent} />
+              {panelMode === 'comments' ? (
+                <CommentsPanel
+                  visible={visible}
+                  position={position}
+                  lang={lang}
+                  m={m}
+                  num={num}
+                  comments={comments}
+                  commentInput={commentInput}
+                  onChangeInput={setCommentInput}
+                  onPost={() => void postTimedComment()}
+                  onClose={() => setPanelMode('art')}
+                  onSeekTo={onSeekTo}
+                  styles={styles}
+                  theme={theme}
+                />
               ) : (
-                <Ionicons name={playing ? 'pause' : 'play'} size={32} color={theme.onAccent} />
-              )}
-            </Pressable>
-            <Pressable accessibilityLabel={isRTL ? m.previousA11y : m.nextA11y} onPress={isRTL ? handlePrev : handleNext} style={styles.transportBtn}>
-              <Ionicons name={isRTL ? 'play-skip-back' : 'play-skip-forward'} size={30} color={theme.fg} />
-            </Pressable>
-            {track.id.startsWith('pod-') ? (
-              <Pressable accessibilityLabel="+30s" onPress={() => {
-                const snap = position.getSnapshot();
-                const dur = snap.durationMs > 0 ? snap.durationMs : Math.max(0, (track.duration ?? 0) * 1000);
-                onSeekTo(Math.min(dur, snap.positionMs + 30_000));
-              }} style={styles.secondaryIcon}>
-                <Ionicons name="play-forward-outline" size={20} color={theme.accent} />
-                <Text style={[typeStyle(TYPE.micro), { color: theme.accent }]}>+30s</Text>
-              </Pressable>
-            ) : (
-              <Pressable accessibilityLabel={repeatLabel(repeat)} onPress={() => engine.setRepeat(nextRepeatMode(repeat))} style={styles.secondaryIcon}>
-                <Ionicons name={repeat === 'one' ? 'repeat-outline' : 'repeat'} size={22} color={repeat !== 'off' ? theme.accent : theme.muted} />
-              </Pressable>
-            )}
-          </View>
+                <ScrollView
+                  style={styles.stageScroll}
+                  contentContainerStyle={styles.stageContent}
+                  showsVerticalScrollIndicator={false}
+                >
+                  {panelMode === 'art' && (
+                    <View style={[styles.modeSwitch, { flexDirection: 'row' }]} accessibilityRole="radiogroup" accessibilityLabel={m.playerViewsA11y}>
+                      <Pressable
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: playerMode === 'cover' }}
+                        onPress={() => setPlayerMode('cover')}
+                        style={[styles.modeBtn, playerMode === 'cover' && styles.modeBtnOn]}
+                      >
+                        <Text style={[styles.modeBtnText, playerMode === 'cover' && styles.modeBtnTextOn]}>{m.viewCover}</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected: playerMode === 'vinyl' }}
+                        onPress={() => setPlayerMode('vinyl')}
+                        style={[styles.modeBtn, playerMode === 'vinyl' && styles.modeBtnOn]}
+                      >
+                        <Ionicons name="disc-outline" size={13} color={playerMode === 'vinyl' ? theme.fg : theme.muted} />
+                        <Text style={[styles.modeBtnText, playerMode === 'vinyl' && styles.modeBtnTextOn]}>{m.viewVinyl}</Text>
+                      </Pressable>
+                    </View>
+                  )}
 
-          {/* Clean 4-Action Bottom Dock */}
-          <View style={[styles.dockRow, { flexDirection: rowDir }]}>
-            {isCatalogTrack && (
-              <Pressable
-                onPress={() => setPanelMode((mMode) => (mMode === 'lyrics' ? 'art' : 'lyrics'))}
-                style={styles.dockItem}
-              >
-                <Ionicons name="musical-notes-outline" size={18} color={showLyrics ? theme.accent : theme.muted} />
-                <Text style={[styles.dockLabel, showLyrics && { color: theme.accent }]}>{m.lyricsTab}</Text>
-              </Pressable>
-            )}
-            <Pressable onPress={() => setShowQueueSheet(true)} style={styles.dockItem}>
-              <Ionicons name="list-outline" size={18} color={theme.muted} />
-              <Text style={styles.dockLabel}>{m.queueTab}</Text>
-            </Pressable>
-            {canDirectDownload && (
-              <Pressable
-                disabled={downloadingDirect}
-                onPress={() => {
-                  setDownloadingDirect(true);
-                  void downloadTrackDirect(track, authHeaders())
-                    .then((uri) => {
-                      setDownloadDone(true);
-                      // Name the saved file: a silent "downloaded" was
-                      // indistinguishable from "nothing happened".
-                      onAnnounce?.(`${m.downloaded} · ${uri.split('/').pop() ?? ''}`);
-                    })
-                    .catch((e: unknown) => {
-                      console.info('[download] failed', String(e));
-                      onAnnounce?.(formatAppString(m.downloadFailed, { detail: String((e as Error)?.message ?? e).slice(0, 60) }));
-                    })
-                    .finally(() => setDownloadingDirect(false));
-                }}
-                style={styles.dockItem}
-              >
-                {downloadingDirect ? (
-                  <ActivityIndicator size={16} color={theme.accent} />
-                ) : (
-                  <Ionicons name={downloadDone ? 'checkmark-done' : 'download-outline'} size={18} color={downloadDone ? theme.accent : theme.muted} />
-                )}
-                <Text style={[styles.dockLabel, downloadDone && { color: theme.accent }]}>
-                  {downloadDone ? m.downloaded : m.directDownload}
-                </Text>
-              </Pressable>
-            )}
-            <Pressable onPress={() => setShowToolsSheet(true)} style={styles.dockItem}>
-              <Ionicons name="options-outline" size={18} color={theme.muted} />
-              <Text style={styles.dockLabel}>{m.toolsTab}</Text>
-            </Pressable>
-          </View>
-        </View>
-      </LinearGradient>
+                  {panelMode === 'art' && (
+                    <>
+                      <View style={styles.stage} {...artPanResponder.panHandlers}>
+                        {playerMode === 'cover' ? (
+                          <View style={[styles.sleeve, { width: artSize, height: artSize }]}>
+                            <CoverArt uri={coverUri} size={artSize} radius={22} />
+                            <CoverLyricOverlay
+                              visible={visible}
+                              enabled={lyricsOnCover}
+                              position={position}
+                              cues={cues}
+                              styles={styles}
+                            />
+                            <View style={[styles.sleeveTag, { flexDirection: rowDir }]}>
+                              <Text style={styles.sleeveTagText}>KANZHE · {num(bandwidthKbps)} KBPS</Text>
+                              {track.releaseYear ? <Text style={styles.sleeveTagYear}>{num(track.releaseYear)}</Text> : null}
+                            </View>
+                          </View>
+                        ) : (
+                          <View style={[styles.turntable, { width: artSize + 12, height: artSize + 12 }]}>
+                            <Animated.View
+                              style={[
+                                styles.disc,
+                                {
+                                  width: artSize,
+                                  height: artSize,
+                                  borderRadius: artSize / 2,
+                                  transform: [{ rotate: reduceMotion ? '0deg' : spinDeg }],
+                                },
+                              ]}
+                            >
+                              {[0.9, 0.78, 0.66, 0.54].map((ratio) => (
+                                <View
+                                  key={ratio}
+                                  pointerEvents="none"
+                                  style={[
+                                    styles.groove,
+                                    {
+                                      width: artSize * ratio,
+                                      height: artSize * ratio,
+                                      borderRadius: (artSize * ratio) / 2,
+                                    },
+                                  ]}
+                                />
+                              ))}
+                              <View
+                                style={[
+                                  styles.vinylLabel,
+                                  {
+                                    width: artSize * 0.4,
+                                    height: artSize * 0.4,
+                                    borderRadius: artSize * 0.2,
+                                  },
+                                ]}
+                              >
+                                <CoverArt uri={coverUri} size={Math.round(artSize * 0.4)} radius={Math.round(artSize * 0.2)} />
+                              </View>
+                              <View style={[styles.spindle, { backgroundColor: theme.bg }]} />
+                            </Animated.View>
+                            {/* Tonearm: rests off the disc when paused, leans onto it while playing. */}
+                            <View
+                              pointerEvents="none"
+                              style={[
+                                styles.tonearm,
+                                {
+                                  backgroundColor: theme.muted,
+                                  height: artSize * 0.52,
+                                  transform: [{ rotate: playing ? '24deg' : '4deg' }],
+                                },
+                              ]}
+                            >
+                              <View style={[styles.tonearmPivot, { backgroundColor: theme.muted }]} />
+                            </View>
+                          </View>
+                        )}
+                      </View>
 
-      {/* Clean Tools Bottom Sheet */}
-      <Modal visible={showToolsSheet} animationType="slide" transparent onRequestClose={() => setShowToolsSheet(false)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setShowToolsSheet(false)}>
-          <Pressable onPress={() => {}} style={[styles.toolsSheet, directionStyle(isRTL)]}>
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
-            <Text style={styles.toolsTitle}>{m.toolsTitle}</Text>
-            <View style={[styles.toolsGrid, { flexDirection: rowDir }]}>
-              <Pressable onPress={() => { setCarMode((c) => !c); setShowToolsSheet(false); }} style={styles.toolTile}>
-                <Ionicons name="car-sport-outline" size={20} color={carMode ? theme.accent : theme.fg} />
-                <Text style={styles.toolText}>{m.carMode}</Text>
-              </Pressable>
-              {isCatalogTrack && (
-                <Pressable onPress={() => { setPanelMode('comments'); setShowToolsSheet(false); }} style={styles.toolTile}>
-                  <Ionicons name="chatbubble-ellipses-outline" size={20} color={theme.fg} />
-                  <Text style={styles.toolText}>{m.commentsTitle} ({num(comments.length)})</Text>
-                </Pressable>
+                      {((playing && isBuffering) || PLAYBACK_RATES[rateIndex] !== 1) && (
+                        <View style={[styles.statusPillsRow, { flexDirection: rowDir }]}>
+                          {playing && isBuffering && (
+                            <View style={styles.statusChip}>
+                              <ActivityIndicator size={11} color={theme.accent} />
+                              <Text style={styles.statusChipText}>{m.preparingStream}</Text>
+                            </View>
+                          )}
+                          {PLAYBACK_RATES[rateIndex] !== 1 && (
+                            <Pressable onPress={toggleRate} style={styles.statusChip}>
+                              <Text style={styles.statusChipText}>{num(PLAYBACK_RATES[rateIndex])}x</Text>
+                            </Pressable>
+                          )}
+                        </View>
+                      )}
+
+                      <View style={[styles.titleRow, { flexDirection: rowDir }]}>
+                        <View style={styles.titleMain}>
+                          <Text style={[styles.trackTitle, { textAlign: dynAlign }]} numberOfLines={2}>
+                            {normalizePersian(track.title)}
+                          </Text>
+                          <View style={[styles.creditRow, { flexDirection: rowDir }]}>
+                            {splitCreditLine(track.artistName).map((name, index, all) => (
+                              <React.Fragment key={`credit-${index}`}>
+                                <Pressable hitSlop={8} onPress={() => { onOpenArtist?.(name, null); onClose(); }}>
+                                  <Text style={[styles.artistName, { textAlign: dynAlign }]} numberOfLines={1}>
+                                    {normalizePersian(name)}
+                                  </Text>
+                                </Pressable>
+                                {index < all.length - 1 ? <Text style={styles.artistName}>{m.creditSeparator}</Text> : null}
+                              </React.Fragment>
+                            ))}
+                            {track.albumTitle ? (
+                              <Text style={styles.trackSub} numberOfLines={1}> · {normalizePersian(track.albumTitle)}</Text>
+                            ) : null}
+                          </View>
+                        </View>
+                        {onToggleLike && (
+                          <Pressable
+                            onPress={onToggleLike}
+                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                            style={styles.heartBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel={lang === 'fa' ? (liked ? m.unlikeAction : m.likeAction) : liked ? m.unlikeAction : m.likeAction}
+                          >
+                            <Ionicons name={liked ? 'heart' : 'heart-outline'} size={22} color={liked ? theme.accentText : theme.fg} />
+                          </Pressable>
+                        )}
+                      </View>
+                    </>
+                  )}
+
+                  {panelMode === 'lyrics' && (
+                    <LyricsPanel
+                      visible={visible}
+                      position={position}
+                      m={m}
+                      cues={cues}
+                      lyricsText={lyricsText}
+                      translatedLines={translatedLines}
+                      showTranslation={showTranslation}
+                      loading={loadingLyrics}
+                      onToggleTranslate={() => void toggleTranslateLyrics()}
+                      onClose={() => setPanelMode('art')}
+                      onOpenPoster={(lineText) => setPosterLine(lineText)}
+                      styles={styles}
+                      theme={theme}
+                    />
+                  )}
+                </ScrollView>
               )}
-              <Pressable onPress={cycleSleepTimer} style={styles.toolTile}>
-                <Ionicons name="moon-outline" size={20} color={sleepMinutes > 0 ? theme.accent : theme.fg} />
-                <Text style={styles.toolText}>{sleepMinutes > 0 ? `${num(sleepMinutes)}m` : m.sleepTimer}</Text>
-              </Pressable>
-              <Pressable onPress={() => { onToggleStopAfterTrack?.(); setShowToolsSheet(false); }} style={styles.toolTile}>
-                <Ionicons name="stop-circle-outline" size={20} color={stopAfterTrack ? theme.accent : theme.fg} />
-                <Text style={styles.toolText}>{m.stopAfterTrackTool}</Text>
-              </Pressable>
-              <Pressable onPress={toggleRate} style={styles.toolTile}>
-                <Ionicons name="speedometer-outline" size={20} color={rateIndex > 0 ? theme.accent : theme.fg} />
-                <Text style={styles.toolText}>{m.speedLabel} {num(PLAYBACK_RATES[rateIndex])}x</Text>
-              </Pressable>
-              <Pressable onPress={() => { setShowToolsSheet(false); setShowShareCard(true); }} style={styles.toolTile}>
-                <Ionicons name="share-social-outline" size={20} color={theme.accent} />
-                <Text style={styles.toolText}>{m.storyCard}</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  setShowToolsSheet(false);
-                  const title = `${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}`;
-                  void (async () => {
-                    const safeName = `${track.artistName}-${track.title}`
-                      .replace(/[\\/:*?"<>|]/g, '_')
-                      .slice(0, 80);
-                    const idPart = track.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 6) || 'track';
-                    if (track.id.startsWith('dl-') || track.streamUrl.startsWith('file://')) {
-                      await shareDirectDownload(track.streamUrl, title);
-                      return;
-                    }
-                    const local = (await listDirectDownloads()).find(
-                      (f) => f.filename.startsWith(`${safeName}-${idPart}`),
-                    );
-                    if (local) {
-                      await shareDirectDownload(local.uri, title);
-                      return;
-                    }
-                    await Share.share({ message: `${title}\nkanzhe://track/${track.id}` }).catch(() => {});
-                  })();
-                }}
-                style={styles.toolTile}
-              >
-                <Ionicons name="link-outline" size={20} color={theme.accent} />
-                <Text style={styles.toolText}>{m.shareLink}</Text>
-              </Pressable>
-              {canDirectDownload && (
-                <Pressable
-                  disabled={downloadingDirect}
-                  onPress={() => {
-                    setDownloadingDirect(true);
-                    void downloadTrackDirect(track, authHeaders())
-                      .then((uri) => {
-                      setDownloadDone(true);
-                      // Name the saved file: a silent "downloaded" was
-                      // indistinguishable from "nothing happened".
-                      onAnnounce?.(`${m.downloaded} · ${uri.split('/').pop() ?? ''}`);
-                    })
-                      .catch((e: unknown) => {
-                      console.info('[download] failed', String(e));
-                      onAnnounce?.(formatAppString(m.downloadFailed, { detail: String((e as Error)?.message ?? e).slice(0, 60) }));
-                    })
-                      .finally(() => setDownloadingDirect(false));
-                  }}
-                  style={styles.toolTile}
-                >
-                  <Ionicons name={downloadDone ? 'checkmark-done' : 'download-outline'} size={20} color={downloadDone ? theme.accent : theme.fg} />
-                  <Text style={styles.toolText}>{downloadDone ? m.downloaded : m.directDownload}</Text>
-                </Pressable>
-              )}
-              {isCatalogTrack && playlists.length > 0 && (
-                <Pressable onPress={() => { setShowToolsSheet(false); setShowPlaylistPicker(true); }} style={styles.toolTile}>
-                  <Ionicons name="add-circle-outline" size={20} color={theme.accent} />
-                  <Text style={styles.toolText}>{m.addToPlaylist}</Text>
-                </Pressable>
-              )}
-              {track.albumTitle && (
-                <Pressable onPress={() => { setShowToolsSheet(false); onOpenAlbum?.(track.artistName, track.albumTitle!); onClose(); }} style={styles.toolTile}>
-                  <Ionicons name="disc-outline" size={20} color={theme.fg} />
-                  <Text style={styles.toolText}>{m.albumPage}</Text>
-                </Pressable>
-              )}
-              {isCatalogTrack && (
-                <Pressable
-                  onPress={() => {
-                    setShowToolsSheet(false);
-                    void fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(track.id)}/radio?limit=20`))
-                      .then((r) => (r.ok ? r.json() : null))
-                      .then((d: { tracks?: Track[] } | null) => {
-                        if (d?.tracks?.length) {
-                          engine.setQueue([track, ...d.tracks], 0);
-                          engine.play();
-                        } else {
-                          onAnnounce?.(m.noSimilarTracks);
-                        }
-                      })
-                      .catch(() => onAnnounce?.(m.radioLoadFailed));
-                  }}
-                  style={styles.toolTile}
-                >
-                  <Ionicons name="radio-outline" size={20} color={theme.accent} />
-                  <Text style={styles.toolText}>{m.trackRadio}</Text>
-                </Pressable>
-              )}
-            </View>
-            <View style={{ flexDirection: 'row', direction: 'ltr', justifyContent: 'center', gap: 16 }}>
-              <Pressable onPress={() => onSeekBy(-SKIP_SECONDS)} style={styles.miniPill}>
-                <Ionicons name="play-back-outline" size={14} color={theme.fg} />
-                <Text style={styles.miniPillText}>-{num(SKIP_SECONDS)} {m.secondsUnit}</Text>
-              </Pressable>
-              <Pressable onPress={() => onSeekBy(SKIP_SECONDS)} style={styles.miniPill}>
-                <Text style={styles.miniPillText}>+{num(SKIP_SECONDS)} {m.secondsUnit}</Text>
-                <Ionicons name="play-forward-outline" size={14} color={theme.fg} />
-              </Pressable>
-            </View>
-            <View style={{ gap: 8 }}>
-              <View style={{ flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' }}>
-                <Text style={[typeStyle(TYPE.caption), { color: theme.muted }]}>
-                  {m.eqProfile}
-                </Text>
-                <Pressable
-                  onPress={() => {
-                    const next = !bassBoost;
-                    setBassBoost(next);
-                    (NativeModules as { KanzheMedia?: { setBassBoost?: (s: number) => void } })
-                      .KanzheMedia?.setBassBoost?.(next ? 700 : 0);
-                    persistActiveRouteAudio(eqPreset, eqBands, next, reverbPreset);
-                  }}
-                  style={[styles.miniPill, bassBoost && styles.miniPillOn]}
-                >
-                  <Ionicons name="pulse-outline" size={13} color={bassBoost ? theme.onAccent : theme.fg} />
-                  <Text style={[styles.miniPillText, bassBoost && { color: theme.onAccent }]}>Bass Boost</Text>
-                </Pressable>
-              </View>
-              {!(NativeModules as { KanzheMedia?: { setEqualizerBands?: unknown } }).KanzheMedia?.setEqualizerBands ? (
-                <Text style={[typeStyle(TYPE.micro), { color: theme.muted, textAlign: dynAlign }]}>
-                  {m.hardwareEqNote}
-                </Text>
-              ) : null}
-              <View style={{ flexDirection: rowDir, justifyContent: 'center', flexWrap: 'wrap', gap: 6 }}>
-                {(
-                  [
-                    { key: 'flat', label: m.eqFlat },
-                    { key: 'bass', label: m.eqBass },
-                    { key: 'pop', label: m.eqPop },
-                    { key: 'vocal', label: m.eqVocal },
-                    { key: 'classic', label: m.eqClassic },
-                  ] as const
-                ).map((eq) => (
+
+              {/* Bottom transport block: waveform, transport, tools, quality */}
+              <View style={styles.bottomBlock}>
+                <PlaybackProgress
+                  visible={visible}
+                  position={position}
+                  fallbackDurationMs={Math.max(0, (track.duration ?? 0) * 1000)}
+                  measureKey={`0-${panelMode}`}
+                  seed={`${track.id}:${track.title}`}
+                  lang={lang}
+                  m={m}
+                  num={num}
+                  sleepMinutes={sleepMinutes}
+                  stopAfterTrack={stopAfterTrack}
+                  onSeekTo={onSeekTo}
+                  styles={styles}
+                  theme={theme}
+                />
+
+                {/* LTR audio transport: prev left, play centre, next right. */}
+                <View style={[styles.controlsRow, { flexDirection: 'row' }]}>
+                  {track.id.startsWith('pod-') ? (
+                    <Pressable
+                      accessibilityLabel={m.previousA11y}
+                      accessibilityRole="button"
+                      onPress={() => onSeekTo(Math.max(0, position.getSnapshot().positionMs - 15_000))}
+                      style={styles.secondaryIcon}
+                    >
+                      <Ionicons name="play-back-outline" size={22} color={theme.fg} />
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      accessibilityLabel={m.shuffleA11y}
+                      accessibilityRole="button"
+                      onPress={() => engine.toggleShuffle()}
+                      style={styles.secondaryIcon}
+                    >
+                      <Ionicons name="shuffle" size={22} color={shuffle ? theme.accentText : theme.muted} />
+                    </Pressable>
+                  )}
+                  <Pressable accessibilityLabel={isRTL ? m.nextA11y : m.previousA11y} accessibilityRole="button" onPress={isRTL ? handleNext : handlePrev} style={styles.transportBtn}>
+                    <Ionicons name={isRTL ? 'play-skip-forward' : 'play-skip-back'} size={30} color={theme.fg} />
+                  </Pressable>
                   <Pressable
-                    key={eq.key}
-                    onPress={() => {
-                      const nextBands = EQ_PRESET_BANDS[eq.key];
-                      setEqPreset(eq.key);
-                      setEqBands(nextBands);
-                      (NativeModules as { KanzheMedia?: { setEqualizerPreset?: (p: string) => void } })
-                        .KanzheMedia?.setEqualizerPreset?.(eq.key);
-                      persistActiveRouteAudio(eq.key, nextBands, bassBoost, reverbPreset);
-                    }}
-                    style={[styles.miniPill, eqPreset === eq.key && styles.miniPillOn]}
+                    accessibilityLabel={playing ? m.pauseA11y : m.playA11y}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: playing }}
+                    onPress={togglePlay}
+                    style={styles.playBtn}
                   >
-                    <Text style={[styles.miniPillText, eqPreset === eq.key && { color: theme.onAccent }]}>
-                      {eq.label}
+                    {playing && isBuffering ? (
+                      <ActivityIndicator size="large" color={theme.bg} />
+                    ) : (
+                      <Ionicons name={playing ? 'pause' : 'play'} size={32} color={theme.bg} />
+                    )}
+                  </Pressable>
+                  <Pressable accessibilityLabel={isRTL ? m.previousA11y : m.nextA11y} accessibilityRole="button" onPress={isRTL ? handlePrev : handleNext} style={styles.transportBtn}>
+                    <Ionicons name={isRTL ? 'play-skip-back' : 'play-skip-forward'} size={30} color={theme.fg} />
+                  </Pressable>
+                  {track.id.startsWith('pod-') ? (
+                    <Pressable
+                      accessibilityLabel={m.nextA11y}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        const snap = position.getSnapshot();
+                        const dur = snap.durationMs > 0 ? snap.durationMs : Math.max(0, (track.duration ?? 0) * 1000);
+                        onSeekTo(Math.min(dur, snap.positionMs + 30_000));
+                      }}
+                      style={styles.secondaryIcon}
+                    >
+                      <Ionicons name="play-forward-outline" size={22} color={theme.fg} />
+                    </Pressable>
+                  ) : (
+                    <Pressable accessibilityLabel={repeatLabel(repeat)} accessibilityRole="button" onPress={() => engine.setRepeat(nextRepeatMode(repeat))} style={styles.secondaryIcon}>
+                      <Ionicons name={repeat === 'one' ? 'repeat-outline' : 'repeat'} size={22} color={repeat !== 'off' ? theme.accentText : theme.muted} />
+                    </Pressable>
+                  )}
+                </View>
+
+                <View style={[styles.toolsRow, { flexDirection: rowDir }]}>
+                  {isCatalogTrack && (
+                    <Pressable
+                      accessibilityLabel={m.lyricsTab}
+                      accessibilityRole="button"
+                      onPress={() => setPanelMode((mMode) => (mMode === 'lyrics' ? 'art' : 'lyrics'))}
+                      style={styles.toolBtn}
+                    >
+                      <Ionicons name="document-text-outline" size={20} color={showLyrics ? theme.accentText : theme.fg} />
+                      <Text style={[styles.toolLabel, showLyrics && { color: theme.accentText }]}>{m.toolLyricsShort}</Text>
+                    </Pressable>
+                  )}
+                  <Pressable accessibilityLabel={m.queueTab} accessibilityRole="button" onPress={() => setShowQueueSheet(true)} style={styles.toolBtn}>
+                    <Ionicons name="list-outline" size={20} color={theme.fg} />
+                    <Text style={styles.toolLabel}>{m.toolQueueShort}</Text>
+                  </Pressable>
+                  <Pressable accessibilityLabel={m.eqStudioTitle} accessibilityRole="button" onPress={() => setShowEqSheet(true)} style={styles.toolBtn}>
+                    <Ionicons name="options-outline" size={20} color={theme.fg} />
+                    <Text style={styles.toolLabel}>{m.toolEqShort}</Text>
+                  </Pressable>
+                  <Pressable accessibilityLabel={m.devicesTitle} accessibilityRole="button" onPress={() => setShowDevicesSheet(true)} style={styles.toolBtn}>
+                    <Ionicons name="volume-medium-outline" size={20} color={theme.fg} />
+                    <Text style={styles.toolLabel}>{m.toolOutputShort}</Text>
+                  </Pressable>
+                  <Pressable accessibilityLabel={m.sleepTimer} accessibilityRole="button" onPress={() => setShowTimerSheet(true)} style={styles.toolBtn}>
+                    <Ionicons name="moon-outline" size={20} color={sleepMinutes > 0 ? theme.accentText : theme.fg} />
+                    <Text style={[styles.toolLabel, sleepMinutes > 0 && { color: theme.accentText }]}>{m.toolTimerShort}</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityLabel={m.storyCard}
+                    accessibilityRole="button"
+                    onPress={() => { setShareLyricOverride(undefined); setShowShareCard(true); }}
+                    style={styles.toolBtn}
+                  >
+                    <Ionicons name="share-social-outline" size={20} color={theme.fg} />
+                    <Text style={styles.toolLabel}>{m.toolShareShort}</Text>
+                  </Pressable>
+                </View>
+
+                <View style={[styles.qualityRow, { flexDirection: rowDir }]}>
+                  <Pressable onPress={() => setShowDevicesSheet(true)} style={[styles.qualityPill, styles.qualityPillOn]}>
+                    <Ionicons
+                      name={audioRoute.route === 'bluetooth' ? 'bluetooth' : audioRoute.route === 'wired' ? 'headset-outline' : 'phone-portrait-outline'}
+                      size={12}
+                      color={theme.accentText}
+                    />
+                    <Text style={[styles.qualityPillText, { color: theme.accentText }]} numberOfLines={1}>
+                      {audioRoute.route === 'speaker' ? m.deviceThisPhone : audioRoute.name}
                     </Text>
                   </Pressable>
-                ))}
+                  <View style={styles.qualityPill}>
+                    <Ionicons name="volume-medium-outline" size={12} color={theme.muted} />
+                    <Text style={styles.qualityPillText}>{num(bandwidthKbps)} kbps</Text>
+                  </View>
+                  <View style={styles.qualityPill}>
+                    <Ionicons name="checkmark-circle-outline" size={12} color={theme.muted} />
+                    <Text style={styles.qualityPillText}>
+                      {track.streamUrl.startsWith('file://') ? m.qualityOffline : m.qualityStudio}
+                    </Text>
+                  </View>
+                </View>
               </View>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 6, paddingTop: 4 }}>
-                {eqBandLabels.map((label, idx) => {
-                  const val = eqBands[idx] ?? 0;
-                  const stepBand = (delta: number) => {
-                    // Pad to the device's band count first: a 5-entry saved profile
-                    // on a device with more bands used to leave the extra bands
-                    // unreachable from this panel.
-                    const base = Array.from({ length: eqBandCount }, (_, i) => eqBands[i] ?? 0);
-                    const next = base.map((v, i) => (i === idx ? Math.max(-1, Math.min(1, Number((v + delta).toFixed(2)))) : v));
-                    setEqBands(next);
-                    (NativeModules as { KanzheMedia?: { setEqualizerBands?: (b: number[]) => void } })
-                      .KanzheMedia?.setEqualizerBands?.(next);
-                    persistActiveRouteAudio(eqPreset, next, bassBoost, reverbPreset);
-                  };
+            </>
+          )}
+        </View>
+
+        {/* ── Tools sheet: every power action in one place ── */}
+        <Modal visible={showToolsSheet} animationType="slide" transparent onRequestClose={() => setShowToolsSheet(false)}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => setShowToolsSheet(false)}>
+            <Pressable onPress={() => {}} style={[styles.toolsSheet, directionStyle(isRTL)]}>
+              <View style={styles.sheetGrip} />
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
+                <Text style={styles.toolsTitle}>{m.toolsTitle}</Text>
+                <View style={[styles.toolsGrid, { flexDirection: rowDir }]}>
+                  <Pressable onPress={() => { setCarMode((c) => !c); setShowToolsSheet(false); }} style={styles.toolTile}>
+                    <Ionicons name="car-sport-outline" size={20} color={carMode ? theme.accentText : theme.fg} />
+                    <Text style={styles.toolText}>{m.carMode}</Text>
+                  </Pressable>
+                  {isCatalogTrack && (
+                    <Pressable onPress={() => { setPanelMode('comments'); setShowToolsSheet(false); }} style={styles.toolTile}>
+                      <Ionicons name="chatbubble-ellipses-outline" size={20} color={theme.fg} />
+                      <Text style={styles.toolText}>{m.commentsTitle} ({num(comments.length)})</Text>
+                    </Pressable>
+                  )}
+                  <Pressable onPress={() => { setShowToolsSheet(false); setShowTimerSheet(true); }} style={styles.toolTile}>
+                    <Ionicons name="moon-outline" size={20} color={sleepMinutes > 0 ? theme.accentText : theme.fg} />
+                    <Text style={styles.toolText}>{sleepMinutes > 0 ? `${num(sleepMinutes)} ${m.minutesUnit}` : m.sleepTimer}</Text>
+                  </Pressable>
+                  <Pressable onPress={() => { onToggleStopAfterTrack?.(); setShowToolsSheet(false); }} style={styles.toolTile}>
+                    <Ionicons name="stop-circle-outline" size={20} color={stopAfterTrack ? theme.accentText : theme.fg} />
+                    <Text style={styles.toolText}>{m.stopAfterTrackTool}</Text>
+                  </Pressable>
+                  <Pressable onPress={toggleRate} style={styles.toolTile}>
+                    <Ionicons name="speedometer-outline" size={20} color={rateIndex > 0 ? theme.accentText : theme.fg} />
+                    <Text style={styles.toolText}>{m.speedLabel} {num(PLAYBACK_RATES[rateIndex])}x</Text>
+                  </Pressable>
+                  <Pressable onPress={() => { setShowToolsSheet(false); setShareLyricOverride(undefined); setShowShareCard(true); }} style={styles.toolTile}>
+                    <Ionicons name="share-social-outline" size={20} color={theme.accentText} />
+                    <Text style={styles.toolText}>{m.storyCard}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setShowToolsSheet(false);
+                      const title = `${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}`;
+                      void (async () => {
+                        const safeName = `${track.artistName}-${track.title}`
+                          .replace(/[\\/:*?"<>|]/g, '_')
+                          .slice(0, 80);
+                        const idPart = track.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 6) || 'track';
+                        if (track.id.startsWith('dl-') || track.streamUrl.startsWith('file://')) {
+                          await shareDirectDownload(track.streamUrl, title);
+                          return;
+                        }
+                        const local = (await listDirectDownloads()).find(
+                          (f) => f.filename.startsWith(`${safeName}-${idPart}`),
+                        );
+                        if (local) {
+                          await shareDirectDownload(local.uri, title);
+                          return;
+                        }
+                        await Share.share({ message: `${title}\nkanzhe://track/${track.id}` }).catch(() => {});
+                      })();
+                    }}
+                    style={styles.toolTile}
+                  >
+                    <Ionicons name="link-outline" size={20} color={theme.accentText} />
+                    <Text style={styles.toolText}>{m.shareLink}</Text>
+                  </Pressable>
+                  {canDirectDownload && (
+                    <Pressable
+                      disabled={downloadingDirect}
+                      onPress={() => {
+                        setDownloadingDirect(true);
+                        void downloadTrackDirect(track, authHeaders())
+                          .then((uri) => {
+                            setDownloadDone(true);
+                            onAnnounce?.(`${m.downloaded} · ${uri.split('/').pop() ?? ''}`);
+                          })
+                          .catch((e: unknown) => {
+                            console.info('[download] failed', String(e));
+                            onAnnounce?.(formatAppString(m.downloadFailed, { detail: String((e as Error)?.message ?? e).slice(0, 60) }));
+                          })
+                          .finally(() => setDownloadingDirect(false));
+                      }}
+                      style={styles.toolTile}
+                    >
+                      <Ionicons name={downloadDone ? 'checkmark-done' : 'download-outline'} size={20} color={downloadDone ? theme.accentText : theme.fg} />
+                      <Text style={styles.toolText}>{downloadDone ? m.downloaded : m.directDownload}</Text>
+                    </Pressable>
+                  )}
+                  {isCatalogTrack && playlists.length > 0 && (
+                    <Pressable onPress={() => { setShowToolsSheet(false); setShowPlaylistPicker(true); }} style={styles.toolTile}>
+                      <Ionicons name="add-circle-outline" size={20} color={theme.accentText} />
+                      <Text style={styles.toolText}>{m.addToPlaylist}</Text>
+                    </Pressable>
+                  )}
+                  {track.albumTitle && (
+                    <Pressable onPress={() => { setShowToolsSheet(false); onOpenAlbum?.(track.artistName, track.albumTitle!); onClose(); }} style={styles.toolTile}>
+                      <Ionicons name="disc-outline" size={20} color={theme.fg} />
+                      <Text style={styles.toolText}>{m.albumPage}</Text>
+                    </Pressable>
+                  )}
+                  {isCatalogTrack && (
+                    <Pressable
+                      onPress={() => {
+                        setShowToolsSheet(false);
+                        void fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(track.id)}/radio?limit=20`))
+                          .then((r) => (r.ok ? r.json() : null))
+                          .then((d: { tracks?: Track[] } | null) => {
+                            if (d?.tracks?.length) {
+                              engine.setQueue([track, ...d.tracks], 0);
+                              engine.play();
+                            } else {
+                              onAnnounce?.(m.noSimilarTracks);
+                            }
+                          })
+                          .catch(() => onAnnounce?.(m.radioLoadFailed));
+                      }}
+                      style={styles.toolTile}
+                    >
+                      <Ionicons name="radio-outline" size={20} color={theme.accentText} />
+                      <Text style={styles.toolText}>{m.trackRadio}</Text>
+                    </Pressable>
+                  )}
+                </View>
+                <View style={{ flexDirection: 'row', direction: 'ltr', justifyContent: 'center', gap: 16 }}>
+                  <Pressable onPress={() => onSeekBy(-SKIP_SECONDS)} style={styles.miniPill}>
+                    <Ionicons name="play-back-outline" size={14} color={theme.fg} />
+                    <Text style={styles.miniPillText}>-{num(SKIP_SECONDS)} {m.secondsUnit}</Text>
+                  </Pressable>
+                  <Pressable onPress={() => onSeekBy(SKIP_SECONDS)} style={styles.miniPill}>
+                    <Text style={styles.miniPillText}>+{num(SKIP_SECONDS)} {m.secondsUnit}</Text>
+                    <Ionicons name="play-forward-outline" size={14} color={theme.fg} />
+                  </Pressable>
+                </View>
+                <View style={{ flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 5 }}>
+                    <Ionicons
+                      name={audioRoute.route === 'bluetooth' ? 'bluetooth' : audioRoute.route === 'wired' ? 'headset-outline' : 'volume-high-outline'}
+                      size={14}
+                      color={theme.accentText}
+                    />
+                    <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>{audioRoute.name}</Text>
+                  </View>
+                  <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>
+                    {m.quality}: {num(bandwidthKbps)} kbps
+                  </Text>
+                </View>
+              </ScrollView>
+            </Pressable>
+          </Pressable>
+        </Modal>
+
+        {/* ── Studio EQ sheet ── */}
+        <Modal visible={showEqSheet} animationType="slide" transparent onRequestClose={() => setShowEqSheet(false)}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => setShowEqSheet(false)}>
+            <Pressable onPress={() => {}} style={[styles.sheetCard, directionStyle(isRTL)]}>
+              <View style={styles.sheetGrip} />
+              <View style={[styles.sheetHead, { flexDirection: rowDir }]}>
+                <View style={[styles.sheetTitleRow, { flexDirection: rowDir }]}>
+                  <Ionicons name="options-outline" size={18} color={theme.accentText} />
+                  <Text style={styles.sheetTitle}>{m.eqStudioTitle}</Text>
+                </View>
+                <Pressable accessibilityLabel={m.close} accessibilityRole="button" hitSlop={10} onPress={() => setShowEqSheet(false)} style={styles.sheetClose}>
+                  <Ionicons name="close" size={20} color={theme.muted} />
+                </Pressable>
+              </View>
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
+                <View style={[styles.chipRow, { flexDirection: rowDir }]}>
+                  {([
+                    { key: 'flat', label: m.eqFlat },
+                    { key: 'pop', label: m.eqPop },
+                    { key: 'bass', label: m.eqBass },
+                    { key: 'vocal', label: m.eqVocal },
+                    { key: 'classic', label: m.eqClassic },
+                  ] as const).map((eq) => (
+                    <Pressable
+                      key={eq.key}
+                      onPress={() => applyEqPreset(eq.key)}
+                      style={[styles.chip, eqPreset === eq.key && styles.chipOn]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: eqPreset === eq.key }}
+                    >
+                      <Text style={[styles.chipText, eqPreset === eq.key && styles.chipTextOn]}>{eq.label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                {/* Bar scope: the current curve, drawn as plain Views (no SVG runtime). */}
+                <View style={styles.eqScope} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                  <View style={styles.eqScopeZero} />
+                  <View style={[styles.eqScopeBars, { flexDirection: 'row' }]}>
+                    {Array.from({ length: eqBandCount }, (_, idx) => {
+                      const v = eqBands[idx] ?? 0;
+                      const h = Math.max(6, Math.round(((v + 1) / 2) * 56));
+                      return (
+                        <View key={idx} style={styles.eqScopeCol}>
+                          <View style={styles.eqScopeHalf}>
+                            {v >= 0 ? (
+                              <View style={[styles.eqScopeBarUp, { height: h, backgroundColor: theme.accentText }]} />
+                            ) : null}
+                          </View>
+                          <View style={[styles.eqScopeHalf, { justifyContent: 'flex-start' }]}>
+                            {v < 0 ? (
+                              <View style={[styles.eqScopeBarDown, { height: h, backgroundColor: theme.accent }]} />
+                            ) : null}
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                  <View style={[styles.eqScopeLabels, { flexDirection: 'row' }]}>
+                    <Text style={styles.eqScopeLabel}>+{num(12)} dB</Text>
+                    <Text style={styles.eqScopeLabel}>{num(0)}</Text>
+                    <Text style={styles.eqScopeLabel}>−{num(12)} dB</Text>
+                  </View>
+                </View>
+
+                <View style={[styles.eqFaders, { flexDirection: 'row' }]}>
+                  {eqBandLabels.map((label, idx) => (
+                    <Fader
+                      key={`${label}-${idx}`}
+                      label={label}
+                      value={eqBands[idx] ?? 0}
+                      a11yLabel={formatAppString(m.eqFaderA11y, { label })}
+                      num={num}
+                      theme={theme}
+                      styles={styles}
+                      onChange={(next) => setBandValue(idx, next)}
+                    />
+                  ))}
+                </View>
+
+                <View style={[styles.eqExtras, { flexDirection: rowDir }]}>
+                  <Pressable
+                    onPress={() => setBassBoostValue(!bassBoost)}
+                    style={[styles.eqPill, bassBoost && styles.eqPillOn]}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: bassBoost }}
+                  >
+                    <Ionicons name="volume-high-outline" size={15} color={bassBoost ? theme.accentText : theme.fg} />
+                    <Text style={[styles.eqPillText, bassBoost && { color: theme.accentText }]}>{m.eqFxBass}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setReverbValue(reverbPreset === 'none' ? 'mediumhall' : 'none')}
+                    style={[styles.eqPill, reverbPreset !== 'none' && styles.eqPillOn]}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: reverbPreset !== 'none' }}
+                  >
+                    <Ionicons name="headset-outline" size={15} color={reverbPreset !== 'none' ? theme.accentText : theme.fg} />
+                    <Text style={[styles.eqPillText, reverbPreset !== 'none' && { color: theme.accentText }]}>{m.eqFxSpatial}</Text>
+                  </Pressable>
+                </View>
+
+                <View style={{ gap: 8 }}>
+                  <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: dynAlign }]}>{m.eqSpatialTitle}</Text>
+                  <View style={[styles.chipRow, { flexDirection: rowDir }]}>
+                    {([
+                      { key: 'none', label: m.reverbNone },
+                      { key: 'smallroom', label: m.reverbSmall },
+                      { key: 'mediumhall', label: m.reverbMedium },
+                      { key: 'largehall', label: m.reverbLarge },
+                    ] as const).map((rev) => (
+                      <Pressable
+                        key={rev.key}
+                        onPress={() => setReverbValue(rev.key)}
+                        style={[styles.chip, reverbPreset === rev.key && styles.chipOn]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: reverbPreset === rev.key }}
+                      >
+                        <Text style={[styles.chipText, reverbPreset === rev.key && styles.chipTextOn]}>{rev.label}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  {!(NativeModules as { KanzheMedia?: { setEqualizerBands?: unknown } }).KanzheMedia?.setEqualizerBands ? (
+                    <Text style={[typeStyle(TYPE.micro), { color: theme.muted, textAlign: dynAlign }]}>
+                      {m.hardwareEqNote}
+                    </Text>
+                  ) : null}
+                </View>
+              </ScrollView>
+            </Pressable>
+          </Pressable>
+        </Modal>
+
+        {/* ── Output / devices sheet (real route + volume only) ── */}
+        <Modal visible={showDevicesSheet} animationType="slide" transparent onRequestClose={() => setShowDevicesSheet(false)}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => setShowDevicesSheet(false)}>
+            <Pressable onPress={() => {}} style={[styles.sheetCard, directionStyle(isRTL)]}>
+              <View style={styles.sheetGrip} />
+              <View style={[styles.sheetHead, { flexDirection: rowDir }]}>
+                <View style={[styles.sheetTitleRow, { flexDirection: rowDir }]}>
+                  <Ionicons name="volume-medium-outline" size={18} color={theme.accentText} />
+                  <Text style={styles.sheetTitle}>{m.devicesTitle}</Text>
+                </View>
+                <Pressable accessibilityLabel={m.close} accessibilityRole="button" hitSlop={10} onPress={() => setShowDevicesSheet(false)} style={styles.sheetClose}>
+                  <Ionicons name="close" size={20} color={theme.muted} />
+                </Pressable>
+              </View>
+              <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: dynAlign, marginBottom: 10 }]}>{m.devicesHint}</Text>
+              <View style={{ gap: 8 }}>
+                {([
+                  { key: 'speaker' as const, icon: 'phone-portrait-outline' as const, title: m.deviceThisPhone, sub: m.deviceInternalSpeaker },
+                  {
+                    key: 'bluetooth' as const,
+                    icon: 'bluetooth' as const,
+                    title: audioRoute.route === 'bluetooth' ? audioRoute.name : m.deviceBluetooth,
+                    sub: m.deviceBluetooth,
+                  },
+                  {
+                    key: 'wired' as const,
+                    icon: 'headset-outline' as const,
+                    title: audioRoute.route === 'wired' ? audioRoute.name : m.deviceWired,
+                    sub: m.deviceWired,
+                  },
+                ]).map((dev) => {
+                  const active = audioRoute.route === dev.key;
                   return (
-                    <View key={label} style={{ flex: 1, alignItems: 'center', gap: 3 }}>
-                      <Pressable onPress={() => stepBand(0.25)} style={[styles.miniPill, { paddingHorizontal: 8, paddingVertical: 3 }]}>
-                        <Text style={styles.miniPillText}>+</Text>
-                      </Pressable>
-                      <Text style={[typeStyle(TYPE.micro), { color: theme.accent }]}>
-                        {val > 0 ? `+${Math.round(val * 10)}` : Math.round(val * 10)}
-                      </Text>
-                      <Pressable onPress={() => stepBand(-0.25)} style={[styles.miniPill, { paddingHorizontal: 8, paddingVertical: 3 }]}>
-                        <Text style={styles.miniPillText}>-</Text>
-                      </Pressable>
-                      <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>{label}</Text>
-                    </View>
+                    <Pressable
+                      key={dev.key}
+                      onPress={() => {
+                        if (!active) onAnnounce?.(m.deviceSwitchHint);
+                      }}
+                      style={[styles.devRow, { flexDirection: rowDir }, active && styles.devRowOn]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`${dev.title} · ${active ? m.deviceActiveHint : m.deviceSwitchHint}`}
+                    >
+                      <View style={[styles.devIco, active && { backgroundColor: theme.accentSoft }]}>
+                        <Ionicons name={dev.icon} size={19} color={active ? theme.accentText : theme.muted} />
+                      </View>
+                      <View style={styles.devMain}>
+                        <Text style={[styles.devTitle, { textAlign: dynAlign }]} numberOfLines={1}>{dev.title}</Text>
+                        <Text style={[styles.devSub, { textAlign: dynAlign }]} numberOfLines={1}>
+                          {active ? dev.sub : m.deviceSwitchHint}
+                        </Text>
+                      </View>
+                      {active ? (
+                        <EqualizerBars playing={playing} size={14} color={theme.accentText} />
+                      ) : (
+                        <Ionicons name="chevron-back" size={14} color={theme.muted} />
+                      )}
+                    </Pressable>
                   );
                 })}
               </View>
-              <View style={{ flexDirection: rowDir, justifyContent: 'center', flexWrap: 'wrap', gap: 6, paddingTop: 2 }}>
-                {(
-                  [
-                    { key: 'none', label: m.reverbNone },
-                    { key: 'smallroom', label: m.reverbSmall },
-                    { key: 'mediumhall', label: m.reverbMedium },
-                    { key: 'largehall', label: m.reverbLarge },
-                  ] as const
-                ).map((rev) => (
-                  <Pressable
-                    key={rev.key}
-                    onPress={() => {
-                      setReverbPreset(rev.key);
-                      (NativeModules as { KanzheMedia?: { setReverbPreset?: (p: string) => void } })
-                        .KanzheMedia?.setReverbPreset?.(rev.key);
-                      persistActiveRouteAudio(eqPreset, eqBands, bassBoost, rev.key);
-                    }}
-                    style={[styles.miniPill, reverbPreset === rev.key && styles.miniPillOn]}
-                  >
-                    <Text style={[styles.miniPillText, reverbPreset === rev.key && { color: theme.onAccent }]}>
-                      {rev.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-            <View style={{ flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' }}>
-              <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 5 }}>
-                <Ionicons
-                  name={audioRoute.route === 'bluetooth' ? 'bluetooth' : audioRoute.route === 'wired' ? 'headset-outline' : 'volume-high-outline'}
-                  size={14}
-                  color={theme.accent}
+              <View style={[styles.volRow, { flexDirection: rowDir }]}>
+                <Ionicons name="volume-low-outline" size={16} color={theme.muted} />
+                <VolumeSlider
+                  value={volume}
+                  trackColor={theme.border}
+                  fillColor={theme.accent}
+                  thumbColor={theme.fg}
+                  label={m.deviceVolume}
+                  onChange={(v) => { setVolume(v); onSetVolume?.(v); }}
                 />
-                <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>{audioRoute.name}</Text>
+                <Text style={styles.volPct}>{num(Math.round(volume * 100))}٪</Text>
               </View>
-              <Text style={[typeStyle(TYPE.micro), { color: theme.muted }]}>
-                {m.quality}: {num(track.qualityBitrate || 128)} kbps
-              </Text>
-            </View>
-            </ScrollView>
+            </Pressable>
           </Pressable>
-        </Pressable>
-      </Modal>
+        </Modal>
 
-      <QueueSheetModal visible={showQueueSheet} engine={engine} trackById={trackById} onClose={() => setShowQueueSheet(false)} />
-      <ShareCardLayer
-        visible={showShareCard}
-        track={track}
-        coverUri={coverUri ?? undefined}
-        cues={cues}
-        position={position}
-        onClose={() => setShowShareCard(false)}
-      />
+        {/* ── Sleep timer sheet ── */}
+        <Modal visible={showTimerSheet} animationType="slide" transparent onRequestClose={() => setShowTimerSheet(false)}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => setShowTimerSheet(false)}>
+            <Pressable onPress={() => {}} style={[styles.sheetCard, directionStyle(isRTL)]}>
+              <View style={styles.sheetGrip} />
+              <View style={[styles.sheetHead, { flexDirection: rowDir }]}>
+                <View style={[styles.sheetTitleRow, { flexDirection: rowDir }]}>
+                  <Ionicons name="moon-outline" size={18} color={theme.accentText} />
+                  <Text style={styles.sheetTitle}>{m.sleepTimer}</Text>
+                </View>
+                <Pressable accessibilityLabel={m.close} accessibilityRole="button" hitSlop={10} onPress={() => setShowTimerSheet(false)} style={styles.sheetClose}>
+                  <Ionicons name="close" size={20} color={theme.muted} />
+                </Pressable>
+              </View>
+              <Text style={[typeStyle(TYPE.caption), { color: theme.muted, textAlign: dynAlign, marginBottom: 12 }]}>{m.timerHint}</Text>
+              <View style={[styles.timerGrid, { flexDirection: rowDir }]}>
+                {TIMER_OPTIONS.map((mins) => {
+                  const on = sleepMinutes === mins;
+                  return (
+                    <Pressable
+                      key={mins}
+                      onPress={() => setSleepMinutes(mins)}
+                      style={[styles.timerOpt, on && styles.timerOptOn]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
+                    >
+                      <Text style={[styles.timerOptText, on && { color: theme.accentText }]}>
+                        {mins === 60 ? `${num(1)} ${m.hourUnit}` : `${num(mins)} ${m.minutesUnit}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                <Pressable
+                  onPress={() => setSleepMinutes(0)}
+                  style={[styles.timerOpt, sleepMinutes === 0 && styles.timerOptOn]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: sleepMinutes === 0 }}
+                >
+                  <Text style={[styles.timerOptText, sleepMinutes === 0 && { color: theme.accentText }]}>{m.timerOff}</Text>
+                </Pressable>
+              </View>
+              <Pressable onPress={() => setShowTimerSheet(false)} style={[styles.sheetPrimary, { flexDirection: rowDir }]}>
+                <Text style={styles.sheetPrimaryText}>{m.timerConfirm}</Text>
+              </Pressable>
+            </Pressable>
+          </Pressable>
+        </Modal>
 
-      <Modal visible={showPlaylistPicker} animationType="fade" transparent onRequestClose={() => setShowPlaylistPicker(false)}>
-        <View style={styles.pickerBackdrop}>
-          <View style={[styles.pickerCard, directionStyle(isRTL)]}>
-            <View style={styles.cardHeaderRow}>
-              <Text style={styles.cardHeading}>{m.addToPlaylist}</Text>
+        {/* ── Poster lyric card ── */}
+        <Modal visible={posterLine !== null} animationType="fade" transparent onRequestClose={() => setPosterLine(null)}>
+          <View style={[styles.posterBackdrop, directionStyle(isRTL)]}>
+            <View style={styles.posterCard}>
+              {posterResolved ? (
+                <Image source={{ uri: posterResolved }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+              ) : (
+                <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.card, alignItems: 'center', justifyContent: 'center' }]}>
+                  <BrandMark size={84} color={theme.accentText} />
+                </View>
+              )}
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(0,0,0,0.25)', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.9)']}
+                locations={[0, 0.45, 1]}
+                style={StyleSheet.absoluteFill}
+              />
               <Pressable
-                onPress={() => setShowPlaylistPicker(false)}
-                accessibilityRole="button"
                 accessibilityLabel={m.close}
+                accessibilityRole="button"
                 hitSlop={10}
+                onPress={() => setPosterLine(null)}
+                style={styles.posterClose}
               >
-                <Ionicons name="close" size={20} color={theme.muted} />
+                <Ionicons name="close" size={20} color="#ffffff" />
               </Pressable>
+              <View style={styles.posterBody}>
+                <View style={[styles.posterBrandRow, { flexDirection: rowDir }]}>
+                  <BrandMark size={18} color={theme.onOverlay} />
+                  <Text style={styles.posterBrandText}>{m.posterBrand}</Text>
+                </View>
+                <Text style={styles.posterQuote}>{posterLine}</Text>
+                <View style={styles.posterMeta}>
+                  <Text style={styles.posterTitle} numberOfLines={1}>{normalizePersian(track.title)}</Text>
+                  <Text style={styles.posterArtist} numberOfLines={1}>
+                    {normalizePersian(track.artistName)}{track.albumTitle ? ` · ${normalizePersian(track.albumTitle)}` : ''}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    const line = posterLine ?? undefined;
+                    setPosterLine(null);
+                    setShareLyricOverride(line);
+                    setShowShareCard(true);
+                  }}
+                  style={[styles.posterShareBtn, { flexDirection: rowDir }]}
+                >
+                  <Ionicons name="share-social-outline" size={18} color={theme.bg} />
+                  <Text style={styles.posterShareText}>{m.posterShare}</Text>
+                </Pressable>
+              </View>
             </View>
-            {playlistStatus ? <Text style={styles.pickerStatus}>{playlistStatus}</Text> : null}
-            {playlists.map((p) => (
-              <Pressable key={p.id} onPress={() => void addCurrentToPlaylist(p.id, p.name)} style={styles.pickerRow}>
-                <Text style={styles.pickerName}>{normalizePersian(p.name)}</Text>
-                <Ionicons name="add" size={18} color={theme.accent} />
-              </Pressable>
-            ))}
           </View>
-        </View>
-      </Modal>
+        </Modal>
+
+        <QueueSheetModal visible={showQueueSheet} engine={engine} trackById={trackById} onClose={() => setShowQueueSheet(false)} />
+        <ShareCardLayer
+          visible={showShareCard}
+          track={track}
+          coverUri={coverUri ?? undefined}
+          cues={cues}
+          position={position}
+          overrideLyricLine={shareLyricOverride}
+          onClose={() => setShowShareCard(false)}
+        />
+
+        <Modal visible={showPlaylistPicker} animationType="fade" transparent onRequestClose={() => setShowPlaylistPicker(false)}>
+          <View style={styles.pickerBackdrop}>
+            <View style={[styles.pickerCard, directionStyle(isRTL)]}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.cardHeading}>{m.addToPlaylist}</Text>
+                <Pressable
+                  onPress={() => setShowPlaylistPicker(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel={m.close}
+                  hitSlop={10}
+                >
+                  <Ionicons name="close" size={20} color={theme.muted} />
+                </Pressable>
+              </View>
+              {playlistStatus ? <Text style={styles.pickerStatus}>{playlistStatus}</Text> : null}
+              {playlists.map((p) => (
+                <Pressable key={p.id} onPress={() => void addCurrentToPlaylist(p.id, p.name)} style={styles.pickerRow}>
+                  <Text style={styles.pickerName}>{normalizePersian(p.name)}</Text>
+                  <Ionicons name="add" size={18} color={theme.accentText} />
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        </Modal>
+      </View>
     </Modal>
   );
 }
@@ -1094,31 +1593,118 @@ function NowPlayingModalComponent({
 export const NowPlayingModal = React.memo(NowPlayingModalComponent);
 
 const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: 'left' | 'right') => StyleSheet.create({
-  // Cinematic Dark: the ambient gradient carries the mood, the type and rhythm
-  // come from the shared tokens, and depth is expressed with ELEVATION instead of
-  // ad-hoc shadows.
   root: {
     flex: 1,
-    paddingHorizontal: SPACE.xl,
-    paddingTop: SPACE.xl,
-    paddingBottom: SPACE.lg,
-    justifyContent: 'space-between',
+    backgroundColor: theme.bg,
   },
-  header: { flexDirection: rowDir, justifyContent: 'space-between', alignItems: 'center' },
-  headerCenter: { flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm, maxWidth: '65%' },
-  headerTitle: { ...typeStyle(TYPE.caption), color: theme.muted },
-  iconPill: {
-    width: TOUCH_TARGET,
-    height: TOUCH_TARGET,
-    borderRadius: RADIUS.pill,
-    backgroundColor: theme.surfaceElevated,
+  ambientBlob: {
+    position: 'absolute',
+    top: -120,
+    alignSelf: 'center',
+    width: 380,
+    height: 380,
+    borderRadius: 190,
+  },
+  content: {
+    flex: 1,
+    paddingHorizontal: SPACE.lg,
+    paddingTop: SPACE.sm,
+    paddingBottom: SPACE.md,
+    gap: SPACE.sm,
+  },
+  header: { alignItems: 'center', justifyContent: 'space-between', gap: SPACE.sm },
+  headerCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: SPACE.xs, minHeight: TOUCH_TARGET },
+  headerLabel: { fontSize: 11.5, fontWeight: '600', color: theme.muted, textAlign: 'center' },
+  headerActions: { alignItems: 'center', gap: SPACE.xs },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: theme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  artworkWrap: { alignItems: 'center', gap: SPACE.lg },
-  artworkShadow: { ...(ELEVATION.floating as object) },
+  modeSwitch: {
+    alignSelf: 'center',
+    alignItems: 'center',
+    gap: 2,
+    padding: 3,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+  },
+  modeBtn: {
+    minHeight: 32,
+    minWidth: 72,
+    paddingHorizontal: SPACE.md,
+    borderRadius: RADIUS.pill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  modeBtnOn: { backgroundColor: theme.surfaceElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
+  modeBtnText: { fontSize: 11.5, fontWeight: '600', color: theme.muted },
+  modeBtnTextOn: { color: theme.fg },
+  stageScroll: { flex: 1 },
+  stageContent: { gap: SPACE.md, paddingBottom: SPACE.sm, flexGrow: 1 },
+  stage: { alignItems: 'center', justifyContent: 'center' },
+  sleeve: {
+    borderRadius: 22,
+    overflow: 'hidden',
+    backgroundColor: theme.card,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 12,
+  },
+  sleeveTag: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 10,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.42)',
+  },
+  sleeveTagText: { fontSize: 9.5, fontWeight: '700', color: '#ffffff', letterSpacing: 0.6 },
+  sleeveTagYear: { fontSize: 10, fontWeight: '600', color: 'rgba(255,255,255,0.82)', fontVariant: ['tabular-nums'] },
+  turntable: { alignItems: 'center', justifyContent: 'center' },
+  disc: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.card,
+    borderWidth: 6,
+    borderColor: theme.bg,
+    shadowColor: '#000',
+    shadowOpacity: 0.4,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 12,
+  },
+  groove: {
+    position: 'absolute',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+  },
+  vinylLabel: { overflow: 'hidden', borderWidth: 2, borderColor: theme.border },
+  spindle: { position: 'absolute', width: 8, height: 8, borderRadius: 4 },
+  tonearm: {
+    position: 'absolute',
+    top: 4,
+    right: 2,
+    width: 4,
+    borderRadius: 2,
+    transformOrigin: 'top right',
+  },
+  tonearmPivot: { position: 'absolute', top: -6, right: -5, width: 14, height: 14, borderRadius: 7 },
   statusPillsRow: { flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: SPACE.sm },
   statusChip: {
     flexDirection: 'row',
@@ -1127,23 +1713,395 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     paddingHorizontal: SPACE.md,
     paddingVertical: SPACE.xs,
     borderRadius: RADIUS.pill,
-    backgroundColor: theme.surfaceElevated,
+    backgroundColor: theme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border,
-    minHeight: 32,
+    minHeight: 30,
   },
   statusChipText: { ...typeStyle(TYPE.micro), color: theme.muted },
-  creditRow: { flexDirection: rowDir, flexWrap: 'wrap', alignItems: 'center' },
-  metaRow: { width: '100%', flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm },
-  trackTitle: { ...typeStyle(TYPE.title), fontSize: 22, lineHeight: 28, color: theme.fg, textAlign: alignStart },
-  artistName: { ...typeStyle(TYPE.bodyStrong), color: theme.accent, textAlign: alignStart, marginTop: SPACE.xxs },
+  titleRow: { alignItems: 'center', gap: SPACE.sm, width: '100%' },
+  titleMain: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
+  trackTitle: { fontSize: 21, lineHeight: 28, fontWeight: '800', color: theme.fg, fontFamily: FONT.black },
+  creditRow: { flexWrap: 'wrap', alignItems: 'center', marginTop: 2 },
+  artistName: { fontSize: 12.5, fontWeight: '600', color: theme.accentText, fontFamily: FONT.semi, marginTop: 0 },
+  trackSub: { fontSize: 12, color: theme.muted, fontFamily: FONT.regular },
   heartBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // Lyrics panel (in-page under the artwork, or full panel mode)
+  lyricsPanel: {
+    backgroundColor: theme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    borderRadius: 18,
+    padding: SPACE.md,
+    gap: 6,
+  },
+  lyricsPanelFull: { flex: 1, minHeight: 260 },
+  lyricsHead: { alignItems: 'center', justifyContent: 'space-between', gap: SPACE.sm, marginBottom: 4 },
+  lyricsHint: { flex: 1, fontSize: 11, color: theme.muted, textAlign: alignStart },
+  lyricsHeading: { fontSize: 15, fontWeight: '700', color: theme.fg, textAlign: alignStart, fontFamily: FONT.bold },
+  lyricLine: {
+    fontSize: 15,
+    lineHeight: 26,
+    color: theme.muted,
+    textAlign: 'center',
+    paddingVertical: 4,
+    paddingHorizontal: SPACE.sm,
+    borderRadius: 10,
+    fontFamily: FONT.medium,
+  },
+  lyricLineActive: {
+    color: theme.fg,
+    fontWeight: '800',
+    fontFamily: FONT.black,
+    backgroundColor: theme.accentSoft,
+  },
+  lyricsActiveLine: { ...typeStyle(TYPE.heading), color: theme.fg, textAlign: 'center' },
+  translatedLine: { ...typeStyle(TYPE.caption), color: theme.accentText, textAlign: 'center' },
+  lyricsSkeleton: { gap: 10, paddingVertical: 8 },
+  lyricsSkeletonBar: { height: 14, borderRadius: 7, backgroundColor: theme.border },
+  emptyText: { ...typeStyle(TYPE.body), color: theme.muted, textAlign: 'center', marginTop: SPACE.lg, marginBottom: SPACE.lg },
+  bottomBlock: { gap: SPACE.sm },
+  // Waveform scrubber
+  waveformWrap: { gap: 2 },
+  dragPillWrap: { alignItems: 'center' },
+  dragPill: {
+    paddingHorizontal: SPACE.md,
+    paddingVertical: 2,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.accentSoft,
+    borderWidth: 1,
+    borderColor: theme.accent,
+  },
+  dragPillText: { fontSize: 10.5, color: theme.accentText, fontVariant: ['tabular-nums'] },
+  waveformHit: { height: 48, justifyContent: 'center', direction: 'ltr' },
+  waveformBars: { alignItems: 'center', gap: 2, height: 40 },
+  waveBar: { flex: 1, borderRadius: 2, minWidth: 2 },
+  timesRow: { alignItems: 'center', justifyContent: 'space-between', direction: 'ltr', paddingHorizontal: 2 },
+  timeText: { fontSize: 11, color: theme.muted, fontVariant: ['tabular-nums'], fontFamily: FONT.medium },
+  timeTextActive: { color: theme.accentText, fontFamily: FONT.bold },
+  sleepBadge: { ...typeStyle(TYPE.micro), color: theme.accentText },
+  controlsRow: { alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2, direction: 'ltr' },
+  secondaryIcon: {
     width: 44,
     height: 44,
     borderRadius: RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  transportBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playBtn: {
+    width: 70,
+    height: 70,
+    borderRadius: 35,
+    backgroundColor: theme.fg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
+  },
+  toolsRow: { alignItems: 'flex-start', justifyContent: 'space-between', paddingHorizontal: 2 },
+  toolBtn: {
+    minWidth: 44,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 2,
+  },
+  toolLabel: { fontSize: 10, color: theme.muted, fontFamily: FONT.medium, textAlign: 'center' },
+  qualityRow: { alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 6 },
+  qualityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    maxWidth: '48%',
+  },
+  qualityPillOn: { backgroundColor: theme.accentSoft, borderColor: theme.accent },
+  qualityPillText: { fontSize: 10.5, color: theme.muted, fontWeight: '600', fontFamily: FONT.semi },
+  // Car mode
+  carBadge: {
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.accentSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.accent,
+  },
+  carBadgeText: { fontSize: 11.5, fontWeight: '700', color: theme.accentText, fontFamily: FONT.bold },
+  carWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: SPACE.xl, paddingVertical: SPACE.md },
+  carNow: { alignItems: 'center', gap: 8 },
+  carArt: {
+    borderRadius: 28,
+    shadowColor: '#000',
+    shadowOpacity: 0.4,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 12,
+    marginBottom: SPACE.sm,
+  },
+  carTitle: { fontSize: 30, lineHeight: 38, fontWeight: '800', color: theme.fg, textAlign: 'center', fontFamily: FONT.black },
+  carArtist: { fontSize: 15, fontWeight: '600', color: theme.accentText, textAlign: 'center', fontFamily: FONT.semi },
+  carProgressTrack: { width: '100%', height: 6, borderRadius: 3, overflow: 'hidden' },
+  carProgressFill: { height: 6, borderRadius: 3 },
+  carProgressTimes: { width: '100%', flexDirection: 'row', justifyContent: 'space-between', direction: 'ltr', marginTop: 6 },
+  carControls: { alignItems: 'center', justifyContent: 'center', gap: SPACE.xxl },
+  carBtn: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: theme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  carPlayBtn: {
+    width: 92,
+    height: 92,
+    borderRadius: 46,
+    backgroundColor: theme.fg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  carActions: { alignItems: 'center', justifyContent: 'center', gap: SPACE.sm, flexWrap: 'wrap' },
+  carPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+  },
+  carPillOn: { backgroundColor: theme.accentSoft, borderColor: theme.accent },
+  carPillText: { fontSize: 12.5, fontWeight: '600', color: theme.fg, fontFamily: FONT.semi },
+  carNote: { fontSize: 11.5, color: theme.muted, textAlign: 'center' },
+  // Sheets
+  sheetBackdrop: { flex: 1, backgroundColor: theme.overlay, justifyContent: 'flex-end' },
+  sheetCard: {
+    backgroundColor: theme.card,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    paddingHorizontal: SPACE.lg,
+    paddingTop: SPACE.sm,
+    paddingBottom: SPACE.xl,
+    maxHeight: '88%',
+  },
+  toolsSheet: {
+    backgroundColor: theme.card,
+    borderTopLeftRadius: RADIUS.xl,
+    borderTopRightRadius: RADIUS.xl,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    padding: SPACE.xl,
+    maxHeight: '82%',
+  },
+  sheetGrip: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: theme.border, marginBottom: SPACE.sm },
+  sheetHead: { alignItems: 'center', justifyContent: 'space-between', marginBottom: SPACE.sm },
+  sheetTitleRow: { alignItems: 'center', gap: SPACE.sm, flex: 1, minWidth: 0 },
+  sheetTitle: { fontSize: 16, fontWeight: '700', color: theme.fg, fontFamily: FONT.bold },
+  sheetClose: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  chipRow: { flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  chip: {
+    minHeight: 34,
+    paddingHorizontal: 13,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipOn: { backgroundColor: theme.accentSoft, borderColor: theme.accent },
+  chipText: { fontSize: 11.5, fontWeight: '600', color: theme.muted, fontFamily: FONT.semi },
+  chipTextOn: { color: theme.accentText },
+  // Studio EQ
+  eqScope: {
+    height: 112,
+    borderRadius: RADIUS.lg,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    justifyContent: 'center',
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.sm,
+  },
+  eqScopeZero: {
+    position: 'absolute',
+    left: SPACE.md,
+    right: SPACE.md,
+    top: '50%',
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: theme.border,
+  },
+  eqScopeBars: { flex: 1, alignItems: 'stretch', justifyContent: 'center', gap: 6 },
+  eqScopeCol: { flex: 1, alignItems: 'center' },
+  eqScopeHalf: { flex: 1, width: 6, alignItems: 'center', justifyContent: 'flex-end' },
+  eqScopeBarUp: { width: 6, borderRadius: 3, marginBottom: 0 },
+  eqScopeBarDown: { width: 6, borderRadius: 3, marginTop: 0 },
+  eqScopeLabels: { position: 'absolute', top: 4, left: SPACE.md, right: SPACE.md, justifyContent: 'space-between', direction: 'ltr' },
+  eqScopeLabel: { fontSize: 8.5, color: theme.muted, fontVariant: ['tabular-nums'] },
+  eqFaders: { alignItems: 'flex-end', justifyContent: 'space-around', gap: 4 },
+  eqFader: { flex: 1, alignItems: 'center', gap: 6 },
+  eqFaderVal: { fontSize: 11, fontWeight: '700', color: theme.accentText, fontVariant: ['tabular-nums'], fontFamily: FONT.bold },
+  eqFaderLabel: { fontSize: 10.5, color: theme.muted, fontVariant: ['tabular-nums'] },
+  faderHit: { width: 44, height: 124, alignItems: 'center', justifyContent: 'center' },
+  faderRail: { width: 4, height: 100, borderRadius: 2 },
+  faderThumb: {
+    position: 'absolute',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 3,
+    borderColor: theme.bg,
+  },
+  eqExtras: { alignItems: 'center', justifyContent: 'center', gap: SPACE.sm, flexWrap: 'wrap' },
+  eqPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 38,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+  },
+  eqPillOn: { backgroundColor: theme.accentSoft, borderColor: theme.accent },
+  eqPillText: { fontSize: 11.5, fontWeight: '600', color: theme.fg, fontFamily: FONT.semi },
+  // Devices
+  devRow: {
+    alignItems: 'center',
+    gap: SPACE.sm,
+    paddingHorizontal: SPACE.sm,
+    paddingVertical: SPACE.sm,
+    minHeight: 58,
+    borderRadius: 14,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+  },
+  devRowOn: { backgroundColor: theme.accentSoft, borderColor: theme.accent },
+  devIco: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: theme.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  devMain: { flex: 1, minWidth: 0 },
+  devTitle: { fontSize: 13, fontWeight: '700', color: theme.fg, fontFamily: FONT.semi },
+  devSub: { fontSize: 10.5, color: theme.muted, marginTop: 2 },
+  volRow: { alignItems: 'center', gap: SPACE.sm, marginTop: SPACE.md },
+  volPct: { fontSize: 12, fontWeight: '700', color: theme.fg, minWidth: 38, textAlign: 'center', fontVariant: ['tabular-nums'], fontFamily: FONT.bold },
+  // Timer
+  timerGrid: { flexWrap: 'wrap', gap: SPACE.sm, marginBottom: SPACE.md },
+  timerOpt: {
+    width: '31%',
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timerOptOn: { backgroundColor: theme.accentSoft, borderColor: theme.accent },
+  timerOptText: { fontSize: 12.5, fontWeight: '600', color: theme.fg, fontFamily: FONT.semi },
+  sheetPrimary: {
+    minHeight: 50,
+    borderRadius: 16,
+    backgroundColor: theme.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetPrimaryText: { fontSize: 14, fontWeight: '700', color: theme.onAccent, fontFamily: FONT.bold },
+  // Poster lyric card
+  posterBackdrop: { flex: 1, backgroundColor: theme.overlay, padding: SPACE.xl, justifyContent: 'center' },
+  posterCard: {
+    flex: 1,
+    maxHeight: 640,
+    borderRadius: 26,
+    overflow: 'hidden',
+    backgroundColor: theme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+  },
+  posterClose: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.42)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
+  posterBody: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    padding: SPACE.xl,
+    gap: SPACE.md,
+  },
+  posterBrandRow: { alignItems: 'center', gap: 8 },
+  posterBrandText: { fontSize: 11.5, fontWeight: '600', color: 'rgba(255,255,255,0.86)', letterSpacing: 0.2 },
+  posterQuote: {
+    fontSize: 26,
+    lineHeight: 38,
+    fontWeight: '800',
+    color: '#ffffff',
+    textAlign: 'center',
+    fontFamily: FONT.black,
+  },
+  posterMeta: { alignItems: 'center', gap: 2 },
+  posterTitle: { fontSize: 14, fontWeight: '700', color: '#ffffff', fontFamily: FONT.bold },
+  posterArtist: { fontSize: 11.5, color: 'rgba(255,255,255,0.78)' },
+  posterShareBtn: {
+    minHeight: 50,
+    borderRadius: 16,
+    backgroundColor: theme.fg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: SPACE.xs,
+  },
+  posterShareText: { fontSize: 13.5, fontWeight: '700', color: theme.bg, fontFamily: FONT.bold },
+  // Content panels
   glassCard: {
     flex: 1,
     marginVertical: SPACE.md,
@@ -1172,114 +2130,18 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   },
   miniPillOn: { backgroundColor: theme.accent },
   miniPillText: { ...typeStyle(TYPE.micro), color: theme.fg },
-  lyricsLine: { ...typeStyle(TYPE.body), color: theme.muted, textAlign: 'center', paddingVertical: SPACE.xs },
-  // The floating line over the artwork: a dark pill so it stays readable on a
-  // bright cover, and pointerEvents="none" so tapping the art still toggles.
+  // Floating lyric line over the artwork
   coverLyricWrap: {
     position: 'absolute',
     left: SPACE.md,
     right: SPACE.md,
-    bottom: SPACE.md,
+    bottom: 42,
     borderRadius: RADIUS.md,
     paddingHorizontal: SPACE.md,
     paddingVertical: SPACE.sm,
     backgroundColor: 'rgba(0,0,0,0.58)',
   },
   coverLyricText: { ...typeStyle(TYPE.bodyStrong), color: theme.onOverlay, textAlign: 'center' },
-  lyricsActiveLine: { ...typeStyle(TYPE.heading), color: theme.fg, textAlign: 'center' },
-  translatedLine: { ...typeStyle(TYPE.caption), color: theme.accent, textAlign: 'center' },
-  emptyText: { ...typeStyle(TYPE.body), color: theme.muted, textAlign: 'center', marginTop: SPACE.xxxl },
-  bottomBlock: { gap: SPACE.lg },
-  scrubberBlock: { gap: SPACE.xs },
-  dragPillWrap: { alignItems: 'center' },
-  dragPill: {
-    paddingHorizontal: SPACE.md,
-    paddingVertical: SPACE.xxs,
-    borderRadius: RADIUS.pill,
-    backgroundColor: theme.accentSoft,
-    borderWidth: 1,
-    borderColor: theme.accent,
-  },
-  dragPillText: { ...typeStyle(TYPE.micro), color: theme.accent, fontVariant: ['tabular-nums'] },
-  scrubberHit: { height: TOUCH_TARGET, justifyContent: 'center' },
-  scrubberTrack: {
-    height: 6,
-    marginHorizontal: SPACE.sm,
-    borderRadius: 3,
-    backgroundColor: theme.border,
-    overflow: 'hidden',
-  },
-  scrubberFill: { height: 6, borderRadius: 3, backgroundColor: theme.accent },
-  scrubberThumbRow: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    bottom: 0,
-    alignItems: 'center',
-  },
-  scrubberThumb: {
-    width: 18,
-    height: 18,
-    borderRadius: RADIUS.pill,
-    backgroundColor: theme.fg,
-    borderWidth: 3,
-    borderColor: theme.accent,
-  },
-  scrubberThumbActive: { transform: [{ scale: 1.2 }] },
-  timeRow: { justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: SPACE.xs },
-  timeText: { ...typeStyle(TYPE.mono), color: theme.muted, fontVariant: ['tabular-nums'] },
-  sleepBadge: { ...typeStyle(TYPE.micro), color: theme.accent },
-  controlsRow: { alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: SPACE.sm },
-  secondaryIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: RADIUS.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  transportBtn: {
-    width: 52,
-    height: 52,
-    borderRadius: RADIUS.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playBtn: {
-    width: 74,
-    height: 74,
-    borderRadius: RADIUS.pill,
-    backgroundColor: theme.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...(ELEVATION.raised as object),
-  },
-  dockRow: {
-    flexDirection: rowDir,
-    justifyContent: 'space-around',
-    paddingTop: SPACE.xs,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: theme.border,
-  },
-  dockItem: {
-    alignItems: 'center',
-    gap: SPACE.xxs,
-    minHeight: 48,
-    justifyContent: 'center',
-    paddingVertical: SPACE.xs,
-    paddingHorizontal: SPACE.md,
-  },
-  dockLabel: { ...typeStyle(TYPE.micro), color: theme.muted },
-  sheetBackdrop: { flex: 1, backgroundColor: theme.overlay, justifyContent: 'flex-end' },
-  toolsSheet: {
-    backgroundColor: theme.card,
-    borderTopLeftRadius: RADIUS.xl,
-    borderTopRightRadius: RADIUS.xl,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.border,
-    padding: SPACE.xl,
-    maxHeight: '82%',
-  },
   toolsTitle: { ...typeStyle(TYPE.heading), color: theme.fg, textAlign: 'center' },
   toolsGrid: { flexDirection: rowDir, flexWrap: 'wrap', gap: SPACE.sm },
   toolTile: {
@@ -1296,29 +2158,6 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     borderColor: theme.border,
   },
   toolText: { ...typeStyle(TYPE.micro), color: theme.fg, textAlign: 'center' },
-  carWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: SPACE.lg },
-  carTitle: { ...typeStyle(TYPE.display), color: theme.fg, textAlign: 'center' },
-  carArtist: { ...typeStyle(TYPE.heading), color: theme.accent, textAlign: 'center' },
-  carControls: { flexDirection: rowDir, alignItems: 'center', gap: SPACE.xxl, marginTop: SPACE.lg },
-  carBtn: {
-    width: 72,
-    height: 72,
-    borderRadius: RADIUS.pill,
-    backgroundColor: theme.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  carPlayBtn: {
-    width: 92,
-    height: 92,
-    borderRadius: RADIUS.pill,
-    backgroundColor: theme.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...(ELEVATION.raised as object),
-  },
   commentInputRow: { flexDirection: rowDir, gap: SPACE.sm, marginBottom: SPACE.sm },
   commentInput: {
     flex: 1,
@@ -1349,7 +2188,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.border,
   },
-  commentTime: { ...typeStyle(TYPE.mono), color: theme.accent, minWidth: 42, textAlign: 'center' },
+  commentTime: { ...typeStyle(TYPE.mono), color: theme.accentText, minWidth: 42, textAlign: 'center' },
   commentAuthor: { ...typeStyle(TYPE.micro), color: theme.muted, textAlign: alignStart },
   commentBody: { ...typeStyle(TYPE.body), color: theme.fg, textAlign: alignStart, marginTop: SPACE.xxs },
   pickerBackdrop: { flex: 1, backgroundColor: theme.overlay, justifyContent: 'center', padding: SPACE.xl },
@@ -1361,7 +2200,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     padding: SPACE.lg,
     gap: SPACE.sm,
   },
-  pickerStatus: { ...typeStyle(TYPE.caption), color: theme.accent, textAlign: alignStart },
+  pickerStatus: { ...typeStyle(TYPE.caption), color: theme.accentText, textAlign: alignStart },
   pickerRow: {
     paddingVertical: SPACE.sm,
     paddingHorizontal: SPACE.md,
@@ -1377,12 +2216,13 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
 
 type NowPlayingStyles = ReturnType<typeof createStyles>;
 
+/** Deterministic 44-bar waveform scrubber. Audio timelines run LTR. */
 const PlaybackProgress = React.memo(function PlaybackProgress({
   visible,
   position,
   fallbackDurationMs,
   measureKey,
-  isRTL,
+  seed,
   lang,
   m,
   num,
@@ -1396,7 +2236,7 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
   position: PositionStore;
   fallbackDurationMs: number;
   measureKey: string;
-  isRTL: boolean;
+  seed: string;
   lang: 'fa' | 'en';
   m: AppStrings;
   num: (v: string | number) => string;
@@ -1412,6 +2252,7 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
     setClock(position.getSnapshot());
     return position.subscribe(() => setClock(position.getSnapshot()));
   }, [position, visible]);
+  const heights = useMemo(() => waveformHeights(seed), [seed]);
   const totalMs = clock.durationMs > 0 ? clock.durationMs : fallbackDurationMs;
   const progress = totalMs > 0 ? Math.max(0, Math.min(1, clock.positionMs / totalMs)) : 0;
   const barMetricsRef = useRef<{ left: number | null; width: number }>({ left: null, width: 300 });
@@ -1422,6 +2263,7 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
     ? Math.max(0, Math.min(1, dragMs / totalMs))
     : progress;
   const shownMs = dragMs ?? clock.positionMs;
+  const remainingMs = Math.max(0, totalMs - shownMs);
 
   const measureBar = () => {
     barRef.current?.measureInWindow((x, _y, w) => {
@@ -1444,21 +2286,15 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
     if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
   }, []);
 
-  /**
-   * Maps window `pageX` onto the track in the active reading direction (`isRTL`
-   * fills and scrubs right-to-left; LTR left-to-right), previewing locally on
-   * drag and committing once on release.
-   */
+  /** Maps window `pageX` onto the LTR audio timeline (left = 0). */
   const seekFromPageX = (pageX: number, locationX: number, commit: boolean) => {
     const { left, width } = barMetricsRef.current;
-    const trackPad = 8;
-    const trackW = Math.max(1, width - trackPad * 2);
+    const trackW = Math.max(1, width);
     const rawRatio = left !== null && width > 0
-      ? Math.max(0, Math.min(1, (pageX - (left + trackPad)) / trackW))
-      : Math.max(0, Math.min(1, (locationX - trackPad) / trackW));
-    const ratio = isRTL ? 1 - rawRatio : rawRatio;
+      ? Math.max(0, Math.min(1, (pageX - left) / trackW))
+      : Math.max(0, Math.min(1, locationX / trackW));
     if (totalMs <= 0) return;
-    const ms = Math.round(ratio * totalMs);
+    const ms = Math.round(rawRatio * totalMs);
     if (!commit) {
       setDragMs(ms);
       return;
@@ -1470,8 +2306,10 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
     dragTimerRef.current = setTimeout(() => setDragMs(null), 500);
   };
 
+  const filledCount = Math.round(shownProgress * heights.length);
+
   return (
-    <View style={styles.scrubberBlock}>
+    <View style={styles.waveformWrap}>
       {dragMs !== null && (
         <View style={styles.dragPillWrap}>
           <View style={styles.dragPill}>
@@ -1481,7 +2319,7 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
       )}
       <View
         ref={barRef}
-        style={styles.scrubberHit}
+        style={styles.waveformHit}
         onLayout={({ nativeEvent }) => {
           barMetricsRef.current.width = nativeEvent.layout.width;
           measureBar();
@@ -1510,26 +2348,23 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
           now: Math.round(shownMs / 1000),
         }}
       >
-        {/* Pure-flex track and thumb overlay: `row` on forceRTL lays out right-to-left,
-            `row-reverse` lays out left-to-right, matching seekFromPageX identically. */}
-        <View
-          pointerEvents="none"
-          style={[styles.scrubberTrack, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}
-        >
-          <View style={[styles.scrubberFill, { flex: shownProgress }]} />
-          <View style={{ flex: Math.max(0, 1 - shownProgress) }} />
-        </View>
-        <View
-          pointerEvents="none"
-          style={[styles.scrubberThumbRow, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}
-        >
-          <View style={{ flex: shownProgress }} />
-          <View style={[styles.scrubberThumb, dragMs !== null && styles.scrubberThumbActive]} />
-          <View style={{ flex: Math.max(0, 1 - shownProgress) }} />
+        <View pointerEvents="none" style={[styles.waveformBars, { flexDirection: 'row' }]}>
+          {heights.map((h, i) => (
+            <View
+              key={i}
+              style={[
+                styles.waveBar,
+                {
+                  height: Math.round(7 + h * 29),
+                  backgroundColor: i < filledCount ? theme.accent : withAlpha(theme.fg, theme.mode === 'light' ? 0.2 : 0.24),
+                },
+              ]}
+            />
+          ))}
         </View>
       </View>
-      <View style={[styles.timeRow, { flexDirection: isRTL ? 'row' : 'row-reverse' }]}>
-        <Text style={[styles.timeText, dragMs !== null && { color: theme.accent, fontFamily: FONT.black }]}>
+      <View style={[styles.timesRow, { flexDirection: 'row' }]}>
+        <Text style={[styles.timeText, dragMs !== null && styles.timeTextActive]}>
           {formatDuration(Math.floor(shownMs / 1000), lang)}
         </Text>
         {(sleepMinutes > 0 || stopAfterTrack) && (
@@ -1539,11 +2374,190 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
               : formatAppString(m.sleepBadge, { n: num(sleepMinutes) })}
           </Text>
         )}
-        <Text style={styles.timeText}>{formatDuration(Math.floor(totalMs / 1000), lang)}</Text>
+        <Text style={styles.timeText}>−{formatDuration(Math.ceil(remainingMs / 1000), lang)}</Text>
       </View>
     </View>
   );
 });
+
+/** Live progress bar used inside the simplified driving screen. */
+const CarProgress = React.memo(function CarProgress({
+  visible,
+  position,
+  fallbackDurationMs,
+  accent,
+  trackColor,
+}: {
+  visible: boolean;
+  position: PositionStore;
+  fallbackDurationMs: number;
+  accent: string;
+  trackColor: string;
+}) {
+  const [clock, setClock] = useState(() => position.getSnapshot());
+  useEffect(() => {
+    if (!visible) return;
+    setClock(position.getSnapshot());
+    return position.subscribe(() => setClock(position.getSnapshot()));
+  }, [position, visible]);
+  const totalMs = clock.durationMs > 0 ? clock.durationMs : fallbackDurationMs;
+  const progress = totalMs > 0 ? Math.max(0, Math.min(1, clock.positionMs / totalMs)) : 0;
+  return (
+    <View style={{ width: '100%' }}>
+      <View style={{ width: '100%', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: trackColor }}>
+        <View style={{ height: 6, borderRadius: 3, backgroundColor: accent, width: `${progress * 100}%` }} />
+      </View>
+    </View>
+  );
+});
+
+
+/** Vertical EQ fader: drag, tap-track or use accessibility actions. */
+function Fader({
+  label,
+  value,
+  a11yLabel,
+  num,
+  theme,
+  styles,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  a11yLabel: string;
+  num: (v: string | number) => string;
+  theme: Theme;
+  styles: NowPlayingStyles;
+  onChange: (next: number) => void;
+}) {
+  const [height, setHeight] = useState(100);
+  const thumb = 24;
+  const usable = Math.max(1, height - thumb);
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+  const usableRef = useRef(usable);
+  const startRef = useRef(value);
+  const hitRef = useRef<View>(null);
+  valueRef.current = value;
+  onChangeRef.current = onChange;
+  usableRef.current = usable;
+
+  const commit = (raw: number) => {
+    const clamped = Math.max(-1, Math.min(1, raw));
+    onChangeRef.current(Math.round(clamped * 20) / 20);
+  };
+
+  const responder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => { startRef.current = valueRef.current; },
+      onPanResponderMove: (_, g) => {
+        commit(startRef.current - (g.dy / usableRef.current) * 2);
+      },
+    }),
+  ).current;
+
+  const signed = value > 0 ? `+${num(Math.round(value * 12))}` : value < 0 ? `−${num(Math.abs(Math.round(value * 12)))}` : num(0);
+  const bottom = ((value + 1) / 2) * usable;
+
+  return (
+    <View style={styles.eqFader}>
+      <Text style={styles.eqFaderVal}>{signed}</Text>
+      <View
+        ref={hitRef}
+        style={styles.faderHit}
+        {...responder.panHandlers}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={a11yLabel}
+        accessibilityValue={{ min: -12, max: 12, now: Math.round(value * 12) }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'increment') commit(valueRef.current + 0.25);
+          else if (nativeEvent.actionName === 'decrement') commit(valueRef.current - 0.25);
+        }}
+        onLayout={({ nativeEvent }) => setHeight(nativeEvent.layout.height)}
+      >
+        <View style={[styles.faderRail, { backgroundColor: withAlpha(theme.fg, 0.16) }]} pointerEvents="none" />
+        <View
+          pointerEvents="none"
+          style={[styles.faderThumb, { bottom, backgroundColor: theme.fg }]}
+        />
+      </View>
+      <Text style={styles.eqFaderLabel}>{label}</Text>
+    </View>
+  );
+}
+
+/** Horizontal volume slider bound to the real player volume. */
+function VolumeSlider({
+  value,
+  trackColor,
+  fillColor,
+  thumbColor,
+  label,
+  onChange,
+}: {
+  value: number;
+  trackColor: string;
+  fillColor: string;
+  thumbColor: string;
+  label: string;
+  onChange: (next: number) => void;
+}) {
+  const [width, setWidth] = useState(200);
+  const widthRef = useRef(width);
+  const onChangeRef = useRef(onChange);
+  widthRef.current = width;
+  onChangeRef.current = onChange;
+
+  const setFromX = (x: number) => {
+    const ratio = Math.max(0, Math.min(1, x / Math.max(1, widthRef.current)));
+    onChangeRef.current(Math.round(ratio * 100) / 100);
+  };
+
+  const responder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (e) => setFromX(e.nativeEvent.locationX),
+      onPanResponderMove: (e) => setFromX(e.nativeEvent.locationX),
+    }),
+  ).current;
+
+  return (
+    <View
+      style={{ flex: 1, height: 44, justifyContent: 'center' }}
+      onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
+      {...responder.panHandlers}
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel={label}
+      accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName === 'increment') onChangeRef.current(Math.min(1, Math.round((value + 0.1) * 100) / 100));
+        else if (nativeEvent.actionName === 'decrement') onChangeRef.current(Math.max(0, Math.round((value - 0.1) * 100) / 100));
+      }}
+    >
+      <View pointerEvents="none" style={{ height: 4, borderRadius: 2, backgroundColor: trackColor, overflow: 'hidden' }}>
+        <View style={{ height: 4, borderRadius: 2, width: `${Math.round(value * 100)}%`, backgroundColor: fillColor }} />
+      </View>
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          left: Math.max(0, Math.min(width - 18, value * (width - 18))),
+          width: 18,
+          height: 18,
+          borderRadius: 9,
+          backgroundColor: thumbColor,
+        }}
+      />
+    </View>
+  );
+}
 
 const LyricsPanel = React.memo(function LyricsPanel({
   visible,
@@ -1556,7 +2570,7 @@ const LyricsPanel = React.memo(function LyricsPanel({
   loading,
   onToggleTranslate,
   onClose,
-  onSeekTo,
+  onOpenPoster,
   styles,
   theme,
 }: {
@@ -1570,7 +2584,7 @@ const LyricsPanel = React.memo(function LyricsPanel({
   loading: boolean;
   onToggleTranslate: () => void;
   onClose: () => void;
-  onSeekTo: (positionMs: number) => void;
+  onOpenPoster: (line: string) => void;
   styles: NowPlayingStyles;
   theme: Theme;
 }) {
@@ -1581,65 +2595,59 @@ const LyricsPanel = React.memo(function LyricsPanel({
     return position.subscribe(() => setPos(position.getSnapshot()));
   }, [position, visible]);
   const activeIndex = useMemo(() => activeLrcIndex(cues, pos.positionMs / 1000), [cues, pos.positionMs]);
-  const flatListRef = useRef<FlatList<LrcLine>>(null);
-  useEffect(() => {
-    if (visible && activeIndex >= 0 && flatListRef.current && cues.length > activeIndex) {
-      try {
-        flatListRef.current.scrollToIndex({ index: activeIndex, animated: true, viewPosition: 0.45 });
-      } catch { /* ignore */ }
-    }
-  }, [visible, activeIndex, cues.length]);
 
   return (
-    <View style={styles.glassCard}>
-      <View style={styles.cardHeaderRow}>
-        <Text style={styles.cardHeading}>{m.lyricsHeading}</Text>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+    <View style={[styles.lyricsPanel, styles.lyricsPanelFull]}>
+      <View style={[styles.lyricsHead, { flexDirection: 'row' }]}>
+        <Text style={styles.lyricsHint} numberOfLines={2}>{m.lyricsPosterHint}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Pressable
             onPress={onToggleTranslate}
             style={[styles.miniPill, showTranslation && styles.miniPillOn]}
             accessibilityRole="button"
+            accessibilityState={{ selected: showTranslation }}
           >
-            <Ionicons name="language-outline" size={14} color={showTranslation ? theme.onAccent : theme.accent} />
+            <Ionicons name="language-outline" size={14} color={showTranslation ? theme.onAccent : theme.accentText} />
             <Text style={[styles.miniPillText, showTranslation && { color: theme.onAccent }]}>{m.translateShort}</Text>
           </Pressable>
           <Pressable
             onPress={onClose}
             accessibilityRole="button"
             accessibilityLabel={m.close}
-            hitSlop={10}
-            style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            style={styles.sheetClose}
           >
-            <Ionicons name="close" size={20} color={theme.muted} />
+            <Ionicons name="close" size={19} color={theme.muted} />
           </Pressable>
         </View>
       </View>
       {loading ? (
-        <Text style={styles.emptyText}>{m.loadingApp}</Text>
+        <View style={styles.lyricsSkeleton} accessible accessibilityLabel={m.lyricsSkeleton}>
+          {[0.82, 0.62, 0.74, 0.55, 0.68].map((w, i) => (
+            <View key={i} style={[styles.lyricsSkeletonBar, { width: `${Math.round(w * 100)}%` }]} />
+          ))}
+        </View>
       ) : cues.length > 0 ? (
-        <FlatList
-          ref={flatListRef}
-          data={cues}
-          keyExtractor={(_, i) => String(i)}
-          getItemLayout={(_, index) => ({ length: 42, offset: 42 * index, index })}
-          onScrollToIndexFailed={() => { }}
-          renderItem={({ item, index }) => (
-            <Pressable onPress={() => onSeekTo(item.at * 1000)} style={{ marginVertical: 4 }}>
-              <Text style={[styles.lyricsLine, index === activeIndex && styles.lyricsActiveLine]}>
-                {item.text}
-              </Text>
-              {showTranslation && translatedLines?.[index] ? (
-                <Text style={styles.translatedLine}>{translatedLines[index]}</Text>
-              ) : null}
-            </Pressable>
-          )}
-        />
+        cues.map((item, index) => (
+          <Pressable
+            key={`${index}-${item.at}`}
+            onPress={() => onOpenPoster(item.text)}
+            accessibilityRole="button"
+            style={({ pressed }) => [pressed && { opacity: 0.75 }]}
+          >
+            <Text style={[styles.lyricLine, index === activeIndex && styles.lyricLineActive]}>
+              {item.text}
+            </Text>
+            {showTranslation && translatedLines?.[index] ? (
+              <Text style={styles.translatedLine}>{translatedLines[index]}</Text>
+            ) : null}
+          </Pressable>
+        ))
       ) : lyricsText ? (
-        <FlatList
-          data={lyricsText.split('\n')}
-          keyExtractor={(_, i) => String(i)}
-          renderItem={({ item }) => <Text style={styles.lyricsLine}>{item}</Text>}
-        />
+        lyricsText.split('\n').filter((l) => l.trim()).map((line, i) => (
+          <Pressable key={i} onPress={() => onOpenPoster(line)} accessibilityRole="button">
+            <Text style={styles.lyricLine}>{line}</Text>
+          </Pressable>
+        ))
       ) : (
         <Text style={styles.emptyText}>{m.lyricsUnavailable}</Text>
       )}
@@ -1771,6 +2779,7 @@ const ShareCardLayer = React.memo(function ShareCardLayer({
   coverUri,
   cues,
   position,
+  overrideLyricLine,
   onClose,
 }: {
   visible: boolean;
@@ -1778,6 +2787,7 @@ const ShareCardLayer = React.memo(function ShareCardLayer({
   coverUri?: string;
   cues: LrcLine[];
   position: PositionStore;
+  overrideLyricLine?: string;
   onClose: () => void;
 }) {
   const [pos, setPos] = useState(() => position.getSnapshot());
@@ -1792,7 +2802,7 @@ const ShareCardLayer = React.memo(function ShareCardLayer({
       visible={visible}
       track={track}
       coverUri={coverUri}
-      lyricLine={activeIndex >= 0 ? cues[activeIndex]?.text : undefined}
+      lyricLine={overrideLyricLine ?? (activeIndex >= 0 ? cues[activeIndex]?.text : undefined)}
       onClose={onClose}
     />
   );

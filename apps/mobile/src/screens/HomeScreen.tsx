@@ -14,6 +14,7 @@ import type { Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl } from '../config';
 import { authHeader } from '../api';
 import { CoverArt } from '../CoverArt';
+import { EqualizerBars } from '../EqualizerBars';
 import { useAppLang } from '../i18n';
 import { loadRecentHistory, subscribeRecentHistory } from '../recent-history';
 import { useAppTheme, type Theme } from '../theme';
@@ -674,6 +675,7 @@ export function HomeScreen({
                       <View style={[styles.livePill, { flexDirection: rowDir }]}>
                         <View style={styles.liveDot} />
                         <Text style={[typeStyle(TYPE.micro), { color: theme.danger, fontFamily: FONT.bold }]}>LIVE</Text>
+                        <EqualizerBars playing bars={5} size={11} color={theme.accentText} />
                       </View>
                       <Ionicons name="radio" size={16} color={st.color} />
                     </View>
