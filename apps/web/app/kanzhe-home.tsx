@@ -443,7 +443,7 @@ export default function KanzheHome() {
               {searchArtists.map((a) => (
                 <Link key={a.id} href={`/artist/${encodeURIComponent(a.slug || a.id)}`} className="acard">
                   <span className="acard-pic"><Cover src={a.avatarUrl} alt="" seed={a.name} /></span>
-                  <b>{a.name}</b>
+                  <b dir="auto">{a.name}</b>
                   <small className="tnum">{faDigits(a._count?.tracks ?? 0)} آهنگ</small>
                 </Link>
               ))}
@@ -478,11 +478,11 @@ export default function KanzheHome() {
                     <button type="button" className="trow-main" onClick={() => playTrack(t, searchTracks)}>
                       <span className="trow-art"><Cover src={t.coverUrl} alt="" seed={t.title} /></span>
                       <span className="trow-title">
-                        <b>{t.title}</b>
-                        <small>{t.artistName}</small>
+                        <b dir="auto">{t.title}</b>
+                        <small dir="auto">{t.artistName}</small>
                       </span>
                     </button>
-                    <span className="trow-album">{t.albumTitle || ''}</span>
+                    <span className="trow-album" dir="auto">{t.albumTitle || ''}</span>
                     <span className="trow-dur tnum">{fmtTime(t.duration ?? 0)}</span>
                     <button
                       type="button"
@@ -592,11 +592,11 @@ export default function KanzheHome() {
                   <button type="button" className="trow-main" onClick={() => playOffline(t)}>
                     <span className="trow-art"><Cover src={t.coverUrl} alt="" seed={t.title} /></span>
                     <span className="trow-title">
-                      <b>{t.title}</b>
-                      <small>{t.artistName}</small>
+                      <b dir="auto">{t.title}</b>
+                      <small dir="auto">{t.artistName}</small>
                     </span>
                   </button>
-                  <span className="trow-album">{t.albumTitle || ''}</span>
+                  <span className="trow-album" dir="auto">{t.albumTitle || ''}</span>
                   <span className="trow-dur tnum">{fmtTime(t.duration ?? 0)}</span>
                   <span />
                 </div>
@@ -626,8 +626,8 @@ export default function KanzheHome() {
                   disabled={busy}
                   onClick={() => void radio.toggleStation(s.slug)}
                 >
-                  <b>{s.nameFa}</b>
-                  <span>«{s.currentTrack?.title}» از {s.currentTrack?.artistName}</span>
+                  <b dir="auto">{s.nameFa}</b>
+                  <span dir="auto">«<bdi>{s.currentTrack?.title}</bdi>» از <bdi>{s.currentTrack?.artistName}</bdi></span>
                   {busy ? <span className="kr-busy" aria-hidden="true" /> : playing ? <EqBars /> : null}
                 </button>
               );
@@ -651,8 +651,8 @@ export default function KanzheHome() {
               >
                 <span className="quick-art"><Cover src={t.coverUrl} alt="" seed={t.title} /></span>
                 <span className="quick-meta">
-                  <b>{t.title}</b>
-                  <span>{t.artistName}</span>
+                  <b dir="auto">{t.title}</b>
+                  <span dir="auto">{t.artistName}</span>
                 </span>
                 <span className="quick-play" aria-hidden="true">
                   {active && playing ? <PauseGlyph /> : <PlayGlyph />}
@@ -672,9 +672,9 @@ export default function KanzheHome() {
           </div>
           <div className="hero-body">
             <span className="hero-kicker">{current?.id === hero.id ? 'در حال پخش' : 'پیشنهاد ویژه کانژه'}</span>
-            <h2>{hero.title}</h2>
-            <p className="hero-meta">
-              «{hero.title}» از {hero.artistName || 'هنرمند کانژه'}{hero.albumTitle ? ` از آلبوم «${hero.albumTitle}»` : ''}
+            <h2 dir="auto">{hero.title}</h2>
+            <p className="hero-meta" dir="auto">
+              «<bdi>{hero.title}</bdi>» از <bdi>{hero.artistName || 'هنرمند کانژه'}</bdi>{hero.albumTitle ? <> از آلبوم «<bdi>{hero.albumTitle}</bdi>»</> : ''}
             </p>
             <div className="hero-actions">
               <button type="button" className="btn-primary" onClick={heroPlay}>
@@ -743,7 +743,7 @@ export default function KanzheHome() {
             <div className="mm-result-art"><Cover src={mixerTrack.coverUrl} alt="" seed={mixerTrack.title} /></div>
             <div className="mm-result-body">
               <b>پیشنهاد «{MOODS[mood]}» برای «{ACTS[act]}»</b>
-              <small>از «{mixerTrack.title}» از {mixerTrack.artistName} الهام بگیر</small>
+              <small dir="auto">از «<bdi>{mixerTrack.title}</bdi>» از <bdi>{mixerTrack.artistName}</bdi> الهام بگیر</small>
               <div className="mm-tags">
                 <span className="mm-tag">{faDigits(mixerSample.length)} آهنگ</span>
                 <span className="mm-tag">{durFa(totalMinutes(mixerSample))}</span>
@@ -777,8 +777,8 @@ export default function KanzheHome() {
                     <span className="mix-badge">{badge}</span>
                     <span className="mix-play" aria-hidden="true"><PlayGlyph size={18} /></span>
                   </div>
-                  <b>{p.title}</b>
-                  <small>{p.description ? p.description : `${faDigits(count)} آهنگ`}</small>
+                  <b dir="auto">{p.title}</b>
+                  <small dir="auto">{p.description ? p.description : `${faDigits(count)} آهنگ`}</small>
                 </Link>
               );
             })}
@@ -805,10 +805,10 @@ export default function KanzheHome() {
                     </span>
                   </span>
                   <span className="chart-title">
-                    <b>{t.title}</b>
-                    <small>{t.artistName}</small>
+                    <b dir="auto">{t.title}</b>
+                    <small dir="auto">{t.artistName}</small>
                   </span>
-                  <span className="chart-album">{t.albumTitle || ''}</span>
+                  <span className="chart-album" dir="auto">{t.albumTitle || ''}</span>
                   <span className="chart-trend" aria-hidden="true" />
                   <span className="trow-like" aria-hidden="true">{on && playing ? <EqBars /> : null}</span>
                 </button>
@@ -841,8 +841,8 @@ export default function KanzheHome() {
                       {on && playing ? <PauseGlyph /> : <PlayGlyph />}
                     </button>
                   </div>
-                  <b>{t.title}</b>
-                  <small className="tnum">{t.artistName} · {fmtTime(t.duration ?? 0)}</small>
+                  <b dir="auto">{t.title}</b>
+                  <small className="tnum" dir="auto">{t.artistName} · {fmtTime(t.duration ?? 0)}</small>
                 </div>
               );
             })}
@@ -873,8 +873,8 @@ export default function KanzheHome() {
                       {on && playing ? <PauseGlyph /> : <PlayGlyph />}
                     </button>
                   </div>
-                  <b>{t.title}</b>
-                  <small className="tnum">{t.artistName} · {fmtTime(t.duration ?? 0)}</small>
+                  <b dir="auto">{t.title}</b>
+                  <small className="tnum" dir="auto">{t.artistName} · {fmtTime(t.duration ?? 0)}</small>
                 </div>
               );
             })}
@@ -920,9 +920,9 @@ export default function KanzheHome() {
                     </span>
                   </div>
                   <div>
-                    <b>{s.nameFa}</b>
-                    <small>
-                      {s.currentTrack ? `«${s.currentTrack.title}» از ${s.currentTrack.artistName}` : s.subtitleFa}
+                    <b dir="auto">{s.nameFa}</b>
+                    <small dir="auto">
+                      {s.currentTrack ? <>«<bdi>{s.currentTrack.title}</bdi>» از <bdi>{s.currentTrack.artistName}</bdi></> : s.subtitleFa}
                     </small>
                   </div>
                   <span className="radio-bar" style={{ background: s.color }} aria-hidden="true" />
@@ -943,7 +943,7 @@ export default function KanzheHome() {
             {artists.map((a) => (
               <Link key={a.id} href={`/artist/${encodeURIComponent(a.slug || a.id)}`} className="acard">
                 <span className="acard-pic"><Cover src={a.avatarUrl} alt="" seed={a.name} /></span>
-                <b>{a.name}</b>
+                <b dir="auto">{a.name}</b>
                 <small className="tnum">{faDigits(a._count?.tracks ?? 0)} آهنگ</small>
               </Link>
             ))}

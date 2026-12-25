@@ -87,7 +87,18 @@ export function PressableScale({
   const reduceMotion = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
   const flat = StyleSheet.flatten(style);
-  const outerFlex = flat?.flex !== undefined ? { flex: flat.flex } : undefined;
+  // Flex sizing must live on the outer Pressable (the real flex item) or the
+  // pressed surface collapses to its intrinsic width inside a wrapping row.
+  const outerFlex = flat
+    ? {
+        ...(flat.flex !== undefined ? { flex: flat.flex } : null),
+        ...(flat.flexGrow !== undefined ? { flexGrow: flat.flexGrow } : null),
+        ...(flat.flexBasis !== undefined ? { flexBasis: flat.flexBasis } : null),
+        ...(flat.flexShrink !== undefined ? { flexShrink: flat.flexShrink } : null),
+        ...(flat.alignSelf !== undefined ? { alignSelf: flat.alignSelf } : null),
+      }
+    : undefined;
+  const hasOuterFlex = outerFlex && Object.keys(outerFlex).length > 0 ? outerFlex : undefined;
   const animate = (to: number) => {
     if (reduceMotion) return;
     Animated.timing(scale, { toValue: to, duration: MOTION.press, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
@@ -102,9 +113,25 @@ export function PressableScale({
       accessibilityState={accessibilityState}
       onPressIn={() => animate(scaleTo)}
       onPressOut={() => animate(1)}
-      style={outerFlex}
+      style={hasOuterFlex}
     >
-      <Animated.View style={[style, outerFlex ? { flex: undefined } : undefined, { transform: [{ scale }] }]}>{children}</Animated.View>
+      <Animated.View
+        style={[
+          style,
+          hasOuterFlex
+            ? {
+                flex: undefined,
+                flexGrow: undefined,
+                flexBasis: undefined,
+                flexShrink: undefined,
+                alignSelf: undefined,
+              }
+            : undefined,
+          { transform: [{ scale }] },
+        ]}
+      >
+        {children}
+      </Animated.View>
     </Pressable>
   );
 }

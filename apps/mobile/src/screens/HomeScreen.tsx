@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
 import type { Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl } from '../config';
@@ -81,6 +82,8 @@ export interface HomeScreenProps {
   onOpenTab?: (tab: 'explore' | 'library' | 'podcasts' | 'social') => void;
   /** Display name for the greeting. */
   userName?: string | null;
+  /** User-panel button on the greeting row: opens the auth popup or the dashboard. */
+  onOpenAccount?: () => void;
 }
 
 function RailCard({
@@ -132,6 +135,7 @@ export function HomeScreen({
   onOpenSearch,
   onOpenTab,
   userName,
+  onOpenAccount,
 }: HomeScreenProps) {
   const { lang, alignStart: dynAlign, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
@@ -139,6 +143,7 @@ export function HomeScreen({
   const [quickGridW, setQuickGridW] = useState(0);
   const quickTileW = quickGridW > 0 ? Math.floor((quickGridW - 8) / 2) : undefined;
   const [trending, setTrending] = useState<Track[]>([]);
+  const [latestTracks, setLatestTracks] = useState<Track[]>([]);
   const [continueRails, setContinueRails] = useState<Track[]>([]);
   const [forYou, setForYou] = useState<Track[]>([]);
   const [newAlbums, setNewAlbums] = useState<AlbumCard[]>([]);
@@ -185,9 +190,10 @@ export function HomeScreen({
     await Promise.all([
       fetch(apiUrl(`/api/v1/discover/home?${bust}`), { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d: { trending?: Track[]; newAlbums?: AlbumCard[] } | null) => {
+        .then((d: { trending?: Track[]; latest?: Track[]; newAlbums?: AlbumCard[] } | null) => {
           if (!d) return;
           if (d.trending?.length) setTrending(d.trending);
+          if (Array.isArray(d.latest)) setLatestTracks(d.latest);
           if (d.newAlbums?.length) setNewAlbums(d.newAlbums);
         })
         .catch(() => { }),
@@ -300,7 +306,6 @@ export function HomeScreen({
   const forYouTracks = forYou.length > 0 ? forYou : shelfTracks;
   const heroStation = radioStations[0];
   const likedList = likedTracks ?? [];
-  const initial = (userName?.trim()?.[0] ?? (lang === 'fa' ? 'ک' : 'K')).toUpperCase();
 
   const showMusic = filter === 'all' || filter === 'music';
   const showPlaylists = filter === 'all' || filter === 'playlists';
@@ -385,12 +390,15 @@ export function HomeScreen({
               <Ionicons name="search-outline" size={18} color={theme.fg} />
             </PressableScale>
             <PressableScale
-              onPress={() => onOpenTab?.('social')}
+              onPress={() => {
+                if (onOpenAccount) onOpenAccount();
+                else onOpenTab?.('social');
+              }}
               style={[stylesT.avatar, { backgroundColor: theme.accentSoft, borderColor: theme.accent }]}
               accessibilityRole="button"
-              accessibilityLabel={lang === 'fa' ? 'پروفایل' : 'Profile'}
+              accessibilityLabel={m.accountA11y}
             >
-              <Text style={[stylesT.avatarText, { color: theme.accentText }]}>{initial}</Text>
+              <Ionicons name="person-outline" size={20} color={theme.accentText} />
             </PressableScale>
           </View>
         </View>
@@ -561,6 +569,33 @@ export function HomeScreen({
           </View>
         )}
 
+        {/* Latest tracks */}
+        {showMusic && latestTracks.length > 0 && (
+          <View style={stylesT.section}>
+            <View style={stylesT.secRow}>
+              <Text style={[stylesT.secTitle, { color: theme.fg, textAlign: dynAlign }]}>{m.latestTracks}</Text>
+              {onOpenTab ? (
+                <PressableScale onPress={() => onOpenTab('explore')} style={stylesT.seeAll} accessibilityRole="button" accessibilityLabel={m.seeAll}>
+                  <Text style={[stylesT.seeAllText, { color: theme.accentText }]}>{m.seeAll}</Text>
+                  <Ionicons name="chevron-back" size={13} color={theme.accentText} />
+                </PressableScale>
+              ) : null}
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={stylesT.rail}>
+              {latestTracks.map((t) => (
+                <RailCard
+                  key={`latest-${t.id}`}
+                  uri={absoluteUrl(t.coverUrl)}
+                  title={text(t.title)}
+                  subtitle={text(t.artistName)}
+                  active={t.id === currentTrackId}
+                  onPress={() => onPlayTrack(t, latestTracks)}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
         {showMusic && continueRails.length > 0 && (
           <View style={stylesT.section}>
             <View style={stylesT.secRow}>
@@ -727,15 +762,25 @@ export function HomeScreen({
           </View>
         )}
 
-        {/* AI mood mix card */}
+        {/* AI mood mix studio — gradient hero card matching the redesign */}
         {showPlaylists && (
-          <View style={[stylesT.aiCard, { backgroundColor: theme.card, borderColor: theme.border }]}>
-            <View style={stylesT.row}>
-              <Ionicons name="sparkles" size={16} color={theme.accentText} />
-              <Text style={[stylesT.aiTitle, { color: theme.fg }]}>{m.aiMixTitle}</Text>
+          <LinearGradient
+            colors={[theme.accentSoft, theme.card]}
+            start={{ x: 1, y: 0 }}
+            end={{ x: 0, y: 1 }}
+            style={[stylesT.aiCard, { borderColor: theme.accent }]}
+          >
+            <View style={stylesT.aiHead}>
+              <View style={[stylesT.aiIconBadge, { backgroundColor: theme.accent }]}>
+                <Ionicons name="sparkles" size={20} color={theme.onAccent} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[stylesT.aiTitle, { color: theme.fg, textAlign: dynAlign }]}>{m.aiMixTitle}</Text>
+                <Text style={[stylesT.aiSub, { color: theme.muted, textAlign: dynAlign }]}>{m.aiMixSub}</Text>
+              </View>
               {aiBusy ? <ActivityIndicator size="small" color={theme.accent} /> : null}
             </View>
-            <Text style={[stylesT.aiSub, { color: theme.muted, textAlign: dynAlign }]}>{m.aiMixSub}</Text>
+
             <View style={stylesT.moodWrap}>
               {moods.map((mood) => {
                 const on = activeMood === mood.label;
@@ -748,19 +793,40 @@ export function HomeScreen({
                     accessibilityState={{ selected: on }}
                     style={[
                       stylesT.moodChip,
-                      { backgroundColor: on ? theme.accentSoft : theme.surfaceElevated, borderColor: on ? theme.accent : theme.border },
+                      {
+                        backgroundColor: on ? theme.accent : theme.surfaceElevated,
+                        borderColor: on ? theme.accent : theme.border,
+                      },
                     ]}
                   >
-                    <Ionicons name={mood.icon} size={14} color={on ? theme.accentText : theme.fg} />
-                    <Text style={[stylesT.moodChipText, { color: on ? theme.accentText : theme.fg }]}>{mood.label}</Text>
+                    <View style={[stylesT.moodIcon, { backgroundColor: on ? 'transparent' : theme.accentSoft }]}>
+                      <Ionicons
+                        name={mood.icon}
+                        size={16}
+                        color={on ? theme.onAccent : theme.accentText}
+                      />
+                    </View>
+                    <Text style={[stylesT.moodChipText, { color: on ? theme.onAccent : theme.fg, textAlign: dynAlign }]} numberOfLines={1}>
+                      {mood.label}
+                    </Text>
                   </PressableScale>
                 );
               })}
             </View>
-            {aiStatus ? (
-              <Text style={[stylesT.aiStatus, { color: theme.accentText, textAlign: dynAlign }]}>{aiStatus}</Text>
+
+            {aiBusy ? (
+              <Text style={[stylesT.aiStatus, { color: theme.accentText, textAlign: dynAlign }]}>
+                {lang === 'fa' ? 'در حال ساختن میکس…' : 'Building your mix…'}
+              </Text>
+            ) : aiStatus ? (
+              <View style={[stylesT.aiStatusRow, { flexDirection: 'row' }]}>
+                <Ionicons name="checkmark-circle" size={15} color={theme.accentText} />
+                <Text style={[stylesT.aiStatus, { color: theme.accentText, textAlign: dynAlign, flex: 1 }]}>
+                  {aiStatus}
+                </Text>
+              </View>
             ) : null}
-          </View>
+          </LinearGradient>
         )}
       </ScrollView>
     </View>
@@ -924,20 +990,38 @@ const createStyles = () => StyleSheet.create({
   },
   rowTitle: { fontSize: 12.5, fontFamily: FONT.semi },
   rowSub: { fontSize: 10.5, fontFamily: FONT.regular },
-  aiCard: { padding: 14, borderRadius: 14, borderWidth: 1, gap: 9 },
-  aiTitle: { fontSize: 13.5, fontFamily: FONT.bold, flex: 1 },
-  aiSub: { fontSize: 11.5, fontFamily: FONT.regular },
+  aiCard: { padding: 16, borderRadius: 20, borderWidth: 1, gap: 14, overflow: 'hidden' },
+  aiHead: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  aiIconBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aiTitle: { fontSize: 15, fontFamily: FONT.black },
+  aiSub: { fontSize: 11.5, fontFamily: FONT.regular, marginTop: 2, lineHeight: 18 },
   aiStatus: { fontSize: 11.5, fontFamily: FONT.semi },
-  moodWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  aiStatusRow: { alignItems: 'center', gap: 6 },
+  moodWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   moodChip: {
+    flexGrow: 1,
+    flexBasis: '46%',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 8,
     paddingHorizontal: 10,
-    height: 36,
-    borderRadius: 999,
+    minHeight: 46,
+    borderRadius: 14,
     borderWidth: 1,
   },
-  moodChipText: { fontSize: 11, fontFamily: FONT.semi },
+  moodIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moodChipText: { fontSize: 12, fontFamily: FONT.bold, flex: 1 },
   skeletons: { flexDirection: 'row', gap: 10 },
 });

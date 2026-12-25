@@ -300,29 +300,45 @@ function NowPlayingModalComponent({
       };
     }).KanzheMedia;
 
-    const applyRouteProfile = (route: AudioRouteType) => {
+    const applyRouteProfile = (route: AudioRouteType, isCar = false) => {
       void getRouteAudioProfile(route).then((prof) => {
-        setEqPreset(prof.eqPreset);
-        setEqBands(prof.eqBands);
-        setBassBoost(prof.bassBoost);
-        setReverbPreset(prof.reverb);
-        jm?.setEqualizerBands?.(prof.eqBands);
-        jm?.setBassBoost?.(prof.bassBoost ? 700 : 0);
-        jm?.setReverbPreset?.(prof.reverb);
+        // A car kit is never allowed to inherit a bass-heavy profile: keep the
+        // sound flat unless the listener changes it by hand while connected.
+        const safe = isCar
+          ? { eqPreset: 'flat' as EqPresetKey, eqBands: [0, 0, 0, 0, 0], bassBoost: false, reverb: 'none' as ReverbPresetKey }
+          : prof;
+        setEqPreset(safe.eqPreset);
+        setEqBands(safe.eqBands);
+        setBassBoost(safe.bassBoost);
+        setReverbPreset(safe.reverb);
+        jm?.setEqualizerBands?.(safe.eqBands);
+        jm?.setBassBoost?.(safe.bassBoost ? 700 : 0);
+        jm?.setReverbPreset?.(safe.reverb);
       });
     };
 
     void jm?.getAudioRoute?.().then((info) => {
       if (info) {
         setAudioRoute(info);
-        applyRouteProfile(info.route);
+        applyRouteProfile(info.route, Boolean(info.isCarLikely));
       }
     }).catch(() => { });
 
     const sub = DeviceEventEmitter.addListener('kanzheAudioRoute', (info: { route?: AudioRouteType; name?: string; isCarLikely?: boolean } | null) => {
       if (!info?.route) return;
       setAudioRoute({ route: info.route, name: info.name ?? mRef.current.audioSpeaker, isCarLikely: info.isCarLikely });
-      applyRouteProfile(info.route);
+      // Only auto-apply a stored profile outside the car; driving stays flat
+      // and predictable whatever was saved for Bluetooth earlier.
+      if (!info.isCarLikely) applyRouteProfile(info.route, false);
+      else {
+        setEqPreset('flat');
+        setEqBands([0, 0, 0, 0, 0]);
+        setBassBoost(false);
+        setReverbPreset('none');
+        jm?.setEqualizerBands?.([0, 0, 0, 0, 0]);
+        jm?.setBassBoost?.(0);
+        jm?.setReverbPreset?.('none');
+      }
       if (info.isCarLikely && getAppSettings().autoCarMode) setCarMode(true);
     });
     return () => sub.remove();
@@ -609,33 +625,12 @@ function NowPlayingModalComponent({
         <View style={styles.content}>
           {carMode ? (
             <>
-              <View style={[styles.header, { flexDirection: rowDir }]}>
-                <Pressable
-                  accessibilityLabel={m.close}
-                  accessibilityRole="button"
-                  hitSlop={10}
-                  onPress={onClose}
-                  style={styles.iconBtn}
-                >
-                  <Ionicons name="chevron-down" size={22} color={theme.fg} />
-                </Pressable>
+              {/* Minimal driving header: badge + one exit control only. */}
+              <View style={[styles.carHeader, { flexDirection: rowDir }]}>
                 <View style={[styles.carBadge, { flexDirection: rowDir }]}>
                   <Ionicons name="car-sport" size={14} color={theme.accentText} />
                   <Text style={styles.carBadgeText}>{m.carMode}</Text>
                 </View>
-                <Pressable
-                  accessibilityLabel={m.devicesTitle}
-                  accessibilityRole="button"
-                  hitSlop={10}
-                  onPress={() => setShowDevicesSheet(true)}
-                  style={styles.iconBtn}
-                >
-                  <Ionicons
-                    name={audioRoute.route === 'bluetooth' ? 'bluetooth' : audioRoute.route === 'wired' ? 'headset-outline' : 'volume-high-outline'}
-                    size={20}
-                    color={theme.fg}
-                  />
-                </Pressable>
                 <Pressable
                   accessibilityLabel={m.exitCarMode}
                   accessibilityRole="button"
@@ -665,7 +660,7 @@ function NowPlayingModalComponent({
               >
                 <View style={styles.carNow}>
                   <View style={styles.carArt}>
-                    <CoverArt uri={coverUri} size={Math.min(210, Math.round(winWidth * 0.48))} radius={28} />
+                    <CoverArt uri={coverUri} size={Math.min(196, Math.round(winWidth * 0.46))} radius={28} />
                   </View>
                   <Text style={styles.carTitle} numberOfLines={2}>{normalizePersian(track.title)}</Text>
                   <Text style={styles.carArtist} numberOfLines={1}>
@@ -673,22 +668,29 @@ function NowPlayingModalComponent({
                   </Text>
                 </View>
 
-                <CarProgress
-                  visible={visible}
-                  position={position}
-                  fallbackDurationMs={Math.max(0, (track.duration ?? 0) * 1000)}
-                  accent={theme.accent}
-                  trackColor={theme.border}
-                />
+                <View style={styles.carProgressWrap}>
+                  <CarProgress
+                    visible={visible}
+                    position={position}
+                    fallbackDurationMs={Math.max(0, (track.duration ?? 0) * 1000)}
+                    lang={lang}
+                    label={m.playbackPosition}
+                    accent={theme.accent}
+                    trackColor={theme.border}
+                    onSeekTo={onSeekTo}
+                    styles={styles}
+                  />
+                </View>
 
-                <View style={[styles.carControls, { flexDirection: 'row' }]}>
+                {/* Physical LTR like the full player: previous left, next right. */}
+                <View style={[styles.carControls, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
                   <Pressable
-                    onPress={isRTL ? handleNext : handlePrev}
+                    onPress={handlePrev}
                     style={styles.carBtn}
                     accessibilityRole="button"
-                    accessibilityLabel={isRTL ? m.nextA11y : m.previousA11y}
+                    accessibilityLabel={m.previousA11y}
                   >
-                    <Ionicons name={isRTL ? 'play-skip-forward' : 'play-skip-back'} size={36} color={theme.fg} />
+                    <Ionicons name="play-skip-back" size={36} color={theme.fg} />
                   </Pressable>
                   <Pressable
                     onPress={togglePlay}
@@ -703,12 +705,12 @@ function NowPlayingModalComponent({
                     )}
                   </Pressable>
                   <Pressable
-                    onPress={isRTL ? handlePrev : handleNext}
+                    onPress={handleNext}
                     style={styles.carBtn}
                     accessibilityRole="button"
-                    accessibilityLabel={isRTL ? m.previousA11y : m.nextA11y}
+                    accessibilityLabel={m.nextA11y}
                   >
-                    <Ionicons name={isRTL ? 'play-skip-back' : 'play-skip-forward'} size={36} color={theme.fg} />
+                    <Ionicons name="play-skip-forward" size={36} color={theme.fg} />
                   </Pressable>
                 </View>
 
@@ -724,10 +726,6 @@ function NowPlayingModalComponent({
                   <Pressable onPress={() => setShowQueueSheet(true)} style={styles.carPill}>
                     <Ionicons name="list-outline" size={18} color={theme.fg} />
                     <Text style={styles.carPillText}>{m.queueTab}</Text>
-                  </Pressable>
-                  <Pressable onPress={() => setCarMode(false)} style={styles.carPill} accessibilityRole="button" accessibilityLabel={m.exitCarMode}>
-                    <Ionicons name="exit-outline" size={18} color={theme.accentText} />
-                    <Text style={[styles.carPillText, { color: theme.accentText }]}>{m.exitCarMode}</Text>
                   </Pressable>
                 </View>
                 <Text style={styles.carNote}>{m.carSafeNote}</Text>
@@ -1871,6 +1869,8 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   qualityPillOn: { backgroundColor: theme.accentSoft, borderColor: theme.accent },
   qualityPillText: { fontSize: 10.5, color: theme.muted, fontWeight: '600', fontFamily: FONT.semi },
   // Car mode
+  carHeader: { alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
+  carProgressWrap: { width: '100%', paddingHorizontal: 4 },
   carBadge: {
     alignItems: 'center',
     gap: 6,
@@ -1894,7 +1894,7 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     borderColor: theme.accent,
   },
   carExitText: { fontSize: 12, fontWeight: '700', color: theme.accentText, fontFamily: FONT.bold },
-  carWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: SPACE.xl, paddingVertical: SPACE.md },
+  carWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: SPACE.lg, paddingVertical: SPACE.sm },
   carNow: { alignItems: 'center', gap: 8 },
   carArt: {
     borderRadius: 28,
@@ -1909,7 +1909,9 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   carArtist: { fontSize: 15, fontWeight: '600', color: theme.accentText, textAlign: 'center', fontFamily: FONT.semi },
   carProgressTrack: { width: '100%', height: 6, borderRadius: 3, overflow: 'hidden' },
   carProgressFill: { height: 6, borderRadius: 3 },
-  carProgressTimes: { width: '100%', flexDirection: 'row', justifyContent: 'space-between', direction: 'ltr', marginTop: 6 },
+  carProgressHit: { width: '100%', height: 44, justifyContent: 'center' },
+  carProgressTimes: { width: '100%', alignItems: 'center', justifyContent: 'space-between', marginTop: 2, paddingHorizontal: 2 },
+  carTimeText: { fontSize: 12.5, color: theme.muted, fontVariant: ['tabular-nums'], fontFamily: FONT.medium },
   carControls: { alignItems: 'center', justifyContent: 'center', gap: SPACE.xxl },
   carBtn: {
     width: 68,
@@ -2292,6 +2294,7 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
     setClock(position.getSnapshot());
     return position.subscribe(() => setClock(position.getSnapshot()));
   }, [position, visible]);
+  const { isRTL } = useAppLang();
   const heights = useMemo(() => waveformHeights(seed), [seed]);
   const totalMs = clock.durationMs > 0 ? clock.durationMs : fallbackDurationMs;
   const progress = totalMs > 0 ? Math.max(0, Math.min(1, clock.positionMs / totalMs)) : 0;
@@ -2418,7 +2421,9 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
           now: Math.round(shownMs / 1000),
         }}
       >
-        <View pointerEvents="none" style={[styles.waveformBars, { flexDirection: 'row' }]}>
+        {/* Native RTL mirrors `row`, so `row-reverse` is what keeps the
+            timeline and the touch math both running physically left to right. */}
+        <View pointerEvents="none" style={[styles.waveformBars, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
           {heights.map((h, i) => (
             <View
               key={i}
@@ -2433,7 +2438,7 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
           ))}
         </View>
       </View>
-      <View style={[styles.timesRow, { flexDirection: 'row' }]}>
+      <View style={[styles.timesRow, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
         <Text style={[styles.timeText, dragMs !== null && styles.timeTextActive]}>
           {formatDuration(Math.floor(shownMs / 1000), lang)}
         </Text>
@@ -2450,20 +2455,29 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
   );
 });
 
-/** Live progress bar used inside the simplified driving screen. */
+/** Seekable progress bar used inside the simplified driving screen. */
 const CarProgress = React.memo(function CarProgress({
   visible,
   position,
   fallbackDurationMs,
+  lang,
+  label,
   accent,
   trackColor,
+  onSeekTo,
+  styles,
 }: {
   visible: boolean;
   position: PositionStore;
   fallbackDurationMs: number;
+  lang: 'fa' | 'en';
+  label: string;
   accent: string;
   trackColor: string;
+  onSeekTo: (positionMs: number) => void;
+  styles: NowPlayingStyles;
 }) {
+  const { isRTL } = useAppLang();
   const [clock, setClock] = useState(() => position.getSnapshot());
   useEffect(() => {
     if (!visible) return;
@@ -2471,11 +2485,104 @@ const CarProgress = React.memo(function CarProgress({
     return position.subscribe(() => setClock(position.getSnapshot()));
   }, [position, visible]);
   const totalMs = clock.durationMs > 0 ? clock.durationMs : fallbackDurationMs;
-  const progress = totalMs > 0 ? Math.max(0, Math.min(1, clock.positionMs / totalMs)) : 0;
+  const [dragMs, setDragMs] = useState<number | null>(null);
+  const barRef = useRef<View>(null);
+  const metricsRef = useRef<{ left: number | null; width: number }>({ left: null, width: 300 });
+  const dragOriginRef = useRef<{ startPageX: number; startRatio: number } | null>(null);
+
+  const measure = () => {
+    barRef.current?.measureInWindow((x, _y, w) => {
+      if (w > 0) metricsRef.current = { left: x, width: w };
+    });
+  };
+  useEffect(() => {
+    if (!visible) return;
+    const t = setTimeout(measure, 80);
+    return () => clearTimeout(t);
+  }, [visible]);
+
+  const ratioAt = (pageX: number, locationX: number) => {
+    const { left, width } = metricsRef.current;
+    const w = Math.max(1, width);
+    const raw = left !== null && width > 0 ? (pageX - left) / w : locationX / w;
+    return Math.max(0, Math.min(1, raw));
+  };
+  const previewAt = (ratio: number) => {
+    if (totalMs > 0) setDragMs(Math.round(ratio * totalMs));
+  };
+
+  const shownMs = dragMs ?? clock.positionMs;
+  const progress = totalMs > 0 ? Math.max(0, Math.min(1, shownMs / totalMs)) : 0;
+  const remainingMs = Math.max(0, totalMs - shownMs);
+
   return (
     <View style={{ width: '100%' }}>
-      <View style={{ width: '100%', height: 6, borderRadius: 3, overflow: 'hidden', backgroundColor: trackColor }}>
-        <View style={{ height: 6, borderRadius: 3, backgroundColor: accent, width: `${progress * 100}%` }} />
+      <View
+        ref={barRef}
+        style={styles.carProgressHit}
+        onLayout={({ nativeEvent }) => {
+          metricsRef.current.width = nativeEvent.layout.width;
+          measure();
+        }}
+        onStartShouldSetResponder={() => true}
+        onMoveShouldSetResponder={() => true}
+        onResponderTerminationRequest={() => false}
+        onResponderGrant={(e) => {
+          measure();
+          const ratio = ratioAt(e.nativeEvent.pageX, e.nativeEvent.locationX);
+          dragOriginRef.current = { startPageX: e.nativeEvent.pageX, startRatio: ratio };
+          previewAt(ratio);
+        }}
+        onResponderMove={(e) => {
+          const origin = dragOriginRef.current;
+          if (!origin) return;
+          const w = Math.max(1, metricsRef.current.width);
+          previewAt(Math.max(0, Math.min(1, origin.startRatio + (e.nativeEvent.pageX - origin.startPageX) / w)));
+        }}
+        onResponderRelease={(e) => {
+          const origin = dragOriginRef.current;
+          dragOriginRef.current = null;
+          if (!origin || totalMs <= 0) { setDragMs(null); return; }
+          const w = Math.max(1, metricsRef.current.width);
+          const ratio = Math.max(0, Math.min(1, origin.startRatio + (e.nativeEvent.pageX - origin.startPageX) / w));
+          setDragMs(null);
+          onSeekTo(Math.round(ratio * totalMs));
+        }}
+        onResponderTerminate={() => { dragOriginRef.current = null; setDragMs(null); }}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled: totalMs <= 0 }}
+        accessibilityValue={{ min: 0, max: Math.round(totalMs / 1000), now: Math.round(shownMs / 1000) }}
+      >
+        {/* Car timeline follows the elapsed-left / remaining-right labels and
+            the pageX seek math, so it stays physically left-to-right even in
+            RTL: row-reverse under native RTL reverses the mirrored `row`.
+            (Absolute `left` would be mirrored by the modal's rtl direction.) */}
+        <View
+          pointerEvents="none"
+          style={{
+            width: '100%',
+            height: 6,
+            borderRadius: 3,
+            overflow: 'hidden',
+            backgroundColor: trackColor,
+            flexDirection: isRTL ? 'row-reverse' : 'row',
+          }}
+        >
+          <View
+            style={{
+              height: '100%',
+              borderRadius: 3,
+              backgroundColor: accent,
+              width: `${progress * 100}%`,
+            }}
+          />
+        </View>
+      </View>
+      <View style={[styles.carProgressTimes, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
+        <Text style={styles.carTimeText}>{formatDuration(Math.floor(shownMs / 1000), lang)}</Text>
+        <Text style={styles.carTimeText}>−{formatDuration(Math.ceil(remainingMs / 1000), lang)}</Text>
       </View>
     </View>
   );
@@ -2591,12 +2698,31 @@ function VolumeSlider({
   label: string;
   onChange: (next: number) => void;
 }) {
+  const { isRTL } = useAppLang();
+  const rtlRef = useRef(isRTL);
+  rtlRef.current = isRTL;
   const [width, setWidth] = useState(200);
   const widthRef = useRef(width);
+  const leftRef = useRef<number | null>(null);
+  const sliderRef = useRef<View>(null);
   const onChangeRef = useRef(onChange);
   const dragOriginRef = useRef<{ startPageX: number; startRatio: number } | null>(null);
   widthRef.current = width;
   onChangeRef.current = onChange;
+
+  const measure = () => {
+    sliderRef.current?.measureInWindow((x, _y, w) => {
+      if (w > 0) {
+        leftRef.current = x;
+        widthRef.current = w;
+        setWidth(w);
+      }
+    });
+  };
+  useEffect(() => {
+    const t = setTimeout(measure, 80);
+    return () => clearTimeout(t);
+  }, []);
 
   const setFromRatio = (rawRatio: number) => {
     const ratio = Math.max(0, Math.min(1, rawRatio));
@@ -2609,10 +2735,19 @@ function VolumeSlider({
       onMoveShouldSetPanResponder: () => true,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (e) => {
-        // Anchor on touch-down, then follow the pageX delta so a drag cannot
-        // jump when Android reports locationX against a moving/child target.
+        // Measure in physical window coordinates: under native RTL both
+        // locationX (relative to the touched child) and flex alignment are
+        // mirrored, which made the slider jump and only reach 0 at one edge.
+        measure();
         const w = Math.max(1, widthRef.current);
-        const ratio = Math.max(0, Math.min(1, e.nativeEvent.locationX / w));
+        const x = leftRef.current;
+        const raw = x !== null ? (e.nativeEvent.pageX - x) / w : e.nativeEvent.locationX / w;
+        // The sheet sets direction: rtl, so under native RTL the track paints
+        // with zero at the physical right edge (next to the low-volume icon)
+        // and mirrors absolute `left` positions. Mirror the touch ratio to
+        // match what the user sees under the finger.
+        const oriented = rtlRef.current ? 1 - raw : raw;
+        const ratio = Math.max(0, Math.min(1, oriented));
         dragOriginRef.current = { startPageX: e.nativeEvent.pageX, startRatio: ratio };
         setFromRatio(ratio);
       },
@@ -2620,22 +2755,29 @@ function VolumeSlider({
         const origin = dragOriginRef.current;
         if (!origin) return;
         const w = Math.max(1, widthRef.current);
-        setFromRatio(origin.startRatio + (e.nativeEvent.pageX - origin.startPageX) / w);
+        const delta = (e.nativeEvent.pageX - origin.startPageX) / w;
+        setFromRatio(origin.startRatio + (rtlRef.current ? -delta : delta));
       },
       onPanResponderRelease: () => { dragOriginRef.current = null; },
       onPanResponderTerminate: () => { dragOriginRef.current = null; },
     }),
   ).current;
 
+  const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
   return (
     <View
-      style={{ flex: 1, height: 44, justifyContent: 'center', direction: 'ltr' }}
-      onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
+      ref={sliderRef}
+      style={{ flex: 1, height: 44, justifyContent: 'center' }}
+      onLayout={({ nativeEvent }) => {
+        widthRef.current = nativeEvent.layout.width;
+        setWidth(nativeEvent.layout.width);
+        measure();
+      }}
       {...responder.panHandlers}
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel={label}
-      accessibilityValue={{ min: 0, max: 100, now: Math.round(value * 100) }}
+      accessibilityValue={{ min: 0, max: 100, now: pct }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === 'increment') onChangeRef.current(Math.min(1, Math.round((value + 0.1) * 100) / 100));
@@ -2643,12 +2785,23 @@ function VolumeSlider({
       }}
     >
       <View pointerEvents="none" style={{ height: 4, borderRadius: 2, backgroundColor: trackColor, overflow: 'hidden' }}>
-        <View style={{ height: 4, borderRadius: 2, width: `${Math.round(value * 100)}%`, backgroundColor: fillColor }} />
+        <View
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: `${pct}%`,
+            borderRadius: 2,
+            backgroundColor: fillColor,
+          }}
+        />
       </View>
       <View
         pointerEvents="none"
         style={{
           position: 'absolute',
+          top: 13,
           left: Math.max(0, Math.min(width - 18, value * (width - 18))),
           width: 18,
           height: 18,

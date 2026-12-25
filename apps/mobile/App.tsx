@@ -30,6 +30,7 @@ import { NowPlayingBar } from './src/NowPlayingBar';
 import { NowPlayingModal } from './src/NowPlayingModal';
 import { SetupScreen } from './src/SetupScreen';
 import { BottomTabs, type MobileTab } from './src/BottomTabs';
+import { AuthModal } from './src/AuthModal';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { ExploreScreen } from './src/screens/ExploreScreen';
 import { LibraryScreen } from './src/screens/LibraryScreen';
@@ -152,6 +153,7 @@ export default function App() {
   }, [msg]);
   const [query, setQuery] = useState('');
   const [showNowPlayingModal, setShowNowPlayingModal] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   /**
    * Public rails the server builds (charts, genres, moods). The library tab used
    * to show only the user's own playlists, so a fresh install looked empty even
@@ -275,19 +277,29 @@ export default function App() {
   const submitAuth = useCallback(
     async (path: 'login' | 'register', email: string, password: string, displayName: string, username?: string, totpCode?: string) => {
       const ok = await submit(path, email, password, displayName, username, totpCode);
-      if (ok) setActiveTab('home');
+      // Signing in from the popup lands on the listener's dashboard.
+      if (ok) {
+        setShowAuthModal(false);
+        setActiveTab('social');
+      }
     },
     [submit],
   );
 
-  /** SMS sign-in already verified the number server-side; persist and land home. */
+  /** SMS sign-in already verified the number server-side; persist and land on the dashboard. */
   const finishPhoneAuth = useCallback(
     async (nextToken: string, user: { id: string; displayName: string; email?: string }) => {
       await persistSession(nextToken, user);
-      setActiveTab('home');
+      setShowAuthModal(false);
+      setActiveTab('social');
     },
     [persistSession],
   );
+
+  // Session restored/refreshed while the popup is open: dismiss it.
+  useEffect(() => {
+    if (token && showAuthModal) setShowAuthModal(false);
+  }, [token, showAuthModal]);
 
   const {
     pending, conflicts, deferredCount, offlineMode,
@@ -703,6 +715,10 @@ export default function App() {
                 onOpenSearch={() => setActiveTab('explore')}
                 onOpenTab={(tab) => setActiveTab(tab)}
                 userName={me?.displayName ?? null}
+                onOpenAccount={() => {
+                  if (token) setActiveTab('social');
+                  else setShowAuthModal(true);
+                }}
               />
             )}
 
@@ -951,6 +967,17 @@ export default function App() {
             token={token}
             onClose={() => setShowAdminModal(false)}
             onCatalogUpdated={() => void reloadTracks(true)}
+          />
+
+          <AuthModal
+            visible={showAuthModal}
+            onClose={() => { setShowAuthModal(false); setTotpPending(null); }}
+            busy={busy}
+            msg={msg}
+            needsTotp={totpPending !== null}
+            onCancelTotp={() => setTotpPending(null)}
+            onSubmit={submitAuth}
+            onPhoneAuthed={finishPhoneAuth}
           />
 
           <BottomTabs active={activeTab} onChange={setActiveTab} />

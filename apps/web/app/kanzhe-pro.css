@@ -404,7 +404,7 @@ svg{display:block;flex:none}
   overflow:hidden;
 }
 .quick-art svg{width:100%;height:100%}
-.quick-meta{min-width:0;flex:1}
+.quick-meta{min-width:0;flex:1;text-align:start}
 .quick-meta b{display:block;font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
 .quick-card.active .quick-meta b{color:var(--accent-text)}
 .quick-meta span{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -894,7 +894,7 @@ html[data-theme="light"] .sidebar-playlists::-webkit-scrollbar-thumb{
   .sidebar,.drawer{display:none}
   .stage{border-radius:0;border:0;padding-bottom:148px}
   .topbar{padding:10px 14px;gap:10px}
-  .user-chip span{display:none}
+  .user-chip > span:not(.avatar){display:none}
   .user-chip{padding:4px}
   .content{padding:16px 14px 28px;gap:24px}
   .quick-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -953,7 +953,8 @@ html[data-theme="light"] .sidebar-playlists::-webkit-scrollbar-thumb{
   /* Narrow screens: label + «همه ایستگاه‌ها» on one row, station scroller full width below */
   .live-strip{flex-wrap:wrap;gap:4px 10px;padding:8px 12px}
   .live-strip-label{border-inline-end:0;padding-inline-end:0;flex:1 1 auto}
-  .live-strip-body{order:3;flex:0 0 100%;width:100%}
+  .live-strip-more{order:2;border-inline-start:0;padding-inline-start:0}
+  .live-strip-body{order:3;flex:0 0 100%!important;width:100%}
 }
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
@@ -2213,6 +2214,12 @@ html[data-theme="light"] .ccard-prog{background:rgba(23,23,21,.12)}
 
 /* Authoritative mobile overrides (placed LAST to prevent cascade collisions) */
 @media(max-width:860px){
+  /* Live strip: label + «همه ایستگاه‌ها» share the top row, stations scroll below.
+     Must come after the base .live-strip-body rule further down the file. */
+  .live-strip{flex-wrap:wrap;gap:2px 10px;padding:8px 12px}
+  .live-strip-label{flex:1 1 auto;border-inline-end:0;padding-inline-end:0}
+  .live-strip-more{order:2;border-inline-start:0;padding-inline-start:0}
+  .live-strip-body{order:3;flex:0 0 100%!important;width:100%;min-width:0}
   html,body{max-width:100vw;overflow-x:hidden}
   .app,.app.drawer-closed,.app.sidebar-compact,.app.sidebar-compact.drawer-closed{
     grid-template-columns:minmax(0,1fr);
@@ -3443,4 +3450,25 @@ html[data-theme="light"] .ccard-prog{background:rgba(23,23,21,.12)}
   .sec-copy-btn{justify-content:center}
   .sec-otp-input{width:100%}
   .sec-confirm-row .btn-primary,.sec-confirm-row .btn-ghost{flex:1 1 140px}
+}
+
+/* ── Mixed-language titles (RTL page, LTR Latin track names) ──
+   dir="auto" on the text node picks LTR for Latin strings, so the ellipsis
+   lands at the true end instead of leading "...". fit-content keeps the block
+   aligned to the page's start edge (right in RTL) instead of jumping left. */
+.quick-meta b, .quick-meta > span,
+.mcard > b, .mcard > small,
+.chart-title > b, .chart-title > small,
+.trow-title > b, .trow-title > small,
+.mix-card > b, .mix-card > small,
+.radio-tile > div > b, .radio-tile > div > small,
+.acard > b,
+.hero h2, .hero-meta {
+  width: fit-content;
+  max-width: 100%;
+}
+.chart-album, .trow-album {
+  width: fit-content;
+  max-width: 100%;
+  justify-self: start;
 }

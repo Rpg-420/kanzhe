@@ -19,8 +19,10 @@ export interface RouteAudioProfile {
 const PROFILE_FILE = `${FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? ''}audio_route_profiles.json`;
 
 const DEFAULTS: Record<AudioRouteType, RouteAudioProfile> = {
-  bluetooth: { eqPreset: 'bass', eqBands: [0.85, 0.55, 0, -0.15, 0.1], bassBoost: true, reverb: 'none' },
-  wired: { eqPreset: 'pop', eqBands: [-0.15, 0.35, 0.55, 0.4, -0.1], bassBoost: false, reverb: 'none' },
+  // Bluetooth (headphones and car kits) must never start with an aggressive
+  // bass curve or Bass Boost: on car speakers that clips and sounds harsh.
+  bluetooth: { eqPreset: 'flat', eqBands: [0, 0, 0, 0, 0], bassBoost: false, reverb: 'none' },
+  wired: { eqPreset: 'flat', eqBands: [0, 0, 0, 0, 0], bassBoost: false, reverb: 'none' },
   speaker: { eqPreset: 'flat', eqBands: [0, 0, 0, 0, 0], bassBoost: false, reverb: 'none' },
 };
 

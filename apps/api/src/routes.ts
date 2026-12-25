@@ -86,7 +86,8 @@ export async function registerRoutes(app: FastifyInstance) {
   /** Home discovery shelves: 7-day trending tracks, latest albums, and top genres. */
   app.get('/api/v1/discover/home', async () => {
     const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000);
-    const [topPlays, genreGroups, albumTracks] = await Promise.all([
+    const trendingSelect = { id: true, slug: true, title: true, artistName: true, albumTitle: true, genre: true, releaseYear: true, coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true, source: true } as const;
+    const [topPlays, genreGroups, albumTracks, latestRows] = await Promise.all([
       prisma.playEvent.groupBy({
         by: ['trackId'],
         where: { playedAt: { gte: weekAgo }, track: { hiddenFromPublic: false } },
@@ -110,9 +111,15 @@ export async function registerRoutes(app: FastifyInstance) {
         take: 40,
         select: { id: true, title: true, artistName: true, albumTitle: true, coverUrl: true, streamUrl: true, duration: true },
       }),
+      // Freshly added tracks for the home «تازه‌ترین ترک‌ها» rail.
+      prisma.track.findMany({
+        where: { hasMeasuredStream: true, hiddenFromPublic: false },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        select: trendingSelect,
+      }),
     ]);
 
-    const trendingSelect = { id: true, slug: true, title: true, artistName: true, albumTitle: true, genre: true, releaseYear: true, coverUrl: true, streamUrl: true, duration: true, qualityBitrate: true, source: true } as const;
     const latestTrending = (take: number, exclude: string[] = []) => prisma.track.findMany({
       where: {
         hasMeasuredStream: true,
@@ -168,6 +175,7 @@ export async function registerRoutes(app: FastifyInstance) {
 
     return {
       trending: trendingRows.slice(0, 8),
+      latest: latestRows.slice(0, 8),
       newAlbums: [...albumsMap.values()].slice(0, 8),
       topGenres: genreGroups
         .filter((g) => g.genre && g.genre.trim().length > 0)
