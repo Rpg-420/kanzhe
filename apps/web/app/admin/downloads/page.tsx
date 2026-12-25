@@ -10,7 +10,7 @@ import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, muted, row } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, EmptyState, btn, btnGhost, h3, input, muted, row } from '../admin-ui';
 import type { DownloadRow } from '../types';
 
 interface ExternalResultItem {
@@ -168,24 +168,26 @@ export default function DownloadsPage() {
           <p style={{ ...muted, marginTop: 0 }}>{tr('downloadsDesc')}</p>
           {writable && (
             <div style={{ marginBottom: 20, padding: 12, border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card)' }}>
-              <h3 style={{ fontSize: '0.95rem', margin: '0 0 8px 0' }}>{tr('adminDiscoverHeading')}</h3>
-              <form onSubmit={searchExternal} style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+              <h3 style={{ ...h3, marginTop: 0 }}>{tr('adminDiscoverHeading')}</h3>
+              <form onSubmit={searchExternal} className="adm-form-row">
                 <input
                   value={extQuery}
                   onChange={(e) => setExtQuery(e.target.value)}
                   placeholder={tr('adminDiscoverPlaceholder')}
-                  style={{ ...input, flex: 1 }}
+                  aria-label={tr('adminDiscoverPlaceholder')}
+                  style={input}
                 />
                 <button type="submit" style={btn} disabled={extSearching}>
                   {extSearching ? tr('adminDiscoverSearching') : tr('adminDiscoverSearchAction')}
                 </button>
               </form>
-              <form onSubmit={resolveMediaUrl} style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+              <form onSubmit={resolveMediaUrl} className="adm-form-row">
                 <input
                   value={mediaUrl}
                   onChange={(e) => setMediaUrl(e.target.value)}
                   placeholder={tr('adminResolvePlaceholder')}
-                  style={{ ...input, flex: 1 }}
+                  aria-label={tr('adminResolvePlaceholder')}
+                  style={input}
                   dir="ltr"
                 />
                 <button type="submit" style={btnGhost} disabled={resolvingUrl || !mediaUrl.trim()}>
@@ -193,19 +195,24 @@ export default function DownloadsPage() {
                 </button>
               </form>
               {extItems.length > 0 && (
-                <div style={{ display: 'grid', gap: 6, maxHeight: 300, overflowY: 'auto' }}>
+                <div style={{ display: 'grid', gap: 6, maxHeight: 320, overflowY: 'auto' }}>
                   {extItems.map((item) => (
-                    <div key={`${item.source}-${item.id}`} style={{ ...row, padding: '6px 8px', borderBottom: '1px solid var(--border)', fontSize: '0.88rem' }}>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <b>{item.title}</b> — <span style={muted}>{item.artist}</span>
-                        {item.album && <span style={{ ...muted, fontSize: 11, marginInlineStart: 6 }}>({item.album})</span>}
-                        <span style={{ fontSize: 11, marginInlineStart: 8, color: 'var(--accent)' }}>
+                    <div
+                      key={`${item.source}-${item.id}`}
+                      style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 10 }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0, display: 'grid', gap: 2 }}>
+                        <b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</b>
+                        <span style={{ ...muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {item.artist}{item.album ? ` · ${item.album}` : ''}
+                        </span>
+                        <span className="adm-mono" dir="ltr" style={{ fontSize: 11, color: 'var(--muted)', textAlign: 'start' }}>
                           {item.source} · {item.bitrate}kbps
                         </span>
                       </div>
                       <button
                         type="button"
-                        style={btn}
+                        style={{ ...btn, flex: 'none' }}
                         disabled={busy === `import-${item.id}`}
                         onClick={() => void importExternal(item)}
                       >
@@ -222,50 +229,56 @@ export default function DownloadsPage() {
               e.preventDefault();
               const fd = new FormData(e.currentTarget);
               void discover((fd.get('kind') as 'chart' | 'podcasts') ?? 'chart', String(fd.get('q') ?? ''), Number(fd.get('limit') ?? 20));
-            }} style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-              <select name="kind" aria-label={tr('discoverAction')} style={{ ...input, maxWidth: 200 }} defaultValue="chart">
+            }} className="adm-form-row" style={{ marginBottom: 16 }}>
+              <select name="kind" aria-label={tr('discoverAction')} style={{ ...input, flex: '0 1 200px' }} defaultValue="chart">
                 <option value="chart">{tr('deezerChart')}</option>
                 <option value="podcasts">{tr('itunesPodcasts')}</option>
               </select>
               <input name="q" aria-label={tr('searchTermPlaceholder')} placeholder={tr('searchTermPlaceholder')} style={input} />
-              <input name="limit" type="number" aria-label={tr('resultLimit')} defaultValue={20} min={1} max={100} style={{ ...input, maxWidth: 90 }} />
+              <input name="limit" type="number" aria-label={tr('resultLimit')} defaultValue={20} min={1} max={100} style={{ ...input, flex: '0 1 100px' }} />
               <button style={btn} disabled={busy === 'discover'}>{busy === 'discover' ? '…' : tr('discoverAction')}</button>
             </form>
           )}
           <div style={{ display: 'grid', gap: 8 }}>
             {downloads.map((d) => (
-              <div key={d.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10 }}>
+              <div key={d.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' }}>
                 <div style={row}>
-                  <div style={{ flex: 1 }}>
-                    <b>{d.title}</b> — <span style={muted}>{d.artist}</span>
-                    <span dir="ltr" style={{ marginInlineStart: 8, fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? 'var(--danger-fg)' : 'var(--muted)' }}>
-                      {downloadStatusLabel(tr, d.status)} · {d.source}
-                    </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                      <b>{d.title}</b>
+                      <span style={muted}>{d.artist}</span>
+                      <span style={{ fontSize: 12, color: d.status === 'DONE' ? 'var(--accent)' : d.status === 'FAILED' ? 'var(--danger-fg)' : 'var(--muted)' }}>
+                        {downloadStatusLabel(tr, d.status)}
+                      </span>
+                      <span className="adm-mono" dir="ltr" style={{ fontSize: 11, color: 'var(--muted)' }}>{d.source}</span>
+                    </div>
                     {d.attempts > 0 && (
-                      <span style={{ marginInlineStart: 8, fontSize: 12, color: 'var(--muted)' }}>
+                      <span style={{ display: 'block', marginTop: 2, fontSize: 12, color: 'var(--muted)' }}>
                         {tr('attemptsLabel', { n: num(d.attempts) })}{d.nextAttemptAt ? tr('nextAttemptLabel', { when: dateTime(d.nextAttemptAt) }) : ''}
                       </span>
                     )}
-                    {d.error && <div style={{ color: 'var(--danger-fg)', fontSize: 12 }}>{d.error}</div>}
+                    {d.error && <div style={{ color: 'var(--danger-fg)', fontSize: 12, marginTop: 2 }}>{d.error}</div>}
                   </div>
-                  {writable && d.status !== 'DONE' && (
-                    <button style={btnGhost} disabled={busy === d.id} onClick={() => void retryDownload(d.id)}>{tr('retryAction')}</button>
-                  )}
-                  {writable && <button style={btnGhost} disabled={busy === d.id} onClick={() => void deleteDownload(d)}>{tr('deleteAction')}</button>}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {writable && d.status !== 'DONE' && (
+                      <button style={btnGhost} disabled={busy === d.id} onClick={() => void retryDownload(d.id)}>{tr('retryAction')}</button>
+                    )}
+                    {writable && <button style={btnGhost} disabled={busy === d.id} onClick={() => void deleteDownload(d)}>{tr('deleteAction')}</button>}
+                  </div>
                 </div>
                 {writable && d.status !== 'DONE' && (
                   <form onSubmit={(e) => {
                     e.preventDefault();
                     const u = new FormData(e.currentTarget).get('streamUrl') as string;
                     if (u) void attachStream(d.id, u);
-                  }} style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  }} className="adm-form-row" style={{ marginTop: 8, marginBottom: 0 }}>
                     <input name="streamUrl" aria-label={tr('realStreamPlaceholder')} placeholder={tr('realStreamPlaceholder')} dir="ltr" style={input} />
                     <button style={btn} disabled={busy === d.id}>{busy === d.id ? '…' : tr('attachProbe')}</button>
                   </form>
                 )}
               </div>
             ))}
-            {downloads.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('adminQueueEmpty')}</span>}
+            {downloads.length === 0 && <EmptyState title={tr('adminQueueEmpty')} />}
           </div>
         </AdminSection>
       )}

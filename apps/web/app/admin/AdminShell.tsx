@@ -91,6 +91,14 @@ const PAGE_DESCRIPTIONS: Record<string, MessageKey> = {
 /** Privileged roles are asked to enrol in 2FA; the banner never blocks a route. */
 const TWO_FA_ROLES = ['editor', 'moderator', 'superadmin'];
 
+/** Same role names the users screen uses — the rail never shows a raw key. */
+const ROLE_LABEL_KEYS: Record<string, MessageKey> = {
+  user: 'adminRoleUser',
+  moderator: 'adminRoleModerator',
+  editor: 'adminRoleEditor',
+  superadmin: 'adminRoleSuperadmin',
+};
+
 function NavIcon({ id, size = 16 }: { id: string; size?: number }) {
   const Cmp = NAV_ICONS[id] ?? IconDisc;
   return <Cmp size={size} />;
@@ -220,6 +228,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const current = readable.find(({ item }) => item.href === pathname);
   const currentTitle = current ? tr(current.item.labelKey, current.item.params) : tr('adminTitle');
   const currentGroup = current ? tr(current.group.titleKey) : tr('adminNavOverview');
+  const roleLabel = ROLE_LABEL_KEYS[role] ? tr(ROLE_LABEL_KEYS[role]) : (role || tr('dash'));
+
+  // The player keeps rewriting the tab title with the track name; on the panel
+  // the tab should name the screen instead.
+  useEffect(() => {
+    document.title = `${currentTitle} · ${tr('appName')}`;
+  }, [currentTitle, tr]);
 
   return (
     <div className="admin-app" data-nav-open={navOpen ? 'true' : 'false'}>
@@ -292,7 +307,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           >
             <span className="adm-dot" data-tone={session.ready ? 'ok' : session.anonymous ? 'bad' : 'warn'} />
             <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {session.ready ? (role || tr('dash')) : session.anonymous ? tr('adminNeedsLogin') : tr('loading')}
+              {session.ready ? roleLabel : session.anonymous ? tr('adminNeedsLogin') : tr('loading')}
             </span>
             {session.ready && readableModules.length > 0 && (
               <span className="adm-badge" style={{ marginInlineStart: 'auto' }}>{readableModules.length}</span>
@@ -323,12 +338,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <IconMenu size={16} />
           </button>
           <div className="adm-crumbs">
-            <Link href="/admin">{tr('adminTitle')}</Link>
+            <Link href="/admin" className="adm-crumb-root">{tr('adminTitle')}</Link>
             {pathname !== '/admin' && (
               <>
-                <span aria-hidden="true">/</span>
-                <span>{currentGroup}</span>
-                <span aria-hidden="true">/</span>
+                <span className="adm-crumb-sep" aria-hidden="true">/</span>
+                <span className="adm-crumb-group">{currentGroup}</span>
+                <span className="adm-crumb-sep" aria-hidden="true">/</span>
                 <strong aria-current="page">{currentTitle}</strong>
               </>
             )}

@@ -10,7 +10,7 @@ import { IconHeart, IconPlay } from '../../components/Icons';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
-import { AdminGate, AdminLoading, AdminSection, bar, barCol, barLabel, chart, h3, statCard, statGrid, statValue } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, EmptyState, bar, barCol, barLabel, chart, h3, statCard, statGrid, statValue } from '../admin-ui';
 import type { Analytics } from '../types';
 
 interface RetentionAnalytics {
@@ -71,9 +71,9 @@ export default function AnalyticsPage() {
           {analytics.byDay.every((d) => d.plays === 0) ? (
             <p style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('analyticsNoData')}</p>
           ) : (
-            <div style={chart} role="img" aria-label={tr('analyticsByDay')}>
+            <div style={chart} dir="ltr" role="img" aria-label={tr('analyticsByDay')}>
               {analytics.byDay.map((d) => (
-                <div key={d.day} style={barCol} title={`${date(`${d.day}T00:00:00`)} — ${num(d.plays)}`}>
+                <div key={d.day} style={barCol} title={`${date(`${d.day}T00:00:00`)} · ${num(d.plays)}`}>
                   <div style={{ ...bar, height: `${Math.max((d.plays / chartMax) * 100, 2)}%` }} />
                   <span style={barLabel}>{date(`${d.day}T00:00:00`, { month: 'short', day: 'numeric' })}</span>
                 </div>
@@ -84,42 +84,52 @@ export default function AnalyticsPage() {
           <div className="jm-cols-2">
             <div>
               <h3 style={h3}>{tr('analyticsTopTracks')}</h3>
-              <ol style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
-                {analytics.topTracks.map((t) => (
-                  <li key={t.id} style={{ marginBottom: 4 }}>
-                    <Link href={`/track/${t.id}`} style={{ color: 'var(--fg)' }}>{t.title}</Link>
-                    <span style={{ color: 'var(--muted)' }}> — {t.artistName} · {num(t.plays)}</span>
-                  </li>
-                ))}
-                {analytics.topTracks.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('analyticsNoData')}</li>}
-              </ol>
+              {analytics.topTracks.length === 0 ? <EmptyState title={tr('analyticsNoData')} /> : (
+                <ol className="adm-rank-list">
+                  {analytics.topTracks.map((t, i) => (
+                    <li key={t.id} className="adm-rank-row">
+                      <span className="adm-rank-index">{num(i + 1)}</span>
+                      <span className="adm-rank-main">
+                        <Link href={`/track/${t.id}`} className="adm-rank-title">{t.title}</Link>
+                        <span className="adm-rank-sub">{t.artistName}</span>
+                      </span>
+                      <span className="adm-rank-meta"><IconPlay size={12} /> {num(t.plays)}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
             <div>
               <h3 style={h3}>{tr('analyticsTopArtists')}</h3>
-              <ol style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
-                {analytics.topArtists.map((a) => (
-                  <li key={a.name} style={{ marginBottom: 4 }}>
-                    {a.name}
-                    <span style={{ color: 'var(--muted)' }}> · {num(a.plays)}</span>
-                  </li>
-                ))}
-                {analytics.topArtists.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('analyticsNoData')}</li>}
-              </ol>
+              {analytics.topArtists.length === 0 ? <EmptyState title={tr('analyticsNoData')} /> : (
+                <ol className="adm-rank-list">
+                  {analytics.topArtists.map((a, i) => (
+                    <li key={a.name} className="adm-rank-row">
+                      <span className="adm-rank-index">{num(i + 1)}</span>
+                      <span className="adm-rank-main">
+                        <span className="adm-rank-title">{a.name}</span>
+                      </span>
+                      <span className="adm-rank-meta"><IconPlay size={12} /> {num(a.plays)}</span>
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
           </div>
 
           <h3 style={h3}>{tr('analyticsSources')}</h3>
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 4, fontSize: 13 }}>
-            {analytics.sources.map((s) => (
-              <li key={s.source} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>{s.source}</span>
-                <span style={{ color: 'var(--muted)' }}>
-                  {tr('analyticsTracks')}: {num(s.tracks)} · {tr('analyticsPlays')}: {num(s.plays)}
-                </span>
-              </li>
-            ))}
-            {analytics.sources.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('analyticsNoData')}</li>}
-          </ul>
+          {analytics.sources.length === 0 ? <EmptyState title={tr('analyticsNoData')} /> : (
+            <ul className="adm-rank-list">
+              {analytics.sources.map((s) => (
+                <li key={s.source} className="adm-rank-row">
+                  <span className="adm-mono" dir="ltr" style={{ flex: 1, minWidth: 0, color: 'var(--fg)' }}>{s.source}</span>
+                  <span className="adm-rank-meta">
+                    {tr('analyticsTracks')}: {num(s.tracks)} · {tr('analyticsPlays')}: {num(s.plays)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
           </AdminSection>
         )}
         {retentionData && (
@@ -137,29 +147,40 @@ export default function AnalyticsPage() {
             <div className="jm-cols-2" style={{ marginTop: 18 }}>
               <div>
                 <h3 style={h3}>{tr('adminLikeRatioTitle')}</h3>
-                <ol style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
-                  {retentionData.engagementTop.map((t) => (
-                    <li key={t.id} style={{ marginBottom: 4 }}>
-                      <Link href={`/track/${t.id}`} style={{ color: 'var(--fg)' }}>{t.title}</Link>
-                      <span style={{ color: 'var(--muted)', display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                        {' '}— {t.artistName} · {tr('adminPercent', { value: num(t.likeRatioPercent) })} ({num(t.likes)} <IconHeart size={12} /> / {num(t.plays)} <IconPlay size={12} />)
-                      </span>
-                    </li>
-                  ))}
-                  {retentionData.engagementTop.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('analyticsNoData')}</li>}
-                </ol>
+                {retentionData.engagementTop.length === 0 ? <EmptyState title={tr('analyticsNoData')} /> : (
+                  <ol className="adm-rank-list">
+                    {retentionData.engagementTop.map((t, i) => (
+                      <li key={t.id} className="adm-rank-row">
+                        <span className="adm-rank-index">{num(i + 1)}</span>
+                        <span className="adm-rank-main">
+                          <Link href={`/track/${t.id}`} className="adm-rank-title">{t.title}</Link>
+                          <span className="adm-rank-sub">{t.artistName} · {tr('adminPercent', { value: num(t.likeRatioPercent) })}</span>
+                        </span>
+                        <span className="adm-rank-meta">
+                          {num(t.likes)} <IconHeart size={12} /> / {num(t.plays)} <IconPlay size={12} />
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
               </div>
               <div>
                 <h3 style={h3}>{tr('adminFollowedArtistsTitle')}</h3>
-                <ol style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
-                  {retentionData.topFollowedArtists.map((a) => (
-                    <li key={a.id} style={{ marginBottom: 4 }}>
-                      <Link href={`/artist/${encodeURIComponent(a.slug)}`} style={{ color: 'var(--fg)' }}>{a.name}</Link>
-                      <span style={{ color: 'var(--muted)' }}> · {tr('adminFollowerLine', { followers: num(a.followers), tracks: num(a.tracks) })}</span>
-                    </li>
-                  ))}
-                  {retentionData.topFollowedArtists.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('analyticsNoData')}</li>}
-                </ol>
+                {retentionData.topFollowedArtists.length === 0 ? <EmptyState title={tr('analyticsNoData')} /> : (
+                  <ol className="adm-rank-list">
+                    {retentionData.topFollowedArtists.map((a, i) => (
+                      <li key={a.id} className="adm-rank-row">
+                        <span className="adm-rank-index">{num(i + 1)}</span>
+                        <span className="adm-rank-main">
+                          <Link href={`/artist/${encodeURIComponent(a.slug)}`} className="adm-rank-title">{a.name}</Link>
+                        </span>
+                        <span className="adm-rank-meta">
+                          {tr('adminFollowerLine', { followers: num(a.followers), tracks: num(a.tracks) })}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
               </div>
             </div>
           </AdminSection>
@@ -167,13 +188,13 @@ export default function AnalyticsPage() {
       {zero.data && (
         <AdminSection title={tr('zeroHitSearches')}>
           {zero.data.queries.length === 0
-            ? <span style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('noZeroHits')}</span>
+            ? <EmptyState title={tr('noZeroHits')} />
             : (
-              <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 4, fontSize: 13 }}>
+              <ul className="adm-rank-list">
                 {zero.data.queries.map((q) => (
-                  <li key={q.query} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span>{q.query}</span>
-                    <span style={{ color: 'var(--muted)' }}>{num(q.count)}×</span>
+                  <li key={q.query} className="adm-rank-row">
+                    <span className="adm-rank-main"><span className="adm-rank-title" style={{ fontWeight: 500 }}>{q.query}</span></span>
+                    <span className="adm-rank-meta">{num(q.count)}×</span>
                   </li>
                 ))}
               </ul>

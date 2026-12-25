@@ -11,7 +11,7 @@ import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminDownload, adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, h2, input, muted, srOnly, table, td, th } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, EmptyState, btn, btnGhost, h2, input, muted, srOnly, table, td, th } from '../admin-ui';
 import type { BackupRow } from '../types';
 
 /** Shape of `POST /admin/backups/:name/restore` (see apps/api/src/backup.ts). */
@@ -130,6 +130,7 @@ export default function BackupsPage() {
           )}
         >
           <p style={{ ...muted, marginTop: 0 }}>{tr('backupsDesc')}</p>
+          {backups.length === 0 ? <EmptyState title={tr('noBackups')} /> : (
                     <div className="adm-table-wrap">
 <table style={table} aria-labelledby="backups-caption">
             <caption id="backups-caption" style={srOnly}>{tr('backupsTitle', { n: num(backups.length) })}</caption>
@@ -141,7 +142,7 @@ export default function BackupsPage() {
             </tr></thead>
             <tbody>{backups.map((b) => (
               <tr key={b.name}>
-                <td style={{ ...td, direction: 'ltr' }}>{b.name}</td>
+                <td style={{ ...td, direction: 'ltr' }} dir="ltr"><code>{b.name}</code></td>
                 <td style={td} className="adm-mono">{tr('adminSizeKilobytes', { n: num(Math.max(1, Math.round(b.bytes / 1024))) })}</td>
                 <td style={td}>{dateTime(b.createdAt)}</td>
                 <td style={td}>
@@ -161,7 +162,7 @@ export default function BackupsPage() {
             ))}</tbody>
           </table>
           </div>
-          {backups.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noBackups')}</span>}
+          )}
         </AdminSection>
       )}
       {restoreTarget && dryReport && (
@@ -202,7 +203,16 @@ export default function BackupsPage() {
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button style={btnGhost} onClick={() => setRestoreTarget(null)}>{tr('cancel')}</button>
               <button
-                style={{ ...btn, ...(dryReport.mode === 'replace' ? { background: 'var(--danger)', color: 'var(--danger-fg)' } : {}) }}
+                style={{
+                  ...btn,
+                  ...(dryReport.mode === 'replace'
+                    ? {
+                      background: 'color-mix(in srgb, var(--danger) 16%, transparent)',
+                      color: 'var(--danger-fg, var(--danger))',
+                      borderColor: 'color-mix(in srgb, var(--danger) 45%, var(--border))',
+                    }
+                    : {}),
+                }}
                 disabled={confirmName !== restoreTarget || (dryReport.mode === 'replace' && replacePhrase !== 'REPLACE')}
                 onClick={confirmRestore}
               >

@@ -124,6 +124,7 @@ export default function AdminBrandingPage() {
                     style={{ width: 42, height: 34, border: 'none', background: 'transparent', cursor: 'pointer' }}
                   />
                   <input
+                    dir="ltr"
                     style={{ ...input, direction: 'ltr' }}
                     value={form.accentColor}
                     disabled={!writable}
@@ -142,6 +143,7 @@ export default function AdminBrandingPage() {
                     style={{ width: 42, height: 34, border: 'none', background: 'transparent', cursor: 'pointer' }}
                   />
                   <input
+                    dir="ltr"
                     style={{ ...input, direction: 'ltr' }}
                     value={form.secondaryColor}
                     disabled={!writable}
@@ -152,6 +154,7 @@ export default function AdminBrandingPage() {
               <label style={fieldWrap}>
                 <span style={label}>{tr('adminBrandingLogoDark')}</span>
                 <input
+                  dir="ltr"
                   style={{ ...input, direction: 'ltr' }}
                   value={form.logoDarkUrl}
                   disabled={!writable}
@@ -161,6 +164,7 @@ export default function AdminBrandingPage() {
               <label style={fieldWrap}>
                 <span style={label}>{tr('adminBrandingLogoLight')}</span>
                 <input
+                  dir="ltr"
                   style={{ ...input, direction: 'ltr' }}
                   value={form.logoLightUrl}
                   disabled={!writable}
@@ -170,6 +174,7 @@ export default function AdminBrandingPage() {
               <label style={fieldWrap}>
                 <span style={label}>{tr('adminBrandingFavicon')}</span>
                 <input
+                  dir="ltr"
                   style={{ ...input, direction: 'ltr' }}
                   value={form.faviconUrl}
                   disabled={!writable}
@@ -231,10 +236,16 @@ export default function AdminBrandingPage() {
 
           <AdminSection title={tr('adminBrandingSectionSocial')}>
             <div style={grid2}>
-              {(['telegram', 'instagram', 'github', 'website'] as const).map((net) => (
+              {([
+                ['telegram', 'socialTelegram'],
+                ['instagram', 'socialInstagram'],
+                ['github', 'socialGithub'],
+                ['website', 'socialWebsite'],
+              ] as const).map(([net, labelKey]) => (
                 <label key={net} style={fieldWrap}>
-                  <span style={label}>{net}</span>
+                  <span style={label}>{tr(labelKey)}</span>
                   <input
+                    dir="ltr"
                     style={{ ...input, direction: 'ltr' }}
                     placeholder="https://..."
                     value={form.socialLinks[net]}

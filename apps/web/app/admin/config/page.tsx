@@ -683,7 +683,8 @@ export default function ConfigPage() {
               onChange={(e) => setMobCode(e.target.value)}
               disabled={!writable}
               placeholder={tr('adminConfigVersionCodePlaceholder')}
-              aria-label="Version Code"
+              aria-label={tr('adminVersionCode')}
+              dir="ltr"
               style={input}
             />
             <input
@@ -702,7 +703,8 @@ export default function ConfigPage() {
               onChange={(e) => setMobName(e.target.value)}
               disabled={!writable}
               placeholder={tr('adminConfigVersionNamePlaceholder')}
-              aria-label="Version Name"
+              aria-label={tr('adminVersionName')}
+              dir="ltr"
               style={input}
             />
           </div>
@@ -750,13 +752,13 @@ export default function ConfigPage() {
               type="text" dir="ltr" style={input} disabled={!writable}
               value={mailHost ?? mailRes.data?.mail?.host ?? ''}
               onChange={(e) => setMailHost(e.target.value)}
-              placeholder="mail.kanzhe.ir" aria-label="SMTP host"
+              placeholder="mail.kanzhe.ir" aria-label="میزبان SMTP"
             />
             <input
               type="number" style={input} disabled={!writable}
               value={mailPort ?? String(mailRes.data?.mail?.port ?? 587)}
               onChange={(e) => setMailPort(e.target.value)}
-              placeholder="587" aria-label="SMTP port"
+              placeholder="587" aria-label="درگاه SMTP" dir="ltr"
             />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -764,13 +766,13 @@ export default function ConfigPage() {
               type="text" dir="ltr" style={input} disabled={!writable}
               value={mailUser ?? mailRes.data?.mail?.user ?? ''}
               onChange={(e) => setMailUser(e.target.value)}
-              placeholder="noreply@kanzhe.ir" aria-label="SMTP user"
+              placeholder="noreply@kanzhe.ir" aria-label="نام کاربری SMTP"
             />
             <input
               type="password" dir="ltr" style={input} disabled={!writable}
               value={mailPass} onChange={(e) => setMailPass(e.target.value)}
               placeholder={mailRes.data?.mail?.hasPassword ? '•••••••• (برای تغییر، رمز جدید)' : 'رمز SMTP'}
-              aria-label="SMTP password"
+              aria-label="گذرواژهٔ SMTP"
             />
           </div>
           <input
@@ -813,7 +815,7 @@ export default function ConfigPage() {
               <>
                 <div style={{ fontWeight: 700, color: relayRes.data.ok ? 'var(--accent)' : 'var(--danger-fg)' }}>
                   {relayRes.data.ok
-                    ? tr('adminConfigRelayConnected', { ms: relayRes.data.latencyMs ?? 0, status: relayRes.data.status ?? '—' })
+                    ? tr('adminConfigRelayConnected', { ms: relayRes.data.latencyMs ?? 0, status: relayRes.data.status ?? tr('dash') })
                     : relayRes.data.configured
                       ? tr('adminConfigRelayError', { error: relayRes.data.error ?? tr('adminConfigRelayUnknown') })
                       : tr('adminConfigRelayNotConfigured')}

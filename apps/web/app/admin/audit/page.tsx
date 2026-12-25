@@ -11,7 +11,7 @@ import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminDownload, adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btnGhost, input, muted, srOnly, table, td, th } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, EmptyState, btnGhost, input, muted, srOnly, table, td, th } from '../admin-ui';
 import type { AuditRow } from '../types';
 
 export default function AuditPage() {
@@ -119,6 +119,7 @@ export default function AuditPage() {
           <p style={{ ...muted, marginTop: 0 }}>{tr('auditDesc')}</p>
           <p style={{ ...muted, marginTop: 0 }}>{shownLabel}</p>
           {moreError && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>{moreError}</p>}
+          {entries.length === 0 ? <EmptyState title={tr('noAudit')} /> : (
                     <div className="adm-table-wrap">
 <table style={table} aria-labelledby="audit-caption">
             <caption id="audit-caption" style={srOnly}>{tr('auditTitle', { n: num(total ?? entries.length) })}</caption>
@@ -131,14 +132,14 @@ export default function AuditPage() {
             <tbody>{entries.map((a) => (
               <tr key={a.id}>
                 <td style={td}>{dateTime(a.createdAt)}</td>
-                <td style={{ ...td, direction: 'ltr' }}>{a.actorEmail ?? tr('dash')}</td>
-                <td style={{ ...td, direction: 'ltr' }}>{a.action}</td>
-                <td style={{ ...td, direction: 'ltr' }}>{a.targetType ? `${a.targetType}:${(a.targetId ?? '').slice(0, 8)}` : tr('dash')}</td>
+                <td style={{ ...td, direction: 'ltr' }} dir="ltr">{a.actorEmail ?? tr('dash')}</td>
+                <td style={{ ...td, direction: 'ltr' }} dir="ltr">{a.action}</td>
+                <td style={{ ...td, direction: 'ltr' }} dir="ltr">{a.targetType ? `${a.targetType}:${(a.targetId ?? '').slice(0, 8)}` : tr('dash')}</td>
               </tr>
             ))}</tbody>
           </table>
           </div>
-          {entries.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noAudit')}</span>}
+          )}
           {hasMore && (
             <div style={{ marginTop: 10 }}>
               <button style={btnGhost} disabled={loadingMore} onClick={() => void loadMore()}>

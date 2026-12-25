@@ -36,7 +36,7 @@ export default function AdminArchivePage() {
             <p>آلبوم‌های ناقص: {d.incompleteAlbums.count} (کل جای خالی: {d.incompleteAlbums.totalMissingTracks})</p>
           </AdminSection>
           <AdminSection title="هنرمندان با کمترین پوشش">
-            <ul>{d.artistCoverage.map((a) => <li key={a.artist}>{a.artist} — {a.coverage}٪ ({a.tracks} ترک)</li>)}</ul>
+            <ul>{d.artistCoverage.map((a) => <li key={a.artist}>{a.artist} · {a.coverage}٪ ({a.tracks} ترک)</li>)}</ul>
           </AdminSection>
         </div>
       )}

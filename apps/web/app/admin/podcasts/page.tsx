@@ -19,6 +19,7 @@ import {
   AdminGate,
   AdminLoading,
   AdminSection,
+  EmptyState,
   btn,
   btnGhost,
   formGrid,
@@ -196,7 +197,7 @@ export default function PodcastsPage() {
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
 
       <AdminSection title={tr('adminNavPodcasts')} actions={<span style={muted}>{num(shows.length)}</span>}>
-        {res.data !== null && shows.length === 0 && <p style={muted}>{tr('noResults')}</p>}
+        {res.data !== null && shows.length === 0 && <EmptyState title={tr('noResults')} />}
         {shows.length > 0 && (
           <div className="adm-table-wrap">
 <table style={table}>
@@ -205,7 +206,7 @@ export default function PodcastsPage() {
               <tr>
                 <th scope="col" style={th}>{tr('colTitle')}</th>
                 <th scope="col" style={th}>{tr('colSource')}</th>
-                <th scope="col" style={th}>externalId</th>
+                <th scope="col" style={th}>{tr('adminExternalId')}</th>
                 <th scope="col" style={th}>{tr('colItems')}</th>
                 <th scope="col" style={th}>{tr('colTime')}</th>
               </tr>
@@ -214,8 +215,8 @@ export default function PodcastsPage() {
               {shows.map((s) => (
                 <tr key={s.id}>
                   <td style={td}>{s.title}</td>
-                  <td style={{ ...td, direction: 'ltr' }}>{s.source}</td>
-                  <td style={{ ...td, direction: 'ltr' }}>{shortId(s.externalId)}</td>
+                  <td style={{ ...td, direction: 'ltr' }} dir="ltr"><code>{s.source}</code></td>
+                  <td style={{ ...td, direction: 'ltr' }} dir="ltr">{shortId(s.externalId)}</td>
                   <td style={td}>{num(s.episodeCount)}</td>
                   <td style={td}>{date(s.createdAt)}</td>
                 </tr>
@@ -255,8 +256,8 @@ export default function PodcastsPage() {
             </div>
             <input name="description" aria-label={tr('playlistDescField')} placeholder={tr('playlistDescField')} style={input} />
             <div className="jm-cols-2">
-              <input name="coverUrl" aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} style={input} />
-              <input name="externalId" aria-label="externalId" placeholder="externalId" style={input} />
+              <input name="coverUrl" aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} dir="ltr" style={input} />
+              <input name="externalId" aria-label={tr('adminExternalId')} placeholder={tr('adminExternalId')} dir="ltr" style={input} />
             </div>
             <button type="submit" style={btn} disabled={busy === 'show'}>{tr('add')}</button>
           </form>
@@ -281,15 +282,15 @@ export default function PodcastsPage() {
             <input name="description" aria-label={tr('playlistDescField')} placeholder={tr('playlistDescField')} style={input} />
             <div className="jm-cols-2">
               <input name="publishedAt" aria-label={tr('colTime')} placeholder={tr('colTime')} type="datetime-local" style={input} />
-              <input name="duration" aria-label="duration" placeholder="duration" type="number" min={0} style={input} />
+              <input name="duration" aria-label={tr('adminDuration')} placeholder={tr('adminDuration')} type="number" min={0} dir="ltr" style={input} />
             </div>
             <div className="jm-cols-2">
-              <input name="coverUrl" aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} style={input} />
-              <input name="streamUrl" aria-label={tr('fieldStreamUrl')} placeholder={tr('fieldStreamUrl')} style={input} />
+              <input name="coverUrl" aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} dir="ltr" style={input} />
+              <input name="streamUrl" aria-label={tr('fieldStreamUrl')} placeholder={tr('fieldStreamUrl')} dir="ltr" style={input} />
             </div>
             <div className="jm-cols-2">
-              <input name="trackId" aria-label="trackId" placeholder="trackId" style={input} />
-              <input name="externalId" aria-label="externalId" placeholder="externalId" style={input} />
+              <input name="trackId" aria-label={tr('adminTrackId')} placeholder={tr('adminTrackId')} dir="ltr" style={input} />
+              <input name="externalId" aria-label={tr('adminExternalId')} placeholder={tr('adminExternalId')} dir="ltr" style={input} />
             </div>
             <button type="submit" style={btn} disabled={busy === 'episode'}>{tr('add')}</button>
           </form>
@@ -297,7 +298,7 @@ export default function PodcastsPage() {
       )}
 
       <AdminSection title={episodeLabel} actions={<span style={muted}>{num(episodes.length)}</span>}>
-        {res.data !== null && episodes.length === 0 && <p style={muted}>{tr('noResults')}</p>}
+        {res.data !== null && episodes.length === 0 && <EmptyState title={tr('noResults')} />}
         {episodes.length > 0 && (
           <div className="adm-table-wrap">
 <table style={table}>
@@ -307,7 +308,7 @@ export default function PodcastsPage() {
                 <th scope="col" style={th}>{tr('adminNavPodcasts')}</th>
                 <th scope="col" style={th}>{episodeLabel}</th>
                 <th scope="col" style={th}>{tr('colTime')}</th>
-                <th scope="col" style={th}>duration</th>
+                <th scope="col" style={th}>{tr('adminDuration')}</th>
                 <th scope="col" style={th}>{tr('tracks')}</th>
                 <th scope="col" style={th}>{tr('colActions')}</th>
               </tr>
@@ -323,7 +324,7 @@ export default function PodcastsPage() {
                   <td style={td}>
                     {writable ? (
                       <form onSubmit={(e) => void attach(ep.id, e)} style={{ ...formGrid, gap: 4 }}>
-                        <input name="trackId" aria-label={`trackId: ${ep.title}`} placeholder="trackId" style={{ ...input, fontSize: 12 }} />
+                        <input name="trackId" aria-label={`${tr('adminTrackId')}: ${ep.title}`} placeholder={tr('adminTrackId')} dir="ltr" style={{ ...input, fontSize: 12 }} />
                         <button type="submit" style={btnGhost} disabled={busy === ep.id}>{tr('save')}</button>
                       </form>
                     ) : (

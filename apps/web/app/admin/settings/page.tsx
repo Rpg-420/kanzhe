@@ -257,7 +257,7 @@ export default function AdminSettingsPage() {
                   <input type="color" aria-label={tr('accentColorLabel')} value={branding.accentColor} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, accentColor: e.target.value })}
                     style={{ width: 46, height: 38, padding: 2, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--card)' }} />
-                  <input style={inputBox} aria-label={tr('accentColorLabel')} value={branding.accentColor} disabled={!writable}
+                  <input style={{ ...inputBox, direction: 'ltr', flex: 1, minWidth: 0 }} dir="ltr" aria-label={tr('accentColorLabel')} value={branding.accentColor} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, accentColor: e.target.value })} />
                 </div>
               </div>
@@ -267,7 +267,7 @@ export default function AdminSettingsPage() {
                   <input type="color" aria-label={tr('adminSettingsSecondary')} value={branding.secondaryColor} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, secondaryColor: e.target.value })}
                     style={{ width: 46, height: 38, padding: 2, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--card)' }} />
-                  <input style={inputBox} aria-label={tr('adminSettingsSecondary')} value={branding.secondaryColor} disabled={!writable}
+                  <input style={{ ...inputBox, direction: 'ltr', flex: 1, minWidth: 0 }} dir="ltr" aria-label={tr('adminSettingsSecondary')} value={branding.secondaryColor} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, secondaryColor: e.target.value })} />
                 </div>
               </div>
@@ -312,13 +312,13 @@ export default function AdminSettingsPage() {
           <form onSubmit={saveApp} onChange={() => { dirtyRef.current.app = true; }} style={{ display: 'grid', gap: 12 }}>
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
               <div style={field}>
-                <span style={label}>versionName</span>
-                <input style={inputBox} aria-label="versionName" value={app.versionName} disabled={!writable}
+                <span style={label}>{tr('adminVersionName')}</span>
+                <input style={{ ...inputBox, direction: 'ltr' }} dir="ltr" aria-label={tr('adminVersionName')} value={app.versionName} disabled={!writable}
                   onChange={(e) => setApp({ ...app, versionName: e.target.value })} />
               </div>
               <div style={field}>
-                <span style={label}>versionCode</span>
-                <input style={inputBox} type="number" min={1} aria-label="versionCode" value={app.versionCode} disabled={!writable}
+                <span style={label}>{tr('adminVersionCode')}</span>
+                <input style={inputBox} type="number" min={1} aria-label={tr('adminVersionCode')} value={app.versionCode} disabled={!writable}
                   onChange={(e) => setApp({ ...app, versionCode: Number(e.target.value) })} />
               </div>
               <div style={field}>

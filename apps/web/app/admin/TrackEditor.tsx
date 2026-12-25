@@ -120,7 +120,7 @@ export default function TrackEditor({ t }: { t: T }) {
 
   return (
     <div style={{ display: 'grid', gap: 8, borderBottom: '1px solid var(--border)', paddingBottom: 12 }}>
-      <b>{title} — {artistName}</b>
+      <b>{title} · {artistName}</b>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 6 }}>
         <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label={tr('fieldTitle')} placeholder={tr('fieldTitle')} style={input} />
         <input value={artistName} onChange={(e) => setArtistName(e.target.value)} aria-label={tr('fieldArtist')} placeholder={tr('fieldArtist')} style={input} />

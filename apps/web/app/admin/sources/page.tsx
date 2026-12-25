@@ -560,18 +560,21 @@ export default function SourcesPage() {
           </AdminSection>
 
           <AdminSection title={tr('externalDiscoveryTitle')}>
-            <form onSubmit={(e) => void searchExternal(e)} style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+            <form onSubmit={(e) => void searchExternal(e)} className="adm-form-row" style={{ marginBottom: 16 }}>
               <input
                 style={input}
                 type="text"
+                aria-label={tr('externalSearchPlaceholder')}
                 placeholder={tr('externalSearchPlaceholder')}
                 value={externalQuery}
                 onChange={(e) => setExternalQuery(e.target.value)}
               />
               <select
+                className="adm-select"
+                aria-label={tr('colSource')}
                 value={externalSource}
                 onChange={(e) => setExternalSource(e.target.value as 'JIOSAAVN' | 'DEEZER' | 'YOUTUBE_MUSIC' | 'SPOTIFY')}
-                style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg)' }}
+                style={{ ...input, flex: '0 1 220px' }}
               >
                 <option value="YOUTUBE_MUSIC">YouTube Music</option>
                 <option value="SPOTIFY">Spotify (Metadata + Full Audio)</option>
@@ -601,7 +604,10 @@ export default function SourcesPage() {
                         {item.title}
                       </div>
                       <div style={{ ...muted, fontSize: 13 }}>
-                        {item.artist} {item.bitrate ? `· ${item.bitrate}kbps` : ''} · {item.source}
+                        {item.artist}
+                        <span className="adm-mono" dir="ltr" style={{ marginInlineStart: 6 }}>
+                          {item.bitrate ? `${item.bitrate}kbps · ` : ''}{item.source}
+                        </span>
                       </div>
                     </div>
                     {canWrite('sources') && (

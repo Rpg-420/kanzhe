@@ -10,7 +10,7 @@ import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, msgStyle, muted, srOnly, table, td, th } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, EmptyState, btn, btnGhost, input, msgStyle, muted, srOnly, table, td, th } from '../admin-ui';
 import type { ApiKeyRow } from '../types';
 
 export default function KeysPage() {
@@ -81,9 +81,9 @@ export default function KeysPage() {
               const fd = new FormData(form);
               void createApiKey(String(fd.get('name') ?? ''), String(fd.get('scopes') ?? 'tracks:read'))
                 .then((ok) => { if (ok) form.reset(); });
-            }} style={{ display: 'flex', gap: 8, margin: '10px 0', flexWrap: 'wrap' }}>
+            }} className="adm-form-row" style={{ marginTop: 10 }}>
               <input name="name" aria-label={tr('keyNamePlaceholder')} placeholder={tr('keyNamePlaceholder')} style={input} required />
-              <input name="scopes" list="jm-key-scopes" aria-label={tr('scopesPlaceholder')} placeholder={tr('scopesPlaceholder')} defaultValue="tracks:read" dir="ltr" style={{ ...input, maxWidth: 200 }} />
+              <input name="scopes" list="jm-key-scopes" aria-label={tr('scopesPlaceholder')} placeholder={tr('scopesPlaceholder')} defaultValue="tracks:read" dir="ltr" style={{ ...input, flex: '0 1 200px' }} />
               <datalist id="jm-key-scopes">
                 <option value="tracks:read" />
                 <option value="tracks:write" />
@@ -95,6 +95,7 @@ export default function KeysPage() {
               <button style={btn} disabled={busy === 'create'} data-busy={busy === 'create'}>{tr('createKey')}</button>
             </form>
           )}
+          {keys.length === 0 ? <EmptyState title={tr('noResults')} /> : (
                     <div className="adm-table-wrap">
 <table style={table} aria-labelledby="keys-caption">
             <caption id="keys-caption" style={srOnly}>{tr('keysTitle')}</caption>
@@ -108,7 +109,7 @@ export default function KeysPage() {
             <tbody>{keys.map((k) => (
               <tr key={k.id}>
                 <td style={td}>{k.name}</td>
-                <td style={{ ...td, direction: 'ltr' }}>{k.prefix}…</td>
+                <td style={{ ...td, direction: 'ltr' }} dir="ltr"><code>{k.prefix}…</code></td>
                 <td style={td}>{k.lastUsedAt ? dateTime(k.lastUsedAt) : tr('dash')}</td>
                 <td style={{ ...td, color: k.revokedAt || expired(k) ? 'var(--danger-fg)' : 'var(--accent)' }}>
                   {k.revokedAt ? tr('revokedState') : expired(k) ? expiredLabel : tr('enabled')}
@@ -118,6 +119,7 @@ export default function KeysPage() {
             ))}</tbody>
           </table>
           </div>
+          )}
         </AdminSection>
       )}
     </AdminGate>

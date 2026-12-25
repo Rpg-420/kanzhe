@@ -11,7 +11,7 @@ import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btnGhost, muted, row } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, EmptyState, btnGhost, muted, row } from '../admin-ui';
 
 interface AdminCommentRow {
   id: string;
@@ -63,7 +63,7 @@ export default function AdminCommentsPage() {
           actions={<span style={muted}>{tr('adminShownOfTotal', { shown: num(comments.length), total: num(total || comments.length) })}</span>}
         >
           {comments.length === 0 ? (
-            <p style={{ ...muted, margin: 0 }}>{tr('adminNoComments')}</p>
+            <EmptyState title={tr('adminNoComments')} />
           ) : (
             <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
               {comments.map((c) => (
@@ -76,7 +76,7 @@ export default function AdminCommentsPage() {
                       </Link>
                       {' · '}
                       <Link href={`/track/${encodeURIComponent(c.track.id)}`} style={{ color: 'var(--fg)' }}>
-                        {c.track.title} — {c.track.artistName}
+                        {c.track.title} · {c.track.artistName}
                       </Link>
                       {' · '}
                       <span dir="ltr">{formatDuration(c.atSeconds, locale)}</span>

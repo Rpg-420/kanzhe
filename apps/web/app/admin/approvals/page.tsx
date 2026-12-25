@@ -14,6 +14,7 @@ import {
   AdminGate,
   AdminLoading,
   AdminSection,
+  EmptyState,
   btn,
   btnGhost,
   muted,
@@ -109,29 +110,29 @@ export default function ApprovalsPage() {
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       <AdminSection
-        title={tr('adminNavApprovals')}
+        title={`${tr('adminNavApprovals')} · ${num(total)}`}
         actions={(
           <select
+            className="adm-select"
             aria-label={tr('colStatus')}
             value={status}
             onChange={(e) => { setStatus(e.target.value); setPage(0); }}
-            style={{ ...muted, padding: '4px 8px' }}
           >
             {FILTERS.map((s) => <option key={s} value={s}>{statusLabel(tr, s)}</option>)}
           </select>
         )}
       >
-        <p style={{ ...muted, marginTop: 0 }}>
+        <p style={{ ...muted, marginTop: 0, lineHeight: 1.7 }}>
           {tr('approvalGuide')}
         </p>
         {focusId && (
-          <p style={{ ...muted, display: 'flex', gap: 10, alignItems: 'center' }}>
+          <p style={{ ...muted, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <span>{tr('adminColApprovalId')}: <code dir="ltr">{focusId}</code></span>
             <button type="button" style={btnGhost} onClick={clearFocus}>{tr('adminApprovalsShowAll')}</button>
           </p>
         )}
         <p style={muted}>{`${tr('colItems')}: ${num(approvals.length)} / ${num(total)}`}</p>
-        {res.data !== null && approvals.length === 0 && <p style={muted}>{tr('noResults')}</p>}
+        {res.data !== null && approvals.length === 0 && <EmptyState title={tr('noResults')} />}
         {visible.length > 0 && (
                     <div className="adm-table-wrap">
 <table style={table}>

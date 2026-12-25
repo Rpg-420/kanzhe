@@ -9,8 +9,14 @@ import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, h3, input, muted, row, srOnly, table, td, th } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, Badge, EmptyState, btn, btnGhost, h3, input, muted, row, srOnly, table, td, th } from '../admin-ui';
 import type { ScheduledJobRow } from '../types';
+
+const JOB_TYPE_KEYS: Record<string, 'jobTypeSource' | 'jobTypeBackup' | 'jobTypePlaylist'> = {
+  'source.run': 'jobTypeSource',
+  backup: 'jobTypeBackup',
+  'playlist.generate': 'jobTypePlaylist',
+};
 
 export default function JobsPage() {
   const { t: tr, num, dateTime } = useLocale();
@@ -20,6 +26,7 @@ export default function JobsPage() {
   const jobs = res.data?.jobs ?? [];
   const writable = canWrite('jobs');
   const failed = jobs.filter((j) => j.lastStatus === 'FAILED');
+  const typeLabel = (j: ScheduledJobRow) => (JOB_TYPE_KEYS[j.type] ? tr(JOB_TYPE_KEYS[j.type]) : j.type);
 
   async function createJob(name: string, type: string, key: string, intervalMinutes: number) {
     if (busy === 'create') return;
@@ -74,16 +81,16 @@ export default function JobsPage() {
               const form = e.currentTarget;
               const fd = new FormData(form);
               void createJob(String(fd.get('name') ?? ''), String(fd.get('type') ?? 'source.run'), String(fd.get('key') ?? ''), Number(fd.get('interval') ?? 360)).then((ok) => { if (ok) form.reset(); });
-            }} style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+            }} className="adm-form-row">
               <input name="name" aria-label={tr('jobNamePlaceholder')} placeholder={tr('jobNamePlaceholder')} style={input} required />
-              <select name="type" aria-label={tr('colType')} defaultValue="source.run" style={{ ...input, maxWidth: 220 }}>
+              <select name="type" aria-label={tr('colType')} defaultValue="source.run" style={{ ...input, flex: '0 1 200px' }}>
                 <option value="source.run">{tr('jobTypeSource')}</option>
                 {/* The API rejects backup jobs from non-superadmins; don't offer what will 403. */}
                 {role === 'superadmin' && <option value="backup">{tr('jobTypeBackup')}</option>}
                 <option value="playlist.generate">{tr('jobTypePlaylist')}</option>
               </select>
               <input name="key" aria-label={tr('sourceKeyPlaceholder')} placeholder={tr('sourceKeyPlaceholder')} dir="ltr" style={input} />
-              <input name="interval" type="number" aria-label={tr('colInterval')} min={5} defaultValue={360} style={{ ...input, maxWidth: 150 }} />
+              <input name="interval" type="number" aria-label={tr('colInterval')} min={5} defaultValue={360} style={{ ...input, flex: '0 1 120px' }} />
               <button style={btn} disabled={busy === 'create'}>{busy === 'create' ? '…' : tr('add')}</button>
             </form>
           )}
@@ -101,13 +108,23 @@ export default function JobsPage() {
             <tbody>{jobs.map((j) => (
               <tr key={j.id}>
                 <td style={td}>{j.name}</td>
-                <td style={{ ...td, direction: 'ltr' }}>{j.type}{j.payload?.key ? ` (${j.payload.key})` : ''}</td>
+                <td style={td}>
+                  {typeLabel(j)}
+                  {j.payload?.key && <span className="adm-mono" dir="ltr" style={{ marginInlineStart: 6, color: 'var(--muted)' }}>{j.payload.key}</span>}
+                </td>
                 <td style={td}>{tr('minutesShortAdmin', { n: num(j.intervalMinutes) })}</td>
                 <td style={td}>{j.lastRunAt ? dateTime(j.lastRunAt) : tr('dash')}</td>
-                <td style={{ ...td, color: j.lastStatus === 'OK' ? 'var(--accent)' : j.lastStatus === 'FAILED' ? 'var(--danger-fg)' : 'var(--muted)' }}>
-                  {j.enabled ? '' : `${tr('disabled')} — `}{j.lastStatus ?? tr('dash')}
+                <td style={td}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {j.lastStatus ? (
+                      <Badge tone={j.lastStatus === 'OK' ? 'ok' : j.lastStatus === 'FAILED' ? 'bad' : undefined}>
+                        {j.lastStatus === 'OK' ? tr('adminJobOk') : j.lastStatus === 'FAILED' ? tr('adminJobFailed') : j.lastStatus}
+                      </Badge>
+                    ) : <span style={muted}>{tr('dash')}</span>}
+                    {!j.enabled && <span style={muted}>{tr('disabled')}</span>}
+                  </span>
                   {j.lastOperationId && (
-                    <div title={`operation ${j.lastOperationId}`} style={{ ...muted, fontSize: 11, direction: 'ltr' }}>
+                    <div title={`${tr('adminOperationId')}: ${j.lastOperationId}`} className="adm-mono" dir="ltr" style={{ ...muted, fontSize: 11 }}>
                       {j.lastOperationId.slice(0, 8)}
                     </div>
                   )}
@@ -125,7 +142,7 @@ export default function JobsPage() {
             ))}</tbody>
           </table>
           </div>
-          {jobs.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noJobs')}</span>}
+          {jobs.length === 0 && <EmptyState title={tr('noJobs')} />}
           {failed.length > 0 && (
             <div style={{ marginTop: 16 }}>
               <h3 style={h3}>{tr('adminAttentionJobs', { n: num(failed.length) })}</h3>
@@ -135,7 +152,10 @@ export default function JobsPage() {
                     <div style={row}>
                       <div>
                         <b>{j.name}</b>{' '}
-                        <span style={muted}>{j.type}{j.payload?.key ? ` (${j.payload.key})` : ''}</span>
+                        <span style={muted}>
+                          {typeLabel(j)}
+                          {j.payload?.key && <span className="adm-mono" dir="ltr" style={{ marginInlineStart: 4 }}>{j.payload.key}</span>}
+                        </span>
                         <div style={{ color: 'var(--danger-fg)', fontSize: 12, marginTop: 4 }}>{j.lastMessage}</div>
                       </div>
                       {writable && (

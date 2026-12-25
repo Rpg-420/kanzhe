@@ -108,7 +108,7 @@ export default function CatalogueHealthPage() {
               </button>
             }
           >
-            <div style={statGrid}>
+            <div style={{ ...statGrid, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
               {cards.map(([label, value, hint]) => (
                 <div key={label} style={statCard} title={hint}>
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>{label}</div>
@@ -167,7 +167,7 @@ export default function CatalogueHealthPage() {
                 <tbody>
                   {health.topSources.map((row) => (
                     <tr key={row.source}>
-                      <td style={td}>{row.source}</td>
+                      <td style={td} dir="ltr"><code>{row.source}</code></td>
                       <td style={td}>{num(row.count)}</td>
                     </tr>
                   ))}

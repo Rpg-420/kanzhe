@@ -238,7 +238,7 @@ export default function AdminArtistsPage() {
                 <tr>
                   <th scope="col" style={th}>{tr('avatarUrl')}</th>
                   <th scope="col" style={th}>{tr('fieldArtist')}</th>
-                  <th scope="col" style={th}>Slug</th>
+                  <th scope="col" style={th}>{tr('adminSlug')}</th>
                   <th scope="col" style={th}>{tr('colItems')}</th>
                   <th scope="col" style={th}>ID</th>
                   {canEdit && <th scope="col" style={th}>{tr('edit')}</th>}

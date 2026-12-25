@@ -11,7 +11,7 @@ import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
 import {
-  AdminGate, AdminLoading, AdminSection, btnGhost, muted, srOnly, table, td, th,
+  AdminGate, AdminLoading, AdminSection, EmptyState, btnGhost, muted, srOnly, table, td, th,
   statCard, statGrid, statValue,
 } from '../admin-ui';
 
@@ -127,10 +127,10 @@ export default function StoragePage() {
               <table style={table} aria-labelledby="storage-routing-caption">
                 <caption id="storage-routing-caption" style={srOnly}>{tr('storageRouting')}</caption>
                 <tbody>
-                  <tr><th scope="row" style={th}>{tr('storageRoutingMode')}</th><td style={td}>{data.routing?.mode ?? data.mode}</td></tr>
-                  <tr><th scope="row" style={th}>{tr('storageHotBase')}</th><td style={{ ...td, direction: 'ltr' }}>{data.routing?.hotBase ?? data.hotPublicBase ?? '–'}</td></tr>
-                  <tr><th scope="row" style={th}>{tr('storageCoverBase')}</th><td style={{ ...td, direction: 'ltr' }}>{data.routing?.coverBase ?? data.coverBase ?? '–'}</td></tr>
-                  <tr><th scope="row" style={th}>{tr('storageLastVerified')}</th><td style={td}>{data.lastVerifiedAt ? dateTime(data.lastVerifiedAt) : '–'}</td></tr>
+                  <tr><th scope="row" style={th}>{tr('storageRoutingMode')}</th><td style={td} dir="ltr"><code>{data.routing?.mode ?? data.mode}</code></td></tr>
+                  <tr><th scope="row" style={th}>{tr('storageHotBase')}</th><td style={{ ...td, direction: 'ltr' }} dir="ltr">{data.routing?.hotBase ?? data.hotPublicBase ?? tr('dash')}</td></tr>
+                  <tr><th scope="row" style={th}>{tr('storageCoverBase')}</th><td style={{ ...td, direction: 'ltr' }} dir="ltr">{data.routing?.coverBase ?? data.coverBase ?? tr('dash')}</td></tr>
+                  <tr><th scope="row" style={th}>{tr('storageLastVerified')}</th><td style={td}>{data.lastVerifiedAt ? dateTime(data.lastVerifiedAt) : tr('dash')}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -148,7 +148,7 @@ export default function StoragePage() {
                 <tbody>
                   {data.replicas.map((r) => (
                     <tr key={`${r.backend}-${r.status}`}>
-                      <td style={td}>{r.backend}</td><td style={td}>{r.status}</td><td style={td}>{num(r.count)}</td>
+                      <td style={td} dir="ltr"><code>{r.backend}</code></td><td style={td} dir="ltr"><code>{r.status}</code></td><td style={td}>{num(r.count)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -158,7 +158,7 @@ export default function StoragePage() {
 
           <AdminSection title={tr('storagePendingSources')}>
             {data.tracks.pendingBySource.length === 0
-              ? <p style={muted}>{tr('storageNoPending')}</p>
+              ? <EmptyState title={tr('storageNoPending')} />
               : (
                 <div className="adm-table-wrap">
                   <table style={table} aria-labelledby="storage-pending-caption">
@@ -169,7 +169,7 @@ export default function StoragePage() {
                     </tr></thead>
                     <tbody>
                       {data.tracks.pendingBySource.map((s) => (
-                        <tr key={s.source}><td style={td}>{s.source}</td><td style={td}>{num(s.count)}</td></tr>
+                        <tr key={s.source}><td style={td} dir="ltr"><code>{s.source}</code></td><td style={td}>{num(s.count)}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -179,7 +179,7 @@ export default function StoragePage() {
 
           <AdminSection title={tr('storageFailedReplicas')}>
             {data.failedReplicas.length === 0
-              ? <p style={muted}>{tr('storageNoFailed')}</p>
+              ? <EmptyState title={tr('storageNoFailed')} />
               : (
                 <div className="adm-table-wrap">
                   <table style={table} aria-labelledby="storage-failed-caption">
@@ -192,8 +192,8 @@ export default function StoragePage() {
                     <tbody>
                       {data.failedReplicas.map((r) => (
                         <tr key={r.id}>
-                          <td style={td}>{r.backend}</td>
-                          <td style={{ ...td, direction: 'ltr' }}>{r.lastError ?? '–'}</td>
+                          <td style={td} dir="ltr"><code>{r.backend}</code></td>
+                          <td style={{ ...td, direction: 'ltr' }} dir="ltr">{r.lastError ?? tr('dash')}</td>
                           <td style={td}>{dateTime(r.updatedAt)}</td>
                         </tr>
                       ))}

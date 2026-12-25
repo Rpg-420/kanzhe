@@ -82,11 +82,11 @@ function EnrichPanel() {
 
   return (
     <div style={{ marginTop: 12 }}>
-      <b style={{ fontSize: 12, color: 'var(--muted)' }}>MusicBrainz</b>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-        <input aria-label="trackId" placeholder="trackId" value={trackId}
+      <b style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('adminMusicBrainz')}</b>
+      <div className="adm-form-row" style={{ marginTop: 6, marginBottom: 0 }}>
+        <input aria-label={tr('adminTrackId')} placeholder={tr('adminTrackId')} value={trackId}
           onChange={(e) => setTrackId(e.target.value)} style={input} dir="ltr" />
-        <button type="button" style={btnGhost} disabled={busy} onClick={() => void run(false)}>Preview</button>
+        <button type="button" style={btnGhost} disabled={busy} onClick={() => void run(false)}>{tr('adminPreview')}</button>
         <button type="button" style={btnGhost} disabled={busy || !preview?.found || preview?.applied === true}
           onClick={() => void run(true)}>{tr('save')}</button>
       </div>
@@ -352,7 +352,7 @@ export default function TracksPage() {
     <AdminGate allow={allowed}>
       {(canIngest || canEdit) && (
         <AdminSection title={tr('ingestTitle')}>
-          <div className="jm-cols-2">
+          <div className="jm-cols-2" style={{ marginBottom: 14 }}>
             {canEdit && (
               <AdminPostForm path="/tracks/import-url" label={tr('addByUrl')}
                 fields={[{ name: 'title', ph: tr('fieldTitle') }, { name: 'artistName', ph: tr('fieldArtist') }, { name: 'streamUrl', ph: tr('fieldStreamUrl') }]} />
@@ -395,7 +395,7 @@ export default function TracksPage() {
               </select>
             </label>
             <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6 }}>
-              genre
+              {tr('fieldGenre')}
               <select value={filters.genre} onChange={(e) => updateFilter('genre', e.target.value)} style={{ ...input, width: 'auto' }}>
                 <option value="">{tr('all')}</option>
                 {genres.map((g) => <option key={g} value={g}>{g}</option>)}
@@ -405,8 +405,8 @@ export default function TracksPage() {
               {tr('featureAction')}
               <select value={filters.featured} onChange={(e) => updateFilter('featured', e.target.value as SavedFilters['featured'])} style={{ ...input, width: 'auto' }}>
                 <option value="all">{tr('all')}</option>
-                <option value="yes">yes</option>
-                <option value="no">no</option>
+                <option value="yes">{tr('adminYes')}</option>
+                <option value="no">{tr('adminNo')}</option>
               </select>
             </label>
             <button style={btnGhost} onClick={clearFilters}>{tr('clearSearch')}</button>

@@ -29,7 +29,17 @@ export const headerRow: React.CSSProperties = { ...headerRowToken, marginBottom:
 export const card: React.CSSProperties = { ...surface, borderRadius: 16, padding: '18px 20px', marginBottom: 16 };
 export const h2: React.CSSProperties = { ...sectionTitle, fontSize: 17 };
 export const h3: React.CSSProperties = { fontSize: 14, margin: '18px 0 8px', color: 'var(--muted)', fontWeight: 600 };
-export const btn: React.CSSProperties = { ...btnSolid, padding: '9px 18px' };
+// The primary action in the panel is a quiet accent tint: walls of solid accent
+// buttons (one per row, one per form) shouted louder than the data. Solid accent
+// stays available through `.adm-btn[data-variant='primary']` when truly needed.
+export const btn: React.CSSProperties = {
+  ...btnSolid,
+  background: 'var(--accent-soft)',
+  color: 'var(--accent-text, var(--accent))',
+  border: '1px solid color-mix(in srgb, var(--accent) 45%, var(--border))',
+  padding: '9px 16px',
+  fontWeight: 650,
+};
 export const btnGhost: React.CSSProperties = btnGhostToken;
 export const input: React.CSSProperties = { ...field, width: '100%' };
 export const msgStyle: React.CSSProperties = { color: 'var(--accent)', background: 'var(--accent-soft)', border: '1px solid color-mix(in srgb, var(--accent) 35%, var(--border))', borderRadius: 12, padding: '10px 14px', fontWeight: 600 };
@@ -136,9 +146,9 @@ export function AdminPostForm({ path, fields, label }: {
         : (res.error ?? tr('error')), res.ok ? 'ok' : 'error');
       if (res.ok) form.reset();
     }} style={formGrid}>
-      <b>{label}</b>
+      <b style={{ fontSize: 13, color: 'var(--fg)' }}>{label}</b>
       {fields.map((f) => <input key={f.name} name={f.name} aria-label={f.ph} placeholder={f.ph} type={f.type ?? 'text'} required style={input} />)}
-      <button type="submit" style={btn} disabled={busy} data-busy={busy}>{tr('runAction')}</button>
+      <button type="submit" style={{ ...btn, justifySelf: 'start' }} disabled={busy} data-busy={busy}>{tr('runAction')}</button>
     </form>
   );
 }

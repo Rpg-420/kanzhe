@@ -10,7 +10,7 @@ import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, msgStyle, muted, srOnly, table, td, th } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, EmptyState, btn, btnGhost, input, msgStyle, muted, srOnly, table, td, th } from '../admin-ui';
 import type { DeliveryRow, WebhookRow } from '../types';
 
 export default function WebhooksPage() {
@@ -154,13 +154,14 @@ export default function WebhooksPage() {
               e.preventDefault();
               const fd = new FormData(e.currentTarget);
               void createWebhook(String(fd.get('url') ?? ''), String(fd.get('secret') ?? ''), String(fd.get('events') ?? ''));
-            }} style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+            }} className="adm-form-row">
               <input name="url" aria-label={tr('colUrl')} placeholder="https://example.com/hook" dir="ltr" style={input} required />
-              <input name="secret" aria-label={tr('secretPlaceholder')} placeholder={tr('secretPlaceholder')} dir="ltr" style={{ ...input, maxWidth: 200 }} />
-              <input name="events" aria-label={tr('eventsPlaceholder')} placeholder={tr('eventsPlaceholder')} defaultValue="ingest.completed,download.fulfilled" dir="ltr" style={{ ...input, maxWidth: 320 }} />
+              <input name="secret" aria-label={tr('secretPlaceholder')} placeholder={tr('secretPlaceholder')} dir="ltr" style={{ ...input, flex: '0 1 180px' }} />
+              <input name="events" aria-label={tr('eventsPlaceholder')} placeholder={tr('eventsPlaceholder')} defaultValue="ingest.completed,download.fulfilled" dir="ltr" style={{ ...input, flex: '1 1 260px' }} />
               <button style={btn} disabled={busy === 'create'}>{busy === 'create' ? '…' : tr('add')}</button>
             </form>
           )}
+          {webhooks.length === 0 ? <EmptyState title={tr('noResults')} /> : (
                     <div className="adm-table-wrap">
 <table style={table} aria-labelledby="webhooks-caption">
             <caption id="webhooks-caption" style={srOnly}>{tr('webhooksTitle')}</caption>
@@ -171,7 +172,7 @@ export default function WebhooksPage() {
             </tr></thead>
             <tbody>{webhooks.map((w) => (
               <tr key={w.id}>
-                <td style={{ ...td, direction: 'ltr' }}>{w.url}</td>
+                <td style={{ ...td, direction: 'ltr' }} dir="ltr"><code>{w.url}</code></td>
                 <td style={{ ...td, color: w.lastStatus && w.lastStatus >= 200 && w.lastStatus < 300 ? 'var(--accent)' : 'var(--danger-fg)' }}>
                   {w.lastStatus === null ? tr('notSent') : num(w.lastStatus)}
                 </td>
@@ -203,12 +204,14 @@ export default function WebhooksPage() {
             ))}</tbody>
           </table>
           </div>
+          )}
 
           <div style={{ marginTop: 16 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
               <b>{tr('dlqTitle', { n: num(deadDeliveries.length) })}</b>
               {writable && <button style={btnGhost} disabled={deadDeliveries.length === 0} onClick={() => void retryDueDeliveries()}>{tr('retryAllDue')}</button>}
             </div>
+            {deadDeliveries.length === 0 ? <EmptyState title={tr('noDeadDeliveries')} /> : (
                         <div className="adm-table-wrap">
 <table style={table} aria-labelledby="dlq-caption">
               <caption id="dlq-caption" style={srOnly}>{tr('dlqTitle', { n: num(deadDeliveries.length) })}</caption>
@@ -221,8 +224,8 @@ export default function WebhooksPage() {
               </tr></thead>
               <tbody>{deadDeliveries.map((d) => (
                 <tr key={d.id}>
-                  <td style={{ ...td, direction: 'ltr' }}>{d.event}</td>
-                  <td style={{ ...td, direction: 'ltr' }}>{d.webhook?.url ?? tr('dash')}</td>
+                  <td style={{ ...td, direction: 'ltr' }} dir="ltr"><code>{d.event}</code></td>
+                  <td style={{ ...td, direction: 'ltr' }} dir="ltr">{d.webhook?.url ?? tr('dash')}</td>
                   <td style={td}>{num(d.attempts)}</td>
                   <td style={td}>{d.error ?? tr('dash')}</td>
                   <td style={td}>{writable && <button style={btnGhost} disabled={busy === d.id} onClick={() => void retryDelivery(d.id)}>{busy === d.id ? '…' : tr('retryAction')}</button>}</td>
@@ -230,7 +233,7 @@ export default function WebhooksPage() {
               ))}</tbody>
             </table>
             </div>
-            {deadDeliveries.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noDeadDeliveries')}</span>}
+            )}
           </div>
         </AdminSection>
       )}

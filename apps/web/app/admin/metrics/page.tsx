@@ -139,7 +139,7 @@ export default function MetricsPage() {
           </div>
           {noPlays && <p style={muted}>{tr('analyticsNoData')}</p>}
 
-          <h3 style={h3}>{tr('adminNavMetrics')}</h3>
+          <h3 style={h3}>{tr('colName')}</h3>
           {counters.length === 0 ? (
             <p style={muted}>{tr('analyticsNoData')}</p>
           ) : (
@@ -199,35 +199,37 @@ export default function MetricsPage() {
         </AdminSection>
       )}
       {ops && (
-        <AdminSection title={`Operations / ${tr('adminNavMetrics')}`}>
+        <AdminSection title={tr('adminOpsTitle')}>
           <div style={statGrid}>
             <div style={statCard}>
-              <div style={{ color: 'var(--muted)', fontSize: 12 }}>Backup age</div>
-              <div style={statValue}>{ops.backup.ageSeconds === null ? '–' : `${num(Math.round(ops.backup.ageSeconds / 60))} min`}</div>
-              <div style={{ color: 'var(--muted)', fontSize: 11 }}>{ops.backup.restorable ? 'restorable' : 'not restorable'}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminOpsBackupAge')}</div>
+              <div style={statValue}>{ops.backup.ageSeconds === null ? tr('dash') : tr('minutesShortAdmin', { n: num(Math.round(ops.backup.ageSeconds / 60)) })}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>{ops.backup.restorable ? tr('adminOpsRestorable') : tr('adminOpsNotRestorable')}</div>
             </div>
             <div style={statCard}>
-              <div style={{ color: 'var(--muted)', fontSize: 12 }}>Relay</div>
-              <div style={statValue}>{!ops.relay.configured ? '–' : ops.relay.ok ? `${num(ops.relay.latencyMs ?? 0)} ms` : 'DOWN'}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminOpsRelay')}</div>
+              <div style={statValue}>{!ops.relay.configured ? tr('dash') : ops.relay.ok ? tr('adminMs', { n: num(ops.relay.latencyMs ?? 0) }) : tr('adminOpsDown')}</div>
               <div style={{ color: 'var(--muted)', fontSize: 11 }}>{ops.relay.status ?? ''}</div>
             </div>
             <div style={statCard}>
-              <div style={{ color: 'var(--muted)', fontSize: 12 }}>YT queue / inflight</div>
-              <div style={statValue} dir="ltr">{num(ops.queue.ytQueued)} / {num(ops.queue.ytInflight)}</div>
-              <div style={{ color: 'var(--muted)', fontSize: 11 }} dir="ltr">max {num(ops.queue.ytMaxQueue)} / {num(ops.queue.ytMaxInflight)}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminOpsYtQueue')}</div>
+              <div style={statValue}>{num(ops.queue.ytQueued)} / {num(ops.queue.ytInflight)}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>{tr('adminOpsYtMax', { queued: num(ops.queue.ytMaxQueue), inflight: num(ops.queue.ytMaxInflight) })}</div>
             </div>
             <div style={statCard}>
-              <div style={{ color: 'var(--muted)', fontSize: 12 }}>Failed scheduled jobs</div>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminOpsFailedJobs')}</div>
               <div style={statValue}>{num(ops.queue.scheduledFailed)}</div>
-              <div style={{ color: 'var(--muted)', fontSize: 11 }}>ingest pending {num(ops.queue.ingestPending)}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>{tr('adminOpsIngestPending', { n: num(ops.queue.ingestPending) })}</div>
             </div>
             <div style={statCard}>
-              <div style={{ color: 'var(--muted)', fontSize: 12 }}>Delivery backlogs</div>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminOpsBacklogs')}</div>
               <div style={statValue}>{num(ops.backlogs.scrobblePending + ops.backlogs.webhookFailed)}</div>
-              <div style={{ color: 'var(--muted)', fontSize: 11 }} dir="ltr">scrobble {num(ops.backlogs.scrobblePending)}/{num(ops.backlogs.scrobbleFailed)} · webhook {num(ops.backlogs.webhookFailed)}</div>
+              <div style={{ color: 'var(--muted)', fontSize: 11 }}>
+                {tr('adminOpsBacklogsLine', { pending: num(ops.backlogs.scrobblePending), failed: num(ops.backlogs.scrobbleFailed), webhook: num(ops.backlogs.webhookFailed) })}
+              </div>
             </div>
             <div style={statCard}>
-              <div style={{ color: 'var(--muted)', fontSize: 12 }}>Temporary tile covers</div>
+              <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminOpsTemporaryCovers')}</div>
               <div style={statValue}>{num(ops.coverage.tileTracks)}</div>
             </div>
           </div>

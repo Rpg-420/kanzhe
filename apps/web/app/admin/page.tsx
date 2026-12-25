@@ -167,7 +167,7 @@ export default function AdminOverviewPage() {
                       <span>{item.action}</span>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <Badge tone="warn">{num(item.count)}</Badge>
-                        <span aria-hidden="true" style={{ color: 'var(--muted)' }}>→</span>
+                        <span aria-hidden="true" style={{ color: 'var(--muted)' }}>←</span>
                       </span>
                     </Link>
                   </li>
