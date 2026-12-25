@@ -1,0 +1,112 @@
+<section class="screen player-screen" id="scr-player" data-title="پخش‌کنندهٔ کامل" data-mode="cover">
+  <div class="player-top">
+    <button class="back-btn" data-back aria-label="بستن پخش‌کننده"><svg><use href="#i-chevron-down"/></svg></button>
+    <span class="label" id="playerSource">در حال پخش از «تنهایی»</span>
+    <div class="row" style="gap:6px">
+      <button class="icon-btn" data-go="car" aria-label="حالت خودرو"><svg><use href="#i-car"/></svg></button>
+      <button class="icon-btn" data-sheet="sheet-add" aria-label="گزینه‌های بیشتر"><svg><use href="#i-more"/></svg></button>
+    </div>
+  </div>
+
+  <div class="player-mode-switch" role="group" aria-label="نمای پخش‌کننده">
+    <button class="pm-btn is-on" data-player-mode="cover">کاور</button>
+    <button class="pm-btn" data-player-mode="vinyl"><svg width="13" height="13"><use href="#i-vinyl"/></svg>وینیل</button>
+  </div>
+
+  <div class="player-stage">
+    <div class="player-sleeve" id="playerSleeve">
+      <span class="art player-art g1" id="playerArt"><svg><use href="#i-logo"/></svg></span>
+      <span class="sleeve-tag"><span>KANZHE · ۳۲۰ KBPS</span><b id="playerYear">۱۴۰۴</b></span>
+    </div>
+
+    <div class="turntable" id="turntable" aria-hidden="true">
+      <div class="vinyl-disc is-spinning" id="vinylDisc">
+        <div class="vinyl-grooves"></div>
+        <div class="vinyl-label art g1" id="vinylLabel"><svg><use href="#i-logo"/></svg></div>
+        <span class="vinyl-spindle"></span>
+      </div>
+      <div class="tonearm is-playing" id="tonearm"></div>
+    </div>
+  </div>
+
+  <div class="now-title">
+    <div class="row-main">
+      <b id="playerTitle">تنهایی</b>
+      <small id="playerSub">بند و · آلبوم تنهایی</small>
+    </div>
+    <button class="circle-btn" data-like aria-label="پسندیدن"><svg><use href="#i-heart"/></svg></button>
+  </div>
+
+  <div class="waveform-wrap">
+    <div class="waveform" id="waveform" role="slider" tabindex="0" aria-label="موقعیت پخش" aria-valuemin="0" aria-valuemax="100" aria-valuenow="56"></div>
+    <div class="progress-times">
+      <span id="playerElapsed">۲:۰۸</span>
+      <span id="playerRemain">−۱:۴۰</span>
+    </div>
+  </div>
+
+  <div class="controls-row">
+    <button class="ctrl-btn" data-toggle-on aria-label="پخش تصادفی"><svg><use href="#i-shuffle"/></svg></button>
+    <button class="ctrl-btn" data-prev aria-label="قطعهٔ قبلی"><svg><use href="#i-prev"/></svg></button>
+    <button class="play-xl" data-play-toggle aria-label="پخش یا توقف"><svg><use href="#i-pause"/></svg></button>
+    <button class="ctrl-btn" data-next aria-label="قطعهٔ بعدی"><svg><use href="#i-next"/></svg></button>
+    <button class="ctrl-btn" data-toggle-on aria-label="تکرار"><svg><use href="#i-repeat"/></svg></button>
+  </div>
+
+  <div class="player-tools">
+    <button class="tool-btn" data-lyrics-toggle aria-label="نمایش متن آهنگ"><svg><use href="#i-lyrics"/></svg><span>متن</span></button>
+    <button class="tool-btn" data-sheet="sheet-queue" aria-label="صف پخش"><svg><use href="#i-queue"/></svg><span>صف</span></button>
+    <button class="tool-btn" data-sheet="sheet-eq" aria-label="اکولایزر"><svg><use href="#i-sliders"/></svg><span>اکولایزر</span></button>
+    <button class="tool-btn" data-sheet="sheet-devices" aria-label="دستگاه‌های متصل"><svg><use href="#i-speaker"/></svg><span>خروجی</span></button>
+    <button class="tool-btn" data-sheet="sheet-timer" aria-label="تایمر خواب"><svg><use href="#i-timer"/></svg><span>تایمر</span></button>
+    <button class="tool-btn" data-sheet="sheet-share" aria-label="اشتراک‌گذاری"><svg><use href="#i-share"/></svg><span>اشتراک</span></button>
+  </div>
+
+  <div class="quality-row">
+    <button class="quality-pill" data-sheet="sheet-devices"><svg><use href="#i-phone"/></svg><span id="activeDevicePill">این گوشی</span></button>
+    <span class="quality-pill"><svg><use href="#i-volume"/></svg>۳۲۰ kbps</span>
+    <span class="quality-pill"><svg><use href="#i-check-circle"/></svg>آفلاین</span>
+  </div>
+
+  <div class="lyrics-panel" id="lyricsPanel">
+    <div class="lyrics-hint">روی هر بیت بزن تا کارت پوستری بسازی</div>
+    <button type="button" class="lyric-line">شب که می‌شه، شهر می‌خوابه</button>
+    <button type="button" class="lyric-line">چراغ کوچه‌ها آروم می‌سوزه</button>
+    <button type="button" class="lyric-line now">من و سایه‌هام، دو تا هم‌نشین</button>
+    <button type="button" class="lyric-line">توی این هوای بارونی و غمگین</button>
+    <button type="button" class="lyric-line">تنهایی، یه اسم آشناس</button>
+    <button type="button" class="lyric-line">که هر شب می‌شینه کنارم</button>
+    <button type="button" class="lyric-line">با یه فنجون چای سرد</button>
+    <button type="button" class="lyric-line">و کلی حرف ناگفته تو نگاهم</button>
+  </div>
+</section>
+
+<section class="screen car-screen" id="scr-car" data-title="حالت خودرو">
+  <div class="car-top">
+    <button class="back-btn" data-back aria-label="خروج از حالت خودرو"><svg><use href="#i-chevron-down"/></svg></button>
+    <span class="car-badge"><svg width="14" height="14"><use href="#i-car"/></svg>حالت رانندگی</span>
+    <button class="icon-btn" data-sheet="sheet-devices" aria-label="خروجی صدا"><svg><use href="#i-bluetooth"/></svg></button>
+  </div>
+
+  <div class="car-now">
+    <span class="art car-art g1" id="carArt"><svg><use href="#i-logo"/></svg></span>
+    <b id="carTitle">تنهایی</b>
+    <small id="carSub">بند و · آلبوم تنهایی</small>
+  </div>
+
+  <div class="car-progress">
+    <div class="progress-track"><i id="carProgressBar"></i></div>
+  </div>
+
+  <div class="car-controls">
+    <button class="car-btn" data-prev aria-label="قطعهٔ قبلی"><svg><use href="#i-prev"/></svg></button>
+    <button class="car-play" data-play-toggle aria-label="پخش یا توقف"><svg><use href="#i-pause"/></svg></button>
+    <button class="car-btn" data-next aria-label="قطعهٔ بعدی"><svg><use href="#i-next"/></svg></button>
+  </div>
+
+  <div class="car-actions">
+    <button class="car-pill" data-like><svg><use href="#i-heart"/></svg><span>پسندیدن</span></button>
+    <button class="car-pill" data-sheet="sheet-queue"><svg><use href="#i-queue"/></svg><span>صف پخش</span></button>
+  </div>
+  <p class="car-note">برای ایمنی بیشتر، تمرکزت روی جاده بماند.</p>
+</section>

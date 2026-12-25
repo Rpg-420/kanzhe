@@ -1,0 +1,344 @@
+<section class="screen" id="scr-room" data-title="اتاق گوش دادن">
+  <div class="s-head">
+    <div class="s-head-title">
+      <button class="back-btn" data-back aria-label="بازگشت"><svg><use href="#i-chevron-right"/></svg></button>
+      <div><h1>اتاق گوش دادن</h1><small>با دوستان هم‌زمان گوش بده</small></div>
+    </div>
+    <div class="s-head-actions">
+      <button class="icon-btn" data-toast="لینک اتاق کپی شد؛ برای دوستانت بفرست." aria-label="دعوت دوستان"><svg><use href="#i-share"/></svg></button>
+    </div>
+  </div>
+
+  <div class="room-hero">
+    <div class="rh-top">
+      <span class="art cover g1"><svg><use href="#i-logo"/></svg></span>
+      <div class="row-main">
+        <span class="live-pill"><i></i>اتاق باز است</span>
+        <h2 style="margin-top:4px">کانژه شبانه</h2>
+        <p>۳ نفر آنلاین · ۱۲ شنونده در اتاق</p>
+      </div>
+    </div>
+    <div class="row" style="justify-content:space-between">
+      <div class="avatars">
+        <span class="member-ava" style="background:linear-gradient(135deg,#e11d48,#7c3aed)">ا</span>
+        <span class="member-ava" style="background:linear-gradient(135deg,#0f766e,#4338ca)">س</span>
+        <span class="member-ava" style="background:linear-gradient(135deg,#b45309,#be123c)">م</span>
+        <span class="member-ava" style="background:var(--surface-2);color:var(--muted)">+۹</span>
+      </div>
+      <button class="btn primary" data-play-toggle style="padding:8px 14px"><svg><use href="#i-play"/></svg>هم‌نوا شدن</button>
+    </div>
+  </div>
+
+  <div class="card" style="padding:10px 12px">
+    <div class="row">
+      <span class="art cover g2" style="width:44px;height:44px;border-radius:11px"><svg><use href="#i-logo"/></svg></span>
+      <span class="row-main">
+        <span class="tiny muted" style="display:block">در حال پخش هم‌زمان</span>
+        <b style="font-size:12.5px;display:block">تنهایی · بند و</b>
+        <div class="bar" style="margin-top:6px"><i style="width:56%"></i></div>
+      </span>
+      <span class="tiny muted" style="font-variant-numeric:tabular-nums">۲:۰۸</span>
+    </div>
+  </div>
+
+  <div class="sec-row">
+    <h2>گفت‌وگوی اتاق</h2>
+    <span class="muted tiny">۳ پیام تازه</span>
+  </div>
+  <div class="chat-list">
+    <div class="chat-msg">
+      <span class="member-ava" style="background:linear-gradient(135deg,#0f766e,#4338ca)">س</span>
+      <div class="chat-bubble"><b>سارا</b>این قطعه رو سال‌هاست دوست دارم، چه انتخاب خوبی!</div>
+    </div>
+    <div class="chat-msg">
+      <span class="member-ava" style="background:linear-gradient(135deg,#b45309,#be123c)">م</span>
+      <div class="chat-bubble"><b>محمد</b>قسمت بعدی رو «باران» بذاریم؟</div>
+    </div>
+    <div class="chat-msg">
+      <span class="member-ava" style="background:linear-gradient(135deg,#e11d48,#7c3aed)">ا</span>
+      <div class="chat-bubble"><b>احمد (تو)</b>موافقم، صف رو عوض می‌کنم.</div>
+    </div>
+  </div>
+
+  <form class="chat-input-row" data-chat-form>
+    <input class="input" type="text" placeholder="پیامی بنویس…" aria-label="پیام اتاق" />
+    <button class="send-btn" type="submit" aria-label="ارسال پیام"><svg><use href="#i-send"/></svg></button>
+  </form>
+
+  <div class="sec-row">
+    <h2>اعضای اتاق</h2>
+    <span class="muted tiny">۱۲ نفر</span>
+  </div>
+  <div class="list-card">
+    <div class="member-row">
+      <span class="member-ava" style="background:linear-gradient(135deg,#e11d48,#7c3aed)">ا</span>
+      <span class="row-main"><b>احمد (تو)</b><small>میزبان · در حال گوش دادن</small></span>
+      <span class="badge">میزبان</span>
+    </div>
+    <div class="member-row">
+      <span class="member-ava" style="background:linear-gradient(135deg,#0f766e,#4338ca)">س</span>
+      <span class="row-main"><b>سارا</b><small>در حال گوش دادن</small></span>
+      <span class="tiny text-accent">آنلاین</span>
+    </div>
+    <div class="member-row">
+      <span class="member-ava" style="background:linear-gradient(135deg,#b45309,#be123c)">م</span>
+      <span class="row-main"><b>محمد</b><small>در حال گوش دادن</small></span>
+      <span class="tiny text-accent">آنلاین</span>
+    </div>
+    <div class="member-row">
+      <span class="member-ava">ک</span>
+      <span class="row-main"><b>کیان</b><small>۹ دقیقه پیش خارج شد</small></span>
+      <span class="tiny muted">آفلاین</span>
+    </div>
+  </div>
+
+  <button class="btn ghost block" style="color:var(--danger-fg);border-color:rgba(180,35,43,.5)" data-go="profile" data-toast="از اتاق خارج شدی."><svg><use href="#i-logout"/></svg>ترک اتاق</button>
+</section>
+
+<section class="screen recap-screen" id="scr-recap" data-title="خلاصهٔ ماهانه">
+  <div class="s-head">
+    <div class="s-head-title">
+      <button class="back-btn" data-back aria-label="بازگشت"><svg><use href="#i-chevron-right"/></svg></button>
+    </div>
+    <div class="s-head-actions">
+      <button class="icon-btn" data-go="share-card" aria-label="ساخت کارت اشتراک"><svg><use href="#i-share"/></svg></button>
+    </div>
+  </div>
+
+  <div class="recap-top">
+    <span class="kicker">کانژه رپ · خلاصهٔ ماهانه</span>
+    <h2>آذر ۱۴۰۵ تو</h2>
+    <p>ماهی پر از موسیقی؛ بیا ببین چطور گذشت.</p>
+  </div>
+
+  <div class="recap-stats">
+    <div class="recap-stat"><b>۱٬۲۴۰</b><small>دقیقه گوش دادن</small></div>
+    <div class="recap-stat"><b>۲۱۴</b><small>آهنگ متفاوت</small></div>
+    <div class="recap-stat"><b>۳</b><small>هنرمند برتر</small></div>
+    <div class="recap-stat"><b>۲</b><small>پادکست دنبال‌شده</small></div>
+  </div>
+
+  <div class="sec-row"><h2>هنرمند ماه تو</h2></div>
+  <div class="recap-artist">
+    <span class="ava"><span class="art g1"></span></span>
+    <span class="row-main">
+      <span class="badge" style="margin-bottom:4px">۳۸۰ دقیقه گوش دادی</span>
+      <b>بند و</b>
+      <small>پرتکرارترین هنرمند آذر · ۴۲ بار پخش</small>
+    </span>
+    <button class="circle-btn" data-go="artist" aria-label="صفحهٔ هنرمند"><svg><use href="#i-chevron-left"/></svg></button>
+  </div>
+
+  <div class="sec-row">
+    <h2>۵ آهنگ برتر ماه</h2>
+    <span class="muted tiny">به ترتیب پخش</span>
+  </div>
+  <div class="card" style="padding:7px 12px">
+    <div class="track-row">
+      <span class="track-num">۱</span>
+      <span class="track-body"><b class="track-title">تنهایی</b><small class="track-sub">بند و · ۳۱ بار</small></span>
+      <span class="track-dur">۳:۴۸</span>
+    </div>
+    <div class="track-row">
+      <span class="track-num">۲</span>
+      <span class="track-body"><b class="track-title">دریا</b><small class="track-sub">مریم اسدی · ۲۷ بار</small></span>
+      <span class="track-dur">۴:۰۱</span>
+    </div>
+    <div class="track-row">
+      <span class="track-num">۳</span>
+      <span class="track-body"><b class="track-title">نوستالژی ۹۰</b><small class="track-sub">گروه آرام · ۲۲ بار</small></span>
+      <span class="track-dur">۴:۴۰</span>
+    </div>
+    <div class="track-row">
+      <span class="track-num">۴</span>
+      <span class="track-body"><b class="track-title">غروب</b><small class="track-sub">کیان · ۱۹ بار</small></span>
+      <span class="track-dur">۳:۲۶</span>
+    </div>
+    <div class="track-row">
+      <span class="track-num">۵</span>
+      <span class="track-body"><b class="track-title">باران</b><small class="track-sub">بند و · ۱۶ بار</small></span>
+      <span class="track-dur">۳:۱۲</span>
+    </div>
+  </div>
+
+  <div class="sec-row"><h2>حال‌وهوای ماه</h2></div>
+  <div class="list-card">
+    <div class="row" style="justify-content:space-between">
+      <span class="small"><b>بیشترین زمان گوش دادن</b><small class="tiny muted" style="display:block">پنجشنبه‌ها، ساعت ۲۲ تا ۲۴</small></span>
+      <span class="badge"><svg><use href="#i-moon"/></svg>شب‌گرد</span>
+    </div>
+    <div class="row" style="justify-content:space-between">
+      <span class="small"><b>پرتکرارترین ژانر</b><small class="tiny muted" style="display:block">پاپ و راک ملایم فارسی</small></span>
+      <span class="badge"><svg><use href="#i-sparkles"/></svg>٪۴۸</span>
+    </div>
+    <div class="row" style="justify-content:space-between">
+      <span class="small"><b>طولانی‌ترین پلی‌لیست</b><small class="tiny muted" style="display:block">فوکوس و مطالعه · ۳۲ قطعه</small></span>
+      <button class="link-btn" data-go="playlist">باز کردن</button>
+    </div>
+  </div>
+
+  <div class="row" style="gap:8px">
+    <button class="btn primary" style="flex:1" data-go="share-card"><svg><use href="#i-share"/></svg>ساختن کارت اشتراک</button>
+    <button class="btn ghost" data-toast="خلاصهٔ ماهانه ذخیره شد."><svg><use href="#i-download"/></svg>ذخیره</button>
+  </div>
+</section>
+
+<section class="screen" id="scr-share-card" data-title="کارت اشتراک‌گذاری">
+  <div class="s-head">
+    <div class="s-head-title">
+      <button class="back-btn" data-back aria-label="بازگشت"><svg><use href="#i-chevron-right"/></svg></button>
+      <div><h1>کارت اشتراک‌گذاری</h1><small>این آهنگ را به دوستانت معرفی کن</small></div>
+    </div>
+    <div class="s-head-actions">
+      <button class="icon-btn" data-toast="کارت با طرح دیگری ساخته شد." aria-label="تغییر طرح"><svg><use href="#i-sparkles"/></svg></button>
+    </div>
+  </div>
+
+  <div class="share-card">
+    <div class="sc-brand">
+      <span><svg><use href="#i-logo"/></svg>رادیو کانژه</span>
+      <span>کانژه رپ · آذر ۱۴۰۵</span>
+    </div>
+    <span class="art sc-art g1"><svg><use href="#i-logo"/></svg></span>
+    <div class="sc-meta">
+      <b>تنهایی</b>
+      <small>بند و · از آلبوم تنهایی · ۳:۴۸</small>
+    </div>
+    <div class="sc-quote">«شب که می‌شه، شهر می‌خوابه…»</div>
+    <div class="row" style="justify-content:space-between;font-size:9.5px;color:var(--muted)">
+      <span>۳۱ بار در ماه گوش دادی</span>
+      <span class="ltr">kanzhe.ir</span>
+    </div>
+  </div>
+
+  <div class="share-options">
+    <button class="share-opt" data-toast="لینک آهنگ کپی شد."><svg><use href="#i-link"/></svg>کپی لینک</button>
+    <button class="share-opt" data-toast="به اشتراک‌گذاری تلگرام منتقل شد."><svg><use href="#i-send"/></svg>تلگرام</button>
+    <button class="share-opt" data-toast="به اشتراک‌گذاری واتس‌اپ منتقل شد."><svg><use href="#i-mail"/></svg>واتس‌اپ</button>
+    <button class="share-opt" data-toast="گزینه‌های بیشتر باز شد."><svg><use href="#i-more"/></svg>بیشتر</button>
+  </div>
+
+  <div class="chips-row" data-chips>
+    <button class="chip is-on">تیره</button>
+    <button class="chip">رنگی</button>
+    <button class="chip">مینیمال</button>
+    <button class="chip">کلاسیک</button>
+  </div>
+
+  <button class="btn primary block" data-toast="تصویر کارت در حافظه ذخیره شد."><svg><use href="#i-download"/></svg>ذخیرهٔ تصویر</button>
+  <p class="tiny muted" style="text-align:center;margin:0">تصویر با اندازهٔ ۱۰۸۰×۱۳۵۰ برای استوری آماده می‌شود.</p>
+</section>
+
+<section class="screen" id="scr-admin" data-title="پنل ادمین موبایل">
+  <div class="s-head">
+    <div class="s-head-title">
+      <button class="back-btn" data-back aria-label="بازگشت"><svg><use href="#i-chevron-right"/></svg></button>
+      <div><h1>پنل ادمین</h1><small>وضعیت سرور و کاربران</small></div>
+    </div>
+    <div class="s-head-actions">
+      <span class="badge"><svg><use href="#i-shield"/></svg>ادمین</span>
+    </div>
+  </div>
+
+  <div class="warn-banner">
+    <svg><use href="#i-info"/></svg>
+    <span>این بخش فقط برای حساب‌های ادمین نمایش داده می‌شود. همهٔ تغییرات در گزارش مدیریتی ثبت می‌شوند.</span>
+  </div>
+
+  <div class="admin-stats">
+    <div class="admin-stat">
+      <small><svg><use href="#i-users"/></svg>کاربران</small>
+      <b>۱٬۲۴۸</b>
+      <i>+۱۲ در ۷ روز</i>
+    </div>
+    <div class="admin-stat">
+      <small><svg><use href="#i-play"/></svg>پخش امروز</small>
+      <b>۸٬۴۲۰</b>
+      <i>٪۸ بیشتر از دیروز</i>
+    </div>
+    <div class="admin-stat">
+      <small><svg><use href="#i-disc"/></svg>آهنگ‌ها</small>
+      <b>۹٬۲۱۰</b>
+      <i>۲۳ آلبوم تازه</i>
+    </div>
+    <div class="admin-stat">
+      <small><svg><use href="#i-bell"/></svg>گزارش‌های باز</small>
+      <b>۳</b>
+      <i style="color:var(--warning)">نیازمند بررسی</i>
+    </div>
+  </div>
+
+  <div class="sec-row"><h2>وضعیت سرویس‌ها</h2></div>
+  <div class="set-list">
+    <div class="set-row">
+      <span class="set-label"><svg><use href="#i-wifi"/></svg><span>API و پخش<small>میانگین پاسخ ۱۲۰ms</small></span></span>
+      <span class="badge" style="background:rgba(52,211,153,.14);color:#6ee7b7"><svg><use href="#i-check"/></svg>سالم</span>
+    </div>
+    <div class="set-row">
+      <span class="set-label"><svg><use href="#i-folder"/></svg><span>فضای ذخیره‌سازی<small>۶۴ گیگابایت از ۱۰۰ گیگابایت</small></span></span>
+      <span class="set-value">٪۶۴</span>
+    </div>
+    <div class="set-row">
+      <span class="set-label"><svg><use href="#i-radio"/></svg><span>رادیوی زنده<small>۲ ایستگاه فعال · ۲۴۰ شنونده</small></span></span>
+      <span class="badge" style="background:rgba(52,211,153,.14);color:#6ee7b7"><svg><use href="#i-check"/></svg>فعال</span>
+    </div>
+    <div class="set-row">
+      <span class="set-label"><svg><use href="#i-send"/></svg><span>ایمیل و اعلان‌ها<small>آخرین ارسال ۲ دقیقه پیش</small></span></span>
+      <span class="badge" style="background:rgba(52,211,153,.14);color:#6ee7b7"><svg><use href="#i-check"/></svg>سالم</span>
+    </div>
+  </div>
+
+  <div class="sec-row">
+    <h2>کاربران تازه</h2>
+    <button class="see-all" data-toast="فهرست کامل کاربران باز شد.">همه<svg><use href="#i-chevron-left"/></svg></button>
+  </div>
+  <div class="list-card">
+    <div class="admin-user-row">
+      <span class="member-ava" style="background:linear-gradient(135deg,#e11d48,#7c3aed)">ن</span>
+      <span class="row-main"><b>نگار</b><small>negar@example.com</small></span>
+      <span class="badge">۲ دقیقه پیش</span>
+    </div>
+    <div class="admin-user-row">
+      <span class="member-ava" style="background:linear-gradient(135deg,#0f766e,#4338ca)">ر</span>
+      <span class="row-main"><b>رضا</b><small>reza@example.com</small></span>
+      <span class="badge">۲۴ دقیقه پیش</span>
+    </div>
+    <div class="admin-user-row">
+      <span class="member-ava" style="background:linear-gradient(135deg,#b45309,#be123c)">ش</span>
+      <span class="row-main"><b>شیوا</b><small>shiva@example.com</small></span>
+      <span class="badge">۱ ساعت پیش</span>
+    </div>
+    <div class="admin-user-row">
+      <span class="member-ava">پ</span>
+      <span class="row-main"><b>پویا</b><small>pouya@example.com</small></span>
+      <span class="badge">۳ ساعت پیش</span>
+    </div>
+  </div>
+
+  <div class="sec-row">
+    <h2>گزارش‌های باز</h2>
+    <span class="badge" style="background:rgba(245,158,11,.14);color:var(--warning)">۳ مورد</span>
+  </div>
+  <div class="list-card">
+    <div class="admin-user-row">
+      <span class="member-ava" style="background:rgba(180,35,43,.25);color:var(--danger-fg)">!</span>
+      <span class="row-main"><b>قطعهٔ نامعتبر در آلبوم «غروب»</b><small>گزارش کاربر · ۱۰ دقیقه پیش</small></span>
+      <button class="link-btn" data-toast="گزارش بررسی شد.">بررسی</button>
+    </div>
+    <div class="admin-user-row">
+      <span class="member-ava" style="background:rgba(245,158,11,.2);color:var(--warning)">!</span>
+      <span class="row-main"><b>عنوان تکراری آلبوم</b><small>گزارش خودکار · ۲ ساعت پیش</small></span>
+      <button class="link-btn" data-toast="گزارش بررسی شد.">بررسی</button>
+    </div>
+    <div class="admin-user-row">
+      <span class="member-ava" style="background:rgba(245,158,11,.2);color:var(--warning)">!</span>
+      <span class="row-main"><b>شکایت از پلی‌لیست عمومی</b><small>گزارش کاربر · دیروز</small></span>
+      <button class="link-btn" data-toast="گزارش بررسی شد.">بررسی</button>
+    </div>
+  </div>
+
+  <div class="row" style="gap:8px">
+    <button class="btn ghost" style="flex:1" data-toast="صف بازبینی کتابخانه باز شد."><svg><use href="#i-folder"/></svg>صف بازبینی</button>
+    <button class="btn ghost" style="flex:1" data-toast="فهرست کاربران آفلاین‌شده باز شد."><svg><use href="#i-users"/></svg>کاربران مسدود</button>
+  </div>
+</section>

@@ -1,0 +1,119 @@
+<section class="screen auth-screen welcome-screen" id="scr-setup" data-title="خوش‌آمدگویی">
+  <div class="welcome-mark">
+    <span class="brand-orb brand-orb-lg"><svg><use href="#i-logo"/></svg></span>
+    <span class="brand-wordmark">رادیو کانژه</span>
+  </div>
+  <div>
+    <h1 class="auth-title">موسیقیِ نزدیک به دلت</h1>
+    <p class="auth-sub">آرشیو فارسی و بین‌المللی، پادکست و رادیوی زنده؛<br />یک‌جا، بی‌وقفه و با کیفیت استودیویی.</p>
+  </div>
+  <div class="form-stack">
+    <div class="field">
+      حال‌وهوای محبوبت (اختیاری)
+      <div class="mood-chips">
+        <button type="button" class="chip is-on" data-toggle-on>شب‌گردی</button>
+        <button type="button" class="chip" data-toggle-on>نوستالژی</button>
+        <button type="button" class="chip is-on" data-toggle-on>پاپ فارسی</button>
+        <button type="button" class="chip" data-toggle-on>سنتی</button>
+        <button type="button" class="chip" data-toggle-on>پادکست</button>
+        <button type="button" class="chip" data-toggle-on>تمرکز</button>
+      </div>
+    </div>
+    <div class="field">
+      زبان برنامه
+      <div class="seg" data-chips>
+        <button class="is-on">فارسی</button>
+        <button>English</button>
+      </div>
+    </div>
+    <button class="btn primary block" data-go="auth">
+      <svg><use href="#i-arrow-right"/></svg>
+      شروع گوش دادن
+    </button>
+    <button class="btn text block" data-go="home">فعلاً به‌عنوان مهمان ادامه بده</button>
+  </div>
+</section>
+
+<section class="screen auth-screen" id="scr-auth" data-title="ورود و ثبت‌نام">
+  <span class="brand-orb"><svg><use href="#i-logo"/></svg></span>
+  <div>
+    <h1 class="auth-title">به کانژه خوش آمدی</h1>
+    <p class="auth-sub">وارد شو تا کتابخانه، پلی‌لیست‌ها و پخش‌هایت<br />روی همهٔ دستگاه‌ها هماهنگ بماند.</p>
+  </div>
+
+  <div class="seg" data-chips>
+    <button class="is-on">ورود</button>
+    <button>ثبت‌نام</button>
+  </div>
+
+  <form class="form-stack" data-auth-form>
+    <label class="field">
+      ایمیل یا نام کاربری
+      <input class="input ltr" dir="ltr" type="text" placeholder="name@example.com" autocomplete="username" />
+    </label>
+    <label class="field">
+      رمز عبور
+      <input class="input ltr" dir="ltr" type="password" placeholder="••••••••" autocomplete="current-password" value="password" />
+    </label>
+    <div class="row" style="justify-content:space-between">
+      <label class="row" style="font-size:10.5px;color:var(--muted);gap:5px">
+        <input type="checkbox" checked /> مرا به خاطر بسپار
+      </label>
+      <button type="button" class="link-btn" data-toast="لینک بازیابی رمز به ایمیلت فرستاده می‌شود.">رمز را فراموش کردم</button>
+    </div>
+    <button class="btn primary block" type="submit">
+      <svg><use href="#i-login"/></svg>
+      ورود به حساب
+    </button>
+  </form>
+
+  <div class="divider">یا</div>
+
+  <div class="stack-sm">
+    <button class="oauth-btn" data-toast="در نسخهٔ اصلی، پنجرهٔ ورود گوگل باز می‌شود.">
+      <span class="gmark">G</span>
+      ادامه با گوگل
+    </button>
+    <button class="btn ghost block" data-go="otp">
+      <svg><use href="#i-phone"/></svg>
+      ورود با کد پیامکی
+    </button>
+    <button class="btn text block" data-go="home" data-toast="در حالت مهمان هستی؛ ذخیرهٔ آفلاین محدود است.">
+      ادامه به‌عنوان مهمان
+    </button>
+  </div>
+
+  <p class="auth-foot">با ادامه، <a href="#" data-toast="قوانین استفاده باز می‌شود.">قوانین استفاده</a> و <a href="#" data-toast="حریم خصوصی باز می‌شود.">حریم خصوصی</a> کانژه را می‌پذیری.</p>
+</section>
+
+<section class="screen auth-screen" id="scr-otp" data-title="تأیید کد پیامکی">
+  <div class="s-head" style="padding-top:0">
+    <button class="back-btn" data-back aria-label="بازگشت"><svg><use href="#i-chevron-right"/></svg></button>
+    <span class="spacer"></span>
+    <button class="link-btn" data-go="auth">تغییر روش ورود</button>
+  </div>
+  <span class="brand-orb" style="width:50px;height:50px;border-radius:15px"><svg style="width:23px;height:23px"><use href="#i-phone"/></svg></span>
+  <div>
+    <h1 class="auth-title">کد تأیید را وارد کن</h1>
+    <p class="auth-sub">کد شش‌رقمی به شمارهٔ زیر پیامک شد.</p>
+  </div>
+  <span class="phone-mask ltr" dir="ltr"><svg><use href="#i-phone"/></svg>+98 902 *** 0173</span>
+
+  <form class="form-stack" data-otp-form>
+    <div class="otp-row" data-otp>
+      <input class="otp-input" inputmode="numeric" maxlength="1" aria-label="رقم اول" autocomplete="one-time-code" />
+      <input class="otp-input" inputmode="numeric" maxlength="1" aria-label="رقم دوم" />
+      <input class="otp-input" inputmode="numeric" maxlength="1" aria-label="رقم سوم" />
+      <input class="otp-input" inputmode="numeric" maxlength="1" aria-label="رقم چهارم" />
+      <input class="otp-input" inputmode="numeric" maxlength="1" aria-label="رقم پنجم" />
+      <input class="otp-input" inputmode="numeric" maxlength="1" aria-label="رقم ششم" />
+    </div>
+    <p class="auth-sub" style="margin:6px 0 0">ارسال مجدد کد تا <b class="text-accent" style="font-variant-numeric:tabular-nums">۰۱:۱۲</b> دیگر</p>
+    <button class="btn primary block" type="submit">
+      <svg><use href="#i-check"/></svg>
+      تأیید و ورود
+    </button>
+    <button type="button" class="btn ghost block" data-go="auth">تغییر شماره موبایل</button>
+  </form>
+  <p class="auth-foot">اگر پیامک را دریافت نکردی، از اتصال شبکه و درست بودن شماره مطمئن شو.</p>
+</section>

@@ -1,0 +1,372 @@
+<section class="screen" id="scr-library" data-title="کتابخانه">
+  <div class="s-head">
+    <div class="s-head-title"><div><h1>کتابخانه</h1><small>هرچه ذخیره کرده‌ای، اینجاست</small></div></div>
+    <div class="s-head-actions">
+      <button class="icon-btn" data-go="search" aria-label="جستجو"><svg><use href="#i-search"/></svg></button>
+      <button class="icon-btn" data-go="settings" aria-label="تنظیمات"><svg><use href="#i-settings"/></svg></button>
+    </div>
+  </div>
+
+  <div class="lib-tabs" role="tablist" aria-label="بخش‌های کتابخانه">
+    <button class="is-on" data-lib-tab="saved" role="tab">ذخیره‌شده‌ها</button>
+    <button data-lib-tab="albums" role="tab">آلبوم‌ها</button>
+    <button data-lib-tab="playlists" role="tab">پلی‌لیست‌ها</button>
+    <button data-lib-tab="downloads" role="tab">آفلاین</button>
+  </div>
+
+  <div class="lib-panel" data-lib-panel="saved">
+    <button class="liked-tile block" style="width:100%" data-go="playlist">
+      <span class="liked-icon"><svg><use href="#i-heart"/></svg></span>
+      <span class="row-main" style="flex:1"><b>آهنگ‌های پسندیده</b><small>۳۰ آهنگ · همیشه همراهت</small></span>
+      <span class="play-badge" style="width:32px;height:32px;border-radius:999px;background:var(--play-bg);color:var(--play-fg);display:grid;place-items:center"><svg width="13" height="13"><use href="#i-play"/></svg></span>
+    </button>
+
+    <div class="sec-row">
+      <h2>اخیراً گوش داده‌ای</h2>
+      <button class="see-all" data-go="home">خانه<svg><use href="#i-chevron-left"/></svg></button>
+    </div>
+    <div class="row-list">
+      <button class="row-item" data-go="player">
+        <span class="art cover g1"><svg><use href="#i-logo"/></svg></span>
+        <span class="row-main"><b>تنهایی</b><small>بند و · آلبوم تنهایی</small></span>
+        <span class="row-end">۳:۴۸</span>
+      </button>
+      <button class="row-item" data-go="player">
+        <span class="art cover g7"><svg><use href="#i-disc"/></svg></span>
+        <span class="row-main"><b>دریا</b><small>مریم اسدی · تک‌آهنگ</small></span>
+        <span class="row-end">۴:۰۱</span>
+      </button>
+      <button class="row-item" data-go="player">
+        <span class="art cover g6"><svg><use href="#i-disc"/></svg></span>
+        <span class="row-main"><b>غروب</b><small>کیان · آلبوم غروب</small></span>
+        <span class="row-end">۳:۲۶</span>
+      </button>
+      <button class="row-item" data-go="podcast-show">
+        <span class="art cover g3"><svg><use href="#i-mic"/></svg></span>
+        <span class="row-main"><b>قسمت ۴۲: موسیقی و خاطره</b><small>پادکست هنر و اندیشه · ۱۲ دقیقه مانده</small></span>
+        <span class="row-end"><svg width="14" height="14" style="color:var(--ac-text)"><use href="#i-play"/></svg></span>
+      </button>
+      <button class="row-item" data-go="album">
+        <span class="art cover g4"><svg><use href="#i-disc"/></svg></span>
+        <span class="row-main"><b>نوستالژی ۹۰</b><small>گروه آرام · آلبوم</small></span>
+        <span class="row-end"><svg width="14" height="14"><use href="#i-chevron-left"/></svg></span>
+      </button>
+    </div>
+
+    <div class="sec-row">
+      <h2>تازه ذخیره شده</h2>
+      <span class="muted tiny">این هفته</span>
+    </div>
+    <div class="row-list">
+      <button class="row-item" data-go="album">
+        <span class="art cover g2"><svg><use href="#i-disc"/></svg></span>
+        <span class="row-main"><b>شب‌گرد</b><small>بند و · آلبوم</small></span>
+        <span class="row-end"><svg width="14" height="14"><use href="#i-heart"/></svg></span>
+      </button>
+      <button class="row-item" data-go="artist">
+        <span class="art g5" style="width:44px;height:44px;border-radius:999px"><svg><use href="#i-user"/></svg></span>
+        <span class="row-main"><b>مریم اسدی</b><small>هنرمند · ۲۱ هزار شنونده</small></span>
+        <span class="row-end"><svg width="14" height="14"><use href="#i-chevron-left"/></svg></span>
+      </button>
+    </div>
+  </div>
+
+  <div class="lib-panel" data-lib-panel="albums" hidden>
+    <div class="album-grid">
+      <button class="album-card" data-go="album">
+        <span class="art cover g1"><svg><use href="#i-logo"/></svg></span>
+        <b>تنهایی</b><small>بند و · ۱۴۰۴</small>
+      </button>
+      <button class="album-card" data-go="album">
+        <span class="art cover g4"><svg><use href="#i-disc"/></svg></span>
+        <b>نوستالژی ۹۰</b><small>گروه آرام · ۱۴۰۳</small>
+      </button>
+      <button class="album-card" data-go="album">
+        <span class="art cover g7"><svg><use href="#i-disc"/></svg></span>
+        <b>دریا</b><small>مریم اسدی · ۱۴۰۴</small>
+      </button>
+      <button class="album-card" data-go="album">
+        <span class="art cover g6"><svg><use href="#i-disc"/></svg></span>
+        <b>غروب</b><small>کیان · ۱۴۰۲</small>
+      </button>
+      <button class="album-card" data-go="album">
+        <span class="art cover g2"><svg><use href="#i-disc"/></svg></span>
+        <b>شب‌گرد</b><small>بند و · ۱۴۰۱</small>
+      </button>
+      <button class="album-card" data-go="album">
+        <span class="art cover g5"><svg><use href="#i-disc"/></svg></span>
+        <b>کوچه‌های خیس</b><small>سینا · ۱۴۰۳</small>
+      </button>
+    </div>
+  </div>
+
+  <div class="lib-panel" data-lib-panel="playlists" hidden>
+    <div class="pl-list">
+      <button class="pl-item" data-go="playlist">
+        <span class="art cover g3"><svg><use href="#i-playlist"/></svg></span>
+        <span class="row-main"><b>شب‌های آرام</b><small>۱۸ قطعه · ۱ ساعت و ۱۲ دقیقه</small></span>
+        <svg width="15" height="15" style="color:var(--muted)"><use href="#i-chevron-left"/></svg>
+      </button>
+      <button class="pl-item" data-go="playlist">
+        <span class="art cover g4"><svg><use href="#i-playlist"/></svg></span>
+        <span class="row-main"><b>رانندگی</b><small>۲۴ قطعه · ۱ ساعت و ۳۵ دقیقه</small></span>
+        <svg width="15" height="15" style="color:var(--muted)"><use href="#i-chevron-left"/></svg>
+      </button>
+      <button class="pl-item" data-go="playlist">
+        <span class="art cover g2"><svg><use href="#i-playlist"/></svg></span>
+        <span class="row-main"><b>فوکوس و مطالعه</b><small>۳۲ قطعه · ۲ ساعت و ۵ دقیقه</small></span>
+        <svg width="15" height="15" style="color:var(--muted)"><use href="#i-chevron-left"/></svg>
+      </button>
+      <button class="pl-item" data-go="playlist">
+        <span class="art cover g6"><svg><use href="#i-playlist"/></svg></span>
+        <span class="row-main"><b>صبح‌های جمعه</b><small>۱۲ قطعه · ۴۸ دقیقه</small></span>
+        <svg width="15" height="15" style="color:var(--muted)"><use href="#i-chevron-left"/></svg>
+      </button>
+      <button class="pl-item" data-toast="پلی‌لیست تازه ساخته شد.">
+        <span class="pl-cover"><svg><use href="#i-plus"/></svg></span>
+        <span class="row-main"><b>ساختن پلی‌لیست جدید</b><small>از آهنگ‌های دلخواهت فهرست بساز</small></span>
+      </button>
+    </div>
+  </div>
+
+  <div class="lib-panel" data-lib-panel="downloads" hidden>
+    <div class="storage-card">
+      <div class="big">
+        <b>۲۴۰ مگابایت</b>
+        <small>از ۴ گیگابایت حافظهٔ آفلاین</small>
+      </div>
+      <div class="bar"><i style="width:6%"></i></div>
+      <div class="row" style="justify-content:space-between">
+        <span class="tiny muted">۱۲ آهنگ ذخیره شده</span>
+        <button class="link-btn" data-go="offline">مدیریت آفلاین</button>
+      </div>
+    </div>
+    <div class="row-list">
+      <button class="row-item" data-go="player">
+        <span class="art cover g1"><svg><use href="#i-logo"/></svg></span>
+        <span class="row-main"><b>تنهایی</b><small>بند و · ۸.۴ مگابایت · اصلی</small></span>
+        <span class="row-end" style="color:var(--ac-text)"><svg width="15" height="15"><use href="#i-check-circle"/></svg></span>
+      </button>
+      <button class="row-item" data-go="player">
+        <span class="art cover g4"><svg><use href="#i-disc"/></svg></span>
+        <span class="row-main"><b>نوستالژی ۹۰</b><small>گروه آرام · آلبوم کامل · ۵۲ مگابایت</small></span>
+        <span class="row-end" style="color:var(--ac-text)"><svg width="15" height="15"><use href="#i-check-circle"/></svg></span>
+      </button>
+      <button class="row-item" data-go="podcast-show">
+        <span class="art cover g3"><svg><use href="#i-mic"/></svg></span>
+        <span class="row-main"><b>قسمت ۴۲: موسیقی و خاطره</b><small>پادکست هنر و اندیشه · ۳۸ مگابایت</small></span>
+        <span class="row-end" style="color:var(--ac-text)"><svg width="15" height="15"><use href="#i-check-circle"/></svg></span>
+      </button>
+    </div>
+  </div>
+</section>
+
+<section class="screen" id="scr-podcasts" data-title="پادکست‌ها">
+  <div class="s-head">
+    <div class="s-head-title"><div><h1>پادکست‌ها</h1><small>برای گوش‌های کنجکاو</small></div></div>
+    <div class="s-head-actions">
+      <button class="icon-btn" data-go="search" aria-label="جستجوی پادکست"><svg><use href="#i-search"/></svg></button>
+    </div>
+  </div>
+
+  <div class="chips-row" data-chips>
+    <button class="chip is-on">همه</button>
+    <button class="chip">هنر و ادبیات</button>
+    <button class="chip">علم و فناوری</button>
+    <button class="chip">کمدی</button>
+    <button class="chip">تاریخ</button>
+    <button class="chip">کتاب</button>
+  </div>
+
+  <div class="pod-feature">
+    <div class="pf-top">
+      <span class="art cover g3"><svg><use href="#i-mic"/></svg></span>
+      <div class="row-main">
+        <span class="badge" style="margin-bottom:5px">قسمت تازه</span>
+        <h2>موسیقی و خاطره</h2>
+        <p>پادکست هنر و اندیشه · قسمت ۴۲ · ۳۴ دقیقه</p>
+      </div>
+    </div>
+    <p class="small muted" style="margin:0;line-height:1.8">گفت‌وگویی دربارهٔ اینکه یک آهنگ چطور به بخشی از حافظهٔ ما تبدیل می‌شود و چرا بعضی ملودی‌ها سال‌ها با ما می‌مانند.</p>
+    <div class="actions">
+      <button class="btn primary" data-play-toggle><svg><use href="#i-play"/></svg>پخش قسمت</button>
+      <button class="btn ghost" data-go="podcast-show">جزئیات</button>
+      <button class="row-btn" data-like aria-label="پسندیدن پادکست" style="margin-inline-start:auto"><svg><use href="#i-heart"/></svg></button>
+    </div>
+  </div>
+
+  <div class="sec-row">
+    <h2>قسمت‌های اخیر</h2>
+    <span class="muted tiny">۳ قسمت</span>
+  </div>
+  <div class="card" style="padding:6px 12px">
+    <button class="ep-row" data-go="podcast-show">
+      <span class="ep-num">۴۲</span>
+      <span class="ep-body"><b>موسیقی و خاطره</b><small>۳۴ دقیقه · دیروز</small></span>
+      <span class="row-btn" aria-hidden="true" style="pointer-events:none"><svg><use href="#i-play"/></svg></span>
+    </button>
+    <button class="ep-row" data-go="podcast-show">
+      <span class="ep-num">۴۱</span>
+      <span class="ep-body"><b>صدای شهر</b><small>۲۹ دقیقه · هفتهٔ پیش</small></span>
+      <span class="row-btn" aria-hidden="true" style="pointer-events:none"><svg><use href="#i-play"/></svg></span>
+    </button>
+    <button class="ep-row" data-go="podcast-show">
+      <span class="ep-num">۴۰</span>
+      <span class="ep-body"><b>از کجا شروع شد</b><small>۴۱ دقیقه · دو هفته پیش</small></span>
+      <span class="row-btn" aria-hidden="true" style="pointer-events:none"><svg><use href="#i-play"/></svg></span>
+    </button>
+  </div>
+
+  <div class="sec-row">
+    <h2>پادکست‌های دنبال‌شده</h2>
+    <button class="see-all" data-toast="همهٔ پادکست‌های دنبال‌شده نمایش داده شد.">همه<svg><use href="#i-chevron-left"/></svg></button>
+  </div>
+  <div class="pl-list">
+    <button class="pl-item" data-go="podcast-show">
+      <span class="art cover g3"><svg><use href="#i-mic"/></svg></span>
+      <span class="row-main"><b>پادکست هنر و اندیشه</b><small>مریم اسدی · ۴۲ قسمت · دنبال می‌کنی</small></span>
+      <svg width="15" height="15" style="color:var(--muted)"><use href="#i-chevron-left"/></svg>
+    </button>
+    <button class="pl-item" data-go="podcast-show">
+      <span class="art cover g5"><svg><use href="#i-mic"/></svg></span>
+      <span class="row-main"><b>شب‌های کانژه</b><small>گروه کانژه · ۱۲ قسمت · دنبال می‌کنی</small></span>
+      <svg width="15" height="15" style="color:var(--muted)"><use href="#i-chevron-left"/></svg>
+    </button>
+    <button class="pl-item" data-go="podcast-show">
+      <span class="art cover g2"><svg><use href="#i-mic"/></svg></span>
+      <span class="row-main"><b>راهنمای کتاب</b><small>آوا · ۲۶ قسمت · دنبال می‌کنی</small></span>
+      <svg width="15" height="15" style="color:var(--muted)"><use href="#i-chevron-left"/></svg>
+    </button>
+  </div>
+
+  <div class="sec-row"><h2>شاید خوشت بیاید</h2></div>
+  <div class="pod-wide-list">
+    <button class="pod-wide" data-go="podcast-show">
+      <span class="art cover g6"><svg><use href="#i-mic"/></svg></span>
+      <span class="row-main"><b>تاریخ در ده دقیقه</b><small>سینا · قسمت ۸: تهران قدیم</small></span>
+      <span class="play-badge"><svg><use href="#i-play"/></svg></span>
+    </button>
+    <button class="pod-wide" data-go="podcast-show">
+      <span class="art cover g4"><svg><use href="#i-mic"/></svg></span>
+      <span class="row-main"><b>علم برای همه</b><small>کیان · قسمت ۱۵: سیاه‌چاله‌ها</small></span>
+      <span class="play-badge"><svg><use href="#i-play"/></svg></span>
+    </button>
+  </div>
+</section>
+
+<section class="screen" id="scr-profile" data-title="پروفایل">
+  <div class="s-head">
+    <div class="s-head-title"><div><h1>پروفایل</h1><small>حساب و فعالیت تو</small></div></div>
+    <div class="s-head-actions">
+      <button class="icon-btn" data-go="notifications" aria-label="اعلان‌ها"><svg><use href="#i-bell"/></svg><span class="dot"></span></button>
+      <button class="icon-btn" data-go="settings" aria-label="تنظیمات"><svg><use href="#i-settings"/></svg></button>
+    </div>
+  </div>
+
+  <div class="prof-hero">
+    <div class="prof-top">
+      <span class="prof-ava">A</span>
+      <div class="row-main">
+        <b>احمد</b>
+        <small class="ltr" style="display:block;text-align:start">@ahmad</small>
+      </div>
+      <button class="icon-btn" data-go="account" aria-label="ویرایش حساب"><svg><use href="#i-edit"/></svg></button>
+    </div>
+    <div class="chip-line">
+      <span class="meta-chip"><svg><use href="#i-crown"/></svg>عضو از ۱۴۰۵/۰۹/۱۰</span>
+      <span class="meta-chip"><svg><use href="#i-phone"/></svg>تأیید‌شده</span>
+      <span class="meta-chip"><svg><use href="#i-globe"/></svg>گوگل متصل</span>
+    </div>
+  </div>
+
+  <div class="stat-row">
+    <button class="stat-box" data-go="playlist"><b>۳۰</b><small>پسندیده</small></button>
+    <button class="stat-box" data-go="library"><b>۴</b><small>پلی‌لیست</small></button>
+    <button class="stat-box" data-go="offline"><b>۱۲</b><small>آفلاین</small></button>
+    <button class="stat-box" data-go="recap"><b>۱۸</b><small>روز همراه</small></button>
+  </div>
+
+  <div class="act-grid">
+    <button class="act-tile" data-go="account"><span class="qi"><svg><use href="#i-user"/></svg></span>حساب کاربری</button>
+    <button class="act-tile" data-go="security"><span class="qi"><svg><use href="#i-shield"/></svg></span>امنیت حساب</button>
+    <button class="act-tile" data-go="offline"><span class="qi"><svg><use href="#i-pin"/></svg></span>آفلاین من</button>
+    <button class="act-tile" data-go="recap"><span class="qi"><svg><use href="#i-sparkles"/></svg></span>خلاصهٔ ماهانه</button>
+    <button class="act-tile" data-go="share-card"><span class="qi"><svg><use href="#i-share"/></svg></span>کارت اشتراک</button>
+    <button class="act-tile" data-go="settings"><span class="qi"><svg><use href="#i-settings"/></svg></span>تنظیمات</button>
+  </div>
+
+  <div class="room-card">
+    <span class="art cover g1"><svg><use href="#i-users"/></svg></span>
+    <span class="row-main">
+      <b>اتاق گوش دادن</b>
+      <small>با دوستان هم‌زمان گوش بده · ۳ نفر آنلاین</small>
+    </span>
+    <button class="btn ghost" data-go="room" style="padding:7px 11px;font-size:11px">ورود</button>
+  </div>
+
+  <button class="recap-banner" data-go="recap">
+    <span class="qi"><svg width="18" height="18"><use href="#i-sparkles"/></svg></span>
+    <span class="row-main">
+      <b>خلاصهٔ آذر ۱۴۰۵ آماده شد</b>
+      <small>۱٬۲۴۰ دقیقه گوش دادى · ۳ هنرمند برتر · ۲ پادکست</small>
+    </span>
+    <svg width="15" height="15" style="color:#fff;opacity:.7"><use href="#i-chevron-left"/></svg>
+  </button>
+
+  <div class="list-card">
+    <div class="lc-head">
+      <b><svg><use href="#i-users"/></svg>دوستان و فعالیت</b>
+      <button class="link-btn" data-toast="فهرست کامل دوستان باز شد.">همه</button>
+    </div>
+    <div class="row">
+      <div class="avatars">
+        <span class="member-ava" style="background:linear-gradient(135deg,#e11d48,#7c3aed)">س</span>
+        <span class="member-ava" style="background:linear-gradient(135deg,#0f766e,#4338ca)">م</span>
+        <span class="member-ava" style="background:linear-gradient(135deg,#b45309,#be123c)">ک</span>
+        <span class="member-ava" style="background:var(--surface-2);color:var(--muted)">+۵</span>
+      </div>
+      <span class="tiny muted">۸ دوست · ۳ نفر آنلاین</span>
+    </div>
+    <div>
+      <div class="member-row">
+        <span class="member-ava" style="background:linear-gradient(135deg,#e11d48,#7c3aed)">س</span>
+        <span class="row-main"><b>سارا</b><small>«شب‌های آرام» را پسندید</small></span>
+        <span class="tiny muted">۲ ساعت پیش</span>
+      </div>
+      <div class="member-row">
+        <span class="member-ava" style="background:linear-gradient(135deg,#0f766e,#4338ca)">م</span>
+        <span class="row-main"><b>محمد</b><small>در اتاق «کانژه شبانه» گوش می‌دهد</small></span>
+        <span class="tiny muted">۵ ساعت پیش</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="list-card" data-admin-only>
+    <div class="lc-head">
+      <b><svg><use href="#i-grid"/></svg>مدیریت</b>
+      <span class="badge">ادمین</span>
+    </div>
+    <p class="tiny muted" style="margin:0;line-height:1.8">دسترسی مدیریتی برای بررسی وضعیت سرور، کاربران و کتابخانه.</p>
+    <button class="btn ghost block" data-go="admin"><svg><use href="#i-grid"/></svg>باز کردن پنل ادمین</button>
+  </div>
+
+  <div class="set-list">
+    <button class="set-row set-hit" data-go="account">
+      <span class="set-label"><svg><use href="#i-user"/></svg><span>حساب کاربری<small>نام، ایمیل، شماره موبایل</small></span></span>
+      <span class="set-value"><svg><use href="#i-chevron-left"/></svg></span>
+    </button>
+    <button class="set-row set-hit" data-go="security">
+      <span class="set-label"><svg><use href="#i-shield"/></svg><span>امنیت حساب<small>گذرواژه، ورود دومرحله‌ای، نشست‌ها</small></span></span>
+      <span class="set-value"><svg><use href="#i-chevron-left"/></svg></span>
+    </button>
+    <button class="set-row set-hit" data-go="settings">
+      <span class="set-label"><svg><use href="#i-settings"/></svg><span>تنظیمات<small>پخش، ظاهر، اعلان‌ها</small></span></span>
+      <span class="set-value"><svg><use href="#i-chevron-left"/></svg></span>
+    </button>
+    <button class="set-row set-hit" data-go="auth">
+      <span class="set-label" style="color:var(--danger-fg)"><svg style="color:var(--danger-fg)"><use href="#i-logout"/></svg><span>خروج از حساب</span></span>
+    </button>
+  </div>
+
+  <p class="tiny muted" style="text-align:center;margin:2px 0 0">رادیو کانژه · نسخهٔ ۰.۵.۲</p>
+</section>

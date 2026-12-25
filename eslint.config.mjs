@@ -43,6 +43,8 @@ export default tseslint.config(
       // scripts are written here mid-investigation and are not project source,
       // so they must not be able to fail the repo-wide lint gate.
       '**/.scratch/**',
+      // Standalone approved HTML/JS design prototype (not shipped source).
+      'prototype/**',
     ],
   },
 

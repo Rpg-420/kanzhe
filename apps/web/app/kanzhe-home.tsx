@@ -909,6 +909,7 @@ export default function KanzheHome() {
                     <span className="radio-badge">
                       <i className="radio-dot" aria-hidden="true" />
                       {busy ? 'در حال اتصال…' : playing ? 'در حال پخش' : 'زنده روی آنتن'}
+                      {playing && !busy ? <EqBars /> : null}
                     </span>
                     <span className="radio-tile-play" aria-hidden="true">
                       {busy
