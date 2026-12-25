@@ -11,7 +11,7 @@
  * failed read stays inside this card instead of taking the player down with it.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { formatDuration, localeTag } from '@jamiomusic/core';
+import { formatDuration, localeTag } from '@kanzhe/core';
 import { api } from '../../api';
 import { useLocale } from '../../i18n';
 import { usePlayer, usePlayerPosition, type PlayerTrack } from '../../player';

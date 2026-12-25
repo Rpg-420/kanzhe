@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>کانژه — موج | میز پخش زنده</title>
+<style>
+:root{--ink:#12100d;--panel:#1d1a15;--panel2:#282219;--paper:#f3ead9;--muted:#b7a98f;--saffron:#ffb43a;--saffron2:#ff7847;--line:#3d3424;--good:#69d58c}
+*{box-sizing:border-box}body{margin:0;background:var(--ink);color:var(--paper);font-family:'Vazirmatn',Tahoma,sans-serif}
+button,input{font:inherit}button{cursor:pointer}
+.top{height:72px;display:flex;align-items:center;gap:22px;padding:0 28px;border-bottom:1px solid var(--line);background:#171410}
+.logo{display:flex;align-items:center;gap:12px}.logo-mark{width:42px;height:42px;border-radius:50%;border:2px solid var(--saffron);display:grid;place-items:center;color:var(--saffron);font-weight:900}
+.logo b{font-size:21px}.logo small{display:block;color:var(--muted);font-size:11px;letter-spacing:0}
+.search{margin-inline-start:auto;width:min(430px,42vw);display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:0 16px;min-height:46px}
+.search input{flex:1;background:none;border:0;outline:0;color:var(--paper)}
+.live{display:flex;align-items:center;gap:8px;color:var(--saffron);font-weight:800;font-size:13px}.dot{width:9px;height:9px;border-radius:50%;background:var(--saffron2);box-shadow:0 0 0 5px rgba(255,120,71,.15)}
+.layout{max-width:1240px;margin:auto;padding:28px;display:grid;grid-template-columns:290px 1fr;gap:24px}
+.side{border:1px solid var(--line);border-radius:24px;padding:22px;background:linear-gradient(180deg,var(--panel),#171410);align-self:start}
+.side h3,.panel h2{margin:0 0 14px}.side p{color:var(--muted);line-height:1.9;font-size:14px}
+.station{display:flex;justify-content:space-between;align-items:center;border-top:1px dashed var(--line);padding:13px 0;font-size:14px}.station span{color:var(--muted)}
+.onair{border:1px solid var(--line);border-radius:28px;padding:26px;background:radial-gradient(circle at 85% 0%,rgba(255,180,58,.16),transparent 34%),var(--panel)}
+.eyebrow{color:var(--saffron);font-weight:900}.onair h1{font-size:40px;line-height:1.3;margin:8px 0 6px}.artist{color:var(--muted)}
+.wave{display:flex;align-items:center;gap:4px;height:128px;margin:30px 0 10px;border-bottom:1px solid var(--line);padding-bottom:16px}
+.wave i{flex:1;border-radius:99px;background:linear-gradient(180deg,var(--saffron),var(--saffron2));min-height:8px}
+.wave i.dim{background:#59452a}.wave i.played{background:var(--paper)}
+.times{display:flex;justify-content:space-between;color:var(--muted);font-size:12px}
+.transport{display:flex;align-items:center;gap:14px;margin-top:22px}
+.tbtn{width:52px;height:52px;border-radius:50%;border:1px solid var(--line);background:var(--ink);color:var(--paper)}
+.playbtn{width:74px;height:74px;border-radius:50%;border:0;background:var(--saffron);color:#241703;font-size:28px;font-weight:900}
+.transport .sp{flex:1}.quality{border:1px solid var(--line);background:var(--ink);color:var(--paper);border-radius:999px;padding:12px 16px}
+.grid{display:grid;grid-template-columns:1.35fr .85fr;gap:18px;margin-top:18px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:20px}
+.schedule{display:grid;grid-template-columns:64px 1fr auto;gap:12px;align-items:center;padding:12px 0;border-top:1px dashed var(--line)}
+.schedule:first-of-type{border-top:0}.schedule time{color:var(--saffron);font-weight:900}.schedule small{display:block;color:var(--muted);margin-top:3px}
+.nowtag{background:var(--saffron);color:#241703;border-radius:999px;padding:6px 10px;font-size:12px;font-weight:900}
+.rooms{display:grid;gap:12px}.room{border:1px solid var(--line);border-radius:18px;padding:14px;background:var(--panel2)}
+.room b{display:block}.room span{color:var(--muted);font-size:13px}.listeners{display:flex;gap:5px;margin-top:10px}.listeners i{width:24px;height:24px;border-radius:50%;background:var(--saffron);border:2px solid var(--panel)}
+.phones{display:flex;gap:20px;flex-wrap:wrap;margin-top:20px}.phone{width:300px;border-radius:34px;border:1px solid var(--line);background:#15120f;padding:18px}
+.phone .status{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:18px}
+.phone .wave{height:76px;margin:18px 0 8px}.phone .wave i{min-height:5px}
+.phone .transport{justify-content:center}.phone .playbtn{width:64px;height:64px}
+.mini{display:flex;align-items:center;gap:10px;background:var(--panel2);border:1px solid var(--line);border-radius:16px;padding:10px;margin-top:16px}
+.mini .eq{display:flex;align-items:flex-end;gap:3px;height:20px}.mini .eq i{width:4px;background:var(--saffron);border-radius:99px}
+@media(max-width:860px){.layout{grid-template-columns:1fr}.grid{grid-template-columns:1fr}.onair h1{font-size:30px}.search{display:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="logo"><span class="logo-mark">م</span><span><b>کانژه</b><small>میز پخش • موج</small></span></div>
+  <label class="search"><span aria-hidden="true">⌕</span><input placeholder="جست‌وجو در جدول پخش کانژه"></label>
+  <span class="live"><i class="dot"></i> در حال پخش زنده</span>
+</header>
+<main class="layout">
+  <aside class="side">
+    <h3>برج کنترل شنیدن</h3>
+    <p>کانژه مثل یک ایستگاه رادیویی کار می‌کند: هر لحظه یک برنامه، یک مجریِ هوشمند و یک صف مشخص دارد.</p>
+    <div class="station"><span>ایستگاه اصلی</span><b>موج فارسی</b></div>
+    <div class="station"><span>کیفیت فعلی</span><b>۳۲۰ کیلوبیت</b></div>
+    <div class="station"><span>منبع پخش</span><b>CDN ایران</b></div>
+    <div class="station"><span>حالت ذخیره</span><b>آفلاین فعال</b></div>
+  </aside>
+  <section>
+    <article class="onair" aria-label="در حال پخش">
+      <span class="eyebrow">هم‌اکنون روی آنتن</span>
+      <h1>نام آهنگ نمونه</h1><div class="artist">هنرمند نمونه • برنامه «موج شب»</div>
+      <div class="wave" aria-hidden="true">
+        <i class="played" style="height:30%"></i><i class="played" style="height:54%"></i><i class="played" style="height:76%"></i><i class="played" style="height:42%"></i><i class="played" style="height:88%"></i><i class="played" style="height:64%"></i><i style="height:96%"></i><i style="height:58%"></i><i style="height:82%"></i><i style="height:36%"></i><i style="height:70%"></i><i style="height:48%"></i><i style="height:92%"></i><i style="height:61%"></i><i class="dim" style="height:78%"></i><i class="dim" style="height:44%"></i><i class="dim" style="height:66%"></i><i class="dim" style="height:52%"></i><i class="dim" style="height:84%"></i><i class="dim" style="height:38%"></i>
+      </div>
+      <div class="times"><span>۰۱:۱۴ از ۰۳:۴۸</span><span>بخش بعدی: گفت‌وگوی کوتاه</span><span>۰۰:۰۲:۳۴</span></div>
+      <div class="transport">
+        <button class="tbtn" aria-label="آهنگ قبلی">⏮</button>
+        <button class="playbtn" aria-label="توقف پخش">❚❚</button>
+        <button class="tbtn" aria-label="آهنگ بعدی">⏭</button>
+        <span class="sp"></span>
+        <button class="quality">کیفیت ۳۲۰</button><button class="tbtn" aria-label="ذخیره آفلاین">↓</button>
+      </div>
+    </article>
+    <div class="grid">
+      <article class="panel">
+        <h2>جدول پخش امروز</h2>
+        <div class="schedule"><time>۱۸:۰۰</time><div><b>موج شب؛ پاپ‌های تازه</b><small>انتخاب هوشمند بر اساس سلیقه تو</small></div><span class="nowtag">در حال پخش</span></div>
+        <div class="schedule"><time>۱۸:۳۰</time><div><b>رادیوی خاطره‌ها</b><small>ترانه‌های ماندگار فارسی</small></div><span>پخش بعد</span></div>
+        <div class="schedule"><time>۱۹:۱۵</time><div><b>اتاق شنیدن جمعی</b><small>با دوستانت هم‌زمان گوش کنید</small></div><span>شروع جمعی</span></div>
+      </article>
+      <article class="panel rooms">
+        <h2>اتاق‌های شنیدن</h2>
+        <div class="room"><b>موج شبانه</b><span>۴۸ نفر در حال شنیدن</span><div class="listeners"><i></i><i></i><i></i><i></i></div></div>
+        <div class="room"><b>رپ فارسی؛ تازه‌ها</b><span>۳۱ نفر در حال شنیدن</span><div class="listeners"><i></i><i></i><i></i></div></div>
+      </article>
+    </div>
+    <h2 style="margin:28px 0 4px">همین ایده روی موبایل</h2>
+    <section class="phones">
+      <article class="phone">
+        <div class="status"><span>۹:۴۱</span><b>موج کانژه</b><span>زنده</span></div>
+        <span class="eyebrow">جدول پخش</span><h3>موج شب از ۱۸:۰۰</h3>
+        <div class="schedule"><time>۱۸:۳۰</time><div><b>رادیوی خاطره‌ها</b><small>برنامه بعدی</small></div><span>›</span></div>
+        <div class="schedule"><time>۱۹:۱۵</time><div><b>اتاق شنیدن</b><small>با دوستان</small></div><span>›</span></div>
+        <div class="mini"><span class="eq"><i style="height:8px"></i><i style="height:18px"></i><i style="height:12px"></i></span><b style="flex:1">در حال پخش: نمونه</b><span>▶</span></div>
+      </article>
+      <article class="phone">
+        <div class="status"><span>۹:۴۱</span><b>روی آنتن</b><span>۳۲۰</span></div>
+        <h3 style="margin:0">نام آهنگ نمونه</h3><div class="artist">هنرمند نمونه</div>
+        <div class="wave"><i class="played" style="height:55%"></i><i class="played" style="height:90%"></i><i style="height:62%"></i><i style="height:84%"></i><i class="dim" style="height:46%"></i><i class="dim" style="height:72%"></i></div>
+        <div class="times"><span>۰۱:۱۴</span><span>۰۳:۴۸</span></div>
+        <div class="transport"><button class="tbtn" aria-label="قبلی">⏮</button><button class="playbtn" aria-label="پخش">▶</button><button class="tbtn" aria-label="بعدی">⏭</button></div>
+      </article>
+    </section>
+  </section>
+</main>
+</body>
+</html>

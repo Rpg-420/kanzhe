@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { btnGhost as btnGhostToken, btnSolid, sectionTitle, surface } from '@jamiomusic/ui';
+import { btnGhost as btnGhostToken, btnSolid, sectionTitle, surface } from '@kanzhe/ui';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { toPlayerTrack, usePlayer } from '../../player';
 import { ResourceMessage } from '../../resource-state';

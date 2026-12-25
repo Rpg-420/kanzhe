@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { btnSolid, btnGhost as btnGhostToken } from '@jamiomusic/ui';
+import { btnSolid, btnGhost as btnGhostToken } from '@kanzhe/ui';
 import { useLocale } from '../i18n';
 import { IconDownload } from '../components/Icons';
 import { useDialog } from '../use-dialog';
@@ -80,11 +80,11 @@ function drawCard(
   ctx.fillStyle = '#e8a33d';
   ctx.font = 'bold 38px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('KANZHE', width / 2, 160);
+  ctx.fillText(rtl ? 'رادیو کانژه' : 'RADIO KANZHE', width / 2, 160);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '900 76px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`WRAPPED ${data.year}`, width / 2, 260);
+  ctx.fillText(rtl ? `مرور سال ${num(data.year)}` : `WRAPPED ${data.year}`, width / 2, 260);
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '500 32px system-ui, -apple-system, sans-serif';

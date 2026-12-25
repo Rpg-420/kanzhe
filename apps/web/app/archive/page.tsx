@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { formatDuration, type Track } from '@jamiomusic/core';
-import { field, surface } from '@jamiomusic/ui';
+import { formatDuration, type Track } from '@kanzhe/core';
+import { field, surface } from '@kanzhe/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { usePlayer } from '../player';
 import { useResource } from '../use-resource';
@@ -226,7 +226,7 @@ export default function ArchivePage() {
                   <span className="jm-row-actions">
                     <button
                       type="button"
-                      className="jm-ctl jm-ctl-icon jm-desktop-only"
+                      className="jm-ctl jm-ctl-icon"
                       aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${track.title}`}
                       onClick={() => player.playTrack(track, tracks)}
                     >

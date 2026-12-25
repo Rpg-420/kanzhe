@@ -1,6 +1,6 @@
 /* Adapted from Farsify Pulse Heart (https://github.com/mmdju/farsify).
  * Copyright (c) 2026 Farsify. FCL v1.0 — see ./FARSIFY-LICENSE.md.
- * Jamio adaptation: site palette is injected through CSS variables defined in
+ * Kanzhe adaptation: site palette is injected through CSS variables defined in
  * apps/web/app/globals.css instead of shadcn/Tailwind tokens. */
 .pulse-heart {
   --ph-size: 40px;

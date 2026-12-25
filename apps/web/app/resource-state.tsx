@@ -7,10 +7,10 @@
  * gone, offline, broken) plus a retry button, instead of a page sitting on
  * "loading…" forever.
  */
-import type { MessageKey } from '@jamiomusic/core';
+import type { MessageKey } from '@kanzhe/core';
 import { useLocale } from './i18n';
 import type { ResourceStatus } from './use-resource';
-import { btnSolid, surface } from '@jamiomusic/ui';
+import { btnSolid, surface } from '@kanzhe/ui';
 
 const DEFAULT_MESSAGE: Partial<Record<ResourceStatus, MessageKey>> = {
   unauthorized: 'errUnauthorized',

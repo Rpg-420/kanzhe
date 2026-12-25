@@ -70,7 +70,7 @@ export default function AuditPage() {
   }
 
   async function exportAudit() {
-    const ok = await adminDownload(`/admin/audit/export?limit=${AUDIT_EXPORT_LIMIT}`, `jamio-audit-${new Date().toISOString().slice(0, 10)}.csv`);
+    const ok = await adminDownload(`/admin/audit/export?limit=${AUDIT_EXPORT_LIMIT}`, `kanzhe-audit-${new Date().toISOString().slice(0, 10)}.csv`);
     if (!ok) setMsg(tr('msgExportFailed'));
   }
 

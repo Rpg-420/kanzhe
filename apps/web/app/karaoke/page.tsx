@@ -4,7 +4,7 @@
  * Karaoke — choose a real catalogue track, read its synced lyrics from the API,
  * and record a vocal take with MediaRecorder. The highlighted line follows the
  * backing track's real playhead via the app's shared player; every lyric cue is
- * parsed by @jamiomusic/core (parseLrc/activeLrcIndex/activeLrcWord).
+ * parsed by @kanzhe/core (parseLrc/activeLrcIndex/activeLrcWord).
  *
  * No lyrics are invented: a missing `syncedLyrics` is reported as missing, and
  * plain text without time tags is shown as unsynchronised. A take can now be
@@ -21,11 +21,11 @@ import {
   parseLrc,
   type LrcLine,
   type Track,
-} from '@jamiomusic/core';
+} from '@kanzhe/core';
 import { api, API, authHeaders } from '../api';
 import { usePlayer, usePlayerPosition } from '../player';
 import { LocaleToggle, useLocale } from '../i18n';
-import { IconGlobe } from '../components/Icons';
+import { IconGlobe, IconMusic } from '../components/Icons';
 import {
   MicRecorder,
   MicError,
@@ -431,7 +431,7 @@ export default function KaraokePage() {
               {selectedTrack.coverUrl ? (
                 <img className="jm-karaoke-cover-img" src={selectedTrack.coverUrl} alt={selectedTrack.title} />
               ) : (
-                <span className="jm-karaoke-cover-placeholder">♪</span>
+                <span className="jm-karaoke-cover-placeholder" aria-hidden="true"><IconMusic size={28} /></span>
               )}
             </div>
             <div style={{ minWidth: 0 }}>
@@ -697,7 +697,7 @@ function LyricStage({
                       >{word.text}</span>
                     );
                   })
-                : (line.text || '♪')}
+                : (line.text || '')}
               {translations?.[index] && (
                 <div dir="rtl" style={{ fontSize: on ? 14 : 12, fontWeight: 400, color: 'var(--muted)', marginTop: 2 }}>
                   {translations[index]}

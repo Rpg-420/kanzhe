@@ -3,7 +3,7 @@
 /**
  * Cover-art accent, browser half.
  *
- * The picking itself lives in `@jamiomusic/core` (pure, tested under
+ * The picking itself lives in `@kanzhe/core` (pure, tested under
  * `node --test`); this module only reads pixels out of a decoded cover and turns
  * the result into a CSS value.
  *
@@ -18,7 +18,7 @@
  *    `prefers-reduced-motion` has nothing to suppress.
  */
 import { useEffect, useState } from 'react';
-import { dominantAccentHex } from '@jamiomusic/core';
+import { dominantAccentHex } from '@kanzhe/core';
 
 /** Pixels read per axis. Big enough for a stable histogram, small enough to be free. */
 const SAMPLE = 48;

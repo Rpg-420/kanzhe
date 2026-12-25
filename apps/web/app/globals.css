@@ -930,18 +930,20 @@ html[data-theme='light'] .jm-magic-card {
   display: flex;
   align-items: baseline;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .jm-section-head > h2 {
   margin: 0;
-  font-size: clamp(15px, 1.5vw, 18px);
+  font-size: clamp(19px, 2vw, 24px);
   font-weight: 800;
+  line-height: 1.45;
 }
 
 .jm-section-count {
   color: var(--muted);
   font-size: 12px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2085,9 +2087,10 @@ html[data-theme='light'] .jm-row:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 12px;
-  font-size: clamp(15px, 1.5vw, 18px);
+  margin: 0 0 16px;
+  font-size: clamp(19px, 2vw, 24px);
   font-weight: 800;
+  line-height: 1.45;
   color: var(--fg);
 }
 
@@ -2153,6 +2156,14 @@ html[data-theme='light'] .jm-row:hover {
   background: var(--border);
 }
 
+.jm-mcard-cover-artist {
+  border-radius: 999px;
+}
+
+.jm-mcard-meta {
+  font-variant-numeric: tabular-nums;
+}
+
 .jm-mcard-cover img {
   display: block;
   width: 100%;
@@ -2203,13 +2214,14 @@ html[data-theme='light'] .jm-row:hover {
   /* Reserve both lines so artists line up across a shelf row. */
   min-height: calc(2 * 1.38em);
   line-height: 1.38;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--fg);
 }
 
 .jm-mcard-artist {
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2225,8 +2237,8 @@ html[data-theme='light'] .jm-row:hover {
 .jm-mcard-action {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: transparent;
@@ -3493,6 +3505,378 @@ html, body { overflow-x: clip; }
   .jm-mix-submit { min-height: 44px; }
   .jm-mix-range { height: 40px; }
   .jm-chip { min-height: 44px; }
+}
+
+/* ── Home: one lead action, calmer rails, compact mobile player ──────────
+   The lead card gets a framed cover beside bold editorial typography and a
+   single accent action. Rails breathe directly on the canvas with larger
+   pro cards, and on phones the player collapses to cover, title, artist and
+   transport controls. */
+.jm-lead-editorial {
+  min-height: 248px;
+  padding: 28px;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--fg) 8%, var(--border));
+  background:
+    radial-gradient(90% 120% at 100% 0%, color-mix(in srgb, var(--jm-cover-accent, var(--accent)) 28%, transparent) 0%, transparent 62%),
+    linear-gradient(145deg, var(--surface-elevated), var(--card));
+}
+
+.jm-lead-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 196px;
+  align-items: center;
+  gap: 24px;
+  width: 100%;
+}
+
+.jm-lead-editorial > .jm-lead-body {
+  max-width: 100%;
+}
+
+.jm-lead-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.jm-lead-editorial .jm-lead-title {
+  margin: 4px 0 0;
+  font-size: clamp(26px, 3.2vw, 40px);
+  line-height: 1.25;
+}
+
+.jm-lead-cover-frame {
+  position: relative;
+  width: 196px;
+  height: 196px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--fg) 12%, transparent);
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--card);
+  cursor: pointer;
+  box-shadow: 0 18px 42px color-mix(in srgb, var(--bg) 75%, transparent);
+  transition: transform 220ms ease, box-shadow 220ms ease;
+}
+
+.jm-lead-cover-frame:hover {
+  transform: translateY(-2px) scale(1.02);
+}
+
+.jm-lead-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.jm-lead-cover-play {
+  position: absolute;
+  inset-block-end: 12px;
+  inset-inline-end: 12px;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--accent) 40%, transparent);
+  transition: transform 180ms ease;
+}
+
+.jm-lead-cover-frame:hover .jm-lead-cover-play {
+  transform: scale(1.06);
+}
+
+.jm-home-lead-primary {
+  min-height: 48px;
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.jm-home-lead-secondary {
+  min-height: 48px;
+  opacity: 0.92;
+}
+
+.jm-home-section {
+  margin-bottom: 36px;
+}
+
+.jm-section-desc {
+  color: var(--muted);
+  font-size: 13px;
+  margin: -8px 0 14px;
+}
+
+/* ── Quick-play grid (daily mix) ───────────────────────────────────────── */
+.jm-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.jm-quick-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 68px;
+  padding: 6px;
+  padding-inline-end: 14px;
+  border: 1px solid color-mix(in srgb, var(--fg) 6%, var(--border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--card) 92%, transparent);
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  overflow: hidden;
+  transition: background-color 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+
+.jm-quick-card:hover {
+  background: var(--surface-elevated);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  transform: translateY(-1px);
+}
+
+.jm-quick-card[data-active='true'] {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+}
+
+.jm-quick-cover {
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex: 0 0 auto;
+  background: var(--border);
+}
+
+.jm-quick-text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jm-quick-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jm-quick-artist {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jm-quick-play {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  background: var(--accent);
+  color: var(--on-accent);
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.jm-quick-card:hover .jm-quick-play,
+.jm-quick-card:focus-visible .jm-quick-play,
+.jm-quick-card[data-active='true'] .jm-quick-play {
+  opacity: 1;
+  transform: none;
+}
+
+.jm-home-rail {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  padding: 6px 4px 14px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.jm-home-rail > * {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+
+/* Pro card sizing and hover elevation across all home rails. */
+.jm-home-section .jm-mcard {
+  width: 176px;
+  padding: 10px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--card) 52%, transparent);
+  transition: background-color 200ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.jm-home-section .jm-mcard:hover,
+.jm-home-section .jm-mcard:focus-within {
+  background: var(--surface-elevated);
+  transform: translateY(-2px);
+}
+
+.jm-home-section .jm-mcard-cover {
+  border-radius: 12px;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--bg) 55%, transparent);
+}
+
+.jm-home-section .jm-mcard-play {
+  width: 44px;
+  height: 44px;
+  inset-block-end: 10px;
+  inset-inline-end: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+@media (hover: hover) {
+  .jm-home-section .jm-mcard-actions {
+    opacity: 0;
+    transition: opacity 180ms ease;
+  }
+
+  .jm-home-section .jm-mcard:hover .jm-mcard-actions,
+  .jm-home-section .jm-mcard:focus-within .jm-mcard-actions {
+    opacity: 1;
+  }
+}
+
+.jm-artist-rail {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  padding: 6px 4px 14px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.jm-artist-rail > * {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+}
+
+.jm-artist-card {
+  width: 156px;
+  text-align: center;
+}
+
+.jm-artist-card .jm-mcard-cover-btn {
+  align-items: center;
+  text-align: center;
+}
+
+.jm-artist-card .jm-mcard-title,
+.jm-artist-card .jm-mcard-artist {
+  text-align: center;
+}
+
+@media (max-width: 1080px) {
+  .jm-quick-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .jm-lead-editorial {
+    padding: 18px;
+    min-height: 0;
+  }
+
+  .jm-lead-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .jm-lead-cover-frame {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+    max-width: 240px;
+    order: -1;
+  }
+
+  .jm-quick-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .jm-quick-play {
+    opacity: 1;
+    transform: none;
+  }
+
+  .jm-home-section {
+    margin-bottom: 28px;
+  }
+
+  .jm-home-section .jm-mcard {
+    width: 148px;
+    padding: 8px;
+  }
+
+  .jm-artist-card {
+    width: 132px;
+  }
+
+  .jm-home-lead .jm-lead-actions {
+    gap: 8px;
+  }
+
+  .jm-home-lead .jm-lead-actions > * {
+    min-height: 44px;
+  }
+
+  .jm-player {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .jm-player-center {
+    width: auto;
+    min-width: 0;
+  }
+
+  .jm-player-seek,
+  .jm-player-side,
+  .jm-tbtn-15,
+  .jm-player .jm-tbtn-alt {
+    display: none;
+  }
+
+  .jm-player-transport {
+    gap: 2px;
+  }
+
+  .jm-player-cover {
+    width: 44px;
+    height: 44px;
+  }
+
+  body {
+    padding-bottom: 132px;
+  }
 }
 
 /* AI mix: the DJ's spoken intro card. */

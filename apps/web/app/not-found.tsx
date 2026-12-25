@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
-import { LOCALE_COOKIE, resolveLocale, t } from '@jamiomusic/core';
+import { LOCALE_COOKIE, resolveLocale, t } from '@kanzhe/core';
 
 /**
  * 404 for an unknown route. A server component: the locale lives in a cookie the

@@ -2,7 +2,7 @@
  * Adapted from Farsify Pulse Heart (https://github.com/mmdju/farsify).
  * Copyright (c) 2026 Farsify. FCL v1.0 — see ./FARSIFY-LICENSE.md.
  *
- * Product adaptation for Jamio: removed clsx/tailwind-merge, added locale-aware
+ * Product adaptation for Kanzhe: removed clsx/tailwind-merge, added locale-aware
  * counts and application theme variables. Kept inside the app (not the shared
  * component-kit package) in accordance with the FCL larger-product exception.
  */
@@ -18,7 +18,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { formatNumber } from "@jamiomusic/core";
+import { formatNumber } from "@kanzhe/core";
 import "./pulse-heart.css";
 
 const formatCount = (value: number, locale: "fa" | "en") =>

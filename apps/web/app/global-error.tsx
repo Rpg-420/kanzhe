@@ -11,7 +11,7 @@
  * would defeat the point of a self-contained last-resort boundary. System fonts
  * are the only fallback available to it.
  */
-import { DEFAULT_LOCALE, LOCALE_COOKIE, dir, localeTag, resolveLocale, t } from '@jamiomusic/core';
+import { DEFAULT_LOCALE, LOCALE_COOKIE, dir, localeTag, resolveLocale, t } from '@kanzhe/core';
 
 function cookieLocale() {
   if (typeof document === 'undefined') return DEFAULT_LOCALE;

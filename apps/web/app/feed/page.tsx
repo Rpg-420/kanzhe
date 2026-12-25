@@ -6,7 +6,7 @@
  */
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { pageWrap, surface } from '@jamiomusic/ui';
+import { pageWrap, surface } from '@kanzhe/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { toPlayerTrack, usePlayer } from '../player';
 import { ResourceMessage } from '../resource-state';

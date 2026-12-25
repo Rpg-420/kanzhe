@@ -18,7 +18,7 @@
  * When the read fails the cached table is kept (proxy/empty at cold start).
  */
 import { useEffect, useState } from 'react';
-import { normaliseRoutingHosts, pickDirectPlaybackUrl, resolvePlaybackUrl, streamProxyUrl } from '@jamiomusic/core';
+import { normaliseRoutingHosts, pickDirectPlaybackUrl, resolvePlaybackUrl, streamProxyUrl } from '@kanzhe/core';
 import { api } from './api';
 
 export type PlaybackMode = 'proxy' | 'direct';

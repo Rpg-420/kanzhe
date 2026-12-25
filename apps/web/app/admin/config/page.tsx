@@ -10,7 +10,7 @@
  * render.
  */
 import { useEffect, useState } from 'react';
-import { isBareHostname } from '@jamiomusic/core';
+import { isBareHostname } from '@kanzhe/core';
 import { useLocale } from '../../i18n';
 import { IconClose } from '../../components/Icons';
 import { useResource } from '../../use-resource';
@@ -296,7 +296,7 @@ export default function ConfigPage() {
         versionCode: Number(mobCode ?? cur?.versionCode ?? 1),
         minSupportedVersionCode: Number(mobMinCode ?? cur?.minSupportedVersionCode ?? 1),
         versionName: (mobName ?? cur?.versionName ?? '1.0.0').trim(),
-        downloadUrl: (mobUrl ?? cur?.downloadUrl ?? 'https://kanzhe.ir/downloads/jamio-mobile.apk').trim(),
+        downloadUrl: (mobUrl ?? cur?.downloadUrl ?? 'https://kanzhe.ir/downloads/kanzhe-mobile.apk').trim(),
         releaseNotes: (mobNotes ?? cur?.releaseNotes ?? '').trim(),
       },
     });
@@ -623,7 +623,7 @@ export default function ConfigPage() {
           </div>
           <input
             type="text"
-            value={mobUrl ?? mobileRes.data?.mobileApp?.downloadUrl ?? 'https://kanzhe.ir/downloads/jamio-mobile.apk'}
+            value={mobUrl ?? mobileRes.data?.mobileApp?.downloadUrl ?? 'https://kanzhe.ir/downloads/kanzhe-mobile.apk'}
             onChange={(e) => setMobUrl(e.target.value)}
             disabled={!writable}
             placeholder={tr('adminConfigApkUrlPlaceholder')}

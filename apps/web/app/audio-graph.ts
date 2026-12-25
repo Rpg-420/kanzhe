@@ -17,7 +17,7 @@
 // The band shape (gains in decibels, −12 dB … +12 dB) and flat preset live in
 // core, tested alongside the prefs sanitizer; re-exported here so existing
 // import sites keep working.
-import { EQ_FLAT, EQ_PRESETS, type EqBands, type EqPresetName } from '@jamiomusic/core';
+import { EQ_FLAT, EQ_PRESETS, type EqBands, type EqPresetName } from '@kanzhe/core';
 
 export { EQ_FLAT, EQ_PRESETS, type EqBands, type EqPresetName };
 

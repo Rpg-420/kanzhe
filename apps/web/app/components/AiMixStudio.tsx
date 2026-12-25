@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import type { Track } from '@jamiomusic/core';
-import { btnSolid, btnGhost as btnGhostToken, field, sectionTitle, surface } from '@jamiomusic/ui';
+import type { Track } from '@kanzhe/core';
+import { btnSolid, btnGhost as btnGhostToken, field, sectionTitle, surface } from '@kanzhe/ui';
 import { API } from '../api';
 import { useLocale } from '../i18n';
 import { usePlayer } from '../player';

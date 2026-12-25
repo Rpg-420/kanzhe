@@ -60,6 +60,12 @@ export function storageJson<T>(key: string, fallback: T): T {
   }
 }
 
+/** Open the login dialog on this page, persisting the intent for a late mount. */
+export function openAuthModal(): void {
+  try { sessionStorage.setItem('jm_auth_open', '1'); } catch { /* storage blocked */ }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('jm-auth-open'));
+}
+
 /** Send the visitor home and open the login dialog there on arrival. */
 export function openAuthHome(): void {
   try { sessionStorage.setItem('jm_auth_open', '1'); } catch { /* storage blocked */ }

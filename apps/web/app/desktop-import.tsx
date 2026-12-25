@@ -9,7 +9,7 @@
  * the bridge is absent and the component renders nothing.
  *
  * The import route (apps/api/src/admin.ts) reads exactly one body field,
- * `{ dir }`: it resolves that directory under the server's JAMIO_IMPORT_ROOT
+ * `{ dir }`: it resolves that directory under the server's KANZHE_IMPORT_ROOT
  * and discovers the audio files itself. It does NOT accept a list of file
  * paths. So we post the chosen folder path; the command's `files` array is
  * only used for the on-screen confirmation count. A folder outside the

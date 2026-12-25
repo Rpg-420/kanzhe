@@ -3,14 +3,14 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { btnSolid, surface } from '@jamiomusic/ui';
+import { btnSolid, surface } from '@kanzhe/ui';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { toPlayerTrack, usePlayer } from '../../player';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { EqualizerBars, IconPlay, IconRadio } from '../../components/Icons';
 import { relativeTime } from '../../relative-time';
-import { formatDuration, localeTag } from '@jamiomusic/core';
+import { formatDuration, localeTag } from '@kanzhe/core';
 
 interface RadioTrack {
   id: string;

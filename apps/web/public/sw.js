@@ -1,4 +1,4 @@
-/* Jamio Music service worker.
+/* Radio Kanzhe service worker.
  *
  * Three caches with different lifecycles:
  *   jm-shell  — the app shell + hashed build assets (replaced on every deploy)
@@ -10,7 +10,7 @@
  * Audio requests arrive with `Range: bytes=...`; they are answered here from the
  * pinned full file so playback and seeking work with no network at all.
  */
-const VERSION = 'v7';
+const VERSION = 'v9';
 const pinTransfers = new Map();
 const SHELL_CACHE = `jm-shell-${VERSION}`;
 const MEDIA_CACHE = 'jm-media';
@@ -154,10 +154,12 @@ async function fromPinnedAudio(request, url) {
     return fetch(request);
   }
   const size = Number(hit.headers.get('Content-Length')) || 0;
-  // A suffix range (`bytes=-N`, the last N bytes) has an empty start. Without a
-  // known size we cannot resolve it, so serve the whole file instead of guessing.
+  // Without a known entity size we cannot produce honest Content-Range /
+  // Content-Length values (a suffix range, an open range, or an overshooting
+  // end would all advertise bytes that do not exist). Serve the full 200 copy
+  // and let the media element buffer normally.
+  if (!size) return hit;
   const suffix = m[1] === '';
-  if (suffix && !size) return hit;
   // A suffix longer than the entity selects the whole representation (RFC 9110),
   // so clamp to 0 rather than failing the range that the old code simply served.
   const start = suffix ? Math.max(0, size - Number(m[2])) : Number(m[1]);
@@ -204,12 +206,29 @@ async function fromPinnedAudio(request, url) {
   });
 }
 
+/** Cached anonymous snapshot for a request, matched by URL (auth headers are not part of the key). */
+async function cachedSnapshot(cache, request) {
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  return cache.match(new Request(request.url, { method: 'GET' }));
+}
+
 async function networkFirstApi(request) {
+  const cache = await caches.open(API_CACHE);
   // `/rails` answers a personalised dailyMix for signed-in users. A shared
   // URL-keyed cache would hand one account's mix to the next, so anything
-  // carrying credentials stays network-only — read and write.
-  if (request.headers.get('authorization')) return fetch(request);
-  const cache = await caches.open(API_CACHE);
+  // carrying credentials stays network-only — read and write. When the network
+  // is unreachable, though, the anonymous public snapshot for the same URL is
+  // still safe to read: it was stored from a credential-free response only.
+  if (request.headers.get('authorization')) {
+    try {
+      return await fetch(request);
+    } catch (err) {
+      const hit = await cachedSnapshot(cache, request);
+      if (hit) return hit;
+      throw err;
+    }
+  }
   try {
     const res = await fetch(request);
     // Defence in depth: a response that sets a cookie carries session state
@@ -229,17 +248,40 @@ async function networkFirstApi(request) {
     }
     return res;
   } catch (err) {
-    const hit = await cache.match(request);
-    if (hit && !expired(hit)) return hit;
-    // An expired snapshot is worse than no snapshot: drop it and fail through.
-    if (hit) await cache.delete(request);
+    // Network failed (offline or API down). A stale public snapshot is better
+    // than an empty screen here; the TTL still governs normal online freshness
+    // and the next successful fetch sweeps old entries.
+    const hit = await cachedSnapshot(cache, request);
+    if (hit) return hit;
     throw err;
   }
 }
 
-async function networkFirstNavigation(request) {
+/**
+ * Keep the offline shell current without ever caching account-specific HTML:
+ * the refresh request is anonymous (`credentials: 'omit'`) and stores only `/`.
+ * Runs at most every 15 minutes per worker so a deploy's new chunks are matched
+ * by a fresh shell document on the next cold offline start.
+ */
+let shellRefreshedAt = 0;
+async function refreshShell() {
+  if (Date.now() - shellRefreshedAt < 15 * 60 * 1000) return;
+  shellRefreshedAt = Date.now();
   try {
-    return await fetch(request);
+    const res = await fetch(new Request('/', { credentials: 'omit' }));
+    if (!res.ok) return;
+    const cache = await caches.open(SHELL_CACHE);
+    await cache.put('/', res);
+  } catch {
+    shellRefreshedAt = 0;
+  }
+}
+
+async function networkFirstNavigation(request, event) {
+  try {
+    const res = await fetch(request);
+    if (res.ok) event.waitUntil(refreshShell());
+    return res;
   } catch {
     const shell = await caches.open(SHELL_CACHE).then((c) => c.match('/'));
     return shell ?? Response.error();
@@ -274,7 +316,7 @@ self.addEventListener('fetch', (e) => {
   }
 
   if (request.mode === 'navigate') {
-    e.respondWith(networkFirstNavigation(request));
+    e.respondWith(networkFirstNavigation(request, e));
     return;
   }
 

@@ -1,4 +1,4 @@
-# Jamio Music web — Next.js standalone image (monorepo layout).
+# Radio Kanzhe web — Next.js standalone image (monorepo layout).
 FROM node:22-slim AS deps
 WORKDIR /app
 # npm ci validates the lockfile against every workspace manifest.

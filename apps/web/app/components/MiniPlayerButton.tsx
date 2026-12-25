@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { btnGhost as btnGhostToken } from '@jamiomusic/ui';
+import { btnGhost as btnGhostToken } from '@kanzhe/ui';
 import { usePlayer } from '../player';
 import { IconTv } from './Icons';
 import { useLocale } from '../i18n';

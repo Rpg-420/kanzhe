@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* global document, localStorage, getComputedStyle, MouseEvent */
 /**
- * End-to-end smoke test for the Jamio web app.
+ * End-to-end smoke test for the Kanzhe web app.
  *
  * These are the failures that reached production and cost real time to find:
  * the palette did nothing, the login card sat in the middle of the page, the
@@ -13,12 +13,12 @@
  *   • signed IN (QA_TOKEN) — the parts behind auth: playback and admin crawler.
  *
  * Usage:  node apps/web/e2e/smoke.cjs [baseUrl]
- * Env:    BASE_URL (default https://m.jamio.ir), QA_TOKEN (admin session token).
+ * Env:    BASE_URL (default https://m.kanzhe.ir), QA_TOKEN (admin session token).
  * Exits 0 only when every check passes.
  */
 const { chromium } = require('playwright');
 
-const BASE = process.argv[2] || process.env.BASE_URL || 'https://m.jamio.ir';
+const BASE = process.argv[2] || process.env.BASE_URL || 'https://m.kanzhe.ir';
 const TOKEN = process.env.QA_TOKEN || '';
 
 const results = [];

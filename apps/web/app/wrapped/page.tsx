@@ -9,9 +9,9 @@ import Link from 'next/link';
 import { LocaleToggle, useLocale } from '../i18n';
 import { ResourceMessage } from '../resource-state';
 import { useResource } from '../use-resource';
-import { jalaliYearOfTehran } from '@jamiomusic/core';
+import { jalaliYearOfTehran } from '@kanzhe/core';
 import { openAuthHome, storageGet } from '../storage';
-import { btnSolid, btnGhost as btnGhostToken, headerRow as headerRowToken, pageWrap, surface } from '@jamiomusic/ui';
+import { btnSolid, btnGhost as btnGhostToken, headerRow as headerRowToken, pageWrap, surface } from '@kanzhe/ui';
 import { StoryCardModal } from './StoryCanvas';
 import { IconImage } from '../components/Icons';
 

@@ -6,7 +6,7 @@
  * temporary outage look like a track that can never have a waveform.
  */
 import { useEffect, useState } from 'react';
-import { sanitizeWaveform } from '@jamiomusic/core';
+import { sanitizeWaveform } from '@kanzhe/core';
 import { api } from './api';
 
 /** `id → bins`, or `null` while the API says there are none/unavailable. */

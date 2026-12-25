@@ -6,7 +6,7 @@ import {
   localeTag,
   resolveLocale,
   t,
-} from '@jamiomusic/core';
+} from '@kanzhe/core';
 
 export default async function manifest(): Promise<MetadataRoute.Manifest> {
   const locale = resolveLocale((await cookies()).get(LOCALE_COOKIE)?.value);

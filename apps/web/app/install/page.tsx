@@ -14,8 +14,8 @@ import { useLocale } from '../i18n';
 // Both APKs live under the same release directory so a release never points
 // one architecture at an unrelated mirror.
 const APK_BASE = 'https://kanzhe.ir/downloads';
-const APK = `${APK_BASE}/jamio-mobile.apk`;
-const APK_32 = `${APK_BASE}/jamio-mobile-v7a.apk`;
+const APK = `${APK_BASE}/kanzhe-mobile.apk`;
+const APK_32 = `${APK_BASE}/kanzhe-mobile-v7a.apk`;
 
 export default function InstallPage() {
   const { t } = useLocale();

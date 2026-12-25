@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useId, useRef, useState, type ComponentType } from 'react';
 import { useRouter } from 'next/navigation';
-import { formatDuration, type MessageKey, type Track } from '@jamiomusic/core';
+import { formatDuration, type MessageKey, type Track } from '@kanzhe/core';
 import { useLocale } from './i18n';
 import { usePlayer } from './player';
 import { useDialog } from './use-dialog';

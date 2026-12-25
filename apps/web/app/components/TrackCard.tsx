@@ -13,7 +13,7 @@
  * secondary and never repeat it.
  */
 import Image from 'next/image';
-import type { Track } from '@jamiomusic/core';
+import { formatDuration, type Track } from '@kanzhe/core';
 import { IconMusic, IconPause, IconPlay, IconStar } from './Icons';
 import { useLocale } from '../i18n';
 
@@ -30,7 +30,7 @@ export interface TrackCardProps {
 }
 
 export function TrackCard({ track, onPlay, playing = false, liked = false, onToggleLike, more }: TrackCardProps) {
-  const { t: tr } = useLocale();
+  const { locale, t: tr } = useLocale();
   const likeLabel = liked ? tr('unlikeTitle') : tr('likeTitle');
   const actionLabel = tr('trackActionLabel', { action: playing ? tr('pause') : tr('play'), title: track.title, artist: track.artistName });
   return (
@@ -64,7 +64,10 @@ export function TrackCard({ track, onPlay, playing = false, liked = false, onTog
           </span>
         </div>
         <div className="jm-mcard-title">{track.title}</div>
-        <div className="jm-mcard-artist">{track.artistName}</div>
+        <div className="jm-mcard-artist">
+          {track.artistName}
+          {track.duration > 0 ? <> · <span className="jm-mcard-meta">{formatDuration(track.duration, locale)}</span></> : null}
+        </div>
       </button>
 
       {/* Secondary, independent controls - siblings of the cover button. */}

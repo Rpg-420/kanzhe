@@ -14,7 +14,7 @@ import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
 import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, muted, row, srOnly, table, td, th } from '../admin-ui';
-import { localeTag } from '@jamiomusic/core';
+import { localeTag } from '@kanzhe/core';
 import type { JobRow, SourceHealthRow, SourceRow } from '../types';
 
 /** Circuit-breaker state reported by GET /admin/sources/breakers. */

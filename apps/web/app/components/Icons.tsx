@@ -2,7 +2,7 @@
 
 /**
  * Unified crisp SVG icon set (Lucide / Persian-Labs inspired, 24×24 viewBox,
- * 1.8px rounded strokes) so Jamio Web never relies on inconsistent OS emojis
+ * 1.8px rounded strokes) so Kanzhe Web never relies on inconsistent OS emojis
  * for navigation or player transport controls.
  */
 import type { SVGProps } from 'react';

@@ -9,14 +9,14 @@ import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { formatDuration, type Track } from '@jamiomusic/core';
+import { formatDuration, type Track } from '@kanzhe/core';
 import { useLocale } from '../../i18n';
 import { usePlayer } from '../../player';
 import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { downloadUrl } from '../../api';
 import { TrackComments } from './comments';
-import { btnSolid, btnGhost as btnGhostToken, surface } from '@jamiomusic/ui';
+import { btnSolid, btnGhost as btnGhostToken, surface } from '@kanzhe/ui';
 import { EqualizerBars, IconDownload, IconList, IconPlay } from '../../components/Icons';
 
 interface TrackDetail extends Track {

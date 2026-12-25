@@ -8,7 +8,7 @@ import {
   pageWrap,
   sectionTitle,
   surface,
-} from '@jamiomusic/ui';
+} from '@kanzhe/ui';
 
 export const wrap: React.CSSProperties = { ...pageWrap, padding: '36px 20px 90px' };
 export const headerRow: React.CSSProperties = { ...headerRowToken, alignItems: 'flex-start', gap: 12, marginBottom: 18 };

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>انتخاب طرح‌های UI کانژه</title>
+<style>
+  :root{ --bg:#0b0d10; --fg:#f2f4f8; --muted:#aeb7c2; --card:#14171c; --border:#23282f; --accent:#1db9a3; }
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--fg);font-family:'Vazirmatn','Tahoma',sans-serif}
+  main{max-width:900px;margin:auto;padding:28px}
+  h1{font-size:30px;margin:0 0 8px} p{color:var(--muted);line-height:1.9}
+  .cards{display:grid;gap:14px;margin-top:22px}
+  a.card{display:flex;gap:16px;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:18px;padding:18px;color:inherit;text-decoration:none}
+  a.card:hover{border-color:var(--accent)}
+  .badge{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-weight:900;flex:none}
+  .a{background:#1db9a3;color:#04211d}.b{background:#f59e0b;color:#1c1005}.c{background:linear-gradient(135deg,#ec4899,#8b5cf6);color:#fff}
+  .card small{color:var(--muted);display:block;margin-top:4px;line-height:1.8}
+  .go{margin-inline-start:auto;color:var(--accent);font-weight:900;flex:none}
+  @media(max-width:600px){a.card{align-items:flex-start}.go{display:none}}
+</style>
+</head>
+<body>
+<main>
+  <h1>سه مسیر برای UI جدید کانژه</h1>
+  <p>هر طرح، نسخه‌ی وب و موبایل را کنار هم نشان می‌دهد. روی هر کارت کلیک کنید تا پیش‌نمایش کامل همان طرح باز شود؛ بعد از دیدن هر سه، فقط نام طرح انتخابی را بگویید تا آن را به UI اصلی تبدیل کنم.</p>
+  <div class="cards">
+    <a class="card" href="concept-a-modern.html"><span class="badge a">A</span><span><b>کانژه مدرن</b><small>تمیز، مینیمال و نزدیک به هویت فعلی سبز؛ مناسب استفاده‌ی روزمره و خوانایی بالا.</small></span><span class="go">مشاهده ←</span></a>
+    <a class="card" href="concept-b-warm.html"><span class="badge b">B</span><span><b>کانژه گرم و شاعرانه</b><small>کهربایی و لطیف با کارت‌های گرد؛ حس صمیمی‌تر و مناسب مخاطب فارسی‌زبان.</small></span><span class="go">مشاهده ←</span></a>
+    <a class="card" href="concept-c-rhythmic.html"><span class="badge c">C</span><span><b>کانژه ریتمیک و پرانرژی</b><small>بنفش و صورتی، پرانرژی و جوان‌پسند؛ مناسب پلی‌لیست، رپ و تجربه‌ی زنده‌تر.</small></span><span class="go">مشاهده ←</span></a>
+  </div>
+</main>
+</body>
+</html>

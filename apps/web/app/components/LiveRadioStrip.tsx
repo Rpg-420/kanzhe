@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { Track } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
 import { api } from '../api';
 import { useLocale } from '../i18n';
 import { IconRadio } from './Icons';

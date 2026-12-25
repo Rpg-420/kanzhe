@@ -28,7 +28,7 @@ import {
   SectionTitle,
   mutedText,
   pageWrap,
-} from '@jamiomusic/ui';
+} from '@kanzhe/ui';
 import { API, api, authHeaders } from '../../api';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { useConfirm } from '../../components/confirm-dialog';

@@ -9,7 +9,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { formatDuration, type Track } from '@jamiomusic/core';
+import { formatDuration, type Track } from '@kanzhe/core';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { usePlayer } from '../../player';
 import { RadioButton } from '../../radio-button';

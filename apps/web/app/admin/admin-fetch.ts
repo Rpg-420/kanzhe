@@ -9,7 +9,7 @@
  * server's `{ error }` text instead of guessing at a message.
  */
 import { API, authHeaders } from '../api';
-import { createApiClient } from '@jamiomusic/core';
+import { createApiClient } from '@kanzhe/core';
 
 export type AdminMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 

@@ -10,7 +10,7 @@
  * episode is playable (an attached track, or a stream it has probed itself) and
  * this page never guesses a URL.
  */
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -71,6 +71,14 @@ export default function PodcastShowPage() {
   const [speed, setSpeed] = useState<number>(1);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
+
+  // The shared player owns the audio rate; bind the chips to it and reset on
+  // leave so a 1.5× show never leaks into ordinary music playback. The setter
+  // is kept in a ref so a provider re-render cannot reset the rate mid-episode.
+  const setRateRef = useRef(setRate);
+  setRateRef.current = setRate;
+  useEffect(() => { setRateRef.current(speed); }, [speed]);
+  useEffect(() => () => { setRateRef.current(1); }, []);
 
   // useResource cancels stale requests when the id changes, so an older
   // response can never overwrite the show now on screen.

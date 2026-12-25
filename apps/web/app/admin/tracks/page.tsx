@@ -344,7 +344,7 @@ export default function TracksPage() {
       return;
     }
     const suffix = `?ids=${encodeURIComponent(ids.join(','))}`;
-    void adminDownload(`/admin/tracks/export-csv${suffix}`, `jamio-tracks-${new Date().toISOString().slice(0, 10)}.csv`)
+    void adminDownload(`/admin/tracks/export-csv${suffix}`, `kanzhe-tracks-${new Date().toISOString().slice(0, 10)}.csv`)
       .then((ok) => { if (!ok) setMsg(tr('msgExportFailed'), 'error'); });
   }
 

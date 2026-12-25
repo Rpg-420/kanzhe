@@ -5,7 +5,7 @@
  * counts it — the panel used to declare these inside its single page, which is
  * why a second copy of a table meant a second copy of its type.
  */
-import type { GetApiV1AdminUsers200Response } from '@jamiomusic/api-types';
+import type { GetApiV1AdminUsers200Response } from '@kanzhe/api-types';
 export interface SourceRow {
   key: string;
   label: string;

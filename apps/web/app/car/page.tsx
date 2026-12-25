@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { formatDuration } from '@jamiomusic/core';
+import { formatDuration } from '@kanzhe/core';
 import { usePlayer, usePlayerPosition } from '../player';
 import { useLocale } from '../i18n';
 import { SpectrumVisualizer } from '../components/SpectrumVisualizer';

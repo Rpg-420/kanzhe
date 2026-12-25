@@ -5,7 +5,7 @@
  * one place (packages/core), so a deploy that serves the API on the same origin
  * needs no code change — and a page can no longer invent its own default.
  */
-import { createApiClient, streamProxyUrl, credentialHeadersFor } from '@jamiomusic/core';
+import { createApiClient, streamProxyUrl, credentialHeadersFor } from '@kanzhe/core';
 
 const readToken = (): string | null => {
   try { return localStorage.getItem('jm_token'); } catch { return null; }

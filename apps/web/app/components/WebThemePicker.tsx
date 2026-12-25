@@ -1,42 +1,36 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { accentPalettes } from '@jamiomusic/design-tokens';
 import { useLocale } from '../i18n';
 
 export type WebThemeMode = 'dark' | 'oled' | 'light';
-export type WebPaletteId = 'teal' | 'violet' | 'sunset' | 'rose' | 'ocean' | 'emerald';
+export type WebPaletteId = 'crimson' | 'amber' | 'forest' | 'cobalt' | 'plum' | 'sand';
 
-const MODES: Array<{ id: WebThemeMode; key: 'themeDark' | 'themeOled' | 'themeLight' }> = [
-  { id: 'dark', key: 'themeDark' },
-  { id: 'oled', key: 'themeOled' },
-  { id: 'light', key: 'themeLight' },
+const MODES: Array<{ id: WebThemeMode; fa: string; en: string }> = [
+  { id: 'dark', fa: 'تاریک', en: 'Dark' },
+  { id: 'oled', fa: 'OLED', en: 'OLED' },
+  { id: 'light', fa: 'روشن', en: 'Light' },
 ];
 
-const PALETTE_KEY: Record<WebPaletteId, 'paletteTeal' | 'paletteViolet' | 'paletteSunset' | 'paletteRose' | 'paletteOcean' | 'paletteEmerald'> = {
-  teal: 'paletteTeal', violet: 'paletteViolet', sunset: 'paletteSunset', rose: 'paletteRose', ocean: 'paletteOcean', emerald: 'paletteEmerald',
-};
+/** The six matte palettes of the Kanzhe shell. */
+const PALETTES: Array<{ id: WebPaletteId; color: string; fa: string; en: string }> = [
+  { id: 'crimson', color: '#d93c4c', fa: 'زرشکی', en: 'Crimson' },
+  { id: 'amber', color: '#c98a32', fa: 'کهربایی', en: 'Amber' },
+  { id: 'forest', color: '#2fa366', fa: 'سبز جنگلی', en: 'Forest' },
+  { id: 'cobalt', color: '#4a7ab8', fa: 'آبی کبالت', en: 'Cobalt' },
+  { id: 'plum', color: '#9a5b7f', fa: 'بادمجانی', en: 'Plum' },
+  { id: 'sand', color: '#b38867', fa: 'شنی', en: 'Sand' },
+];
 
-const PALETTE_LABEL_KEYS: Record<WebPaletteId, 'paletteTeal' | 'paletteViolet' | 'paletteSunset' | 'paletteRose' | 'paletteOcean' | 'paletteEmerald'> = {
-  teal: 'paletteTeal',
-  violet: 'paletteViolet',
-  sunset: 'paletteSunset',
-  rose: 'paletteRose',
-  ocean: 'paletteOcean',
-  emerald: 'paletteEmerald',
+/** Old palette ids from the 5.x design are migrated to the closest matte palette. */
+const LEGACY_PALETTES: Record<string, WebPaletteId> = {
+  teal: 'crimson',
+  violet: 'plum',
+  sunset: 'amber',
+  rose: 'crimson',
+  ocean: 'cobalt',
+  emerald: 'forest',
 };
-
-/**
- * The swatch colour is read from the token package, not typed in here: this file
- * used to carry its own copy of the six hex values, so a palette change in
- * colors.ts silently left the picker showing the old colour.
- */
-const PALETTES: Array<{ id: WebPaletteId; color: string; labelKey: (typeof PALETTE_LABEL_KEYS)[WebPaletteId] }> =
-  (Object.keys(PALETTE_LABEL_KEYS) as WebPaletteId[]).map((id) => ({
-    id,
-    labelKey: PALETTE_LABEL_KEYS[id],
-    color: accentPalettes[id].accent,
-  }));
 
 /** Dispatched whenever the canonical appearance/theme changes. */
 export const WEB_THEME_EVENT = 'jm-web-mode-changed';
@@ -54,6 +48,22 @@ export function readWebThemeMode(): WebThemeMode {
     return 'dark';
   } catch {
     return 'dark';
+  }
+}
+
+/** The palette stored for this browser, migrating a legacy 5.x palette id once. */
+export function readWebPalette(): WebPaletteId {
+  try {
+    const saved = localStorage.getItem('jm_web_palette');
+    if (saved && PALETTES.some((p) => p.id === saved)) return saved as WebPaletteId;
+    if (saved && LEGACY_PALETTES[saved]) {
+      const migrated = LEGACY_PALETTES[saved];
+      localStorage.setItem('jm_web_palette', migrated);
+      return migrated;
+    }
+    return 'crimson';
+  } catch {
+    return 'crimson';
   }
 }
 
@@ -87,20 +97,20 @@ export function setWebPalette(palette: WebPaletteId) {
 }
 
 export function WebThemePicker() {
-  const { t: tr } = useLocale();
+  const { locale } = useLocale();
   const [mode, setMode] = useState<WebThemeMode>('dark');
-  const [palette, setPalette] = useState<WebPaletteId>('teal');
+  const [palette, setPalette] = useState<WebPaletteId>('crimson');
 
   useEffect(() => {
     try {
       const m = readWebThemeMode();
-      const p = (localStorage.getItem('jm_web_palette') as WebPaletteId | null) ?? 'teal';
+      const p = readWebPalette();
       setMode(m);
       setPalette(p);
       applyWebTheme(m, p);
     } catch { /* ignore */ }
     const sync = () => {
-      try { setMode(readWebThemeMode()); setPalette((localStorage.getItem('jm_web_palette') as WebPaletteId | null) ?? 'teal'); } catch { /* ignore */ }
+      try { setMode(readWebThemeMode()); setPalette(readWebPalette()); } catch { /* ignore */ }
     };
     window.addEventListener(WEB_THEME_EVENT, sync);
     return () => window.removeEventListener(WEB_THEME_EVENT, sync);
@@ -109,8 +119,7 @@ export function WebThemePicker() {
   const chooseMode = (next: WebThemeMode) => {
     setMode(next);
     setWebThemeMode(next);
-    const activePalette = (localStorage.getItem('jm_web_palette') as WebPaletteId | null) ?? 'teal';
-    applyWebTheme(next, activePalette);
+    applyWebTheme(next, readWebPalette());
   };
 
   const choosePalette = (next: WebPaletteId) => {
@@ -120,7 +129,7 @@ export function WebThemePicker() {
 
   return (
     <div className="jm-theme-picker">
-      <div className="jm-theme-modes" role="group" aria-label={tr('displayModeLabel')}>
+      <div className="jm-theme-modes" role="group" aria-label={locale === 'fa' ? 'حالت نمایش' : 'Display mode'}>
         {MODES.map((m) => (
           <button
             key={m.id}
@@ -129,17 +138,17 @@ export function WebThemePicker() {
             data-active={mode === m.id ? 'true' : undefined}
             className="jm-theme-mode"
           >
-            {tr(m.key)}
+            {locale === 'fa' ? m.fa : m.en}
           </button>
         ))}
       </div>
-      <div className="jm-theme-swatches" role="group" aria-label={tr('accentColorLabel')}>
+      <div className="jm-theme-swatches" role="group" aria-label={locale === 'fa' ? 'رنگ تأکید' : 'Accent colour'}>
         {PALETTES.map((p) => (
           <button
             key={p.id}
             type="button"
-            title={tr(PALETTE_KEY[p.id])}
-            aria-label={tr(PALETTE_KEY[p.id])}
+            title={locale === 'fa' ? p.fa : p.en}
+            aria-label={locale === 'fa' ? p.fa : p.en}
             aria-pressed={palette === p.id}
             onClick={() => choosePalette(p.id)}
             data-active={palette === p.id ? 'true' : undefined}

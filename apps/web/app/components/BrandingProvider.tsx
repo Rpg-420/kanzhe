@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { API } from '../api';
 import { useLocale } from '../i18n';
-import type { MessageKey } from '@jamiomusic/core';
+import type { MessageKey } from '@kanzhe/core';
 
 export interface SiteBranding {
   brandName: string;

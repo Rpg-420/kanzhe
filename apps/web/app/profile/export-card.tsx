@@ -13,7 +13,7 @@
  * offering a download that can only fail.
  */
 import { useState } from 'react';
-import { Button, Card, SectionTitle, mutedText } from '@jamiomusic/ui';
+import { Button, Card, SectionTitle, mutedText } from '@kanzhe/ui';
 import { API, authHeaders } from '../api';
 import { useLocale } from '../i18n';
 

@@ -35,7 +35,7 @@ export type PlaybackCommand =
   | { kind: 'next' }
   | { kind: 'prev' }
   | { kind: 'stop' }
-  | { kind: 'playTrack'; track: unknown; list?: unknown[] }
+  | { kind: 'playTrack'; track: unknown; list?: unknown[]; startAtSeconds?: number }
   | { kind: 'playAt'; index: number }
   | { kind: 'shuffle'; on: boolean }
   | { kind: 'repeat'; mode: string }
@@ -60,7 +60,7 @@ type Message =
  * back — `setItem` is last-write-wins across tabs, so the loser sees a foreign id.
  */
 const KEY = 'jm_player_owner';
-const CHANNEL_NAME = 'jamio-player';
+const CHANNEL_NAME = 'kanzhe-player';
 /**
  * A heartbeat older than this means the owning tab is gone. Hidden tabs get their
  * timers throttled to roughly once a minute, so this must be generous: too short

@@ -11,20 +11,19 @@ import {
   resolveLocale,
   t,
   type Locale,
-} from '@jamiomusic/core';
+} from '@kanzhe/core';
 import { LocaleProvider, SkipLink } from './i18n';
 import { RouteLoading } from './components/RouteLoading';
 import { PlayerProvider } from './player';
-import { PlayerDock } from './player-dock';
 import { CommandPalette } from './command-palette';
 import { LiveUpdates } from './live-updates';
 import { BrandingProvider } from './components/BrandingProvider';
 import { ImageFallback } from './components/ImageFallback';
-import { SiteFooter } from './components/SiteFooter';
-import { MobileBottomNav } from './components/MobileBottomNav';
-import { SiteHeader, SiteSecondaryNav } from './components/SiteHeader';
+import { KanzheShell } from './components/KanzheShell';
 import { IosInstallBanner } from './components/IosInstallBanner';
 import './globals.css';
+import './kanzhe.css';
+import './kanzhe-pro.css';
 
 /** The visitor's locale, known before the first paint because it is a cookie. */
 async function activeLocale(): Promise<Locale> {
@@ -121,7 +120,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {/* `jm_web_mode` is the canonical appearance and always wins over the
             legacy `jm_audio.theme`. A legacy OLED choice is migrated once so the
             picker and SoundPanel agree. */}
-        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try{var m=localStorage.getItem('jm_web_mode');if(m!=='dark'&&m!=='oled'&&m!=='light'){var p=JSON.parse(localStorage.getItem('jm_audio')||'{}');if(p&&p.theme==='oled'){m='oled';localStorage.setItem('jm_web_mode','oled')}else{m='dark'}}if(m==='oled'||m==='light')document.documentElement.setAttribute('data-theme',m);else document.documentElement.removeAttribute('data-theme');var pal=localStorage.getItem('jm_web_palette');if(pal)document.documentElement.setAttribute('data-palette',pal)}catch(e){}` }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try{var m=localStorage.getItem('jm_web_mode');if(m!=='dark'&&m!=='oled'&&m!=='light'){var p=JSON.parse(localStorage.getItem('jm_audio')||'{}');if(p&&p.theme==='oled'){m='oled';localStorage.setItem('jm_web_mode','oled')}else{m='dark'}}if(m==='oled'||m==='light')document.documentElement.setAttribute('data-theme',m);else document.documentElement.removeAttribute('data-theme');var pals=['crimson','amber','forest','cobalt','plum','sand'];var map={teal:'crimson',violet:'plum',sunset:'amber',rose:'crimson',ocean:'cobalt',emerald:'forest'};var pal=localStorage.getItem('jm_web_palette');if(pal&&map[pal]){pal=map[pal];localStorage.setItem('jm_web_palette',pal)}if(pals.indexOf(pal)<0)pal='crimson';document.documentElement.setAttribute('data-palette',pal)}catch(e){}` }} />
         <script
           type="application/ld+json"
           nonce={nonce}
@@ -147,17 +146,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <BrandingProvider>
             {/* Desktop top navigation (Phase 5 §3): primary row + search action
                 + account/settings menu. Mobile keeps MobileBottomNav below. */}
-            <SiteHeader />
-            <SiteSecondaryNav />
             <PlayerProvider>
               {/* Route segments may suspend while their metadata/data resolves;
-                  the shell (player + dock + palette) stays mounted throughout. */}
-              <Suspense fallback={<RouteLoading label={t(locale, 'loading')} />}>
-                {children}
-              </Suspense>
-              <SiteFooter />
-              <PlayerDock />
-              <MobileBottomNav />
+                  the shell (sidebar + topbar + player + dock) stays mounted. */}
+              <KanzheShell>
+                <Suspense fallback={<RouteLoading label={t(locale, 'loading')} />}>
+                  {children}
+                </Suspense>
+              </KanzheShell>
               <IosInstallBanner />
               <CommandPalette />
               {/* Listens for the API's SSE stream so a crawl that just landed is

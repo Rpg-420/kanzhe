@@ -4,8 +4,8 @@
  * everyone sees the same queue, anyone adds, host/adder advances. */
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import Link from 'next/link';
-import { btnSolid, btnGhost as btnGhostToken, field, headerRow as headerRowToken, pageWrap, sectionTitle, surface, listRow } from '@jamiomusic/ui';
-import { formatDuration, mergeRoomMessages, ROOM_REACTIONS, roomReactionByEmoji, type RoomReactionId } from '@jamiomusic/core';
+import { btnSolid, btnGhost as btnGhostToken, field, headerRow as headerRowToken, pageWrap, sectionTitle, surface, listRow } from '@kanzhe/ui';
+import { formatDuration, mergeRoomMessages, ROOM_REACTIONS, roomReactionByEmoji, type RoomReactionId } from '@kanzhe/core';
 import { usePlayer, usePlayerPosition, type PlayerTrack } from '../player';
 import { LocaleToggle, useLocale } from '../i18n';
 import { ResourceMessage } from '../resource-state';
@@ -43,7 +43,7 @@ interface RoomState {
 
 /**
  * Chat reactions: the catalogue (wire emoji + order) is shared with mobile via
- * `@jamiomusic/core`. The emoji strings are the wire values sent to the server
+ * `@kanzhe/core`. The emoji strings are the wire values sent to the server
  * (the room echoes them back and shows them in the pills), so they must stay
  * as-is; the button itself renders the matching stroked SVG icon.
  */

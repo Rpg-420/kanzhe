@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from
 import { useSleepTimer } from './sleep-timer';
 
 export { useSleepTimer };
-import { parseLrc, type LrcLine } from '@jamiomusic/core';
+import { parseLrc, type LrcLine } from '@kanzhe/core';
 import { api } from './api';
 
 /** Lyrics for the current track plus the parsed cue list (memoised on raw text). */

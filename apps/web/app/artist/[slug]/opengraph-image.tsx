@@ -152,7 +152,7 @@ const shell: React.CSSProperties = {
 function Brand() {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
-      <span style={{ width: 44, height: 44, borderRadius: 12, background: '#19c6a6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, color: '#04211d', fontWeight: 700 }}>♪</span>
+      <span style={{ width: 44, height: 44, borderRadius: 12, background: '#19c6a6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, color: '#04211d', fontWeight: 700 }}>ک</span>
       <span style={{ fontSize: 24, color: '#8fe3d0' }}>رادیو کانژه</span>
     </div>
   );
@@ -163,7 +163,7 @@ function GenericCard() {
   return (
     <div style={{ ...shell, justifyContent: 'center' }}>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
-        <span style={{ width: 120, height: 120, borderRadius: 60, background: 'linear-gradient(160deg, #19c6a6 0%, #0e6b58 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 60, color: '#04211d' }}>♪</span>
+        <span style={{ width: 120, height: 120, borderRadius: 60, background: 'linear-gradient(160deg, #19c6a6 0%, #0e6b58 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 60, color: '#04211d' }}>ک</span>
         <div style={{ fontSize: 56, fontWeight: 700 }}>رادیو کانژه</div>
         <div style={{ fontSize: 28, color: '#a9d8cb' }}>هنرمند پیدا نشد</div>
       </div>
@@ -193,7 +193,7 @@ function ArtistCard({ data, avatar }: { data: ArtistShareData; avatar: string | 
         // eslint-disable-next-line @next/next/no-img-element
         <img src={avatar} width={340} height={340} alt="" style={{ borderRadius: 170, objectFit: 'cover', boxShadow: '0 24px 60px rgba(0,0,0,0.45)' }} />
       ) : (
-        <div style={{ width: 340, height: 340, borderRadius: 170, background: 'linear-gradient(160deg, #19c6a6 0%, #0e6b58 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 120, color: '#04211d' }}>♪</div>
+        <div style={{ width: 340, height: 340, borderRadius: 170, background: 'linear-gradient(160deg, #19c6a6 0%, #0e6b58 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 120, color: '#04211d' }}>ک</div>
       )}
     </div>
   );

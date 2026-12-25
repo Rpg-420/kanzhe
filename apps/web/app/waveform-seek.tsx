@@ -14,7 +14,7 @@
  * all that is left - a missing waveform is not an error worth a message.
  */
 import { useEffect, useRef, useState } from 'react';
-import { WAVEFORM_MIN_BAR_HEIGHT, waveformColumns } from '@jamiomusic/core';
+import { WAVEFORM_MIN_BAR_HEIGHT, waveformColumns } from '@kanzhe/core';
 import { usePlayer, usePlayerPosition } from './player';
 import { useWaveform } from './waveform-cache';
 

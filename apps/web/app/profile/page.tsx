@@ -3,7 +3,7 @@
 /** Public profile & insights - family profiles, follows, release radar, all from real tables. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { formatDuration, type Track } from '@jamiomusic/core';
+import { formatDuration, type Track } from '@kanzhe/core';
 import {
   Button,
   Card,
@@ -13,7 +13,7 @@ import {
   field,
   listRow,
   mutedText,
-} from '@jamiomusic/ui';
+} from '@kanzhe/ui';
 import Image from 'next/image';
 import { LocaleToggle, useLocale } from '../i18n';
 import { EqualizerBars, IconBell, IconCheck, IconDownload, IconMedal, IconPin, IconPlay, IconStar } from '../components/Icons';
@@ -22,7 +22,7 @@ import { api } from '../api';
 import { clearPrivateServiceWorkerCaches } from '../sw-client';
 import { openAuthHome, storageGet, storageRemove, storageSet } from '../storage';
 import { ExportCard } from './export-card';
-import type { SavedAudio } from '../offline-audio';
+import { reconcileAudio, savedAudio, type SavedAudio } from '../offline-audio';
 import { LastfmCard } from './lastfm-card';
 
 type Profile = {
@@ -231,17 +231,19 @@ export default function ProfilePage() {
    *  (another surface may have pinned something while we were away). */
   useEffect(() => {
     const readPins = () => {
-      try {
-        const raw = storageGet('jm_pins');
-        const parsed: unknown = raw ? JSON.parse(raw) : [];
-        setPins(Array.isArray(parsed) ? (parsed as OfflinePin[]) : []);
-      } catch {
-        setPins([]);
-      }
+      const stored = savedAudio();
+      setPins(stored);
+      // Reconcile against the real media cache so an evicted download does not
+      // stay listed as saved; the worker event keeps other tabs in sync.
+      void reconcileAudio().then(setPins).catch(() => {});
     };
     readPins();
     window.addEventListener('focus', readPins);
-    return () => window.removeEventListener('focus', readPins);
+    window.addEventListener('jm-pins-changed', readPins);
+    return () => {
+      window.removeEventListener('focus', readPins);
+      window.removeEventListener('jm-pins-changed', readPins);
+    };
   }, []);
 
   /** Drop a pin from the cache and the list. The player page keeps its own copy
@@ -255,6 +257,7 @@ export default function ProfilePage() {
       /* storage blocked - the cache entry is still dropped below */
     }
     navigator.serviceWorker?.controller?.postMessage({ type: 'jm-unpin', url });
+    window.dispatchEvent(new Event('jm-pins-changed'));
   };
 
   const unfollow = async (id: string) => {

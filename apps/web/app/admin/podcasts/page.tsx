@@ -9,7 +9,7 @@
  * sends only an id, and the API refuses any id that is not a real Track.
  */
 import { useState, type FormEvent } from 'react';
-import { formatDuration } from '@jamiomusic/core';
+import { formatDuration } from '@kanzhe/core';
 import { useResource } from '../../use-resource';
 import { useLocale } from '../../i18n';
 import { ResourceMessage } from '../../resource-state';

@@ -12,7 +12,7 @@ const nextConfig = {
   // output under e.g. standalone/Desktop/mymusic, which the image cannot use.
   outputFileTracingRoot: path.join(here, '../..'),
   // Workspace packages ship TS source; let Next compile them.
-  transpilePackages: ['@jamiomusic/core', '@jamiomusic/ui'],
+  transpilePackages: ['@kanzhe/core', '@kanzhe/ui'],
   /**
    * Covers come from wherever a track was ingested: the API's own proxy paths
    * for local media, and arbitrary CDNs (Apple's mzstatic, ytimg, ...) for
@@ -36,6 +36,14 @@ const nextConfig = {
   async rewrites() {
     const target = process.env.API_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:4001';
     return [{ source: '/api/:path*', destination: `${target.replace(/\/+$/, '')}/api/:path*` }];
+  },
+  /**
+   * Old links and bookmarks to /library: the live shell calls it «کتابخانه من»
+   * and opens it at /profile. A config-level redirect answers 307 before the
+   * page shell streams, which a page-level redirect() could not guarantee.
+   */
+  async redirects() {
+    return [{ source: '/library', destination: '/profile', permanent: false }];
   },
   webpack: (config, { dev }) => {
     if (dev) {

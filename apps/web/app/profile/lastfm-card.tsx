@@ -15,7 +15,7 @@
  * exactly why it refused (503 = not configured, 502 = Last.fm rejected us).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Card, SectionTitle, mutedText } from '@jamiomusic/ui';
+import { Button, Card, SectionTitle, mutedText } from '@kanzhe/ui';
 import { api } from '../api';
 import { useLocale } from '../i18n';
 

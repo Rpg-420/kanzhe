@@ -5,7 +5,7 @@ import { lyricsPatch } from './track-edit-patch';
 import { useLocale } from '../i18n';
 import { api } from '../api';
 import { IconCheck, IconClock } from '../components/Icons';
-import { btnSolid, btnGhost as btnGhostToken, field } from '@jamiomusic/ui';
+import { btnSolid, btnGhost as btnGhostToken, field } from '@kanzhe/ui';
 
 interface T {
   id: string;

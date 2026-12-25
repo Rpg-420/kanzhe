@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import Link from 'next/link';
-import { formatDuration } from '@jamiomusic/core';
+import { formatDuration } from '@kanzhe/core';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';

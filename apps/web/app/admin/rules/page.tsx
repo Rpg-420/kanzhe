@@ -14,7 +14,7 @@
  */
 import { useCallback, useState } from 'react';
 import Link from 'next/link';
-import { localeTag } from '@jamiomusic/core';
+import { localeTag } from '@kanzhe/core';
 import { useLocale } from '../../i18n';
 import { relativeTime } from '../../relative-time';
 import { useResource } from '../../use-resource';

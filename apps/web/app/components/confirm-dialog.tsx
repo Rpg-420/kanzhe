@@ -10,7 +10,7 @@
  * control flow.
  */
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { btnGhost, btnSolid, surface } from '@jamiomusic/ui';
+import { btnGhost, btnSolid, surface } from '@kanzhe/ui';
 import { useLocale } from '../i18n';
 import { useDialog } from '../use-dialog';
 

@@ -10,7 +10,7 @@
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { useLocale } from './i18n';
-import { btnSolid, btnGhost as btnGhostToken, pageWrap } from '@jamiomusic/ui';
+import { btnSolid, btnGhost as btnGhostToken, pageWrap } from '@kanzhe/ui';
 
 export function RouteErrorView({ error, reset }: {
   error: Error & { digest?: string };

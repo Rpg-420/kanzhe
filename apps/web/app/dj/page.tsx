@@ -84,7 +84,7 @@ export default function DjPage() {
   return (
     <main id="main" className="jm-page">
       <div className="jm-page-actions" style={{ justifyContent: 'space-between' }}>
-        <h1 className="jm-page-title">حالت DJ (آزمایشی)</h1>
+        <h1 className="jm-page-title">حالت دی‌جی (آزمایشی)</h1>
         <Link href="/" className="jm-ctl">بازگشت به پلیر</Link>
       </div>
       <p style={{ color: 'var(--muted)' }}>دو دک پخش هم‌زمان، کراس‌فیدر، کیوپوینت، لوپ A–B و تنظیم تمپو برای میکس دستی.</p>

@@ -1,5 +1,5 @@
 import { cookies } from 'next/headers';
-import { LOCALE_COOKIE, resolveLocale, t } from '@jamiomusic/core';
+import { LOCALE_COOKIE, resolveLocale, t } from '@kanzhe/core';
 import { RouteLoading } from '../components/RouteLoading';
 
 export default async function PodcastsLoading() {

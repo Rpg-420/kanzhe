@@ -116,7 +116,7 @@ export default function AdminSettingsPage() {
           versionCode: 1,
           versionName: '1.0.0',
           minSupportedVersionCode: 1,
-          downloadUrl: 'https://kanzhe.ir/downloads/jamio-mobile.apk',
+          downloadUrl: 'https://kanzhe.ir/downloads/kanzhe-mobile.apk',
           releaseNotes: '',
         },
       );

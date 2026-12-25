@@ -25,7 +25,7 @@ import {
   type Locale,
   type MessageKey,
   type MessageParams,
-} from '@jamiomusic/core';
+} from '@kanzhe/core';
 
 interface LocaleCtxValue {
   locale: Locale;

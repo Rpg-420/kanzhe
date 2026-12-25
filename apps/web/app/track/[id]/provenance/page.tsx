@@ -4,7 +4,7 @@ import { useParams } from 'next/navigation';
 import { useResource } from '../../../use-resource';
 import { ResourceMessage } from '../../../resource-state';
 import { useLocale } from '../../../i18n';
-import { formatJalali } from '@jamiomusic/core';
+import { formatJalali } from '@kanzhe/core';
 interface P { track:{id:string;title:string;artist:string;album:string|null}; source:{name:string;externalId:string|null;originalUrl:string|null;streamUrl:string}; quality:{declaredBitrate:number;duration:number;measured:boolean;lastProbedAt:string|null}; metadata:{releaseYear:number|null;genre:string|null;isrc:string|null}; archive:{archived:boolean;media:{sha256:string;sizeBytes:number;mimeType:string;ext:string;replicas:Array<{backend:string;status:string;verifiedAt:string|null}>}|null;cover:{archived:boolean};lyrics:{synced:boolean;characters:number}}; timestamps:{createdAt:string}; integrity:{note:string} }
 const card: React.CSSProperties = { padding:16, borderRadius:16, border:'1px solid var(--border)', background:'var(--surface, var(--card))', marginTop:14 };
 const row: React.CSSProperties = { display:'flex', justifyContent:'space-between', gap:12, padding:'7px 0', borderBottom:'1px solid var(--border)', fontSize:14 };

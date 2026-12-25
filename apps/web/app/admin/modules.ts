@@ -1,4 +1,4 @@
-import type { MessageKey } from '@jamiomusic/core';
+import type { MessageKey } from '@kanzhe/core';
 
 /**
  * Admin module registry — the single source of truth for the /admin sidebar.

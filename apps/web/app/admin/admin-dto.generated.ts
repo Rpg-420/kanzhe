@@ -40,6 +40,7 @@ export interface AdminTrackDto {
   musicalKey: string | null;
   energy: number | null;
   audioCheckedAt: string | null;
+  archiveSkippedAt: string | null;
   waveform: unknown | null;
   searchText: string | null;
   searchFold: string | null;

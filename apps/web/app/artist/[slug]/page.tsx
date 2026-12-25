@@ -9,8 +9,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { formatDuration, type Track } from '@jamiomusic/core';
-import { btnSolid, btnGhost as btnGhostToken, surface } from '@jamiomusic/ui';
+import { formatDuration, type Track } from '@kanzhe/core';
+import { btnSolid, btnGhost as btnGhostToken, surface } from '@kanzhe/ui';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { usePlayer } from '../../player';
 import { ResourceMessage } from '../../resource-state';

@@ -3,7 +3,7 @@
  * so it can be used both from `loading.tsx` files and from a Suspense fallback
  * in the root layout, with the label supplied by the caller's locale.
  */
-import { mutedText, pageWrap, surface } from '@jamiomusic/ui';
+import { mutedText, pageWrap, surface } from '@kanzhe/ui';
 
 export function RouteLoading({ label, landmark = true }: { label: string; landmark?: boolean }) {
   const body = (

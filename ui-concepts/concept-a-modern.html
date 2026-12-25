@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>طرح A — کانژه مدرن (وب + موبایل)</title>
+<style>
+  :root{ --bg:#0b0d10; --fg:#f2f4f8; --muted:#aeb7c2; --accent:#1db9a3; --accent-text:#7ee8d8; --accent-soft:rgba(29,185,163,.16); --card:#14171c; --border:#23282f; --on-accent:#04211d; --font:'Vazirmatn','Tahoma',sans-serif; }
+  *{box-sizing:border-box} html,body{margin:0} body{background:var(--bg);color:var(--fg);font-family:var(--font)}
+  button{font:inherit;min-height:44px;min-width:44px;cursor:pointer}
+  .topbar{position:sticky;top:0;z-index:20;display:flex;gap:16px;align-items:center;padding:12px 20px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--border)}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:900;font-size:20px}
+  .mark{width:40px;height:40px;border-radius:12px;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-weight:900}
+  .search{flex:1;display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--border);border-radius:999px;padding:0 16px;min-height:44px}
+  .search input{flex:1;background:transparent;border:0;outline:0;color:var(--fg);font:inherit}
+  .nav{display:flex;gap:8px}
+  .nav a{padding:10px 14px;border-radius:999px;color:var(--muted);text-decoration:none;font-weight:700}
+  .nav a.on{background:var(--accent-soft);color:var(--accent-text)}
+  .wrap{max-width:1180px;margin:auto;padding:20px}
+  .hero{display:grid;grid-template-columns:1.35fr .85fr;gap:20px;align-items:stretch;margin-bottom:24px}
+  .hero-main{border-radius:20px;padding:28px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 24%,var(--card)),var(--card));border:1px solid var(--accent-soft)}
+  .hero-main h1{margin:8px 0;font-size:34px;line-height:1.35}
+  .hero-main p{color:var(--muted);line-height:1.9;margin:0}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  .chip{padding:8px 12px;border-radius:999px;border:1px solid var(--border);background:var(--bg);min-height:44px}
+  .chip.on{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:900}
+  .now{border-radius:20px;background:var(--card);border:1px solid var(--accent-soft);padding:20px}
+  .cover{aspect-ratio:1;border-radius:16px;background:radial-gradient(circle at 30% 20%,var(--accent),#123a36 58%,#0b0d10);display:grid;place-items:center;font-size:56px;margin-bottom:14px}
+  .bar{height:6px;border-radius:99px;background:var(--border);overflow:hidden;margin:14px 0 8px}
+  .bar i{display:block;height:100%;width:38%;background:var(--accent)}
+  .controls{display:flex;gap:10px;justify-content:center;align-items:center;margin-top:10px}
+  .play{width:56px;height:56px;border-radius:50%;border:0;background:var(--accent);color:var(--on-accent);font-size:22px}
+  .ghost{border:1px solid var(--border);background:var(--bg);color:var(--fg);border-radius:50%}
+  h2{margin:28px 0 12px;font-size:22px}
+  .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:14px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:12px}
+  .thumb{aspect-ratio:1;border-radius:12px;background:linear-gradient(145deg,#22303a,#101820);display:grid;place-items:center;font-size:34px;margin-bottom:10px}
+  .card b{display:block;margin-bottom:4px}
+  .card span{color:var(--muted);font-size:13px}
+  .row{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:12px;margin-bottom:10px}
+  .row .thumb{width:56px;height:56px;aspect-ratio:auto;margin:0;flex:none}
+  .row .meta{flex:1;min-width:0}
+  .row .meta small{color:var(--muted);display:block}
+  .phones{display:flex;gap:20px;flex-wrap:wrap;margin-top:8px}
+  .phone{width:300px;border:1px solid var(--border);border-radius:28px;background:var(--bg);padding:14px;overflow:hidden}
+  .phone .status{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:14px}
+  .phone h3{margin:4px 0 12px}
+  .mini{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center}
+  .mini div{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px 4px;font-size:12px}
+  .tabbar{display:flex;justify-content:space-around;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;text-align:center}
+  .tabbar b{color:var(--accent-text)}
+  .playerbar{margin-top:14px;background:var(--accent-soft);border:1px solid var(--accent-soft);border-radius:16px;padding:12px;display:flex;gap:10px;align-items:center}
+  @media(max-width:760px){.hero{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,1fr)}.nav{display:none}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="mark">ک</span> کانژه</div>
+  <label class="search"><span aria-hidden="true">⌕</span><input placeholder="جست‌وجوی آهنگ، هنرمند یا پلی‌لیست"></label>
+  <nav class="nav"><a class="on" href="#">خانه</a><a href="#">پلی‌لیست‌ها</a><a href="#">رادیو</a><a href="#">آفلاین</a></nav>
+</header>
+<main class="wrap">
+  <section class="hero">
+    <div class="hero-main">
+      <small style="color:var(--accent-text);font-weight:800">پیشنهاد امروز برای تو</small>
+      <h1>موسیقی واقعی، بدون محدودیت</h1>
+      <p>دسترسی سریع به جدیدترین آهنگ‌های فارسی و بین‌المللی، پلی‌لیست‌های شخصی و رادیوی هوشمند کانژه؛ روی موبایل و وب، در کمتر از چند ثانیه.</p>
+      <div class="chips"><button class="chip on">همه</button><button class="chip">پاپ فارسی</button><button class="chip">رپ</button><button class="chip">رادیو هوشمند</button><button class="chip">آفلاین</button></div>
+    </div>
+    <aside class="now" aria-label="در حال پخش">
+      <div class="cover" aria-hidden="true">♪</div>
+      <b>نام آهنگ نمونه</b><div style="color:var(--muted)">هنرمند نمونه</div>
+      <div class="bar" role="progressbar" aria-label="پیشرفت پخش"><i></i></div>
+      <div style="display:flex;justify-content:space-between;color:var(--muted);font-size:12px"><span>۰۱:۰۲</span><span>۰۳:۲۴</span></div>
+      <div class="controls"><button class="ghost" aria-label="قبلی">⏮</button><button class="play" aria-label="پخش یا توقف">▶</button><button class="ghost" aria-label="بعدی">⏭</button></div>
+    </aside>
+  </section>
+  <h2>تازه‌های امروز</h2>
+  <section class="grid">
+    <article class="card"><div class="thumb">♪</div><b>آهنگ نمونه یک</b><span>هنرمند نمونه</span></article>
+    <article class="card"><div class="thumb">♪</div><b>آهنگ نمونه دو</b><span>هنرمند نمونه</span></article>
+    <article class="card"><div class="thumb">♪</div><b>آهنگ نمونه سه</b><span>هنرمند نمونه</span></article>
+    <article class="card"><div class="thumb">♪</div><b>آهنگ نمونه چهار</b><span>هنرمند نمونه</span></article>
+    <article class="card"><div class="thumb">♪</div><b>آهنگ نمونه پنج</b><span>هنرمند نمونه</span></article>
+  </section>
+  <h2>صف پخش</h2>
+  <section>
+    <div class="row"><div class="thumb">♪</div><div class="meta"><b>ردیف اول صف</b><small>هنرمند نمونه • ۰۳:۱۲</small></div><button aria-label="پخش ردیف اول">▶</button></div>
+    <div class="row"><div class="thumb">♪</div><div class="meta"><b>ردیف دوم صف</b><small>هنرمند نمونه • ۰۲:۴۸</small></div><button aria-label="پخش ردیف دوم">▶</button></div>
+    <div class="row"><div class="thumb">♪</div><div class="meta"><b>ردیف سوم صف</b><small>هنرمند نمونه • ۰۴:۰۵</small></div><button aria-label="پخش ردیف سوم">▶</button></div>
+  </section>
+  <h2>همین طرح روی موبایل</h2>
+  <section class="phones">
+    <article class="phone">
+      <div class="status"><span>۹:۴۱</span><span>کانژه</span></div>
+      <h3>سلام، امروز چی گوش می‌دی؟</h3>
+      <label class="search"><span aria-hidden="true">⌕</span><input placeholder="جست‌وجو"></label>
+      <div class="mini" style="margin-top:14px"><div>پاپ</div><div>رپ</div><div>رادیو</div><div>آفلاین</div></div>
+      <div class="playerbar"><b style="flex:1">در حال پخش: نمونه</b><span>▶</span></div>
+      <nav class="tabbar"><span><b>خانه</b></span><span>جست‌وجو</span><span>کتابخانه</span><span>پروفایل</span></nav>
+    </article>
+    <article class="phone">
+      <div class="status"><span>۹:۴۱</span><span>پخش</span></div>
+      <div class="cover">♪</div><b>نام آهنگ نمونه</b><div style="color:var(--muted)">هنرمند نمونه</div>
+      <div class="bar"><i></i></div>
+      <div class="controls"><button class="ghost" aria-label="قبلی">⏮</button><button class="play" aria-label="پخش یا توقف">▶</button><button class="ghost" aria-label="بعدی">⏭</button></div>
+      <nav class="tabbar"><span>خانه</span><span>صف</span><span><b>پخش</b></span><span>تنظیمات</span></nav>
+    </article>
+  </section>
+</main>
+</body>
+</html>

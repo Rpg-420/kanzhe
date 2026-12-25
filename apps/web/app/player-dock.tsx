@@ -1,392 +1,862 @@
 'use client';
 
 /**
- * Persistent transport bar - shown on every page that does not own a full player.
- *
- * It is the same three-zone player as the home bar: what is playing, the
- * transport with its seek and clocks, and the few actions worth a permanent
- * seat. The chevron collapses it to a compact bar (cover + transport), and the
- * queue drawer and the fullscreen player stay one click away.
- *
- * The clocks and the seek bar are separate components on purpose: the playhead
- * ticks four times a second and must not re-render the bar or its buttons.
+ * Kanzhe Pro bottom player, end drawer (lyrics & queue), mini restore FAB and
+ * the add-to-playlist modal. Mirrors the concept's markup and behaviours, wired
+ * to the real shared player, likes, quality ladder and playlists API.
  */
-import { useEffect, useRef, useState } from 'react';
-import Image from 'next/image';
-import { usePathname } from 'next/navigation';
-import { usePlayer } from './player';
-import { WaveformSeekBar } from './waveform-seek';
-import { useLocale } from './i18n';
-import { RadioButton } from './radio-button';
-import { accentVars, useCoverAccent } from './cover-color';
-import { SeekClock } from './components/SeekClock';
-import { useDialog } from './use-dialog';
-import {
-  IconChevronDown,
-  IconChevronUp,
-  IconClose,
-  IconInfinity,
-  IconList,
-  IconMaximize,
-  IconNext,
-  IconPause,
-  IconPlay,
-  IconPrev,
-  IconRepeat,
-  IconShuffle,
-} from './components/Icons';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from './api';
+import { openAuthModal, storageGet } from './storage';
+import { useLyrics, useSleepRemaining } from './player-hooks';
+import { useSleepTimer } from './sleep-timer';
+import { usePlayer, usePlayerPosition, type PlayerTrack } from './player';
+import { Cover } from './components/kanzhe-cover';
+import { faDigits, fmtTime, durFa, readPlayerMode, showToast, totalMinutes } from './components/kanzhe-ui';
 
-export function PlayerDock() {
-  const pathname = usePathname() ?? '/';
-  const {
-    current,
-    queue,
-    state,
-    notice,
-    error,
-    playTrack,
-    endlessRadio,
-    setEndlessRadio,
-    toggle,
-    pause,
-    next,
-    prev,
-    playAt,
-    removeFromQueue,
-    setShuffle,
-    setRepeat,
-    preparingStream,
-  } = usePlayer();
-  const { t, locale, num } = useLocale();
-  // In an RTL page the row is mirrored, so the arrows must mirror with it: the
-  // button on the left advances (left-pointing glyph), the one on the right goes
-  // back (right-pointing glyph) - the same pairing the mobile player uses.
-  const rtl = locale === 'fa';
-  const [mini, setMini] = useState(false);
-  // Dismissible: a transport bar that cannot be closed is a permanent banner.
-  const [hidden, setHidden] = useState(false);
-  useEffect(() => { setHidden(false); }, [current?.id]);
-  const [showQueue, setShowQueue] = useState(false);
-  const [showFullscreen, setShowFullscreen] = useState(false);
-  const queueRef = useRef<HTMLDivElement>(null);
-  const fullscreenRef = useRef<HTMLDivElement>(null);
-  // Called before the early return below: hooks cannot follow a bail-out.
-  const accent = useCoverAccent(current?.coverUrl ?? null);
-  useDialog(queueRef, showQueue, () => setShowQueue(false));
-  useDialog(fullscreenRef, showFullscreen, () => setShowFullscreen(false));
+interface Variant {
+  id: string;
+  bitrate: number;
+}
 
-  const collapseLabel = t('dockCollapse');
-  const expandLabel = t('dockExpand');
+interface SidePlaylist {
+  id: string;
+  title: string;
+  coverUrl?: string | null;
+  trackCount?: number;
+  _count?: { items?: number };
+}
 
-  // Home already renders the full player; the room page renders its own transport.
-  // The admin panel is a workspace, not a listening surface: the dock stole a
-  // strip of every screen, and its waveform fetch was rate-limited (429) while
-  // an operator was reading a table.
-  if (!current || hidden || pathname === '/' || pathname.startsWith('/room') || pathname.startsWith('/admin')) return null;
+function syncAppClasses(drawerOpen: boolean, hidden: boolean) {
+  const app = document.getElementById('kz-app');
+  if (!app) return;
+  app.classList.toggle('drawer-closed', !drawerOpen);
+  app.classList.toggle('player-hidden', hidden);
+}
 
-  const busy = preparingStream && state.playing;
-  const playLabel = busy ? t('preparingStream') : state.playing ? t('pause') : t('play');
-  const repeatLabel = state.repeat === 'one' ? t('repeatOne') : state.repeat === 'all' ? t('repeatAll') : t('repeatAction');
+/* ── Seek row (subscribes to the 4×/s playhead on its own) ─────────────── */
+function SeekRow({ duration, onSeek }: { duration: number; onSeek: (seconds: number) => void }) {
+  const position = usePlayerPosition();
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const [drag, setDrag] = useState<number | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+
+  const ratioAt = (clientX: number): number => {
+    const rect = barRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return 0;
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  };
+
+  const currentRatio = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
+  const shownRatio = drag ?? currentRatio;
+  const pct = shownRatio * 100;
+  const elapsed = drag !== null ? drag * duration : position;
+
+  return (
+    <div className="p-seek">
+      <span className="tnum">{fmtTime(elapsed)}</span>
+      <div
+        ref={barRef}
+        className={`p-bar${drag !== null ? ' dragging' : ''}`}
+        role="slider"
+        aria-label="جلو یا عقب بردن آهنگ"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(pct)}
+        tabIndex={0}
+        onPointerDown={(e) => {
+          if (duration <= 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const r = ratioAt(e.clientX);
+          setDrag(r);
+          setHover(r);
+        }}
+        onPointerMove={(e) => {
+          if (duration <= 0) return;
+          const r = ratioAt(e.clientX);
+          setHover(r);
+          if (drag !== null) setDrag(r);
+        }}
+        onPointerUp={(e) => {
+          if (drag === null) return;
+          const r = ratioAt(e.clientX);
+          setDrag(null);
+          onSeek(r * duration);
+        }}
+        onPointerCancel={() => setDrag(null)}
+        onPointerLeave={() => { if (drag === null) setHover(null); }}
+        onKeyDown={(e) => {
+          if (duration <= 0) return;
+          if (e.key === 'ArrowLeft') { e.preventDefault(); onSeek(Math.max(0, position - 5)); }
+          if (e.key === 'ArrowRight') { e.preventDefault(); onSeek(Math.min(duration, position + 5)); }
+        }}
+      >
+        {hover !== null && duration > 0 && (
+          <span className="p-hover-tip tnum" style={{ insetInlineStart: `${hover * 100}%` }}>
+            {fmtTime(hover * duration)}
+          </span>
+        )}
+        <div className="p-track">
+          <span className="p-buf" style={{ width: 0 }} />
+          <i style={{ width: `${pct}%` }} />
+          <span className="p-thumb" style={{ insetInlineStart: `${pct}%` }} />
+        </div>
+      </div>
+      <span className="tnum">{fmtTime(duration)}</span>
+    </div>
+  );
+}
+
+/* ── Mobile hairline progress ───────────────────────────────────────────── */
+function MobileProgress({ duration }: { duration: number }) {
+  const position = usePlayerPosition();
+  const pct = duration > 0 ? Math.max(0, Math.min(100, (position / duration) * 100)) : 0;
+  return (
+    <div className="p-mobile-prog" aria-hidden="true">
+      <i style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+/* ── Lyrics list inside the drawer ──────────────────────────────────────── */
+function DrawerLyrics({
+  track,
+  lyrics,
+  sync,
+  onSeek,
+}: {
+  track: PlayerTrack;
+  lyrics: string | null;
+  sync: Array<{ at: number; text: string }>;
+  onSeek: (seconds: number) => void;
+}) {
+  const position = usePlayerPosition();
+  const synced = sync.length > 0 && sync.some((l) => l.at > 0);
+  let activeIdx = -1;
+  if (synced) {
+    for (let i = 0; i < sync.length; i++) {
+      if (sync[i].at <= position + 0.2) activeIdx = i;
+    }
+  }
+  const plainLines = useMemo(() => {
+    if (sync.length > 0) return sync;
+    if (!lyrics) return [];
+    return lyrics
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\[[^\]]*\]/g, '').trim())
+      .filter(Boolean)
+      .map((text) => ({ at: -1, text }));
+  }, [sync, lyrics]);
+
+  if (plainLines.length === 0) {
+    return (
+      <>
+        <div className="queue-summary">
+          <span>متن آهنگ · <b>{track.title}</b></span>
+        </div>
+        <div className="empty-state" style={{ padding: '22px 10px' }}>
+          <b>متنی برای این آهنگ ثبت نشده است.</b>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
-      {showQueue && (
-        <div ref={queueRef} tabIndex={-1} className="jm-glass-card" style={queueDrawerStyle} role="dialog" aria-label={t('queueTitle', { n: num(queue.length) })}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <strong style={{ fontSize: 14 }}>{t('queueTitle', { n: num(queue.length) })}</strong>
-            <button type="button" onClick={() => setShowQueue(false)} className="jm-tbtn" aria-label={t('close')}>
-              <IconClose size={15} />
-            </button>
-          </div>
-          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
-            {queue.map((item, idx) => {
-              const active = item.id === current.id;
-              return (
-                <li
-                  key={`${item.id}-${idx}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '6px 8px',
-                    borderRadius: 10,
-                    background: active ? 'color-mix(in srgb, var(--accent) 16%, transparent)' : 'transparent',
-                    border: active ? '1px solid var(--accent)' : '1px solid transparent',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => playAt(idx)}
-                    style={{ flex: 1, minWidth: 0, textAlign: 'start', background: 'none', border: 0, color: 'inherit', cursor: 'pointer', padding: 0 }}
-                  >
-                    <div style={{ fontSize: 13, fontWeight: active ? 700 : 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {item.title}
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>{item.artistName}</div>
-                  </button>
-                  {!active && (
-                    <button
-                      type="button"
-                      onClick={() => removeFromQueue(item.id)}
-                      className="jm-tbtn"
-                      aria-label={t('removeFromQueue')}
-                    >
-                      <IconClose size={13} />
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
-
-      {showFullscreen && (
-        <div
-          ref={fullscreenRef}
-          tabIndex={-1}
-          className="jm-fs"
-          style={{ ...accentVars(accent), accentColor: 'var(--jm-cover-accent, var(--accent))' }}
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('nowPlaying')}
-        >
-          <div className="jm-fs-bg" style={{ backgroundImage: `url(${current.coverUrl ?? '/icon.svg'})` }} aria-hidden="true" />
-
-          <header className="jm-fs-top">
-            <span className="jm-badge">{t('nowPlaying')}</span>
-            <button type="button" onClick={() => setShowFullscreen(false)} className="jm-tbtn" autoFocus aria-label={t('close')} title={t('close')}>
-              <IconChevronDown size={20} />
-            </button>
-          </header>
-
-          <div className="jm-fs-body">
-            <section className="jm-fs-stage">
-              <div className="jm-fs-art-wrap">
-                <span className="jm-fs-art-glow" aria-hidden="true" />
-                {/* Cover hosts are arbitrary; `unoptimized` keeps the original URL. */}
-                <Image src={current.coverUrl ?? '/icon.svg'} alt="" width={380} height={380} unoptimized className="jm-fs-art" />
-              </div>
-              <div className="jm-fs-meta">
-                <h2 className="jm-fs-title">{current.title || '–'}</h2>
-                <p className="jm-fs-artist">{current.artistName || '–'}</p>
-              </div>
-            </section>
-
-            <aside className="jm-fs-side">
-              <div className="jm-fs-tabs">
-                <button type="button" className="jm-fs-tab" aria-selected="true">{t('queueTitle', { n: num(queue.length) })}</button>
-              </div>
-              <div className="jm-fs-side-body">
-                <ul className="jm-exp-queue-list">
-                  {queue.map((item, idx) => (
-                    <li key={`${item.id}-${idx}`} className="jm-exp-queue-row" data-active={item.id === current.id ? 'true' : undefined}>
-                      <span className="jm-exp-queue-idx">{num(idx + 1)}</span>
-                      <div className="jm-exp-queue-main">
-                        <button type="button" onClick={() => playAt(idx)} className="jm-exp-queue-title-text">{item.title}</button>
-                        <div className="jm-exp-queue-sub">{item.artistName}</div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </aside>
-          </div>
-
-          <footer className="jm-fs-bottom">
-            <div className="jm-fs-seek">
-              <SeekClock max={current.duration || 100} which="elapsed" className="jm-fs-time" />
-              <WaveformSeekBar
-                trackId={current.id}
-                max={current.duration || 100}
-                label={t('seekPosition')}
-                height={26}
-                style={{ flex: 1, minWidth: 0, accentColor: 'var(--jm-cover-accent, var(--accent))' }}
-              />
-              <SeekClock max={current.duration || 100} which="total" className="jm-fs-time" />
-            </div>
-            <div className="jm-fs-transport">
-              <button onClick={() => setShuffle(!state.shuffle)} aria-pressed={state.shuffle} className="jm-tbtn" aria-label={t('shuffleAction')} title={t('shuffleAction')}>
-                <IconShuffle size={19} />
-              </button>
-              <button onClick={prev} className="jm-tbtn" aria-label={t('previousTrack')} title={t('previousTrack')}>
-                {rtl ? <IconNext size={22} /> : <IconPrev size={22} />}
-              </button>
-              <button onClick={toggle} className="jm-tbtn jm-tbtn-play" aria-label={playLabel} title={playLabel} aria-busy={busy}>
-                {state.playing ? <IconPause size={26} /> : <IconPlay size={26} />}
-              </button>
-              <button onClick={next} className="jm-tbtn" aria-label={t('nextTrack')} title={t('nextTrack')}>
-                {rtl ? <IconPrev size={22} /> : <IconNext size={22} />}
-              </button>
-              <button
-                onClick={() => setRepeat(state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off')}
-                aria-pressed={state.repeat !== 'off'}
-                className="jm-tbtn"
-                aria-label={repeatLabel}
-                title={repeatLabel}
-              >
-                <IconRepeat size={19} />
-              </button>
-            </div>
-          </footer>
-        </div>
-      )}
-
-      <div
-        className={mini ? 'jm-player jm-player-mini' : 'jm-player'}
-        style={accentVars(accent)}
-        role="region"
-        aria-label={t('dockLabel')}
-      >
-        {/* ── What is playing ─────────────────────────────────────────────── */}
-        <div className="jm-player-info">
-          <button
-            type="button"
-            onClick={() => setShowFullscreen(true)}
-            className="jm-player-open"
-            title={t('fullscreen')}
-            aria-label={t('fullscreen')}
-          >
-            {/* Cover hosts are arbitrary (API media table); `unoptimized` keeps the
-                original URL instead of routing it through Next's host allow-list. */}
-            <Image
-              src={current.coverUrl ?? '/icon.svg'}
-              alt=""
-              width={mini ? 40 : 52}
-              height={mini ? 40 : 52}
-              unoptimized
-              loading="lazy"
-              className="jm-player-cover"
-            />
-            <span className="jm-player-text">
-              <span className="jm-player-title">{current.title || '–'}</span>
-              <span className="jm-player-artist">
-                {busy ? `${current.artistName} · ${t('preparingStream')}` : current.artistName}
-              </span>
-            </span>
-          </button>
-        </div>
-
-        {/* ── Transport, with the seek directly under it ──────────────────── */}
-        <div className="jm-player-center">
-          <div className="jm-player-transport">
-            <button
-              onClick={() => setShuffle(!state.shuffle)}
-              aria-pressed={state.shuffle}
-              data-jm-action="shuffle"
-              className="jm-tbtn jm-tbtn-alt"
-              aria-label={t('shuffleAction')}
-              title={t('shuffleAction')}
-            >
-              <IconShuffle size={17} />
-            </button>
-            <button onClick={prev} data-jm-action="prev" className="jm-tbtn" aria-label={t('previousTrack')} title={t('previousTrack')}>
-              {rtl ? <IconNext size={19} /> : <IconPrev size={19} />}
-            </button>
-            <button
-              onClick={toggle}
-              data-jm-action="play-pause"
-              className="jm-tbtn jm-tbtn-play"
-              aria-label={playLabel}
-              title={playLabel}
-              aria-busy={busy}
-              style={busy ? { opacity: 0.75 } : undefined}
-            >
-              {state.playing ? <IconPause size={22} /> : <IconPlay size={22} />}
-            </button>
-            <button onClick={next} data-jm-action="next" className="jm-tbtn" aria-label={t('nextTrack')} title={t('nextTrack')}>
-              {rtl ? <IconPrev size={19} /> : <IconNext size={19} />}
-            </button>
-            <button
-              onClick={() => setRepeat(state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off')}
-              aria-pressed={state.repeat !== 'off'}
-              className="jm-tbtn jm-tbtn-alt"
-              aria-label={repeatLabel}
-              title={repeatLabel}
-            >
-              <IconRepeat size={17} />
-            </button>
-          </div>
-          <div className="jm-player-seek">
-            <SeekClock max={current.duration || 100} which="elapsed" />
-            <WaveformSeekBar
-              trackId={current.id}
-              max={current.duration || 100}
-              label={t('seekPosition')}
-              height={22}
-              style={{ flex: 1, minWidth: 0, accentColor: 'var(--jm-cover-accent, var(--accent))' }}
-            />
-            <SeekClock max={current.duration || 100} which="total" />
-          </div>
-        </div>
-
-        {/* ── The few actions worth a permanent seat ─────────────────────── */}
-        <div className="jm-player-side">
-          <button
-            type="button"
-            onClick={() => setShowQueue((v) => !v)}
-            aria-expanded={showQueue}
-            className="jm-tbtn"
-            aria-label={t('queueTitle', { n: num(queue.length) })}
-            title={t('queueTitle', { n: num(queue.length) })}
-          >
-            <IconList size={17} />
-          </button>
-          <RadioButton track={current} style={{ padding: '6px 10px', fontSize: 13, width: 'auto' }} />
-          <button
-            type="button"
-            onClick={() => setEndlessRadio(!endlessRadio)}
-            aria-pressed={endlessRadio}
-            className="jm-tbtn"
-            aria-label={t('endlessRadio')}
-            title={t('endlessRadio')}
-          >
-            <IconInfinity size={18} />
-          </button>
-          <button onClick={() => setShowFullscreen(true)} className="jm-tbtn" aria-label={t('fullscreen')} title={t('fullscreen')}>
-            <IconMaximize size={17} />
-          </button>
-          <button
-            type="button"
-            onClick={() => { pause(); setHidden(true); }}
-            className="jm-tbtn"
-            aria-label={t('close')}
-            title={t('close')}
-          >
-            <IconClose size={16} />
-          </button>
-          {/* The chevron toggles compact mode; transport stays in both states. */}
-          <button
-            onClick={() => setMini((v) => !v)}
-            className="jm-tbtn"
-            aria-label={mini ? expandLabel : collapseLabel}
-            title={mini ? expandLabel : collapseLabel}
-            aria-expanded={!mini}
-          >
-            {mini ? <IconChevronUp size={17} /> : <IconChevronDown size={17} />}
-          </button>
-        </div>
-
-        {notice && <div style={noticeStyle} role="status">{notice}</div>}
-        {error && current && (
-          <div style={{ ...noticeStyle, color: 'var(--danger-fg)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }} role="alert">
-            <span>{error}</span>
-            <button type="button" className="jm-ctl" onClick={() => playTrack(current)}>{t('retryAction')}</button>
-          </div>
-        )}
+      <div className="queue-summary">
+        <span>متن آهنگ · <b>{track.title}</b></span>
+        <span className="tnum">{fmtTime(position)} از {fmtTime(track.duration)}</span>
       </div>
+      {plainLines.map((line, i) => (
+        <button
+          key={`${i}-${line.at}`}
+          type="button"
+          className={`lyric-line${i === activeIdx ? ' active' : ''}`}
+          onClick={() => {
+            if (!synced || line.at < 0) return;
+            const target = line.at;
+            onSeek(target);
+          }}
+        >
+          {line.text}
+        </button>
+      ))}
     </>
   );
 }
 
-const noticeStyle: React.CSSProperties = { gridColumn: '1 / -1', color: 'var(--accent)', fontSize: 12 };
-const queueDrawerStyle: React.CSSProperties = {
-  position: 'fixed',
-  insetInlineEnd: 16,
-  bottom: 102,
-  width: 'min(360px, calc(100vw - 32px))',
-  zIndex: 60,
-  padding: 14,
-  borderRadius: 16,
-  boxShadow: 'var(--shadow-card)',
-};
+/* ── Main dock ──────────────────────────────────────────────────────────── */
+export function PlayerDock() {
+  const player = usePlayer();
+  const {
+    current,
+    queue,
+    state,
+    preparingStream,
+    playAt,
+    toggle,
+    next,
+    prev,
+    seek,
+    setShuffle,
+    setRepeat,
+    setQualityTier,
+    adaptiveQuality,
+    volume,
+    muted,
+    setVolume,
+    toggleMute,
+    error,
+    pause,
+  } = player;
+
+  const currentId = current?.id ?? null;
+  const { parsedLyrics, lyrics } = useLyrics(currentId);
+  const { sleepMinutes, setSleepMinutes, sleepEndsAt } = useSleepTimer(() => {
+    pause();
+    showToast('تایمر خواب تمام شد؛ پخش متوقف شد');
+  });
+  const sleepLeft = useSleepRemaining(sleepEndsAt);
+  const [sleepOpen, setSleepOpen] = useState(false);
+  const sleepBtnRef = useRef<HTMLButtonElement | null>(null);
+  const sleepPopRef = useRef<HTMLDivElement | null>(null);
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<'lyrics' | 'queue'>('lyrics');
+  const [dismissed, setDismissed] = useState(false);
+  const [pmode, setPmode] = useState<'pinned' | 'auto'>('pinned');
+
+  const [liked, setLiked] = useState(false);
+  const [authTick, setAuthTick] = useState(0);
+
+  const [variants, setVariants] = useState<Variant[]>([]);
+  const [tierIdx, setTierIdx] = useState<number | null>(null);
+
+  const [addOpen, setAddOpen] = useState(false);
+  const [addTarget, setAddTarget] = useState<PlayerTrack | null>(null);
+  const [addPlaylists, setAddPlaylists] = useState<SidePlaylist[]>([]);
+  const [addBusy, setAddBusy] = useState<string | null>(null);
+  const [newTitle, setNewTitle] = useState('');
+  const [addLoading, setAddLoading] = useState(false);
+
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+
+  // player mode from the shared setting
+  useEffect(() => {
+    const sync = () => setPmode(readPlayerMode());
+    sync();
+    window.addEventListener('jm-pmode-changed', sync);
+    return () => window.removeEventListener('jm-pmode-changed', sync);
+  }, []);
+
+  // dismiss resets when the track changes
+  useEffect(() => { setDismissed(false); }, [currentId]);
+
+  // auth changes re-check the like state
+  useEffect(() => {
+    const sync = () => setAuthTick((n) => n + 1);
+    window.addEventListener('jm-auth-changed', sync);
+    return () => window.removeEventListener('jm-auth-changed', sync);
+  }, []);
+
+  // apply classes to #kz-app
+  const hidden = !current || dismissed || (pmode === 'auto' && !state.playing);
+  useEffect(() => {
+    syncAppClasses(drawerOpen, hidden);
+  }, [drawerOpen, hidden, currentId]);
+  useEffect(() => {
+    return () => {
+      const app = document.getElementById('kz-app');
+      app?.classList.add('drawer-closed');
+      app?.classList.remove('player-hidden');
+    };
+  }, []);
+
+  // Escape closes overlays
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      if (sleepOpen) setSleepOpen(false);
+      else if (addOpen) setAddOpen(false);
+      else if (drawerOpen) setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [addOpen, drawerOpen, sleepOpen]);
+
+  // Sleep-timer popover closes on outside click.
+  useEffect(() => {
+    if (!sleepOpen) return;
+    const onDown = (ev: MouseEvent) => {
+      const target = ev.target as Node;
+      if (sleepPopRef.current?.contains(target) || sleepBtnRef.current?.contains(target)) return;
+      setSleepOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [sleepOpen]);
+
+  // like state
+  useEffect(() => {
+    if (!currentId || !storageGet('jm_token')) {
+      setLiked(false);
+      return;
+    }
+    let cancelled = false;
+    const pid = storageGet('jm_profile');
+    const path = pid ? `/profiles/${pid}/likes` : '/likes';
+    void api.get<{ tracks?: Array<{ id: string }> }>(path).then((res) => {
+      if (cancelled) return;
+      setLiked(Boolean(res.ok && (res.data?.tracks ?? []).some((t) => t.id === currentId)));
+    });
+    return () => { cancelled = true; };
+  }, [currentId, authTick]);
+
+  // quality ladder for the current track
+  useEffect(() => {
+    setTierIdx(null);
+    setQualityTier(null);
+    if (!currentId) {
+      setVariants([]);
+      return;
+    }
+    let cancelled = false;
+    void api.get<{ variants?: Variant[] }>(`/tracks/${currentId}/variants`).then((res) => {
+      if (!cancelled) setVariants(res.ok ? (res.data?.variants ?? []) : []);
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentId]);
+
+  const toggleLike = useCallback(async () => {
+    if (!current || !storageGet('jm_token')) {
+      openAuthModal();
+      return;
+    }
+    const nextLiked = !liked;
+    setLiked(nextLiked);
+    const pid = storageGet('jm_profile');
+    const res = pid
+      ? nextLiked
+        ? await api.put(`/profiles/${pid}/likes/${current.id}`)
+        : await api.del(`/profiles/${pid}/likes/${current.id}`)
+      : nextLiked
+        ? await api.post(`/tracks/${current.id}/like`)
+        : await api.del(`/tracks/${current.id}/like`);
+    if (!res.ok) {
+      setLiked(!nextLiked);
+      showToast(res.error || 'ثبت پسندیده انجام نشد');
+      return;
+    }
+    window.dispatchEvent(new Event('jm-likes-changed'));
+    showToast(nextLiked ? 'به آهنگ‌های پسندیده اضافه شد' : 'از آهنگ‌های پسندیده حذف شد');
+  }, [current, liked]);
+
+  const cycleQuality = () => {
+    if (variants.length === 0) {
+      showToast('برای این آهنگ کیفیت جایگزینی ثبت نشده است');
+      return;
+    }
+    const nextIdx = tierIdx === null ? 0 : tierIdx + 1 < variants.length ? tierIdx + 1 : null;
+    setTierIdx(nextIdx);
+    setQualityTier(nextIdx === null ? null : variants[nextIdx].id);
+  };
+
+  const qualityLabel = (() => {
+    const kbpsOf = (b: number) => {
+      const n = Number(b) || 0;
+      return Math.round(n > 999 ? n / 1000 : n);
+    };
+    if (tierIdx !== null && variants[tierIdx]) return `${faDigits(kbpsOf(variants[tierIdx].bitrate))} کیلوبیت`;
+    if (adaptiveQuality?.bitrate) return `${faDigits(kbpsOf(adaptiveQuality.bitrate))} کیلوبیت`;
+    if (current?.qualityBitrate) return `${faDigits(kbpsOf(current.qualityBitrate))} کیلوبیت`;
+    return 'کیفیت خودکار';
+  })();
+
+  const openDrawer = (tab: 'lyrics' | 'queue') => {
+    if (drawerOpen && drawerTab === tab) {
+      setDrawerOpen(false);
+      return;
+    }
+    setDrawerTab(tab);
+    setDrawerOpen(true);
+  };
+
+  const openAddModal = () => {
+    if (!current) return;
+    if (!storageGet('jm_token')) {
+      openAuthModal();
+      return;
+    }
+    setAddTarget(current);
+    setNewTitle('');
+    setAddOpen(true);
+    setAddLoading(true);
+    void api.get<{ playlists?: SidePlaylist[] }>('/playlists').then((res) => {
+      setAddPlaylists(res.ok ? (res.data?.playlists ?? []) : []);
+      setAddLoading(false);
+    });
+  };
+
+  const addToPlaylist = async (playlistId: string) => {
+    if (!addTarget) return;
+    setAddBusy(playlistId);
+    const res = await api.post(`/playlists/${playlistId}/items`, { trackId: addTarget.id });
+    setAddBusy(null);
+    if (!res.ok) {
+      showToast(res.error || 'افزودن به پلی‌لیست انجام نشد');
+      return;
+    }
+    window.dispatchEvent(new Event('jm-pl-changed'));
+    showToast(`«${addTarget.title}» به پلی‌لیست اضافه شد`);
+    setAddOpen(false);
+  };
+
+  const createAndAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addTarget) return;
+    const title = newTitle.trim();
+    if (!title) return;
+    setAddBusy('__new__');
+    const created = await api.post<{ playlist?: SidePlaylist }>('/playlists', { title });
+    if (!created.ok || !created.data?.playlist) {
+      setAddBusy(null);
+      showToast(created.error || 'ساخت پلی‌لیست انجام نشد');
+      return;
+    }
+    const id = created.data.playlist.id;
+    const added = await api.post(`/playlists/${id}/items`, { trackId: addTarget.id });
+    setAddBusy(null);
+    if (!added.ok) {
+      showToast(added.error || 'پلی‌لیست ساخته شد اما افزودن آهنگ انجام نشد');
+      return;
+    }
+    window.dispatchEvent(new Event('jm-pl-changed'));
+    showToast(`«${title}» ساخته شد و آهنگ به آن اضافه شد`);
+    setAddOpen(false);
+  };
+
+  const queueActiveIdx = current ? queue.findIndex((t) => t.id === current.id) : -1;
+  const queueMinutes = totalMinutes(queue);
+  const playing = state.playing;
+
+  // volume helpers
+  const volPct = Math.round((muted ? 0 : volume) * 100);
+  const volRef = useRef<HTMLDivElement | null>(null);
+  const volDragRef = useRef(false);
+  const volFromX = (clientX: number) => {
+    const rect = volRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const r = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    setVolume(r);
+  };
+
+  return (
+    <>
+      {/* ── End drawer: lyrics & queue ── */}
+      <aside className="drawer" id="playerDrawer" role="dialog" aria-label="متن آهنگ و صف پخش">
+        <div className="drawer-head">
+          <div className="drawer-tabs">
+            <button
+              type="button"
+              className={`drawer-tab${drawerTab === 'lyrics' ? ' active' : ''}`}
+              onClick={() => setDrawerTab('lyrics')}
+            >
+              متن آهنگ
+            </button>
+            <button
+              type="button"
+              className={`drawer-tab${drawerTab === 'queue' ? ' active' : ''}`}
+              onClick={() => setDrawerTab('queue')}
+            >
+              صف پخش
+            </button>
+          </div>
+          <button type="button" className="drawer-close" onClick={() => setDrawerOpen(false)} title="بستن" aria-label="بستن متن و صف پخش">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
+        </div>
+
+        <div className="drawer-now">
+          <div className="drawer-now-art">
+            <Cover src={current?.coverUrl} alt="" seed={current?.title ?? 'کانژه'} />
+          </div>
+          <div className="drawer-now-meta">
+            <b>{current?.title || 'ترکی برای پخش انتخاب نشده'}</b>
+            <small>{current ? current.artistName : 'از خانه یا کتابخانه یک آهنگ انتخاب کن'}</small>
+          </div>
+        </div>
+
+        <div className="drawer-scroll" id="drawerContent">
+          {!current ? (
+            <div className="empty-state" style={{ padding: '22px 10px' }}>
+              <b>هنوز آهنگی در حال پخش نیست.</b>
+            </div>
+          ) : drawerTab === 'lyrics' ? (
+            <DrawerLyrics
+              track={current}
+              lyrics={lyrics}
+              sync={parsedLyrics as Array<{ at: number; text: string }>}
+              onSeek={(s) => seek(s)}
+            />
+          ) : (
+            <>
+              <div className="queue-summary">
+                <span>صف پخش · <b className="tnum">{faDigits(queue.length)}</b> آهنگ · <span className="tnum">{durFa(queueMinutes)}</span></span>
+                <button
+                  type="button"
+                  className="back-link"
+                  style={{ minHeight: 28, paddingInline: 8, fontSize: 11 }}
+                  onClick={() => setShuffle(!state.shuffle)}
+                >
+                  {state.shuffle ? 'پخش به‌هم‌ریخته' : 'پخش با ترتیب'}
+                </button>
+              </div>
+              {queue.map((t, i) => (
+                <button
+                  key={`${t.id}-${i}`}
+                  type="button"
+                  className={`qitem${i === queueActiveIdx ? ' active' : ''}`}
+                  onClick={() => playAt(i)}
+                >
+                  <span className="pl-thumb">
+                    <Cover src={t.coverUrl} alt="" seed={t.title} />
+                  </span>
+                  <span className="qitem-meta">
+                    <b>{t.title}</b>
+                    <small>{t.artistName} · {fmtTime(t.duration)}</small>
+                  </span>
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+      </aside>
+
+      {/* ── Bottom player ── */}
+      <footer className={`player${playing ? ' is-playing' : ''}`} aria-label="پخش‌کننده">
+        <div className={`p-now${playing ? ' active' : ''}`}>
+          <button type="button" className="p-cover-btn" onClick={() => openDrawer('lyrics')} title="متن آهنگ" aria-label="متن آهنگ">
+            <Cover src={current?.coverUrl} alt="" seed={current?.title ?? 'کانژه'} />
+          </button>
+          <div className="p-meta-wrap">
+            <button type="button" className="p-meta-btn" onClick={() => openDrawer('lyrics')} title="نمایش متن آهنگ">
+              <b>{current?.title || 'ترکی برای پخش انتخاب نشده'}</b>
+              <small>
+                {current
+                  ? preparingStream
+                    ? 'در حال آماده‌سازی جریان…'
+                    : current.artistName
+                  : 'از خانه یک آهنگ انتخاب کن'}
+              </small>
+            </button>
+          </div>
+          <div className="p-actions">
+            <button
+              ref={sleepBtnRef}
+              type="button"
+              className={`p-btn${sleepMinutes > 0 ? ' toggle-on' : ''}`}
+              onClick={() => setSleepOpen((v) => !v)}
+              title={sleepMinutes > 0 ? `تایمر خواب: ${fmtTime(sleepLeft)}` : 'تایمر خواب'}
+              aria-label="تایمر خواب"
+              aria-expanded={sleepOpen}
+              aria-controls="playerSleepPop"
+              disabled={!current}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className={`p-btn${liked ? ' on' : ''}`}
+              onClick={() => void toggleLike()}
+              title="پسندیدن"
+              aria-label="پسندیدن"
+              aria-pressed={liked}
+              disabled={!current}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill={liked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.85" strokeLinejoin="round">
+                <path d="M12 20.5C6.8 16.9 3.5 13.5 3.5 9.6 3.5 6.8 5.6 4.8 8.1 4.8c1.6 0 3.1.8 3.9 2.1.8-1.3 2.3-2.1 3.9-2.1 2.5 0 4.6 2 4.6 4.8 0 3.9-3.3 7.3-8.5 10.9Z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="p-btn"
+              onClick={openAddModal}
+              title="افزودن به پلی‌لیست"
+              aria-label="افزودن به پلی‌لیست"
+              disabled={!current}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 8v8M8 12h8" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div className="p-center">
+          <div className="p-transport">
+            <button
+              type="button"
+              className={`p-btn${state.shuffle ? ' toggle-on' : ''}`}
+              onClick={() => setShuffle(!state.shuffle)}
+              title="پخش به‌هم‌ریخته"
+              aria-label="پخش به‌هم‌ریخته"
+              aria-pressed={state.shuffle}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+              </svg>
+            </button>
+            <button type="button" className="p-btn" onClick={() => prev()} data-jm-action="prev" title="پیشین" aria-label="آهنگ قبلی" disabled={!current}>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2.2v12H6zm3.8 6L19 6v12z" /></svg>
+            </button>
+            <button
+              type="button"
+              className="p-play"
+              onClick={() => toggle()}
+              data-jm-action="play-pause"
+              title={playing ? 'توقف (Space)' : 'پخش (Space)'}
+              aria-label={playing ? 'توقف' : 'پخش'}
+              disabled={!current}
+            >
+              {playing ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" /></svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>
+              )}
+            </button>
+            <button type="button" className="p-btn" onClick={() => next()} data-jm-action="next" title="بعدی" aria-label="آهنگ بعدی" disabled={!current}>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M15.8 6H18v12h-2.2zM5 6l9.2 6L5 18z" /></svg>
+            </button>
+            <button
+              type="button"
+              className={`p-btn${state.repeat !== 'off' ? ' toggle-on' : ''}`}
+              onClick={() => setRepeat(state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off')}
+              title="تکرار پخش"
+              aria-label="تکرار پخش"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3" />
+              </svg>
+              <span className="rep-one" hidden={state.repeat !== 'one'}>۱</span>
+            </button>
+          </div>
+          <SeekRow duration={current?.duration ?? 0} onSeek={(s) => seek(s)} />
+        </div>
+
+        <div className="p-end">
+          <button type="button" className="qbadge tnum" onClick={cycleQuality} title="کیفیت جریان" aria-label="کیفیت جریان">
+            {qualityLabel}
+          </button>
+          <button
+            type="button"
+            className={`p-btn${drawerOpen && drawerTab === 'lyrics' ? ' on' : ''}`}
+            onClick={() => openDrawer('lyrics')}
+            title="متن آهنگ"
+            aria-label="متن آهنگ"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 18V5l12-2v13" />
+              <circle cx="6" cy="18" r="3" />
+              <circle cx="18" cy="16" r="3" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={`p-btn${drawerOpen && drawerTab === 'queue' ? ' on' : ''}`}
+            onClick={() => openDrawer('queue')}
+            title="صف پخش"
+            aria-label="صف پخش"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round">
+              <path d="M4 6h16M4 12h12M4 18h8M17 14l4 2.5L17 19z" />
+            </svg>
+          </button>
+          <div className="vol-wrap">
+            <button
+              type="button"
+              className="p-btn"
+              onClick={toggleMute}
+              title="بی‌صدا یا باصدا (M)"
+              aria-label={muted ? 'باصدا کردن' : 'بی‌صدا کردن'}
+            >
+              {muted || volume === 0 ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M11 5 6 9H2v6h4l5 4z" />
+                  <path d="m16 9 6 6M22 9l-6 6" />
+                </svg>
+              ) : volume < 0.5 ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M11 5 6 9H2v6h4l5 4z" />
+                  <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                </svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M11 5 6 9H2v6h4l5 4z" />
+                  <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
+                </svg>
+              )}
+            </button>
+            <div
+              ref={volRef}
+              className="vol-bar"
+              role="slider"
+              aria-label="بلندی صدا"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={volPct}
+              tabIndex={0}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                volDragRef.current = true;
+                volFromX(e.clientX);
+              }}
+              onPointerMove={(e) => { if (volDragRef.current) volFromX(e.clientX); }}
+              onPointerUp={() => { volDragRef.current = false; }}
+              onPointerCancel={() => { volDragRef.current = false; }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') { e.preventDefault(); setVolume(Math.max(0, volume - 0.05)); }
+                if (e.key === 'ArrowRight') { e.preventDefault(); setVolume(Math.min(1, volume + 0.05)); }
+              }}
+            >
+              <div className="vol-track">
+                <i style={{ width: `${volPct}%` }} />
+                <span className="vol-thumb" style={{ insetInlineStart: `${volPct}%` }} />
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="p-hide-btn"
+            onClick={() => setDismissed(true)}
+            title="پنهان کردن پخش‌کننده"
+            aria-label="پنهان کردن پخش‌کننده"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          </button>
+        </div>
+
+        {sleepOpen && (
+          <div ref={sleepPopRef} id="playerSleepPop" className="p-sleep-pop" role="dialog" aria-label="تایمر خواب">
+            <div className="p-sleep-head">
+              <b>تایمر خواب</b>
+              <span className="tnum">{sleepMinutes > 0 ? fmtTime(sleepLeft) : 'خاموش'}</span>
+            </div>
+            <div className="p-sleep-opts">
+              {[15, 30, 45, 60].map((minutes) => (
+                <button
+                  key={minutes}
+                  type="button"
+                  className={`p-sleep-opt${sleepMinutes === minutes ? ' active' : ''}`}
+                  aria-pressed={sleepMinutes === minutes}
+                  onClick={() => {
+                    setSleepMinutes(minutes);
+                    setSleepOpen(false);
+                    showToast(`تایمر خواب برای ${faDigits(minutes)} دقیقه تنظیم شد`);
+                  }}
+                >
+                  {faDigits(minutes)} دقیقه
+                </button>
+              ))}
+              <button
+                type="button"
+                className="p-sleep-opt"
+                disabled={sleepMinutes === 0}
+                onClick={() => {
+                  setSleepMinutes(0);
+                  setSleepOpen(false);
+                  showToast('تایمر خواب خاموش شد');
+                }}
+              >
+                خاموش کردن
+              </button>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="p-error" role="alert" aria-live="assertive">
+            <span>{error}</span>
+            <button type="button" className="p-error-retry" onClick={() => toggle()} disabled={!current}>
+              تلاش دوباره
+            </button>
+          </div>
+        )}
+
+        <MobileProgress duration={current?.duration ?? 0} />
+      </footer>
+
+      {current && (
+        <button
+          type="button"
+          className="player-mini-fab"
+          onClick={() => { setDismissed(false); if (pmode === 'auto' && !state.playing) { toggle(); } }}
+          aria-label="نمایش پخش‌کننده"
+        >
+          <span className="eq" aria-hidden="true"><i /><i /><i /></span>
+          <span>{current.title} · {state.playing ? 'در حال پخش' : 'پخش‌کننده'}</span>
+        </button>
+      )}
+
+      {/* ── Add-to-playlist modal ── */}
+      {addOpen && (
+        <div
+          className="modal-backdrop open"
+          id="addPlModal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="افزودن به پلی‌لیست"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setAddOpen(false); }}
+        >
+          <div className="modal-box">
+            <div className="modal-head">
+              <h3>افزودن به پلی‌لیست</h3>
+              <button type="button" className="p-hide-btn" onClick={() => setAddOpen(false)} aria-label="بستن">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+              </button>
+            </div>
+            <div className="modal-list">
+              {addLoading ? (
+                <div className="empty-state" style={{ padding: '14px 8px' }}><b>در حال بارگذاری پلی‌لیست‌ها…</b></div>
+              ) : addPlaylists.length === 0 ? (
+                <div className="empty-state" style={{ padding: '14px 8px' }}><b>هنوز پلی‌لیستی نداری؛ از پایین یکی بساز.</b></div>
+              ) : (
+                addPlaylists.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="modal-pl-item"
+                    disabled={addBusy !== null}
+                    onClick={() => void addToPlaylist(p.id)}
+                  >
+                    <span className="pl-thumb"><Cover src={p.coverUrl} alt="" seed={p.title} /></span>
+                    <span className="pl-text">
+                      <b>{p.title}</b>
+                      <span>{faDigits(p._count?.items ?? p.trackCount ?? 0)} آهنگ</span>
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+            <form className="modal-new" onSubmit={(e) => void createAndAdd(e)}>
+              <input
+                type="text"
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+                placeholder="نام پلی‌لیست جدید…"
+                aria-label="نام پلی‌لیست جدید"
+              />
+              <button type="submit" className="btn-primary" style={{ minHeight: 38, paddingInline: 14, fontSize: 12 }} disabled={addBusy !== null || !newTitle.trim()}>
+                {addBusy === '__new__' ? 'در حال ساخت…' : 'ساختن'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

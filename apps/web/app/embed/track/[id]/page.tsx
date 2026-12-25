@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { formatDuration, type Track } from '@jamiomusic/core';
+import { formatDuration, type Track } from '@kanzhe/core';
 import { API } from '../../../api';
 import { ResourceMessage } from '../../../resource-state';
 import { useResource } from '../../../use-resource';

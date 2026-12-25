@@ -13,10 +13,10 @@
  */
 import { useEffect, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
-import { resolveStreamUrl } from '@jamiomusic/core';
+import { resolveStreamUrl } from '@kanzhe/core';
 import { API, api } from '../../api';
 import { storageGet, storageJson } from '../../storage';
-import { pinAudio } from '../../offline-audio';
+import { pinAudio, reconcileAudio, savedAudio } from '../../offline-audio';
 import { usePlayer } from '../../player';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { IconPin } from '../../components/Icons';
@@ -40,7 +40,7 @@ function readPins(): OfflinePin[] {
 /** Feature-specific copy not yet represented in the shared message catalog. */
 const text = {
   fa: {
-    back: 'بازگشت به پادکستها',
+    back: 'بازگشت به پادکست‌ها',
     title: 'ذخیره آفلاین قسمتها',
     intro: 'تنها قسمتهایی که به آهنگ واقعی متصلاند و از طریق پروکسی قابل پخشاند ذخیره میشوند.',
     idRequired: 'شناسه پادکست را مشخص کنید (مثلاً ?id=شناسه).',
@@ -85,6 +85,16 @@ export default function PodcastOfflinePage() {
     setSavedPins(stored);
     setPinnedUrls(new Set(stored.map((p) => p.url)));
     setQueryReady(true);
+    // Reconcile with the worker's media cache; evicted downloads must not stay
+    // marked as saved/disabled.
+    const syncPins = () => {
+      const rows = savedAudio();
+      setSavedPins(rows);
+      setPinnedUrls(new Set(rows.map((p) => p.url)));
+    };
+    window.addEventListener('jm-pins-changed', syncPins);
+    void reconcileAudio().then(syncPins).catch(() => {});
+    return () => window.removeEventListener('jm-pins-changed', syncPins);
   }, []);
 
   useEffect(() => {

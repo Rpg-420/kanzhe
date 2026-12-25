@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { formatDuration } from '@jamiomusic/core';
-import { btnGhost as btnGhostToken, field, surface } from '@jamiomusic/ui';
+import { formatDuration } from '@kanzhe/core';
+import { btnGhost as btnGhostToken, field, surface } from '@kanzhe/ui';
 import { LocaleToggle, useLocale } from '../i18n';
 import { useResource } from '../use-resource';
 import { api } from '../api';

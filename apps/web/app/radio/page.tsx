@@ -1,165 +1,409 @@
 'use client';
 
 /**
- * Live radio landing page.
+ * Live radio — Kanzhe Pro.
  *
- * The nav has always linked to `/radio/latest`, which only matched the dynamic
- * `[id]` route (a personal-radio page) and therefore dead-ended on "no such
- * listener". This page is the real destination: it lists the 24/7 stations from
- * `/api/v1/radio/stations` and starts one with the shared player.
+ * Five editorial stations, each with its own curated pool (see
+ * apps/api/src/live-radio.ts). The page polls only the light station list;
+ * pressing play fetches that station's queue and joins the broadcast at the
+ * second it is really on air. Listener counts come from the shared heartbeat
+ * in `useLiveRadio`, and `?play=<slug>` / `?station=<slug>` opens a link
+ * straight into a station.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
-import { btnSolid, surface } from '@jamiomusic/ui';
-import { LocaleToggle, useLocale } from '../i18n';
-import { toPlayerTrack, usePlayer } from '../player';
-import { useResource } from '../use-resource';
-import { api } from '../api';
-import { ResourceMessage } from '../resource-state';
-import { IconPlay, IconRadio } from '../components/Icons';
+import {
+  DAYPART_LABEL_FA,
+  resolveStationLive,
+  tehranDaypart,
+  useLiveRadio,
+} from '../components/use-live-radio';
+import { Cover } from '../components/kanzhe-cover';
+import { faDigits, fmtTime } from '../components/kanzhe-ui';
+import { EqualizerBars, IconHeadphones, IconPause, IconPlay, IconRadio } from '../components/Icons';
 
-interface RadioTrack {
-  id: string;
-  slug?: string | null;
-  title: string;
-  artistName: string;
-  coverUrl: string | null;
-  streamUrl: string;
-  duration: number;
+function listenersFa(count: number): string {
+  return count > 0 ? `${faDigits(count)} نفر در حال شنیدن` : 'اولین شنونده باش';
 }
 
-interface Station {
-  slug: string;
-  nameFa: string;
-  nameEn: string;
-  subtitleFa: string;
-  subtitleEn: string;
-  color: string;
-  trackCount: number;
-  currentTrack: RadioTrack | null;
-  elapsedSeconds?: number;
-  queue: RadioTrack[];
+function percentOf(elapsed: number, duration: number): number {
+  if (!(duration > 0)) return 0;
+  return Math.max(0, Math.min(100, (elapsed / duration) * 100));
 }
 
 export default function RadioIndexPage() {
-  const player = usePlayer();
-  const { locale, num } = useLocale();
-  const fa = locale === 'fa';
-  const { data, status, error, retry } = useResource<{ stations?: Station[] }>('/radio/stations');
-  const loading = status === 'loading';
-  const failed = status !== 'ok' && status !== 'loading' && status !== 'idle';
-  const [stations, setStations] = useState<Station[]>([]);
+  const {
+    stations,
+    status,
+    error,
+    retry,
+    busySlug,
+    nowMs,
+    elapsedAt,
+    isStationTuned,
+    isStationPlaying,
+    tuneIn,
+    toggleStation,
+  } = useLiveRadio({ tick: true });
 
-  useEffect(() => {
-    if (Array.isArray(data?.stations)) setStations(data.stations);
-  }, [data]);
+  const [tag, setTag] = useState<string | null>(null);
+  const deepLinkDone = useRef(false);
 
-  // Live stations advance continuously; revalidate the server clock while the
-  // page is visible so a long-open tab does not join a finished track.
+  const daypart = useMemo(() => tehranDaypart(nowMs), [nowMs]);
+
+  // Every station resolved against the live clock between polls.
+  const views = useMemo(
+    () =>
+      stations.map((station) => {
+        const elapsed = elapsedAt(station, nowMs);
+        const live = resolveStationLive(station, elapsed);
+        const duration = Number(live.track?.duration) || 0;
+        return {
+          station,
+          live,
+          duration,
+          percent: percentOf(live.elapsed, duration),
+        };
+      }),
+    [stations, nowMs, elapsedAt],
+  );
+
+  // Mood / language chips come from the stations' own metadata.
+  const tags = useMemo(() => {
+    const out: string[] = [];
+    for (const station of stations) {
+      for (const t of station.tagsFa ?? []) if (!out.includes(t)) out.push(t);
+    }
+    return out;
+  }, [stations]);
+
+  const activeStation = stations.find((s) => isStationTuned(s.slug)) ?? null;
+  const recommended =
+    stations.find((s) => (s.dayparts ?? []).includes(daypart)) ?? stations[0] ?? null;
+  const featuredSlug = activeStation?.slug ?? recommended?.slug ?? null;
+  const featuredView = views.find((v) => v.station.slug === featuredSlug) ?? null;
+  const featuredPlaying = featuredSlug ? isStationPlaying(featuredSlug) : false;
+
+  const visibleViews = tag
+    ? views.filter((v) => (v.station.tagsFa ?? []).includes(tag))
+    : views;
+
+  // `?play=<slug>` or `?station=<slug>`: one automatic tune-in once, after the
+  // list tells us the station exists and has something to play.
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      void api.get<{ stations?: Station[] }>('/radio/stations').then((res) => {
-        if (res.ok && Array.isArray(res.data?.stations)) setStations(res.data.stations);
-      });
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
+    if (deepLinkDone.current || status !== 'ok' || stations.length === 0) return;
+    deepLinkDone.current = true;
+    let slug = '';
+    try {
+      const params = new URLSearchParams(window.location.search);
+      slug = params.get('play') || params.get('station') || '';
+    } catch { /* ignore */ }
+    if (!slug) return;
+    const match = stations.find((s) => s.slug === slug);
+    if (match?.currentTrack) void tuneIn(slug);
+  }, [status, stations, tuneIn]);
+
+  const loading = status === 'loading' || status === 'idle';
+  const failed = status === 'error';
 
   return (
-    <main id="main" className="jm-page">
-      <header className="jm-page-head">
+    <div className="kr-page">
+      <header className="greet-row kr-head">
         <div>
-          <h1 className="jm-page-title">
-            <IconRadio size={20} /> {fa ? 'رادیو کانژه' : 'Radio Kanzhe'}
+          <h1 className="kr-title">
+            <IconRadio size={24} /> رادیو زنده
           </h1>
-          <p className="jm-page-sub">
-            {fa ? 'پخش زندهٔ ۲۴ ساعته، بدون توقف و بدون نیاز به انتخاب' : 'Live around the clock, no stops and nothing to choose'}
+          <p className="kr-lede">
+            پنج ایستگاه ۲۴ ساعته با صف‌های دست‌چین‌شده؛ همه هم‌زمان یک آهنگ را می‌شنوند و تو از همان ثانیهٔ زنده همراهشان می‌شوی.
           </p>
         </div>
-        <span className="jm-page-actions">
-          <LocaleToggle />
-          <Link href="/" className="jm-ctl">{fa ? 'بازگشت به خانه' : 'Back home'}</Link>
+        <span className="kr-daypart" title="وقت روز در تهران، برای پیشنهاد ایستگاه مناسب">
+          <i aria-hidden="true" />
+          الان در تهران: <b>{DAYPART_LABEL_FA[daypart]}</b>
         </span>
       </header>
 
-      <div className="jm-section-head">
-        <h2>{fa ? 'ایستگاه‌ها' : 'Stations'}</h2>
-        <span className="jm-section-count">
-          {num(stations.length)} {fa ? 'ایستگاه' : 'stations'}
-        </span>
-      </div>
-
       {loading && (
-        <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))' }} role="status" aria-live="polite" aria-label={fa ? 'در حال بارگذاری' : 'Loading'}>
-          <div className="jm-skeleton" style={{ height: 80, borderRadius: 14 }} />
-          <div className="jm-skeleton" style={{ height: 80, borderRadius: 14 }} />
+        <div role="status" aria-live="polite" aria-label="در حال بارگذاری ایستگاه‌های رادیو">
+          <div className="kr-hero kr-skeleton" aria-hidden="true">
+            <span className="kr-sk-art" />
+            <div className="kr-sk-body">
+              <span className="kr-sk-line" style={{ width: '28%' }} />
+              <span className="kr-sk-line kr-sk-wide" style={{ width: '62%' }} />
+              <span className="kr-sk-line" style={{ width: '44%' }} />
+              <span className="kr-sk-line" style={{ width: '34%' }} />
+            </div>
+          </div>
+          <div className="kr-grid" aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => (
+              <div className="kr-station kr-skeleton" key={i}>
+                <span className="kr-sk-line" style={{ width: '38%' }} />
+                <div className="kr-sk-row">
+                  <span className="kr-sk-art kr-sk-art-sm" />
+                  <div className="kr-sk-body">
+                    <span className="kr-sk-line" style={{ width: '76%' }} />
+                    <span className="kr-sk-line" style={{ width: '52%' }} />
+                  </div>
+                </div>
+                <span className="kr-sk-line" style={{ width: '88%' }} />
+                <span className="kr-sk-line kr-sk-bar" style={{ width: '100%' }} />
+              </div>
+            ))}
+          </div>
         </div>
       )}
+
       {failed && (
-        <ResourceMessage status={status} error={error} retry={retry} />
+        <div className="empty-state" role="alert">
+          <IconRadio size={30} />
+          <b>ایستگاه‌ها بارگذاری نشدند</b>
+          <span>{error || 'اتصال به سرور برقرار نشد. اتصال خود را بررسی کن و دوباره تلاش کن.'}</span>
+          <button type="button" className="btn-ghost" onClick={retry}>تلاش دوباره</button>
+        </div>
       )}
 
       {status === 'ok' && stations.length === 0 && (
-        <p className="jm-page-sub">
-          {fa
-            ? 'هنوز ایستگاهی ثبت نشده است. از پنل مدیریت می‌توانید ایستگاه بسازید.'
-            : 'No stations yet. Create one from the admin panel.'}
-        </p>
+        <div className="empty-state">
+          <IconRadio size={30} />
+          <b>هنوز ایستگاهی روی آنتن نیست</b>
+          <span>به‌زودی ایستگاه‌های زندهٔ کانژه اینجا ظاهر می‌شوند.</span>
+        </div>
       )}
 
-      <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))' }}>
-        {stations.map((st) => {
-          const cover = st.currentTrack?.coverUrl ?? null;
-          const queue = st.queue?.length ? st.queue : st.currentTrack ? [st.currentTrack] : [];
-          return (
-            <article key={st.slug} style={{ ...surface, padding: 12, display: 'flex', gap: 12, alignItems: 'center' }}>
-              {cover ? (
-                <Image src={cover} alt="" width={56} height={56} style={{ borderRadius: 10, objectFit: 'cover' }} />
+      {status === 'ok' && featuredView && (
+        <section
+          className={`kr-hero${featuredPlaying ? ' is-live' : ''}`}
+          aria-label={activeStation ? 'ایستگاه در حال پخش' : 'ایستگاه پیشنهادی'}
+        >
+          <div className="kr-hero-art">
+            <Cover
+              src={featuredView.live.track?.coverUrl}
+              alt=""
+              seed={`${featuredView.station.slug}-${featuredView.live.track?.title ?? featuredView.station.nameFa}`}
+            />
+          </div>
+          <div className="kr-hero-body">
+            <span className="kr-kicker">
+              {featuredPlaying ? (
+                <>
+                  <EqualizerBars active /> در حال پخش
+                </>
               ) : (
-                <div style={{ width: 56, height: 56, borderRadius: 10, background: 'var(--surface-elevated)', display: 'grid', placeItems: 'center' }}>
-                  <IconRadio size={22} />
-                </div>
+                <>پیشنهاد الان · {DAYPART_LABEL_FA[daypart]}</>
               )}
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ fontWeight: 700, margin: 0, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.4 }}>
-                  {fa ? st.nameFa : st.nameEn}
+            </span>
+            <h2>{featuredView.station.nameFa}</h2>
+            <p className="kr-hero-sub">{featuredView.station.subtitleFa}</p>
+
+            {featuredView.live.track ? (
+              <>
+                <p className="kr-hero-track">
+                  <b>{featuredView.live.track.title}</b>
+                  <span>{featuredView.live.track.artistName}</span>
                 </p>
-                <p className="jm-page-sub" style={{ margin: 0, fontSize: 12, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.4 }}>
-                  {st.currentTrack
-                    ? `${st.currentTrack.title} · ${st.currentTrack.artistName}`
-                    : fa ? st.subtitleFa : st.subtitleEn}
-                </p>
-              </div>
+                <div className="kr-hero-progress">
+                  <div
+                    className="kr-progress"
+                    role="progressbar"
+                    aria-label={`پیشرفت پخش ${featuredView.station.nameFa}`}
+                    aria-valuemin={0}
+                    aria-valuemax={Math.round(featuredView.duration)}
+                    aria-valuenow={Math.round(featuredView.live.elapsed)}
+                  >
+                    <span style={{ width: `${featuredView.percent}%` }} />
+                  </div>
+                  <span className="kr-time tnum">
+                    {fmtTime(featuredView.live.elapsed)} / {fmtTime(featuredView.duration)}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <p className="kr-hero-track">
+                <span>این ایستگاه هنوز آهنگی برای پخش ندارد.</span>
+              </p>
+            )}
+
+            <div className="kr-hero-actions">
               <button
                 type="button"
-                style={btnSolid}
-                disabled={queue.length === 0}
-                onClick={() => {
-                  const playlist = queue.map(toPlayerTrack);
-                  const start = Math.max(0, playlist.findIndex((t) => t.id === st.currentTrack?.id));
-                  player.playTrack(playlist[start] ?? playlist[0]!, playlist);
-                  // Join the live broadcast at the position the server reported.
-                  const elapsed = st.elapsedSeconds ?? 0;
-                  if (elapsed > 0) {
-                    window.setTimeout(() => player.seek(elapsed), 700);
-                  }
-                }}
-                aria-label={fa ? `پخش ${st.nameFa}` : `Play ${st.nameEn}`}
+                className="btn-primary"
+                onClick={() => void toggleStation(featuredView.station.slug)}
+                disabled={busySlug === featuredView.station.slug || !featuredView.live.track}
+                aria-label={
+                  featuredPlaying
+                    ? `توقف پخش ${featuredView.station.nameFa}`
+                    : `پخش زندهٔ ${featuredView.station.nameFa}`
+                }
               >
-                <IconPlay size={16} />
+                {busySlug === featuredView.station.slug ? (
+                  'در حال اتصال…'
+                ) : featuredPlaying ? (
+                  <>
+                    <IconPause size={18} /> توقف پخش
+                  </>
+                ) : (
+                  <>
+                    <IconPlay size={18} /> پخش زنده
+                  </>
+                )}
               </button>
-            </article>
-          );
-        })}
-      </div>
+              <span className="kr-hero-listeners">
+                <IconHeadphones size={16} /> {listenersFa(featuredView.station.listeners)}
+              </span>
+            </div>
+          </div>
+        </section>
+      )}
 
-      <p className="jm-page-sub" style={{ marginTop: 18, fontSize: 13 }}>
-        <Link href="/">{fa ? 'بازگشت به خانه' : 'Back home'}</Link>
-        {' · '}
-        <Link href="/podcasts">{fa ? 'همهٔ پادکست‌ها' : 'All podcasts'}</Link>
-      </p>
-    </main>
+      {status === 'ok' && stations.length > 0 && (
+        <>
+          <section aria-label="فیلتر حال‌وهوای ایستگاه‌ها">
+            <div className="section-head">
+              <div>
+                <h2>
+                  ایستگاه‌ها <span className="sub">{faDigits(visibleViews.length)} از {faDigits(stations.length)} ایستگاه</span>
+                </h2>
+              </div>
+            </div>
+            <div className="chips" role="tablist" aria-label="حال‌وهوای ایستگاه">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tag === null}
+                className={`chip${tag === null ? ' active' : ''}`}
+                onClick={() => setTag(null)}
+              >
+                همه
+              </button>
+              {tags.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={tag === t}
+                  className={`chip${tag === t ? ' active' : ''}`}
+                  onClick={() => setTag(t)}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {visibleViews.length === 0 ? (
+            <p className="kr-empty-filter">برای این حال‌وهوا هنوز ایستگاهی نداریم؛ «همه» را بزن.</p>
+          ) : (
+            <div className="kr-grid">
+              {visibleViews.map(({ station: s, live, duration, percent }) => {
+                const tuned = isStationTuned(s.slug);
+                const playing = isStationPlaying(s.slug);
+                const busy = busySlug === s.slug;
+                const isPick = (s.dayparts ?? []).includes(daypart);
+                const upNext = live.next[0] ?? null;
+                return (
+                  <article
+                    key={s.slug}
+                    className={`kr-station${tuned ? ' is-tuned' : ''}${playing ? ' is-playing' : ''}`}
+                  >
+                    <div className="kr-top">
+                      <span className="kr-live"><i aria-hidden="true" /> زنده روی آنتن</span>
+                      {isPick && <span className="kr-pick">پیشنهاد الان</span>}
+                    </div>
+
+                    <div className="kr-main">
+                      <span className="kr-art">
+                        <Cover
+                          src={live.track?.coverUrl}
+                          alt=""
+                          seed={`${s.slug}-${live.track?.title ?? s.nameFa}`}
+                        />
+                      </span>
+                      <div className="kr-info">
+                        <b className="kr-name">{s.nameFa}</b>
+                        <span className="kr-sub">{s.subtitleFa}</span>
+                      </div>
+                    </div>
+
+                    <div className="kr-now">
+                      {live.track ? (
+                        <>
+                          <b>{live.track.title}</b>
+                          <span>{live.track.artistName}</span>
+                        </>
+                      ) : (
+                        <span>هنوز آهنگی برای پخش ندارد</span>
+                      )}
+                    </div>
+
+                    <div
+                      className="kr-progress"
+                      role="progressbar"
+                      aria-label={`پیشرفت پخش ${s.nameFa}`}
+                      aria-valuemin={0}
+                      aria-valuemax={duration > 0 ? Math.round(duration) : 0}
+                      aria-valuenow={duration > 0 ? Math.round(live.elapsed) : 0}
+                    >
+                      <span style={{ width: `${percent}%` }} />
+                    </div>
+
+                    <div className="kr-meta">
+                      <span className="kr-time tnum">
+                        {duration > 0 ? `${fmtTime(live.elapsed)} / ${fmtTime(duration)}` : 'بدون زمان'}
+                      </span>
+                      <span className="kr-listeners">
+                        <IconHeadphones size={14} /> {listenersFa(s.listeners)}
+                      </span>
+                    </div>
+
+                    <div className="kr-foot">
+                      <button
+                        type="button"
+                        className="kr-play"
+                        onClick={() => void toggleStation(s.slug)}
+                        disabled={busy || !live.track}
+                        aria-label={playing ? `توقف پخش ${s.nameFa}` : `پخش زندهٔ ${s.nameFa}`}
+                        aria-pressed={playing}
+                      >
+                        {busy ? (
+                          <span className="kr-busy" aria-hidden="true" />
+                        ) : playing ? (
+                          <IconPause size={18} />
+                        ) : (
+                          <IconPlay size={18} />
+                        )}
+                      </button>
+                      <span className="kr-play-label">
+                        {busy ? 'در حال اتصال…' : playing ? 'در حال پخش' : tuned ? 'ادامه از زنده' : 'پخش زنده'}
+                      </span>
+                      <div className="kr-tags">
+                        {(s.tagsFa ?? []).map((t) => (
+                          <span className="kr-tag" key={t}>{t}</span>
+                        ))}
+                      </div>
+                    </div>
+
+                    {upNext && (
+                      <div className="kr-next">
+                        <span>بعدی:</span>
+                        <b>{upNext.title}</b>
+                        <span>{upNext.artistName}</span>
+                      </div>
+                    )}
+
+                    <span className="kr-strip" style={{ background: s.color }} aria-hidden="true" />
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          <p className="kr-note">
+            هر ایستگاه یک چرخهٔ زندهٔ دست‌چین‌شده دارد؛ همهٔ شنونده‌ها هم‌زمان یک آهنگ را می‌شنوند و با هر بار زدن «پخش زنده» از همان ثانیهٔ آنتن همراه می‌شوی.
+            {' '}
+            <Link href="/podcasts">پادکست‌ها را هم ببین</Link>
+          </p>
+        </>
+      )}
+    </div>
   );
 }

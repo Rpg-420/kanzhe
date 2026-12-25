@@ -15,7 +15,7 @@ import {
   pageWrap,
   sectionTitle,
   surface,
-} from '@jamiomusic/ui';
+} from '@kanzhe/ui';
 import { useLocale } from '../i18n';
 import type { ResourceStatus } from '../use-resource';
 import { useAdmin } from './admin-context';

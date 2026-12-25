@@ -8,7 +8,7 @@
  * listener gets the same sound on the next visit without the server knowing.
  */
 import { useEffect, useState } from 'react';
-import type { MessageKey } from '@jamiomusic/core';
+import type { MessageKey } from '@kanzhe/core';
 import { CROSSFADE_CHOICES, usePlayer } from './player';
 import { EQ_RANGE, type EqBands } from './audio-graph';
 import { useLocale } from './i18n';

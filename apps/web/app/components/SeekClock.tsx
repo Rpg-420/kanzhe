@@ -8,7 +8,7 @@
  * this text node does. Shared by the home bar, the fullscreen player and the
  * dock so every player surface reports time the same way.
  */
-import { formatDuration } from '@jamiomusic/core';
+import { formatDuration } from '@kanzhe/core';
 import { useLocale } from '../i18n';
 import { usePlayerPosition } from '../player';
 

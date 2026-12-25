@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>کانژه — صفحه گرام | مجله شنیداری</title>
+<style>
+:root{--paper:#f6efe3;--paper2:#fffaf0;--ink:#201914;--muted:#75685a;--line:#d8cbb4;--red:#b3402a;--redsoft:#f3d9ce;--olive:#68713f;--blue:#30506b}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:'Vazirmatn',Tahoma,serif}
+button,input{font:inherit}button{cursor:pointer}
+.mast{border-bottom:3px double var(--ink);padding:18px 28px;display:flex;align-items:center;gap:26px;max-width:1220px;margin:auto}
+.mast h1{margin:0;font-size:34px;letter-spacing:0}.mast small{display:block;font-family:'Vazirmatn',Tahoma,sans-serif;color:var(--muted);font-size:12px}
+.mast nav{margin-inline-start:auto;display:flex;gap:20px;font-family:'Vazirmatn',Tahoma,sans-serif;font-weight:700;font-size:14px}
+.mast nav span:first-child{color:var(--red)}
+.sheet{max-width:1220px;margin:auto;padding:26px 28px 40px}
+.lead{display:grid;grid-template-columns:1.15fr .85fr;gap:28px;border-bottom:1px solid var(--line);padding-bottom:26px}
+.kicker{color:var(--red);font-family:'Vazirmatn',Tahoma,sans-serif;font-weight:900;font-size:12px}
+.lead h2{font-size:46px;line-height:1.25;margin:8px 0 12px}.lead p{line-height:2;color:#574a3c}
+.byline{display:flex;gap:16px;color:var(--muted);font-family:'Vazirmatn',Tahoma,sans-serif;font-size:12px;border-top:1px solid var(--line);padding-top:12px}
+.cover{border:1px solid var(--ink);background:var(--paper2);padding:14px;transform:rotate(-1.2deg);box-shadow:8px 8px 0 var(--redsoft)}
+.cover-art{aspect-ratio:1;background:radial-gradient(circle at 50% 42%,#33251b 0 18%,#a85434 19% 35%,#e8c99a 36% 52%,#5c6b3c 53% 72%,#eadfc8 73%);display:grid;place-items:center}
+.vinyl{width:132px;height:132px;border-radius:50%;background:#171310;color:#e9dcc2;display:grid;place-items:center;border:8px solid #2b211a;font-size:26px}
+.caption{display:flex;justify-content:space-between;font-family:'Vazirmatn',Tahoma,sans-serif;font-size:12px;color:var(--muted);margin-top:12px}
+.columns{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:24px;border:1px solid var(--line)}
+.col{padding:20px;border-inline-start:1px solid var(--line)}.col:first-child{border-inline-start:0}
+.col h3{margin:0 0 12px}.col p{line-height:1.95;color:#574a3c;font-size:14px}
+.dropcap:first-letter{float:right;font-size:44px;line-height:1;padding-left:8px;color:var(--red);font-weight:900}
+.tracks{margin-top:22px;border-top:3px solid var(--ink)}
+.track{display:grid;grid-template-columns:38px 1fr auto auto;gap:14px;align-items:center;padding:13px 4px;border-bottom:1px solid var(--line)}
+.track b{font-size:17px}.track small{color:var(--muted);display:block;font-family:'Vazirmatn',Tahoma,sans-serif;font-size:12px;margin-top:3px}
+.no{font-size:22px;color:var(--red);font-weight:900}.press{min-height:44px;border:1px solid var(--ink);background:var(--red);color:white;border-radius:999px;padding:0 16px;font-family:'Vazirmatn',Tahoma,sans-serif;font-weight:900}
+.nowline{display:flex;gap:12px;align-items:center;background:var(--ink);color:var(--paper2);padding:14px 18px;border-radius:12px;margin-top:20px}
+.nowline .spin{width:32px;height:32px;border-radius:50%;border:3px dashed var(--paper2);animation:spin 5s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.nowline .spin{animation:none}}
+.phones{display:flex;gap:20px;flex-wrap:wrap;margin-top:18px}.phone{width:300px;background:var(--paper2);border:1px solid var(--ink);border-radius:24px;padding:18px;box-shadow:6px 6px 0 var(--line)}
+.phone .meta{display:flex;justify-content:space-between;font-family:'Vazirmatn',Tahoma,sans-serif;color:var(--muted);font-size:12px;margin-bottom:14px}
+.phone .cover-art{border-radius:12px}.phone .vinyl{width:88px;height:88px;font-size:19px}
+.phone .ctl{display:flex;justify-content:center;gap:12px;margin-top:16px}.phone .play{width:60px;height:60px;border-radius:50%;background:var(--red);color:white;border:0;font-size:22px}
+.phone .round{width:48px;height:48px;border-radius:50%;border:1px solid var(--ink);background:var(--paper)}
+.phone .tabs{display:flex;justify-content:space-around;border-top:1px solid var(--line);padding-top:12px;margin-top:16px;font-family:'Vazirmatn',Tahoma,sans-serif;font-size:12px;color:var(--muted);text-align:center}.phone .tabs b{color:var(--red)}
+@media(max-width:820px){.lead{grid-template-columns:1fr}.columns{grid-template-columns:1fr}.col{border-inline-start:0;border-top:1px solid var(--line)}.lead h2{font-size:34px}.mast nav{display:none}}
+</style>
+</head>
+<body>
+<header class="mast">
+  <div><h1>کانژه</h1><small>مجله‌ی شنیداری • نسخه‌ی روزانه</small></div>
+  <nav><span>صفحه اول</span><span>نقد و بررسی</span><span>پلی‌لیست سردبیر</span><span>آرشیو</span></nav>
+</header>
+<main class="sheet">
+  <section class="lead">
+    <article>
+      <span class="kicker">یادداشت سردبیر • شماره امروز</span>
+      <h2>موسیقی خوب، مثل یک صفحه‌ی کامل روزنامه خوانده می‌شود</h2>
+      <p class="dropcap">در کانژه هر آهنگ یک داستان است: نام هنرمند، حال‌وهوا، نسخه‌ی شنیداری و جایی برای نوشتن خاطره‌ای که کنار آن ساخته‌ای. امروز صفحه را با سه انتخاب تازه و یک رادیوی هوشمند می‌خوانیم.</p>
+      <div class="byline"><span>تحریریه کانژه</span><span>مطالعه: ۴ دقیقه</span><span>نسخه شنیداری: ۳۲۰ کیلوبیت</span></div>
+      <div class="nowline"><span class="spin" aria-hidden="true"></span><b style="flex:1">هم‌اکنون: آهنگ نمونه — از پلی‌لیست سردبیر</b><span>۰۱:۱۴</span></div>
+    </article>
+    <aside class="cover" aria-label="تصویر صفحه امروز">
+      <div class="cover-art"><span class="vinyl">کانژه</span></div>
+      <div class="caption"><span>صفحه‌ی امروز</span><span>روی جلد: صدای تازه‌ی فارسی</span></div>
+    </aside>
+  </section>
+  <section class="columns" aria-label="بخش‌های مجله">
+    <article class="col"><h3>نقد کوتاه</h3><p>ترانه، تنظیم و اجرای نمونه در یک یادداشت کوتاه بررسی می‌شود تا پیش از شنیدن، حس قطعه را بدانی.</p></article>
+    <article class="col"><h3>پلی‌لیست سردبیر</h3><p>هر روز پنج آهنگ با یک ترتیب مشخص؛ از شروع آرام تا پایان پرهیجان، مثل فهرست یک شماره‌ی مجله.</p></article>
+    <article class="col"><h3>شنیدن جمعی</h3><p>دوستانت همان صفحه را باز می‌کنند، همان آهنگ پخش می‌شود و یادداشت‌هایشان کنار قطعه می‌ماند.</p></article>
+  </section>
+  <section class="tracks" aria-label="فهرست شنیداری امروز">
+    <div class="track"><span class="no">۰۱</span><div><b>آهنگ نمونه یک</b><small>یادداشت سردبیر: شروعی روشن و ماندگار</small></div><span>۰۳:۱۲</span><button class="press" aria-label="پخش آهنگ یک">پخش</button></div>
+    <div class="track"><span class="no">۰۲</span><div><b>آهنگ نمونه دو</b><small>انتخاب شنوندگان اتاق جمعی</small></div><span>۰۴:۰۵</span><button class="press" aria-label="پخش آهنگ دو">پخش</button></div>
+    <div class="track"><span class="no">۰۳</span><div><b>آهنگ نمونه سه</b><small>نسخه‌ی آکوستیک؛ برای پایان روز</small></div><span>۰۲:۴۸</span><button class="press" aria-label="پخش آهنگ سه">پخش</button></div>
+  </section>
+  <h2 style="margin:30px 0 4px">همین ایده روی موبایل</h2>
+  <section class="phones">
+    <article class="phone">
+      <div class="meta"><span>۹:۴۱</span><b>صفحه امروز</b><span>کانژه</span></div>
+      <h3>شماره امروز را بخوان و گوش کن</h3>
+      <div class="track" style="grid-template-columns:30px 1fr auto"><span class="no">۰۱</span><div><b>آهنگ نمونه</b><small>یادداشت سردبیر</small></div><span>›</span></div>
+      <nav class="tabs"><span><b>امروز</b></span><span>آرشیو</span><span>کتابخانه</span><span>پروفایل</span></nav>
+    </article>
+    <article class="phone">
+      <div class="meta"><span>۹:۴۱</span><b>در حال خواندن</b><span>۳۲۰</span></div>
+      <div class="cover-art"><span class="vinyl">کانژه</span></div>
+      <h3 style="margin-bottom:2px">نام آهنگ نمونه</h3><div style="color:var(--muted);font-size:13px">هنرمند نمونه • یادداشت صفحه</div>
+      <div class="ctl"><button class="round" aria-label="قبلی">⏮</button><button class="play" aria-label="پخش">▶</button><button class="round" aria-label="بعدی">⏭</button></div>
+      <nav class="tabs"><span>امروز</span><span><b>شنیدن</b></span><span>یادداشت‌ها</span><span>تنظیمات</span></nav>
+    </article>
+  </section>
+</main>
+</body>
+</html>

@@ -6,7 +6,7 @@
  * in one place while shrinking its JSX considerably.
  */
 import type { FormEvent } from 'react';
-import { Button, Card, SectionTitle, field, mutedText } from '@jamiomusic/ui';
+import { Button, Card, SectionTitle, field, mutedText } from '@kanzhe/ui';
 import { useLocale } from '../../i18n';
 import QrSvg from '../../qr/QrSvg';
 
