@@ -5,7 +5,7 @@
  * are exactly what a leaked database dump — or a stray `pg_dump` backup copy —
  * hands over in the clear.
  *
- * AES-256-GCM, key derived from `JAMIO_SECRET_KEY` (any high-entropy string;
+ * AES-256-GCM, key derived from `KANZHE_SECRET_KEY` (any high-entropy string;
  * `openssl rand -base64 32`). Reads are deliberately forgiving: anything that
  * is not an `enc:v1:` envelope is returned unchanged, so an install without a
  * key — and every row written before one existed — keeps working exactly as
@@ -21,13 +21,13 @@ import crypto from 'node:crypto';
 /** Marks a stored value as ciphertext; the version tag allows a format change. */
 export const SEAL_PREFIX = 'enc:v1:';
 
-const KEY_DOMAIN = 'jamio-secrets-at-rest:v1';
+const KEY_DOMAIN = 'kanzhe-secrets-at-rest:v1';
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-/** Raised when an `enc:v1:` row is read while `JAMIO_SECRET_KEY` is unset. */
+/** Raised when an `enc:v1:` row is read while `KANZHE_SECRET_KEY` is unset. */
 export class SecretsKeyMissingError extends Error {
-  constructor(message = 'JAMIO_SECRET_KEY is required to read encrypted secrets') {
+  constructor(message = 'KANZHE_SECRET_KEY is required to read encrypted secrets') {
     super(message);
     this.name = 'SecretsKeyMissingError';
   }
@@ -42,7 +42,7 @@ export class SecretEnvelopeError extends Error {
 }
 
 function keyMaterial(env: NodeJS.ProcessEnv = process.env): string {
-  return (env.JAMIO_SECRET_KEY ?? '').trim();
+  return (env.KANZHE_SECRET_KEY ?? '').trim();
 }
 
 /** True when a key is configured, i.e. new secrets are stored encrypted. */

@@ -64,8 +64,8 @@ export interface ChartItem {
   sourceId: string | null;
 }
 
-const USER_AGENT = 'JamioMusic/0.1 (+https://github.com/jamiomusic)';
-const AUDIUS_APP = 'jamio';
+const USER_AGENT = 'KanzheRadio/0.1 (+https://github.com/kanzhe)';
+const AUDIUS_APP = 'kanzhe';
 
 /** Find-or-create the system playlist that mirrors a chart, then replace its items. */
 async function upsertChartPlaylist(

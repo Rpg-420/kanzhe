@@ -19,9 +19,9 @@ export const LYRICS_OVH_ENDPOINT = 'https://api.lyrics.ovh/v1';
 export const MUSICBRAINZ_ENDPOINT = 'https://musicbrainz.org/ws/2/release/';
 export const MUSICBRAINZ_RECORDING_ENDPOINT = 'https://musicbrainz.org/ws/2/recording/';
 
-const LRCLIB_UA = 'JamioMusic/0.1 (https://github.com/)';
+const LRCLIB_UA = 'KanzheRadio/0.1 (https://github.com/)';
 // MusicBrainz requires a contactable User-Agent on every request.
-const MUSICBRAINZ_UA = 'JamioMusic/0.1 ( https://github.com/ )';
+const MUSICBRAINZ_UA = 'KanzheRadio/0.1 ( https://github.com/ )';
 const TIMEOUT_MS = 12_000;
 
 /** Structural type compatible with global `fetch` and with `safeFetch`. */

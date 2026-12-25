@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { prisma } from '../src/db';
-import { parseRadioJavanPost } from '@jamiomusic/sourcer';
+import { parseRadioJavanPost } from '@kanzhe/sourcer';
 
 /**
  * Backfill album titles for songs imported before the parser read them.
@@ -14,9 +14,9 @@ import { parseRadioJavanPost } from '@jamiomusic/sourcer';
  */
 const limit = Math.max(1, Number(process.argv[2] ?? 100_000));
 const concurrency = Math.max(1, Math.min(8, Number(process.argv[3] ?? 4)));
-const COOKIE = process.env.JAMIO_IMPORT_COOKIE ?? '';
+const COOKIE = process.env.KANZHE_IMPORT_COOKIE ?? '';
 const UA =
-  process.env.JAMIO_IMPORT_USER_AGENT ||
+  process.env.KANZHE_IMPORT_USER_AGENT ||
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

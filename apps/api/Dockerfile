@@ -1,4 +1,4 @@
-# Jamio Music API — runs the TypeScript source through tsx (no build step).
+# Radio Kanzhe API — runs the TypeScript source through tsx (no build step).
 FROM node:22-slim
 
 # Playback needs two external binaries and neither lived in this image, so a
@@ -40,7 +40,7 @@ COPY packages/ui/package.json packages/ui/
 # service shells out to the Prisma CLI.
 ENV NODE_ENV=production
 # Only the API's runtime deps (plus its workspace packages) — not the web build.
-RUN npm ci --omit=dev --workspace @jamiomusic/api
+RUN npm ci --omit=dev --workspace @kanzhe/api
 
 COPY . .
 RUN npx prisma generate --schema apps/api/prisma/schema.prisma \

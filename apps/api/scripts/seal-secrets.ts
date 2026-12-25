@@ -5,7 +5,7 @@ import { isSealed, sealSecret, secretsAtRestEnabled } from '../src/lib/secrets';
 /**
  * Seal the credentials already in the database.
  *
- * `sealSecret()` only encrypts what is written *after* `JAMIO_SECRET_KEY` is
+ * `sealSecret()` only encrypts what is written *after* `KANZHE_SECRET_KEY` is
  * set: TOTP secrets, webhook signing secrets, the OAuth client secrets / bot
  * token in `Config`, and Last.fm session keys. Everything written before that is
  * still plaintext, so this one-shot pass re-writes those rows as `enc:v1:`
@@ -15,7 +15,7 @@ import { isSealed, sealSecret, secretsAtRestEnabled } from '../src/lib/secrets';
  *   npx tsx scripts/seal-secrets.ts            # dry run, writes nothing
  *   npx tsx scripts/seal-secrets.ts --apply    # seal in place
  *
- * Losing `JAMIO_SECRET_KEY` afterwards invalidates every sealed row: users must
+ * Losing `KANZHE_SECRET_KEY` afterwards invalidates every sealed row: users must
  * re-enrol TOTP, webhook secrets must be rotated, and the operator pastes the
  * provider credentials again. Back up the key with the backups it protects.
  */
@@ -29,7 +29,7 @@ type Report = { label: string; scanned: number; plaintext: number; sealed: numbe
 
 async function main(): Promise<void> {
   if (!secretsAtRestEnabled()) {
-    console.error('JAMIO_SECRET_KEY is not set — nothing to seal with. Set it first (openssl rand -base64 32).');
+    console.error('KANZHE_SECRET_KEY is not set — nothing to seal with. Set it first (openssl rand -base64 32).');
     process.exitCode = 1;
     return;
   }

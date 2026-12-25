@@ -1,7 +1,7 @@
 /**
  * sourcer — the ingest runners.
  *
- * The registry and the pure parsing live in `@jamiomusic/sourcer`; this file
+ * The registry and the pure parsing live in `@kanzhe/sourcer`; this file
  * owns the side effects: the ingest gate (probeStream) verifies the stream
  * before anything is stored, and every run writes an IngestJob ledger row the
  * admin dashboard reads — measured state, never silence.
@@ -31,8 +31,8 @@ import {
   splitArtistTitle,
   type InlineTrackHint,
   type SourceDef,
-} from '@jamiomusic/sourcer';
-import { CircuitBreakerRegistry, type CircuitSnapshot } from '@jamiomusic/sourcer';
+} from '@kanzhe/sourcer';
+import { CircuitBreakerRegistry, type CircuitSnapshot } from '@kanzhe/sourcer';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { requirePermission } from '../acl';
 
@@ -335,7 +335,7 @@ export async function recordVariant(trackId: string, url: string, bitrate: numbe
 /* ── circuit breaker (one per source key) ──────────────────────────────────
  * A source that keeps failing its ledger is stopped for a cooldown instead of
  * being hammered on every click/tick. The pure state machine lives in
- * `@jamiomusic/sourcer`; this module owns the single shared registry and the
+ * `@kanzhe/sourcer`; this module owns the single shared registry and the
  * wiring to real runs. Time defaults to Date.now; tests inject a registry built
  * with a fake clock so the OPEN → HALF-OPEN transition is deterministic.
  */

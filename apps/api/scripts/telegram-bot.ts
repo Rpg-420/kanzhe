@@ -62,7 +62,7 @@ async function getUpdates(): Promise<Array<{ update_id: number; message?: { chat
 
 /** Why a key was refused, in Persian. The library hands back a code + a plain-English reason. */
 const LINK_ERRORS: Record<'malformed' | 'unknown' | 'revoked' | 'expired' | 'claimed', string> = {
-  malformed: 'این کلید ربات نیست — کلید باید با jamk_ شروع شود.',
+  malformed: 'این کلید ربات نیست — کلید باید با kanzhe_ شروع شود.',
   unknown: 'این کلید شناخته نشد — از پنل مدیریت یک کلید تازه بساز.',
   revoked: 'این کلید لغو شده — یک کلید تازه بساز.',
   expired: 'این کلید منقضی شده — یک کلید تازه بساز.',
@@ -122,7 +122,7 @@ async function composeReply(parsed: ParsedCommand, chatId: number): Promise<stri
     }
 
     case 'link': {
-      if (!parsed.args) return 'بعد از /link کلید ربات را بفرست — مثلاً /link jamk_… (کلید را از پنل مدیریت بساز).';
+      if (!parsed.args) return 'بعد از /link کلید ربات را بفرست — مثلاً /link kanzhe_… (کلید را از پنل مدیریت بساز).';
       const res = await linkChat(chatId, parsed.args);
       return res.ok ? `✅ این چت به حساب «${res.username}» وصل شد. حالا /queue کار می‌کند.` : LINK_ERRORS[res.code];
     }

@@ -99,7 +99,7 @@ async function makeSine(bin: string, file: string): Promise<boolean> {
 
 test('measureLoudness reads a real file end to end', async (t) => {
   const bin = process.env.FFMPEG_PATH ?? 'ffmpeg';
-  const dir = await mkdtemp(path.join(tmpdir(), 'jamio-loudness-'));
+  const dir = await mkdtemp(path.join(tmpdir(), 'kanzhe-loudness-'));
   const file = path.join(dir, 'sine.mp3');
   try {
     if (!(await makeSine(bin, file))) {

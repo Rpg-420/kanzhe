@@ -139,7 +139,7 @@ export async function registerAccountDeleteRoutes(app: FastifyInstance) {
     const removed = await prisma.$transaction(async (tx) => {
       // Serialise the last-superadmin check with every other account deletion:
       // two concurrent requests could otherwise both count 2 and delete both.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('jamio:last-superadmin'))`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('kanzhe:last-superadmin'))`;
       const row = await tx.user.findUnique({ where: { id: plan.userId }, select: { role: true } });
       if (row?.role === 'superadmin') {
         const superadmins = await tx.user.count({ where: { role: 'superadmin' } });

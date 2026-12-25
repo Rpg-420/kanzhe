@@ -38,7 +38,7 @@ const sources = valueOf('--sources')?.split(',').map((s) => s.trim()).filter(Boo
 const useItunesSearch = args.includes('--use-itunes-search');
 const retryAfterMs = 30 * 24 * 3600_000;
 const checkedBefore = new Date(Date.now() - retryAfterMs);
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JamioArtworkRecovery/1.0';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) KanzheArtworkRecovery/1.0';
 
 const RELAY_URL = process.env.EU_RELAY_URL?.trim();
 const RELAY_SECRET = process.env.EU_RELAY_SECRET?.trim();
@@ -112,7 +112,7 @@ async function audiusCandidate(row: TrackRow): Promise<{ candidate: Candidate | 
   if (!id) return { candidate: null, transient: false };
   let anyTransient = false;
   for (const host of ['discoveryprovider.audius.co', 'discoveryprovider2.audius.co']) {
-    const result: JsonResult<AudiusResponse> = await getJson<AudiusResponse>(`https://${host}/v1/tracks/${encodeURIComponent(id)}?app_name=Jamio`);
+    const result: JsonResult<AudiusResponse> = await getJson<AudiusResponse>(`https://${host}/v1/tracks/${encodeURIComponent(id)}?app_name=Kanzhe`);
     anyTransient ||= result.transient;
     if (!result.data?.data) continue;
     const data: NonNullable<AudiusResponse['data']> = result.data.data;

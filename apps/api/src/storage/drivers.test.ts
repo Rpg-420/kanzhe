@@ -284,7 +284,7 @@ test('s3 backend retries a transient 503 and reports missing objects as null', a
   fake.failNext = 1;
   const backend = createS3Backend({
     name: 'arvan', endpoint: 'https://s3.ir-central1.arvanstorage.ir', region: 'ir-thr-at1',
-    bucket: 'jamio-meta-backup', accessKeyId: 'k', secretAccessKey: 's',
+    bucket: 'kanzhe-meta-backup', accessKeyId: 'k', secretAccessKey: 's',
     clientFactory: () => ({ send: (cmd) => fake.send(cmd) }), retryDelayMs: 0, attempts: 3,
   });
   const res = await backend.put(KEY_A, { data: BODY_A });

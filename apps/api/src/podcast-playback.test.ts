@@ -100,7 +100,7 @@ function auth(token: string) {
 async function makeUser(label: string) {
   const user = await prisma.user.create({
     data: {
-      email: `podplay-${label}-${stamp}@jamiomusic.test`,
+      email: `podplay-${label}-${stamp}@kanzhe.test`,
       displayName: `Podcast ${label} ${stamp.slice(-4)}`,
       passwordHash: await hashPassword('Passw0rd!podplay'),
       role: 'user',
@@ -125,7 +125,7 @@ before(async () => {
 
   // A valid API key proves the "session only" boundary: it authenticates as a
   // bot with personal scope but must still be rejected by these routes.
-  const rawKey = `jamk_${stamp}${'0'.repeat(24)}`;
+  const rawKey = `kanzhe_${stamp}${'0'.repeat(24)}`;
   const key = await prisma.apiKey.create({
     data: { name: 'podplay test', prefix: rawKey.slice(0, 12), keyHash: hashApiKey(rawKey), userId: bob.id, scopes: ['personal:read'] },
     select: { id: true },

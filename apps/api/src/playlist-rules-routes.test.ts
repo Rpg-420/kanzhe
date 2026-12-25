@@ -34,7 +34,7 @@ let gamma = '';
 async function makeUser(role: string, label: string) {
   const user = await prisma.user.create({
     data: {
-      email: `rule-${label}-${stamp}@jamiomusic.test`,
+      email: `rule-${label}-${stamp}@kanzhe.test`,
       displayName: `Rule ${label} ${stamp.slice(-4)}`,
       passwordHash: await hashPassword(PASSWORD),
       role,

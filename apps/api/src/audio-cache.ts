@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { safeFetch } from './lib/safe-fetch';
 
-const CACHE_DIR = process.env.JAMIO_AUDIO_CACHE?.trim() || join(tmpdir(), 'jamio-audio-cache');
+const CACHE_DIR = process.env.KANZHE_AUDIO_CACHE?.trim() || join(tmpdir(), 'kanzhe-audio-cache');
 /** Anything smaller than this is a failed or truncated transcode. */
 const MIN_BYTES = 64 * 1024;
 
@@ -65,7 +65,7 @@ const exists = async (path: string): Promise<number> => {
 
 /** Cap for the whole cache directory; oldest files go first. */
 const MAX_CACHE_BYTES = (() => {
-  const raw = Number(process.env.JAMIO_AUDIO_CACHE_MAX_MB ?? '');
+  const raw = Number(process.env.KANZHE_AUDIO_CACHE_MAX_MB ?? '');
   return (Number.isFinite(raw) && raw > 0 ? raw : 4096) * 1024 * 1024;
 })();
 

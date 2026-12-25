@@ -13,7 +13,7 @@
  * Nothing here downloads audio or invents a stream: the manifest just names
  * the proxy paths the web page should hand to the existing `jm-pin` message.
  */
-import { streamProxyPath } from '@jamiomusic/core';
+import { streamProxyPath } from '@kanzhe/core';
 import type { FastifyInstance } from 'fastify';
 import { userFromRequest, type AuthedUser } from './auth';
 import { prisma } from './db';

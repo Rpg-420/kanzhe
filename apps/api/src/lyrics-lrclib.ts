@@ -32,7 +32,7 @@ export async function fetchSyncedLyricsFromLrclib(
   try {
     const res = await fetch(exactUrl, {
       signal: AbortSignal.timeout(7000),
-      headers: { 'User-Agent': 'JamioMusic/0.6 (+self-hosted)' },
+      headers: { 'User-Agent': 'KanzheRadio/0.6 (+self-hosted)' },
     });
     if (res.ok) {
       const parsed = parseLrclibPayload(await res.json());
@@ -44,7 +44,7 @@ export async function fetchSyncedLyricsFromLrclib(
   try {
     const res = await fetch(searchUrl, {
       signal: AbortSignal.timeout(7000),
-      headers: { 'User-Agent': 'JamioMusic/0.6 (+self-hosted)' },
+      headers: { 'User-Agent': 'KanzheRadio/0.6 (+self-hosted)' },
     });
     if (res.ok) {
       return parseLrclibPayload(await res.json());

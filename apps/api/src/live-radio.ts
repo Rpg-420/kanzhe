@@ -6,10 +6,34 @@
  * without requiring continuous server-side audio transcoding.
  */
 import type { FastifyInstance } from 'fastify';
+import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { dayKey } from './metrics-detail';
 import { publicTrack, TRACK_PUBLIC_SELECT } from './lib';
 import { userFromRequest } from './auth';
+
+/**
+ * Curation rules for one station arm. Every field inside an arm is ANDed; a
+ * track matches the station when it matches at least one arm. Matching is on
+ * real columns (source, genre, artist) instead of a loose regex over the title:
+ * the old `/pop|شب|باران|pian/` pattern matched «Bill Evans Trio» and played jazz
+ * on the Persian-pop station.
+ */
+export interface StationArm {
+  /** Exact `Track.source` values (matched case-insensitively in JS). */
+  sources?: string[];
+  /** Exact `Track.genre` values. */
+  genres?: string[];
+  /** Exact `Track.artistName` values. */
+  artists?: string[];
+  /** Artist names that must never enter the pool through this arm. */
+  excludeArtists?: string[];
+  /** Optional title filter, applied in JS only (Postgres would need a regex scan). */
+  title?: RegExp;
+  excludeTitle?: RegExp;
+}
+
+export type StationDaypart = 'morning' | 'afternoon' | 'evening' | 'night';
 
 export interface LiveRadioStationDef {
   slug: string;
@@ -18,8 +42,100 @@ export interface LiveRadioStationDef {
   subtitleFa: string;
   subtitleEn: string;
   color: string;
-  keywords: RegExp;
+  /** Short mood/language chips the radio page filters by. */
+  tagsFa: string[];
+  tagsEn: string[];
+  /** Tehran dayparts where this station is the “پیشنهاد الان”. */
+  dayparts: StationDaypart[];
+  arms: StationArm[];
+  /** Maximum tracks kept per artist while a pool is filled. */
+  perArtist: number;
+  /** Stable hash seed: changing it reshuffles the station, nothing else. */
+  seed: number;
 }
+
+/* ── Curated artist/genre vocabularies ─────────────────────────────────────
+ * The archive is 97% untagged and 89% APARAT (classical, jazz, film scores,
+ * international pop). These lists were taken from the live catalogue's own
+ * metadata (source + artist + the genre column AUDIUS imports fill) so each
+ * station draws from content that really belongs to it.
+ * ------------------------------------------------------------------------ */
+
+const PERSIAN_SMALL_SOURCES = [
+  'tehranmusic', 'mifamusic', 'irmusic', 'sahandmusic', 'nex1music', 'MIFAMUSIC', 'TEHRANMUSIC',
+];
+
+const PERSIAN_RAP_ARTISTS = [
+  'Amir Tataloo', 'TM Bax', 'Gdaal', 'Behzad Leito', 'Erfan', 'Mehdi Yaghmaei', 'Putak', 'Shayea',
+  'Chvrsi', 'Koorosh', 'Embeelen', 'Gheysar', 'Sasy', 'Sepehr Khalse', 'Poobon', 'Ho3ein', 'Pishro',
+  'Yas', 'Shaye', 'Jarshaa', 'Hiphop', 'Khalse', 'Hamed Slash', 'Hosein Tavakoli',
+];
+
+const PERSIAN_TRADITIONAL_ARTISTS = [
+  'Salar Aghili', 'Ahmad Pejman', 'Alireza Ghorbani', 'Alireza Eftekhari', 'Homayoun Shajarian',
+  'Majid Entezami', 'Mohammad Esfahani', 'Shahram Nazeri', 'Fariborz Lachini', 'Peyman Yazdanian',
+  'Nasser Cheshmazar', 'Mohammad Reza Aligholi', 'Masoud Saeedi',
+];
+
+const PERSIAN_OLDIES_ARTISTS = [
+  'Dariush', 'Ebi', 'Googoosh', 'Moein', 'Hayedeh', 'Sattar', 'Shahram Shabpareh', 'Fereydoun',
+  'Mansour', 'Andy', 'Shohreh', 'Shahram Solati', 'Nooshafarin', 'Iraj', 'Jamshid', 'Leila Forouhar',
+  'Martik', 'Fataneh', 'Pyruz', 'Siavash Ghomayshi', 'Bijan Mortazavi', 'Helen', 'Ragheb',
+  'Shahram Shokoohi', 'Mahasti', 'Viguen', 'Sandy', 'Satin', 'Shamaizadeh',
+];
+
+const CHILL_AUDIUS_GENRES = [
+  'Ambient', 'Lo-Fi', 'Classical', 'Jazz', 'Experimental', 'Soundtrack', 'Piano',
+];
+
+const CHILL_APARAT_ARTISTS = [
+  // Classical / neoclassical
+  'Johann Sebastian Bach', 'Frederic Chopin', 'Wolfgang Amadeus Mozart', 'Ludovico Einaudi',
+  'Max Richter', 'Johann Johannsson', 'Alexander Borodin', 'Claude Debussy', 'Erik Satie',
+  // Film score
+  'Hans Zimmer', 'Lorne Balfe', 'John Debney', 'Mychael Danna', 'Fernando Velazquez',
+  'Ennio Morricone', 'London Music Works', 'John Paesano', 'Steve Jablonsky',
+  // Jazz / lounge
+  'Bill Evans', 'Bill Evans Trio', 'Oscar Peterson', 'Miles Davis', 'Chet Baker', 'Stan Getz',
+  'Louis Armstrong', 'Ella Fitzgerald', 'Nat King Cole', 'Frank Sinatra', 'Peggy Lee',
+  'Dizzy Gillespie', 'Sonny Stitt', 'Art Pepper', 'The Modern Jazz Quartet', 'Charlie Parker',
+  'John Coltrane', 'Sonny Rollins', 'Thelonious Monk', 'Dexter Gordon', 'Keith Jarrett',
+  'Herbie Mann', 'Stanley Turrentine', 'Freddie Hubbard', 'Ben Webster', 'Etta James', 'Etta Jones',
+  'Antonio Carlos Jobim', 'Wes Montgomery', 'Nina Simone', 'Ray Charles',
+  // Persian instrumental
+  'Fariborz Lachini', 'Peyman Yazdanian',
+];
+
+const PARTY_AUDIUS_GENRES = [
+  'Electronic', 'House', 'Deep House', 'Techno', 'Dubstep', 'Drum & Bass', 'Trap', 'Funk', 'Disco',
+  'Electro', 'Trance', 'Hardstyle', 'Bass', 'Dancehall', 'Latin',
+];
+
+const PARTY_APARAT_ARTISTS = [
+  'Armin van Buuren', 'David Guetta', 'Mauro Picotto', 'Tiësto', 'Diplo', 'Pet Shop Boys',
+  'Kylie Minogue', 'Depeche Mode', 'Prince', 'Cher', 'Lady Gaga', 'Pitbull', 'Sean Paul', 'Shaggy',
+  'Amr Diab', 'Sezen Aksu', 'Michael Jackson', 'Madonna', 'Rihanna', 'Beyonce', 'Bruno Mars',
+  'The Weeknd', 'Maroon 5', 'ABBA',
+];
+
+const HIPHOP_AUDIUS_GENRES = ['Hip-Hop/Rap', 'Trap', 'Dubstep', 'Drum & Bass', 'Bass'];
+
+const HIPHOP_APARAT_ARTISTS = [
+  'Gucci Mane', 'Snoop Dogg', 'E-40', 'Wiz Khalifa', 'Lil Wayne', 'The Game', 'MC PR', 'Soulja Boy',
+  'French Montana', 'Tory Lanez', 'Young Thug', 'Juicy J', 'Jeezy', 'Future', 'MF DOOM', 'Kodak Black',
+  'B.o.B', 'Rick Ross', 'Lil Durk', 'Ghostface Killah', 'Slum Village', 'Busta Rhymes', 'Drake',
+  'Method Man', 'Eminem', 'Nicki Minaj', 'Kendrick Lamar', 'J. Cole', '50 Cent', '21 Savage',
+  'Post Malone', 'Dr. Dre', 'Migos', 'The Alchemist',
+];
+
+const ROAD_AUDIUS_GENRES = ['Folk', 'Country', 'World', 'Reggae', 'Blues', 'Rock', 'Alternative'];
+
+const ROAD_APARAT_ARTISTS = [
+  'Bob Dylan', 'Elvis Presley', 'B.B. King', 'The Who', 'U2', 'R.E.M.', 'The Monkees', 'Frank Sinatra',
+  'Nat King Cole', 'Ray Charles', 'Johnny Cash', 'Neil Young', 'Bruce Springsteen', 'Eagles',
+  'The Beatles', 'Pink Floyd', 'Led Zeppelin', 'Eric Clapton', 'Van Morrison', 'Simon & Garfunkel',
+  'Leonard Cohen', 'ABBA', 'Fairuz', 'Ibrahim Tatlises',
+];
 
 export const LIVE_RADIO_STATIONS: LiveRadioStationDef[] = [
   {
@@ -29,7 +145,22 @@ export const LIVE_RADIO_STATIONS: LiveRadioStationDef[] = [
     subtitleFa: 'برترین آثار پاپ ایرانی بدون وقفه',
     subtitleEn: 'Non-stop Persian pop hits',
     color: '#1db9a3',
-    keywords: /pop|پاپ|عشق|شب|باران|moein|yeganeh|chavoshi|haydeh|shadmehr/i,
+    tagsFa: ['فارسی', 'پاپ', 'پرانرژی'],
+    tagsEn: ['Persian', 'Pop', 'Upbeat'],
+    dayparts: ['morning', 'afternoon', 'evening'],
+    perArtist: 3,
+    seed: 11,
+    arms: [
+      {
+        // Every radiojavan row is Iranian music; the excluded artists are rap,
+        // traditional and oldies, which belong to their own stations.
+        sources: ['radiojavan'],
+        excludeArtists: [
+          ...PERSIAN_RAP_ARTISTS, ...PERSIAN_TRADITIONAL_ARTISTS, ...PERSIAN_OLDIES_ARTISTS,
+        ],
+        excludeTitle: /\b(?:remix|dubstep|trap)\b/i,
+      },
+    ],
   },
   {
     slug: 'hiphop-night',
@@ -38,7 +169,16 @@ export const LIVE_RADIO_STATIONS: LiveRadioStationDef[] = [
     subtitleFa: 'بیت‌های سنگین و رپ فارسی و جهانی',
     subtitleEn: 'Heavy beats & rap anthems',
     color: '#e8a33d',
-    keywords: /rap|hip|رپ|هیپ|khalse|tataloo|yas|pishro|ho3ein|shaye/i,
+    tagsFa: ['فارسی', 'رپ', 'هیپ‌هاپ', 'پرانرژی'],
+    tagsEn: ['Persian', 'Rap', 'Hip-Hop', 'High energy'],
+    dayparts: ['evening', 'night'],
+    perArtist: 3,
+    seed: 23,
+    arms: [
+      { sources: ['radiojavan'], artists: PERSIAN_RAP_ARTISTS },
+      { sources: ['AUDIUS'], genres: HIPHOP_AUDIUS_GENRES },
+      { sources: ['APARAT'], artists: HIPHOP_APARAT_ARTISTS },
+    ],
   },
   {
     slug: 'chill-lofi',
@@ -47,7 +187,15 @@ export const LIVE_RADIO_STATIONS: LiveRadioStationDef[] = [
     subtitleFa: 'موزیک ملایم برای مطالعه، کار و آرامش',
     subtitleEn: 'Calm instrumentals & ambient vibes',
     color: '#6366f1',
-    keywords: /chill|lofi|ambient|acoustic|calm|آرام|بی‌کلام|سنتی|pian|guitar/i,
+    tagsFa: ['بی‌کلام', 'آرام', 'تمرکز'],
+    tagsEn: ['Instrumental', 'Calm', 'Focus'],
+    dayparts: ['morning', 'afternoon', 'night'],
+    perArtist: 2,
+    seed: 37,
+    arms: [
+      { sources: ['AUDIUS'], genres: CHILL_AUDIUS_GENRES },
+      { sources: ['APARAT'], artists: CHILL_APARAT_ARTISTS },
+    ],
   },
   {
     slug: 'road-nostalgia',
@@ -56,7 +204,17 @@ export const LIVE_RADIO_STATIONS: LiveRadioStationDef[] = [
     subtitleFa: 'خاطره‌انگیزها و همسفرهای جاده',
     subtitleEn: 'Timeless classics for the open road',
     color: '#ec4899',
-    keywords: /classic|nostalg|نوستال|قدیمی|هایده|معین|ابی|داریوش|گوگوش/i,
+    tagsFa: ['فارسی', 'نوستالژی', 'قدیمی', 'جاده'],
+    tagsEn: ['Persian', 'Nostalgia', 'Classics', 'Road'],
+    dayparts: ['afternoon', 'evening'],
+    perArtist: 3,
+    seed: 41,
+    arms: [
+      { sources: ['radiojavan'], artists: PERSIAN_OLDIES_ARTISTS },
+      { sources: PERSIAN_SMALL_SOURCES },
+      { sources: ['APARAT'], artists: ROAD_APARAT_ARTISTS },
+      { sources: ['AUDIUS'], genres: ROAD_AUDIUS_GENRES },
+    ],
   },
   {
     slug: 'party-dance',
@@ -65,9 +223,35 @@ export const LIVE_RADIO_STATIONS: LiveRadioStationDef[] = [
     subtitleFa: 'ریتم‌های پرانرژی و شاد برای دورهمی',
     subtitleEn: 'High-energy dance & party mixes',
     color: '#f97316',
-    keywords: /dance|party|edm|electro|remix|شاد|ریمیکس|باشگاه|techno/i,
+    tagsFa: ['مهمانی', 'پرانرژی', 'الکترونیک'],
+    tagsEn: ['Party', 'High energy', 'Electronic'],
+    dayparts: ['evening', 'night'],
+    perArtist: 3,
+    seed: 53,
+    arms: [
+      { sources: ['AUDIUS'], genres: PARTY_AUDIUS_GENRES },
+      { sources: ['APARAT'], artists: PARTY_APARAT_ARTISTS },
+      { sources: ['radiojavan'], title: /\b(?:remix|dance|party)\b/i, excludeTitle: /\b(?:slowed|reverb)\b/i },
+    ],
   },
 ];
+
+/** Milliseconds each station is shifted from the shared clock. */
+const PHASE_STEP_MS = 1_734_000;
+/** Rows pulled from the database before the JS pool builder ranks them. */
+const STATION_QUERY_CAP = 2400;
+/** Tracks in a station pool (~15 hours of listening). */
+export const STATION_POOL_SIZE = 240;
+/**
+ * Tracks sent in the detailed queue payload. The full rotated pool is sent (not
+ * a slice): the listener's queue then covers the station's whole cycle, so the
+ * player's repeat-at-end loops onto the same track the live timeline reaches,
+ * instead of jumping back to the tune-in song after a few hours. This payload
+ * is only fetched when someone actually presses play; the station list stays a
+ * few kilobytes.
+ */
+export const STATION_QUEUE_RETURN = STATION_POOL_SIZE;
+const POOL_TTL_MS = 10 * 60 * 1000;
 
 /**
  * Rows a station must never play. Imported titles are sometimes the source page's
@@ -135,54 +319,274 @@ export function computeLiveStationSlot<T extends { duration: number }>(
   };
 }
 
+/* ── Pool engine ────────────────────────────────────────────────────────── */
+
+export interface StationCandidate {
+  id: string;
+  title: string;
+  artistName: string;
+  genre?: string | null;
+  albumTitle?: string | null;
+  source: string;
+  duration: number;
+  coverUrl?: string | null;
+}
+
+const STATION_SELECT = {
+  ...TRACK_PUBLIC_SELECT,
+  id: true,
+  title: true,
+  artistName: true,
+  genre: true,
+  albumTitle: true,
+  source: true,
+  duration: true,
+  coverUrl: true,
+} as const;
+
+type StationRow = Prisma.TrackGetPayload<{ select: typeof STATION_SELECT }>;
+
+function normKey(value: string | null | undefined): string {
+  return String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function normSource(value: string | null | undefined): string {
+  return String(value ?? '').trim().toLowerCase();
+}
+
+/**
+ * Folds a title to the song it names, so «Elsa - Remastered Stereo 2025 / Take 4»
+ * and «Elsa … Take 6» become one row instead of two consecutive radio plays.
+ */
+export function normalizeTrackTitle(title: string): string {
+  return String(title ?? '')
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/\s*[-–—/]\s*(?:take|alternate|remaster(?:ed)?|live|version|edit|mix)\b.*$/i, ' ')
+    .replace(/\s+(?:take|remaster(?:ed)?)\s*\d+\b.*$/i, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function matchesArm(arm: StationArm, track: StationCandidate): boolean {
+  const source = normSource(track.source);
+  const artist = normKey(track.artistName);
+  if (arm.sources && !arm.sources.some((s) => normSource(s) === source)) return false;
+  if (arm.genres && !arm.genres.some((g) => normKey(g) === normKey(track.genre))) return false;
+  if (arm.artists && !arm.artists.some((a) => normKey(a) === artist)) return false;
+  if (arm.excludeArtists && arm.excludeArtists.some((a) => normKey(a) === artist)) return false;
+  if (arm.excludeTitle && arm.excludeTitle.test(track.title)) return false;
+  if (arm.title && !arm.title.test(track.title)) return false;
+  return true;
+}
+
+/** A track belongs to a station when it matches at least one curated arm. */
+export function trackMatchesStation(def: LiveRadioStationDef, track: StationCandidate): boolean {
+  return def.arms.some((arm) => matchesArm(arm, track));
+}
+
+/** FNV-1a: deterministic, dependency-free ranking so pool order is reproducible. */
+function hash32(input: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Pure station pool builder. Given candidates, it:
+ *   1. drops unplayable rows and anything outside the station's own arms;
+ *   2. orders by a hash of `seed:id` (stable across requests and restarts);
+ *   3. removes duplicate versions of the same song by the same artist;
+ *   4. caps how many tracks one artist can occupy, relaxing only if the pool
+ *      would otherwise stay too small.
+ * Unrelated rows are never used as a fallback: an empty station is better than
+ * a Persian pop station playing Bill Evans.
+ */
+export function selectStationPool<T extends StationCandidate>(
+  candidates: T[],
+  def: LiveRadioStationDef,
+  limit = STATION_POOL_SIZE,
+): T[] {
+  const matched: Array<{ track: T; rank: number }> = [];
+  for (const track of candidates) {
+    if (isUnairableTrack(track)) continue;
+    if (!trackMatchesStation(def, track)) continue;
+    matched.push({ track, rank: hash32(`${def.seed}:${track.id}`) });
+  }
+  matched.sort((a, b) => a.rank - b.rank || a.track.id.localeCompare(b.track.id));
+
+  const out: T[] = [];
+  const seen = new Set<string>();
+  const artistCounts = new Map<string, number>();
+  const passes = [def.perArtist, Math.max(def.perArtist * 3, 8), Number.POSITIVE_INFINITY];
+  for (const cap of passes) {
+    if (out.length >= limit) break;
+    for (const { track } of matched) {
+      if (out.length >= limit) break;
+      const artist = normKey(track.artistName);
+      const title = normalizeTrackTitle(track.title) || normKey(track.title);
+      const key = `${artist}|${title}`;
+      if (seen.has(key)) continue;
+      if ((artistCounts.get(artist) ?? 0) >= cap) continue;
+      seen.add(key);
+      artistCounts.set(artist, (artistCounts.get(artist) ?? 0) + 1);
+      out.push(track);
+    }
+  }
+  return out;
+}
+
+function armWhere(arm: StationArm): Prisma.TrackWhereInput | null {
+  const and: Prisma.TrackWhereInput[] = [];
+  if (arm.sources?.length) and.push({ source: { in: arm.sources } });
+  if (arm.genres?.length) and.push({ genre: { in: arm.genres } });
+  if (arm.artists?.length) and.push({ artistName: { in: arm.artists } });
+  if (and.length === 0) return null;
+  return and.length === 1 ? and[0]! : { AND: and };
+}
+
+const poolCache = new Map<string, { pool: StationRow[]; builtAt: number }>();
+const poolBuilds = new Map<string, Promise<StationRow[]>>();
+
+/** Test/ops helper: forget cached pools so the next request re-reads the DB. */
+export function clearRadioPoolCache(): void {
+  poolCache.clear();
+  poolBuilds.clear();
+}
+
+async function getStationPool(def: LiveRadioStationDef): Promise<StationRow[]> {
+  const now = Date.now();
+  const hit = poolCache.get(def.slug);
+  if (hit && now - hit.builtAt < POOL_TTL_MS) return hit.pool;
+
+  const inflight = poolBuilds.get(def.slug);
+  if (inflight) return inflight;
+
+  const build = (async () => {
+    const armWheres = def.arms.map(armWhere).filter((w): w is Prisma.TrackWhereInput => w !== null);
+    if (armWheres.length === 0) return [];
+    const rows = await prisma.track.findMany({
+      where: { hasMeasuredStream: true, hiddenFromPublic: false, OR: armWheres },
+      select: STATION_SELECT,
+      orderBy: { id: 'asc' },
+      take: STATION_QUERY_CAP,
+    });
+    const pool = selectStationPool(rows, def, STATION_POOL_SIZE);
+    if (pool.length > 0) poolCache.set(def.slug, { pool, builtAt: Date.now() });
+    return pool;
+  })();
+
+  poolBuilds.set(def.slug, build);
+  try {
+    return await build;
+  } finally {
+    poolBuilds.delete(def.slug);
+  }
+}
+
+function slotFor(def: LiveRadioStationDef, pool: StationRow[], index: number, nowMs: number) {
+  // A per-station phase shift: every listener of a station still hears the same
+  // second, but the five stations do not all play the same track at once.
+  return computeLiveStationSlot(pool, nowMs + index * PHASE_STEP_MS);
+}
+
+function stationView(def: LiveRadioStationDef, pool: StationRow[], index: number, nowMs: number) {
+  const slot = slotFor(def, pool, index, nowMs);
+  return {
+    slug: def.slug,
+    nameFa: def.nameFa,
+    nameEn: def.nameEn,
+    subtitleFa: def.subtitleFa,
+    subtitleEn: def.subtitleEn,
+    color: def.color,
+    tagsFa: def.tagsFa,
+    tagsEn: def.tagsEn,
+    dayparts: def.dayparts,
+    trackCount: pool.length,
+    listeners: countListeners(def.slug, nowMs),
+    currentTrack: slot.currentTrack ? publicTrack(slot.currentTrack) : null,
+    elapsedSeconds: slot.elapsedSeconds,
+    upNext: slot.upNext.map((t) => publicTrack(t)),
+  };
+}
+
+/* ── Listeners (in-memory heartbeat, TTL 65s) ───────────────────────────── */
+
+const listeners = new Map<string, Map<string, number>>();
+const LISTENER_TTL_MS = 65_000;
+
+export function resetRadioListeners(): void {
+  listeners.clear();
+}
+
+export function countListeners(slug: string, nowMs = Date.now()): number {
+  const map = listeners.get(slug);
+  if (!map) return 0;
+  for (const [key, expiresAt] of map) {
+    if (expiresAt <= nowMs) map.delete(key);
+  }
+  return map.size;
+}
+
 export async function registerLiveRadioRoutes(app: FastifyInstance) {
+  /** Lightweight station list: current track + 3 upcoming, never the whole queue. */
   app.get('/api/v1/radio/stations', async () => {
-    // The pool used to be the 150 newest measured rows, so four stations drew from
-    // overlapping slices of the same list and two of them opened on the same song.
-    // A wider window plus a per-station offset keeps them independent.
-    const recent = await prisma.track.findMany({
-      where: { hasMeasuredStream: true, hiddenFromPublic: false },
-      select: TRACK_PUBLIC_SELECT,
-      orderBy: { createdAt: 'desc' },
-      take: 600,
-    });
-    const allTracks = recent.filter((t) => !isUnairableTrack(t));
     const nowMs = Date.now();
-
-    const stations = LIVE_RADIO_STATIONS.map((def, sIdx) => {
-      const matched = allTracks.filter((t) =>
-        def.keywords.test(`${t.title} ${t.artistName} ${t.genre ?? ''} ${t.albumTitle ?? ''}`),
-      );
-      // Stations differ by construction: the fallback window is station-sized and
-      // advances per station, and the fallback prefers rows that have artwork.
-      const withArt = allTracks.filter((t) => Boolean(t.coverUrl));
-      const fallbackSource = withArt.length >= 12 ? withArt : allTracks;
-      const fallback = fallbackSource.slice(sIdx * 24, sIdx * 24 + 24);
-      const pool = matched.length >= 4
-        ? matched
-        : fallback.length >= 4
-          ? fallback
-          : fallbackSource.slice(0, 24);
-      // A per-station phase shift: listeners of one station still hear the same
-      // second, but the five stations do not all play the same track at once.
-      const slot = computeLiveStationSlot(pool, nowMs + sIdx * 1_734_000);
-      const publicPool = pool.map(publicTrack);
-      return {
-        slug: def.slug,
-        nameFa: def.nameFa,
-        nameEn: def.nameEn,
-        subtitleFa: def.subtitleFa,
-        subtitleEn: def.subtitleEn,
-        color: def.color,
-        trackCount: publicPool.length,
-        currentTrack: slot.currentTrack ? publicTrack(slot.currentTrack) : null,
-        elapsedSeconds: slot.elapsedSeconds,
-        upNext: slot.upNext.map(publicTrack),
-        queue: publicPool,
-      };
-    });
-
+    const stations = await Promise.all(
+      LIVE_RADIO_STATIONS.map(async (def, index) => {
+        const pool = await getStationPool(def);
+        return stationView(def, pool, index, nowMs);
+      }),
+    );
     return { stations, serverTimeMs: nowMs };
+  });
+
+  /**
+   * One station with its playable queue, rotated to start at the live track.
+   * Only fetched when the listener actually tunes in, so the landing page and
+   * the home strip stay a few kilobytes instead of ~130 KB per poll.
+   */
+  app.get('/api/v1/radio/stations/:slug', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const index = LIVE_RADIO_STATIONS.findIndex((s) => s.slug === slug);
+    if (index < 0) return reply.code(404).send({ error: 'not found' });
+    const def = LIVE_RADIO_STATIONS[index]!;
+    const pool = await getStationPool(def);
+    const nowMs = Date.now();
+    const slot = slotFor(def, pool, index, nowMs);
+    const start = slot.currentIndex >= 0 ? slot.currentIndex : 0;
+    const rotated = pool.length > 0 ? [...pool.slice(start), ...pool.slice(0, start)] : [];
+    const queue = rotated.slice(0, STATION_QUEUE_RETURN).map((t) => publicTrack(t));
+    return {
+      station: { ...stationView(def, pool, index, nowMs), queue },
+      serverTimeMs: nowMs,
+    };
+  });
+
+  /** Listener heartbeat; the web player pings it while tuned in. */
+  app.post('/api/v1/radio/stations/:slug/listen', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    if (!LIVE_RADIO_STATIONS.some((s) => s.slug === slug)) {
+      return reply.code(404).send({ error: 'not found' });
+    }
+    const body = (req.body ?? {}) as { clientId?: unknown };
+    const clientId = typeof body.clientId === 'string' ? body.clientId.trim().slice(0, 64) : '';
+    const key = clientId || `ip:${req.ip ?? 'unknown'}`;
+    const now = Date.now();
+    let map = listeners.get(slug);
+    if (!map) {
+      map = new Map();
+      listeners.set(slug, map);
+    }
+    map.set(key, now + LISTENER_TTL_MS);
+    // Keep the map from growing without bound on a busy station.
+    if (map.size > 5000) {
+      for (const [k, expiresAt] of map) if (expiresAt <= now) map.delete(k);
+    }
+    return { slug, listeners: countListeners(slug, now) };
   });
 
   /** Listener Dashboard: Streak, Taste DNA (top genres & artists), and Continue Listening. */
@@ -218,7 +622,8 @@ export async function registerLiveRadioRoutes(app: FastifyInstance) {
           seenTrackIds.add(p.track.id);
           recentTracks.push(publicTrack(p.track));
         }
-        const g = p.track.genre?.trim() || 'پاپ';
+        // An untagged track must not inflate «پاپ» in the listener's Taste DNA.
+        const g = p.track.genre?.trim() || 'نامشخص';
         genreCounts.set(g, (genreCounts.get(g) ?? 0) + 1);
         artistCounts.set(p.track.artistName, (artistCounts.get(p.track.artistName) ?? 0) + 1);
       }

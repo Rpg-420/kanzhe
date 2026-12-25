@@ -8,7 +8,7 @@ import { prisma } from './db';
 
 test('cover budget never deletes a referenced asset and missing local paths are not returned', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'kanzhe-cover-fixture-'));
-  process.env.JAMIO_COVER_DIR = dir;
+  process.env.KANZHE_COVER_DIR = dir;
   const { COVER_DIR, pruneCoverStore, resolveAndMirrorCover, registerCoverRoutes } = await import('./covers');
   const name = `${crypto.randomBytes(16).toString('hex')}.jpg`;
   const file = path.join(COVER_DIR, name);
@@ -49,6 +49,6 @@ test('cover budget never deletes a referenced asset and missing local paths are 
     prisma.playlist.findMany = playlists;
     globalThis.fetch = fetchImpl;
     await fs.rm(dir, { recursive: true, force: true });
-    delete process.env.JAMIO_COVER_DIR;
+    delete process.env.KANZHE_COVER_DIR;
   }
 });

@@ -110,7 +110,7 @@ async function execute(job: JobRow): Promise<{ status: 'OK' | 'FAILED'; message:
     }
     if (job.type === 'storage.cleanup') {
       // Disk hygiene: drop stale .part/.measure-* temp files and report free space.
-      const cacheDir = process.env.JAMIO_AUDIO_CACHE?.trim() || path.join(tmpdir(), 'jamio-audio-cache');
+      const cacheDir = process.env.KANZHE_AUDIO_CACHE?.trim() || path.join(tmpdir(), 'kanzhe-audio-cache');
       const pruned = await pruneStaging({ dirs: [IMPORT_ROOT, cacheDir], olderThanMs: Number(payload.staleHours || 24) * 60 * 60 * 1000 });
       const disk = diskStatus(IMPORT_ROOT);
       const low = disk?.low ?? false;

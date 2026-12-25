@@ -15,7 +15,7 @@ import { openSecretSafe, sealSecret } from './lib/secrets';
  * downloadable by a superadmin.
  *
  * Credentials are the dangerous part of a snapshot:
- *   • With `JAMIO_BACKUP_KEY` set (recommended), the whole file is encrypted
+ *   • With `KANZHE_BACKUP_KEY` set (recommended), the whole file is encrypted
  *     with AES-256-GCM, so even a leaked backup is useless without the key.
  *   • Without a key, `User.passwordHash` is stripped and the file is marked
  *     `restorable: false`. A hash dump in a plaintext file was the original
@@ -30,7 +30,7 @@ import { openSecretSafe, sealSecret } from './lib/secrets';
 const BACKUP_DIR = path.resolve(process.cwd(), 'backups');
 const NAME_RE = /^[A-Za-z0-9._-]+\.json$/;
 const ALGORITHM = 'aes-256-gcm';
-const ENVELOPE_FORMAT = 'jamio-backup-encrypted-v1';
+const ENVELOPE_FORMAT = 'kanzhe-backup-encrypted-v1';
 
 /** Bump when the on-disk snapshot layout changes incompatibly. */
 export const BACKUP_VERSION = 3;
@@ -169,7 +169,7 @@ function tableDelegates(client: DelegateSource): Record<string, TableDelegate> {
 export const DELEGATES: Record<string, TableDelegate> = tableDelegates(prisma);
 
 export function backupKey(): Buffer | null {
-  const raw = process.env.JAMIO_BACKUP_KEY?.trim();
+  const raw = process.env.KANZHE_BACKUP_KEY?.trim();
   if (!raw) return null;
   // Accept a 32-byte hex/base64 secret or a passphrase (hashed to 32 bytes).
   if (/^[0-9a-f]{64}$/i.test(raw)) return Buffer.from(raw, 'hex');
@@ -334,7 +334,7 @@ export async function createBackup(): Promise<{ file: string; bytes: number; cou
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   const key = backupKey();
   const createdAt = new Date().toISOString();
-  const name = `jamio-${createdAt.replace(/[:.]/g, '-')}.json`;
+  const name = `kanzhe-${createdAt.replace(/[:.]/g, '-')}.json`;
   const file = path.join(BACKUP_DIR, name);
   const plainPath = `${file}.tmp`;
   const restorable = Boolean(key);
@@ -442,7 +442,7 @@ function parseJson(text: string): { format?: string; version?: number; createdAt
   try {
     return JSON.parse(text) as ReturnType<typeof parseJson>;
   } catch {
-    throw new Error('not a Jamio backup (invalid JSON)');
+    throw new Error('not a Kanzhe backup (invalid JSON)');
   }
 }
 
@@ -458,12 +458,12 @@ export function parseBackupBody(body: string): BackupContents {
   const authenticatedEnvelope = Boolean(probe && typeof probe === 'object' && probe.format === ENVELOPE_FORMAT);
   if (authenticatedEnvelope) {
     const key = backupKey();
-    if (!key) throw new Error('this backup is encrypted and JAMIO_BACKUP_KEY is not set');
+    if (!key) throw new Error('this backup is encrypted and KANZHE_BACKUP_KEY is not set');
     text = decryptBackup(text, key);
   }
   const parsed = parseJson(text);
   if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
-    throw new Error('not a Jamio backup');
+    throw new Error('not a Kanzhe backup');
   }
   if (
     typeof parsed.version !== 'number' || !Number.isInteger(parsed.version) ||
@@ -587,7 +587,7 @@ export async function restoreBackup(
   return { dryRun: false, mode, backup: { version: backup.version, createdAt: backup.createdAt, encrypted: backup.encrypted, restorable: backup.restorable }, tables, usersNeedingReset };
 }
 
-/** A snapshot taken without JAMIO_BACKUP_KEY has no password hashes; never restore a blank one. */
+/** A snapshot taken without KANZHE_BACKUP_KEY has no password hashes; never restore a blank one. */
 export function sanitizeRestoredUsers(rows: Array<Record<string, unknown>>, needingReset: string[]): Array<Record<string, unknown>> {
   return rows.map((row) => {
     const { totpPendingSecret: _pending, totpPendingExpiresAt: _expires, ...rest } = row;

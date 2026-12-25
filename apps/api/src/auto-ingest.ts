@@ -18,7 +18,7 @@ import { SOURCES } from './sourcer';
 /** Tracks requested per run. Small on purpose: the scheduler runs often. */
 export const AUTO_INGEST_LIMIT = 15;
 
-/** Default cadence per source; overridable with JAMIO_AUTO_INGEST_MINUTES. */
+/** Default cadence per source; overridable with KANZHE_AUTO_INGEST_MINUTES. */
 export const DEFAULT_INTERVAL_MINUTES = 60;
 
 export interface PlannedIngestJob {
@@ -68,7 +68,7 @@ export function planAutoIngestJobs(input: PlanInput): PlannedIngestJob[] {
 export async function ensureAutoIngestJobs(now: Date = new Date()): Promise<number> {
   // One switch for the whole feature: an operator who wants manual control can
   // keep it off without disabling the scheduler's other sweeps.
-  if (process.env.JAMIO_AUTO_INGEST === '0') return 0;
+  if (process.env.KANZHE_AUTO_INGEST === '0') return 0;
 
   let configs: Array<{ key: string; enabled: boolean }>;
   let jobs: Array<{ payload: unknown }>;
@@ -96,7 +96,7 @@ export async function ensureAutoIngestJobs(now: Date = new Date()): Promise<numb
     enabledByKey,
     existingKeys,
     now,
-    intervalMinutes: Number(process.env.JAMIO_AUTO_INGEST_MINUTES) || DEFAULT_INTERVAL_MINUTES,
+    intervalMinutes: Number(process.env.KANZHE_AUTO_INGEST_MINUTES) || DEFAULT_INTERVAL_MINUTES,
   });
   // No early return when the source jobs already exist: the surface jobs below
   // are seeded independently, and returning here is what kept them from ever

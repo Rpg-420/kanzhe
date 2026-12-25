@@ -7,7 +7,7 @@
  * explicitly detects groups and reports that state honestly rather than failing
  * silently.
  */
-import { USER_AGENT, extractMp3s } from '@jamiomusic/sourcer';
+import { USER_AGENT, extractMp3s } from '@kanzhe/sourcer';
 
 export interface TelegramCrawlSource {
   username: string;

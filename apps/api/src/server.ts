@@ -179,13 +179,13 @@ export async function buildApp(): Promise<FastifyInstance> {
     const code = (err as { code?: unknown }).code;
     if (typeof code === 'string' && PRISMA_ERROR_STATUS[code]) {
       const status = PRISMA_ERROR_STATUS[code];
-      req.log.warn(`[jamio-music api] prisma ${code} → ${status}: ${why(err)}`);
+      req.log.warn(`[kanzhe-music api] prisma ${code} → ${status}: ${why(err)}`);
       return reply.code(status).send({ error: ERROR_TEXT[status] ?? 'request failed' });
     }
     // A NUL byte in any text value is client input, not a server fault; Postgres
     // rejects it with 22021 and Prisma surfaces it as a connector error.
     if (/invalid byte sequence|22021/.test((err as Error)?.message ?? '')) {
-      req.log.warn(`[jamio-music api] rejecting unencodable input: ${why(err)}`);
+      req.log.warn(`[kanzhe-music api] rejecting unencodable input: ${why(err)}`);
       return reply.code(400).send({ error: ERROR_TEXT[400] });
     }
     const status = (err as { statusCode?: number }).statusCode ?? 500;
@@ -195,7 +195,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       const detail = err as { name?: string; message?: string };
       return reply.code(status).send({ statusCode: status, error: detail.name ?? 'Bad Request', message: detail.message ?? '' });
     }
-    req.log.error(`[jamio-music api] unhandled error: ${why(err)}`);
+    req.log.error(`[kanzhe-music api] unhandled error: ${why(err)}`);
     return reply.code(500).send({ error: 'internal error' });
   });
 
@@ -341,7 +341,7 @@ export async function buildApp(): Promise<FastifyInstance> {
    * Mobile in-app update metadata.
    *
    * The phone already knew how to download and install an APK in place
-   * (`useAppUpdate` + the JamioMedia native module), but this endpoint answered
+   * (`useAppUpdate` + the KanzheMedia native module), but this endpoint answered
    * from a DB row and an app.json that stopped matching reality — so the updater
    * kept announcing a build that was not the one published. The published
    * `release.json` (written by `scripts/release-mobile.mjs`) is now the source of
@@ -354,7 +354,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       getMobileAppConfig().catch(() => null),
       readPublishedRelease(),
     ]);
-    const downloadUrlFallback = 'https://kanzhe.ir/downloads/jamio-mobile.apk';
+    const downloadUrlFallback = 'https://kanzhe.ir/downloads/kanzhe-mobile.apk';
     return {
       ok: true,
       android: {
@@ -462,9 +462,9 @@ await registerLiveRadioRoutes(app);
 
   // Served last so every route above is in the generated document. The Swagger UI
   // publishes the whole admin surface, so it is off by default in production: keep
-  // it for dev, and opt back in with JAMIO_ENABLE_DOCS=1 (Caddy never proxies /docs,
+  // it for dev, and opt back in with KANZHE_ENABLE_DOCS=1 (Caddy never proxies /docs,
   // so an operator reaching :4001 directly is the only exposure).
-  const docsEnabled = process.env.JAMIO_ENABLE_DOCS === '1' || process.env.NODE_ENV !== 'production';
+  const docsEnabled = process.env.KANZHE_ENABLE_DOCS === '1' || process.env.NODE_ENV !== 'production';
   if (docsEnabled) {
     await app.register(swaggerUi, { routePrefix: '/docs' });
   }
@@ -485,19 +485,19 @@ await registerLiveRadioRoutes(app);
  * websocket plugin) and lets in-flight requests finish.
  */
 async function shutdown(app: FastifyInstance, signal: string) {
-  console.log(`[jamio-music api] ${signal} received — shutting down`);
+  console.log(`[kanzhe-music api] ${signal} received — shutting down`);
   try {
     await app.close();
     await prisma.$disconnect();
     process.exit(0);
   } catch (err) {
-    console.error('[jamio-music api] shutdown failed:', err instanceof Error ? err.message : err);
+    console.error('[kanzhe-music api] shutdown failed:', err instanceof Error ? err.message : err);
     process.exit(1);
   }
 }
 
 /**
- * Boot the HTTP server. Kept behind a function (and behind `JAMIO_NO_LISTEN=1`)
+ * Boot the HTTP server. Kept behind a function (and behind `KANZHE_NO_LISTEN=1`)
  * so a test can import the app factory without a port or a scheduler.
  */
 export async function start(): Promise<FastifyInstance> {
@@ -506,7 +506,7 @@ export async function start(): Promise<FastifyInstance> {
   process.once('SIGINT', () => void shutdown(app, 'SIGINT'));
   app.listen({ port: PORT, host: '0.0.0.0' })
     .then(() => {
-      console.log(`[jamio-music api] listening on :${PORT} (v${VERSION})`);
+      console.log(`[kanzhe-music api] listening on :${PORT} (v${VERSION})`);
       void startRoomBus();
       startScheduler();
       // Seed one crawl job per enabled source. Idempotent, so every boot keeps a
@@ -515,13 +515,13 @@ export async function start(): Promise<FastifyInstance> {
     })
     .catch((err: unknown) => {
       // A taken port used to surface as an unhandled rejection with no message.
-      console.error('[jamio-music api] failed to listen:', err instanceof Error ? err.message : err);
+      console.error('[kanzhe-music api] failed to listen:', err instanceof Error ? err.message : err);
       process.exit(1);
     });
   return app;
 }
 
 // Importing this module from a test must not open a port: the node test runner
-// sets NODE_TEST_CONTEXT in every child process, and JAMIO_NO_LISTEN covers any
+// sets NODE_TEST_CONTEXT in every child process, and KANZHE_NO_LISTEN covers any
 // other embedding (scripts, future SSR use).
-if (process.env.JAMIO_NO_LISTEN !== '1' && !process.env.NODE_TEST_CONTEXT) await start();
+if (process.env.KANZHE_NO_LISTEN !== '1' && !process.env.NODE_TEST_CONTEXT) await start();

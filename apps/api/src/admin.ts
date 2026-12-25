@@ -1,4 +1,4 @@
-import { parseLrc } from '@jamiomusic/core';
+import { parseLrc } from '@kanzhe/core';
 import type { Prisma } from '@prisma/client';
 import { fetchLyrics } from './metadata-enrichment';
 import type { FastifyInstance } from 'fastify';
@@ -426,7 +426,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (id === admin.id) return reply.code(400).send({ error: 'برای خروج خودت از دکمهٔ خروج استفاده کن.' });
     const target = await prisma.user.findUnique({ where: { id }, select: { id: true, displayName: true } });
     if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
-    // Sessions alone were not enough: a stolen device also holds a `jamk_…` key
+    // Sessions alone were not enough: a stolen device also holds a `kanzhe_…` key
     // that keeps working after the logout.
     const revoked = await prisma.session.deleteMany({ where: { userId: id } });
     const revokedKeys = await revokeApiKeys(id);
@@ -1321,7 +1321,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     for (const t of tracks) {
       let nextTitle = cleanNoise(t.title);
       let nextArtist = cleanNoise(t.artistName);
-      const isGenericArtist = !nextArtist || /^(unknown|ناشناس|various|youtube|jamio)$/i.test(nextArtist);
+      const isGenericArtist = !nextArtist || /^(unknown|ناشناس|various|youtube|kanzhe)$/i.test(nextArtist);
       if (isGenericArtist && nextTitle.includes(' - ')) {
         const idx = nextTitle.indexOf(' - ');
         const left = nextTitle.slice(0, idx).trim();

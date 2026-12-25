@@ -109,7 +109,7 @@ async function badgesFor(userId: string): Promise<ListenerBadge[]> {
       id: 'first_play',
       icon: '🎵',
       title: 'اولین نت',
-      description: 'پخش اولین قطعه در جمیو موزیک',
+      description: 'پخش اولین قطعه در رادیو کانژه',
       unlocked: totalPlays >= 1,
       progress: Math.min(totalPlays, 1),
       target: 1,

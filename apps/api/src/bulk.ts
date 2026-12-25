@@ -530,7 +530,7 @@ export async function registerBulkRoutes(app: FastifyInstance) {
     });
     return reply
       .header('content-type', 'text/csv; charset=utf-8')
-      .header('content-disposition', `attachment; filename="jamio-tracks-${new Date().toISOString().slice(0, 10)}.csv"`)
+      .header('content-disposition', `attachment; filename="kanzhe-tracks-${new Date().toISOString().slice(0, 10)}.csv"`)
       .send(csv);
   });
 }

@@ -65,8 +65,8 @@ export function generatePhoneOtpCode(): string {
 /** Same resolution order as the password-reset pepper: never an empty key. */
 function otpPepper(): string {
   for (const candidate of [
-    process.env.JAMIO_SECRET_KEY,
-    process.env.JAMIO_BACKUP_KEY,
+    process.env.KANZHE_SECRET_KEY,
+    process.env.KANZHE_BACKUP_KEY,
     process.env.TELEGRAM_BOT_TOKEN,
   ]) {
     const trimmed = candidate?.trim();

@@ -23,6 +23,7 @@ export interface RadioSeed {
   id: string;
   artistId: string | null;
   artistName?: string | null;
+  genre?: string | null;
   source: string;
   searchText: string | null;
 }
@@ -48,6 +49,11 @@ export function skeletonTokens(searchText: string | null | undefined): string[] 
 /** Case/space-insensitive artist key — most imported rows have no `artistId`. */
 export function artistKey(name: string | null | undefined): string {
   return String(name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/** Trimmed, case-folded genre; empty means "untagged", never a shared genre. */
+function genreKey(genre: string | null | undefined): string {
+  return String(genre ?? '').trim().toLowerCase();
 }
 
 /**
@@ -77,6 +83,11 @@ function scoreOf(seed: RadioSeed, candidate: RadioCandidate): number {
       strong += Math.min(overlap, 3);
     }
   }
+  // Same genre is a weak but real signal: only ~3% of the archive carries one,
+  // so a shared tag (e.g. «Hip-Hop/Rap») separates related rows from noise.
+  // An untagged seed or candidate never matches — two empty genres are not alike.
+  const seedGenre = genreKey(seed.genre);
+  if (seedGenre && genreKey(candidate.genre) === seedGenre) strong += 1;
   if (strong === 0) return 0;
   return seed.source && candidate.source === seed.source ? strong + 1 : strong;
 }
@@ -156,6 +167,11 @@ export async function registerRadioRoutes(app: FastifyInstance) {
       if (folded) arms.push({ artistName: { contains: folded, mode: 'insensitive' } });
     }
     if (seed.source) arms.push({ source: seed.source });
+    // Same genre arm: untagged rows contribute nothing here, so only a real
+    // shared tag (mainly AUDIUS imports) widens the candidate set.
+    if (genreKey(seed.genre)) {
+      arms.push({ genre: { equals: seed.genre!.trim(), mode: 'insensitive' } });
+    }
     // The trigram index on `searchText` makes the token arms cheap; without a
     // corpus (old rows, backfill pending) only the identity arms run.
     for (const token of skeletonTokens(seed.searchText).slice(0, SQL_TOKEN_ARMS)) {
@@ -164,7 +180,9 @@ export async function registerRadioRoutes(app: FastifyInstance) {
     if (arms.length === 0) return { seed: publicTrack(seed), tracks: [] };
 
     const candidates = await prisma.track.findMany({
-      where: { id: { not: seed.id }, hiddenFromPublic: false, OR: arms },
+      // A row with no measured stream cannot play: never put it in a radio
+      // queue where every entry is expected to start.
+      where: { id: { not: seed.id }, hiddenFromPublic: false, hasMeasuredStream: true, OR: arms },
       select: { ...TRACK_PUBLIC_SELECT, searchText: true },
       orderBy: { createdAt: 'desc' },
       take: RADIO_CANDIDATE_CAP,

@@ -78,7 +78,7 @@ async function callApi(params: Record<string, string>, fetchImpl: FetchLike = fe
   const body = new URLSearchParams(signParams({ ...params, api_key: config.key }, config.secret)).toString();
   const res = await fetchImpl(API_ROOT, {
     method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'JamioMusic/0.1' },
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'KanzheRadio/0.1' },
     body,
     signal: AbortSignal.timeout(10_000),
   });

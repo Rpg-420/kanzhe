@@ -79,15 +79,15 @@ const UPSTREAM_HEADERS = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x
 /** A positive finite number from the environment, or the fallback. */
 function envNumber(name: string, fallback: number): number {
   const raw = Number(process.env[name] ?? '');
-  // `JAMIO_MAX_STREAMS=abc` used to make the ceiling `NaN`, and `active >= NaN`
+  // `KANZHE_MAX_STREAMS=abc` used to make the ceiling `NaN`, and `active >= NaN`
   // is always false — the bandwidth cap silently disappeared.
   return Number.isFinite(raw) && raw > 0 ? raw : fallback;
 }
 
 /** A proxy without a ceiling is a bandwidth amplifier; keep every one of them bounded. */
-const MAX_CONCURRENT_STREAMS = Math.max(1, Math.floor(envNumber('JAMIO_MAX_STREAMS', 64)));
-const MAX_STREAMS_PER_IP = Math.max(1, Math.floor(envNumber('JAMIO_MAX_STREAMS_PER_IP', 8)));
-const MAX_STREAM_BYTES = Math.floor(envNumber('JAMIO_MAX_STREAM_BYTES', 500 * 1024 * 1024));
+const MAX_CONCURRENT_STREAMS = Math.max(1, Math.floor(envNumber('KANZHE_MAX_STREAMS', 64)));
+const MAX_STREAMS_PER_IP = Math.max(1, Math.floor(envNumber('KANZHE_MAX_STREAMS_PER_IP', 8)));
+const MAX_STREAM_BYTES = Math.floor(envNumber('KANZHE_MAX_STREAM_BYTES', 500 * 1024 * 1024));
 /** Destroy a stalled upstream instead of holding a socket open forever. */
 const IDLE_TIMEOUT_MS = 30_000;
 let activeStreams = 0;

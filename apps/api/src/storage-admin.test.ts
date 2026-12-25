@@ -17,7 +17,7 @@ import { createSession } from './auth';
 let app: FastifyInstance | null = null;
 let db = false;
 const stamp = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-const EMAIL = `storage-admin-${stamp}@jamiomusic.test`;
+const EMAIL = `storage-admin-${stamp}@kanzhe.test`;
 let adminId: string | null = null;
 let token = '';
 

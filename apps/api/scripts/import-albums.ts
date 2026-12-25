@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
-import { parseRadioJavanAlbum, rjStream } from '@jamiomusic/sourcer';
+import { parseRadioJavanAlbum, rjStream } from '@kanzhe/sourcer';
 import { slugify } from '../src/lib';
 
 /**
@@ -26,9 +26,9 @@ const artistsLimit = Math.max(1, Number(args[0] ?? 300));
 const artistsSkip = Math.max(0, Number(args[2] ?? 0));
 const concurrency = Math.max(1, Math.min(6, Number(args[1] ?? 3)));
 
-const COOKIE = process.env.JAMIO_IMPORT_COOKIE ?? '';
+const COOKIE = process.env.KANZHE_IMPORT_COOKIE ?? '';
 const UA =
-  process.env.JAMIO_IMPORT_USER_AGENT ||
+  process.env.KANZHE_IMPORT_USER_AGENT ||
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const db = new PrismaClient();

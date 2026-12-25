@@ -141,7 +141,7 @@ const withDb = (name: string, fn: () => Promise<void>) =>
 /** A listener + one track + an enabled link, ready to scrobble. */
 async function fixture(label: string) {
   const user = await prisma.user.create({
-    data: { email: `lastfm-${label}-${stamp}@jamiomusic.test`, displayName: label, passwordHash: 'x:y' },
+    data: { email: `lastfm-${label}-${stamp}@kanzhe.test`, displayName: label, passwordHash: 'x:y' },
     select: { id: true },
   });
   created.users.push(user.id);
@@ -279,7 +279,7 @@ withDb('POST /me/lastfm/start answers 503 with a clear message when unconfigured
     const register = await app!.inject({
       method: 'POST',
       url: '/api/v1/auth/register',
-      payload: { email: `lastfm-route-${stamp}@jamiomusic.test`, password: 'Passw0rd!test', displayName: 'route' },
+      payload: { email: `lastfm-route-${stamp}@kanzhe.test`, password: 'Passw0rd!test', displayName: 'route' },
     });
     assert.equal(register.statusCode, 200, register.body);
     const { token, user } = register.json() as { token: string; user: { id: string } };

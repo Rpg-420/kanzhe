@@ -18,8 +18,8 @@ import {
   secretsKey,
 } from './secrets';
 
-const env = { JAMIO_SECRET_KEY: 'unit-test-key-0123456789abcdef' } as NodeJS.ProcessEnv;
-const otherEnv = { JAMIO_SECRET_KEY: 'a-completely-different-key-987654321' } as NodeJS.ProcessEnv;
+const env = { KANZHE_SECRET_KEY: 'unit-test-key-0123456789abcdef' } as NodeJS.ProcessEnv;
+const otherEnv = { KANZHE_SECRET_KEY: 'a-completely-different-key-987654321' } as NodeJS.ProcessEnv;
 const noKey = {} as NodeJS.ProcessEnv;
 
 test('no key configured: sealing and opening are pass-through', () => {

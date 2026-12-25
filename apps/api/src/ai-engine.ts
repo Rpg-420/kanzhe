@@ -117,12 +117,12 @@ export function generatePersianDjSpeech(ctx: DjSpeechContext): {
 
   const timeGreeting: Record<string, string> = {
     morning: 'صبح قشنگتون بخیر! امیدوارم یک روز عالی و پر از اتفاق‌های خوب پیش روتون باشه.',
-    afternoon: 'عصرتون به‌خیر و شادی، همراه ما هستید در رادیو هوشمند جمیو موزیک.',
+    afternoon: 'عصرتون به‌خیر و شادی، همراه ما هستید در رادیو هوشمند رادیو کانژه.',
     evening: 'غروب دلنشینتون بخیر، وقتشه کمی خستگی روز رو با نوای موسیقی در کنیم.',
-    night: 'شب آرومتون بخیر شنونده همراه جمیو موزیک.',
+    night: 'شب آرومتون بخیر شنونده همراه رادیو کانژه.',
   };
 
-  const greeting = ctx.timeOfDay ? timeGreeting[ctx.timeOfDay] : 'سلام به همه همراهان گرامی جمیو موزیک!';
+  const greeting = ctx.timeOfDay ? timeGreeting[ctx.timeOfDay] : 'سلام به همه همراهان گرامی رادیو کانژه!';
 
   if (current && next) {
     if (ctx.mood === 'party' || ctx.mood === 'happy') {

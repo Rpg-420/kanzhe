@@ -8,7 +8,7 @@ import { createBackup, restoreBackup, decryptBackup, backupKey } from './backup'
 // These are the only tests that need a live database. They run in CI's
 // `migrations` job (which boots Postgres and applies every migration) and are
 // skipped anywhere else — so `npm test` with no DB stays green.
-const TEST_EMAIL = 'backup-it@jamiomusic.test';
+const TEST_EMAIL = 'backup-it@kanzhe.test';
 const TEST_ARTIST_SLUG = 'backup-it-artist';
 const TEST_TRACK_SLUG = 'backup-it-track';
 const TEST_HOOK_URL = 'https://backup-it.test/hook';
@@ -55,8 +55,8 @@ test('backup → decrypt round-trip preserves every table count', async (t) => {
   if (!(await dbAvailable())) return t.skip('no DATABASE_URL / database reachable');
 
   // Force the encrypted, restorable path (the safe default we ship).
-  const prevKey = process.env.JAMIO_BACKUP_KEY;
-  process.env.JAMIO_BACKUP_KEY = '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';
+  const prevKey = process.env.KANZHE_BACKUP_KEY;
+  process.env.KANZHE_BACKUP_KEY = '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';
   await seedFixture();
   let backupFile: string | null = null;
   try {
@@ -67,7 +67,7 @@ test('backup → decrypt round-trip preserves every table count', async (t) => {
 
     // Decrypt with the same key and re-verify the nested v3 shape end-to-end.
     const raw = await fs.promises.readFile(path.resolve(process.cwd(), 'backups', res.file), 'utf8');
-    assert.ok(raw.includes('jamio-backup-encrypted-v1'), 'envelope must mark the encrypted format');
+    assert.ok(raw.includes('kanzhe-backup-encrypted-v1'), 'envelope must mark the encrypted format');
     const parsed = JSON.parse(decryptBackup(raw, backupKey()!));
     assert.equal(parsed.version, 3);
     assert.equal(parsed.encrypted, true);
@@ -102,8 +102,8 @@ test('backup → decrypt round-trip preserves every table count', async (t) => {
     assert.equal(created.count, 0, 'existing rows are skipped, none duplicated');
     assert.ok(ids.length >= 1);
   } finally {
-    if (prevKey === undefined) delete process.env.JAMIO_BACKUP_KEY;
-    else process.env.JAMIO_BACKUP_KEY = prevKey;
+    if (prevKey === undefined) delete process.env.KANZHE_BACKUP_KEY;
+    else process.env.KANZHE_BACKUP_KEY = prevKey;
     await clearFixture();
     if (backupFile) await fs.promises.rm(path.resolve(process.cwd(), 'backups', backupFile), { force: true });
   }

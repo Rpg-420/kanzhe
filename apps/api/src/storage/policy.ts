@@ -3,7 +3,7 @@
  *   - remove stale staging temp files (`.part`, `.measure-*`) older than a TTL
  *   - report free disk so an operator/admin can warn before the disk fills
  *
- * The audio cache keeps its own size cap (`JAMIO_AUDIO_CACHE_MAX_MB`, pruned on
+ * The audio cache keeps its own size cap (`KANZHE_AUDIO_CACHE_MAX_MB`, pruned on
  * each warm-up in audio-cache.ts); this module covers the leftover temp files the
  * cache and media-input layers never clean when a process dies mid-transfer.
  */
@@ -71,6 +71,6 @@ export function diskStatus(dir: string, thresholdPct = 90): DiskStatus | null {
 
 /** Default staging dirs: the import root (measure-* temps) and the audio cache. */
 export function defaultStagingDirs(env: NodeJS.ProcessEnv = process.env, importRoot: string, tmpDir: string): string[] {
-  const cache = env.JAMIO_AUDIO_CACHE?.trim() || path.join(tmpDir, 'jamio-audio-cache');
+  const cache = env.KANZHE_AUDIO_CACHE?.trim() || path.join(tmpDir, 'kanzhe-audio-cache');
   return [importRoot, cache];
 }

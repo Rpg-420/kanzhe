@@ -29,7 +29,7 @@ let db = false;
 let userId = '';
 let sessionToken = '';
 const stamp = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-const EMAIL = `reset-${stamp}@jamiomusic.test`;
+const EMAIL = `reset-${stamp}@kanzhe.test`;
 const PASSWORD = 'Passw0rd!test';
 const NEW_PASSWORD = 'Rotated!Passw0rd2';
 
@@ -111,7 +111,7 @@ test('digest comparison refuses different lengths instead of throwing', () => {
 
 test('the reset pepper is never empty and prefers the richer secret', async () => {
   const { createHmac } = await import('node:crypto');
-  const keys = ['JAMIO_SECRET_KEY', 'JAMIO_BACKUP_KEY', 'TELEGRAM_BOT_TOKEN'];
+  const keys = ['KANZHE_SECRET_KEY', 'KANZHE_BACKUP_KEY', 'TELEGRAM_BOT_TOKEN'];
   const saved = new Map(keys.map((key) => [key, process.env[key]]));
   try {
     for (const key of keys) delete process.env[key];
@@ -119,12 +119,12 @@ test('the reset pepper is never empty and prefers the richer secret', async () =
     const unpeppered = createHmac('sha256', '').update('12345678').digest('hex');
     assert.notEqual(bare, unpeppered, 'an empty pepper would make the hash brute-forceable');
     process.env.TELEGRAM_BOT_TOKEN = 'tg';
-    process.env.JAMIO_BACKUP_KEY = 'backup';
-    process.env.JAMIO_SECRET_KEY = 'secret';
+    process.env.KANZHE_BACKUP_KEY = 'backup';
+    process.env.KANZHE_SECRET_KEY = 'secret';
     assert.equal(hashResetCode('12345678'), hashResetCode('12345678', 'secret'));
-    delete process.env.JAMIO_SECRET_KEY;
+    delete process.env.KANZHE_SECRET_KEY;
     assert.equal(hashResetCode('12345678'), hashResetCode('12345678', 'backup'));
-    delete process.env.JAMIO_BACKUP_KEY;
+    delete process.env.KANZHE_BACKUP_KEY;
     assert.equal(hashResetCode('12345678'), hashResetCode('12345678', 'tg'));
   } finally {
     for (const [key, value] of saved) {
@@ -176,7 +176,7 @@ test('forgot answers the same for an unknown and a known address', async () => {
   if (!db || !app) return;
   const unknown = await app.inject({
     method: 'POST', url: '/api/v1/auth/forgot',
-    payload: { email: `nobody-${stamp}@jamiomusic.test` },
+    payload: { email: `nobody-${stamp}@kanzhe.test` },
   });
   const known = await app.inject({
     method: 'POST', url: '/api/v1/auth/forgot',
@@ -240,7 +240,7 @@ test('a wrong code is refused, counted, and identical to an unknown account', as
   });
   const unknown = await app.inject({
     method: 'POST', url: '/api/v1/auth/reset',
-    payload: { email: `nobody-${stamp}@jamiomusic.test`, code: '00000000', password: NEW_PASSWORD },
+    payload: { email: `nobody-${stamp}@kanzhe.test`, code: '00000000', password: NEW_PASSWORD },
   });
   assert.equal(wrong.statusCode, 400, wrong.body);
   assert.equal(unknown.statusCode, 400);

@@ -46,7 +46,7 @@ export interface AuthedUser {
 }
 
 /**
- * API keys (bots / integrations) — `jamk_<hex>`, stored sha256-hashed so a DB
+ * API keys (bots / integrations) — `kanzhe_<hex>`, stored sha256-hashed so a DB
  * leak never yields a usable key; the plaintext is shown exactly once at
  * creation. `prefix` is the only displayable slice.
  */
@@ -55,7 +55,7 @@ export function hashApiKey(raw: string): string {
 }
 
 export function generateApiKey(): { raw: string; prefix: string; keyHash: string } {
-  const raw = 'jamk_' + crypto.randomBytes(24).toString('hex');
+  const raw = 'kanzhe_' + crypto.randomBytes(24).toString('hex');
   return { raw, prefix: raw.slice(0, 12), keyHash: hashApiKey(raw) };
 }
 

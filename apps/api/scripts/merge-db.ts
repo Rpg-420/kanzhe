@@ -1,8 +1,8 @@
 /* eslint-disable no-console */
 /**
- * Merge one Jamio database into another without destroying either side.
+ * Merge one Kanzhe database into another without destroying either side.
  *
- * `jamio_fresh` (source) holds the real archive; `jamiomusic` (target) is the older
+ * `kanzhe_fresh` (source) holds the real archive; `kanzhe` (target) is the older
  * database the other agent works with. Same schema, parents before children, and
  * `ON CONFLICT DO NOTHING` so an existing row always wins: nothing is deleted or
  * updated, and every table the target already fills keeps its rows.

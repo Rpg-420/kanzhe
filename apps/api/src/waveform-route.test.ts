@@ -106,7 +106,7 @@ function makeTone(bin: string, file: string): Promise<boolean> {
 }
 
 withDb('a measurable local file is profiled once, persisted, then served from the row', async (t) => {
-  // The route only reads files inside JAMIO_IMPORT_ROOT, so the fixture lives in
+  // The route only reads files inside KANZHE_IMPORT_ROOT, so the fixture lives in
   // a throwaway subdirectory of it (removed in `finally`).
   const dir = path.join(IMPORT_ROOT, `.waveform-test-${stamp}`);
   const file = path.join(dir, 'tone.mp3');

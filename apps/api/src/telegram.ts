@@ -2,7 +2,7 @@
  * Telegram ↔ account bridge — "queue this for me" from chat (Phase 7).
  *
  * The chat side is deliberately dumb: a chat has no session, so it proves who it
- * is with an API key (`/link jamk_…`). Only the sha256 hash of a key is ever
+ * is with an API key (`/link kanzhe_…`). Only the sha256 hash of a key is ever
  * stored (see api-keys.ts / auth.ts), so this module hashes the pasted key and
  * looks it up — it never logs or echoes the key back, only a masked prefix.
  *
@@ -28,7 +28,7 @@ import { openSecretSafe } from './lib/secrets';
 export const LINK_TOKEN_TTL_MS = 10 * 60 * 1000;
 
 function linkSecret(): string {
-  return process.env.TELEGRAM_BOT_TOKEN ?? process.env.JAMIO_BACKUP_KEY ?? '';
+  return process.env.TELEGRAM_BOT_TOKEN ?? process.env.KANZHE_BACKUP_KEY ?? '';
 }
 
 export function createChatLinkToken(chatId: string, secret = linkSecret(), now = Date.now()): string {
@@ -188,7 +188,7 @@ export interface ParsedCommand {
 }
 
 /**
- * `/search@jamio_bot محسن یگانه` → `{ command: 'search', args: 'محسن یگانه' }`.
+ * `/search@kanzhe_bot محسن یگانه` → `{ command: 'search', args: 'محسن یگانه' }`.
  *
  * Telegram appends `@botname` in group chats, and `/Queue` arrives capitalised
  * from some clients, so both are normalised. Anything that is not one of our
@@ -209,13 +209,13 @@ export function parseCommand(text: string | null | undefined): ParsedCommand | n
 
 // ── key handling (pure) ────────────────────────────────────────────────────
 /**
- * A displayable slice of a key. `jamk_` + 7 hex characters is enough to tell two
+ * A displayable slice of a key. `kanzhe_` + 7 hex characters is enough to tell two
  * keys apart in a log line and useless to an attacker. Nothing else is shown.
  */
 export function maskKey(raw: string | null | undefined): string {
   const text = String(raw ?? '').trim();
-  if (!text.startsWith('jamk_') || text.length < 12) return '****';
-  return `${text.slice(0, 12)}…`;
+  if (!text.startsWith('kanzhe_') || text.length < 12) return '****';
+  return `${text.slice(0, 14)}…`;
 }
 
 export interface KeyShape {
@@ -235,9 +235,9 @@ export function keyRejection(key: KeyShape | null, now = Date.now()): string | n
   return null;
 }
 
-/** Our keys always carry the `jamk_` prefix; refuse early instead of hashing junk. */
+/** Our keys always carry the `kanzhe_` prefix; refuse early instead of hashing junk. */
 export function looksLikeApiKey(raw: string): boolean {
-  return /^jamk_[0-9a-f]{16,}$/i.test(raw.trim());
+  return /^kanzhe_[0-9a-f]{16,}$/i.test(raw.trim());
 }
 
 // ── queue arithmetic (pure) ────────────────────────────────────────────────
@@ -289,7 +289,7 @@ export async function linkChat(chatId: string | number, apiKey: string, deps?: T
   const raw = String(apiKey ?? '').trim().toLowerCase();
   if (!chat) return { ok: false, code: 'malformed', reason: 'this chat has no id — that should not happen; try again' };
   if (!looksLikeApiKey(raw)) {
-    return { ok: false, code: 'malformed', reason: 'that is not a JAMIO bot key — a key starts with jamk_' };
+    return { ok: false, code: 'malformed', reason: 'that is not a Kanzhe Radio bot key — a key starts with kanzhe_' };
   }
   const key = await client(deps).apiKey.findUnique({
     where: { keyHash: hashApiKey(raw) },
@@ -518,7 +518,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Telegram Bot Webhook — supports Inline Search (`@JamioMusicBot query`) and
+   * Telegram Bot Webhook — supports Inline Search (`@KanzheRadioBot query`) and
    * direct chat `/start` + `/search <query>` commands.
    */
   app.post('/api/v1/telegram/webhook', async (req, reply) => {
@@ -589,7 +589,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     if (chatId !== undefined && parsed) {
       let replyText = '';
       if (parsed.command === 'start') {
-        replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید!\n\n• در هر چت می‌توانید بنویسید: <code>@JamioMusicBot نام آهنگ</code>\n• یا همین‌جا بفرستید: <code>/search نام آهنگ</code>\n• برای اتصال این چت به حساب سایت: <code>/linktoken</code> را بزنید و توکن را در بخش پروفایل وارد کنید.\n• رمز را فراموش کرده‌اید؟ در صفحه ورود سایت «بازیابی رمز» را بزنید؛ کد راه‌اندازی مجدد همین‌جا می‌آید.\n• ورود به سایت: ${origin}`;
+        replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید!\n\n• در هر چت می‌توانید بنویسید: <code>@KanzheRadioBot نام آهنگ</code>\n• یا همین‌جا بفرستید: <code>/search نام آهنگ</code>\n• برای اتصال این چت به حساب سایت: <code>/linktoken</code> را بزنید و توکن را در بخش پروفایل وارد کنید.\n• رمز را فراموش کرده‌اید؟ در صفحه ورود سایت «بازیابی رمز» را بزنید؛ کد راه‌اندازی مجدد همین‌جا می‌آید.\n• ورود به سایت: ${origin}`;
       } else if (parsed.command === 'linktoken') {
         // The token embeds this chat id and is redeemable only from an
         // authenticated website session; no chat id is trusted on its own.

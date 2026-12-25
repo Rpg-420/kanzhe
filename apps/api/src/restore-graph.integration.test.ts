@@ -15,8 +15,8 @@ test('real restore commits parent-child/profile/factor graph and rolls back a br
   const userId = `${tag}-u`, artistId = `${tag}-a`, trackId = `${tag}-t`, profileId = `${tag}-p`, playlistId = `${tag}-l`;
   const filename = `${tag}.json`;
   const dir = path.resolve('backups');
-  const oldKey = process.env.JAMIO_BACKUP_KEY;
-  process.env.JAMIO_BACKUP_KEY = 'isolated-fixture-backup-encryption-key';
+  const oldKey = process.env.KANZHE_BACKUP_KEY;
+  process.env.KANZHE_BACKUP_KEY = 'isolated-fixture-backup-encryption-key';
   const passwordHash = await hashPassword('fixture-password-only');
   const factor = 'JBSWY3DPEHPK3PXP';
   const data = {
@@ -35,7 +35,7 @@ test('real restore commits parent-child/profile/factor graph and rolls back a br
     const cipher = crypto.createCipheriv('aes-256-gcm', backupKey()!, iv);
     const bytes = Buffer.concat([cipher.update(plain), cipher.final()]);
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, filename), JSON.stringify({ format: 'jamio-backup-encrypted-v1', iv: iv.toString('base64'), data: bytes.toString('base64'), tag: cipher.getAuthTag().toString('base64') }), { mode: 0o600 });
+    await fs.writeFile(path.join(dir, filename), JSON.stringify({ format: 'kanzhe-backup-encrypted-v1', iv: iv.toString('base64'), data: bytes.toString('base64'), tag: cipher.getAuthTag().toString('base64') }), { mode: 0o600 });
   }
   try {
     await writeSnapshot(data);
@@ -57,7 +57,7 @@ test('real restore commits parent-child/profile/factor graph and rolls back a br
     await prisma.track.deleteMany({ where: { id: trackId } });
     await prisma.artist.deleteMany({ where: { id: { in: [artistId, `${tag}-rollback`] } } });
     await fs.rm(path.join(dir, filename), { force: true });
-    if (oldKey === undefined) delete process.env.JAMIO_BACKUP_KEY; else process.env.JAMIO_BACKUP_KEY = oldKey;
+    if (oldKey === undefined) delete process.env.KANZHE_BACKUP_KEY; else process.env.KANZHE_BACKUP_KEY = oldKey;
     await prisma.$disconnect();
   }
 });

@@ -23,7 +23,7 @@ type Principal = { id: string; token: string };
 async function makeUser(label: string): Promise<Principal> {
   const user = await prisma.user.create({
     data: {
-      email: `room-${label}-${stamp}@jamiomusic.test`,
+      email: `room-${label}-${stamp}@kanzhe.test`,
       displayName: `Room ${label} ${stamp.slice(-4)}`,
       passwordHash: await hashPassword(PASSWORD),
       role: 'user',

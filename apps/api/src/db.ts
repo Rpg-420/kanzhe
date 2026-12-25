@@ -5,7 +5,7 @@ import { PrismaClient } from '@prisma/client';
  * dashboard spike can be traced to a query without requiring a restart with a
  * debug flag; errors are still handled by Fastify's central error handler.
  */
-const SLOW_QUERY_MS = Number(process.env.JAMIO_SLOW_QUERY_MS ?? 500);
+const SLOW_QUERY_MS = Number(process.env.KANZHE_SLOW_QUERY_MS ?? 500);
 
 export const prisma = new PrismaClient({
   log: [

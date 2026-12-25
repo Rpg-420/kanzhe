@@ -7,7 +7,7 @@
  *   2. iTunes / Apple Music public catalog API for complete artist discographies
  *      (all albums + track counts + genres + HD artwork) before audio matching.
  */
-import { USER_AGENT } from '@jamiomusic/sourcer';
+import { USER_AGENT } from '@kanzhe/sourcer';
 
 export type SpotifyEntityKind = 'track' | 'album' | 'playlist' | 'artist';
 

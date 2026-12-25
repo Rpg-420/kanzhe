@@ -15,7 +15,7 @@ import { slugify } from '../src/lib';
  * (title, artist) case-insensitively against the whole catalogue.
  */
 
-const ATTRS = 'app_name=jamio';
+const ATTRS = 'app_name=kanzhe';
 const PROVIDER = 'https://discoveryprovider.audius.co';
 
 const DEFAULT_GENRES = [

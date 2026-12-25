@@ -24,7 +24,7 @@ import { ippanelSettings, normalizeIranPhone, sendOtpSms, smsConfigured } from '
 let app: FastifyInstance | null = null;
 const stamp = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
 const PHONE = `+98912${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`;
-const EMAIL = `phone-${stamp}@jamiomusic.test`;
+const EMAIL = `phone-${stamp}@kanzhe.test`;
 const PASSWORD = 'Passw0rd!test';
 
 async function seedCode(phone: string, purpose: 'auth' | 'link', code: string, opts: { expiresInMs?: number; attempts?: number } = {}) {

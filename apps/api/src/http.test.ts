@@ -19,8 +19,8 @@ let app: FastifyInstance | null = null;
 let db = false;
 
 const stamp = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-const OWNER = `http-owner-${stamp}@jamiomusic.test`;
-const OTHER = `http-other-${stamp}@jamiomusic.test`;
+const OWNER = `http-owner-${stamp}@kanzhe.test`;
+const OTHER = `http-other-${stamp}@kanzhe.test`;
 const PASSWORD = 'Passw0rd!test';
 const created: { users: string[]; playlists: string[]; tracks: string[] } = { users: [], playlists: [], tracks: [] };
 
@@ -58,7 +58,7 @@ before(async () => {
   // On a fresh database the first registration becomes superadmin when this
   // env var is unset, which would turn the "plain user is denied" assertions
   // into false failures. Pin the bootstrap identity to an unrelated address.
-  process.env.ADMIN_BOOTSTRAP_EMAIL = 'bootstrap-not-a-test-account@jamiomusic.test';
+  process.env.ADMIN_BOOTSTRAP_EMAIL = 'bootstrap-not-a-test-account@kanzhe.test';
   try {
     await prisma.$queryRaw`SELECT 1`;
     db = true;
@@ -258,11 +258,11 @@ withDb('a quarantined track is not readable by id', async () => {
 });
 
 withDb('changing the password revokes the other sessions', async () => {
-  const owner = await register(`http-pw-${stamp}@jamiomusic.test`);
+  const owner = await register(`http-pw-${stamp}@kanzhe.test`);
   const second = await app!.inject({
     method: 'POST',
     url: '/api/v1/auth/login',
-    payload: { email: `http-pw-${stamp}@jamiomusic.test`, password: PASSWORD },
+    payload: { email: `http-pw-${stamp}@kanzhe.test`, password: PASSWORD },
   });
   assert.equal(second.statusCode, 200, second.body);
   const secondToken = (second.json() as Authed).token;
@@ -307,6 +307,8 @@ withDb('GET /tracks/:id/radio returns a bounded similar set with no server-only 
       streamUrl: `/api/v1/media/http-radio-seed-${stamp}`,
       sourceUrl: 'D:\\music\\radio.mp3',
       searchText: `radio seed ${stamp} ｜ رادیو ｜ rdsd`,
+      // Radio only offers rows with a measured, playable stream.
+      hasMeasuredStream: true,
     },
   });
   const sibling = await prisma.track.create({
@@ -316,6 +318,7 @@ withDb('GET /tracks/:id/radio returns a bounded similar set with no server-only 
       artistName,
       streamUrl: `/api/v1/media/http-radio-sibling-${stamp}`,
       searchText: `radio sibling ${stamp}`,
+      hasMeasuredStream: true,
     },
   });
   created.tracks.push(seedTrack.id, sibling.id);
@@ -393,7 +396,7 @@ withDb('GET /me/export needs a session and hands back an attachment without secr
   assert.ok(body.playlists.some((p) => p.title === `Export list ${stamp}` && p.items.some((i) => i.title === track.title)));
   assert.ok(body.history.some((h) => h.title === track.title));
 
-  for (const forbidden of ['passwordHash', 'sessionKey', 'inviteCode', 'streamUrl', 'sourceUrl', 'searchText', 'tokenHash', 'jamk_']) {
+  for (const forbidden of ['passwordHash', 'sessionKey', 'inviteCode', 'streamUrl', 'sourceUrl', 'searchText', 'tokenHash', 'kanzhe_']) {
     assert.equal(res.body.includes(forbidden), false, `${forbidden} leaked into the export`);
   }
 });
@@ -421,7 +424,7 @@ withDb('PATCH /admin/tracks/:id/gain is ACL-gated, validated and audited', async
   // A superadmin session created directly: no extra registration (the limiter is
   // 5/min per IP) and no dependence on who happened to register first.
   const admin = await prisma.user.create({
-    data: { email: `http-gain-admin-${stamp}@jamiomusic.test`, displayName: 'gain admin', passwordHash: 'x:y', role: 'superadmin' },
+    data: { email: `http-gain-admin-${stamp}@kanzhe.test`, displayName: 'gain admin', passwordHash: 'x:y', role: 'superadmin' },
     select: { id: true },
   });
   created.users.push(admin.id);
@@ -497,13 +500,13 @@ withDb('POST /admin/tracks/:id/measure-loudness refuses what ffmpeg must not rea
   assert.equal(denied.statusCode, 403, denied.body);
 
   const admin = await prisma.user.create({
-    data: { email: `http-measure-admin-${stamp}@jamiomusic.test`, displayName: 'measure admin', passwordHash: 'x:y', role: 'superadmin' },
+    data: { email: `http-measure-admin-${stamp}@kanzhe.test`, displayName: 'measure admin', passwordHash: 'x:y', role: 'superadmin' },
     select: { id: true },
   });
   created.users.push(admin.id);
   const { token } = await createSession(admin.id);
 
-  // A path outside JAMIO_IMPORT_DIR plus a self-referential stream URL: nothing
+  // A path outside KANZHE_IMPORT_DIR plus a self-referential stream URL: nothing
   // here is a measurable source, and the row must stay untouched.
   const noSource = await app!.inject({
     method: 'POST',

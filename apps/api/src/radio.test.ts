@@ -9,6 +9,7 @@ interface Row {
   id: string;
   artistId: string | null;
   artistName?: string | null;
+  genre?: string | null;
   source: string;
   searchText: string | null;
 }
@@ -17,6 +18,7 @@ const row = (id: string, over: Partial<Row> = {}): Row => ({
   id,
   artistId: null,
   artistName: null,
+  genre: null,
   source: 'LOCAL',
   searchText: null,
   ...over,
@@ -83,6 +85,8 @@ withDb('the radio route finds a same-artist row whose casing and spacing differ'
         sourceId: slug,
         source: 'LOCAL',
         searchText: null,
+        // The radio only queues rows that can actually play.
+        hasMeasuredStream: true,
       },
     });
     created.push(track.id);
@@ -102,6 +106,41 @@ withDb('the radio route finds a same-artist row whose casing and spacing differ'
   assert.ok(returned.includes(sameArtist.id), 'case/space-folded artist name is found by the SQL arm');
   assert.equal(returned.includes(other.id), false, 'an unrelated artist is not returned');
   assert.equal(returned.includes(seedTrack.id), false, 'the seed itself is never returned');
+});
+
+withDb('the radio route finds a same-genre row by SQL arm and skips unmeasured rows', async () => {
+  const genre = `TestGenre-${stamp}`;
+  const create = async (suffix: string, over: { genre?: string | null; measured?: boolean } = {}) => {
+    const slug = `radio-genre-${suffix}-${stamp}`;
+    const track = await prisma.track.create({
+      data: {
+        slug,
+        title: `Radio Genre ${suffix} ${stamp}`,
+        artistName: `Genre Artist ${suffix} ${stamp}`,
+        genre: over.genre ?? null,
+        streamUrl: `/api/v1/media/${slug}`,
+        sourceId: slug,
+        source: 'LOCAL',
+        searchText: null,
+        hasMeasuredStream: over.measured ?? true,
+      },
+    });
+    created.push(track.id);
+    return track;
+  };
+
+  const seedTrack = await create('seed', { genre });
+  const sameGenre = await create('same', { genre });
+  const unmeasured = await create('unmeasured', { genre, measured: false });
+  const noGenre = await create('none');
+
+  const res = await app!.inject({ method: 'GET', url: `/api/v1/tracks/${seedTrack.id}/radio?limit=20` });
+  assert.equal(res.statusCode, 200, res.body);
+  const body = res.json() as { tracks: Array<{ id: string }> };
+  const returned = body.tracks.map((t) => t.id);
+  assert.ok(returned.includes(sameGenre.id), 'same-genre track is found');
+  assert.equal(returned.includes(unmeasured.id), false, 'unmeasured track is never queued');
+  assert.equal(returned.includes(noGenre.id), false, 'untagged unrelated track is not returned');
 });
 
 /* ── pure selection logic ────────────────────────────────────────────────── */
@@ -192,6 +231,44 @@ test('pickRadioCandidates matches a name-only candidate for a linked seed', () =
   // fire, otherwise "more from this artist" misses exactly those rows.
   const picked = pickRadioCandidates(seed, [row('name-only', { artistId: null, artistName: '  tantei  ' })], 10, seeded(3));
   assert.deepEqual(ids(picked), ['name-only']);
+});
+
+test('pickRadioCandidates treats a shared genre as a weak similarity signal', () => {
+  const seedGenre: Row = { ...seed, genre: 'Hip-Hop/Rap' };
+  const picked = pickRadioCandidates(
+    seedGenre,
+    [
+      row('tagged', { genre: '  hip-hop/rap ', source: 'GLOBAL' }),
+      row('other', { genre: 'Classical', source: 'GLOBAL' }),
+    ],
+    10,
+    seeded(9),
+  );
+  assert.deepEqual(ids(picked), ['tagged']);
+});
+
+test('pickRadioCandidates ranks artist over genre-only, and same-source breaks ties', () => {
+  const seedGenre: Row = { ...seed, id: 'seed', artistId: 'artist-1', genre: 'Pop' };
+  const picked = pickRadioCandidates(
+    seedGenre,
+    [
+      row('genre-only', { genre: 'Pop', source: 'GLOBAL' }),
+      row('artist', { artistId: 'artist-1', source: 'GLOBAL' }),
+      row('genre-same-source', { genre: 'Pop', source: 'LOCAL' }),
+    ],
+    10,
+    seeded(11),
+  );
+  // Artist match (4) beats genre+source (2); genre-only without the seed's source (1) is last.
+  assert.equal(picked[0]!.id, 'artist');
+  assert.equal(picked[1]!.id, 'genre-same-source');
+  assert.equal(picked[2]!.id, 'genre-only');
+});
+
+test('pickRadioCandidates never matches two untagged rows on an empty genre', () => {
+  const bare: Row = { id: 'seed', artistId: null, artistName: null, source: 'LOCAL', searchText: null };
+  const picked = pickRadioCandidates(bare, [row('a', { genre: null }), row('b', { genre: '  ' })], 10);
+  assert.deepEqual(picked, []);
 });
 
 test('pickRadioCandidates returns nothing for a seed with no artist and no corpus', () => {

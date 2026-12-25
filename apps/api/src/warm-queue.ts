@@ -17,8 +17,8 @@
 import { audioCachePath } from './audio-cache';
 import fs from 'node:fs';
 
-const MAX_ACTIVE = Number(process.env.JAMIO_WARM_CONCURRENCY ?? '') > 0
-  ? Math.min(Number(process.env.JAMIO_WARM_CONCURRENCY), 4)
+const MAX_ACTIVE = Number(process.env.KANZHE_WARM_CONCURRENCY ?? '') > 0
+  ? Math.min(Number(process.env.KANZHE_WARM_CONCURRENCY), 4)
   : 2;
 /** Give up on a warm after this long; the route has its own 75 s ceiling. */
 const WARM_TIMEOUT_MS = 120_000;

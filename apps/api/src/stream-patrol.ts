@@ -205,7 +205,7 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
 export async function warmPendingStreams(limit = 5): Promise<{ warmed: number; failed: number; skipped: number }> {
   const budget = Math.min(Math.max(Number(limit) || 0, 0), 20);
   if (budget === 0) return { warmed: 0, failed: 0, skipped: 0 };
-  const base = process.env.JAMIO_INTERNAL_BASE ?? `http://127.0.0.1:${process.env.PORT ?? 4001}`;
+  const base = process.env.KANZHE_INTERNAL_BASE ?? `http://127.0.0.1:${process.env.PORT ?? 4001}`;
 
   const rows = await prisma.track.findMany({
     where: { hasMeasuredStream: false, streamUrl: { startsWith: RESOLVER_PREFIX } },

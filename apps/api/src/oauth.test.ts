@@ -219,7 +219,7 @@ test('safeClientRedirect accepts only relative paths, app schemes and allowliste
   const env = { CORS_ORIGINS: 'https://app.example.test', PUBLIC_ORIGIN: 'https://music.example.test' };
   assert.equal(safeClientRedirect('/profile', env), '/profile');
   assert.equal(safeClientRedirect('/room/1?x=1#y', env), '/room/1?x=1#y');
-  assert.equal(safeClientRedirect('jamiomusic://auth', env), 'jamiomusic://auth');
+  assert.equal(safeClientRedirect('kanzhe://auth', env), 'kanzhe://auth');
   assert.equal(safeClientRedirect('kanzhe://auth', env), 'kanzhe://auth');
   assert.equal(safeClientRedirect('https://app.example.test/u/1', env), 'https://app.example.test/u/1');
   assert.equal(safeClientRedirect('https://music.example.test/', env), 'https://music.example.test/');

@@ -1,9 +1,9 @@
 /**
  * Restore a snapshot written by `createBackup()`.
  *
- *   npx tsx scripts/restore-backup.ts ../backups/jamio-....json
+ *   npx tsx scripts/restore-backup.ts ../backups/kanzhe-....json
  *
- * Encrypted backups need the same `JAMIO_BACKUP_KEY` that wrote them. The script
+ * Encrypted backups need the same `KANZHE_BACKUP_KEY` that wrote them. The script
  * is intentionally additive (`createMany` + `skipDuplicates`): restoring into a
  * live database never deletes rows that are not in the snapshot. Accounts whose
  * snapshot had no `passwordHash` (a plaintext backup) are inserted with an
@@ -25,9 +25,9 @@ type Snapshot = {
 function readSnapshot(file: string): Snapshot {
   const raw = fs.readFileSync(file, 'utf8');
   let text = raw;
-  if (raw.includes('jamio-backup-encrypted-v1')) {
+  if (raw.includes('kanzhe-backup-encrypted-v1')) {
     const material = backupKey();
-    if (!material) throw new Error('این بکاپ رمزگذاری شده است — JAMIO_BACKUP_KEY را ست کن.');
+    if (!material) throw new Error('این بکاپ رمزگذاری شده است — KANZHE_BACKUP_KEY را ست کن.');
     text = decryptBackup(raw, material);
   }
   const parsed = JSON.parse(text) as Snapshot;

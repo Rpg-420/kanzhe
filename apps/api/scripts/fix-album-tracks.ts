@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { PrismaClient } from '@prisma/client';
-import { parseRadioJavanPost } from '@jamiomusic/sourcer';
+import { parseRadioJavanPost } from '@kanzhe/sourcer';
 
 /**
  * Repair tracks that were created straight off an album page.
@@ -18,9 +18,9 @@ const args = process.argv.slice(2).filter((a) => !a.startsWith('-'));
 const limit = Math.max(1, Number(args[0] ?? 400));
 const concurrency = Math.max(1, Math.min(6, Number(args[1] ?? 4)));
 
-const COOKIE = process.env.JAMIO_IMPORT_COOKIE ?? '';
+const COOKIE = process.env.KANZHE_IMPORT_COOKIE ?? '';
 const UA =
-  process.env.JAMIO_IMPORT_USER_AGENT ||
+  process.env.KANZHE_IMPORT_USER_AGENT ||
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = FFMPEG.replace(/ffmpeg(\.exe)?$/i, (m) => (m.toLowerCase().endsWith('.exe') ? 'ffprobe.exe' : 'ffprobe'));

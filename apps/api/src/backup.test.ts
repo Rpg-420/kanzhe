@@ -91,9 +91,9 @@ test('parseBackupBody accepts a valid snapshot', () => {
 
 test('parseBackupBody rejects malformed snapshots', () => {
   assert.throws(() => parseBackupBody('not json'), /invalid JSON/);
-  assert.throws(() => parseBackupBody('null'), /not a Jamio backup/);
-  assert.throws(() => parseBackupBody('{}'), /not a Jamio backup/);
-  assert.throws(() => parseBackupBody(JSON.stringify({ data: [], version: 3 })), /not a Jamio backup/);
+  assert.throws(() => parseBackupBody('null'), /not a Kanzhe backup/);
+  assert.throws(() => parseBackupBody('{}'), /not a Kanzhe backup/);
+  assert.throws(() => parseBackupBody(JSON.stringify({ data: [], version: 3 })), /not a Kanzhe backup/);
   assert.throws(() => parseBackupBody(JSON.stringify({ data: {}, version: 0 })), /unknown backup version/);
   assert.throws(() => parseBackupBody(JSON.stringify({ data: {}, version: '3' })), /unknown backup version/);
   assert.throws(() => parseBackupBody(JSON.stringify({ data: {}, version: BACKUP_VERSION + 1 })), /unknown backup version/);
@@ -108,7 +108,7 @@ function encryptBody(plaintext: string, key: Buffer): string {
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const data = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   return JSON.stringify({
-    format: 'jamio-backup-encrypted-v1',
+    format: 'kanzhe-backup-encrypted-v1',
     iv: iv.toString('base64'),
     tag: cipher.getAuthTag().toString('base64'),
     data: data.toString('base64'),
@@ -116,11 +116,11 @@ function encryptBody(plaintext: string, key: Buffer): string {
 }
 
 test('encrypted snapshots round-trip and reject a wrong or missing key', () => {
-  const original = process.env.JAMIO_BACKUP_KEY;
+  const original = process.env.KANZHE_BACKUP_KEY;
   const key = Buffer.from('a'.repeat(64), 'hex');
   const plain = validBody({ encrypted: true, restorable: true });
   try {
-    process.env.JAMIO_BACKUP_KEY = key.toString('hex');
+    process.env.KANZHE_BACKUP_KEY = key.toString('hex');
     const parsed = parseBackupBody(encryptBody(plain, key));
     assert.equal(parsed.version, BACKUP_VERSION);
     assert.equal(parsed.encrypted, true);
@@ -130,31 +130,31 @@ test('encrypted snapshots round-trip and reject a wrong or missing key', () => {
     // GCM authentication fails with a different key — no silent garbage restore.
     assert.throws(() => parseBackupBody(encryptBody(plain, Buffer.from('b'.repeat(64), 'hex'))));
 
-    delete process.env.JAMIO_BACKUP_KEY;
-    assert.throws(() => parseBackupBody(encryptBody(plain, key)), /JAMIO_BACKUP_KEY is not set/);
+    delete process.env.KANZHE_BACKUP_KEY;
+    assert.throws(() => parseBackupBody(encryptBody(plain, key)), /KANZHE_BACKUP_KEY is not set/);
 
     assert.throws(() => decryptBackup('{}', key), /not an encrypted backup/);
   } finally {
-    if (original === undefined) delete process.env.JAMIO_BACKUP_KEY;
-    else process.env.JAMIO_BACKUP_KEY = original;
+    if (original === undefined) delete process.env.KANZHE_BACKUP_KEY;
+    else process.env.KANZHE_BACKUP_KEY = original;
   }
 });
 
 test('backupKey derives a 32-byte key from the environment', () => {
-  const original = process.env.JAMIO_BACKUP_KEY;
+  const original = process.env.KANZHE_BACKUP_KEY;
   try {
-    delete process.env.JAMIO_BACKUP_KEY;
+    delete process.env.KANZHE_BACKUP_KEY;
     assert.equal(backupKey(), null);
 
-    process.env.JAMIO_BACKUP_KEY = 'a'.repeat(64);
+    process.env.KANZHE_BACKUP_KEY = 'a'.repeat(64);
     assert.equal(backupKey()?.toString('hex'), 'a'.repeat(64));
 
-    process.env.JAMIO_BACKUP_KEY = '  pass phrase  ';
+    process.env.KANZHE_BACKUP_KEY = '  pass phrase  ';
     assert.equal(backupKey()?.length, 32);
     assert.equal(backupKey()?.toString('hex'), crypto.createHash('sha256').update('pass phrase').digest('hex'));
   } finally {
-    if (original === undefined) delete process.env.JAMIO_BACKUP_KEY;
-    else process.env.JAMIO_BACKUP_KEY = original;
+    if (original === undefined) delete process.env.KANZHE_BACKUP_KEY;
+    else process.env.KANZHE_BACKUP_KEY = original;
   }
 });
 
@@ -182,7 +182,7 @@ test('legacy enabled factors without a seed require explicit operator recovery',
 });
 
 test('writeChunk writes sequentially and leaves no per-chunk error listeners', async () => {
-  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'jamio-backup-test-'));
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'kanzhe-backup-test-'));
   const file = path.join(dir, 'out.txt');
   const stream = fs.createWriteStream(file, { encoding: 'utf8', mode: 0o600 });
   try {

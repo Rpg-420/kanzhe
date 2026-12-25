@@ -34,7 +34,7 @@ test('the sweep keeps a recently used empty room and drops a long-idle one', asy
 
   const host = await prisma.user.create({
     data: {
-      email: `prune-${stamp}@jamiomusic.test`,
+      email: `prune-${stamp}@kanzhe.test`,
       displayName: `Prune ${stamp.slice(-4)}`,
       passwordHash: 'x'.repeat(40),
       role: 'user',

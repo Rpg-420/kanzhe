@@ -23,12 +23,12 @@ import { assertPublicRedirect, assertPublicUrl, UnsafeUrlError } from './url-gua
 /**
  * The only directory local files are ever read from.
  *
- * `JAMIO_IMPORT_DIR` is the canonical name; `JAMIO_IMPORT_ROOT` is accepted as
+ * `KANZHE_IMPORT_DIR` is the canonical name; `KANZHE_IMPORT_ROOT` is accepted as
  * an alias because that is the variable the Tauri shell documents (and whose own
  * comment claims both sides share one name — they did not, so a desktop operator
  * could set one and still be rejected by the server).
  */
-const configuredImportDir = process.env.JAMIO_IMPORT_DIR?.trim() || process.env.JAMIO_IMPORT_ROOT?.trim() || '';
+const configuredImportDir = process.env.KANZHE_IMPORT_DIR?.trim() || process.env.KANZHE_IMPORT_ROOT?.trim() || '';
 export const IMPORT_ROOT = path.resolve(configuredImportDir.length > 0 ? configuredImportDir : path.join(process.cwd(), 'imports'));
 
 /** Redirects are followed by hand; each hop is re-guarded before we connect. */

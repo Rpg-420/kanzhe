@@ -1,23 +1,23 @@
 /**
  * Quick WS sanity check against a running API.
  *
- * Portable: logs in over HTTP. JAMIO_EMAIL and JAMIO_PASSWORD are required —
+ * Portable: logs in over HTTP. KANZHE_EMAIL and KANZHE_PASSWORD are required —
  * there is no default guest account, so the script never authenticates as a
  * well-known user by accident. Tokens never ride in the URL, and no
  * machine-local token file is read.
  *
- *   JAMIO_API=http://localhost:4001 JAMIO_EMAIL=you@example.com JAMIO_PASSWORD=… \
+ *   KANZHE_API=http://localhost:4001 KANZHE_EMAIL=you@example.com KANZHE_PASSWORD=… \
  *     npx tsx scripts/ws-sanity.ts
  *
  * Exit codes: 0 snapshot received · 2 authenticated but not in a room · 1 failure.
  */
 export {};
 
-const base = (process.env.JAMIO_API ?? 'http://localhost:4001').replace(/\/+$/, '');
-const email = process.env.JAMIO_EMAIL;
-const password = process.env.JAMIO_PASSWORD;
+const base = (process.env.KANZHE_API ?? 'http://localhost:4001').replace(/\/+$/, '');
+const email = process.env.KANZHE_EMAIL;
+const password = process.env.KANZHE_PASSWORD;
 if (!email || !password) {
-  console.log('Set JAMIO_EMAIL and JAMIO_PASSWORD to an existing account (no guest default).');
+  console.log('Set KANZHE_EMAIL and KANZHE_PASSWORD to an existing account (no guest default).');
   process.exit(1);
 }
 

@@ -10,7 +10,7 @@ import { isSealed, sealSecret } from './lib/secrets';
  * The sealed path, end to end. `lib/secrets.test.ts` covers the primitive; this
  * file covers the seams a database actually passes through: a route writes a
  * TOTP secret, the column holds ciphertext, and the same route opens it again.
- * `JAMIO_SECRET_KEY` is set and removed per test, so both the encrypted install
+ * `KANZHE_SECRET_KEY` is set and removed per test, so both the encrypted install
  * and the fail-closed behaviour after a lost key are asserted against real
  * requests. Without `DATABASE_URL` every case skips, like http.test.ts.
  *
@@ -22,7 +22,7 @@ let db = false;
 let userId = '';
 let token = '';
 const stamp = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-const EMAIL = `seal-${stamp}@jamiomusic.test`;
+const EMAIL = `seal-${stamp}@kanzhe.test`;
 const PASSWORD = 'Passw0rd!seal';
 const KEY = 'seal-integration-key-0123456789abcdef';
 const OTHER_KEY = 'a-different-key-that-cannot-open-those-rows';
@@ -35,8 +35,8 @@ const auth = (value: string) => ({ authorization: `Bearer ${value}` });
 
 /** The routes read `process.env` at call time, so the key is set beside them. */
 function setKey(value?: string): void {
-  if (value === undefined) delete process.env.JAMIO_SECRET_KEY;
-  else process.env.JAMIO_SECRET_KEY = value;
+  if (value === undefined) delete process.env.KANZHE_SECRET_KEY;
+  else process.env.KANZHE_SECRET_KEY = value;
 }
 
 const withDb = (name: string, fn: () => Promise<void>) =>
@@ -84,7 +84,7 @@ before(async () => {
   if (!process.env.DATABASE_URL) return;
   // Pin the bootstrap identity: otherwise a fresh database would make this
   // file's first registration a superadmin and hide the permission it tests.
-  process.env.ADMIN_BOOTSTRAP_EMAIL = 'bootstrap-not-a-test-account@jamiomusic.test';
+  process.env.ADMIN_BOOTSTRAP_EMAIL = 'bootstrap-not-a-test-account@kanzhe.test';
   try {
     await prisma.$queryRaw`SELECT 1`;
     db = true;
@@ -252,8 +252,8 @@ withDb('admin auth-settings seals the credentials the login screen still reads',
 withDb('a sealed row that will not open is reported as unreadable, not as unset', async () => {
   await prisma.config.upsert({
     where: { key: 'auth.telegramBotToken' },
-    update: { value: sealSecret(BOT_TOKEN, { JAMIO_SECRET_KEY: KEY } as NodeJS.ProcessEnv) },
-    create: { key: 'auth.telegramBotToken', value: sealSecret(BOT_TOKEN, { JAMIO_SECRET_KEY: KEY } as NodeJS.ProcessEnv) },
+    update: { value: sealSecret(BOT_TOKEN, { KANZHE_SECRET_KEY: KEY } as NodeJS.ProcessEnv) },
+    create: { key: 'auth.telegramBotToken', value: sealSecret(BOT_TOKEN, { KANZHE_SECRET_KEY: KEY } as NodeJS.ProcessEnv) },
   });
   await prisma.config.upsert({
     where: { key: 'auth.telegramBotUsername' },

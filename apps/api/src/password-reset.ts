@@ -1,7 +1,7 @@
 /**
  * Password recovery that needs no mail server.
  *
- * A self-hosted Jamio install has no SMTP relay, but it does have the Telegram
+ * A self-hosted Kanzhe install has no SMTP relay, but it does have the Telegram
  * bot — and most accounts already linked a chat to the account through
  * `/me/telegram/linktoken`. Control of that chat is therefore the proof of
  * identity: the code is delivered there, never emailed.
@@ -59,12 +59,12 @@ export function hashResetCode(code: string, key = resetPepper()): string {
  * encryption key, then the backup key, then the bot token, and only then a
  * fixed domain string.
  */
-const FALLBACK_RESET_PEPPER = 'jamio-music:password-reset-pepper:v1';
+const FALLBACK_RESET_PEPPER = 'kanzhe-music:password-reset-pepper:v1';
 
 function resetPepper(): string {
   for (const candidate of [
-    process.env.JAMIO_SECRET_KEY,
-    process.env.JAMIO_BACKUP_KEY,
+    process.env.KANZHE_SECRET_KEY,
+    process.env.KANZHE_BACKUP_KEY,
     process.env.TELEGRAM_BOT_TOKEN,
   ]) {
     const trimmed = candidate?.trim();
@@ -282,7 +282,7 @@ export async function registerPasswordResetRoutes(app: FastifyInstance) {
       .findUnique({ where: { key: 'auth.telegramBotUsername' }, select: { value: true } })
       .then((row) => row?.value?.trim() ?? '')
       .catch(() => '');
-    const rawUsername = storedUsername || (process.env.TELEGRAM_BOT_USERNAME || '').trim() || '@JamioMusicBot';
+    const rawUsername = storedUsername || (process.env.TELEGRAM_BOT_USERNAME || '').trim() || '@KanzheRadioBot';
     const botUsername = rawUsername.startsWith('@') ? rawUsername : `@${rawUsername}`;
     return { channel: configured ? 'telegram' : 'none', botUsername };
   });

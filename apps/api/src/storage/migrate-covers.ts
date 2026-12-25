@@ -59,7 +59,7 @@ interface CoverManifest {
 }
 
 function defaultCoverDir(): string {
-  const env = process.env.JAMIO_COVER_DIR?.trim();
+  const env = process.env.KANZHE_COVER_DIR?.trim();
   if (env) return env;
   const cwd = process.cwd();
   // The API process runs with cwd=apps/api (cover store at .media/covers); the

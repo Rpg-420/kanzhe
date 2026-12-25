@@ -22,7 +22,7 @@ import { fallbackCoverPng } from './lib/cover-placeholder';
  * artwork share the file.
  */
 
-export const COVER_DIR = process.env.JAMIO_COVER_DIR?.trim() || path.join(process.cwd(), '.media', 'covers');
+export const COVER_DIR = process.env.KANZHE_COVER_DIR?.trim() || path.join(process.cwd(), '.media', 'covers');
 const MAX_COVER_BYTES = 4 * 1024 * 1024;
 const COVER_PATH_RE = /^\/api\/v1\/covers\/([a-z0-9-]+\.(?:jpg|png|webp|gif|avif|svg))$/i;
 const COVER_FILE_RE = /\.(?:jpg|png|webp|gif|avif|svg)$/i;
@@ -97,7 +97,7 @@ async function fetchCoverViaWeserv(remoteUrl: string, timeoutMs: number): Promis
   try {
     const res = await safeFetch(weservCoverUrl(remoteUrl), {
       maxResponseBytes: MAX_COVER_BYTES,
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JamioCoverMirror/1.0' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) KanzheCoverMirror/1.0' },
       signal: AbortSignal.timeout(timeoutMs),
     });
     return withByteBudget(res, MAX_COVER_BYTES);
@@ -115,7 +115,7 @@ async function fetchCoverViaRelay(remoteUrl: string, timeoutMs: number): Promise
       maxResponseBytes: MAX_COVER_BYTES,
       headers: {
         'x-relay-secret': secret,
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JamioCoverMirror/1.0',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) KanzheCoverMirror/1.0',
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -162,7 +162,7 @@ export async function mirrorCover(remoteUrl: string, timeoutMs = 20_000): Promis
         res = await safeFetch(current, {
           redirect: 'manual',
           maxResponseBytes: MAX_COVER_BYTES,
-          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JamioCoverMirror/1.0' },
+          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) KanzheCoverMirror/1.0' },
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch {
@@ -290,7 +290,7 @@ export function coverStoreStats(): { files: number; bytes: number } {
 
 /** Cap for the cover store; oldest files go first once it is crossed. */
 function coverStoreBudgetBytes(): number {
-  const raw = Number(process.env.JAMIO_COVER_STORE_MAX_MB ?? '');
+  const raw = Number(process.env.KANZHE_COVER_STORE_MAX_MB ?? '');
   return (Number.isFinite(raw) && raw > 0 ? raw : 512) * 1024 * 1024;
 }
 

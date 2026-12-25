@@ -18,10 +18,11 @@ import { resolveMeasurableInput } from './lib/media-input';
 import { canEditPlaylist, canManagePlaylist, isMemberRole, playlistRole } from './playlist-access';
 import { requirePermission, hasPersonalAccess, hasPersonalWrite, ADMIN_MODULES, can } from './acl';
 import { enqueueScrobble } from './lastfm';
-import { buildM3U, jalaliYearOfTehran, jalaliYearStartUtc } from '@jamiomusic/core';
+import { buildM3U, jalaliYearOfTehran, jalaliYearStartUtc } from '@kanzhe/core';
 import { consumeTotp } from './step-up';
 import { suggestCorrection } from './search-suggest';
 import { safeRequestOrigin } from './lib/origin';
+import { createTtlCache } from './lib/ttl-cache';
 
 /**
  * Single-flight for waveform cache misses. A public cache miss otherwise downloads
@@ -31,6 +32,21 @@ import { safeRequestOrigin } from './lib/origin';
  */
 const waveformInFlight = new Map<string, Promise<number[]>>();
 let lastDiscoverWarmAt = 0;
+
+/**
+ * Hot public aggregates: `/tracks` counts 285k rows and `/artists?sort=popular`
+ * groups the whole catalogue on every call. Both change slowly, so a short TTL
+ * cache keeps the first request paying the cost and every follow-up instant.
+ */
+type PopularArtist = {
+  id: string;
+  name: string;
+  slug: string;
+  avatarUrl: string | null;
+  _count: { tracks: number; follows: number };
+};
+const popularArtistsCache = createTtlCache<{ artists: PopularArtist[]; total: number }>(60_000, 64);
+const publicTrackCountCache = createTtlCache<number>(60_000, 8);
 
 interface HandoffEntry {
   trackId: string;
@@ -411,6 +427,9 @@ export async function registerRoutes(app: FastifyInstance) {
 
     const raw = q?.trim();
     if (!raw) {
+      // The catalogue size is identical for every anonymous caller and changes
+      // slowly: cache it for a minute instead of counting 285k rows per request.
+      const cachedTotal = skip === 0 ? publicTrackCountCache.get('public') : undefined;
       const [tracks, total] = await Promise.all([
         prisma.track.findMany({
           where: { hiddenFromPublic: false },
@@ -419,8 +438,11 @@ export async function registerRoutes(app: FastifyInstance) {
           take,
           skip,
         }),
-        prisma.track.count({ where: { hiddenFromPublic: false } }),
+        cachedTotal !== undefined
+          ? Promise.resolve(cachedTotal)
+          : prisma.track.count({ where: { hiddenFromPublic: false } }),
       ]);
+      if (cachedTotal === undefined && skip === 0) publicTrackCountCache.set('public', total);
       // `total` is the catalogue size, not the page length: every other list route
       // (archive, albums) already answers it and clients were guessing from `length`.
       // Warm the resolver-backed rows of this page in the background: the app
@@ -439,7 +461,7 @@ export async function registerRoutes(app: FastifyInstance) {
       return { tracks: publicTracks(tracks), total, limit: take, offset: skip };
     }
 
-    // Persian skeleton search (came from the jamio platform): the folded query and
+    // Persian skeleton search (came from the kanzhe platform): the folded query and
     // its consonant skeleton match the precomputed, trigram-indexed `searchText`
     // column — matching happens in Postgres, not by walking the whole table. The
     // arms come from lib/search-core so the Telegram bot folds identically.
@@ -455,14 +477,32 @@ export async function registerRoutes(app: FastifyInstance) {
     // strict arms only when page 1 was empty meant a phonetic (loose) match set
     // vanished from page 2 onward because every later offset stayed strict.
     const strictWhere = { hiddenFromPublic: false, OR: strictArms };
-    let total = await prisma.track.count({ where: strictWhere });
-    let searchArms = strictArms;
+    // Count and page fetch are independent: run them together so a hit query
+    // pays one round trip instead of two. If the count turns out to be zero the
+    // page is discarded and the looser arms are tried below.
+    const [strictTotal, strictRows] = await Promise.all([
+      prisma.track.count({ where: strictWhere }),
+      prisma.track.findMany({
+        where: strictWhere,
+        select,
+        orderBy,
+        take: pageSize,
+        skip,
+      }),
+    ]);
+    let total = strictTotal;
+    let rows = strictRows;
     // Only when the literal arms have no hits anywhere do we widen to the
     // phonetic arms. Wide-first was the bug: one skeleton hit dragged in rows
     // that merely rhymed in consonants and pushed real matches down the page.
     if (total === 0) {
-      searchArms = or;
-      total = await prisma.track.count({ where: { hiddenFromPublic: false, OR: or } });
+      const looseWhere = { hiddenFromPublic: false, OR: or };
+      const [looseTotal, looseRows] = await Promise.all([
+        prisma.track.count({ where: looseWhere }),
+        prisma.track.findMany({ where: looseWhere, select, orderBy, take: pageSize, skip }),
+      ]);
+      total = looseTotal;
+      rows = looseRows;
     }
     // Last-resort tier for Finglish/compound names: whole-query skeleton fails
     // when words are split differently or one vowel/consonant is doubled wrong.
@@ -470,19 +510,16 @@ export async function registerRoutes(app: FastifyInstance) {
     if (total === 0) {
       const wordArm = wordFoldArm(raw);
       if (wordArm) {
-        searchArms = [...or, wordArm];
-        total = await prisma.track.count({ where: { hiddenFromPublic: false, OR: searchArms } });
+        const wordWhere = { hiddenFromPublic: false, OR: [...or, wordArm] };
+        const [wordTotal, wordRows] = await Promise.all([
+          prisma.track.count({ where: wordWhere }),
+          prisma.track.findMany({ where: wordWhere, select, orderBy, take: pageSize, skip }),
+        ]);
+        total = wordTotal;
+        rows = wordRows;
       }
     }
-    const rows = total > 0
-      ? await prisma.track.findMany({
-          where: { hiddenFromPublic: false, OR: searchArms },
-          select,
-          orderBy,
-          take: pageSize,
-          skip,
-        })
-      : [];
+    if (total === 0) rows = [];
     const tracks = rankSearchResults(rows, raw);
     // A zero-hit query is a product signal: group them in the admin panel and
     // decide which source/artist to add next. Never block the response on it.
@@ -899,6 +936,62 @@ export async function registerRoutes(app: FastifyInstance) {
           }
         : {}),
     };
+    // Popular sort over 285k tracks: Prisma's orderBy _count makes Postgres
+    // evaluate correlated subqueries per artist (6.7 s measured on production).
+    // Two grouped subqueries joined once answer the same ranking in ~0.4 s, and
+    // the first result is cached for a minute because the catalogue is static
+    // between imports. Search queries and name sort keep the Prisma path (the
+    // raw query does not express the alias/name search arms).
+    if (sort === 'popular' && !raw) {
+      const cacheKey = `${take}:${skip}`;
+      const cached = popularArtistsCache.get(cacheKey);
+      if (cached) return { ...cached, limit: take, offset: skip };
+      type RawRow = {
+        id: string;
+        name: string;
+        slug: string;
+        avatarUrl: string | null;
+        trackCount: number;
+        followCount: number;
+      };
+      const [rows, totalRows] = await Promise.all([
+        prisma.$queryRaw<RawRow[]>`
+          SELECT a.id, a.name, a.slug, a."avatarUrl",
+                 t.track_count AS "trackCount",
+                 COALESCE(f.follow_count, 0) AS "followCount"
+          FROM "Artist" a
+          JOIN (
+            SELECT "artistId", count(*)::int AS track_count
+            FROM "Track"
+            WHERE "hiddenFromPublic" = false AND "artistId" IS NOT NULL
+            GROUP BY "artistId"
+          ) t ON t."artistId" = a.id
+          LEFT JOIN (
+            SELECT "artistId", count(*)::int AS follow_count
+            FROM "ArtistFollow"
+            GROUP BY "artistId"
+          ) f ON f."artistId" = a.id
+          ORDER BY "followCount" DESC, "trackCount" DESC, a.name ASC
+          LIMIT ${take} OFFSET ${skip}
+        `,
+        prisma.$queryRaw<Array<{ total: number }>>`
+          SELECT count(DISTINCT "artistId")::int AS total
+          FROM "Track"
+          WHERE "hiddenFromPublic" = false AND "artistId" IS NOT NULL
+        `,
+      ]);
+      const artists: PopularArtist[] = rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        slug: row.slug,
+        avatarUrl: row.avatarUrl,
+        _count: { tracks: Number(row.trackCount) || 0, follows: Number(row.followCount) || 0 },
+      }));
+      const total = Number(totalRows[0]?.total) || 0;
+      const payload = { artists, total };
+      popularArtistsCache.set(cacheKey, payload);
+      return { ...payload, limit: take, offset: skip };
+    }
     const [artists, total] = await Promise.all([
       prisma.artist.findMany({
         where,

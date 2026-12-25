@@ -25,7 +25,7 @@ test('LISTEN retry backoff grows and remains bounded', () => {
 
 test('a transient LISTEN connection failure is retried without another start call', async () => {
   const previousDsn = process.env.DATABASE_URL;
-  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/jamio';
+  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/kanzhe';
   const prototype = Client.prototype as unknown as {
     connect: () => Promise<void>;
     query: () => Promise<unknown>;
@@ -60,7 +60,7 @@ test('a transient LISTEN connection failure is retried without another start cal
 
 test('a failed publish client does not permanently disable later publishes', async () => {
   const previousDsn = process.env.DATABASE_URL;
-  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/jamio';
+  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/kanzhe';
   const prototype = Client.prototype as unknown as {
     connect: () => Promise<void>;
     query: () => Promise<unknown>;
@@ -96,7 +96,7 @@ test('a failed publish client does not permanently disable later publishes', asy
 test('stopping during LISTEN connect closes the late connection', async () => {
   await closeRoomBus();
   const previousDsn = process.env.DATABASE_URL;
-  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/jamio';
+  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/kanzhe';
   const prototype = Client.prototype as unknown as {
     connect: () => Promise<void>;
     query: () => Promise<unknown>;
@@ -146,7 +146,7 @@ test('a payload carries the publisher tag so the sender can skip its own echo', 
 
 test('publishing tags the event, and one replica always sees the same tag', async () => {
   const previousDsn = process.env.DATABASE_URL;
-  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/jamio';
+  process.env.DATABASE_URL = 'postgresql://room-bus-test.invalid/kanzhe';
   const prototype = Client.prototype as unknown as { connect: () => Promise<void>; query: (...a: unknown[]) => Promise<unknown>; end: () => Promise<void> };
   const originals = { connect: prototype.connect, query: prototype.query, end: prototype.end };
   const payloads: string[] = [];

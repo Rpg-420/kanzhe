@@ -11,9 +11,9 @@ test('normalizeBranding falls back to safe defaults on invalid colors and XSS UR
     logoLightUrl: 'data:text/html,<script>alert(1)</script>',
     faviconUrl: 'https://cdn.example.com/favicon.png',
     socialLinks: {
-      telegram: 'https://t.me/jamiomusic',
+      telegram: 'https://t.me/kanzhe',
       instagram: 'javascript:void(0)',
-      github: 'https://github.com/jamiomusic',
+      github: 'https://github.com/kanzhe',
       website: 'ftp://internal.local/file',
     },
   };
@@ -25,9 +25,9 @@ test('normalizeBranding falls back to safe defaults on invalid colors and XSS UR
   assert.equal(clean.logoDarkUrl, DEFAULT_BRANDING.logoDarkUrl);
   assert.equal(clean.logoLightUrl, DEFAULT_BRANDING.logoLightUrl);
   assert.equal(clean.faviconUrl, 'https://cdn.example.com/favicon.png');
-  assert.equal(clean.socialLinks.telegram, 'https://t.me/jamiomusic');
+  assert.equal(clean.socialLinks.telegram, 'https://t.me/kanzhe');
   assert.equal(clean.socialLinks.instagram, '');
-  assert.equal(clean.socialLinks.github, 'https://github.com/jamiomusic');
+  assert.equal(clean.socialLinks.github, 'https://github.com/kanzhe');
   assert.equal(clean.socialLinks.website, '');
 });
 

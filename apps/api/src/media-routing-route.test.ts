@@ -18,7 +18,7 @@ import { MEDIA_ROUTING_KEY } from './lib/media-routing';
 let app: FastifyInstance | null = null;
 let db = false;
 const stamp = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-const EMAIL = `routing-admin-${stamp}@jamiomusic.test`;
+const EMAIL = `routing-admin-${stamp}@kanzhe.test`;
 let adminId: string | null = null;
 let token = '';
 let previous: string | null = null;
@@ -104,7 +104,7 @@ withDb('PATCH media-routing refuses an anonymous caller and a plain user', async
 
   // A session that is valid but lacks config:write must be refused too.
   const plain = await prisma.user.create({
-    data: { email: `routing-plain-${stamp}@jamiomusic.test`, displayName: 'Plain', passwordHash: 'x', role: 'user' },
+    data: { email: `routing-plain-${stamp}@kanzhe.test`, displayName: 'Plain', passwordHash: 'x', role: 'user' },
   });
   try {
     const plainToken = (await createSession(plain.id)).token;

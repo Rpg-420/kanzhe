@@ -1,28 +1,28 @@
 /**
  * Live WS test: two users in one room; A adds a track → B receives the snapshot.
  *
- * Portable: user A comes from JAMIO_EMAIL / JAMIO_PASSWORD and user B from
- * JAMIO_GUEST_EMAIL / JAMIO_GUEST_PASSWORD (all required — no hard-coded guest
+ * Portable: user A comes from KANZHE_EMAIL / KANZHE_PASSWORD and user B from
+ * KANZHE_GUEST_EMAIL / KANZHE_GUEST_PASSWORD (all required — no hard-coded guest
  * credentials). Both sockets authenticate with a first message — tokens never
  * ride in the URL, and no machine-local token file is read.
  *
- *   JAMIO_API=http://localhost:4001 JAMIO_EMAIL=you@example.com JAMIO_PASSWORD=… \
- *     JAMIO_GUEST_EMAIL=guest@example.com JAMIO_GUEST_PASSWORD=… npx tsx scripts/ws-test.ts
+ *   KANZHE_API=http://localhost:4001 KANZHE_EMAIL=you@example.com KANZHE_PASSWORD=… \
+ *     KANZHE_GUEST_EMAIL=guest@example.com KANZHE_GUEST_PASSWORD=… npx tsx scripts/ws-test.ts
  */
 export {};
 
-const base = (process.env.JAMIO_API ?? 'http://localhost:4001').replace(/\/+$/, '');
+const base = (process.env.KANZHE_API ?? 'http://localhost:4001').replace(/\/+$/, '');
 const wsUrl = `${base.replace(/^http/, 'ws')}/api/v1/rooms/ws`;
-const email = process.env.JAMIO_EMAIL;
-const password = process.env.JAMIO_PASSWORD;
+const email = process.env.KANZHE_EMAIL;
+const password = process.env.KANZHE_PASSWORD;
 if (!email || !password) {
-  console.log('Set JAMIO_EMAIL and JAMIO_PASSWORD for user A (any account).');
+  console.log('Set KANZHE_EMAIL and KANZHE_PASSWORD for user A (any account).');
   process.exit(1);
 }
-const guestEmail = process.env.JAMIO_GUEST_EMAIL;
-const guestPassword = process.env.JAMIO_GUEST_PASSWORD;
+const guestEmail = process.env.KANZHE_GUEST_EMAIL;
+const guestPassword = process.env.KANZHE_GUEST_PASSWORD;
 if (!guestEmail || !guestPassword) {
-  console.log('Set JAMIO_GUEST_EMAIL and JAMIO_GUEST_PASSWORD for user B (no default guest account).');
+  console.log('Set KANZHE_GUEST_EMAIL and KANZHE_GUEST_PASSWORD for user B (no default guest account).');
   process.exit(1);
 }
 
@@ -52,10 +52,10 @@ const connect = (token: string): Promise<WebSocket> => new Promise((resolve, rej
   let G = await login(guestEmail, guestPassword);
   if (!G) {
     const production = process.env.NODE_ENV === 'production';
-    if (production || process.env.JAMIO_GUEST_ALLOW_REGISTER !== '1') {
+    if (production || process.env.KANZHE_GUEST_ALLOW_REGISTER !== '1') {
       console.log('guest login failed');
       if (production) console.log('Auto-registration is disabled in production — provision the account first.');
-      else console.log('Set JAMIO_GUEST_ALLOW_REGISTER=1 to create it on a local target.');
+      else console.log('Set KANZHE_GUEST_ALLOW_REGISTER=1 to create it on a local target.');
       process.exit(1);
     }
     const reg = await fetch(`${base}/api/v1/auth/register`, {

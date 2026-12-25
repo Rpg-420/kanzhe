@@ -29,7 +29,7 @@ model User {
   /**
    * TOTP enrolment for the admin console; null until confirmed.
    * Encrypted at rest: the value is sealed with `sealSecret` (enc:v1 payload)
-   * when JAMIO_SECRET_KEY is configured, and is opened through openSecretSafe
+   * when KANZHE_SECRET_KEY is configured, and is opened through openSecretSafe
    * on read. Older rows written before encryption stay plaintext until rewrite.
    */
   totpSecret           String?
@@ -942,8 +942,8 @@ model PlaylistRule {
   @@index([ownerId])
 }
 
-/// A Telegram chat bound to a Jamio account, so "queue this for me" works from
-/// chat. The binding is created by sending the bot an API key (`/link jamk_…`)
+/// A Telegram chat bound to a Kanzhe account, so "queue this for me" works from
+/// chat. The binding is created by sending the bot an API key (`/link kanzhe_…`)
 /// and can be removed again from chat (`/unlink`); a chat holds exactly one
 /// account and a user may link several chats.
 model TelegramLink {

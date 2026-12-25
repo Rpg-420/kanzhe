@@ -159,7 +159,7 @@ before(async () => {
   }
   const user = await prisma.user.create({
     data: {
-      email: `podoff-${stamp}@jamiomusic.test`,
+      email: `podoff-${stamp}@kanzhe.test`,
       displayName: `PodOffline ${stamp.slice(-4)}`,
       passwordHash: await hashPassword('Passw0rd!podoff'),
       role: 'user',
@@ -169,7 +169,7 @@ before(async () => {
   userIds.push(user.id);
   alice = { id: user.id, token: (await createSession(user.id)).token };
 
-  const rawKey = `jamk_${stamp}${'0'.repeat(24)}`;
+  const rawKey = `kanzhe_${stamp}${'0'.repeat(24)}`;
   const key = await prisma.apiKey.create({
     data: { name: 'podoff test', prefix: rawKey.slice(0, 12), keyHash: hashApiKey(rawKey), userId: user.id, scopes: ['personal:read'] },
     select: { id: true },

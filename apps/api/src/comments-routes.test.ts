@@ -29,7 +29,7 @@ let unknownDurationTrackId = '';
 async function makeUser(role: string, label: string) {
   const user = await prisma.user.create({
     data: {
-      email: `cmt-${label}-${stamp}@jamiomusic.test`,
+      email: `cmt-${label}-${stamp}@kanzhe.test`,
       displayName: `Comment ${label} ${stamp.slice(-4)}`,
       passwordHash: await hashPassword(PASSWORD),
       role,

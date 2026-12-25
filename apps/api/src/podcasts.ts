@@ -363,7 +363,7 @@ async function fetchPodcastFeed(feedUrl: string): Promise<Response> {
     const res = await safeFetch(current, {
       redirect: 'manual',
       headers: {
-        'User-Agent': 'JamioMusic/0.6 (+self-hosted)',
+        'User-Agent': 'KanzheRadio/0.6 (+self-hosted)',
         Accept: 'application/rss+xml, application/xml, text/xml, */*',
       },
       signal: AbortSignal.timeout(15_000),

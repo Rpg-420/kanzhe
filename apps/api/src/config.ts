@@ -426,7 +426,7 @@ export async function getMobileAppConfig(): Promise<MobileAppConfig | null> {
       versionCode: parsed.versionCode,
       versionName: String(parsed.versionName),
       minSupportedVersionCode: typeof parsed.minSupportedVersionCode === 'number' ? parsed.minSupportedVersionCode : 1,
-      downloadUrl: typeof parsed.downloadUrl === 'string' && parsed.downloadUrl ? parsed.downloadUrl : 'https://kanzhe.ir/downloads/jamio-mobile.apk',
+      downloadUrl: typeof parsed.downloadUrl === 'string' && parsed.downloadUrl ? parsed.downloadUrl : 'https://kanzhe.ir/downloads/kanzhe-mobile.apk',
       releaseNotes: typeof parsed.releaseNotes === 'string' ? parsed.releaseNotes : '',
     };
   } catch {
@@ -551,7 +551,7 @@ export async function registerConfigRoutes(app: FastifyInstance) {
     if (!name) return reply.code(400).send({ error: 'versionName الزامی است.' });
     const url = typeof body.downloadUrl === 'string' && body.downloadUrl.trim().startsWith('http')
       ? body.downloadUrl.trim().slice(0, 500)
-      : 'https://kanzhe.ir/downloads/jamio-mobile.apk';
+      : 'https://kanzhe.ir/downloads/kanzhe-mobile.apk';
     const notes = typeof body.releaseNotes === 'string' ? body.releaseNotes.trim().slice(0, 400) : '';
     const before = await getMobileAppConfig();
     const after = await setMobileAppConfig({

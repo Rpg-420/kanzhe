@@ -10,7 +10,7 @@ import {
   parseRadioJavanShow,
   rjPodcastStream,
   rjStream,
-} from '@jamiomusic/sourcer';
+} from '@kanzhe/sourcer';
 
 /**
  * Bulk import straight from Radio Javan's own sitemap.
@@ -22,7 +22,7 @@ import {
  * player itself builds.
  *
  * Requires the operator session in `apps/api/.env`:
- *   JAMIO_IMPORT_COOKIE=…   JAMIO_IMPORT_USER_AGENT=…
+ *   KANZHE_IMPORT_COOKIE=…   KANZHE_IMPORT_USER_AGENT=…
  *
  * Usage:
  *   npx tsx scripts/import-radiojavan.ts sitemap            # refresh the cache + counts
@@ -30,18 +30,18 @@ import {
  *   npx tsx scripts/import-radiojavan.ts songs 400           # import N songs (resumable)
  *   npx tsx scripts/import-radiojavan.ts podcasts 200 60     # shows, episodes per show
  */
-const COOKIE = process.env.JAMIO_IMPORT_COOKIE ?? '';
+const COOKIE = process.env.KANZHE_IMPORT_COOKIE ?? '';
 const UA =
-  process.env.JAMIO_IMPORT_USER_AGENT ||
+  process.env.KANZHE_IMPORT_USER_AGENT ||
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const CACHE = path.join(os.tmpdir(), 'jamio-rj-sitemap.json');
+const CACHE = path.join(os.tmpdir(), 'kanzhe-rj-sitemap.json');
 /**
  * Songs the media host answers "Not found" for. A large part of the older
  * catalogue has no file behind `mp3_320.mp3`, and because those rows never get a
  * sourceId they were retried at the head of every batch — so each run re-probed
  * the same dead slugs and advanced only by the number that happened to work.
  */
-const DEAD = path.join(os.tmpdir(), 'jamio-rj-dead.json');
+const DEAD = path.join(os.tmpdir(), 'kanzhe-rj-dead.json');
 const DELAY_MS = 350;
 
 interface SitemapIndex {
@@ -357,7 +357,7 @@ const [mode = 'sitemap', a1, a2] = process.argv.slice(2);
 
 try {
   if (!COOKIE) {
-    console.error('JAMIO_IMPORT_COOKIE is empty — Radio Javan answers 403 without the operator session.');
+    console.error('KANZHE_IMPORT_COOKIE is empty — Radio Javan answers 403 without the operator session.');
     process.exit(1);
   }
   if (mode === 'sitemap') {

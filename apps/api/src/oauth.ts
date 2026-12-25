@@ -234,7 +234,7 @@ export async function fetchGithubIdentity(
   try {
     const res = await fetchImpl(GITHUB_TOKEN_URL, {
       method: 'POST',
-      headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'JamioMusic/0.1' },
+      headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'KanzheRadio/0.1' },
       body: JSON.stringify({
         client_id: config.clientId,
         client_secret: config.clientSecret,
@@ -258,7 +258,7 @@ export async function fetchGithubIdentity(
   const headers = {
     accept: 'application/vnd.github+json',
     authorization: `${bearer} ${token}`,
-    'user-agent': 'JamioMusic/0.1',
+    'user-agent': 'KanzheRadio/0.1',
   };
   try {
     const [emailsRes, userRes] = await Promise.all([
@@ -292,7 +292,7 @@ export async function fetchGithubIdentity(
 
 // ── routes ─────────────────────────────────────────────────────────────────
 
-const CLIENT_SCHEME_RE = /^(?:jamiomusic|kanzhe):\/\/[a-z0-9._-]+$/i;
+const CLIENT_SCHEME_RE = /^(?:kanzhe|kanzhe):\/\/[a-z0-9._-]+$/i;
 const DEFAULT_REDIRECT_ORIGINS = 'http://localhost:3000,http://localhost:3100,http://127.0.0.1:3000,http://127.0.0.1:3100';
 
 /**
@@ -693,7 +693,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       githubClientId: s.githubClientId,
       githubClientSecretSet: Boolean(s.githubClientSecret),
       // Visible so an install can tell whether new secrets land encrypted
-      // (JAMIO_SECRET_KEY set) and whether an old one stopped opening.
+      // (KANZHE_SECRET_KEY set) and whether an old one stopped opening.
       secretsEncryptedAtRest: secretsAtRestEnabled(),
       unreadableSecretKeys: s.unreadableSecretKeys,
     };
@@ -1071,7 +1071,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       if (!(await getConfigFlag('registrationEnabled', true))) {
         return reply.code(403).send({ error: 'ثبت‌نام در حال حاضر غیرفعال است.' });
       }
-      const syntheticEmail = `tg_${tgId}@telegram.jamiomusic.local`;
+      const syntheticEmail = `tg_${tgId}@telegram.kanzhe.local`;
       const baseUsername = tgUsername && /^[a-z0-9._-]{3,32}$/.test(tgUsername)
         ? tgUsername
         : `tg_${tgId}`;

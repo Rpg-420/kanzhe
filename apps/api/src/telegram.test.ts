@@ -23,8 +23,8 @@ import {
 
 // ── pure parser ────────────────────────────────────────────────────────────
 test('parseCommand strips the @botname suffix Telegram adds in groups', () => {
-  assert.deepEqual(parseCommand('/start@jamio_bot'), { command: 'start', args: '' });
-  assert.deepEqual(parseCommand('/queue@Jamio_Music_Bot محسن یگانه'), { command: 'queue', args: 'محسن یگانه' });
+  assert.deepEqual(parseCommand('/start@kanzhe_bot'), { command: 'start', args: '' });
+  assert.deepEqual(parseCommand('/queue@Kanzhe_Music_Bot محسن یگانه'), { command: 'queue', args: 'محسن یگانه' });
 });
 
 test('parseCommand folds the command case but keeps multi-word args in order', () => {
@@ -46,17 +46,17 @@ test('parseCommand ignores anything that is not one of our commands', () => {
 });
 
 test('parseCommand only strips a suffix, never a mid-word @', () => {
-  // `/link jamk_…@x` is an argument, not a bot target.
-  assert.deepEqual(parseCommand('/link jamk_abc@x'), { command: 'link', args: 'jamk_abc@x' });
+  // `/link kanzhe_…@x` is an argument, not a bot target.
+  assert.deepEqual(parseCommand('/link kanzhe_abc@x'), { command: 'link', args: 'kanzhe_abc@x' });
 });
 
 // ── key masking + refusal reasons ──────────────────────────────────────────
 test('maskKey never returns a usable key', () => {
-  const raw = `jamk_${'a'.repeat(48)}`;
+  const raw = `kanzhe_${'a'.repeat(48)}`;
   const shown = maskKey(raw);
-  // 12 characters: `jamk_` plus 7 — the same slice as the stored `prefix`.
-  assert.equal(shown, 'jamk_aaaaaaa…');
-  assert.ok(shown.length <= 13);
+  // 14 characters: `kanzhe_` plus 7 — the same slice as the stored `prefix`.
+  assert.equal(shown, 'kanzhe_aaaaaaa…');
+  assert.ok(shown.length <= 15);
   assert.ok(!shown.includes('a'.repeat(20)), 'only the prefix survives');
   assert.equal(maskKey('nonsense'), '****');
   assert.equal(maskKey(''), '****');
@@ -171,7 +171,7 @@ function memoryDb(seed: Seed = {}) {
 }
 
 // ── linkChat ───────────────────────────────────────────────────────────────
-const KEY = `jamk_${'a'.repeat(48)}`;
+const KEY = `kanzhe_${'a'.repeat(48)}`;
 
 test('linkChat refuses a value that is not a bot key, without touching the DB', async () => {
   const { db, links } = memoryDb();
@@ -326,7 +326,7 @@ before(async () => {
 
   const user = await prisma.user.create({
     data: {
-      email: `tg-${stamp}@jamiomusic.test`,
+      email: `tg-${stamp}@kanzhe.test`,
       displayName: `Telegram ${stamp.slice(-4)}`,
       passwordHash: await hashPassword('Passw0rd!telegram'),
     },
@@ -336,7 +336,7 @@ before(async () => {
   users.push(user.id);
   token = (await createSession(user.id)).token;
 
-  apiKeyRaw = `jamk_${crypto.randomBytes(24).toString('hex')}`;
+  apiKeyRaw = `kanzhe_${crypto.randomBytes(24).toString('hex')}`;
   await prisma.apiKey.create({
     data: { name: `tg-${stamp}`, prefix: apiKeyRaw.slice(0, 12), keyHash: hashApiKey(apiKeyRaw), userId: user.id, scopes: ['tracks:read'] },
   });
@@ -447,7 +447,7 @@ withDb('a chat already linked to someone else cannot be stolen over REST', async
   const chat = chatFor(4);
   const other = await prisma.user.create({
     data: {
-      email: `tg-other-${stamp}@jamiomusic.test`,
+      email: `tg-other-${stamp}@kanzhe.test`,
       displayName: `Other ${stamp.slice(-4)}`,
       passwordHash: await hashPassword('Passw0rd!telegram'),
     },

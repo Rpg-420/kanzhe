@@ -137,13 +137,13 @@ test('verifyTotp compares codes with a timing-safe, length-checked function', ()
 
 test('buildOtpauthUri produces a scannable provisioning URI', () => {
   const secret = 'JBSWY3DPEHPK3PXP';
-  const uri = buildOtpauthUri(secret, { issuer: 'Jamio Music', accountName: 'a@example.test' });
+  const uri = buildOtpauthUri(secret, { issuer: 'Radio Kanzhe', accountName: 'a@example.test' });
   assert.ok(uri.startsWith('otpauth://totp/'));
   const [base, queryString] = uri.split('?');
-  assert.equal(base, 'otpauth://totp/Jamio%20Music%3Aa%40example.test');
+  assert.equal(base, 'otpauth://totp/Radio%20Kanzhe%3Aa%40example.test');
   const params = new URLSearchParams(queryString);
   assert.equal(params.get('secret'), secret);
-  assert.equal(params.get('issuer'), 'Jamio Music');
+  assert.equal(params.get('issuer'), 'Radio Kanzhe');
   assert.equal(params.get('algorithm'), 'SHA1');
   assert.equal(params.get('digits'), '6');
   assert.equal(params.get('period'), '30');

@@ -11,7 +11,7 @@
  */
 import { ProxyAgent, fetch as undiciFetch } from 'undici';
 import type { FastifyInstance } from 'fastify';
-import { SOURCES, extractMp3s, parseJioSaavnItem, parseDeezerItem, USER_AGENT, type ExternalStreamTrack } from '@jamiomusic/sourcer';
+import { SOURCES, extractMp3s, parseJioSaavnItem, parseDeezerItem, USER_AGENT, type ExternalStreamTrack } from '@kanzhe/sourcer';
 import { prisma } from './db';
 import { audioCachePath, ensureCachedAudio, serveCachedAudio, warmDirectAudioCache } from './audio-cache';
 import { GENRES, GENRE_LANGS, FINGLISH_LABELS, genreLabel, genrePages, genreQueries } from './genres';
@@ -224,7 +224,7 @@ export interface DiscoveredItem {
  * The relay was built for this exact wall; retry the call through it.
  */
 async function getJson<T>(url: string): Promise<T> {
-  const headers = { 'User-Agent': 'JamioMusic/0.6 (+self-hosted)' };
+  const headers = { 'User-Agent': 'KanzheRadio/0.6 (+self-hosted)' };
   const relayBase = process.env.EU_RELAY_URL?.trim().replace(/\/relay\/?$/, '');
   const relaySecret = process.env.EU_RELAY_SECRET?.trim();
   const relayCall = async (): Promise<T> => {
@@ -357,7 +357,7 @@ export async function searchJioSaavn(query: string, limit = 20): Promise<Externa
 
 /** Search Audius for FULL-LENGTH keyless MP3/AAC tracks (no 30s demo cap). */
 export async function searchAudius(query: string, limit = 20): Promise<DiscoverStreamTrack[]> {
-  const url = `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(query)}&limit=${Math.min(Math.max(limit, 1), 40)}&app_name=JamioMusic`;
+  const url = `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(query)}&limit=${Math.min(Math.max(limit, 1), 40)}&app_name=KanzheRadio`;
   try {
     const data = await getJson<{
       data?: Array<{
@@ -375,7 +375,7 @@ export async function searchAudius(query: string, limit = 20): Promise<DiscoverS
         id: String(t.id),
         title: String(t.title ?? '').trim(),
         artist: t.user?.name?.trim() || 'Unknown Artist',
-        streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(String(t.id))}/stream?app_name=JamioMusic`,
+        streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(String(t.id))}/stream?app_name=KanzheRadio`,
         coverUrl: t.artwork?.['480x480'] ?? t.artwork?.['1000x1000'] ?? t.artwork?.['150x150'],
         duration: Math.max(0, Math.round(Number(t.duration) || 0)),
         bitrate: 320,
@@ -388,7 +388,7 @@ export async function searchAudius(query: string, limit = 20): Promise<DiscoverS
 
 /** Search Audius for full albums / playlists. */
 export async function searchAudiusAlbums(query: string, limit = 15): Promise<DiscoveredAlbum[]> {
-  const url = `https://api.audius.co/v1/playlists/search?query=${encodeURIComponent(query)}&limit=${Math.min(Math.max(limit, 1), 30)}&app_name=JamioMusic`;
+  const url = `https://api.audius.co/v1/playlists/search?query=${encodeURIComponent(query)}&limit=${Math.min(Math.max(limit, 1), 30)}&app_name=KanzheRadio`;
   try {
     const data = await getJson<{
       data?: Array<{
@@ -565,7 +565,7 @@ export async function fetchAlbumTracks(
   source: 'JIOSAAVN' | 'DEEZER' | 'AUDIUS',
 ): Promise<{ albumTitle?: string; artist?: string; coverUrl?: string; tracks: DiscoverStreamTrack[] }> {
   if (source === 'AUDIUS') {
-    const url = `https://api.audius.co/v1/playlists/${encodeURIComponent(albumId)}/tracks?app_name=JamioMusic`;
+    const url = `https://api.audius.co/v1/playlists/${encodeURIComponent(albumId)}/tracks?app_name=KanzheRadio`;
     const data = await getJson<{
       data?: Array<{
         id?: string;
@@ -581,7 +581,7 @@ export async function fetchAlbumTracks(
         id: String(t.id),
         title: String(t.title ?? '').trim(),
         artist: t.user?.name?.trim() || 'Unknown Artist',
-        streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(String(t.id))}/stream?app_name=JamioMusic`,
+        streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(String(t.id))}/stream?app_name=KanzheRadio`,
         coverUrl: t.artwork?.['480x480'] ?? t.artwork?.['150x150'],
         duration: Math.max(0, Math.round(Number(t.duration) || 0)),
         bitrate: 320,
@@ -2252,7 +2252,7 @@ export async function registerDiscoverRoutes(
    * proxy:
    *   - MP3 transcode (default). Verified to play in every client tried,
    *     including expo-av on Android, so it is the safe default.
-   *   - Fragmented MP4 with `-c:a copy` (JAMIO_STREAM_FORMAT=fmp4): half the
+   *   - Fragmented MP4 with `-c:a copy` (KANZHE_STREAM_FORMAT=fmp4): half the
    *     bytes and no re-encode, but expo-av rejects the stream on the device
    *     (no duration in the init segment), so it is opt-in.
    */
@@ -2265,7 +2265,7 @@ export async function registerDiscoverRoutes(
    * player can seek in, and a replay never pays for the transcode again.
    */
   async function streamAudioViaFfmpeg(url: string, req: { headers: Record<string, unknown> }, reply: any): Promise<boolean> {
-    const configured = process.env.JAMIO_STREAM_BITRATE?.trim() || '';
+    const configured = process.env.KANZHE_STREAM_BITRATE?.trim() || '';
     const bitrate = /^\d{2,3}k$/.test(configured) ? configured : '192k';
     // Every HLS manifest/key/segment is fetched through the pinned transport.
     // ffmpeg is local-only, so an embedded URL can never escape JS egress checks.
@@ -2559,7 +2559,7 @@ export async function registerDiscoverRoutes(
         if (upstream && (upstream.ok || upstream.status === 206)) {
           const safeType = safeMediaMime(upstream.headers.get('content-type'));
           if (safeType) {
-            if (bumpYtPlayCount(cleanId) >= 2 || (req.headers as Record<string, unknown>)['x-jamio-warm'] === '1') {
+            if (bumpYtPlayCount(cleanId) >= 2 || (req.headers as Record<string, unknown>)['x-kanzhe-warm'] === '1') {
               void warmDirectAudioCache(`yt:${cleanId}`, relayStreamUrl, { 'x-relay-secret': euRelaySecret }, 'm4a');
             }
             reply.code(upstream.status);

@@ -22,7 +22,7 @@ test('audio keys are content-addressed and sharded by the first two hex chars', 
   assert.throws(() => audioKey('not-a-sha', 'mp3'), StorageError);
   assert.throws(() => audioKey(SHA.toUpperCase(), 'mp3'), StorageError);
   assert.throws(() => audioKey(SHA, 'exe'), StorageError);
-  for (const key of [audioKey(SHA, 'mp3'), coverKey(SHA, 'jpg'), backupKey('db', '2026-12-21T03:04:05Z', 'jamio'), uploadamManifestKey('2026-12-21')]) {
+  for (const key of [audioKey(SHA, 'mp3'), coverKey(SHA, 'jpg'), backupKey('db', '2026-12-21T03:04:05Z', 'kanzhe'), uploadamManifestKey('2026-12-21')]) {
     assert.equal(key.includes('?'), false);
     assert.equal(key.startsWith('/'), false);
   }
@@ -34,7 +34,7 @@ test('cover keys keep the image extension whitelist', () => {
 });
 
 test('backup keys are chronological and reject traversal in the name', () => {
-  assert.equal(backupKey('db', '2026-12-21T03:04:05.000Z', 'jamio-db.sql.enc'), 'backups/db/20261221T030405Z-jamio-db.sql.enc');
+  assert.equal(backupKey('db', '2026-12-21T03:04:05.000Z', 'kanzhe-db.sql.enc'), 'backups/db/20261221T030405Z-kanzhe-db.sql.enc');
   assert.equal(backupKey('json', new Date('2026-01-02T03:04:05Z'), 'snapshot'), 'backups/json/20260102T030405Z-snapshot.enc');
   assert.throws(() => backupKey('evil', '2026-12-21T03:04:05Z', 'x'), StorageError);
   assert.throws(() => backupKey('db', '2026-12-21T03:04:05Z', '../x'), StorageError);
@@ -43,7 +43,7 @@ test('backup keys are chronological and reject traversal in the name', () => {
 
 test('upload.am file names encode the key and manifests are dated', () => {
   assert.equal(uploadamFileName(`audio/v1/aa/${SHA}.mp3`), `audio__v1__aa__${SHA}.mp3`);
-  assert.equal(uploadamManifestKey(new Date('2026-12-21T23:00:00Z')), '_jamio/manifest-2026-12-21.json');
+  assert.equal(uploadamManifestKey(new Date('2026-12-21T23:00:00Z')), '_kanzhe/manifest-2026-12-21.json');
   assert.equal(uploadamFileName(`covers/v1/${SHA}.jpg`).includes('/'), false);
 });
 

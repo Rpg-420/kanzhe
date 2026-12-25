@@ -20,16 +20,16 @@ export interface OpsMetrics {
 }
 
 function backupDir(): string {
-  return process.env.JAMIO_BACKUP_DIR?.trim() || path.resolve(process.cwd(), 'backups');
+  return process.env.KANZHE_BACKUP_DIR?.trim() || path.resolve(process.cwd(), 'backups');
 }
 
 type BackupKind = 'json' | 'json-enc' | 'sql' | 'media';
 
 const BACKUP_KINDS: Array<{ re: RegExp; kind: BackupKind }> = [
-  { re: /^jamio-.*\.json$/, kind: 'json' },
-  { re: /^jamio-.*\.json\.enc$/, kind: 'json-enc' },
-  { re: /^(?:jamio-db-.*|db-.*)\.sql\.gz$/, kind: 'sql' },
-  { re: /^jamio-media-.*\.tar\.gz$/, kind: 'media' },
+  { re: /^kanzhe-.*\.json$/, kind: 'json' },
+  { re: /^kanzhe-.*\.json\.enc$/, kind: 'json-enc' },
+  { re: /^(?:kanzhe-db-.*|db-.*)\.sql\.gz$/, kind: 'sql' },
+  { re: /^kanzhe-media-.*\.tar\.gz$/, kind: 'media' },
 ];
 
 function backupKind(name: string): BackupKind | null {
@@ -71,13 +71,13 @@ function backupRestorable(dir: string, name: string, kind: BackupKind, hasKey: b
 
 /**
  * Newest backup in the directory across every format the project writes:
- * JSON snapshots (plain or encrypted), pg_dump `*.sql.gz` (both `jamio-db-*`
+ * JSON snapshots (plain or encrypted), pg_dump `*.sql.gz` (both `kanzhe-db-*`
  * from scripts/backup.sh and `db-*` from the host cron) and media tarballs.
  * Zero-byte files and `.tmp` leftovers are ignored.
  */
 export function latestBackup(dir = backupDir(), now = new Date()) {
   try {
-    const hasKey = Boolean(process.env.JAMIO_BACKUP_KEY?.trim());
+    const hasKey = Boolean(process.env.KANZHE_BACKUP_KEY?.trim());
     const files = fs.readdirSync(dir)
       .filter((name) => !name.endsWith('.tmp') && !name.endsWith('.tmp.'))
       .map((name) => {

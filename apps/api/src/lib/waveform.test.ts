@@ -107,7 +107,7 @@ async function withFfmpeg(t: { skip: (msg: string) => void }, fn: (bin: string) 
 }
 
 test('computeWaveform profiles a real tone end to end', async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'jamio-waveform-'));
+  const dir = await mkdtemp(path.join(tmpdir(), 'kanzhe-waveform-'));
   const file = path.join(dir, 'tone.mp3');
   const opts: WaveformOptions = { bins: WAVEFORM_BINS, timeoutMs: 60_000 };
   try {
@@ -134,7 +134,7 @@ test('computeWaveform profiles a real tone end to end', async (t) => {
 });
 
 test('computeWaveform returns zeros for a real silent file', async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'jamio-waveform-'));
+  const dir = await mkdtemp(path.join(tmpdir(), 'kanzhe-waveform-'));
   const file = path.join(dir, 'silence.mp3');
   try {
     await withFfmpeg(t, async (bin) => {
@@ -159,7 +159,7 @@ test('computeWaveform reports a missing binary instead of guessing', async () =>
 });
 
 test('computeWaveform reports an undecodable file as a plain error', async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'jamio-waveform-'));
+  const dir = await mkdtemp(path.join(tmpdir(), 'kanzhe-waveform-'));
   const file = path.join(dir, 'not-audio.mp3');
   try {
     await withFfmpeg(t, async (bin) => {

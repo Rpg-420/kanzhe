@@ -1,4 +1,4 @@
-import { USER_AGENT } from '@jamiomusic/sourcer';
+import { USER_AGENT } from '@kanzhe/sourcer';
 import { safeFetch } from '../lib/safe-fetch';
 
 /**
@@ -20,9 +20,9 @@ import { safeFetch } from '../lib/safe-fetch';
  * `cf_clearance` is bound to the exact User-Agent (and the client IP) that earned
  * it, so a cleared session is useless with our default crawler UA. An operator who
  * supplies cookies from their own browser must supply that browser's UA too —
- * `JAMIO_IMPORT_USER_AGENT` exists only for that pairing.
+ * `KANZHE_IMPORT_USER_AGENT` exists only for that pairing.
  */
-const crawlerUserAgent = (): string => process.env.JAMIO_IMPORT_USER_AGENT?.trim() || USER_AGENT;
+const crawlerUserAgent = (): string => process.env.KANZHE_IMPORT_USER_AGENT?.trim() || USER_AGENT;
 
 const HEADERS = {
   Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -36,10 +36,10 @@ const HEADERS = {
  * plain HTTP client — no user agent, header order or language hint changes that,
  * and nothing here tries to solve or forge a challenge. The honest way through is
  * the operator's own browser session: they pass the challenge once as a human,
- * export the cookies, and set `JAMIO_IMPORT_COOKIE`. Used only by the crawler.
+ * export the cookies, and set `KANZHE_IMPORT_COOKIE`. Used only by the crawler.
  */
 function cookieHeaders(): Record<string, string> {
-  const raw = process.env.JAMIO_IMPORT_COOKIE?.trim();
+  const raw = process.env.KANZHE_IMPORT_COOKIE?.trim();
   return raw ? { Cookie: raw } : {};
 }
 const MAX_REDIRECTS = 5;

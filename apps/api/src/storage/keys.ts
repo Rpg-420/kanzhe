@@ -51,11 +51,11 @@ export function backupKey(kind: string, timestamp: Date | string, name: string):
   return assertSafeKey(`backups/${kind}/${compact}-${safeName}.enc`);
 }
 
-/** `_jamio/manifest-<YYYY-MM-DD>.json` inside each upload.am account. */
+/** `_kanzhe/manifest-<YYYY-MM-DD>.json` inside each upload.am account. */
 export function uploadamManifestKey(date: Date | string): string {
   const day = typeof date === 'string' ? date.slice(0, 10) : date.toISOString().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new StorageError('manifest date must be YYYY-MM-DD', false);
-  return assertSafeKey(`_jamio/manifest-${day}.json`);
+  return assertSafeKey(`_kanzhe/manifest-${day}.json`);
 }
 
 /**

@@ -17,7 +17,7 @@ import { openSecretSafe, sealSecret } from './lib/secrets';
  * response/error and a `nextAttemptAt` backoff. Failed deliveries form a
  * dead-letter queue the admin panel can inspect and retry, so an unreachable
  * endpoint is visible and recoverable instead of silent. If a `secret` is set,
- * the body is signed with `X-Jamio-Signature: sha256=<hmac>`.
+ * the body is signed with `X-Kanzhe-Signature: sha256=<hmac>`.
  */
 export type WebhookEvent = 'ingest.completed' | 'ingest.partial' | 'ingest.failed' | 'download.fulfilled';
 export const WEBHOOK_EVENTS: WebhookEvent[] = ['ingest.completed', 'ingest.partial', 'ingest.failed', 'download.fulfilled'];
@@ -79,15 +79,15 @@ interface DeliveryResult {
 
 async function deliver(url: string, secret: string | null, body: string): Promise<DeliveryResult> {
   const timestamp = Math.floor(Date.now() / 1000).toString();
-  const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'JamioMusic-Webhook/1' };
+  const headers: Record<string, string> = { 'content-type': 'application/json', 'user-agent': 'KanzheRadio-Webhook/1' };
   if (secret) {
     // The stored secret may be sealed (lib/secrets.ts). A row that will not open
     // fails the delivery loudly instead of going out unsigned, because a receiver
     // that requires a signature would otherwise reject it with no explanation.
     const signingKey = openSecretSafe(secret);
-    if (!signingKey) return { status: 0, error: 'signing secret unavailable (set JAMIO_SECRET_KEY)' };
-    headers['x-jamio-signature'] = sign(signingKey, timestamp, body);
-    headers['x-jamio-timestamp'] = timestamp;
+    if (!signingKey) return { status: 0, error: 'signing secret unavailable (set KANZHE_SECRET_KEY)' };
+    headers['x-kanzhe-signature'] = sign(signingKey, timestamp, body);
+    headers['x-kanzhe-timestamp'] = timestamp;
   }
   try {
     const target = await assertPublicUrl(url);
@@ -385,7 +385,7 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
     const { id } = req.params as { id: string };
     const hook = await prisma.webhook.findUnique({ where: { id } });
     if (!hook) return reply.code(404).send({ error: 'not found' });
-    const body = JSON.stringify({ event: 'ping', at: new Date().toISOString(), data: { hello: 'jamio' } });
+    const body = JSON.stringify({ event: 'ping', at: new Date().toISOString(), data: { hello: 'kanzhe' } });
     const result = await deliver(hook.url, hook.secret, body);
     const status = result.status;
     await prisma.webhook.update({ where: { id }, data: { lastStatus: status, lastDeliveryAt: new Date() } }).catch(() => {});

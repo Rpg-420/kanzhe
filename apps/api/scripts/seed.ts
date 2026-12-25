@@ -1,16 +1,16 @@
 /**
- * Seed the Kanzhe Radio catalogue from the Jamio platform archive (same postgres
+ * Seed the Kanzhe Radio catalogue from the Kanzhe platform archive (same postgres
  * cluster, different database). Honesty gate: a track is only inserted after its
  * stream URL passes a live Range probe — measured files only.
  *
- *   DATABASE_URL=...jamiomusic SOURCE_DB_URL=...harmoniq_db npx tsx scripts/seed.ts [limit]
+ *   DATABASE_URL=...kanzhe SOURCE_DB_URL=...harmoniq_db npx tsx scripts/seed.ts [limit]
  */
 import { PrismaClient } from '@prisma/client';
 import { Client } from 'pg';
 import { probeStream } from '../src/lib';
 import { buildTrackSearchText } from '../src/lib/search-core';
 
-const jm = new PrismaClient(); // jamiomusic (DATABASE_URL)
+const jm = new PrismaClient(); // kanzhe (DATABASE_URL)
 const source = new Client({ connectionString: process.env.SOURCE_DB_URL! });
 
 const limit = Number(process.argv[2] ?? 60);
@@ -28,7 +28,7 @@ async function main() {
     title: string; artistName: string; albumTitle: string | null; coverUrl: string | null;
     streamUrl: string; duration: number; qualityBitrate: number; source: string; sourceId: string | null;
   }>;
-  console.log(`candidates from jamio archive: ${candidates.length}`);
+  console.log(`candidates from kanzhe archive: ${candidates.length}`);
 
   let saved = 0;
   let probed = 0;

@@ -14,7 +14,7 @@ import {
 const base = { source: 'x', sourceId: null, sourceUrl: null, streamUrl: '', title: '', artistName: '' };
 
 test('source identifiers are extracted without guessing unrelated tokens', () => {
-  assert.equal(extractAudiusId({ ...base, sourceId: 'audius-audius-WYkM1Ql-1uf6', streamUrl: 'https://discoveryprovider.audius.co/v1/tracks/WYkM1Ql/stream?app_name=jamio' }), 'WYkM1Ql');
+  assert.equal(extractAudiusId({ ...base, sourceId: 'audius-audius-WYkM1Ql-1uf6', streamUrl: 'https://discoveryprovider.audius.co/v1/tracks/WYkM1Ql/stream?app_name=kanzhe' }), 'WYkM1Ql');
   assert.equal(extractAudiusId({ ...base, sourceId: '022jXb9', streamUrl: '/api/v1/discover/yt-search-stream?q=test' }), '022jXb9');
   assert.equal(extractYoutubeId({ ...base, sourceId: 'youtub-yt--IkoeehHdME-4jt0', streamUrl: '/api/v1/discover/yt-stream/-1di3E089TA' }), '-1di3E089TA');
   assert.equal(extractItunesId({ ...base, sourceId: 'itunes-chart-1040972132', sourceUrl: null }), '1040972132');

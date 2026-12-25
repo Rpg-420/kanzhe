@@ -158,7 +158,7 @@ function listen(port: number): Promise<http.Server> {
     let b = '';
     req.on('data', (c) => (b += c));
     req.on('end', () => {
-      try { (globalThis as any).__inbox.push({ event: JSON.parse(b).event, sig: req.headers['x-jamio-signature'] as string }); } catch { /* */ }
+      try { (globalThis as any).__inbox.push({ event: JSON.parse(b).event, sig: req.headers['x-kanzhe-signature'] as string }); } catch { /* */ }
       res.writeHead(200); res.end('ok');
     });
   });
@@ -246,8 +246,8 @@ await prisma.user.update({ where: { id: userId }, data: { role: 'superadmin' } }
 const ck = await j('POST', '/admin/api-keys', { name: 'smoke-bot', scopes: ['read'] }, token);
 ok(
   'create api key returns plaintext once',
-  ck.status === 200 && typeof ck.data?.apiKey === 'string' && ck.data.apiKey.startsWith('jamk_'),
-  httpFailure('HTTP 200 with apiKey starting "jamk_"', ck),
+  ck.status === 200 && typeof ck.data?.apiKey === 'string' && ck.data.apiKey.startsWith('kanzhe_'),
+  httpFailure('HTTP 200 with apiKey starting "kanzhe_"', ck),
 );
 const rawKey: string = ck.data?.apiKey;
 keyId = ck.data?.key?.id ?? null;
@@ -314,7 +314,7 @@ if (receivers.allowed) {
   ok(
     'webhook delivered + HMAC signed',
     tst.status === 200 && !!ping && typeof ping.sig === 'string' && ping.sig.length === 64,
-    `expected HTTP 200 from /test and a "ping" delivery with a 64-char x-jamio-signature; got HTTP ${tst.status} inbox=${preview(inbox())}`,
+    `expected HTTP 200 from /test and a "ping" delivery with a 64-char x-kanzhe-signature; got HTTP ${tst.status} inbox=${preview(inbox())}`,
   );
   srvA.close();
 } else {

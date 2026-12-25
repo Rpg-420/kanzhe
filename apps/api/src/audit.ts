@@ -202,7 +202,7 @@ export async function registerAuditRoutes(app: FastifyInstance, options: AuditRo
     const csv = '\uFEFF' + [header, ...rows].join('\r\n'); // BOM so Excel reads UTF-8/Persian
     return reply
       .header('content-type', 'text/csv; charset=utf-8')
-      .header('content-disposition', `attachment; filename="jamio-audit-${new Date().toISOString().slice(0, 10)}.csv"`)
+      .header('content-disposition', `attachment; filename="kanzhe-audit-${new Date().toISOString().slice(0, 10)}.csv"`)
       .send(csv);
   });
 

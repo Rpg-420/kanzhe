@@ -44,7 +44,7 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
     const follows = await prisma.artistFollow.findMany({
       where: { userId: user.id },
-      include: { artist: { select: { id: true, name: true, avatarUrl: true } } },
+      include: { artist: { select: { id: true, name: true, slug: true, avatarUrl: true } } },
       orderBy: { since: 'desc' },
     });
     return { artists: follows.map((f) => f.artist) };

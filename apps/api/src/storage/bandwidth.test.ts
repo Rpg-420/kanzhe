@@ -15,7 +15,7 @@ test('classifyBandwidthRoute maps the metered paths and ignores the rest', () =>
   assert.equal(classifyBandwidthRoute('/api/v1/stream/t1?variant=v2'), 'stream');
   assert.equal(classifyBandwidthRoute('/api/v1/media/slug'), 'media');
   assert.equal(classifyBandwidthRoute('/api/v1/covers/abc.jpg'), 'covers');
-  assert.equal(classifyBandwidthRoute('/downloads/jamio-mobile.apk'), 'downloads');
+  assert.equal(classifyBandwidthRoute('/downloads/kanzhe-mobile.apk'), 'downloads');
   assert.equal(classifyBandwidthRoute('/api/v1/tracks'), null);
   assert.equal(classifyBandwidthRoute(''), null);
 });

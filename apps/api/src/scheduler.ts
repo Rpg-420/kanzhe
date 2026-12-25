@@ -26,11 +26,11 @@ import { pruneOldKaraokeTakes } from './karaoke';
  *   - re-run due auto-playlist rules (the operator rule builder)
  *   - prune audit rows past the configured retention window (at most hourly)
  *
- * Disable with `JAMIO_SCHEDULER=0`. Set `JAMIO_SCHEDULER_MS` to change the tick.
+ * Disable with `KANZHE_SCHEDULER=0`. Set `KANZHE_SCHEDULER_MS` to change the tick.
  */
 export const DEFAULT_SCHEDULER_TICK_MS = 60_000;
 
-export function schedulerTickMs(raw: unknown = process.env.JAMIO_SCHEDULER_MS): number {
+export function schedulerTickMs(raw: unknown = process.env.KANZHE_SCHEDULER_MS): number {
   const configured = Number(raw ?? DEFAULT_SCHEDULER_TICK_MS);
   return Number.isFinite(configured)
     ? Math.max(10_000, Math.floor(configured))
@@ -64,8 +64,8 @@ function makeReporter(prefix: string) {
 }
 
 export function startScheduler(): () => void {
-  if (process.env.JAMIO_SCHEDULER === '0') {
-    console.log('[scheduler] disabled via JAMIO_SCHEDULER=0');
+  if (process.env.KANZHE_SCHEDULER === '0') {
+    console.log('[scheduler] disabled via KANZHE_SCHEDULER=0');
     return () => {};
   }
   const onWebhookFail = makeReporter('[scheduler] webhook sweep failed:');

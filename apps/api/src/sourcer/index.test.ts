@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
-import { CircuitBreakerRegistry } from '@jamiomusic/sourcer';
+import { CircuitBreakerRegistry } from '@kanzhe/sourcer';
 import { prisma } from '../db';
 import { fetchHtml, MAX_HTML_BYTES, type FetchLike } from './fetch-html';
 import {
