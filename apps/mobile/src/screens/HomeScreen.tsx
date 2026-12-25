@@ -880,7 +880,9 @@ const createStyles = () => StyleSheet.create({
     borderWidth: 1,
   },
   searchPh: { fontSize: 12.5, fontFamily: FONT.regular, flex: 1 },
-  chipsRow: { gap: 6, paddingBottom: 2, alignItems: 'center' },
+  // flexGrow makes the content fill the viewport so Android's
+  // HorizontalScrollView lays the RTL chips from the right edge.
+  chipsRow: { gap: 6, paddingBottom: 2, alignItems: 'center', flexGrow: 1 },
   chip: {
     height: 34,
     paddingHorizontal: 12,

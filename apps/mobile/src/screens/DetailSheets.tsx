@@ -1,18 +1,13 @@
 /**
- * Full-screen sheet for an artist, an album or a playlist.
+ * Full-screen sheet for an artist, an album or a playlist — prototype
+ * `scr-album` / `scr-artist` / `scr-playlist` styling.
  *
  * One component, three data sources: an artist comes from `/artists/by-id`, an
- * album from `/albums/detail` (the archive groups by album title — filtering the
- * catalogue in the client showed only the handful of rows the app happened to have
- * loaded), a playlist from `/playlists/:id`.
- *
- * The previous version rendered the "invite" button inside the track loop, so a
- * playlist of forty songs showed forty invite buttons between the rows. Invite is a
- * single action in the header now, and the list is just rows.
+ * album from `/albums/detail`, a playlist from `/playlists/:id`. Data fetching,
+ * invite, follow, radio and direct-download behaviour are unchanged.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Modal,
   Pressable,
   ScrollView,
@@ -20,7 +15,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
 import type { Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl } from '../config';
@@ -31,8 +25,9 @@ import { normalizePersian, toPersianDigits } from '../persian';
 import { splitCreditLine } from '../credits';
 import { useAppTheme } from '../theme';
 import { authHeader } from '../api';
-import { IconButton, SectionHeader } from '../ui';
-import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeTopInset, safeBottomInset, typeStyle } from '../ui/tokens';
+import { Skeleton } from '../ui';
+import { FONT, GUTTER, safeBottomInset, safeTopInset } from '../ui/tokens';
+import { ActionBtn, ArtistPill, CardBox, Pill, RailItem, RoundBtn, ScreenHead, SecRow } from '../ui/proto';
 
 export type DetailTarget =
   | { kind: 'artist'; artistName: string; artistId?: string | null }
@@ -77,13 +72,13 @@ export function DetailSheetModal({
   onPlayShuffle,
   onOpenTarget,
 }: DetailSheetModalProps) {
-  const { lang, isRTL, rowDir, alignStart, m, num } = useAppLang();
+  const { lang, isRTL, alignStart, m, num } = useAppLang();
   const { theme } = useAppTheme();
+  const fa = lang === 'fa';
   const [loading, setLoading] = useState(false);
   const [artistInfo, setArtistInfo] = useState<ArtistInfo | null>(null);
   const [similarArtists, setSimilarArtists] = useState<ArtistInfo[]>([]);
   const [remoteTracks, setRemoteTracks] = useState<Track[] | null>(null);
-  const [radioBusy, setRadioBusy] = useState(false);
   const [following, setFollowing] = useState(false);
   const [dlProgress, setDlProgress] = useState<string | null>(null);
   const [dlNote, setDlNote] = useState('');
@@ -261,7 +256,6 @@ export function DetailSheetModal({
   async function startArtistRadio() {
     const seed = list[0];
     if (!seed) return;
-    setRadioBusy(true);
     try {
       const res = await fetch(apiUrl(`/api/v1/tracks/${encodeURIComponent(seed.id)}/radio`));
       if (res.ok) {
@@ -275,8 +269,6 @@ export function DetailSheetModal({
       onPlayShuffle(list);
     } catch {
       onPlayShuffle(list);
-    } finally {
-      setRadioBusy(false);
     }
   }
 
@@ -302,152 +294,285 @@ export function DetailSheetModal({
     setTimeout(() => setDlNote(''), 5000);
   }
 
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        root: { flex: 1, backgroundColor: theme.bg },
+        body: {
+          paddingHorizontal: GUTTER,
+          paddingTop: safeTopInset(8),
+          paddingBottom: safeBottomInset(28),
+          gap: 12,
+        },
+        hero: { flexDirection: 'row', alignItems: 'flex-end', gap: 13, paddingTop: 2 },
+        heroInfo: { flex: 1, minWidth: 0, gap: 4 },
+        kind: { color: theme.accentText, fontFamily: FONT.bold, fontSize: 10, textAlign: alignStart },
+        heroTitle: { color: theme.fg, fontFamily: FONT.black, fontSize: 19, lineHeight: 25, textAlign: alignStart },
+        heroSub: { color: theme.muted, fontFamily: FONT.regular, fontSize: 11, textAlign: alignStart },
+        heroBio: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10.5, lineHeight: 17, textAlign: alignStart },
+        artistHero: { alignItems: 'center', gap: 7, paddingTop: 4 },
+        artistAva: {
+          width: 96,
+          height: 96,
+          borderRadius: 999,
+          padding: 3,
+          borderWidth: 2,
+          borderColor: theme.accent,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        artistName: { color: theme.fg, fontFamily: FONT.black, fontSize: 20, textAlign: 'center' },
+        artistSub: { color: theme.muted, fontFamily: FONT.regular, fontSize: 11, textAlign: 'center' },
+        actions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+        inviteChip: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 5,
+          alignSelf: 'flex-start',
+          paddingHorizontal: 10,
+          paddingVertical: 4,
+          borderRadius: 999,
+          backgroundColor: theme.accentSoft,
+          borderWidth: 1,
+          borderColor: theme.accent,
+        },
+        inviteText: { color: theme.accentText, fontFamily: FONT.semi, fontSize: 10 },
+        notice: {
+          color: theme.accentText,
+          fontFamily: FONT.semi,
+          fontSize: 11,
+          lineHeight: 18,
+          backgroundColor: theme.accentSoft,
+          paddingHorizontal: 12,
+          paddingVertical: 9,
+          borderRadius: 11,
+          textAlign: alignStart,
+        },
+        trackCard: { paddingHorizontal: 12, paddingVertical: 5 },
+        trackRow: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 9,
+          paddingVertical: 8,
+          paddingHorizontal: 4,
+          borderRadius: 10,
+          minHeight: 52,
+        },
+        trackNum: { width: 22, textAlign: 'center', color: theme.muted, fontFamily: FONT.regular, fontSize: 11 },
+        trackTitle: { color: theme.fg, fontFamily: FONT.semi, fontSize: 12.5, textAlign: alignStart },
+        trackSub: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10, textAlign: alignStart, marginTop: 1 },
+        trackDur: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10.5, fontVariant: ['tabular-nums'] },
+        empty: { alignItems: 'center', paddingVertical: 36, gap: 6 },
+        emptyText: { color: theme.muted, fontFamily: FONT.regular, fontSize: 11 },
+        skeletonList: { paddingHorizontal: 12, gap: 8 },
+        secWrap: { marginHorizontal: -GUTTER },
+        railContent: { gap: 10, paddingHorizontal: GUTTER, paddingVertical: 2 },
+        about: {
+          padding: 12,
+          borderRadius: 13,
+          backgroundColor: theme.card,
+          borderWidth: 1,
+          borderColor: theme.border,
+          gap: 3,
+        },
+        aboutTitle: { color: theme.fg, fontFamily: FONT.bold, fontSize: 12, textAlign: alignStart },
+        aboutText: { color: theme.muted, fontFamily: FONT.regular, fontSize: 11.5, lineHeight: 20, textAlign: alignStart },
+      }),
+    [theme, alignStart],
+  );
+
+  const isArtist = target?.kind === 'artist';
+  const canPlay = list.length > 0;
+
   return (
     <Modal visible={Boolean(target)} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <View style={[{ flex: 1, backgroundColor: theme.bg }, directionStyle(isRTL)]}>
-        <LinearGradient colors={[theme.accentSoft, theme.bg]} style={StyleSheet.absoluteFill} />
+      <View style={[styles.root, directionStyle(isRTL)]}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+          <ScreenHead
+            title={kindLabel}
+            onBack={onClose}
+            actions={
+              target?.kind === 'playlist' && token ? (
+                <RoundBtn
+                  name="person-add-outline"
+                  onPress={() => void shareInvite()}
+                  accessibilityLabel={m.inviteCode}
+                />
+              ) : undefined
+            }
+          />
 
-        {/* Header */}
-        <View style={{ flexDirection: rowDir, alignItems: 'center', paddingHorizontal: SPACE.sm, paddingTop: safeTopInset(6), paddingBottom: SPACE.xs }}>
-          <IconButton name={isRTL ? 'chevron-forward' : 'chevron-back'} size={48} iconSize={22} tone="ghost" onPress={onClose} accessibilityLabel={m.close} />
-          <Text style={{ flex: 1, textAlign: alignStart, color: theme.fg, fontSize: 15, fontFamily: FONT.bold }}>
-            {kindLabel}
-          </Text>
-          {target?.kind === 'playlist' && token ? (
-            <IconButton name="person-add-outline" size={48} iconSize={19} tone="ghost" onPress={() => void shareInvite()} accessibilityLabel={m.inviteCode} />
-          ) : (
-            <View style={{ width: 48 }} />
-          )}
-        </View>
-
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: safeBottomInset(24) }} showsVerticalScrollIndicator={false}>
-          {/* Hero: cover and metadata side by side, like the rest of the app. */}
-          <View style={{ flexDirection: rowDir, alignItems: 'center', paddingHorizontal: GUTTER, paddingTop: SPACE.xs, gap: 14 }}>
-            <CoverArt uri={coverUri} size={132} radius={target?.kind === 'artist' ? 66 : 16} />
-            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Text style={{ color: theme.accentText, fontSize: 10.5, fontFamily: FONT.semi, textAlign: alignStart }}>
-                {kindLabel}
-              </Text>
-              <Text numberOfLines={2} style={{ color: theme.fg, fontSize: 19, fontFamily: FONT.black, lineHeight: 26, textAlign: alignStart }}>
-                {headerTitle}
-              </Text>
-              <Text style={{ color: theme.muted, fontSize: 11.5, fontFamily: FONT.regular, textAlign: alignStart }}>{headerSubtitle}</Text>
-              {artistInfo?.bio ? (
-                <Text numberOfLines={2} style={{ color: theme.muted, fontSize: 11, fontFamily: FONT.regular, textAlign: alignStart, opacity: 0.9 }}>
-                  {normalizePersian(artistInfo.bio)}
-                </Text>
-              ) : null}
+          {isArtist ? (
+            <View style={styles.artistHero}>
+              <View style={styles.artistAva}>
+                <CoverArt uri={coverUri} size={86} radius={43} />
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                <Text style={styles.artistName} numberOfLines={2}>{headerTitle}</Text>
+                {artistInfo?.verified ? (
+                  <Ionicons name="checkmark-circle" size={16} color={theme.accentText} />
+                ) : null}
+              </View>
+              <Text style={styles.artistSub}>{headerSubtitle}</Text>
+              <View style={[styles.actions, { justifyContent: 'center' }]}>
+                <ActionBtn
+                  variant="primary"
+                  icon="play"
+                  label={m.playAction}
+                  disabled={!canPlay}
+                  onPress={() => {
+                    if (list.length > 0) { onPlayTrack(list[0]!, list); onClose(); }
+                  }}
+                />
+                {artistInfo?.id && token ? (
+                  <RoundBtn
+                    name={following ? 'checkmark' : 'person-add-outline'}
+                    active={following}
+                    onPress={() => void toggleFollow()}
+                    accessibilityLabel={following ? m.followingState : m.followAction}
+                  />
+                ) : null}
+                {canPlay ? (
+                  <RoundBtn
+                    name="radio-outline"
+                    onPress={() => void startArtistRadio()}
+                    accessibilityLabel={m.radioAction}
+                  />
+                ) : null}
+              </View>
               {inviteCode ? (
-                <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: RADIUS.pill, backgroundColor: theme.accentSoft, alignSelf: 'flex-start' }}>
-                  <Ionicons name="key-outline" size={13} color={theme.accent} />
-                  <Text style={{ ...typeStyle(TYPE.micro), color: theme.accent, fontFamily: FONT.semi }}>
-                    {m.inviteCodeLabel}<Text style={{ fontFamily: FONT.bold }}>{inviteCode}</Text>
+                <View style={styles.inviteChip}>
+                  <Ionicons name="key-outline" size={12} color={theme.accentText} />
+                  <Text style={styles.inviteText}>
+                    {m.inviteCodeLabel} <Text style={{ fontFamily: FONT.bold }}>{inviteCode}</Text>
                   </Text>
                 </View>
               ) : null}
             </View>
-          </View>
+          ) : (
+            <View style={styles.hero}>
+              <View style={{ borderRadius: 16, borderWidth: 1, borderColor: theme.border, overflow: 'hidden' }}>
+                <CoverArt uri={coverUri} size={112} radius={15} />
+              </View>
+              <View style={styles.heroInfo}>
+                <Text style={styles.kind}>{kindLabel}</Text>
+                <Text numberOfLines={2} style={styles.heroTitle}>{headerTitle}</Text>
+                <Text style={styles.heroSub}>{headerSubtitle}</Text>
+                {artistInfo?.bio ? (
+                  <Text numberOfLines={2} style={styles.heroBio}>{normalizePersian(artistInfo.bio)}</Text>
+                ) : null}
+                {target?.kind === 'playlist' ? (
+                  <Pill label={m.kindPlaylist} icon="heart-outline" />
+                ) : null}
+                {inviteCode ? (
+                  <View style={styles.inviteChip}>
+                    <Ionicons name="key-outline" size={12} color={theme.accentText} />
+                    <Text style={styles.inviteText}>
+                      {m.inviteCodeLabel} <Text style={{ fontFamily: FONT.bold }}>{inviteCode}</Text>
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          )}
 
-          <View style={{ paddingHorizontal: GUTTER, paddingTop: SPACE.md, gap: SPACE.sm }}>
-            {/* Primary actions */}
-            <View style={{ flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm }}>
+          {!isArtist ? (
+            <View style={styles.actions}>
               <Pressable
                 onPress={() => {
                   if (list.length > 0) { onPlayTrack(list[0]!, list); onClose(); }
                 }}
-                style={{
-                  flexDirection: rowDir,
+                disabled={!canPlay}
+                accessibilityRole="button"
+                accessibilityLabel={m.playAction}
+                style={({ pressed }) => ({
+                  flexDirection: 'row',
                   alignItems: 'center',
-                  gap: 8,
-                  paddingHorizontal: SPACE.xl,
-                  paddingVertical: 12,
-                  borderRadius: RADIUS.pill,
-                  backgroundColor: theme.accent,
-                }}
+                  gap: 7,
+                  minHeight: 44,
+                  paddingHorizontal: 18,
+                  borderRadius: 999,
+                  backgroundColor: theme.fg,
+                  opacity: canPlay ? (pressed ? 0.82 : 1) : 0.42,
+                })}
               >
-                <Ionicons name="play" size={17} color={theme.onAccent} />
-                <Text style={{ ...typeStyle(TYPE.bodyStrong), color: theme.onAccent }}>{m.playAction}</Text>
+                <Ionicons name="play" size={15} color={theme.bg} />
+                <Text style={{ color: theme.bg, fontFamily: FONT.black, fontSize: 12 }}>{m.playAction}</Text>
               </Pressable>
-              <Pressable
+              <RoundBtn
+                name="shuffle"
                 onPress={() => { if (list.length > 0) { onPlayShuffle(list); onClose(); } }}
-                style={[styles.ghostPill, { borderColor: theme.border }]}
-              >
-                <Ionicons name="shuffle" size={17} color={theme.fg} />
-                <Text style={{ ...typeStyle(TYPE.caption), color: theme.fg }}>{m.shuffleAction}</Text>
-              </Pressable>
+                accessibilityLabel={m.shuffleAction}
+                disabled={!canPlay}
+              />
+              {canPlay ? (
+                <RoundBtn
+                  name="radio-outline"
+                  onPress={() => void startArtistRadio()}
+                  accessibilityLabel={m.radioAction}
+                />
+              ) : null}
+              <RoundBtn
+                name={dlProgress ? 'cloud-download' : 'cloud-download-outline'}
+                onPress={() => void downloadAll()}
+                accessibilityLabel={m.offline}
+                disabled={!canPlay || dlProgress !== null}
+              />
             </View>
+          ) : null}
 
-            {/* Secondary actions */}
-            <View style={{ flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
-              {target?.kind === 'artist' && artistInfo?.id && token ? (
-                <Pressable
-                  onPress={() => void toggleFollow()}
-                  style={[styles.ghostPill, { borderColor: following ? theme.accent : theme.border }]}
-                >
-                  <Ionicons name={following ? 'person-remove-outline' : 'person-add-outline'} size={15} color={following ? theme.accent : theme.fg} />
-                  <Text style={{ ...typeStyle(TYPE.micro), color: following ? theme.accent : theme.fg }}>
-                    {following ? m.followingState : m.followAction}
-                  </Text>
-                </Pressable>
-              ) : null}
-              {/* A station is not just for artists: an album is a mood too, and the
-                  radio engine seeds from any track. */}
-              {list.length > 0 ? (
-                <Pressable onPress={() => void startArtistRadio()} style={[styles.ghostPill, { borderColor: theme.border }]}>
-                  {radioBusy ? <ActivityIndicator size="small" color={theme.accent} /> : <Ionicons name="radio-outline" size={15} color={theme.accent} />}
-                  <Text style={{ ...typeStyle(TYPE.micro), color: theme.accent }}>{m.radioAction}</Text>
-                </Pressable>
-              ) : null}
-              {list.length > 0 ? (
-                <Pressable onPress={() => void downloadAll()} style={[styles.ghostPill, { borderColor: theme.border }]}>
-                  <Ionicons name="cloud-download-outline" size={15} color={theme.muted} />
-                  <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>
-                    {dlProgress ? formatAppString(m.downloading, { progress: dlProgress }) : (dlNote || m.offline)}
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
+          {dlProgress || dlNote ? (
+            <Text style={styles.notice}>
+              {dlProgress ? formatAppString(m.downloading, { progress: dlProgress }) : dlNote}
+            </Text>
+          ) : null}
 
           {/* Discography — the shelf that makes an artist look like an artist */}
           {artistAlbums.length > 0 ? (
-            <View style={{ marginBottom: SPACE.md }}>
-              <SectionHeader title={m.albums} icon="disc-outline" />
+            <View style={{ gap: 6 }}>
+              <SecRow title={m.albums} trailing={num(artistAlbums.length)} />
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: SPACE.md, paddingHorizontal: SPACE.lg, paddingTop: SPACE.sm }}
+                style={styles.secWrap}
+                contentContainerStyle={styles.railContent}
               >
                 {artistAlbums.map((album) => (
-                  <Pressable
+                  <RailItem
                     key={album.title}
+                    uri={album.coverUrl ? absoluteUrl(album.coverUrl) : undefined}
+                    width={112}
+                    title={normalizePersian(album.title)}
+                    sub={`${num(album.trackCount)} ${m.tracksUnit}`}
                     onPress={() => onOpenTarget({ kind: 'album', artistName: album.artistName, albumTitle: album.title })}
-                    style={styles.discItem}
-                    accessibilityLabel={normalizePersian(album.title)}
-                  >
-                    <CoverArt uri={album.coverUrl ? absoluteUrl(album.coverUrl) : undefined} size={112} radius={RADIUS.md} />
-                    <Text numberOfLines={1} style={{ ...typeStyle(TYPE.caption), color: theme.fg, textAlign: alignStart }}>
-                      {normalizePersian(album.title)}
-                    </Text>
-                    <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted, textAlign: alignStart }}>
-                      {num(album.trackCount)} {m.tracksUnit}
-                    </Text>
-                  </Pressable>
+                  />
                 ))}
               </ScrollView>
             </View>
           ) : null}
 
-          {/* Rows */}
+          {artistInfo?.bio && isArtist ? (
+            <View style={styles.about}>
+              <Text style={styles.aboutTitle}>{m.kindArtist}</Text>
+              <Text style={styles.aboutText}>{normalizePersian(artistInfo.bio)}</Text>
+            </View>
+          ) : null}
+
           {loading ? (
-            <ActivityIndicator color={theme.accent} style={{ marginTop: SPACE.xxl }} />
+            <CardBox style={styles.trackCard}>
+              <View style={{ gap: 6 }}>
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <Skeleton key={i} height={44} width="100%" radius={10} />
+                ))}
+              </View>
+            </CardBox>
           ) : list.length === 0 ? (
-            <View style={{ alignItems: 'center', paddingTop: SPACE.xxl, gap: 6 }}>
+            <View style={styles.empty}>
               <Ionicons name="disc-outline" size={30} color={theme.muted} />
-              <Text style={{ ...typeStyle(TYPE.caption), color: theme.muted }}>{m.noTracksFound}</Text>
+              <Text style={styles.emptyText}>{m.noTracksFound}</Text>
             </View>
           ) : (
-            <View style={styles.rowList}>
+            <CardBox padded={false} style={styles.trackCard}>
               {list.map((item, idx) => {
                 const active = item.id === currentTrackId;
                 return (
@@ -456,66 +581,62 @@ export function DetailSheetModal({
                     onPress={() => onPlayTrack(item, list)}
                     style={({ pressed }) => [
                       styles.trackRow,
-                      { flexDirection: rowDir },
                       active && { backgroundColor: theme.accentSoft },
                       pressed && !active && { backgroundColor: theme.surfaceElevated },
                     ]}
                   >
-                    {/* A `▶` glyph is clipped by its own advance width in the number
-                        column and reads as a smudge; a real icon sits where it should. */}
                     {active ? (
-                      <View style={{ width: 20, alignItems: 'center' }}>
-                        <Ionicons name="volume-medium" size={15} color={theme.accent} />
+                      <View style={{ width: 22, alignItems: 'center' }}>
+                        <Ionicons name="volume-medium" size={14} color={theme.accentText} />
                       </View>
                     ) : (
-                      <Text style={{ width: 20, ...typeStyle(TYPE.micro), color: theme.muted, textAlign: 'center' }}>
-                        {num(idx + 1)}
-                      </Text>
+                      <Text style={styles.trackNum}>{num(idx + 1)}</Text>
                     )}
-                    <CoverArt uri={absoluteUrl(item.coverUrl)} size={44} radius={RADIUS.xs} />
+                    <CoverArt uri={absoluteUrl(item.coverUrl)} size={40} radius={8} />
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text numberOfLines={1} style={{ ...typeStyle(TYPE.bodyStrong), color: active ? theme.accent : theme.fg, textAlign: alignStart }}>
+                      <Text numberOfLines={1} style={[styles.trackTitle, active && { color: theme.accentText }]}>
                         {normalizePersian(item.title)}
                       </Text>
-                      <View style={{ flexDirection: rowDir, flexWrap: 'wrap', alignItems: 'center', marginTop: 1 }}>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
                         {splitCreditLine(item.artistName).map((name, creditIndex, all) => (
                           <React.Fragment key={`${item.id}-credit-${creditIndex}`}>
                             <Pressable hitSlop={8} onPress={() => onOpenTarget({ kind: 'artist', artistName: name })}>
-                              <Text numberOfLines={1} style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>
+                              <Text numberOfLines={1} style={styles.trackSub}>
                                 {normalizePersian(name)}
                               </Text>
                             </Pressable>
                             {creditIndex < all.length - 1 ? (
-                              <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>{m.creditSeparator}</Text>
+                              <Text style={styles.trackSub}>{m.creditSeparator}</Text>
                             ) : null}
                           </React.Fragment>
                         ))}
                       </View>
                     </View>
-                    <Text style={{ ...typeStyle(TYPE.micro), color: theme.muted }}>{clock(item.duration, lang === 'fa')}</Text>
+                    <Text style={styles.trackDur}>{clock(item.duration, fa)}</Text>
                   </Pressable>
                 );
               })}
-            </View>
+            </CardBox>
           )}
 
           {/* Similar artists */}
           {similarArtists.length > 0 ? (
-            <View style={{ marginTop: SPACE.xl }}>
-              <SectionHeader title={m.similarArtists} icon="people-outline" />
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACE.md, paddingHorizontal: SPACE.lg, paddingTop: SPACE.sm }}>
+            <View style={{ gap: 6 }}>
+              <SecRow title={m.similarArtists} trailing={num(similarArtists.length)} />
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.secWrap}
+                contentContainerStyle={styles.railContent}
+              >
                 {similarArtists.map((sim) => (
-                  <Pressable
+                  <ArtistPill
                     key={sim.id}
+                    uri={sim.avatarUrl ? absoluteUrl(sim.avatarUrl) : undefined}
+                    name={normalizePersian(sim.name)}
+                    sub={m.kindArtist}
                     onPress={() => onOpenTarget({ kind: 'artist', artistName: sim.name, artistId: sim.id })}
-                    style={styles.simItem}
-                    accessibilityLabel={normalizePersian(sim.name)}
-                  >
-                    <CoverArt uri={sim.avatarUrl ? absoluteUrl(sim.avatarUrl) : undefined} size={78} radius={39} />
-                    <Text numberOfLines={1} style={{ ...typeStyle(TYPE.micro), color: theme.fg, textAlign: 'center' }}>
-                      {normalizePersian(sim.name)}
-                    </Text>
-                  </Pressable>
+                  />
                 ))}
               </ScrollView>
             </View>
@@ -525,30 +646,3 @@ export function DetailSheetModal({
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  discItem: { width: 112, gap: SPACE.xs },
-  simItem: { alignItems: 'center', width: 84, gap: SPACE.xs },
-  rowList: {
-    paddingHorizontal: SPACE.sm,
-    paddingTop: SPACE.lg,
-    gap: 0,
-  },
-  trackRow: {
-    alignItems: 'center',
-    gap: SPACE.md,
-    paddingVertical: SPACE.sm,
-    paddingHorizontal: SPACE.sm,
-    borderRadius: RADIUS.sm,
-    minHeight: 52,
-  },
-  ghostPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: SPACE.md,
-    paddingVertical: 8,
-    borderRadius: RADIUS.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-});

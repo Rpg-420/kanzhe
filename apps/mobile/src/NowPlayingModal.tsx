@@ -49,7 +49,7 @@ import { BrandMark } from './BrandMark';
 import { CoverArt, resolveCoverUri } from './CoverArt';
 import { downloadTrackDirect, listDirectDownloads, shareDirectDownload } from './direct-downloads';
 import { EqualizerBars } from './EqualizerBars';
-import { formatAppString, directionStyle, useAppLang, type AppStrings } from './i18n';
+import { formatAppString, directionStyle, inputTextStyle, useAppLang, type AppStrings } from './i18n';
 import { normalizePersian } from './persian';
 import { splitCreditLine } from './credits';
 import { QueueSheetModal } from './QueueSheetModal';
@@ -664,7 +664,7 @@ function NowPlayingModalComponent({
                   </View>
                   <Text style={styles.carTitle} numberOfLines={2}>{normalizePersian(track.title)}</Text>
                   <Text style={styles.carArtist} numberOfLines={1}>
-                    {normalizePersian(track.artistName)}{track.albumTitle ? `\u200E · \u200E${normalizePersian(track.albumTitle)}` : ''}
+                    {normalizePersian(track.artistName)}{track.albumTitle ? ` · ${normalizePersian(track.albumTitle)}` : ''}
                   </Text>
                 </View>
 
@@ -1555,7 +1555,7 @@ function NowPlayingModalComponent({
                 <View style={styles.posterMeta}>
                   <Text style={styles.posterTitle} numberOfLines={1}>{normalizePersian(track.title)}</Text>
                   <Text style={styles.posterArtist} numberOfLines={1}>
-                    {normalizePersian(track.artistName)}{track.albumTitle ? `\u200E · \u200E${normalizePersian(track.albumTitle)}` : ''}
+                    {normalizePersian(track.artistName)}{track.albumTitle ? ` · ${normalizePersian(track.albumTitle)}` : ''}
                   </Text>
                 </View>
                 <Pressable
@@ -2963,7 +2963,7 @@ const CommentsPanel = React.memo(function CommentsPanel({
       </View>
       <View style={styles.commentInputRow}>
         <TextInput
-          style={styles.commentInput}
+          style={[styles.commentInput, inputTextStyle(lang === 'fa')]}
           placeholder={placeholder}
           placeholderTextColor={theme.placeholder}
           value={commentInput}

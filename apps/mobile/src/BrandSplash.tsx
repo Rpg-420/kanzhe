@@ -11,13 +11,11 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { BrandMark } from './BrandMark';
 import { useAppTheme } from './theme';
 import { useReducedMotion } from './ui/reduced-motion';
-
-// Metro resolves image assets at build time and only understands `require`:
-// an `import` here would ship a broken bundle, not a lint fix.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const LOGO = require('../assets/icon.png');
+import { FONT } from './ui/tokens';
 
 const HOLD_MS = 1500;
 const OUT_MS = 320;
@@ -146,17 +144,20 @@ export function BrandSplash({ onDone }: { onDone: () => void }) {
               ]}
             />
           ))}
-          <Animated.Image
-            source={LOGO}
-            resizeMode="contain"
-            style={[styles.logo, { opacity: logoOpacity, transform: [{ scale: logoScale }] }]}
-          />
+          <Animated.View style={{ opacity: logoOpacity, transform: [{ scale: logoScale }] }}>
+            <LinearGradient
+              colors={[theme.accent, theme.accentSoft]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={[styles.orb, { shadowColor: theme.accent }]}
+            >
+              <BrandMark size={54} color={theme.onAccent} />
+            </LinearGradient>
+          </Animated.View>
         </View>
 
         <Animated.View style={{ alignItems: 'center', opacity: wordOpacity, transform: [{ translateY: wordY }] }}>
-          <Text style={[styles.word, { color: theme.fg }]}>
-            KANZHE <Text style={{ color: accent }}>RADIO</Text>
-          </Text>
+          <Text style={[styles.word, { color: theme.accentText }]}>رادیو کانژه</Text>
           <View style={styles.bars}>
             {bars.map((v, i) => (
               <Animated.View
@@ -184,8 +185,18 @@ const styles = StyleSheet.create({
   glow: { position: 'absolute', width: 320, height: 320, borderRadius: 160 },
   markWrap: { width: 132, height: 132, alignItems: 'center', justifyContent: 'center' },
   ring: { position: 'absolute', width: 132, height: 132, borderRadius: 66, borderWidth: 1.5 },
-  logo: { width: 108, height: 108, borderRadius: 26 },
-  word: { marginTop: 18, fontSize: 15, fontWeight: '800', letterSpacing: 3.4 },
+  orb: {
+    width: 108,
+    height: 108,
+    borderRadius: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowOpacity: 0.35,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 12,
+  },
+  word: { marginTop: 18, fontFamily: FONT.bold, fontSize: 13, letterSpacing: 0.6 },
   bars: { flexDirection: 'row', alignItems: 'flex-end', gap: 4, height: 18, marginTop: 12 },
   bar: { width: 3.5, height: 18, borderRadius: 2 },
 });

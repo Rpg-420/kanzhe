@@ -1,12 +1,13 @@
 /**
  * Podcasts screen — browse shows and episodes from /api/v1/podcasts.
  *
- * Editorial Utility: compact 2-up show grid with one unified radius, hairline
- * episode rows at a steady 48px rhythm, and resume / bookmark state carried on
- * the row rather than in a separate panel.
+ * «هم‌نشین وب» layout: header + category chips, a tinted feature card for the
+ * newest show, grouped episode rows (`.ep-row` with `.ep-num`), followed shows
+ * as `.pl-item` rows and recommendations as `.pod-wide` rows.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,20 +16,30 @@ import {
 } from 'react-native';
 import { Ionicons } from '../ui/Icon';
 import * as FileSystem from 'expo-file-system';
+import { LinearGradient } from 'expo-linear-gradient';
 import type { Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import { useAppLang } from '../i18n';
 import { getAllPodcastResumeMs } from '../podcast-resume';
-import { TOUCH_TARGET, useAppTheme, type Theme } from '../theme';
-import { EmptyState, PressableScale, SectionHeader, Skeleton, Spinner, typeStyle } from '../ui';
-import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeTopInset } from '../ui/tokens';
+import { ambientForTrack, useAppTheme, type Theme } from '../theme';
+import { EmptyState, Skeleton } from '../ui';
+import {
+  ActionBtn,
+  CardBox,
+  ChipRow,
+  FilterChip,
+  Pill,
+  PLItem,
+  RoundBtn,
+  ScreenHead,
+  SecRow,
+} from '../ui/proto';
+import { FONT, GUTTER, SPACE, safeBottomInset, safeTopInset } from '../ui/tokens';
 
 /**
  * The API (`apps/api/src/podcasts.ts`) speaks `episodeCount` / `streamUrl` /
- * `duration` and wraps the show list in `{ shows }`. This screen used to read
- * `_count.episodes` / `audioUrl` / `durationSeconds` and `{ podcasts }` — every
- * one of those misses, so the tab rendered as an empty list. Both spellings are
+ * `duration` and wraps the show list in `{ shows }`. Both spellings are
  * accepted here so the screen keeps working if the API grows the aliases.
  */
 interface PodcastShow {
@@ -52,24 +63,39 @@ interface PodcastEpisode {
   publishedAt?: string | null;
 }
 
+/** Prototype category chips. The API has no category column, so we match on title/description words. */
+const CATEGORIES: Array<{ id: string; label: string; words: string[] }> = [
+  { id: 'all', label: 'همه', words: [] },
+  { id: 'art', label: 'هنر و ادبیات', words: ['هنر', 'ادبیات', 'کتاب', 'شعر', 'موسیقی', 'خاطره', 'داستان', 'art', 'book', 'music'] },
+  { id: 'science', label: 'علم و فناوری', words: ['علم', 'فناوری', 'دانش', 'تکنولوژی', 'science', 'tech'] },
+  { id: 'comedy', label: 'کمدی', words: ['کمدی', 'خنده', 'طنز', 'comedy'] },
+  { id: 'history', label: 'تاریخ', words: ['تاریخ', 'تاریخچه', 'history'] },
+  { id: 'books', label: 'کتاب', words: ['کتاب', 'رمان', 'book'] },
+];
+
 export function PodcastsScreen({
   currentTrackId,
   onPlayEpisode,
+  onOpenSearch,
 }: {
   currentTrackId?: string;
   onPlayEpisode: (track: Track, list: Track[]) => void;
+  onOpenSearch?: () => void;
 }) {
-  const { lang, isRTL, rowDir, alignStart, m, num, text } = useAppLang();
+  const { lang, isRTL, alignStart, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
-  const styles = useMemo(() => createStyles(theme, rowDir), [theme, rowDir]);
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [shows, setShows] = useState<PodcastShow[]>([]);
   const [selectedShow, setSelectedShow] = useState<PodcastShow | null>(null);
   const [episodes, setEpisodes] = useState<PodcastEpisode[]>([]);
   const [resumeMap, setResumeMap] = useState<Record<string, number>>({});
   const [bookmarks, setBookmarks] = useState<Array<{ id: string; title: string; atMs: number; streamUrl?: string; coverUrl?: string; author?: string }>>([]);
   const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [detailError, setDetailError] = useState(false);
+  const [category, setCategory] = useState('all');
+  const [likedShows, setLikedShows] = useState<Record<string, boolean>>({});
   const showRequest = useRef(0);
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -121,7 +147,7 @@ export function PodcastsScreen({
     // the request is in flight or after it fails.
     setEpisodes([]);
     setDetailError(false);
-    setLoading(true);
+    setDetailLoading(true);
     try {
       const [res, saved] = await Promise.all([
         fetch(apiUrl(`/api/v1/podcasts/${encodeURIComponent(show.id)}`)),
@@ -139,8 +165,16 @@ export function PodcastsScreen({
     } catch {
       if (request === showRequest.current) setDetailError(true);
     } finally {
-      if (request === showRequest.current) setLoading(false);
+      if (request === showRequest.current) setDetailLoading(false);
     }
+  }
+
+  function closeShow() {
+    showRequest.current++;
+    setSelectedShow(null);
+    setEpisodes([]);
+    setDetailError(false);
+    setDetailLoading(false);
   }
 
   /** The API sends `duration` (seconds); `durationSeconds` was the old field name. */
@@ -160,7 +194,6 @@ export function PodcastsScreen({
       // lives on Radio Javan's media domain, which a listener's network may not
       // reach at all (the same reason their artwork would not load). The API
       // proxies the bytes and forwards Range, so seeking still works.
-      // The API hands out the proxy path; the app never sees the upstream host.
       streamUrl: ep.streamPath
         ? absoluteUrl(ep.streamPath)
         : ep.playable === false
@@ -177,136 +210,258 @@ export function PodcastsScreen({
     ? episodes.map((ep) => toTrack(ep, selectedShow))
     : [];
 
+  const showCount = (show: PodcastShow) => show.episodeCount ?? show._count?.episodes ?? 0;
+
+  const matchesCategory = (show: PodcastShow, words: string[]) => {
+    if (words.length === 0) return true;
+    const hay = `${show.title} ${show.author ?? ''} ${show.description ?? ''}`.toLowerCase();
+    return words.some((w) => hay.includes(w));
+  };
+
+  const activeCat = CATEGORIES.find((c) => c.id === category) ?? CATEGORIES[0]!;
+  const categoryShows = shows.filter((s) => matchesCategory(s, activeCat.words));
+  const featuredShow = categoryShows[0] ?? null;
+  const restShows = categoryShows.slice(1);
+
+  const featureCard = (show: PodcastShow, options?: { primaryLabel?: string; onPrimary?: () => void; secondaryLabel?: string; onSecondary?: () => void }) => {
+    const liked = Boolean(likedShows[show.id]);
+    return (
+      <LinearGradient
+        colors={[`${ambientForTrack(show.id)}38`, theme.card, theme.card]}
+        locations={[0, 0.68, 1]}
+        start={{ x: 0.1, y: 0 }}
+        end={{ x: 0.75, y: 1 }}
+        style={styles.podFeature}
+      >
+        <View style={styles.pfTop}>
+          <CoverArt uri={show.coverUrl ? absoluteUrl(show.coverUrl) : undefined} size={76} radius={14} />
+          <View style={styles.pfMain}>
+            <View style={{ marginBottom: 5 }}>
+              <Pill label={lang === 'fa' ? 'قسمت تازه' : 'New episode'} />
+            </View>
+            <Text style={[styles.pfTitle, { textAlign: alignStart }]} numberOfLines={1}>
+              {text(show.title)}
+            </Text>
+            <Text style={[styles.pfMeta, { textAlign: alignStart }]} numberOfLines={1}>
+              {[
+                show.author ? text(show.author) : null,
+                showCount(show) > 0 ? `${num(showCount(show))} ${m.episodesUnit}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+          </View>
+        </View>
+        {show.description ? (
+          <Text style={[styles.pfDesc, { textAlign: alignStart }]} numberOfLines={3}>
+            {text(show.description)}
+          </Text>
+        ) : null}
+        <View style={styles.pfActions}>
+          <ActionBtn
+            label={options?.primaryLabel ?? (lang === 'fa' ? 'پخش قسمت‌ها' : 'Play episodes')}
+            icon="play"
+            onPress={options?.onPrimary ?? (() => void openShow(show))}
+            accessibilityLabel={lang === 'fa' ? 'پخش قسمت‌ها' : 'Play episodes'}
+          />
+          <ActionBtn
+            label={options?.secondaryLabel ?? (lang === 'fa' ? 'جزئیات' : 'Details')}
+            variant="ghost"
+            onPress={options?.onSecondary ?? (() => void openShow(show))}
+            accessibilityLabel={lang === 'fa' ? 'جزئیات' : 'Details'}
+          />
+          <Pressable
+            onPress={() => setLikedShows((prev) => ({ ...prev, [show.id]: !prev[show.id] }))}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityState={{ selected: liked }}
+            accessibilityLabel={liked ? (lang === 'fa' ? 'برداشتن پسند' : 'Unlike') : (lang === 'fa' ? 'پسندیدن پادکست' : 'Like podcast')}
+            style={styles.pfHeart}
+          >
+            <Ionicons name={liked ? 'heart' : 'heart-outline'} size={19} color={liked ? theme.accent : theme.muted} />
+          </Pressable>
+        </View>
+      </LinearGradient>
+    );
+  };
+
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      <View style={[styles.headerRow, { flexDirection: rowDir }]}>
-        {selectedShow ? (
-          <Pressable
-            onPress={() => { setSelectedShow(null); setEpisodes([]); }}
-            style={[styles.backBtn, { flexDirection: rowDir }]}
-            accessibilityRole="button"
-            accessibilityLabel={m.allPodcasts}
-          >
-            <Ionicons name={isRTL ? 'arrow-forward' : 'arrow-back'} size={18} color={theme.fg} />
-            <Text style={[styles.backText, { textAlign: alignStart }]}>{m.allPodcasts}</Text>
-          </Pressable>
-        ) : (
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={[styles.heading, { textAlign: alignStart }]}>{m.podcastsHeading}</Text>
-            <Text style={[styles.headingSub, { textAlign: alignStart }]}>{m.podcastsSub}</Text>
-          </View>
-        )}
-      </View>
+      {selectedShow ? (
+        <ScreenHead
+          title={text(selectedShow.title)}
+          sub={selectedShow.author ? text(selectedShow.author) : `${num(episodes.length)} ${m.episodesUnit}`}
+          onBack={closeShow}
+        />
+      ) : (
+        <ScreenHead
+          title={m.podcastsHeading}
+          sub={m.podcastsSub}
+          actions={
+            onOpenSearch ? (
+              <RoundBtn
+                name="search-outline"
+                onPress={onOpenSearch}
+                accessibilityLabel={lang === 'fa' ? 'جستجوی پادکست' : 'Search podcasts'}
+              />
+            ) : undefined
+          }
+        />
+      )}
 
-      {loading && selectedShow ? (
+      {!selectedShow ? (
+        <ChipRow>
+          {CATEGORIES.map((cat) => (
+            <FilterChip
+              key={cat.id}
+              label={cat.label}
+              active={category === cat.id}
+              onPress={() => setCategory(cat.id)}
+            />
+          ))}
+        </ChipRow>
+      ) : null}
+
+      {detailLoading ? (
         <View style={{ gap: SPACE.sm }}>
-          <View style={{ flexDirection: rowDir, gap: SPACE.md, alignItems: 'center' }}>
-            <Skeleton height={88} width={88} radius={RADIUS.sm} />
-            <View style={{ flex: 1, gap: SPACE.xs }}>
-              <Skeleton height={14} width="80%" />
-              <Skeleton height={11} width="45%" />
+          <View style={styles.skeletonTop}>
+            <Skeleton height={76} width={76} radius={14} />
+            <View style={{ flex: 1, gap: 6 }}>
+              <Skeleton height={11} width="30%" />
+              <Skeleton height={15} width="75%" />
+              <Skeleton height={10} width="50%" />
             </View>
           </View>
           {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} height={48} width="100%" radius={RADIUS.sm} />
+            <Skeleton key={i} height={54} width="100%" radius={12} />
           ))}
         </View>
-      ) : loading ? (
-        <Spinner />
-      ) : null}
-
-      {selectedShow && !loading && detailError && (
+      ) : selectedShow && detailError ? (
         <Pressable
           onPress={() => void openShow(selectedShow)}
-          style={[styles.showHero, { flexDirection: rowDir }]}
+          style={[styles.retryCard]}
           accessibilityRole="button"
+          accessibilityLabel={lang === 'fa' ? 'تلاش مجدد' : 'Retry'}
         >
           <Ionicons name="cloud-offline-outline" size={22} color={theme.muted} />
-          <View style={{ flex: 1, gap: SPACE.xxs }}>
-            <Text style={[styles.showTitle, { textAlign: alignStart }]}>
-              {lang === 'fa' ? 'دریافت قسمت‌ها ناموفق بود — برای تلاش مجدد بزنید' : 'Could not load episodes — tap to retry'}
-            </Text>
-          </View>
+          <Text style={[styles.retryText, { textAlign: alignStart }]}>
+            {lang === 'fa' ? 'دریافت قسمت‌ها ناموفق بود. برای تلاش دوباره بزنید.' : 'Could not load episodes. Tap to retry.'}
+          </Text>
         </Pressable>
-      )}
+      ) : selectedShow ? (
+        <>
+          {featureCard(selectedShow, {
+            primaryLabel: playableEpisodes.find((t) => Boolean(t.streamUrl))
+              ? (lang === 'fa' ? 'پخش قسمت تازه' : 'Play latest')
+              : (lang === 'fa' ? 'در دسترس نیست' : 'Unavailable'),
+            onPrimary: () => {
+              const usable = playableEpisodes.filter((t) => Boolean(t.streamUrl));
+              if (usable.length > 0) onPlayEpisode(usable[0]!, usable);
+            },
+            secondaryLabel: lang === 'fa' ? 'نشان‌ها' : 'Bookmarks',
+            onSecondary: () => {
+              const first = episodes[0];
+              if (first) toggleBookmark(first);
+            },
+          })}
 
-      {selectedShow ? (
-        <View style={{ gap: SPACE.sm }}>
-          <View style={[styles.showHero, { flexDirection: rowDir }]}>
-            <CoverArt uri={selectedShow.coverUrl ? absoluteUrl(selectedShow.coverUrl) : undefined} size={88} radius={RADIUS.sm} />
-            <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
-              <Text style={[styles.showTitle, { textAlign: alignStart }]}>{text(selectedShow.title)}</Text>
-              {selectedShow.author ? (
-                <Text style={[styles.showAuthor, { textAlign: alignStart }]}>{text(selectedShow.author)}</Text>
-              ) : null}
-              <Text style={[styles.showMeta, { textAlign: alignStart }]}>{num(episodes.length)} {m.episodesUnit}</Text>
-            </View>
-          </View>
-
-          <View style={styles.group}>
-            {episodes.map((ep, idx) => {
-              const trk = playableEpisodes[idx]!;
-              const isCurrent = currentTrackId === trk.id;
-              const disabled = ep.playable === false || !trk.streamUrl;
-              const bm = bookmarks.some((b) => b.id === `pod-${ep.id}`);
-              return (
-                <PressableScale
-                  key={ep.id}
-                  disabled={disabled}
-                  onPress={() => { if (!disabled) onPlayEpisode(trk, playableEpisodes.filter((x) => Boolean(x.streamUrl))); }}
-                  accessibilityLabel={text(ep.title)}
-                  accessibilityState={{ disabled, selected: isCurrent }}
-                >
-                  <View
-                    style={[
-                      styles.epRow,
-                      { flexDirection: rowDir },
-                      isCurrent && styles.epRowActive,
-                      disabled && { opacity: 0.45 },
-                    ]}
-                  >
-                    <View style={styles.epAction}>
-                      <Ionicons
-                        name={disabled ? 'ban-outline' : isCurrent ? 'pause-circle' : 'play-circle'}
-                        size={28}
-                        color={isCurrent ? theme.accent : theme.fg}
-                      />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
-                      <Text numberOfLines={2} style={[styles.epTitle, { textAlign: alignStart }, isCurrent && { color: theme.accent }]}>
-                        {text(ep.title)}
-                      </Text>
-                      {(disabled || episodeSeconds(ep) > 0 || resumeMap[`pod-${ep.id}`]) ? (
-                        <Text style={[styles.epMeta, { textAlign: alignStart }]}>
-                          {disabled ? (lang === 'fa' ? 'استریم در دسترس نیست' : 'Stream unavailable') : ''}
-                          {!disabled && episodeSeconds(ep) > 0 ? `${num(Math.max(1, Math.round(episodeSeconds(ep) / 60)))} ${m.minutesUnit}` : ''}
-                          {!disabled && resumeMap[`pod-${ep.id}`]
-                            ? ` · ${lang === 'fa' ? 'ادامه از دقیقه' : 'Resume at'} ${num(Math.floor(resumeMap[`pod-${ep.id}`]! / 60000))}:${num(String(Math.floor((resumeMap[`pod-${ep.id}`]! % 60000) / 1000)).padStart(2, '0'))}`
-                            : ''}
-                        </Text>
-                      ) : null}
-                    </View>
+          <View>
+            <SecRow
+              title={lang === 'fa' ? 'قسمت‌ها' : 'Episodes'}
+              trailing={`${num(episodes.length)} ${m.episodesUnit}`}
+            />
+            {episodes.length === 0 ? (
+              <Text style={[styles.emptyInline, { textAlign: alignStart }]}>
+                {lang === 'fa' ? 'هنوز قسمتی برای این پادکست ثبت نشده است.' : 'No episodes for this podcast yet.'}
+              </Text>
+            ) : (
+              <CardBox padded={false} style={{ marginTop: 8, paddingHorizontal: 12, paddingVertical: 6 }}>
+                {episodes.map((ep, idx) => {
+                  const trk = playableEpisodes[idx]!;
+                  const isCurrent = currentTrackId === trk.id;
+                  const disabled = ep.playable === false || !trk.streamUrl;
+                  const bm = bookmarks.some((b) => b.id === `pod-${ep.id}`);
+                  const secs = episodeSeconds(ep);
+                  const epNo = Math.max(1, (showCount(selectedShow) || episodes.length) - idx);
+                  const resumeMs = resumeMap[`pod-${ep.id}`];
+                  const metaParts = [
+                    disabled
+                      ? (lang === 'fa' ? 'استریم در دسترس نیست' : 'Stream unavailable')
+                      : secs > 0
+                        ? `${num(Math.max(1, Math.round(secs / 60)))} ${m.minutesUnit}`
+                        : null,
+                    !disabled && resumeMs
+                      ? `${lang === 'fa' ? 'ادامه از' : 'Resume at'} ${num(Math.floor(resumeMs / 60000))}:${num(String(Math.floor((resumeMs % 60000) / 1000)).padStart(2, '0'))}`
+                      : null,
+                  ].filter(Boolean);
+                  return (
                     <Pressable
-                      onPress={() => toggleBookmark(ep)}
-                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                      style={styles.epAction}
+                      key={ep.id}
+                      disabled={disabled}
+                      onPress={() => { if (!disabled) onPlayEpisode(trk, playableEpisodes.filter((x) => Boolean(x.streamUrl))); }}
                       accessibilityRole="button"
-                      accessibilityLabel={bm ? (lang === 'fa' ? 'حذف نشانک' : 'Remove bookmark') : (lang === 'fa' ? 'نشان کردن' : 'Bookmark')}
-                      accessibilityState={{ selected: bm }}
+                      accessibilityState={{ disabled, selected: isCurrent }}
+                      accessibilityLabel={text(ep.title)}
+                      style={({ pressed }) => [
+                        styles.epRow,
+                        { borderBottomColor: theme.border },
+                        idx === episodes.length - 1 && { borderBottomWidth: 0 },
+                        pressed && { backgroundColor: theme.surfaceElevated },
+                        disabled && { opacity: 0.45 },
+                      ]}
                     >
-                      <Ionicons
-                        name={bm ? 'bookmark' : 'bookmark-outline'}
-                        size={20}
-                        color={bm ? theme.accent : theme.muted}
-                      />
+                      <View style={[styles.epNum, { backgroundColor: theme.surfaceElevated, borderColor: theme.border }]}>
+                        <Text style={[styles.epNumText, { color: isCurrent ? theme.accent : theme.accentText }]}>
+                          {num(epNo)}
+                        </Text>
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.epTitle, { color: isCurrent ? theme.accent : theme.fg, textAlign: alignStart }]}
+                        >
+                          {text(ep.title)}
+                        </Text>
+                        {metaParts.length > 0 ? (
+                          <Text style={[styles.epMeta, { textAlign: alignStart }]} numberOfLines={1}>
+                            {metaParts.join(' · ')}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <Pressable
+                        onPress={(e) => { e.stopPropagation(); toggleBookmark(ep); }}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={bm ? (lang === 'fa' ? 'حذف نشانک' : 'Remove bookmark') : (lang === 'fa' ? 'نشان کردن' : 'Bookmark')}
+                        accessibilityState={{ selected: bm }}
+                        style={styles.epIcon}
+                      >
+                        <Ionicons name={bm ? 'bookmark' : 'bookmark-outline'} size={18} color={bm ? theme.accent : theme.muted} />
+                      </Pressable>
+                      <View style={styles.epIcon}>
+                        <Ionicons
+                          name={disabled ? 'ban-outline' : isCurrent ? 'pause-circle' : 'play'}
+                          size={isCurrent ? 22 : 16}
+                          color={isCurrent ? theme.accent : theme.muted}
+                        />
+                      </View>
                     </Pressable>
-                  </View>
-                </PressableScale>
-              );
-            })}
+                  );
+                })}
+              </CardBox>
+            )}
           </View>
+        </>
+      ) : loading ? (
+        <View style={{ gap: 12 }}>
+          <Skeleton height={36} width="70%" radius={999} />
+          <Skeleton height={205} width="100%" radius={18} />
+          <Skeleton height={20} width="35%" />
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} height={62} width="100%" radius={13} />
+          ))}
         </View>
-      ) : shows.length === 0 && !loading ? (
+      ) : shows.length === 0 ? (
         <EmptyState
           icon={loadError ? 'cloud-offline-outline' : 'mic-outline'}
           title={loadError ? (lang === 'fa' ? 'خطا در دریافت لیست پادکست‌ها' : 'Failed to load podcasts') : m.emptyPodcasts}
@@ -315,230 +470,252 @@ export function PodcastsScreen({
           onAction={() => setReloadNonce((n) => n + 1)}
         />
       ) : (
-        <View style={{ gap: SPACE.lg }}>
-          {bookmarks.length > 0 && (
-            <View style={{ gap: SPACE.xxs }}>
-              <SectionHeader
-                title={`${lang === 'fa' ? 'اپیزودهای نشان‌شده' : 'Bookmarked Episodes'} (${num(bookmarks.length)})`}
-                icon="bookmark"
+        <>
+          {categoryShows.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Ionicons name="mic-outline" size={22} color={theme.muted} />
+              <Text style={[styles.emptyInline, { textAlign: 'center' }]}>
+                {lang === 'fa' ? 'در این دسته پادکستی پیدا نشد.' : 'No podcasts in this category.'}
+              </Text>
+              <ActionBtn
+                label={lang === 'fa' ? 'نمایش همه' : 'Show all'}
+                variant="ghost"
+                small
+                onPress={() => setCategory('all')}
               />
-              {bookmarks.map((bm) => (
-                <PressableScale
-                  key={bm.id}
-                  onPress={() => {
-                    if (!bm.streamUrl) return;
-                    const trk: Track = {
-                      id: bm.id,
-                      slug: bm.id,
-                      title: bm.title,
-                      artistName: bm.author || m.podcastsHeading,
-                      coverUrl: bm.coverUrl ?? '',
-                      streamUrl: bm.streamUrl,
-                      duration: 0,
-                      qualityBitrate: 128,
-                      source: 'LOCAL',
-                      hasMeasuredStream: false,
-                    };
-                    onPlayEpisode(trk, [trk]);
-                  }}
-                  accessibilityLabel={text(bm.title)}
-                >
-                  <View style={[styles.epRow, { flexDirection: rowDir }]}>
-                    <View style={styles.epAction}>
-                      <Ionicons name="bookmark" size={20} color={theme.accent} />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0, gap: SPACE.xxs }}>
-                      <Text numberOfLines={1} style={[styles.epTitle, { textAlign: alignStart }]}>{text(bm.title)}</Text>
-                      {bm.atMs > 0 && (
-                        <Text style={[styles.epMeta, { textAlign: alignStart }]}>
-                          {lang === 'fa' ? 'ذخیره‌شده در' : 'Saved at'} {num(Math.floor(bm.atMs / 60000))}:{num(String(Math.floor((bm.atMs % 60000) / 1000)).padStart(2, '0'))}
-                        </Text>
-                      )}
-                    </View>
-                    <Pressable
-                      onPress={() => {
-                        const next = bookmarks.filter((b) => b.id !== bm.id);
-                        setBookmarks(next);
-                        void FileSystem.writeAsStringAsync(BOOKMARKS_FILE, JSON.stringify(next)).catch(() => {});
-                      }}
-                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                      style={styles.epAction}
-                      accessibilityRole="button"
-                      accessibilityLabel={lang === 'fa' ? 'حذف نشانک' : 'Remove bookmark'}
-                    >
-                      <Ionicons name="trash-outline" size={18} color={theme.muted} />
-                    </Pressable>
-                  </View>
-                </PressableScale>
-              ))}
             </View>
-          )}
-          {shows[0] ? (() => {
-            const feat = shows[0]!;
-            return (
-              <PressableScale
-                onPress={() => void openShow(feat)}
-                accessibilityLabel={text(feat.title)}
-              >
-                <View style={styles.feature}>
-                  <View style={[styles.featureTop, { flexDirection: rowDir }]}>
-                    <CoverArt uri={feat.coverUrl ? absoluteUrl(feat.coverUrl) : undefined} size={76} radius={14} />
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <View style={styles.featureBadge}>
-                        <Text style={styles.featureBadgeText}>{lang === 'fa' ? 'قسمت تازه' : 'New episode'}</Text>
-                      </View>
-                      <Text numberOfLines={1} style={[styles.featureTitle, { textAlign: alignStart }]}>{text(feat.title)}</Text>
-                      <Text numberOfLines={1} style={[styles.featureMeta, { textAlign: alignStart }]}>
-                        {[feat.author ? text(feat.author) : null, feat.episodeCount ? `${num(feat.episodeCount)} ${m.episodesUnit}` : null].filter(Boolean).join(' · ')}
-                      </Text>
-                    </View>
-                  </View>
-                  {feat.description ? (
-                    <Text numberOfLines={2} style={[styles.featureDesc, { textAlign: alignStart }]}>{text(feat.description)}</Text>
-                  ) : null}
-                  <View style={[styles.featureActions, { flexDirection: rowDir }]}>
-                    <Pressable
-                      onPress={(e) => { e.stopPropagation(); void openShow(feat); }}
-                      style={styles.featurePlay}
-                      accessibilityRole="button"
-                      accessibilityLabel={lang === 'fa' ? 'باز کردن پادکست' : 'Open podcast'}
-                    >
-                      <Ionicons name="play" size={14} color={theme.onAccent} />
-                      <Text style={styles.featurePlayText}>{lang === 'fa' ? 'شنیدن قسمت‌ها' : 'Listen'}</Text>
-                    </Pressable>
+          ) : (
+            <>
+              {featuredShow ? featureCard(featuredShow) : null}
+
+              {restShows.length > 0 ? (
+                <View style={{ gap: 8 }}>
+                  <SecRow
+                    title={lang === 'fa' ? 'پادکست‌های دنبال‌شده' : 'Podcasts for you'}
+                    trailing={num(categoryShows.length)}
+                  />
+                  <View style={styles.plList}>
+                    {restShows.slice(0, 3).map((show) => (
+                      <PLItem
+                        key={show.id}
+                        uri={show.coverUrl ? absoluteUrl(show.coverUrl) : undefined}
+                        title={text(show.title)}
+                        sub={[
+                          show.author ? text(show.author) : null,
+                          showCount(show) > 0 ? `${num(showCount(show))} ${m.episodesUnit}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                        onPress={() => void openShow(show)}
+                        icon={isRTL ? 'chevron-back' : 'chevron-forward'}
+                        accessibilityLabel={text(show.title)}
+                      />
+                    ))}
                   </View>
                 </View>
-              </PressableScale>
-            );
-          })() : null}
-          {shows.length > 1 ? (
-            <View style={{ gap: SPACE.xs }}>
-              <Text style={[styles.secTitle, { textAlign: alignStart }]}>
-                {lang === 'fa' ? 'پادکست‌های دیگر' : 'More podcasts'}
-              </Text>
-              {shows.slice(1).map((show) => (
-                <PressableScale
-                  key={show.id}
-                  onPress={() => void openShow(show)}
-                  accessibilityLabel={text(show.title)}
-                >
-                  <View style={[styles.wideRow, { flexDirection: rowDir }]}>
-                    <CoverArt uri={show.coverUrl ? absoluteUrl(show.coverUrl) : undefined} size={58} radius={11} />
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text numberOfLines={1} style={[styles.cardTitle, { textAlign: alignStart }]}>{text(show.title)}</Text>
-                      <Text numberOfLines={1} style={[styles.cardSub, { textAlign: alignStart }]}>
-                        {[show.author ? text(show.author) : null, show.episodeCount ? `${num(show.episodeCount)} ${m.episodesUnit}` : null].filter(Boolean).join(' · ')}
-                      </Text>
-                    </View>
-                    <View style={[styles.playBadge, { backgroundColor: theme.accent }]}>
-                      <Ionicons name="play" size={14} color={theme.onAccent} />
-                    </View>
+              ) : null}
+
+              {restShows.length > 3 ? (
+                <View style={{ gap: 8 }}>
+                  <SecRow title={lang === 'fa' ? 'شاید خوشت بیاید' : 'More to explore'} />
+                  <View style={styles.wideList}>
+                    {restShows.slice(3).map((show) => (
+                      <Pressable
+                        key={show.id}
+                        onPress={() => void openShow(show)}
+                        accessibilityRole="button"
+                        accessibilityLabel={text(show.title)}
+                        style={({ pressed }) => [
+                          styles.podWide,
+                          { backgroundColor: pressed ? theme.surfaceElevated : theme.card, borderColor: theme.border },
+                        ]}
+                      >
+                        <CoverArt uri={show.coverUrl ? absoluteUrl(show.coverUrl) : undefined} size={58} radius={11} />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={[styles.wideTitle, { textAlign: alignStart }]} numberOfLines={1}>
+                            {text(show.title)}
+                          </Text>
+                          <Text style={[styles.wideSub, { textAlign: alignStart }]} numberOfLines={1}>
+                            {[
+                              show.author ? text(show.author) : null,
+                              showCount(show) > 0 ? `${num(showCount(show))} ${m.episodesUnit}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </Text>
+                        </View>
+                        <View style={[styles.playBadge, { backgroundColor: theme.accentSoft }]}>
+                          <Ionicons name="play" size={14} color={theme.accentText} />
+                        </View>
+                      </Pressable>
+                    ))}
                   </View>
-                </PressableScale>
-              ))}
-            </View>
-          ) : null}
-        </View>
+                </View>
+              ) : null}
+
+              {bookmarks.length > 0 ? (
+                <View style={{ gap: 8 }}>
+                  <SecRow
+                    title={lang === 'fa' ? 'اپیزودهای نشان‌شده' : 'Bookmarked Episodes'}
+                    trailing={num(bookmarks.length)}
+                  />
+                  <CardBox padded={false} style={{ paddingHorizontal: 6 }}>
+                    {bookmarks.map((bm, idx) => (
+                      <Pressable
+                        key={bm.id}
+                        onPress={() => {
+                          if (!bm.streamUrl) return;
+                          const trk: Track = {
+                            id: bm.id,
+                            slug: bm.id,
+                            title: bm.title,
+                            artistName: bm.author || m.podcastsHeading,
+                            coverUrl: bm.coverUrl ?? '',
+                            streamUrl: bm.streamUrl,
+                            duration: 0,
+                            qualityBitrate: 128,
+                            source: 'LOCAL',
+                            hasMeasuredStream: false,
+                          };
+                          onPlayEpisode(trk, [trk]);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={text(bm.title)}
+                        style={({ pressed }) => [
+                          styles.bmRow,
+                          indexLastBorder(idx === bookmarks.length - 1, theme),
+                          pressed && { backgroundColor: theme.surfaceElevated },
+                        ]}
+                      >
+                        <CoverArt uri={bm.coverUrl ? absoluteUrl(bm.coverUrl) : undefined} size={44} radius={9} />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={[styles.epTitle, { color: theme.fg, textAlign: alignStart }]} numberOfLines={1}>
+                            {text(bm.title)}
+                          </Text>
+                          {bm.atMs > 0 ? (
+                            <Text style={[styles.epMeta, { textAlign: alignStart }]}>
+                              {lang === 'fa' ? 'ذخیره‌شده در' : 'Saved at'} {num(Math.floor(bm.atMs / 60000))}:{num(String(Math.floor((bm.atMs % 60000) / 1000)).padStart(2, '0'))}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            const next = bookmarks.filter((b) => b.id !== bm.id);
+                            setBookmarks(next);
+                            void FileSystem.writeAsStringAsync(BOOKMARKS_FILE, JSON.stringify(next)).catch(() => {});
+                          }}
+                          hitSlop={8}
+                          style={styles.epIcon}
+                          accessibilityRole="button"
+                          accessibilityLabel={lang === 'fa' ? 'حذف نشانک' : 'Remove bookmark'}
+                        >
+                          <Ionicons name="trash-outline" size={18} color={theme.muted} />
+                        </Pressable>
+                      </Pressable>
+                    ))}
+                  </CardBox>
+                </View>
+              ) : null}
+            </>
+          )}
+        </>
       )}
+
+      {!selectedShow && loading && shows.length > 0 ? (
+        <ActivityIndicator size="small" color={theme.accent} />
+      ) : null}
     </ScrollView>
   );
 }
 
-const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse') => StyleSheet.create({
+function indexLastBorder(last: boolean, theme: Theme) {
+  return { borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth, borderBottomColor: theme.border };
+}
+
+const createStyles = (theme: Theme) => StyleSheet.create({
   scroll: { flex: 1, backgroundColor: theme.bg },
   // The mini player floats above the list; reserve its height so the last
   // row is not hidden underneath it.
-  content: { paddingHorizontal: GUTTER, paddingTop: safeTopInset(SPACE.sm), paddingBottom: 120, gap: 14 },
-  headerRow: { alignItems: 'center', minHeight: TOUCH_TARGET },
-  heading: { color: theme.fg, fontSize: 20, fontFamily: FONT.black, lineHeight: 26 },
-  headingSub: { color: theme.muted, fontSize: 11, fontFamily: FONT.regular, marginTop: 1 },
-  secTitle: { color: theme.fg, fontSize: 14, fontFamily: FONT.bold },
-  feature: {
+  content: { paddingHorizontal: GUTTER, paddingTop: safeTopInset(SPACE.sm), paddingBottom: safeBottomInset(148), gap: 14 },
+  skeletonTop: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 15 },
+  podFeature: {
     gap: 11,
     padding: 15,
     borderRadius: 18,
-    backgroundColor: theme.card,
     borderWidth: 1,
     borderColor: theme.border,
+    overflow: 'hidden',
   },
-  featureTop: { alignItems: 'center', gap: 12 },
-  featureBadge: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: theme.accentSoft,
-    marginBottom: 3,
-  },
-  featureBadgeText: { color: theme.accentText, fontSize: 9.5, fontFamily: FONT.semi },
-  featureTitle: { color: theme.fg, fontSize: 14, fontFamily: FONT.black },
-  featureMeta: { color: theme.muted, fontSize: 10.5, fontFamily: FONT.regular, marginTop: 2 },
-  featureDesc: { color: theme.muted, fontSize: 11.5, fontFamily: FONT.regular, lineHeight: 20 },
-  featureActions: { alignItems: 'center', gap: 8 },
-  featurePlay: {
+  pfTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  pfMain: { flex: 1, minWidth: 0 },
+  pfTitle: { color: theme.fg, fontFamily: FONT.black, fontSize: 14, lineHeight: 20 },
+  pfMeta: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10.5, lineHeight: 16, marginTop: 2 },
+  pfDesc: { color: theme.muted, fontFamily: FONT.regular, fontSize: 11, lineHeight: 20 },
+  pfActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  pfHeart: { marginStart: 'auto', width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  plList: { gap: 8 },
+  wideList: { gap: 8 },
+  podWide: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    minHeight: 44,
-    paddingHorizontal: 16,
-    borderRadius: 999,
-    backgroundColor: theme.accent,
+    gap: 10,
+    padding: 9,
+    borderRadius: 13,
+    borderWidth: 1,
   },
-  featurePlayText: { color: theme.onAccent, fontSize: 12, fontFamily: FONT.bold },
-  wideRow: {
+  wideTitle: { color: theme.fg, fontFamily: FONT.bold, fontSize: 12.5, lineHeight: 18 },
+  wideSub: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10.5, lineHeight: 16, marginTop: 2 },
+  playBadge: { width: 32, height: 32, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  epRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    minHeight: 54,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  epNum: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  epNumText: { fontFamily: FONT.black, fontSize: 11, fontVariant: ['tabular-nums'] },
+  epTitle: { fontFamily: FONT.semi, fontSize: 12.5, lineHeight: 18 },
+  epMeta: { fontFamily: FONT.regular, fontSize: 10, lineHeight: 15, color: theme.muted, marginTop: 2 },
+  epIcon: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+  bmRow: {
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    minHeight: 78,
-    padding: 10,
-    borderRadius: 15,
-    backgroundColor: theme.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.border,
+    minHeight: 58,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  playBadge: { width: 32, height: 32, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
-  backBtn: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    minHeight: TOUCH_TARGET,
-    gap: SPACE.xs,
-    backgroundColor: theme.card,
-    paddingHorizontal: SPACE.md,
-    paddingVertical: SPACE.sm,
-    borderRadius: RADIUS.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.border,
-  },
-  backText: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
-  group: { gap: SPACE.xxs },
-  grid: { flexWrap: 'wrap', gap: SPACE.md },
-  showCard: { gap: SPACE.sm },
-  cardTitle: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
-  cardSub: { ...typeStyle(TYPE.caption), color: theme.muted },
-  showHero: {
+  retryCard: {
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: theme.card,
-    padding: 14,
+    padding: 15,
     borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: theme.border,
+    backgroundColor: theme.card,
   },
-  showTitle: { ...typeStyle(TYPE.heading), color: theme.fg },
-  showAuthor: { ...typeStyle(TYPE.caption), color: theme.accent },
-  showMeta: { ...typeStyle(TYPE.mono), color: theme.muted },
-  epRow: {
+  retryText: { flex: 1, color: theme.fg, fontFamily: FONT.semi, fontSize: 12.5, lineHeight: 19 },
+  emptyCard: {
     alignItems: 'center',
     gap: 10,
-    minHeight: 60,
-    backgroundColor: theme.card,
-    borderWidth: StyleSheet.hairlineWidth,
+    padding: 20,
+    borderRadius: 14,
+    borderWidth: 1,
     borderColor: theme.border,
-    borderRadius: 13,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
+    backgroundColor: theme.card,
   },
-  epRowActive: { borderColor: theme.accent, backgroundColor: theme.surfaceElevated },
-  epTitle: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
-  epMeta: { ...typeStyle(TYPE.caption), color: theme.muted },
-  epAction: { width: 44, height: 44, borderRadius: RADIUS.pill, alignItems: 'center', justifyContent: 'center' },
+  emptyInline: { color: theme.muted, fontFamily: FONT.regular, fontSize: 12, lineHeight: 19 },
 });

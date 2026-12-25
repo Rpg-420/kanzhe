@@ -60,6 +60,16 @@ export type Me = {
   id: string;
   displayName: string;
   email?: string;
+  role?: string;
+  username?: string | null;
+  phone?: string | null;
+  phoneVerifiedAt?: string | null;
+  googleLinked?: boolean;
+  githubLinked?: boolean;
+  telegramLinked?: boolean;
+  showActivity?: boolean;
+  totpEnabled?: boolean;
+  createdAt?: string;
 };
 
 export interface AuthSessionOptions {

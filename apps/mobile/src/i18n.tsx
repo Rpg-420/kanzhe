@@ -637,6 +637,20 @@ export function AppLangProvider({ children }: { children: React.ReactNode }) {
  */
 export const directionStyle = (rtl: boolean) => ({ direction: rtl ? 'rtl' : 'ltr' } as const);
 
+/**
+ * TextInput alignment for user-typed text.
+ *
+ * RN Android maps `textAlign: 'left'` to physical `Gravity.LEFT` on TextInput
+ * (ReactTextInputManager.setTextAlign), unlike Text which resolves against the
+ * paragraph direction. So inputs need an explicit physical side: right for
+ * Persian, left for Latin.
+ */
+export const inputTextStyle = (rtl: boolean) =>
+  ({
+    textAlign: rtl ? 'right' : 'left',
+    writingDirection: rtl ? 'rtl' : 'ltr',
+  } as const);
+
 /** Fill `{name}` placeholders in a localized table entry. */
 export function formatAppString(template: string, params: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (match, name: string) =>

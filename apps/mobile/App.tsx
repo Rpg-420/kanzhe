@@ -36,6 +36,7 @@ import { ExploreScreen } from './src/screens/ExploreScreen';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { PodcastsScreen } from './src/screens/PodcastsScreen';
 import { SocialProfileScreen } from './src/screens/SocialProfileScreen';
+import { SettingsModal } from './src/screens/SettingsModal';
 import { DetailSheetModal, type DetailTarget } from './src/screens/DetailSheets';
 import { MobileAdminSheet } from './src/screens/MobileAdminSheet';
 import { AppLangProvider, directionStyle, useAppLang } from './src/i18n';
@@ -185,7 +186,7 @@ export default function App() {
   } = useAppUpdate(serverReady);
 
   const {
-    token, me, restoring, busy, totpPending, setTotpPending,
+    token, me, setMe, restoring, busy, totpPending, setTotpPending,
     profiles, profileId, profileRef,
     authHeaders, profileHeaders, chooseProfile, requestReauth,
     persistSession, persistSessionRef, logout, submit,
@@ -393,6 +394,7 @@ export default function App() {
   }, [finishRestore, setCovers, engine]);
 
   const [activeTab, setActiveTab] = useState<MobileTab>('home');
+  const [showSettings, setShowSettings] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
   const [stopAfterTrack, setStopAfterTrack] = useState(false);
   const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
@@ -750,6 +752,7 @@ export default function App() {
             {activeTab === 'podcasts' && (
               <PodcastsScreen
                 currentTrackId={current?.id}
+                onOpenSearch={() => setActiveTab('explore')}
                 onPlayEpisode={(ep, list) => {
                   // Episode ids are `pod-<id>` once they become tracks; matching on the
                   // raw episode id never hit, so the queue always started at index 0.
@@ -772,6 +775,8 @@ export default function App() {
 
             {activeTab === 'library' && (
               <LibraryScreen
+                onOpenSearch={() => setActiveTab('explore')}
+                onOpenSettings={() => setShowSettings(true)}
                 playlists={playlists}
                 curated={curated}
                 onOpenAlbum={(artistName, albumTitle) => setDetailTarget({ kind: 'album', artistName, albumTitle })}
@@ -860,6 +865,13 @@ export default function App() {
                 tracks={tracks}
                 likedIds={likedIds}
                 playlistCount={playlists.length}
+                onOpenLibrary={() => setActiveTab('library')}
+                onOpenSettings={() => setShowSettings(true)}
+                onMeUpdated={(user) => {
+                  if (!me) return;
+                  const merged = { ...me, ...user };
+                  setMe(merged);
+                }}
               />
             )}
           </View>
@@ -981,6 +993,14 @@ export default function App() {
           />
 
           <BottomTabs active={activeTab} onChange={setActiveTab} />
+          <SettingsModal
+            visible={showSettings}
+            onClose={() => setShowSettings(false)}
+            me={me}
+            isAdmin={isAdmin}
+            onChangeServer={() => { setShowSettings(false); setShowSetup(true); }}
+            onLogout={() => { setShowSettings(false); void logoutAndReset(); }}
+          />
           {!splashGone && <BrandSplash onDone={() => setSplashGone(true)} />}
         </AppLangProvider>
       </ThemedShellRoot>

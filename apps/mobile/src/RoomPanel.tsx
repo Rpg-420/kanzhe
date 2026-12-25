@@ -1,13 +1,15 @@
 /**
- * Presentational "listen together" section with vector icons and RTL styling.
+ * Presentational "listen together" section — prototype room-hero / reaction pill
+ * / queue-row styling. All actions remain driven by the parent (real room API).
  */
 import { useMemo, useState, type ComponentProps } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ROOM_REACTIONS, type RoomReactionId } from '@kanzhe/core';
 import { Ionicons } from './ui/Icon';
-import { formatAppString, useAppLang } from './i18n';
-import { useAppTheme, type Theme } from './theme';
-import { FONT, SPACE, RADIUS, TYPE, typeStyle } from './ui/tokens';
+import { ActionBtn, CardBox, Pill } from './ui/proto';
+import { formatAppString, inputTextStyle, useAppLang } from './i18n';
+import { useAppTheme } from './theme';
+import { FONT } from './ui/tokens';
 import type { RoomSummary } from './types';
 
 export interface PartyQueueEntry {
@@ -38,11 +40,6 @@ type IonName = ComponentProps<typeof Ionicons>['name'];
  * Reaction icons. The reaction catalogue (wire emoji, order, labels) is shared
  * with the web client via `@kanzhe/core`; this maps each reaction id to
  * the vector icon used as the button's glyph.
- *
- * `emoji` is the WIRE value: `{type:'react', emoji}` is what the API accepts and
- * broadcasts back to everyone in the room, and the other clients render it. The
- * icon is only the button's glyph, so sending the icon name instead would put
- * the string "flame" in everyone's reaction feed.
  */
 const REACTION_ICONS: Record<RoomReactionId, IonName> = {
   fire: 'flame',
@@ -56,9 +53,148 @@ export function RoomPanel({
   rooms, showRooms, roomCode, activeRoomId, partyQueue, onToggle, onChangeCode, onJoin, onCreate, onLeave, onReact, onVote,
 }: RoomPanelProps) {
   const { theme } = useAppTheme();
-  const { rowDir, alignStart, m, num, text } = useAppLang();
-  const styles = useMemo(() => createStyles(theme, rowDir, alignStart), [theme, rowDir, alignStart]);
+  const { lang, alignStart, m, num, text } = useAppLang();
+  const fa = lang === 'fa';
   const [lastReaction, setLastReaction] = useState<IonName | null>(null);
+
+  const styles = useMemo(
+    () =>
+      StyleSheet.create({
+        wrap: { gap: 8 },
+        toggleRow: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          minHeight: 44,
+          gap: 8,
+        },
+        titleLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
+        heading: { color: theme.fg, fontFamily: FONT.bold, fontSize: 14, lineHeight: 20 },
+        hero: {
+          padding: 14,
+          borderRadius: 17,
+          borderWidth: 1,
+          borderColor: theme.border,
+          backgroundColor: theme.card,
+          gap: 10,
+        },
+        heroTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+        heroArt: {
+          width: 58,
+          height: 58,
+          borderRadius: 14,
+          borderWidth: 1,
+          borderColor: theme.border,
+          backgroundColor: theme.accentSoft,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        heroBody: { flex: 1, minWidth: 0 },
+        livePill: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 5,
+          alignSelf: 'flex-start',
+          paddingHorizontal: 8,
+          paddingVertical: 2,
+          borderRadius: 999,
+          backgroundColor: theme.accentSoft,
+        },
+        liveDot: { width: 5, height: 5, borderRadius: 999, backgroundColor: theme.accent },
+        liveText: { color: theme.accentText, fontFamily: FONT.bold, fontSize: 9.5 },
+        heroTitle: { color: theme.fg, fontFamily: FONT.black, fontSize: 15, marginTop: 4, textAlign: alignStart },
+        heroSub: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10.5, marginTop: 2, textAlign: alignStart },
+        hint: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10.5, lineHeight: 16, textAlign: alignStart },
+        roomCard: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          minHeight: 56,
+          padding: 10,
+          borderRadius: 14,
+          borderWidth: 1,
+          borderColor: theme.border,
+          backgroundColor: theme.card,
+        },
+        roomArt: {
+          width: 40,
+          height: 40,
+          borderRadius: 11,
+          backgroundColor: theme.accentSoft,
+          alignItems: 'center',
+          justifyContent: 'center',
+        },
+        roomMain: { flex: 1, minWidth: 0 },
+        roomTitle: { color: theme.fg, fontFamily: FONT.semi, fontSize: 12.5, textAlign: alignStart },
+        roomSub: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10, marginTop: 2, textAlign: alignStart },
+        input: {
+          flex: 1,
+          minHeight: 44,
+          backgroundColor: theme.card,
+          borderWidth: 1,
+          borderColor: theme.border,
+          borderRadius: 12,
+          paddingHorizontal: 12,
+          paddingVertical: 9,
+          color: theme.fg,
+          fontFamily: FONT.regular,
+          fontSize: 12.5,
+          ...inputTextStyle(false),
+        },
+        rowBtns: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+        reactionRow: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          paddingTop: 2,
+        },
+        reactionGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, flexShrink: 1 },
+        reactionBtn: {
+          width: 44,
+          height: 44,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderRadius: 999,
+          backgroundColor: theme.card,
+          borderWidth: 1,
+          borderColor: theme.border,
+        },
+        reactionActive: {
+          backgroundColor: theme.accentSoft,
+          borderColor: theme.accent,
+        },
+        sentRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+        sentText: { color: theme.accentText, fontFamily: FONT.bold, fontSize: 10 },
+        partyRow: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 8,
+          minHeight: 48,
+          paddingVertical: 6,
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: theme.border,
+        },
+        partyMain: { flex: 1, minWidth: 0 },
+        partyTitle: { color: theme.fg, fontFamily: FONT.semi, fontSize: 12, textAlign: alignStart },
+        partyArtist: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10, textAlign: alignStart },
+        voteBtn: {
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 4,
+          minHeight: 44,
+          minWidth: 48,
+          paddingHorizontal: 10,
+          borderRadius: 999,
+          backgroundColor: theme.accentSoft,
+        },
+        voteCount: { color: theme.accentText, fontFamily: FONT.semi, fontSize: 11 },
+      }),
+    [theme, alignStart],
+  );
+
+  const activeRoom = activeRoomId ? rooms.find((r) => r.id === activeRoomId) : undefined;
 
   return (
     <View style={styles.wrap}>
@@ -70,212 +206,134 @@ export function RoomPanel({
         accessibilityState={{ expanded: showRooms }}
       >
         <View style={styles.titleLeft}>
-          <Ionicons name="radio-outline" size={18} color={theme.accent} />
-          <Text style={styles.heading}>{m.roomsTitle}</Text>
+          <Ionicons name="radio-outline" size={17} color={theme.accentText} />
+          <Text style={styles.heading}>{activeRoom ? text(activeRoom.title) : m.roomsTitle}</Text>
         </View>
-        <Ionicons name={showRooms ? 'chevron-up' : 'chevron-down'} size={18} color={theme.muted} />
+        <Ionicons name={showRooms ? 'chevron-up' : 'chevron-down'} size={17} color={theme.muted} />
       </Pressable>
 
       {showRooms && (
-        <View style={styles.body}>
-          <Text style={styles.hint}>{m.roomHint}</Text>
-          {rooms.slice(0, 10).map((room) => (
-            <View key={room.id} style={styles.roomRow}>
-              <Ionicons name="headset-outline" size={16} color={theme.accent} />
-              <Text style={styles.roomText} numberOfLines={1}>
-                {text(room.title)} · {text(room.host)} · {num(room.members)} {m.membersUnit}
-              </Text>
+        <View style={{ gap: 8 }}>
+          {activeRoom ? (
+            <View style={styles.hero}>
+              <View style={styles.heroTop}>
+                <View style={styles.heroArt}>
+                  <Ionicons name="headset" size={24} color={theme.accentText} />
+                </View>
+                <View style={styles.heroBody}>
+                  <View style={styles.livePill}>
+                    <View style={styles.liveDot} />
+                    <Text style={styles.liveText}>{fa ? 'اتاق باز است' : 'Room is live'}</Text>
+                  </View>
+                  <Text style={styles.heroTitle} numberOfLines={1}>{text(activeRoom.title)}</Text>
+                  <Text style={styles.heroSub} numberOfLines={1}>
+                    {text(activeRoom.host)} · {num(activeRoom.members)} {m.membersUnit}
+                  </Text>
+                </View>
+              </View>
+              {onLeave ? (
+                <ActionBtn variant="ghost" small icon="log-out-outline" label={m.leaveRoom} onPress={onLeave} style={{ alignSelf: 'flex-start' }} />
+              ) : null}
             </View>
-          ))}
-
-          <View style={styles.joinRow}>
-            <TextInput
-              accessibilityLabel={m.roomCode}
-              style={styles.input}
-              placeholder={m.roomCode}
-              placeholderTextColor={theme.placeholder}
-              autoCapitalize="characters"
-              value={roomCode}
-              onChangeText={onChangeCode}
-            />
-            <Pressable onPress={onJoin} accessibilityLabel={m.joinRoom} style={styles.joinBtn}>
-              <Text style={styles.joinText}>{m.joinRoom}</Text>
-            </Pressable>
-          </View>
-
-          {(onCreate || (activeRoomId && onLeave)) && (
-            <View style={{ flexDirection: rowDir, gap: 8 }}>
-              {onCreate && (
-                <Pressable onPress={onCreate} style={[styles.joinBtn, { flex: 1, alignItems: 'center' }]}>
-                  <Text style={styles.joinText}>{m.createRoom}</Text>
-                </Pressable>
-              )}
-              {activeRoomId && onLeave && (
-                <Pressable onPress={onLeave} style={[styles.joinBtn, { backgroundColor: theme.surfaceElevated, borderWidth: 1, borderColor: theme.border }]}>
-                  <Text style={[styles.joinText, { color: theme.danger }]}>{m.leaveRoom}</Text>
-                </Pressable>
-              )}
-            </View>
+          ) : (
+            <Text style={styles.hint}>{m.roomHint}</Text>
           )}
 
-          <View style={{ flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 }}>
-            <View style={{ flexDirection: rowDir, gap: 6 }}>
-              {ROOM_REACTIONS.map((reaction) => {
-                const icon = REACTION_ICONS[reaction.id];
-                return (
-                  <Pressable
-                    key={reaction.id}
-                    onPress={() => {
-                      setLastReaction(icon);
-                      onReact?.(reaction.emoji);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${m.reactAction} ${m[reaction.labelKey]}`}
-                    accessibilityState={{ selected: lastReaction === icon }}
-                    style={[styles.reactionBtn, lastReaction === icon && styles.reactionActive]}
-                  >
-                    <Ionicons name={icon} size={18} color={theme.accent} />
-                  </Pressable>
-                );
-              })}
+          {!activeRoom && rooms.length > 0
+            ? rooms.slice(0, 8).map((room) => (
+                <View key={room.id} style={styles.roomCard}>
+                  <View style={styles.roomArt}>
+                    <Ionicons name="headset-outline" size={18} color={theme.accentText} />
+                  </View>
+                  <View style={styles.roomMain}>
+                    <Text style={styles.roomTitle} numberOfLines={1}>{text(room.title)}</Text>
+                    <Text style={styles.roomSub} numberOfLines={1}>
+                      {text(room.host)} · {num(room.members)} {m.membersUnit}
+                    </Text>
+                  </View>
+                  <Pill label={fa ? 'باز' : 'Open'} tone="ok" />
+                </View>
+              ))
+            : null}
+
+          <View style={{ gap: 8 }}>
+            <View style={styles.rowBtns}>
+              <TextInput
+                accessibilityLabel={m.roomCode}
+                style={styles.input}
+                placeholder={m.roomCode}
+                placeholderTextColor={theme.placeholder}
+                autoCapitalize="characters"
+                value={roomCode}
+                onChangeText={onChangeCode}
+              />
+              <ActionBtn variant="accent" label={m.joinRoom} onPress={onJoin} />
             </View>
-            {lastReaction && (
-              <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 4 }}>
-                <Ionicons name={lastReaction} size={14} color={theme.accent} />
-                <Text style={[typeStyle(TYPE.caption), { color: theme.accent, fontFamily: FONT.bold }]}>
-                  {m.sentStatus}
-                </Text>
-              </View>
-            )}
+            {onCreate ? (
+              <ActionBtn variant="ghost" icon="add-circle-outline" label={m.createRoom} onPress={onCreate} block />
+            ) : null}
           </View>
 
-          {partyQueue && partyQueue.length > 0 && (
-            <View style={styles.partyWrap}>
-              <View style={styles.partyHeader}>
-                <Ionicons name="flame-outline" size={16} color={theme.warning} />
-                <Text style={styles.partyHeading}>{m.partyQueueHeading}</Text>
+          <CardBox style={{ gap: 4, paddingVertical: 8, paddingHorizontal: 12 }}>
+            <View style={styles.reactionRow}>
+              <View style={styles.reactionGroup}>
+                {ROOM_REACTIONS.map((reaction) => {
+                  const icon = REACTION_ICONS[reaction.id];
+                  return (
+                    <Pressable
+                      key={reaction.id}
+                      onPress={() => {
+                        setLastReaction(icon);
+                        onReact?.(reaction.emoji);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${m.reactAction} ${m[reaction.labelKey]}`}
+                      accessibilityState={{ selected: lastReaction === icon }}
+                      style={[styles.reactionBtn, lastReaction === icon && styles.reactionActive]}
+                    >
+                      <Ionicons name={icon} size={18} color={theme.accentText} />
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {lastReaction ? (
+                <View style={styles.sentRow}>
+                  <Ionicons name={lastReaction} size={13} color={theme.accentText} />
+                  <Text style={styles.sentText}>{m.sentStatus}</Text>
+                </View>
+              ) : null}
+            </View>
+          </CardBox>
+
+          {partyQueue && partyQueue.length > 0 ? (
+            <CardBox style={{ gap: 0, paddingVertical: 8, paddingHorizontal: 12 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingBottom: 4 }}>
+                <Ionicons name="flame-outline" size={15} color={theme.warning} />
+                <Text style={{ color: theme.fg, fontFamily: FONT.bold, fontSize: 12.5, textAlign: alignStart }}>
+                  {m.partyQueueHeading}
+                </Text>
               </View>
               {partyQueue.slice(0, 5).map((item) => (
                 <View key={item.id} style={styles.partyRow}>
-                  <View style={{ flex: 1, minWidth: 0 }}>
+                  <View style={styles.partyMain}>
                     <Text numberOfLines={1} style={styles.partyTitle}>{text(item.trackTitle)}</Text>
                     <Text numberOfLines={1} style={styles.partyArtist}>{text(item.artistName)}</Text>
                   </View>
                   <Pressable
                     onPress={() => onVote?.(item.id)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     style={styles.voteBtn}
                     accessibilityRole="button"
                     accessibilityLabel={formatAppString(m.voteFor, { title: item.trackTitle })}
                   >
-                    <Ionicons name="thumbs-up-outline" size={15} color={theme.accent} />
+                    <Ionicons name="thumbs-up-outline" size={15} color={theme.accentText} />
                     <Text style={styles.voteCount}>{num(item.votes)}</Text>
                   </Pressable>
                 </View>
               ))}
-            </View>
-          )}
+            </CardBox>
+          ) : null}
         </View>
       )}
     </View>
   );
 }
-
-const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: 'left' | 'right') => StyleSheet.create({
-  wrap: { gap: SPACE.sm },
-  toggleRow: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 48,
-  },
-  titleLeft: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    gap: 8,
-  },
-  heading: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
-  body: { gap: SPACE.sm },
-  hint: { ...typeStyle(TYPE.caption), color: theme.muted, textAlign: alignStart },
-  roomRow: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    gap: SPACE.sm,
-    minHeight: 48,
-    paddingVertical: SPACE.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.border,
-  },
-  roomText: { ...typeStyle(TYPE.body), color: theme.fg, flex: 1, textAlign: alignStart },
-  joinRow: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    gap: 8,
-  },
-  input: {
-    flex: 1,
-    backgroundColor: theme.bg,
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: RADIUS.sm,
-    paddingHorizontal: SPACE.sm,
-    paddingVertical: SPACE.sm,
-    color: theme.fg,
-    ...typeStyle(TYPE.body),
-    textAlign: alignStart,
-  },
-  joinBtn: {
-    minHeight: 44,
-    justifyContent: 'center',
-    backgroundColor: theme.accent,
-    paddingHorizontal: SPACE.md,
-    paddingVertical: SPACE.sm,
-    borderRadius: RADIUS.sm,
-  },
-  joinText: { ...typeStyle(TYPE.bodyStrong), color: theme.onAccent },
-  partyWrap: { gap: SPACE.sm, marginTop: SPACE.xs },
-  partyHeader: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    gap: SPACE.xs,
-  },
-  partyHeading: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
-  partyRow: {
-    flexDirection: rowDir,
-    alignItems: 'center',
-    gap: SPACE.sm,
-    minHeight: 48,
-    paddingVertical: SPACE.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.border,
-  },
-  partyTitle: { ...typeStyle(TYPE.body), color: theme.fg, textAlign: alignStart },
-  partyArtist: { ...typeStyle(TYPE.caption), color: theme.muted, textAlign: alignStart },
-  reactionBtn: {
-    minWidth: 48,
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: SPACE.sm,
-    borderRadius: RADIUS.pill,
-    backgroundColor: theme.surfaceElevated,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  reactionActive: {
-    backgroundColor: theme.accentSoft,
-    borderColor: theme.accent,
-  },
-  voteBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACE.xxs,
-    backgroundColor: theme.accentSoft,
-    paddingHorizontal: SPACE.sm,
-    minHeight: 44,
-    minWidth: 44,
-    borderRadius: RADIUS.pill,
-  },
-  voteCount: { ...typeStyle(TYPE.mono), color: theme.accent },
-});

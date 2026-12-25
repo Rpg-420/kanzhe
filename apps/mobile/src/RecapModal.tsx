@@ -1,22 +1,23 @@
 /**
- * Listener Recap / Wrapped Modal — summarizes liked tracks, genres, top artists,
- * and allows sharing a styled summary card.
+ * Listener Recap / Wrapped Modal — prototype `scr-recap`: centred header,
+ * 2×2 stat grid, top artist card and share action. Built from real likes,
+ * playlists and followed-artist counts; nothing is invented when empty.
  */
 import React, { useMemo } from 'react';
 import {
   Modal,
-  Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { FONT } from './ui/tokens';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from './ui/Icon';
 import type { Track } from '@kanzhe/core';
 import { directionStyle, useAppLang } from './i18n';
-import { useAppTheme, type Theme } from './theme';
+import { useAppTheme } from './theme';
+import { FONT, GUTTER, safeTopInset } from './ui/tokens';
+import { ActionBtn, CardBox, ScreenHead } from './ui/proto';
 
 export function RecapModal({
   visible,
@@ -35,9 +36,10 @@ export function RecapModal({
   followedCount: number;
   onClose: () => void;
 }) {
-  const { lang, isRTL, rowDir, m, num, text } = useAppLang();
+  const { lang, isRTL, alignStart, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
+  const fa = lang === 'fa';
+  const styles = useMemo(() => createStyles(theme, alignStart), [theme, alignStart]);
   const stats = useMemo(() => {
     const likedTracks = tracks.filter((t) => likedIds.includes(t.id));
     // No likes yet means no personal recap — the catalogue fallback used to show a
@@ -50,136 +52,141 @@ export function RecapModal({
       if (t.genre) genreCounts.set(t.genre, (genreCounts.get(t.genre) ?? 0) + 1);
     }
     const topArtist = [...artistCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '—';
-    const topGenre = [...genreCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (lang === 'fa' ? 'پاپ' : 'Pop');
+    const topGenre = [...genreCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (fa ? 'پاپ' : 'Pop');
     return { topArtist, topGenre, likedCount: likedTracks.length };
-  }, [likedIds, tracks, lang]);
+  }, [likedIds, tracks, fa]);
 
   async function shareRecap() {
-    const msg =
-      lang === 'fa'
-        ? `${m.recapTitle} - ${text(displayName)}:\n` +
-          `• ${m.topArtist}: ${text(stats.topArtist)}\n` +
-          `• ${m.topGenre}: ${text(stats.topGenre)}\n` +
-          `• ${m.likedStat}: ${num(stats.likedCount)}\n` +
-          `• ${m.playlistStat}: ${num(playlistCount)}`
-        : `${text(displayName)}'s ${m.recapTitle} on Radio Kanzhe:\n` +
-          `• ${m.topArtist}: ${text(stats.topArtist)}\n` +
-          `• ${m.topGenre}: ${text(stats.topGenre)}\n` +
-          `• ${m.likedStat}: ${num(stats.likedCount)}\n` +
-          `• ${m.playlistStat}: ${num(playlistCount)}`;
+    const msg = fa
+      ? `${m.recapTitle} - ${text(displayName)}:\n` +
+        `• ${m.topArtist}: ${text(stats.topArtist)}\n` +
+        `• ${m.topGenre}: ${text(stats.topGenre)}\n` +
+        `• ${m.likedStat}: ${num(stats.likedCount)}\n` +
+        `• ${m.playlistStat}: ${num(playlistCount)}\n` +
+        `• ${m.followedStat}: ${num(followedCount)}`
+      : `${text(displayName)}'s ${m.recapTitle} on Kanzhe Radio:\n` +
+        `• ${m.topArtist}: ${text(stats.topArtist)}\n` +
+        `• ${m.topGenre}: ${text(stats.topGenre)}\n` +
+        `• ${m.likedStat}: ${num(stats.likedCount)}\n` +
+        `• ${m.playlistStat}: ${num(playlistCount)}`;
     await Share.share({ message: msg }).catch(() => {});
   }
 
+  const tiles: Array<{ icon: 'heart' | 'musical-notes' | 'people' | 'disc'; value: string; label: string; tone?: string }> = [
+    { icon: 'heart', value: num(stats.likedCount), label: m.likedStat, tone: theme.danger },
+    { icon: 'musical-notes', value: num(playlistCount), label: m.playlistStat, tone: theme.accentText },
+    { icon: 'people', value: num(followedCount), label: m.followedStat, tone: theme.accentText },
+    { icon: 'disc', value: text(stats.topGenre), label: m.topGenre, tone: theme.accentText },
+  ];
+
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={[styles.backdrop, directionStyle(isRTL)]}>
-        <LinearGradient colors={[theme.accentSoft, theme.card, theme.bg]} style={styles.card}>
-          <View style={[styles.topRow, { flexDirection: rowDir }]}>
-            <Pressable
-              onPress={onClose}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityRole="button"
-              accessibilityLabel={m.close}
-              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Ionicons name="close" size={22} color={theme.fg} />
-            </Pressable>
-            <Text style={styles.title}>{m.recapTitle}</Text>
-            <View style={{ width: 44 }} />
-          </View>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <View style={[styles.root, directionStyle(isRTL)]}>
+        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+          <ScreenHead
+            title={m.recapTitle}
+            sub={text(displayName)}
+            onBack={onClose}
+            actions={
+              <ActionBtn
+                variant="text"
+                small
+                icon="share-outline"
+                onPress={() => void shareRecap()}
+                accessibilityLabel={m.shareStats}
+              />
+            }
+          />
 
-          <Text style={styles.subtitle}>{text(displayName)}</Text>
-          {stats.likedCount === 0 && (
-            <Text style={styles.subtitle}>
-              {lang === 'fa'
-                ? 'برای این‌که خلاصهٔ سلیقه‌ات ساخته شود، چند ترک را لایک کن.'
-                : 'Like a few tracks and your personal recap will appear here.'}
+          <View style={styles.top}>
+            <Text style={styles.kicker}>{fa ? 'کانژه رپ · خلاصهٔ من' : 'Kanzhe Wrapped · my recap'}</Text>
+            <Text style={styles.heading}>{text(displayName)}</Text>
+            <Text style={styles.sub}>
+              {fa ? 'ماهی پر از موسیقی؛ بیا ببین چطور گذشت.' : 'A month of music — here is how it went.'}
             </Text>
-          )}
-
-          <View style={[styles.grid, { flexDirection: rowDir }]}>
-            <View style={styles.statBox}>
-              <Ionicons name="heart" size={20} color={theme.danger} />
-              <Text style={styles.statVal}>{num(stats.likedCount)}</Text>
-              <Text style={styles.statLabel}>{m.likedStat}</Text>
-            </View>
-            <View style={styles.statBox}>
-              <Ionicons name="musical-notes" size={20} color={theme.accent} />
-              <Text style={styles.statVal}>{num(playlistCount)}</Text>
-              <Text style={styles.statLabel}>{m.playlistStat}</Text>
-            </View>
-            <View style={styles.statBox}>
-              <Ionicons name="people" size={20} color={theme.warning} />
-              <Text style={styles.statVal}>{num(followedCount)}</Text>
-              <Text style={styles.statLabel}>{m.followedStat}</Text>
-            </View>
-            <View style={styles.statBox}>
-              <Ionicons name="disc" size={20} color={theme.accent} />
-              <Text numberOfLines={1} style={styles.statValSmall}>{text(stats.topGenre)}</Text>
-              <Text style={styles.statLabel}>{m.topGenre}</Text>
-            </View>
           </View>
 
-          <View style={styles.heroArtist}>
-            <Text style={styles.heroLabel}>{m.topArtist}</Text>
-            <Text style={styles.heroName}>{text(stats.topArtist)}</Text>
+          {stats.likedCount === 0 ? (
+            <CardBox style={{ gap: 8, alignItems: 'center', paddingVertical: 18 }}>
+              <Ionicons name="heart-outline" size={24} color={theme.accentText} />
+              <Text style={[styles.sub, { textAlign: 'center' }]}>
+                {fa
+                  ? 'برای این‌که خلاصهٔ سلیقه‌ات ساخته شود، چند ترک را لایک کن.'
+                  : 'Like a few tracks and your personal recap will appear here.'}
+              </Text>
+            </CardBox>
+          ) : null}
+
+          <View style={styles.grid}>
+            {tiles.map((tile) => (
+              <View key={tile.label} style={styles.stat}>
+                <Ionicons name={tile.icon} size={17} color={tile.tone ?? theme.accentText} />
+                <Text style={styles.statVal} numberOfLines={1}>{tile.value}</Text>
+                <Text style={styles.statLabel}>{tile.label}</Text>
+              </View>
+            ))}
           </View>
 
-          <Pressable
+          <CardBox style={styles.artist}>
+            <View style={styles.artistAva}>
+              <Ionicons name="mic" size={20} color={theme.accentText} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.kicker}>{m.topArtist}</Text>
+              <Text style={styles.artistName} numberOfLines={1}>{text(stats.topArtist)}</Text>
+              <Text style={styles.sub}>{m.topGenre}: {text(stats.topGenre)}</Text>
+            </View>
+          </CardBox>
+
+          <ActionBtn
+            variant="primary"
+            block
+            icon="share-social-outline"
+            label={m.shareStats}
             onPress={() => void shareRecap()}
-            style={[styles.shareBtn, { flexDirection: rowDir }]}
-            accessibilityRole="button"
-          >
-            <Ionicons name="share-social-outline" size={18} color={theme.onAccent} />
-            <Text style={styles.shareText}>{m.shareStats}</Text>
-          </Pressable>
-        </LinearGradient>
+          />
+        </ScrollView>
       </View>
     </Modal>
   );
 }
 
-const createStyles = (theme: Theme) => StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: theme.overlay, justifyContent: 'center', padding: 20 },
-  card: {
-    borderRadius: 22,
+const createStyles = (theme: import('./theme').Theme, alignStart: 'left' | 'right') => StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.bg },
+  body: {
+    paddingHorizontal: GUTTER,
+    paddingTop: safeTopInset(8),
+    paddingBottom: 40,
+    gap: 12,
+  },
+  top: { alignItems: 'center', gap: 4, paddingTop: 6 },
+  kicker: { color: theme.accentText, fontFamily: FONT.bold, fontSize: 10, textAlign: 'center' },
+  heading: { color: theme.fg, fontFamily: FONT.black, fontSize: 21, textAlign: 'center' },
+  sub: { color: theme.muted, fontFamily: FONT.regular, fontSize: 11, lineHeight: 18, textAlign: alignStart },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  stat: {
+    width: '48.5%',
+    flexGrow: 1,
+    alignItems: 'center',
+    gap: 2,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: theme.card,
     borderWidth: 1,
     borderColor: theme.border,
-    padding: 18,
-    gap: 16,
   },
-  topRow: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' },
-  title: { color: theme.fg, fontSize: 16, fontFamily: FONT.black },
-  subtitle: { color: theme.accent, fontSize: 18, fontFamily: FONT.black, textAlign: 'center' },
-  grid: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 10 },
-  statBox: {
-    width: '48%',
-    backgroundColor: theme.surfaceElevated,
-    borderRadius: 14,
-    padding: 12,
-    alignItems: 'center',
-    gap: 4,
-  },
-  statVal: { color: theme.fg, fontSize: 20, fontFamily: FONT.black },
-  statValSmall: { color: theme.fg, fontSize: 15, fontFamily: FONT.black },
-  statLabel: { color: theme.muted, fontSize: 11 },
-  heroArtist: {
+  statVal: { color: theme.fg, fontFamily: FONT.black, fontSize: 18 },
+  statLabel: { color: theme.muted, fontFamily: FONT.regular, fontSize: 10 },
+  artist: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  artistAva: {
+    width: 48,
+    height: 48,
+    borderRadius: 999,
     backgroundColor: theme.accentSoft,
-    borderRadius: 14,
-    padding: 14,
-    alignItems: 'center',
-    gap: 4,
-  },
-  heroLabel: { color: theme.accent, fontSize: 12, fontFamily: FONT.bold },
-  heroName: { color: theme.fg, fontSize: 19, fontFamily: FONT.black },
-  shareBtn: {
-    flexDirection: 'row',
+    borderWidth: 1,
+    borderColor: theme.accent,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    backgroundColor: theme.accent,
-    paddingVertical: 13,
-    borderRadius: 12,
   },
-  shareText: { color: theme.onAccent, fontSize: 14, fontFamily: FONT.black },
+  artistName: { color: theme.fg, fontFamily: FONT.black, fontSize: 14, marginTop: 2, textAlign: alignStart },
 });

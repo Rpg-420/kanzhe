@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   NativeModules,
@@ -13,18 +13,21 @@ import {
 import { Ionicons } from '../ui/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Track } from '@kanzhe/core';
-import { accentPalettes } from '@kanzhe/design-tokens';
 import { absoluteUrl, apiUrl } from '../config';
-import { CoverArt } from '../CoverArt';
-import { useAppLang } from '../i18n';
-import { useAppTheme, type Theme } from '../theme';
-import { EmptyState, IconButton, SectionHeader } from '../ui';
-import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeBottomInset, safeTopInset, typeStyle } from '../ui/tokens';
+import { ambientForTrack, useAppTheme, type Theme } from '../theme';
+import { inputTextStyle, useAppLang } from '../i18n';
+import { EmptyState } from '../ui';
+import {
+  ActionBtn,
+  ChipRow,
+  FilterChip,
+  RowItem,
+  ScreenHead,
+  SecRow,
+  RoundBtn,
+} from '../ui/proto';
+import { FONT, GUTTER, SPACE, safeBottomInset, safeTopInset } from '../ui/tokens';
 import { authHeader } from '../api';
-
-// Genre tiles tint from the canonical accent palettes rather than a private
-// hex list, so they follow the design tokens like every other surface.
-const GENRE_COLORS = Object.values(accentPalettes).map((p) => p.accent);
 
 interface DiscoverItem {
   id: string;
@@ -60,7 +63,6 @@ export interface ExploreScreenProps {
   onTrackImported?: () => void;
 }
 
-
 /** Genre names arrive in English from the API; the UI is Persian. */
 const GENRE_FA: Record<string, string> = {
   pop: 'پاپ',
@@ -77,7 +79,7 @@ const GENRE_FA: Record<string, string> = {
   jazz: 'جَز',
   folk: 'فولک',
   traditional: 'سنتی',
-  'world': 'جهانی',
+  world: 'جهانی',
   soundtrack: 'موسیقی متن',
   alternative: 'آلترناتیو',
   indie: 'ایندی',
@@ -93,6 +95,22 @@ const GENRE_FA: Record<string, string> = {
 const genreLabel = (genre: string, lang: string): string =>
   lang === 'fa' ? (GENRE_FA[genre.trim().toLowerCase()] ?? genre) : genre;
 
+/** Used when /discover/home has not answered yet so the grid never appears empty. */
+const FALLBACK_GENRES: Array<{ genre: string; count: number }> = [
+  { genre: 'pop', count: 0 },
+  { genre: 'traditional', count: 0 },
+  { genre: 'electronic', count: 0 },
+  { genre: 'rock', count: 0 },
+  { genre: 'rap', count: 0 },
+  { genre: 'classical', count: 0 },
+];
+
+const fmtDuration = (seconds?: number): string => {
+  if (!seconds || seconds <= 0) return '';
+  const s = Math.round(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
 export function ExploreScreen({
   query,
   onChangeQuery,
@@ -105,9 +123,10 @@ export function ExploreScreen({
   onOpenArtist,
   onTrackImported,
 }: ExploreScreenProps) {
-  const { lang, isRTL, rowDir, alignStart, m, num, text } = useAppLang();
+  const { lang, isRTL, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
+  const searchRef = useRef<TextInput>(null);
   const [genres, setGenres] = useState<Array<{ genre: string; count: number }>>([]);
   const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
   const [genreTracks, setGenreTracks] = useState<Track[]>([]);
@@ -120,11 +139,6 @@ export function ExploreScreen({
   const [autoOnlineResults, setAutoOnlineResults] = useState<DiscoverItem[]>([]);
   const [autoSearching, setAutoSearching] = useState(false);
   const [history, setHistory] = useState<string[]>([]);
-  /**
-   * Server-side hits for the current query. The screen used to filter only the
-   * tracks the app had already loaded, so a 13k catalogue searched like a 300-row
-   * list: anything past that window came back empty.
-   */
   const [archiveResults, setArchiveResults] = useState<Track[] | null>(null);
   const [archiveTotal, setArchiveTotal] = useState(0);
   const [archiveLoadingMore, setArchiveLoadingMore] = useState(false);
@@ -137,7 +151,7 @@ export function ExploreScreen({
     void fetch(apiUrl('/api/v1/discover/home'))
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { topGenres?: Array<{ genre: string; count: number }> } | null) => {
-        if (active && d?.topGenres) setGenres(d.topGenres);
+        if (active && d?.topGenres?.length) setGenres(d.topGenres);
       })
       .catch(() => {});
     return () => { active = false; };
@@ -167,7 +181,6 @@ export function ExploreScreen({
     if (!q) return;
     setLoading(true);
     try {
-      // The real route is /ai/prompt-playlist; /ai/mix was never registered.
       const res = await fetch(apiUrl('/api/v1/ai/prompt-playlist'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -375,58 +388,83 @@ export function ExploreScreen({
   });
 
   const clearSearchLabel = lang === 'fa' ? 'پاک کردن جستجو' : 'Clear search';
+  const genreList = genres.length > 0 ? genres : FALLBACK_GENRES;
+  const isBrowsing = !trimmedQuery && !selectedGenre;
 
   return (
     <View style={styles.scroll}>
       <LinearGradient
         pointerEvents="none"
         colors={[theme.accentSoft, 'transparent']}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 260 }}
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 220 }}
       />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={{ paddingTop: 4 }}>
-          <Text style={{ color: theme.fg, fontSize: 20, fontFamily: FONT.black, lineHeight: 26, textAlign: alignStart }}>
-            {m.exploreHeading}
-          </Text>
-          <Text style={{ color: theme.muted, fontSize: 11, fontFamily: FONT.regular, marginTop: 1, textAlign: alignStart }}>
-            {m.exploreSub}
-          </Text>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <ScreenHead
+          title={m.exploreHeading}
+          sub={m.exploreSub}
+          actions={
+            <>
+              {Platform.OS === 'android' ? (
+                <RoundBtn
+                  name="mic-outline"
+                  accessibilityLabel={lang === 'fa' ? 'جستجوی صوتی' : 'Voice search'}
+                  onPress={() => {
+                    const jm = (NativeModules as { KanzheMedia?: { startVoiceSearch?: (l: string) => Promise<string> } }).KanzheMedia;
+                    if (!jm?.startVoiceSearch) {
+                      setStatusMsg(lang === 'fa' ? 'جستجوی صوتی در این دستگاه پشتیبانی نمی‌شود' : 'Voice search unavailable on this device');
+                      return;
+                    }
+                    void jm.startVoiceSearch(lang).then((spoken) => {
+                      const clean = (spoken ?? '').trim();
+                      if (!clean) return;
+                      setSelectedGenre(null);
+                      onChangeQuery(clean);
+                    });
+                  }}
+                />
+              ) : null}
+              <RoundBtn
+                name="search-outline"
+                accessibilityLabel={lang === 'fa' ? 'جستجو' : 'Search'}
+                onPress={() => searchRef.current?.focus()}
+              />
+            </>
+          }
+        />
+
+        {/* Mode segments: local catalog or online discover */}
+        <View style={styles.seg}>
+          {(['local', 'online'] as const).map((key) => {
+            const active = mode === key;
+            return (
+              <Pressable
+                key={key}
+                onPress={() => setMode(key)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={key === 'local' ? m.localCatalog : m.onlineDiscover}
+                style={[styles.segBtn, active && { backgroundColor: theme.fg }]}
+              >
+                <Text style={[styles.segText, { color: active ? theme.bg : theme.muted }]}>
+                  {key === 'local' ? m.localCatalog : m.onlineDiscover}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
 
-        {/* Mode Switch: Local Catalog vs Online Discover */}
-        <View style={[styles.modeRow, { flexDirection: rowDir }]}>
-          <Pressable
-            onPress={() => setMode('local')}
-            style={[styles.modePill, mode === 'local' && styles.modePillActive]}
-            accessibilityRole="button"
-            accessibilityState={{ selected: mode === 'local' }}
-            accessibilityLabel={m.localCatalog}
-          >
-            <View style={[styles.modePillInner, { flexDirection: rowDir }]}>
-              <Ionicons name="musical-notes-outline" size={15} color={mode === 'local' ? theme.onAccent : theme.muted} />
-              <Text style={[typeStyle(TYPE.caption), { fontFamily: FONT.semi }, mode === 'local' ? styles.modeTextActive : styles.modeText]}>{m.localCatalog}</Text>
-            </View>
-          </Pressable>
-          <Pressable
-            onPress={() => setMode('online')}
-            style={[styles.modePill, mode === 'online' && styles.modePillActive]}
-            accessibilityRole="button"
-            accessibilityState={{ selected: mode === 'online' }}
-            accessibilityLabel={m.onlineDiscover}
-          >
-            <View style={[styles.modePillInner, { flexDirection: rowDir }]}>
-              <Ionicons name="globe-outline" size={15} color={mode === 'online' ? theme.onAccent : theme.muted} />
-              <Text style={[typeStyle(TYPE.caption), { fontFamily: FONT.semi }, mode === 'online' ? styles.modeTextActive : styles.modeText]}>{m.onlineDiscover}</Text>
-            </View>
-          </Pressable>
-        </View>
-
-        <View style={[styles.searchWrap, { flexDirection: rowDir }]}>
-          <Ionicons name="search-outline" size={18} color={theme.muted} />
+        <View style={styles.searchWrap}>
+          <Ionicons name="search-outline" size={16} color={theme.muted} />
           <TextInput
-            style={[styles.searchInput, { textAlign: alignStart }]}
+            ref={searchRef}
+            style={[styles.searchInput, inputTextStyle(isRTL)]}
             placeholder={mode === 'online' ? m.searchOnlinePh : m.searchLocalPh}
-            placeholderTextColor={theme.placeholder}
+            placeholderTextColor={theme.muted}
             value={query}
             onChangeText={(qVal) => {
               setSelectedGenre(null);
@@ -436,364 +474,284 @@ export function ExploreScreen({
             returnKeyType="search"
             accessibilityLabel={mode === 'online' ? m.searchOnlinePh : m.searchLocalPh}
           />
-          {query.length > 0 && (
-            <Pressable
-              onPress={() => onChangeQuery('')}
-              hitSlop={{ top: SPACE.sm, bottom: SPACE.sm, left: SPACE.sm, right: SPACE.sm }}
-              accessibilityLabel={clearSearchLabel}
-              accessibilityRole="button"
-            >
-              <Ionicons name="close-circle" size={18} color={theme.muted} />
+          {query.length > 0 ? (
+            <Pressable onPress={() => onChangeQuery('')} hitSlop={10} accessibilityLabel={clearSearchLabel} accessibilityRole="button">
+              <Ionicons name="close-circle" size={17} color={theme.muted} />
             </Pressable>
-          )}
-          {Platform.OS === 'android' && (
-            <Pressable
-              accessibilityLabel={lang === 'fa' ? 'جستجوی صوتی' : 'Voice search'}
-              accessibilityRole="button"
-              hitSlop={{ top: SPACE.sm, bottom: SPACE.sm, left: SPACE.sm, right: SPACE.sm }}
-              onPress={() => {
-                const jm = (NativeModules as { KanzheMedia?: { startVoiceSearch?: (l: string) => Promise<string> } }).KanzheMedia;
-                if (!jm?.startVoiceSearch) {
-                  setStatusMsg(lang === 'fa' ? 'جستجوی صوتی در این دستگاه پشتیبانی نمی‌شود' : 'Voice search unavailable on this device');
-                  return;
-                }
-                void jm.startVoiceSearch(lang).then((spoken) => {
-                  const clean = (spoken ?? '').trim();
-                  if (!clean) return;
-                  setSelectedGenre(null);
-                  onChangeQuery(clean);
-                });
-              }}
-            >
-              <Ionicons name="mic-outline" size={20} color={theme.accent} />
+          ) : null}
+          {mode === 'online' ? (
+            <Pressable onPress={() => void runOnlineSearch()} style={styles.searchGoBtn} accessibilityLabel={m.searchGo} accessibilityRole="button">
+              <Text style={styles.searchGoText}>{m.searchGo}</Text>
             </Pressable>
-          )}
-          {mode === 'online' && (
-            <Pressable
-              onPress={() => void runOnlineSearch()}
-              style={styles.searchGoBtn}
-              accessibilityLabel={m.searchGo}
-              accessibilityRole="button"
-            >
-              <Text style={[typeStyle(TYPE.caption), styles.searchGoText]}>{m.searchGo}</Text>
-            </Pressable>
-          )}
+          ) : null}
         </View>
 
-        {history.length > 0 && (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: SPACE.sm }}>
-            {history.map((term) => (
-              <Pressable
-                key={term}
-                onPress={() => {
-                  onChangeQuery(term);
-                  if (mode === 'online') void runOnlineSearch(undefined, term);
-                }}
-                style={[styles.historyChip, { flexDirection: rowDir }]}
-                accessibilityLabel={term}
-                accessibilityRole="button"
-              >
-                <Ionicons name="time-outline" size={13} color={theme.muted} />
-                <Text style={[typeStyle(TYPE.caption), styles.historyText]}>{term}</Text>
-              </Pressable>
+        {/* Genre chips row (prototype: «همه / پاپ / سنتی / …») */}
+        {mode === 'local' && isBrowsing ? (
+          <ChipRow>
+            <FilterChip label={lang === 'fa' ? 'همه' : 'All'} active={!selectedGenre} onPress={() => { setSelectedGenre(null); setGenreTracks([]); }} />
+            {genreList.slice(0, 8).map((g) => (
+              <FilterChip
+                key={g.genre}
+                label={genreLabel(g.genre, lang)}
+                active={selectedGenre === g.genre}
+                onPress={() => void selectGenre(g.genre)}
+              />
             ))}
-          </ScrollView>
-        )}
+          </ChipRow>
+        ) : null}
 
-        {statusMsg ? <Text style={[typeStyle(TYPE.caption), styles.statusMsg, { textAlign: alignStart }]}>{statusMsg}</Text> : null}
-
-        {/* Genre Browse Grid */}
-        {!query.trim() && genres.length > 0 && (
-          <View style={styles.section}>
-            <SectionHeader title={m.browseByGenre} icon="grid-outline" />
-            <View style={[styles.genreGrid, { flexDirection: rowDir }]}>
-              {genres.slice(0, 6).map((g, i) => {
-                const active = selectedGenre === g.genre;
-                const accent = GENRE_COLORS[i % GENRE_COLORS.length]!;
-                return (
-                  <Pressable
-                    key={g.genre}
-                    onPress={() => void selectGenre(g.genre)}
-                    style={[
-                      styles.genreCard,
-                      {
-                        borderColor: active ? accent : theme.border,
-                        backgroundColor: `${accent}${active ? '33' : '1A'}`,
-                      },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={genreLabel(g.genre, lang)}
-                  >
-                    <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6 }}>
-                      <View style={[styles.genreDot, { backgroundColor: accent }]} />
-                      {/* Pinned to the reading start with flex-start: the row is
-                          direction-aware, so in RTL that is the right edge. textAlign
-                          alone was ignored inside this card on Android (measured on
-                          the test phone: the label and the count hugged the left
-                          border in an RTL build). */}
-                      <View style={{ flex: 1, alignItems: 'flex-start' }}>
-                        <Text numberOfLines={1} style={[typeStyle(TYPE.bodyStrong), { textAlign: alignStart, color: theme.fg }]}>
-                          {genreLabel(g.genre, lang)}
-                        </Text>
-                      </View>
-                      <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={13} color={accent} />
-                    </View>
-                    <View style={{ alignItems: 'flex-start' }}>
-                      <Text style={[typeStyle(TYPE.micro), { textAlign: alignStart, color: theme.muted }]}>{num(g.count)} {m.tracksUnit}</Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
+        {history.length > 0 && isBrowsing ? (
+          <View style={styles.stackSm}>
+            <SecRow title={lang === 'fa' ? 'جستجوهای اخیر' : 'Recent searches'} />
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginHorizontal: -GUTTER }}
+              contentContainerStyle={{ gap: 6, paddingHorizontal: GUTTER, alignItems: 'center' }}
+            >
+              {history.map((term) => (
+                <FilterChip
+                  key={term}
+                  label={term}
+                  icon="time-outline"
+                  onPress={() => {
+                    onChangeQuery(term);
+                    if (mode === 'online') void runOnlineSearch(undefined, term);
+                  }}
+                />
+              ))}
+            </ScrollView>
           </View>
-        )}
+        ) : null}
 
-        {/* AI Mix Prompt (compact, below genres so search + catalog stay front-and-center) */}
-        <View style={[styles.aiBox, { flexDirection: rowDir }]}>
-          <View style={[styles.aiInputWrap, { flexDirection: rowDir }]}>
-            <Ionicons name="sparkles-outline" size={16} color={theme.accent} />
+        {statusMsg ? <Text style={styles.statusMsg}>{statusMsg}</Text> : null}
+
+        {/* AI mix prompt — compact card matching the prototype's card rhythm */}
+        <View style={styles.aiBox}>
+          <View style={styles.aiHead}>
+            <Ionicons name="sparkles-outline" size={15} color={theme.accentText} />
+            <Text style={styles.aiLabel}>{lang === 'fa' ? 'میکس هوشمند' : 'Smart mix'}</Text>
+          </View>
+          <View style={styles.aiRow}>
             <TextInput
-              style={[styles.aiInput, { textAlign: alignStart }]}
+              style={[styles.aiInput, inputTextStyle(isRTL)]}
               placeholder={m.aiBoxPh}
-              placeholderTextColor={theme.placeholder}
+              placeholderTextColor={theme.muted}
               value={aiPrompt}
               onChangeText={setAiPrompt}
               onSubmitEditing={() => void runAiMix()}
               returnKeyType="go"
               accessibilityLabel={m.aiBoxPh}
             />
+            <ActionBtn label={m.aiBuild} variant="accent" small onPress={() => void runAiMix()} />
           </View>
-          <Pressable
-            onPress={() => void runAiMix()}
-            style={styles.aiBtn}
-            accessibilityLabel={m.aiBuild}
-            accessibilityRole="button"
-          >
-            <Text style={[typeStyle(TYPE.caption), styles.aiBtnText]}>{m.aiBuild}</Text>
-          </Pressable>
         </View>
 
-        {(loading || archiveSearching) && <ActivityIndicator size="small" color={theme.accent} />}
+        {(loading || archiveSearching) ? <ActivityIndicator size="small" color={theme.accent} /> : null}
 
-        {/* Track Results (Local vs Online Discover) */}
         {mode === 'online' ? (
           <View style={styles.section}>
-            <View style={[styles.kindRow, { flexDirection: rowDir }]}>
-              <Pressable
-                onPress={() => { setOnlineKind('songs'); void runOnlineSearch('songs'); }}
-                style={[styles.modePill, onlineKind === 'songs' && styles.modePillActive]}
-                accessibilityRole="button"
-                accessibilityState={{ selected: onlineKind === 'songs' }}
-                accessibilityLabel={m.singles}
-              >
-                <View style={[styles.modePillInner, styles.modePillMinHeight]}>
-                  <Text style={[typeStyle(TYPE.caption), { fontFamily: FONT.semi }, onlineKind === 'songs' ? styles.modeTextActive : styles.modeText]}>{m.singles}</Text>
-                </View>
-              </Pressable>
-              <Pressable
-                onPress={() => { setOnlineKind('albums'); void runOnlineSearch('albums'); }}
-                style={[styles.modePill, onlineKind === 'albums' && styles.modePillActive]}
-                accessibilityRole="button"
-                accessibilityState={{ selected: onlineKind === 'albums' }}
-                accessibilityLabel={m.albums}
-              >
-                <View style={[styles.modePillInner, styles.modePillMinHeight]}>
-                  <Text style={[typeStyle(TYPE.caption), { fontFamily: FONT.semi }, onlineKind === 'albums' ? styles.modeTextActive : styles.modeText]}>{m.albums}</Text>
-                </View>
-              </Pressable>
+            <View style={styles.seg}>
+              {(['songs', 'albums'] as const).map((k) => {
+                const active = onlineKind === k;
+                return (
+                  <Pressable
+                    key={k}
+                    onPress={() => { setOnlineKind(k); void runOnlineSearch(k); }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={k === 'songs' ? m.singles : m.albums}
+                    style={[styles.segBtn, active && { backgroundColor: theme.fg }]}
+                  >
+                    <Text style={[styles.segText, { color: active ? theme.bg : theme.muted }]}>
+                      {k === 'songs' ? m.singles : m.albums}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
 
             {onlineKind === 'albums' ? (
               <>
-                <SectionHeader title={`${m.onlineAlbums} (${num(onlineAlbums.length)})`} icon="albums-outline" />
-                {onlineAlbums.length === 0 && !loading && (
+                <SecRow title={m.onlineAlbums} trailing={num(onlineAlbums.length)} />
+                {onlineAlbums.length === 0 && !loading ? (
                   <EmptyState
                     icon="albums-outline"
                     title={lang === 'fa' ? 'آلبوم آنلاینی نمایش داده نشده' : 'No online albums yet'}
                     hint={lang === 'fa' ? 'نام خواننده یا آلبوم را جستجو و دکمه «بگرد» را بزنید.' : 'Search an artist or album and tap Search.'}
                   />
-                )}
+                ) : null}
                 {onlineAlbums.map((alb) => {
                   const busy = importingId === alb.id;
                   return (
-                    <View key={`${alb.source}-${alb.id}`} style={[styles.trackRow, { flexDirection: rowDir }]}>
-                      <CoverArt uri={alb.coverUrl} size={50} radius={RADIUS.md} />
-                      <View style={styles.meta}>
-                        <Text numberOfLines={1} style={[typeStyle(TYPE.bodyStrong), { textAlign: alignStart }]}>{text(alb.title)}</Text>
-                        <Text numberOfLines={1} style={[typeStyle(TYPE.caption), styles.artist, { textAlign: alignStart }]}>
-                          {text(alb.artist)}
-                          {alb.trackCount ? ` · ${num(alb.trackCount)} ${m.tracksUnit}` : ''}
-                        </Text>
-                      </View>
-                      <IconButton
-                        name="albums-outline"
-                        size={48}
-                        iconSize={20}
-                        onPress={() => void importDiscoverAlbum(alb)}
-                        disabled={busy}
-                        accessibilityLabel={lang === 'fa' ? 'ایمپورت آلبوم' : 'Import album'}
-                      />
-                    </View>
+                    <RowItem
+                      key={`${alb.source}-${alb.id}`}
+                      uri={alb.coverUrl}
+                      title={text(alb.title)}
+                      sub={`${text(alb.artist)}${alb.trackCount ? ` · ${num(alb.trackCount)} ${m.tracksUnit}` : ''}`}
+                      onPress={() => void importDiscoverAlbum(alb)}
+                      accessibilityLabel={`${text(alb.title)} — ${lang === 'fa' ? 'ایمپورت آلبوم' : 'Import album'}`}
+                      trailing={
+                        busy ? (
+                          <ActivityIndicator size="small" color={theme.accent} />
+                        ) : (
+                          <Ionicons name="cloud-download-outline" size={18} color={theme.accentText} />
+                        )
+                      }
+                    />
                   );
                 })}
               </>
             ) : (
               <>
-                <SectionHeader title={`${m.onlineResults} (${num(onlineResults.length)})`} icon="globe-outline" />
-                {onlineResults.length === 0 && !loading && (
+                <SecRow title={m.onlineResults} trailing={num(onlineResults.length)} />
+                {onlineResults.length === 0 && !loading ? (
                   <EmptyState
                     icon="globe-outline"
                     title={lang === 'fa' ? 'نتیجه آنلاینی پیدا نشد' : 'No online results yet'}
                     hint={lang === 'fa' ? 'نام آهنگ یا خواننده را وارد و دکمه «بگرد» را بزنید.' : 'Enter a track or artist and tap Search.'}
                   />
-                )}
+                ) : null}
                 {onlineResults.map((item) => {
                   const busy = importingId === item.id;
                   return (
-                    <View key={item.id} style={[styles.trackRow, { flexDirection: rowDir }]}>
-                      <Pressable
-                        onPress={() => onPlayTrack(previewTrack(item), [previewTrack(item)])}
-                        style={styles.rowMain}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${text(item.title)} — ${text(item.artist)}`}
-                      >
-                        <View style={[styles.rowMainInner, { flexDirection: rowDir }]}>
-                          <CoverArt uri={item.coverUrl} size={48} radius={RADIUS.md} />
-                          <View style={styles.meta}>
-                            <Text numberOfLines={1} style={[typeStyle(TYPE.bodyStrong), { textAlign: alignStart }]}>{text(item.title)}</Text>
-                            <Text numberOfLines={1} style={[typeStyle(TYPE.caption), styles.artist, { textAlign: alignStart }]}>
-                              {text(item.artist)}{item.source ? ` · ${item.source}` : ''}
-                            </Text>
-                          </View>
-                        </View>
-                      </Pressable>
-                      <IconButton
-                        name="cloud-download-outline"
-                        size={48}
-                        iconSize={19}
-                        onPress={() => void importDiscoverItem(item)}
-                        disabled={busy}
-                        accessibilityLabel={lang === 'fa' ? 'افزودن به کتابخانه' : 'Import track'}
-                      />
-                    </View>
+                    <RowItem
+                      key={item.id}
+                      uri={item.coverUrl}
+                      title={text(item.title)}
+                      sub={`${text(item.artist)}${item.source ? ` · ${item.source}` : ''}`}
+                      onPress={() => onPlayTrack(previewTrack(item), [previewTrack(item)])}
+                      trailing={
+                        <RoundBtn
+                          name="cloud-download-outline"
+                          accessibilityLabel={lang === 'fa' ? 'افزودن به کتابخانه' : 'Import track'}
+                          onPress={() => void importDiscoverItem(item)}
+                          disabled={busy}
+                        />
+                      }
+                    />
                   );
                 })}
               </>
             )}
           </View>
-        ) : (
-          <View style={styles.section}>
-            <SectionHeader
-              title={selectedGenre ? `${m.genreLabel}: ${genreLabel(selectedGenre, lang)}` : query.trim() ? m.searchResults : m.allTracks}
-              icon={selectedGenre ? 'musical-notes-outline' : query.trim() ? 'search-outline' : 'library-outline'}
-            />
-            {displayed.slice(0, selectedGenre ? 40 : archiveResults ? displayed.length : 40).map((item) => {
-              const cover = absoluteUrl(item.coverUrl);
-              const isCurrent = item.id === currentTrackId;
-              return (
-                <View key={item.id} style={[styles.trackRow, isCurrent && styles.trackRowActive, { flexDirection: rowDir }]}>
-                  <Pressable
-                    onPress={() => onPlayTrack(item, displayed)}
-                    style={styles.rowMain}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isCurrent }}
-                    accessibilityLabel={`${text(item.title)} — ${text(item.artistName)}`}
-                  >
-                    <View style={[styles.rowMainInner, { flexDirection: rowDir }]}>
-                      <CoverArt uri={cover} size={48} radius={RADIUS.md} />
-                      <View style={styles.meta}>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            typeStyle(TYPE.bodyStrong),
-                            // No colour meant the default black on the dark sheet:
-                            // every result title was unreadable.
-                            { textAlign: alignStart, color: isCurrent ? theme.accent : theme.fg },
-                          ]}
-                        >
-                          {text(item.title)}
-                        </Text>
-                        <Pressable
-                          onPress={() => onOpenArtist?.(item.artistName, item.artistId)}
-                          accessibilityLabel={text(item.artistName)}
-                          accessibilityRole="button"
-                        >
-                          <Text numberOfLines={1} style={[typeStyle(TYPE.caption), styles.artist, { textAlign: alignStart }]}>{text(item.artistName)}</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  </Pressable>
-                  <IconButton
-                    name="add"
-                    size={48}
-                    iconSize={18}
-                    onPress={() => onQueueNext(item)}
-                    accessibilityLabel={lang === 'fa' ? 'افزودن به صف' : 'Play next'}
-                  />
-                </View>
-              );
-            })}
-
-            {!selectedGenre && archiveResults && archiveResults.length < archiveTotal && (
-              <Pressable
-                disabled={archiveLoadingMore}
-                onPress={() => void loadMoreArchiveResults()}
-                style={{ alignSelf: 'center', marginTop: SPACE.md, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, borderWidth: 1, borderColor: theme.accent }}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: archiveLoadingMore }}
-              >
-                <Text style={{ color: theme.accent, fontWeight: '700', fontSize: 13 }}>
-                  {archiveLoadingMore
-                    ? (lang === 'fa' ? 'در حال بارگذاری…' : 'Loading…')
-                    : `${lang === 'fa' ? 'نتایج بیشتر' : 'Load more results'} (${num(archiveTotal - archiveResults.length)})`}
-                </Text>
-              </Pressable>
-            )}
-
-            {displayed.length === 0 && query.trim().length >= 2 && (
-              <View style={{ marginTop: SPACE.md, gap: SPACE.sm }}>
-                <Text style={[typeStyle(TYPE.bodyStrong), { textAlign: alignStart }]}>
-                  {autoSearching
-                    ? (lang === 'fa' ? 'در آرشیو پیدا نشد — در حال جستجوی خودکار در خزنده‌ها...' : 'Not in catalog — searching online crawlers...')
-                    : (lang === 'fa'
-                        ? `یافته‌های آنلاین خزنده برای «${query.trim()}» (${num(autoOnlineResults.length)})`
-                        : `Online crawler matches for "${query.trim()}" (${num(autoOnlineResults.length)})`)}
-                </Text>
-                {autoSearching && <ActivityIndicator size="small" color={theme.accent} />}
-                {autoOnlineResults.map((item) => {
-                  const busy = importingId === item.id;
+        ) : isBrowsing ? (
+          <>
+            <View style={styles.stackSm}>
+              <SecRow title={m.browseByGenre} />
+              <View style={styles.genreGrid}>
+                {genreList.slice(0, 6).map((g) => {
+                  const active = selectedGenre === g.genre;
                   return (
-                    <View key={`auto-${item.id}`} style={[styles.trackRow, { flexDirection: rowDir }]}>
-                      <Pressable
-                        onPress={() => onPlayTrack(previewTrack(item), [previewTrack(item)])}
-                        style={styles.rowMain}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${text(item.title)} — ${text(item.artist)}`}
+                    <Pressable
+                      key={g.genre}
+                      onPress={() => void selectGenre(g.genre)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={genreLabel(g.genre, lang)}
+                      style={({ pressed }) => [styles.genreTileWrap, { opacity: pressed ? 0.85 : 1 }]}
+                    >
+                      <LinearGradient
+                        colors={[ambientForTrack(g.genre), theme.bg]}
+                        start={{ x: 0, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={[styles.genreTile, active && { borderColor: theme.accent, borderWidth: 1.5 }]}
                       >
-                        <View style={[styles.rowMainInner, { flexDirection: rowDir }]}>
-                          <CoverArt uri={item.coverUrl} size={48} radius={RADIUS.md} />
-                          <View style={styles.meta}>
-                            <Text numberOfLines={1} style={[typeStyle(TYPE.bodyStrong), { textAlign: alignStart }]}>{text(item.title)}</Text>
-                            <Text numberOfLines={1} style={[typeStyle(TYPE.caption), styles.artist, { textAlign: alignStart }]}>
-                              {text(item.artist)} · {lang === 'fa' ? 'پخش آنلاین' : 'Online stream'}
-                            </Text>
-                          </View>
-                        </View>
-                      </Pressable>
-                      <IconButton
-                        name="cloud-download-outline"
-                        size={48}
-                        iconSize={19}
-                        onPress={() => void importDiscoverItem(item)}
-                        disabled={busy}
-                        accessibilityLabel={lang === 'fa' ? 'افزودن به کتابخانه' : 'Import track'}
-                      />
-                    </View>
+                        <Text style={styles.genreTileText} numberOfLines={1}>
+                          {genreLabel(g.genre, lang)}
+                        </Text>
+                      </LinearGradient>
+                    </Pressable>
                   );
                 })}
               </View>
-            )}
+            </View>
+
+            <View style={styles.section}>
+              <SecRow title={m.allTracks} trailing={num(tracks.length)} />
+              {tracks.slice(0, 40).map((item) => (
+                <TrackRow
+                  key={item.id}
+                  item={item}
+                  current={item.id === currentTrackId}
+                  theme={theme}
+                  onPlay={() => onPlayTrack(item, tracks)}
+                  onQueueNext={() => onQueueNext(item)}
+                  onOpenArtist={onOpenArtist}
+                />
+              ))}
+            </View>
+          </>
+        ) : (
+          <View style={styles.section}>
+            <SecRow
+              title={
+                selectedGenre
+                  ? `${m.genreLabel}: ${genreLabel(selectedGenre, lang)}`
+                  : trimmedQuery
+                    ? m.searchResults
+                    : m.allTracks
+              }
+            />
+            {displayed.slice(0, selectedGenre ? 40 : archiveResults ? displayed.length : 40).map((item) => (
+              <TrackRow
+                key={item.id}
+                item={item}
+                current={item.id === currentTrackId}
+                theme={theme}
+                onPlay={() => onPlayTrack(item, displayed)}
+                onQueueNext={() => onQueueNext(item)}
+                onOpenArtist={onOpenArtist}
+              />
+            ))}
+
+            {!selectedGenre && archiveResults && archiveResults.length < archiveTotal ? (
+              <ActionBtn
+                variant="ghost"
+                label={
+                  archiveLoadingMore
+                    ? (lang === 'fa' ? 'در حال بارگذاری…' : 'Loading…')
+                    : `${lang === 'fa' ? 'نتایج بیشتر' : 'Load more results'} (${num(archiveTotal - archiveResults.length)})`
+                }
+                disabled={archiveLoadingMore}
+                onPress={() => void loadMoreArchiveResults()}
+                style={{ alignSelf: 'center', marginTop: SPACE.sm }}
+              />
+            ) : null}
+
+            {displayed.length === 0 && trimmedQuery.length >= 2 ? (
+              <View style={{ marginTop: SPACE.sm, gap: SPACE.sm }}>
+                <Text style={styles.fallbackTitle}>
+                  {autoSearching
+                    ? (lang === 'fa' ? 'در آرشیو پیدا نشد — در حال جستجوی خودکار در خزنده‌ها…' : 'Not in catalog — searching online crawlers…')
+                    : (lang === 'fa'
+                        ? `یافته‌های آنلاین خزنده برای «${trimmedQuery}» (${num(autoOnlineResults.length)})`
+                        : `Online crawler matches for "${trimmedQuery}" (${num(autoOnlineResults.length)})`)}
+                </Text>
+                {autoSearching ? <ActivityIndicator size="small" color={theme.accent} /> : null}
+                {autoOnlineResults.map((item) => {
+                  const busy = importingId === item.id;
+                  return (
+                    <RowItem
+                      key={`auto-${item.id}`}
+                      uri={item.coverUrl}
+                      title={text(item.title)}
+                      sub={`${text(item.artist)} · ${lang === 'fa' ? 'پخش آنلاین' : 'Online stream'}`}
+                      onPress={() => onPlayTrack(previewTrack(item), [previewTrack(item)])}
+                      trailing={
+                        <RoundBtn
+                          name="cloud-download-outline"
+                          accessibilityLabel={lang === 'fa' ? 'افزودن به کتابخانه' : 'Import track'}
+                          onPress={() => void importDiscoverItem(item)}
+                          disabled={busy}
+                        />
+                      }
+                    />
+                  );
+                })}
+              </View>
+            ) : null}
           </View>
         )}
       </ScrollView>
@@ -801,148 +759,144 @@ export function ExploreScreen({
   );
 }
 
+/** A catalogue result row in the prototype's `.row-item` shape. */
+function TrackRow({
+  item,
+  current,
+  theme,
+  onPlay,
+  onQueueNext,
+}: {
+  item: Track;
+  current: boolean;
+  theme: Theme;
+  onPlay: () => void;
+  onQueueNext: () => void;
+  onOpenArtist?: (artistName: string, artistId?: string | null) => void;
+}) {
+  const { lang, num, text } = useAppLang();
+  const sub = item.albumTitle ? `${text(item.artistName)} · ${text(item.albumTitle)}` : text(item.artistName);
+  return (
+    <RowItem
+      uri={absoluteUrl(item.coverUrl)}
+      title={text(item.title)}
+      sub={sub}
+      onPress={onPlay}
+      accessibilityLabel={`${text(item.title)} — ${text(item.artistName)}`}
+      trailing={
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+          {item.duration ? (
+            <Text style={{ color: current ? theme.accentText : theme.muted, fontSize: 10.5, fontFamily: FONT.medium }}>
+              {num(fmtDuration(item.duration))}
+            </Text>
+          ) : null}
+          <RoundBtn
+            name="add"
+            size={32}
+            iconSize={16}
+            accessibilityLabel={lang === 'fa' ? 'افزودن به صف' : 'Play next'}
+            onPress={onQueueNext}
+          />
+        </View>
+      }
+    />
+  );
+}
+
 const createStyles = (theme: Theme) => StyleSheet.create({
   scroll: { flex: 1 },
-  // The mini player floats over this list and the tab bar sits under it, so the
-  // content reserves both layers' height plus a breathing gap — the last row is
-  // never clipped under the player.
   content: {
     paddingHorizontal: GUTTER,
     paddingTop: safeTopInset(SPACE.sm),
     paddingBottom: safeBottomInset(148),
     gap: 14,
   },
-  modeRow: { gap: SPACE.sm, flexDirection: 'row' as const },
-  kindRow: { gap: SPACE.sm },
-  modePill: {
+  seg: {
+    flexDirection: 'row',
+    padding: 4,
+    gap: 3,
+    borderRadius: 999,
+    backgroundColor: theme.card,
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  segBtn: {
     flex: 1,
-    alignItems: 'stretch',
-    borderRadius: RADIUS.pill,
-    backgroundColor: theme.card,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  modePillActive: { backgroundColor: theme.accent, borderColor: theme.accent },
-  modePillInner: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: SPACE.md,
-    paddingVertical: SPACE.sm,
-    minHeight: 48,
-  },
-  modePillMinHeight: { minHeight: 40 },
-  modeText: { color: theme.muted },
-  modeTextActive: { color: theme.onAccent, fontFamily: FONT.bold },
-  searchGoBtn: {
-    backgroundColor: theme.accent,
-    paddingHorizontal: SPACE.md,
-    borderRadius: RADIUS.sm,
-    minHeight: 48,
+    minHeight: 38,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  searchGoText: { color: theme.onAccent, fontFamily: FONT.bold },
-  historyChip: {
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: SPACE.md,
-    minHeight: 48,
-    paddingVertical: SPACE.xs,
-    borderRadius: RADIUS.pill,
-    backgroundColor: theme.card,
-    borderWidth: 1,
-    borderColor: theme.border,
-  },
-  historyText: { color: theme.muted },
-  statusMsg: { color: theme.accent, fontFamily: FONT.semi },
+  segText: { fontFamily: FONT.bold, fontSize: 11.5 },
   searchWrap: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACE.sm,
+    gap: 9,
+    minHeight: 46,
+    paddingHorizontal: 13,
+    borderRadius: 12,
     backgroundColor: theme.card,
     borderWidth: 1,
     borderColor: theme.border,
-    borderRadius: 12,
-    paddingHorizontal: 13,
-    minHeight: 44,
   },
   searchInput: {
     flex: 1,
     minHeight: 44,
+    paddingVertical: 0,
     color: theme.fg,
     fontFamily: FONT.regular,
     fontSize: 12.5,
   },
-  aiBox: {
-    gap: SPACE.sm,
-    alignItems: 'center',
-  },
-  aiInputWrap: {
-    flex: 1,
-    minHeight: 48,
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: theme.surfaceElevated,
-    borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: RADIUS.lg,
-    paddingHorizontal: SPACE.md,
-  },
-  aiInput: {
-    flex: 1,
-    paddingVertical: 0,
-    color: theme.fg,
-    fontFamily: FONT.regular,
-    fontSize: 13,
-  },
-  aiBtn: {
+  searchGoBtn: {
     backgroundColor: theme.accent,
-    borderRadius: RADIUS.lg,
-    paddingHorizontal: SPACE.xl,
-    minHeight: 48,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    minHeight: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  aiBtnText: { color: theme.onAccent, fontFamily: FONT.bold },
-  section: { gap: SPACE.md },
-  genreGrid: {
-    flexWrap: 'wrap',
-    gap: SPACE.sm,
+  searchGoText: { color: theme.onAccent, fontFamily: FONT.bold, fontSize: 11 },
+  stackSm: { gap: 8 },
+  statusMsg: { color: theme.accentText, fontFamily: FONT.semi, fontSize: 11.5 },
+  aiBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: theme.border,
+    backgroundColor: theme.card,
+    padding: 12,
+    gap: 8,
   },
-  genreCard: {
-    width: '48.5%',
+  aiHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  aiLabel: { color: theme.fg, fontFamily: FONT.bold, fontSize: 12 },
+  aiRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  aiInput: {
+    flex: 1,
+    minHeight: 40,
+    paddingHorizontal: 11,
+    borderRadius: 12,
+    backgroundColor: theme.surfaceElevated,
+    color: theme.fg,
+    fontFamily: FONT.regular,
+    fontSize: 12,
+  },
+  section: { gap: 4 },
+  genreGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  genreTileWrap: { width: '48.6%' },
+  genreTile: {
     minHeight: 64,
     borderRadius: 13,
     borderWidth: 1,
-    paddingVertical: 11,
+    borderColor: theme.border,
     paddingHorizontal: 12,
-    gap: 3,
+    paddingBottom: 11,
     justifyContent: 'flex-end',
+    overflow: 'hidden',
   },
-  genreDot: { width: 10, height: 10, borderRadius: 5 },
-  trackRow: {
-    alignItems: 'center',
-    gap: SPACE.sm,
-    paddingVertical: SPACE.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.border,
-    borderRadius: RADIUS.sm,
+  genreTileText: {
+    color: theme.onOverlay,
+    fontFamily: FONT.black,
+    fontSize: 12.5,
+    textAlign: 'left',
   },
-  trackRowActive: {
-    backgroundColor: theme.accentSoft,
-  },
-  rowMain: {
-    flex: 1,
-    minWidth: 0,
-    borderRadius: RADIUS.sm,
-  },
-  rowMainInner: {
-    flex: 1,
-    alignItems: 'center',
-    gap: SPACE.md,
-    paddingVertical: SPACE.xs,
-    minHeight: 48,
-  },
-  meta: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
-  artist: { color: theme.muted },
+  fallbackTitle: { color: theme.fg, fontFamily: FONT.semi, fontSize: 13, textAlign: 'left' },
 });

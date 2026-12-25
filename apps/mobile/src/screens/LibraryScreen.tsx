@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '../ui/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { EngineTrack, Track } from '@kanzhe/core';
@@ -11,22 +11,25 @@ import {
   shareDirectDownload,
   type DirectDownloadEntry,
 } from '../direct-downloads';
-import { useAppLang } from '../i18n';
+import { inputTextStyle, useAppLang } from '../i18n';
 import { OfflinePanel } from '../OfflinePanel';
 import { getAppSettings } from '../settings-store';
-import { TOUCH_TARGET, useAppTheme, type Theme } from '../theme';
+import { useAppTheme, type Theme } from '../theme';
+import { EmptyState, Skeleton } from '../ui';
 import {
-  Badge,
-  EmptyState,
-  PressableScale,
-  Skeleton,
-  typeStyle,
-} from '../ui';
-import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeTopInset } from '../ui/tokens';
+  ActionBtn,
+  Pill,
+  PLItem,
+  RoundBtn,
+  RowItem,
+  ScreenHead,
+  SecRow,
+} from '../ui/proto';
+import { FONT, GUTTER, SPACE, safeBottomInset, safeTopInset } from '../ui/tokens';
 import type { LocalPin, Playlist } from '../types';
 import type { QueuedAction, ReplayConflict } from '../../offline-actions';
 
-export type LibrarySubTab = 'playlists' | 'albums' | 'likes' | 'offline' | 'downloads' | 'queue';
+export type LibrarySubTab = 'playlists' | 'albums' | 'likes' | 'offline';
 
 type LibraryAlbum = { albumTitle: string; artistName: string; coverUrl: string | null; trackCount: number };
 
@@ -35,10 +38,132 @@ type LibraryRow =
   | { kind: 'playlist'; key: string; playlist: Playlist }
   | { kind: 'liked'; key: string; track: Track }
   | { kind: 'pin'; key: string; track: Track }
-  | { kind: 'download'; key: string; file: DirectDownloadEntry }
-  | { kind: 'queue'; key: string; item: EngineTrack; index: number };
+  | { kind: 'download'; key: string; file: DirectDownloadEntry };
 
-const RowSeparator = () => <View style={{ height: SPACE.sm }} />;
+const RowSeparator = () => <View style={{ height: 2 }} />;
+
+/** «هم‌نشین وب» library: four segmented panels (saved, albums, playlists, offline). */
+const createStyles = (theme: Theme) =>
+  StyleSheet.create({
+    scroll: { flex: 1, backgroundColor: theme.bg },
+    content: {
+      paddingHorizontal: GUTTER,
+      paddingTop: safeTopInset(SPACE.sm),
+      paddingBottom: safeBottomInset(148),
+      gap: 12,
+    },
+    header: { gap: 12 },
+    seg: {
+      flexDirection: 'row',
+      padding: 4,
+      gap: 3,
+      borderRadius: 999,
+      backgroundColor: theme.card,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    segBtn: {
+      flex: 1,
+      minHeight: 38,
+      borderRadius: 999,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    segText: { fontFamily: FONT.bold, fontSize: 11.5 },
+    offlineBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: theme.accentSoft,
+      paddingVertical: 8,
+      paddingHorizontal: 12,
+      borderRadius: 12,
+    },
+    offlineText: { fontFamily: FONT.semi, fontSize: 11, color: theme.accentText },
+    panel: { gap: 12 },
+    likedTile: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 11,
+      padding: 11,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: theme.border,
+      overflow: 'hidden',
+    },
+    likedIcon: {
+      width: 46,
+      height: 46,
+      borderRadius: 11,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.accent,
+    },
+    likedTitle: { fontFamily: FONT.black, fontSize: 13, lineHeight: 19, color: theme.fg },
+    likedSub: { fontFamily: FONT.regular, fontSize: 10.5, lineHeight: 16, color: theme.muted },
+    playBadge: {
+      width: 32,
+      height: 32,
+      borderRadius: 999,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.fg,
+    },
+    albumGrid: { flexDirection: 'row', gap: 10 },
+    albumCard: { gap: 6, minWidth: 0 },
+    albumCoverWrap: {
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: theme.border,
+      overflow: 'hidden',
+    },
+    albumTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    albumTitle: { flex: 1, fontFamily: FONT.bold, fontSize: 12, lineHeight: 18, color: theme.fg },
+    albumMeta: { fontFamily: FONT.regular, fontSize: 10.5, lineHeight: 16, color: theme.muted },
+    plList: { gap: 8 },
+    plCover: {
+      width: 46,
+      height: 46,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.surfaceElevated,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    createBox: { gap: 8, marginTop: 2 },
+    field: {
+      flex: 1,
+      minHeight: 44,
+      backgroundColor: theme.card,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      color: theme.fg,
+      fontFamily: FONT.regular,
+      fontSize: 12,
+    },
+    fieldRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+    toolsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    storageCard: {
+      gap: 10,
+      padding: 14,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.card,
+    },
+    storageBig: { fontFamily: FONT.black, fontSize: 18, lineHeight: 24, color: theme.fg },
+    storageSub: { fontFamily: FONT.regular, fontSize: 10.5, lineHeight: 16, color: theme.muted },
+    barTrack: { height: 6, borderRadius: 999, backgroundColor: theme.surfaceElevated, overflow: 'hidden' },
+    barFill: { height: 6, borderRadius: 999, backgroundColor: theme.accent },
+    storageFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+    storageCount: { fontFamily: FONT.regular, fontSize: 10.5, color: theme.muted },
+    actionBtn: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
+    skeletonRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    sectionWrap: { gap: 4 },
+  });
 
 export interface LibraryScreenProps {
   playlists: Playlist[];
@@ -71,173 +196,9 @@ export interface LibraryScreenProps {
   onCreatePlaylist?: (name: string) => Promise<boolean>;
   onImportPlaylistUrl?: (url: string) => Promise<boolean>;
   onDownloadPlaylist?: (playlist: Playlist) => void;
+  onOpenSearch?: () => void;
+  onOpenSettings?: () => void;
 }
-
-/** Editorial Utility shared vocabulary for this screen (48px art, hairline rows). */
-const ART = 48;
-const createStyles = (theme: Theme) =>
-  StyleSheet.create({
-    scroll: { flex: 1, backgroundColor: theme.bg },
-    content: {
-      paddingHorizontal: GUTTER,
-      paddingTop: safeTopInset(SPACE.md),
-      paddingBottom: SPACE.xxl,
-    },
-    header: { gap: SPACE.md, marginBottom: SPACE.md },
-    wash: { position: 'absolute', top: 0, left: 0, right: 0, height: 220 },
-    titleRow: { alignItems: 'center', gap: SPACE.sm },
-    heading: { color: theme.fg, fontSize: 20, fontFamily: FONT.black, lineHeight: 26 },
-    headingSub: { color: theme.muted, fontSize: 11, fontFamily: FONT.regular, marginTop: 1 },
-    libTabs: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      padding: 4,
-      borderRadius: 13,
-      backgroundColor: theme.card,
-      borderWidth: 1,
-      borderColor: theme.border,
-    },
-    libTab: {
-      minHeight: 36,
-      justifyContent: 'center',
-      alignItems: 'center',
-      paddingHorizontal: 12,
-      borderRadius: 10,
-    },
-    libTabText: {
-      fontSize: 11.5,
-      fontFamily: FONT.semi,
-    },
-    listCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      minHeight: 60,
-      paddingVertical: 8,
-      paddingHorizontal: 10,
-      borderRadius: 13,
-      backgroundColor: theme.card,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.border,
-    },
-    filterBar: { gap: SPACE.xs },
-    filterHint: { ...typeStyle(TYPE.caption), color: theme.muted },
-    offlineBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: SPACE.sm,
-      backgroundColor: theme.accentSoft,
-      padding: SPACE.sm,
-      borderRadius: RADIUS.sm,
-    },
-    offlineText: { ...typeStyle(TYPE.micro), color: theme.accent },
-    group: { gap: SPACE.sm },
-    row: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: SPACE.md,
-      minHeight: TOUCH_TARGET,
-      paddingVertical: SPACE.md,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: theme.border,
-    },
-    rowBox: {
-      borderRadius: RADIUS.md,
-      backgroundColor: theme.card,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.border,
-      padding: SPACE.sm,
-    },
-    rowActive: {
-      backgroundColor: theme.surfaceElevated,
-      borderColor: theme.accent,
-    },
-    artFallback: {
-      width: ART,
-      height: ART,
-      borderRadius: RADIUS.sm,
-      backgroundColor: theme.surfaceElevated,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: theme.border,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    rowBody: { flex: 1, minWidth: 0, gap: SPACE.xxs },
-    rowTitle: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
-    rowSub: { ...typeStyle(TYPE.caption), color: theme.muted },
-    rowMeta: { ...typeStyle(TYPE.mono), color: theme.muted },
-    actionBtn: {
-      width: 44,
-      height: 44,
-      borderRadius: RADIUS.pill,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    albumGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.sm },
-    albumTile: { gap: SPACE.xs },
-    albumTitle: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
-    albumMeta: { ...typeStyle(TYPE.caption), color: theme.muted },
-    field: {
-      flex: 1,
-      backgroundColor: theme.card,
-      borderWidth: 1,
-      borderColor: theme.border,
-      borderRadius: RADIUS.sm,
-      paddingHorizontal: SPACE.md,
-      paddingVertical: SPACE.sm,
-      color: theme.fg,
-      ...typeStyle(TYPE.body),
-    },
-    accentBtn: {
-      minHeight: TOUCH_TARGET,
-      justifyContent: 'center',
-      alignItems: 'center',
-      backgroundColor: theme.accent,
-      borderRadius: RADIUS.sm,
-      paddingHorizontal: SPACE.lg,
-      paddingVertical: SPACE.sm,
-    },
-    accentBtnText: { ...typeStyle(TYPE.bodyStrong), color: theme.onAccent },
-    outlineAccentBtn: {
-      minHeight: TOUCH_TARGET,
-      justifyContent: 'center',
-      alignItems: 'center',
-      backgroundColor: theme.card,
-      borderWidth: 1,
-      borderColor: theme.accent,
-      borderRadius: RADIUS.sm,
-      paddingHorizontal: SPACE.md,
-      paddingVertical: SPACE.sm,
-    },
-    outlineAccentText: { ...typeStyle(TYPE.bodyStrong), color: theme.accent },
-    outlineDangerBtn: {
-      minHeight: 40,
-      justifyContent: 'center',
-      alignItems: 'center',
-      borderRadius: RADIUS.pill,
-      borderWidth: 1,
-      borderColor: theme.danger,
-      paddingHorizontal: SPACE.md,
-      paddingVertical: SPACE.xs,
-    },
-    outlineDangerText: { ...typeStyle(TYPE.micro), color: theme.danger },
-    metaRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: SPACE.sm,
-    },
-    collage: {
-      width: ART,
-      height: ART,
-      borderRadius: RADIUS.sm,
-      overflow: 'hidden',
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-    },
-    queueNow: { width: ART, alignItems: 'center' },
-  });
 
 export function LibraryScreen({
   playlists,
@@ -247,8 +208,6 @@ export function LibraryScreen({
   likedSnapshot,
   tracks,
   pins,
-  queue,
-  queueIndex,
   trackById,
   pending,
   conflicts,
@@ -256,7 +215,6 @@ export function LibraryScreen({
   onPlayPlaylist,
   onPlayTrack,
   onQueueTrack,
-  onPlayQueueIndex,
   onTogglePin,
   onReplayDeferred,
   onRetryConflict,
@@ -268,11 +226,13 @@ export function LibraryScreen({
   onCreatePlaylist,
   onImportPlaylistUrl,
   onDownloadPlaylist,
+  onOpenSearch,
+  onOpenSettings,
 }: LibraryScreenProps) {
-  const { lang, rowDir, alignStart, m, num, text } = useAppLang();
+  const { lang, isRTL, alignStart, m, num, text } = useAppLang();
   const { theme } = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const [sub, setSub] = useState<LibrarySubTab>('playlists');
+  const [sub, setSub] = useState<LibrarySubTab>('likes');
   /** Album shelf: the API groups tracks by album title, so this is the whole archive. */
   const [albums, setAlbums] = useState<LibraryAlbum[]>([]);
   /** Server-side count: the page holds 60, the archive holds hundreds. */
@@ -281,8 +241,10 @@ export function LibraryScreen({
   const [albumsLoadingMore, setAlbumsLoadingMore] = useState(false);
   const [albumBusyKey, setAlbumBusyKey] = useState<string | null>(null);
   const { width: winWidth } = useWindowDimensions();
-  const albumTile = Math.floor((winWidth - GUTTER * 2 - SPACE.md) / 2);
+  const albumTile = Math.floor((winWidth - GUTTER * 2 - 10) / 2);
   const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [blendTarget, setBlendTarget] = useState('');
   const [showBlendInput, setShowBlendInput] = useState(false);
   const [importUrl, setImportUrl] = useState('');
@@ -350,7 +312,7 @@ export function LibraryScreen({
   }, []);
 
   useEffect(() => {
-    if (sub === 'downloads') {
+    if (sub === 'offline') {
       void listDirectDownloads().then(setDirectFiles);
     }
     if (sub === 'albums' && albums.length === 0) {
@@ -419,8 +381,6 @@ export function LibraryScreen({
     { key: 'albums', label: lang === 'fa' ? 'آلبوم‌ها' : 'Albums' },
     { key: 'playlists', label: lang === 'fa' ? 'پلی‌لیست‌ها' : 'Playlists' },
     { key: 'offline', label: lang === 'fa' ? 'آفلاین' : 'Offline' },
-    { key: 'downloads', label: lang === 'fa' ? 'دانلودها' : 'Downloads' },
-    { key: 'queue', label: lang === 'fa' ? 'صف پخش' : 'Queue' },
   ];
 
   const offlineOnly = getAppSettings().offlineOnly;
@@ -437,62 +397,65 @@ export function LibraryScreen({
   } else if (sub === 'likes') {
     for (const t of likedTracks) rows.push({ kind: 'liked', key: t.id, track: t });
   } else if (sub === 'offline') {
-    for (const t of pinnedTracks) rows.push({ kind: 'pin', key: t.id, track: t });
-  } else if (sub === 'downloads') {
+    for (const t of pinnedTracks) rows.push({ kind: 'pin', key: `pin-${t.id}`, track: t });
     for (const f of directFiles) rows.push({ kind: 'download', key: f.uri, file: f });
-  } else if (sub === 'queue') {
-    for (let idx = 0; idx < queue.length; idx += 1) {
-      rows.push({ kind: 'queue', key: `${queue[idx]!.id}-${idx}`, item: queue[idx]!, index: idx });
-    }
   }
 
-  const hasHeaderControls =
-    (sub === 'playlists' && (
-      Boolean(onCreatePlaylist) || Boolean(onImportPlaylistUrl) || Boolean(onCreateBlend) || (curated?.length ?? 0) > 0
-    )) ||
-    (sub === 'offline' && (pending.length > 0 || conflicts.length > 0 || deferredCount > 0)) ||
-    (sub === 'downloads' && directFiles.length > 0);
+  const offlineBytes = directFiles.reduce((acc, f) => acc + f.sizeBytes, 0);
+  const offlineMb = offlineBytes / (1024 * 1024);
+  const storagePct = Math.min(100, (offlineMb / 4096) * 100);
 
-  const renderItem = ({ item }: { item: LibraryRow }) => {
+  const renderItem = ({ item, index }: { item: LibraryRow; index: number }) => {
     switch (item.kind) {
       case 'albumRow':
         return (
-          <View style={[styles.albumGrid, { flexDirection: rowDir }]}>
+          <View style={[styles.albumGrid, index > 0 && { marginTop: 4 }]}>
             {item.albums.map((a) => (
-              <PressableScale
+              <Pressable
                 key={`${a.artistName}|${a.albumTitle}`}
                 onPress={() => onOpenAlbum?.(a.artistName, a.albumTitle)}
-                style={[styles.albumTile, { width: albumTile }]}
+                style={({ pressed }) => [styles.albumCard, { width: albumTile, opacity: pressed ? 0.8 : 1 }]}
+                accessibilityRole="button"
                 accessibilityLabel={`${text(a.albumTitle)} — ${text(a.artistName)}`}
               >
-                <CoverArt uri={a.coverUrl ? absoluteUrl(a.coverUrl) : undefined} size={albumTile} radius={RADIUS.sm} />
-                <Text numberOfLines={1} style={[styles.albumTitle, { textAlign: alignStart }]}>
-                  {text(a.albumTitle)}
-                </Text>
-                <Text numberOfLines={1} style={[styles.albumMeta, { textAlign: alignStart }]}>
-                  {text(a.artistName)} · {num(a.trackCount)}
-                </Text>
-                <View style={{ flexDirection: rowDir, gap: SPACE.sm, alignItems: 'center' }}>
+                <View style={styles.albumCoverWrap}>
+                  <CoverArt uri={a.coverUrl ? absoluteUrl(a.coverUrl) : undefined} size={albumTile} radius={12} />
+                </View>
+                <View style={styles.albumTitleRow}>
+                  <Text numberOfLines={1} style={[styles.albumTitle, { textAlign: alignStart }]}>
+                    {text(a.albumTitle)}
+                  </Text>
                   <Pressable
                     onPress={(e) => { e.stopPropagation(); void playAlbum(a); }}
+                    hitSlop={10}
                     accessibilityRole="button"
                     accessibilityLabel={`${lang === 'fa' ? 'پخش آلبوم' : 'Play album'}: ${text(a.albumTitle)}`}
-                    hitSlop={8}
                   >
-                    <Ionicons name="play-circle" size={26} color={theme.accent} />
+                    <Ionicons
+                      name={albumBusyKey === `${a.artistName}|${a.albumTitle}` ? 'hourglass-outline' : 'play-circle'}
+                      size={22}
+                      color={theme.accent}
+                    />
                   </Pressable>
-                  {onQueueTrack && (
-                    <Pressable
-                      onPress={(e) => { e.stopPropagation(); void queueAlbum(a); }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${lang === 'fa' ? 'افزودن آلبوم به صف' : 'Queue album'}: ${text(a.albumTitle)}`}
-                      hitSlop={8}
-                    >
-                      <Ionicons name="add-circle-outline" size={24} color={theme.muted} />
-                    </Pressable>
-                  )}
                 </View>
-              </PressableScale>
+                <Text numberOfLines={1} style={[styles.albumMeta, { textAlign: alignStart }]}>
+                  {text(a.artistName)} · {num(a.trackCount)} {lang === 'fa' ? 'قطعه' : 'tracks'}
+                </Text>
+                {onQueueTrack ? (
+                  <Pressable
+                    onPress={(e) => { e.stopPropagation(); void queueAlbum(a); }}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${lang === 'fa' ? 'افزودن آلبوم به صف' : 'Queue album'}: ${text(a.albumTitle)}`}
+                    style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 3, minHeight: 30 }}
+                  >
+                    <Ionicons name="add-circle-outline" size={15} color={theme.muted} />
+                    <Text style={{ color: theme.muted, fontFamily: FONT.regular, fontSize: 10 }}>
+                      {lang === 'fa' ? 'به صف' : 'Queue'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </Pressable>
             ))}
           </View>
         );
@@ -502,64 +465,48 @@ export function LibraryScreen({
           .map((id: string) => trackById.get(id)?.coverUrl)
           .filter((u: string | undefined): u is string => Boolean(u))
           .slice(0, 4);
+        const coverUri =
+          collageUris.length >= 1 ? absoluteUrl(collageUris[0]!) : undefined;
+        const count = p.trackIds?.length ?? 0;
         return (
-          <PressableScale
+          <PLItem
+            uri={coverUri}
+            title={text(p.name)}
+            sub={`${m.playlistTag}${count > 0 ? ` · ${num(count)} ${lang === 'fa' ? 'قطعه' : 'tracks'}` : ''}`}
             onPress={() => onPlayPlaylist(p)}
-            accessibilityLabel={`${text(p.name)} — Play`}
-          >
-            <View style={[styles.listCard, { flexDirection: rowDir }]}>
-              {collageUris.length >= 4 ? (
-                <View style={styles.collage}>
-                  {collageUris.map((u: string, idx: number) => (
-                    <CoverArt key={idx} uri={absoluteUrl(u)} size={ART / 2} radius={0} />
-                  ))}
-                </View>
-              ) : collageUris[0] ? (
-                <CoverArt uri={absoluteUrl(collageUris[0])} size={ART} radius={RADIUS.sm} />
-              ) : (
-                <View style={styles.artFallback}>
-                  <Ionicons name="musical-notes" size={20} color={theme.accent} />
-                </View>
-              )}
-              <View style={styles.rowBody}>
-                <Text numberOfLines={1} style={[styles.rowTitle, { textAlign: alignStart }]}>{text(p.name)}</Text>
-                <Text style={[styles.rowSub, { textAlign: alignStart }]}>{m.playlistTag}</Text>
+            accessibilityLabel={`${text(p.name)} — ${lang === 'fa' ? 'پخش' : 'Play'}`}
+            trailing={
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                {onDownloadPlaylist ? (
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      onDownloadPlaylist(p);
+                    }}
+                    hitSlop={8}
+                    style={styles.actionBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${text(p.name)} — ${lang === 'fa' ? 'دانلود' : 'Download'}`}
+                  >
+                    <Ionicons name="cloud-download-outline" size={18} color={theme.muted} />
+                  </Pressable>
+                ) : null}
+                <Ionicons name={isRTL ? 'chevron-back' : 'chevron-forward'} size={15} color={theme.muted} />
               </View>
-              {onDownloadPlaylist && (
-                <Pressable
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    onDownloadPlaylist(p);
-                  }}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  style={styles.actionBtn}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${text(p.name)} — ${lang === 'fa' ? 'دانلود' : 'Download'}`}
-                >
-                  <Ionicons name="cloud-download-outline" size={20} color={theme.muted} />
-                </Pressable>
-              )}
-              <View style={styles.actionBtn}>
-                <Ionicons name="play-circle" size={26} color={theme.accent} />
-              </View>
-            </View>
-          </PressableScale>
+            }
+          />
         );
       }
       case 'liked': {
         const t = item.track;
-        const cover = absoluteUrl(t.coverUrl);
         return (
-          <PressableScale
+          <RowItem
+            uri={absoluteUrl(t.coverUrl)}
+            title={text(t.title)}
+            sub={text(t.artistName)}
             onPress={() => onPlayTrack(t, likedTracks)}
             accessibilityLabel={`${text(t.title)} — ${text(t.artistName)}`}
-          >
-            <View style={[styles.listCard, { flexDirection: rowDir }]}>
-              <CoverArt uri={cover} size={ART} radius={RADIUS.sm} />
-              <View style={styles.rowBody}>
-                <Text numberOfLines={1} style={[styles.rowTitle, { textAlign: alignStart }]}>{text(t.title)}</Text>
-                <Text numberOfLines={1} style={[styles.rowSub, { textAlign: alignStart }]}>{text(t.artistName)}</Text>
-              </View>
+            trailing={
               <Pressable
                 onPress={() => onTogglePin(t)}
                 style={styles.actionBtn}
@@ -570,27 +517,23 @@ export function LibraryScreen({
                 <Ionicons
                   name={pinIds.has(t.id) ? 'cloud-done' : 'cloud-download-outline'}
                   size={18}
-                  color={pinIds.has(t.id) ? theme.accent : theme.muted}
+                  color={pinIds.has(t.id) ? theme.accentText : theme.muted}
                 />
               </Pressable>
-            </View>
-          </PressableScale>
+            }
+          />
         );
       }
       case 'pin': {
         const t = item.track;
-        const cover = absoluteUrl(t.coverUrl);
         return (
-          <PressableScale
+          <RowItem
+            uri={absoluteUrl(t.coverUrl)}
+            title={text(t.title)}
+            sub={text(t.artistName)}
             onPress={() => onPlayTrack(t, pinnedTracks)}
             accessibilityLabel={`${text(t.title)} — ${text(t.artistName)}`}
-          >
-            <View style={[styles.listCard, { flexDirection: rowDir }]}>
-              <CoverArt uri={cover} size={ART} radius={RADIUS.sm} />
-              <View style={styles.rowBody}>
-                <Text numberOfLines={1} style={[styles.rowTitle, { textAlign: alignStart }]}>{text(t.title)}</Text>
-                <Text numberOfLines={1} style={[styles.rowSub, { textAlign: alignStart }]}>{text(t.artistName)}</Text>
-              </View>
+            trailing={
               <Pressable
                 onPress={() => onTogglePin(t)}
                 style={styles.actionBtn}
@@ -599,8 +542,8 @@ export function LibraryScreen({
               >
                 <Ionicons name="trash-outline" size={18} color={theme.danger} />
               </Pressable>
-            </View>
-          </PressableScale>
+            }
+          />
         );
       }
       case 'download': {
@@ -618,75 +561,35 @@ export function LibraryScreen({
           hasMeasuredStream: true,
         };
         return (
-          <PressableScale
+          <RowItem
+            uri={undefined}
+            title={f.filename}
+            sub={`${num((f.sizeBytes / (1024 * 1024)).toFixed(1))} ${lang === 'fa' ? 'مگابایت' : 'MB'}`}
             onPress={() => onPlayTrack(offlineTrack, [offlineTrack])}
             accessibilityLabel={f.filename}
-          >
-            <View style={[styles.listCard, { flexDirection: rowDir }]}>
-              <View style={styles.artFallback}>
-                <Ionicons name="document-text-outline" size={20} color={theme.accent} />
-              </View>
-              <View style={styles.rowBody}>
-                <Text numberOfLines={1} style={[styles.rowTitle, { textAlign: alignStart }]}>{f.filename}</Text>
-                <Text style={[styles.rowSub, { textAlign: alignStart }]}>
-                  {num((f.sizeBytes / (1024 * 1024)).toFixed(1))} {lang === 'fa' ? 'مگابایت' : 'MB'}
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => void shareDirectDownload(f.uri, f.filename)}
-                style={styles.actionBtn}
-                accessibilityRole="button"
-                accessibilityLabel={`${f.filename} — ${lang === 'fa' ? 'اشتراک' : 'Share'}`}
-              >
-                <Ionicons name="share-outline" size={18} color={theme.accent} />
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  void deleteDirectDownload(f.uri).then(() => listDirectDownloads().then(setDirectFiles));
-                }}
-                style={styles.actionBtn}
-                accessibilityRole="button"
-                accessibilityLabel={`${f.filename} — ${lang === 'fa' ? 'حذف' : 'Delete'}`}
-              >
-                <Ionicons name="trash-outline" size={18} color={theme.danger} />
-              </Pressable>
-            </View>
-          </PressableScale>
-        );
-      }
-      case 'queue': {
-        const { item: queueItem, index } = item;
-        const full = trackById.get(queueItem.id);
-        const cover = full?.coverUrl ? absoluteUrl(full.coverUrl) : undefined;
-        const active = index === queueIndex;
-        return (
-          <PressableScale
-            onPress={() => onPlayQueueIndex(index)}
-            accessibilityLabel={`${text(full?.title ?? queueItem.id)} — Play`}
-            accessibilityState={{ selected: active }}
-          >
-            <View style={[styles.listCard, { flexDirection: rowDir }, active && styles.rowActive]}>
-              <CoverArt uri={cover} size={ART} radius={RADIUS.sm} />
-              <View style={styles.rowBody}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.rowTitle, { textAlign: alignStart, color: active ? theme.accent : theme.fg }]}
+            trailing={
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Pressable
+                  onPress={() => void shareDirectDownload(f.uri, f.filename)}
+                  style={styles.actionBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${f.filename} — ${lang === 'fa' ? 'اشتراک' : 'Share'}`}
                 >
-                  {text(full?.title ?? queueItem.id)}
-                </Text>
-                <Text numberOfLines={1} style={[styles.rowSub, { textAlign: alignStart }]}>
-                  {text(full?.artistName ?? '')}
-                </Text>
+                  <Ionicons name="share-outline" size={18} color={theme.accentText} />
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    void deleteDirectDownload(f.uri).then(() => listDirectDownloads().then(setDirectFiles));
+                  }}
+                  style={styles.actionBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${f.filename} — ${lang === 'fa' ? 'حذف' : 'Delete'}`}
+                >
+                  <Ionicons name="trash-outline" size={18} color={theme.danger} />
+                </Pressable>
               </View>
-              {active ? (
-                <View style={styles.queueNow}>
-                  <Ionicons name="volume-high" size={20} color={theme.accent} />
-                </View>
-              ) : (
-                <Text style={[styles.rowMeta, { textAlign: alignStart }]}>{num(index + 1)}</Text>
-              )}
-            </View>
-          </PressableScale>
+            }
+          />
         );
       }
       default:
@@ -694,241 +597,354 @@ export function LibraryScreen({
     }
   };
 
-  const listHeader = (
-    <View>
+  const likedTile = (
+    <Pressable
+      onPress={() => {
+        if (likedTracks.length > 0) onPlayTrack(likedTracks[0]!, likedTracks);
+      }}
+      disabled={likedTracks.length === 0}
+      accessibilityRole="button"
+      accessibilityLabel={lang === 'fa' ? 'پخش آهنگ‌های پسندیده' : 'Play liked songs'}
+      style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+    >
       <LinearGradient
-        pointerEvents="none"
-        colors={[theme.accentSoft, 'transparent']}
-        style={styles.wash}
-      />
-      <View style={[styles.header, hasHeaderControls && { marginBottom: SPACE.sm }]}>
-        <View style={[styles.titleRow, { flexDirection: rowDir, alignItems: 'flex-start' }]}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={[styles.heading, { textAlign: alignStart }]}>{m.libraryHeading}</Text>
-            <Text style={[styles.headingSub, { textAlign: alignStart }]}>{m.librarySub}</Text>
-          </View>
-          {offlineOnly ? <Badge label={lang === 'fa' ? 'فقط آفلاین' : 'Offline only'} /> : null}
+        colors={[`${theme.accent}40`, theme.card]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 0.75, y: 1 }}
+        style={styles.likedTile}
+      >
+        <View style={styles.likedIcon}>
+          <Ionicons name="heart" size={20} color={theme.onAccent} />
         </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[styles.likedTitle, { textAlign: alignStart }]} numberOfLines={1}>
+            {lang === 'fa' ? 'آهنگ‌های پسندیده' : 'Liked songs'}
+          </Text>
+          <Text style={[styles.likedSub, { textAlign: alignStart }]} numberOfLines={1}>
+            {num(likedTracks.length)} {lang === 'fa' ? 'آهنگ · همیشه همراهت' : 'songs · always with you'}
+          </Text>
+        </View>
+        <View style={styles.playBadge}>
+          <Ionicons name="play" size={13} color={theme.bg} />
+        </View>
+      </LinearGradient>
+    </Pressable>
+  );
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.libTabs, { flexGrow: 1 }]}>
-          {libTabs.map((t) => {
-            const on = sub === t.key;
-            return (
-              <Pressable
-                key={t.key}
-                onPress={() => setSub(t.key)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: on }}
-                style={[styles.libTab, on && { backgroundColor: theme.surfaceElevated }]}
-              >
-                <Text style={[styles.libTabText, { color: on ? theme.fg : theme.muted }]}>{t.label}</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+  const listHeader = (
+    <View style={styles.header}>
+      <ScreenHead
+        title={m.libraryHeading}
+        sub={m.librarySub}
+        actions={
+          <>
+            {onOpenSearch ? (
+              <RoundBtn
+                name="search-outline"
+                onPress={onOpenSearch}
+                accessibilityLabel={lang === 'fa' ? 'جستجو' : 'Search'}
+              />
+            ) : null}
+            {onOpenSettings ? (
+              <RoundBtn
+                name="settings-outline"
+                onPress={onOpenSettings}
+                accessibilityLabel={lang === 'fa' ? 'تنظیمات' : 'Settings'}
+              />
+            ) : null}
+          </>
+        }
+      />
 
-        {offlineOnly && (
-          <View style={[styles.offlineBanner, { flexDirection: rowDir }]}>
-            <Ionicons name="cloud-offline-outline" size={16} color={theme.accent} />
+      <View style={styles.seg} accessibilityRole="tablist">
+        {libTabs.map((t) => {
+          const on = sub === t.key;
+          return (
+            <Pressable
+              key={t.key}
+              onPress={() => setSub(t.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+              style={[styles.segBtn, on && { backgroundColor: theme.surfaceElevated }]}
+            >
+              <Text style={[styles.segText, { color: on ? theme.fg : theme.muted }]}>{t.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {offlineOnly ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Pill label={lang === 'fa' ? 'فقط آفلاین' : 'Offline only'} icon="cloud-offline-outline" />
+          <View style={styles.offlineBanner}>
+            <Ionicons name="cloud-offline-outline" size={15} color={theme.accentText} />
             <Text style={[styles.offlineText, { textAlign: alignStart }]}>
               {lang === 'fa' ? 'حالت فقط آفلاین فعال است' : 'Offline-Only Mode is active'}
             </Text>
           </View>
-        )}
+        </View>
+      ) : null}
 
-        {hasHeaderControls && (
-          <View style={styles.group}>
-            {sub === 'playlists' && (
-              <>
-                {onCreatePlaylist && (
-                  <View style={{ flexDirection: rowDir, gap: SPACE.sm, alignItems: 'center' }}>
-                    <TextInput
-                      style={[styles.field, { textAlign: alignStart }]}
-                      placeholder={m.newPlaylistPh}
-                      placeholderTextColor={theme.placeholder}
-                      value={newPlaylistName}
-                      onChangeText={setNewPlaylistName}
-                      accessibilityLabel={m.newPlaylistPh}
-                    />
-                    <Pressable
-                      onPress={() => {
-                        const title = newPlaylistName.trim();
-                        if (!title) return;
-                        void onCreatePlaylist(title).then((ok) => { if (ok) setNewPlaylistName(''); });
-                      }}
-                      style={styles.accentBtn}
-                      accessibilityRole="button"
-                      accessibilityLabel={m.createBtn}
-                    >
-                      <Text style={styles.accentBtnText}>{m.createBtn}</Text>
-                    </Pressable>
-                  </View>
-                )}
-                {onImportPlaylistUrl && (
-                  <View style={{ flexDirection: rowDir, gap: SPACE.sm, alignItems: 'center' }}>
-                    <TextInput
-                      style={[styles.field, { textAlign: alignStart }]}
-                      placeholder={lang === 'fa' ? 'لینک پلی‌لیست Spotify یا YouTube' : 'Spotify or YouTube playlist URL'}
-                      placeholderTextColor={theme.placeholder}
-                      autoCapitalize="none"
-                      value={importUrl}
-                      onChangeText={setImportUrl}
-                      accessibilityLabel={lang === 'fa' ? 'لینک پلی‌لیست' : 'Playlist URL'}
-                    />
-                    <Pressable
-                      disabled={importingUrl}
-                      onPress={() => {
-                        const u = importUrl.trim();
-                        if (!u || importingUrl) return;
-                        setImportingUrl(true);
-                        void onImportPlaylistUrl(u)
-                          .then((ok) => { if (ok) setImportUrl(''); })
-                          .finally(() => setImportingUrl(false));
-                      }}
-                      style={styles.outlineAccentBtn}
-                      accessibilityRole="button"
-                      accessibilityLabel={lang === 'fa' ? 'ایمپورت' : 'Import'}
-                      accessibilityState={{ disabled: importingUrl }}
-                    >
-                      <Text style={styles.outlineAccentText}>
-                        {importingUrl ? '...' : (lang === 'fa' ? 'ایمپورت' : 'Import')}
-                      </Text>
-                    </Pressable>
-                  </View>
-                )}
-                {onCreateBlend && (
-                  <View style={{ marginTop: SPACE.xs }}>
-                    <PressableScale
-                      onPress={() => setShowBlendInput((v) => !v)}
-                      accessibilityLabel={m.blendTitle}
-                      accessibilityState={{ expanded: showBlendInput }}
-                    >
-                      <View style={[styles.row, styles.rowBox, { flexDirection: rowDir }]}>
-                        <View style={styles.artFallback}>
-                          <Ionicons name="sparkles" size={20} color={theme.accent} />
-                        </View>
-                        <View style={styles.rowBody}>
-                          <Text numberOfLines={1} style={[styles.rowTitle, { textAlign: alignStart }]}>{m.blendTitle}</Text>
-                          <Text style={[styles.rowSub, { textAlign: alignStart }]}>{m.blendSub}</Text>
-                        </View>
-                        <Ionicons name={showBlendInput ? 'chevron-up' : 'add-circle-outline'} size={24} color={theme.accent} />
-                      </View>
-                    </PressableScale>
-                    {showBlendInput && (
-                      <View style={{ flexDirection: rowDir, gap: SPACE.sm, marginTop: SPACE.sm }}>
-                        <TextInput
-                          style={[styles.field, { textAlign: alignStart }]}
-                          placeholder={lang === 'fa' ? 'نام کاربری یا شناسه دوست...' : 'Friend username or ID...'}
-                          placeholderTextColor={theme.placeholder}
-                          autoCapitalize="none"
-                          value={blendTarget}
-                          onChangeText={setBlendTarget}
-                          accessibilityLabel={m.blendTitle}
-                        />
-                        <Pressable
-                          onPress={() => {
-                            const target = blendTarget.trim();
-                            if (!target) return;
-                            onCreateBlend(target);
-                            setBlendTarget('');
-                            setShowBlendInput(false);
-                          }}
-                          style={styles.accentBtn}
-                          accessibilityRole="button"
-                          accessibilityLabel={m.createBtn}
-                        >
-                          <Text style={styles.accentBtnText}>{m.createBtn}</Text>
-                        </Pressable>
-                      </View>
-                    )}
-                  </View>
-                )}
-                {(curated?.length ?? 0) > 0 && (
-                  <View style={{ marginTop: SPACE.sm }}>
-                    <Text style={[styles.filterHint, { textAlign: alignStart, marginBottom: SPACE.xxs }]}>
-                      {lang === 'fa' ? 'پیشنهاد کانژه' : 'Made for you'}
-                    </Text>
-                    {curated!.slice(0, 12).map((p) => (
-                      <PressableScale
-                        key={p.id}
-                        onPress={() => onPlayPlaylist({ id: p.id, name: p.title } as Playlist)}
-                        accessibilityLabel={`${text(p.title)} — Play`}
-                      >
-                        <View style={[styles.row, { flexDirection: rowDir }]}>
-                          {p.coverUrl ? (
-                            <CoverArt uri={absoluteUrl(p.coverUrl)} size={ART} radius={RADIUS.sm} />
-                          ) : (
-                            <View style={styles.artFallback}>
-                              <Ionicons name="sparkles" size={20} color={theme.accent} />
-                            </View>
-                          )}
-                          <View style={styles.rowBody}>
-                            <Text numberOfLines={1} style={[styles.rowTitle, { textAlign: alignStart }]}>{text(p.title)}</Text>
-                            <Text style={[styles.rowSub, { textAlign: alignStart }]}>
-                              {num(p.trackCount)} {lang === 'fa' ? 'قطعه' : 'tracks'}
-                            </Text>
-                          </View>
-                          <View style={styles.actionBtn}>
-                            <Ionicons name="play-circle-outline" size={26} color={theme.accent} />
-                          </View>
-                        </View>
-                      </PressableScale>
-                    ))}
-                  </View>
-                )}
-              </>
-            )}
+      {sub === 'likes' ? (
+        <View style={styles.panel}>
+          {likedTile}
+          <SecRow
+            title={lang === 'fa' ? 'تازه ذخیره شده' : 'Saved'}
+            trailing={likedTracks.length > 0 ? num(likedTracks.length) : undefined}
+          />
+        </View>
+      ) : null}
 
-            {sub === 'offline' && (pending.length > 0 || conflicts.length > 0 || deferredCount > 0) && (
-              <OfflinePanel
-                pending={pending}
-                conflicts={conflicts}
-                deferredCount={deferredCount}
-                onReplayDeferred={onReplayDeferred}
-                onRetryConflict={onRetryConflict}
-                onServerWins={onServerWins}
-                onLocalWins={onLocalWins}
-                onDismissConflict={onDismissConflict}
-                onDismissAll={onDismissAll}
-              />
-            )}
+      {sub === 'playlists' ? (
+        <View style={styles.panel}>
+          <SecRow
+            title={lang === 'fa' ? 'پلی‌لیست‌های من' : 'My playlists'}
+            trailing={playlists.length > 0 ? num(playlists.length) : undefined}
+          />
+          {playlists.length === 0 ? (
+            <Text style={{ color: theme.muted, fontFamily: FONT.regular, fontSize: 11.5, textAlign: alignStart }}>
+              {m.emptyPlaylists}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
 
-            {sub === 'downloads' && directFiles.length > 0 && (
-              <View style={[styles.metaRow, { flexDirection: rowDir, marginBottom: SPACE.xxs }]}>
-                <Text style={[styles.rowSub, { textAlign: alignStart }]}>
-                  {lang === 'fa' ? 'مجموع حجم آفلاین:' : 'Total offline size:'}{' '}
-                  {num((directFiles.reduce((acc, f) => acc + f.sizeBytes, 0) / (1024 * 1024)).toFixed(1))}{' '}
-                  {lang === 'fa' ? 'مگابایت' : 'MB'} ({num(directFiles.length)})
-                </Text>
-                <Pressable
+      {sub === 'offline' ? (
+        <View style={styles.panel}>
+          {pending.length > 0 || conflicts.length > 0 || deferredCount > 0 ? (
+            <OfflinePanel
+              pending={pending}
+              conflicts={conflicts}
+              deferredCount={deferredCount}
+              onReplayDeferred={onReplayDeferred}
+              onRetryConflict={onRetryConflict}
+              onServerWins={onServerWins}
+              onLocalWins={onLocalWins}
+              onDismissConflict={onDismissConflict}
+              onDismissAll={onDismissAll}
+            />
+          ) : null}
+          <View style={styles.storageCard}>
+            <View>
+              <Text style={[styles.storageBig, { textAlign: alignStart }]}>
+                {num(offlineMb.toFixed(1))} {lang === 'fa' ? 'مگابایت' : 'MB'}
+              </Text>
+              <Text style={[styles.storageSub, { textAlign: alignStart }]}>
+                {lang === 'fa' ? 'از ۴ گیگابایت حافظهٔ آفلاین' : 'of 4 GB offline storage'}
+              </Text>
+            </View>
+            <View style={styles.barTrack}>
+              <View style={[styles.barFill, { width: `${storagePct}%` }]} />
+            </View>
+            <View style={styles.storageFoot}>
+              <Text style={[styles.storageCount, { textAlign: alignStart }]}>
+                {num(pinnedTracks.length)} {lang === 'fa' ? 'آهنگ پین‌شده' : 'pinned'}
+                {directFiles.length > 0 ? ` · ${num(directFiles.length)} ${lang === 'fa' ? 'فایل' : 'files'}` : ''}
+              </Text>
+              {directFiles.length > 0 ? (
+                <ActionBtn
+                  label={lang === 'fa' ? 'پاک کردن همه' : 'Clear all'}
+                  variant="text"
+                  small
                   onPress={() => {
                     void Promise.all(directFiles.map((f) => deleteDirectDownload(f.uri))).then(() =>
                       listDirectDownloads().then(setDirectFiles),
                     );
                   }}
-                  style={styles.outlineDangerBtn}
-                  accessibilityRole="button"
                   accessibilityLabel={lang === 'fa' ? 'پاک کردن همه' : 'Clear all'}
-                >
-                  <Text style={styles.outlineDangerText}>
-                    {lang === 'fa' ? 'پاک کردن همه' : 'Clear all'}
-                  </Text>
-                </Pressable>
-              </View>
-            )}
+                />
+              ) : null}
+            </View>
           </View>
-        )}
-      </View>
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const listFooter = (
+    <View style={{ marginTop: SPACE.sm, gap: 10 }}>
+      {sub === 'albums' && albums.length > 0 && albums.length < albumTotal ? (
+        <ActionBtn
+          variant="ghost"
+          disabled={albumsLoadingMore}
+          onPress={() => void loadMoreAlbums()}
+          label={
+            albumsLoadingMore
+              ? (lang === 'fa' ? 'در حال بارگذاری…' : 'Loading…')
+              : `${lang === 'fa' ? 'آلبوم‌های بیشتر' : 'Load more albums'} (${num(albumTotal - albums.length)})`
+          }
+          style={{ alignSelf: 'center' }}
+        />
+      ) : null}
+
+      {sub === 'playlists' ? (
+        <View style={styles.createBox}>
+          <Pressable
+            onPress={() => setShowCreate((v) => !v)}
+            disabled={!onCreatePlaylist}
+            accessibilityRole="button"
+            accessibilityLabel={lang === 'fa' ? 'ساختن پلی‌لیست جدید' : 'Create new playlist'}
+            accessibilityState={{ expanded: showCreate }}
+            style={({ pressed }) => [
+              {
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                paddingVertical: 8,
+                paddingHorizontal: 10,
+                minHeight: 62,
+                borderRadius: 13,
+                borderWidth: 1,
+                borderColor: theme.border,
+                backgroundColor: theme.card,
+                opacity: pressed ? 0.8 : onCreatePlaylist ? 1 : 0.5,
+              },
+            ]}
+          >
+            <View style={styles.plCover}>
+              <Ionicons name={showCreate ? 'remove' : 'add'} size={20} color={theme.muted} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ color: theme.fg, fontFamily: FONT.semi, fontSize: 12.5, textAlign: alignStart }}>
+                {lang === 'fa' ? 'ساختن پلی‌لیست جدید' : 'Create a new playlist'}
+              </Text>
+              <Text style={{ color: theme.muted, fontFamily: FONT.regular, fontSize: 10.5, textAlign: alignStart, marginTop: 1 }}>
+                {lang === 'fa' ? 'از آهنگ‌های دلخواهت فهرست بساز' : 'Build a list from your favourite songs'}
+              </Text>
+            </View>
+          </Pressable>
+
+          {showCreate && onCreatePlaylist ? (
+            <View style={styles.fieldRow}>
+              <TextInput
+                style={[styles.field, inputTextStyle(isRTL)]}
+                placeholder={m.newPlaylistPh}
+                placeholderTextColor={theme.muted}
+                value={newPlaylistName}
+                onChangeText={setNewPlaylistName}
+                accessibilityLabel={m.newPlaylistPh}
+              />
+              <ActionBtn
+                label={m.createBtn}
+                small
+                onPress={() => {
+                  const title = newPlaylistName.trim();
+                  if (!title) return;
+                  void onCreatePlaylist(title).then((ok) => {
+                    if (ok) {
+                      setNewPlaylistName('');
+                      setShowCreate(false);
+                    }
+                  });
+                }}
+              />
+            </View>
+          ) : null}
+
+          {(onImportPlaylistUrl || onCreateBlend) ? (
+            <View style={styles.toolsRow}>
+              {onImportPlaylistUrl ? (
+                <ActionBtn
+                  variant="ghost"
+                  small
+                  icon="link-outline"
+                  label={lang === 'fa' ? 'ایمپورت از لینک' : 'Import from URL'}
+                  onPress={() => { setShowImport((v) => !v); setShowBlendInput(false); }}
+                />
+              ) : null}
+              {onCreateBlend ? (
+                <ActionBtn
+                  variant="ghost"
+                  small
+                  icon="sparkles-outline"
+                  label={m.blendTitle}
+                  onPress={() => { setShowBlendInput((v) => !v); setShowImport(false); }}
+                />
+              ) : null}
+            </View>
+          ) : null}
+
+          {showImport && onImportPlaylistUrl ? (
+            <View style={styles.fieldRow}>
+              <TextInput
+                style={[styles.field, inputTextStyle(false)]}
+                placeholder={lang === 'fa' ? 'لینک پلی‌لیست Spotify یا YouTube' : 'Spotify or YouTube playlist URL'}
+                placeholderTextColor={theme.muted}
+                autoCapitalize="none"
+                value={importUrl}
+                onChangeText={setImportUrl}
+                accessibilityLabel={lang === 'fa' ? 'لینک پلی‌لیست' : 'Playlist URL'}
+              />
+              <ActionBtn
+                label={importingUrl ? '…' : (lang === 'fa' ? 'ایمپورت' : 'Import')}
+                small
+                disabled={importingUrl}
+                onPress={() => {
+                  const u = importUrl.trim();
+                  if (!u || importingUrl) return;
+                  setImportingUrl(true);
+                  void onImportPlaylistUrl(u)
+                    .then((ok) => { if (ok) { setImportUrl(''); setShowImport(false); } })
+                    .finally(() => setImportingUrl(false));
+                }}
+              />
+            </View>
+          ) : null}
+
+          {showBlendInput && onCreateBlend ? (
+            <View style={styles.fieldRow}>
+              <TextInput
+                style={[styles.field, inputTextStyle(false)]}
+                placeholder={lang === 'fa' ? 'نام کاربری یا شناسه دوست…' : 'Friend username or ID…'}
+                placeholderTextColor={theme.muted}
+                autoCapitalize="none"
+                value={blendTarget}
+                onChangeText={setBlendTarget}
+                accessibilityLabel={m.blendTitle}
+              />
+              <ActionBtn
+                label={m.createBtn}
+                small
+                onPress={() => {
+                  const target = blendTarget.trim();
+                  if (!target) return;
+                  onCreateBlend(target);
+                  setBlendTarget('');
+                  setShowBlendInput(false);
+                }}
+              />
+            </View>
+          ) : null}
+
+        </View>
+      ) : null}
+
+      {sub === 'playlists' && (curated?.length ?? 0) > 0 ? (
+        <View style={{ gap: 8 }}>
+          <SecRow title={lang === 'fa' ? 'پیشنهاد کانژه' : 'Made for you'} trailing={num(curated!.length)} />
+          {curated!.slice(0, 12).map((p) => (
+            <PLItem
+              key={p.id}
+              uri={p.coverUrl ? absoluteUrl(p.coverUrl) : undefined}
+              title={text(p.title)}
+              sub={`${num(p.trackCount)} ${lang === 'fa' ? 'قطعه' : 'tracks'}`}
+              onPress={() => onPlayPlaylist({ id: p.id, name: p.title } as Playlist)}
+              accessibilityLabel={`${text(p.title)} — ${lang === 'fa' ? 'پخش' : 'Play'}`}
+              icon={isRTL ? 'chevron-back' : 'chevron-forward'}
+            />
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 
   const listEmpty = sub === 'albums' ? (
     albumsLoading ? (
-      <View style={{ gap: SPACE.sm }}>
-        {[0, 1, 2].map((i) => (
-          <View key={i} style={{ flexDirection: rowDir, gap: SPACE.sm, alignItems: 'center' }}>
-            <Skeleton height={ART} width={ART} radius={RADIUS.sm} />
-            <View style={{ flex: 1, gap: SPACE.xxs }}>
+      <View style={{ gap: 10 }}>
+        {[0, 1, 2, 3].map((i) => (
+          <View key={i} style={styles.skeletonRow}>
+            <Skeleton height={albumTile} width={albumTile} radius={13} />
+            <View style={{ flex: 1, gap: 6 }}>
               <Skeleton height={12} width="70%" />
               <Skeleton height={10} width="40%" />
             </View>
@@ -946,34 +962,7 @@ export function LibraryScreen({
     <EmptyState icon="heart-outline" title={m.emptyLikes} hint={m.subLikes} />
   ) : sub === 'offline' ? (
     <EmptyState icon="cloud-offline-outline" title={m.emptyOffline} hint={m.subOffline} />
-  ) : sub === 'downloads' ? (
-    <EmptyState icon="download-outline" title={m.emptyDownloads} hint={m.subDownloads} />
-  ) : sub === 'queue' ? (
-    <EmptyState icon="list-outline" title={m.emptyQueue} hint={m.subQueue} />
   ) : null;
-
-  const listFooter = (
-    <>
-      {sub === 'playlists' && playlists.length === 0 ? (
-        <EmptyState icon="musical-notes-outline" title={m.emptyPlaylists} hint={m.newPlaylistPh} />
-      ) : null}
-      {sub === 'albums' && albums.length > 0 && albums.length < albumTotal ? (
-        <Pressable
-          disabled={albumsLoadingMore}
-          onPress={() => void loadMoreAlbums()}
-          style={[styles.outlineAccentBtn, { alignSelf: 'center', marginTop: SPACE.md }]}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: albumsLoadingMore }}
-        >
-          <Text style={styles.outlineAccentText}>
-            {albumsLoadingMore
-              ? (lang === 'fa' ? 'در حال بارگذاری…' : 'Loading…')
-              : `${lang === 'fa' ? 'بارگذاری آلبوم‌های بیشتر' : 'Load more albums'} (${num(albumTotal - albums.length)})`}
-          </Text>
-        </Pressable>
-      ) : null}
-    </>
-  );
 
   return (
     <FlatList
@@ -990,4 +979,3 @@ export function LibraryScreen({
     />
   );
 }
-
