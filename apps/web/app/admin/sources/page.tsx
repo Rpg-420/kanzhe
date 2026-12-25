@@ -69,6 +69,10 @@ export default function SourcesPage() {
     allowed ? '/admin/sources/breakers' : null,
   );
   const streamHealth = useResource<StreamHealthSummary>(allowed ? '/admin/stream-health' : null);
+  const streamResolutions = useResource<{
+    resolutions?: Array<{ query: string; streamUrl: string; source: string; failures: number; expiresAt: string; createdAt: string; updatedAt: string }>;
+    deadCount?: number;
+  }>(allowed ? '/admin/stream-resolutions' : null);
   const telegramSources = useResource<{
     sources?: Array<{ username: string; url: string; label: string; kind: 'channel' | 'group'; genre: string }>;
   }>(allowed ? '/discover/telegram-sources' : null);
@@ -555,6 +559,53 @@ export default function SourcesPage() {
                     }}
                   />
                 </div>
+              </div>
+            )}
+          </AdminSection>
+
+          <AdminSection title={tr('streamResolutionsTitle', { dead: num(streamResolutions.data?.deadCount ?? 0) })}>
+            <p style={{ ...muted, marginTop: 0 }}>{tr('streamResolutionsDesc')}</p>
+            <ResourceMessage
+              status={streamResolutions.status}
+              error={streamResolutions.error}
+              retry={streamResolutions.retry}
+            />
+            {streamResolutions.data && (streamResolutions.data.resolutions ?? []).length === 0 && (
+              <p style={muted}>{tr('streamResolutionsEmpty')}</p>
+            )}
+            {streamResolutions.data && (streamResolutions.data.resolutions ?? []).length > 0 && (
+              <div className="adm-table-wrap">
+                <table style={table} aria-labelledby="stream-resolutions-caption">
+                  <caption id="stream-resolutions-caption" style={srOnly}>
+                    {tr('streamResolutionsTitle', { dead: num(streamResolutions.data.deadCount ?? 0) })}
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" style={th}>{tr('streamResolutionsColQuery')}</th>
+                      <th scope="col" style={th}>{tr('streamResolutionsColSource')}</th>
+                      <th scope="col" style={th}>{tr('streamResolutionsColUrl')}</th>
+                      <th scope="col" style={th}>{tr('streamResolutionsColFailures')}</th>
+                      <th scope="col" style={th}>{tr('streamResolutionsColExpires')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(streamResolutions.data.resolutions ?? []).map((r) => (
+                      <tr key={r.query}>
+                        <td style={td}>{r.query}</td>
+                        <td style={td} dir="ltr">{r.source}</td>
+                        <td style={td} dir="ltr">
+                          <span className="adm-mono" title={r.streamUrl} style={{ display: 'inline-block', maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', verticalAlign: 'bottom' }}>
+                            {r.streamUrl}
+                          </span>
+                        </td>
+                        <td style={{ ...td, color: r.failures > 0 ? 'var(--danger-fg)' : 'var(--accent-text)', fontWeight: r.failures > 0 ? 700 : 500 }}>
+                          {r.failures > 0 ? tr('streamResolutionsFailing', { n: num(r.failures) }) : tr('streamResolutionsHealthy')}
+                        </td>
+                        <td style={td}>{dateTime(r.expiresAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </AdminSection>

@@ -6,6 +6,7 @@ import { useLocale } from '../i18n';
 import { api } from '../api';
 import { IconCheck, IconClock } from '../components/Icons';
 import { btnSolid, btnGhost as btnGhostToken, field } from '@kanzhe/ui';
+import TrackTools, { type TrackMetaPatch, type ToolTrack } from './TrackTools';
 
 interface T {
   id: string;
@@ -17,6 +18,9 @@ interface T {
   genre?: string | null;
   releaseYear?: number | null;
   syncedLyrics?: string | null;
+  isrc?: string | null;
+  gainDb?: number | null;
+  peak?: number | null;
 }
 
 export default function TrackEditor({ t }: { t: T }) {
@@ -27,6 +31,9 @@ export default function TrackEditor({ t }: { t: T }) {
   const [genre, setGenre] = useState(t.genre ?? '');
   const [releaseYear, setReleaseYear] = useState(t.releaseYear ? String(t.releaseYear) : '');
   const [cover, setCover] = useState(t.coverUrl ?? '');
+  const [isrc, setIsrc] = useState(t.isrc ?? '');
+  const [gainDb, setGainDb] = useState<number | null>(t.gainDb ?? null);
+  const [peak, setPeak] = useState<number | null>(t.peak ?? null);
   const [lyrics, setLyrics] = useState(t.syncedLyrics ?? '');
   const [lyricsEdited, setLyricsEdited] = useState(false);
   const [showLyrics, setShowLyrics] = useState(false);
@@ -37,6 +44,21 @@ export default function TrackEditor({ t }: { t: T }) {
   const [busyAction, setBusyAction] = useState('');
 
   const patch = async (body: Record<string, unknown>) => api.post(`/admin/tracks/${t.id}`, body);
+
+  // Advanced tools (MusicBrainz, fingerprint, gain) write through their own
+  // admin routes; mirror the server-confirmed fields back into the editor so
+  // a later Save never overwrites them with stale local state.
+  const applyMeta = (m: TrackMetaPatch) => {
+    if (m.title !== undefined) setTitle(m.title);
+    if (m.artistName !== undefined) setArtistName(m.artistName);
+    if (m.albumTitle !== undefined) setAlbumTitle(m.albumTitle ?? '');
+    if (m.genre !== undefined) setGenre(m.genre ?? '');
+    if (m.releaseYear !== undefined) setReleaseYear(m.releaseYear ? String(m.releaseYear) : '');
+    if (m.coverUrl !== undefined) setCover(m.coverUrl ?? '');
+    if (m.isrc !== undefined) setIsrc(m.isrc ?? '');
+    if (m.gainDb !== undefined) setGainDb(m.gainDb);
+    if (m.peak !== undefined) setPeak(m.peak);
+  };
 
   const fetchLyrics = async () => {
     if (busyAction) return;
@@ -146,6 +168,23 @@ export default function TrackEditor({ t }: { t: T }) {
         )}
         {error && <span role="alert" style={{ color: 'var(--danger-fg)', alignSelf: 'center' }} dir="auto">{error}</span>}
       </div>
+      <TrackTools
+        track={
+          {
+            id: t.id,
+            title,
+            artistName,
+            albumTitle: albumTitle || null,
+            genre: genre || null,
+            releaseYear: releaseYear ? Number(releaseYear) : null,
+            coverUrl: cover || null,
+            isrc: isrc || null,
+            gainDb,
+            peak,
+          } satisfies ToolTrack
+        }
+        onMeta={applyMeta}
+      />
       {showLyrics && (
         <div style={{ display: 'grid', gap: 6 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>

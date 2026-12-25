@@ -11,9 +11,23 @@ import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
 import {
-  AdminGate, AdminLoading, AdminSection, EmptyState, btnGhost, muted, srOnly, table, td, th,
+  AdminGate, AdminLoading, AdminSection, Badge, EmptyState, btnGhost, h3, input, muted, srOnly, table, td, th,
   statCard, statGrid, statValue,
 } from '../admin-ui';
+
+interface StorageStatus {
+  arvanConfigured?: boolean;
+  bandwidthMeter?: boolean;
+}
+
+interface UsageReport {
+  meterEnabled?: boolean;
+  days: number;
+  fromDay: string;
+  rows: Array<{ day: string; route: string; bytes: number; requests: number }>;
+  totals: { bytes: number; requests: number };
+  byRoute: Array<{ route: string; bytes: number; requests: number }>;
+}
 
 interface Overview {
   mode: string;
@@ -44,9 +58,17 @@ export default function StoragePage() {
   const { canRead, canWrite } = useAdmin();
   const allowed = canRead('config');
   const res = useResource<Overview>(allowed ? '/admin/storage/overview' : null);
+  const statusRes = useResource<StorageStatus>(allowed ? '/admin/storage/status' : null);
+  const usageAllowed = allowed && canRead('analytics');
+  const [usageDays, setUsageDays] = useState(30);
+  const usageRes = useResource<UsageReport>(usageAllowed ? `/admin/storage/usage?days=${usageDays}` : null);
   const data = res.data ?? null;
-  const [busy, setBusy] = useState<'' | 'doctor' | 'sync'>('');
+  const status = statusRes.data;
+  const usage = usageRes.data;
+  const [busy, setBusy] = useState<'' | 'doctor' | 'sync' | 'flush'>('');
   const [msg, setMsg] = useState('');
+  const [flushMsg, setFlushMsg] = useState('');
+  const [flushError, setFlushError] = useState('');
   const canSync = canWrite('jobs');
 
   const fmtBytes = (bytes: number) => {
@@ -78,6 +100,32 @@ export default function StoragePage() {
       setMsg(tr('storageSyncDone', { detail }));
     }
     res.retry();
+    statusRes.retry();
+  }
+
+  async function flushBandwidth() {
+    if (busy !== '') return;
+    setBusy('flush');
+    setFlushMsg('');
+    setFlushError('');
+    const out = await adminRequest<{ flushed?: number; bytes?: number; requests?: number }>(
+      '/admin/storage/bandwidth/flush',
+      { method: 'POST' },
+    );
+    setBusy('');
+    if (!out.ok) {
+      setFlushError(out.error ?? tr('error'));
+      return;
+    }
+    const bytes = out.data?.bytes ?? 0;
+    const requests = out.data?.requests ?? 0;
+    setFlushMsg(tr('storageFlushDone', {
+      flushed: num(out.data?.flushed ?? 0),
+      bytes: fmtBytes(bytes),
+      requests: num(requests),
+    }));
+    usageRes.retry();
+    statusRes.retry();
   }
 
   const cards: Array<[string, string]> = data ? [
@@ -122,6 +170,97 @@ export default function StoragePage() {
             </div>
           </AdminSection>
 
+          {usageAllowed && (
+            <>
+              <ResourceMessage status={usageRes.status} error={usageRes.error} retry={usageRes.retry} />
+              {usage && (
+                <AdminSection
+                  title={tr('storageMeterTitle')}
+                  actions={<>
+                    <label htmlFor="storage-usage-days" style={{ ...muted, alignSelf: 'center' }}>{tr('storageUsageDays')}</label>
+                    <select
+                      id="storage-usage-days"
+                      value={usageDays}
+                      onChange={(e) => setUsageDays(Number(e.target.value))}
+                      style={{ ...input, width: 'auto' }}
+                    >
+                      {[7, 30, 90].map((d) => (
+                        <option key={d} value={d}>{tr('storageUsageLastDays', { n: num(d) })}</option>
+                      ))}
+                    </select>
+                    {canSync && (
+                      <button type="button" style={btnGhost} disabled={busy !== ''} onClick={() => void flushBandwidth()}>
+                        {busy === 'flush' ? '…' : tr('storageFlush')}
+                      </button>
+                    )}
+                  </>}
+                >
+                  <p style={{ ...muted, marginTop: 0 }}>{tr('storageMeterDesc')}</p>
+                  <p style={{ margin: '0 0 10px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <Badge tone={usage.meterEnabled ? 'ok' : undefined}>
+                      {usage.meterEnabled ? tr('storageMeterEnabled') : tr('storageMeterDisabled')}
+                    </Badge>
+                    <span style={muted}>
+                      {tr('storageUsageTotals', {
+                        days: num(usage.days),
+                        bytes: fmtBytes(usage.totals.bytes),
+                        requests: num(usage.totals.requests),
+                      })}
+                    </span>
+                  </p>
+                  {flushMsg && <p role="status" style={{ color: 'var(--accent-text)', fontSize: 13 }}>{flushMsg}</p>}
+                  {flushError && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 13 }}>{flushError}</p>}
+                  {usage.rows.length === 0 ? <EmptyState title={tr('storageUsageEmpty')} /> : (
+                    <>
+                      <h3 style={h3}>{tr('storageUsageByRoute')}</h3>
+                      <div className="adm-table-wrap">
+                        <table style={table} aria-labelledby="storage-usage-route-caption">
+                          <caption id="storage-usage-route-caption" style={srOnly}>{tr('storageUsageByRoute')}</caption>
+                          <thead><tr>
+                            <th scope="col" style={th}>{tr('storageColRoute')}</th>
+                            <th scope="col" style={th}>{tr('storageColBytes')}</th>
+                            <th scope="col" style={th}>{tr('storageColRequests')}</th>
+                          </tr></thead>
+                          <tbody>
+                            {usage.byRoute.map((r) => (
+                              <tr key={r.route}>
+                                <td style={td} dir="ltr"><code>{r.route}</code></td>
+                                <td style={td}>{fmtBytes(r.bytes)}</td>
+                                <td style={td}>{num(r.requests)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <h3 style={h3}>{tr('storageUsageRows')}</h3>
+                      <div className="adm-table-wrap" style={{ maxHeight: 420, overflowY: 'auto' }}>
+                        <table style={table} aria-labelledby="storage-usage-rows-caption">
+                          <caption id="storage-usage-rows-caption" style={srOnly}>{tr('storageUsageRows')}</caption>
+                          <thead><tr>
+                            <th scope="col" style={th}>{tr('storageColDay')}</th>
+                            <th scope="col" style={th}>{tr('storageColRoute')}</th>
+                            <th scope="col" style={th}>{tr('storageColBytes')}</th>
+                            <th scope="col" style={th}>{tr('storageColRequests')}</th>
+                          </tr></thead>
+                          <tbody>
+                            {usage.rows.map((r) => (
+                              <tr key={`${r.day}-${r.route}`}>
+                                <td style={td} dir="ltr">{r.day}</td>
+                                <td style={td} dir="ltr"><code>{r.route}</code></td>
+                                <td style={td}>{fmtBytes(r.bytes)}</td>
+                                <td style={td}>{num(r.requests)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
+                </AdminSection>
+              )}
+            </>
+          )}
+
           <AdminSection title={tr('storageRouting')}>
             <div className="adm-table-wrap">
               <table style={table} aria-labelledby="storage-routing-caption">
@@ -131,6 +270,22 @@ export default function StoragePage() {
                   <tr><th scope="row" style={th}>{tr('storageHotBase')}</th><td style={{ ...td, direction: 'ltr' }} dir="ltr">{data.routing?.hotBase ?? data.hotPublicBase ?? tr('dash')}</td></tr>
                   <tr><th scope="row" style={th}>{tr('storageCoverBase')}</th><td style={{ ...td, direction: 'ltr' }} dir="ltr">{data.routing?.coverBase ?? data.coverBase ?? tr('dash')}</td></tr>
                   <tr><th scope="row" style={th}>{tr('storageLastVerified')}</th><td style={td}>{data.lastVerifiedAt ? dateTime(data.lastVerifiedAt) : tr('dash')}</td></tr>
+                  {status && (
+                    <>
+                      <tr>
+                        <th scope="row" style={th}>{tr('storageArvanConfigured')}</th>
+                        <td style={td}>{status.arvanConfigured ? tr('adminYes') : tr('adminNo')}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row" style={th}>{tr('storageBandwidthMeter')}</th>
+                        <td style={td}>
+                          <Badge tone={status.bandwidthMeter ? 'ok' : undefined}>
+                            {status.bandwidthMeter ? tr('storageMeterEnabled') : tr('storageMeterDisabled')}
+                          </Badge>
+                        </td>
+                      </tr>
+                    </>
+                  )}
                 </tbody>
               </table>
             </div>

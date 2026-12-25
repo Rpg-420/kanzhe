@@ -20,8 +20,12 @@ export default function AuditPage() {
   const allowed = canRead('audit');
   const PAGE = 50;
   const AUDIT_EXPORT_LIMIT = 1000;
-  const audit = useResource<{ entries?: AuditRow[]; total?: number }>(allowed ? `/admin/audit?limit=${PAGE}` : null);
+  const [action, setAction] = useState('');
+  const auditPath = `/admin/audit?limit=${PAGE}${action ? `&action=${encodeURIComponent(action)}` : ''}`;
+  const audit = useResource<{ entries?: AuditRow[]; total?: number }>(allowed ? auditPath : null);
+  const actionsRes = useResource<{ actions?: Array<{ action: string; count: number }> }>(allowed ? '/admin/audit/actions' : null);
   const retention = useResource<{ days?: number }>(allowed ? '/admin/audit/retention' : null);
+  const actionOptions = actionsRes.data?.actions ?? [];
   const [entries, setEntries] = useState<AuditRow[]>([]);
   const [total, setTotal] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -40,7 +44,7 @@ export default function AuditPage() {
   async function loadMore() {
     setLoadingMore(true);
     setMoreError('');
-    const res = await api.get<{ entries?: AuditRow[]; total?: number }>(`/admin/audit?limit=${PAGE}&offset=${entries.length}`);
+    const res = await api.get<{ entries?: AuditRow[]; total?: number }>(`/admin/audit?limit=${PAGE}&offset=${entries.length}${action ? `&action=${encodeURIComponent(action)}` : ''}`);
     setLoadingMore(false);
     if (!res.ok || !res.data) {
       setMoreError(res.error ?? tr('error'));
@@ -70,7 +74,8 @@ export default function AuditPage() {
   }
 
   async function exportAudit() {
-    const ok = await adminDownload(`/admin/audit/export?limit=${AUDIT_EXPORT_LIMIT}`, `kanzhe-audit-${new Date().toISOString().slice(0, 10)}.csv`);
+    const suffix = action ? `&action=${encodeURIComponent(action)}` : '';
+    const ok = await adminDownload(`/admin/audit/export?limit=${AUDIT_EXPORT_LIMIT}${suffix}`, `kanzhe-audit-${new Date().toISOString().slice(0, 10)}.csv`);
     if (!ok) setMsg(tr('msgExportFailed'));
   }
 
@@ -117,6 +122,22 @@ export default function AuditPage() {
           )}
         >
           <p style={{ ...muted, marginTop: 0 }}>{tr('auditDesc')}</p>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
+            <label htmlFor="audit-action-filter" style={{ fontSize: 13, color: 'var(--muted)' }}>{tr('auditFilterAction')}</label>
+            <select
+              id="audit-action-filter"
+              value={action}
+              onChange={(e) => setAction(e.target.value)}
+              style={{ ...input, width: 'auto', minWidth: 200, maxWidth: '100%' }}
+            >
+              <option value="">{tr('auditAllActions')}</option>
+              {actionOptions.map((a) => (
+                <option key={a.action} value={a.action}>
+                  {`${a.action} (${num(a.count)})`}
+                </option>
+              ))}
+            </select>
+          </div>
           <p style={{ ...muted, marginTop: 0 }}>{shownLabel}</p>
           {moreError && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>{moreError}</p>}
           {entries.length === 0 ? <EmptyState title={tr('noAudit')} /> : (

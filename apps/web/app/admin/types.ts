@@ -186,6 +186,10 @@ export interface EditTrackRow {
   genre?: string | null;
   releaseYear?: number | null;
   syncedLyrics?: string | null;
+  /** Present on `GET /tracks?q=` rows (part of TRACK_PUBLIC_SELECT). */
+  isrc?: string | null;
+  gainDb?: number | null;
+  peak?: number | null;
 }
 
 /**

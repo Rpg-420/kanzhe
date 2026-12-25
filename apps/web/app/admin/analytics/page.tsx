@@ -4,14 +4,43 @@
  * /admin/analytics — totals, the plays-per-day chart and the leaderboards.
  * Reads only `/admin/analytics`.
  */
+import { useState } from 'react';
 import Link from 'next/link';
 import { useLocale } from '../../i18n';
 import { IconHeart, IconPlay } from '../../components/Icons';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
-import { AdminGate, AdminLoading, AdminSection, EmptyState, bar, barCol, barLabel, chart, h3, statCard, statGrid, statValue } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, EmptyState, btn, bar, barCol, barLabel, chart, h3, input, muted, statCard, statGrid, statValue } from '../admin-ui';
 import type { Analytics } from '../types';
+
+interface MonthlyRecap {
+  key: string;
+  year: number;
+  month: number;
+  totalPlays: number;
+  distinctTracks: number;
+  distinctArtists: number;
+  listeningSeconds: number;
+  topTracks: Array<{ trackId: string; title: string; artistName: string; plays: number }>;
+  topArtists: Array<{ artistName: string; plays: number; tracks: number }>;
+}
+
+interface RecapResponse {
+  recap: MonthlyRecap | null;
+  message: string | null;
+  empty?: boolean;
+}
+
+function currentTehranMonth(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tehran', year: 'numeric', month: '2-digit' })
+      .format(new Date())
+      .slice(0, 7);
+  } catch {
+    return new Date().toISOString().slice(0, 7);
+  }
+}
 
 interface RetentionAnalytics {
   byHour: Array<{ hour: number; plays: number }>;
@@ -30,6 +59,35 @@ export default function AnalyticsPage() {
   const retentionData = retention.data;
   const chartMax = analytics ? Math.max(...analytics.byDay.map((d) => d.plays), 1) : 1;
   const hourMax = retentionData ? Math.max(...retentionData.byHour.map((h) => h.plays), 1) : 1;
+
+  const [monthInput, setMonthInput] = useState(currentTehranMonth);
+  const [recapMonth, setRecapMonth] = useState(currentTehranMonth);
+  const [monthError, setMonthError] = useState('');
+  const [copyMsg, setCopyMsg] = useState('');
+  const recap = useResource<RecapResponse>(allowed && recapMonth ? `/admin/telegram/recap?month=${recapMonth}` : null);
+  const recapData = recap.data;
+
+  function loadRecap() {
+    const value = monthInput.trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
+      setMonthError(tr('recapMonthInvalid'));
+      return;
+    }
+    setMonthError('');
+    setCopyMsg('');
+    if (value === recapMonth) recap.retry();
+    else setRecapMonth(value);
+  }
+
+  async function copyRecapMessage() {
+    if (!recapData?.message) return;
+    try {
+      await navigator.clipboard.writeText(recapData.message);
+      setCopyMsg(tr('recapCopied'));
+    } catch {
+      setCopyMsg(tr('recapCopyFailed'));
+    }
+  }
 
   return (
     <AdminGate allow={allowed}>
@@ -201,6 +259,127 @@ export default function AnalyticsPage() {
             )}
         </AdminSection>
       )}
+      {allowed && (
+        <AdminSection title={tr('recapTitle')}>
+          <p style={{ ...muted, marginTop: 0 }}>{tr('recapDesc')}</p>
+          <form
+            className="adm-form-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              loadRecap();
+            }}
+          >
+            <label htmlFor="recap-month" style={{ ...muted, alignSelf: 'center' }}>{tr('recapMonth')}</label>
+            <input
+              id="recap-month"
+              value={monthInput}
+              onChange={(e) => setMonthInput(e.target.value)}
+              placeholder="YYYY-MM"
+              dir="ltr"
+              inputMode="numeric"
+              maxLength={7}
+              style={{ ...input, flex: '0 1 150px' }}
+            />
+            <button type="submit" style={btn}>{tr('recapLoad')}</button>
+          </form>
+          {monthError && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 13 }}>{monthError}</p>}
+          <ResourceMessage status={recap.status} error={recap.error} retry={recap.retry} />
+          {recapData && (
+            recapData.empty || !recapData.recap ? (
+              <EmptyState title={tr('recapEmpty')} />
+            ) : (
+              <>
+                <div style={statGrid}>
+                  {([
+                    [tr('recapTotalPlays'), num(recapData.recap.totalPlays)],
+                    [tr('recapDistinctTracks'), num(recapData.recap.distinctTracks)],
+                    [tr('recapDistinctArtists'), num(recapData.recap.distinctArtists)],
+                    [tr('recapListeningTime'), tr('recapListeningFormat', {
+                      h: num(Math.floor(recapData.recap.listeningSeconds / 3600)),
+                      m: num(Math.floor((recapData.recap.listeningSeconds % 3600) / 60)),
+                    })],
+                  ] as const).map(([label, value]) => (
+                    <div key={label} style={statCard}>
+                      <div style={{ color: 'var(--muted)', fontSize: 12 }}>{label}</div>
+                      <div style={statValue}>{value}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="jm-cols-2" style={{ marginTop: 12 }}>
+                  <div>
+                    <h3 style={h3}>{tr('recapTopTracks')}</h3>
+                    {recapData.recap.topTracks.length === 0 ? <EmptyState title={tr('analyticsNoData')} /> : (
+                      <ol className="adm-rank-list">
+                        {recapData.recap.topTracks.map((t, i) => (
+                          <li key={t.trackId} className="adm-rank-row">
+                            <span className="adm-rank-index">{num(i + 1)}</span>
+                            <span className="adm-rank-main">
+                              <Link href={`/track/${t.trackId}`} className="adm-rank-title">{t.title}</Link>
+                              <span className="adm-rank-sub">{t.artistName}</span>
+                            </span>
+                            <span className="adm-rank-meta"><IconPlay size={12} /> {num(t.plays)}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </div>
+                  <div>
+                    <h3 style={h3}>{tr('recapTopArtists')}</h3>
+                    {recapData.recap.topArtists.length === 0 ? <EmptyState title={tr('analyticsNoData')} /> : (
+                      <ol className="adm-rank-list">
+                        {recapData.recap.topArtists.map((a, i) => (
+                          <li key={a.artistName} className="adm-rank-row">
+                            <span className="adm-rank-index">{num(i + 1)}</span>
+                            <span className="adm-rank-main">
+                              <span className="adm-rank-title">{a.artistName}</span>
+                              <span className="adm-rank-sub">{tr('analyticsTracks')}: {num(a.tracks)}</span>
+                            </span>
+                            <span className="adm-rank-meta"><IconPlay size={12} /> {num(a.plays)}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </div>
+                </div>
+                {recapData.message && (
+                  <div style={{ marginTop: 12, display: 'grid', gap: 8 }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <h3 style={{ ...h3, margin: 0 }}>{tr('recapMessage')}</h3>
+                      <button
+                        type="button"
+                        style={{ ...btn, padding: '6px 12px' }}
+                        onClick={() => void copyRecapMessage()}
+                      >
+                        {tr('recapCopy')}
+                      </button>
+                      {copyMsg && (
+                        <span role="status" style={{ color: copyMsg === tr('recapCopied') ? 'var(--accent-text)' : 'var(--danger-fg)', fontSize: 12.5 }}>
+                          {copyMsg}
+                        </span>
+                      )}
+                    </div>
+                    <pre dir="rtl" style={recapPre}>{recapData.message}</pre>
+                  </div>
+                )}
+              </>
+            )
+          )}
+        </AdminSection>
+      )}
     </AdminGate>
   );
 }
+
+const recapPre: React.CSSProperties = {
+  margin: 0,
+  padding: 12,
+  borderRadius: 10,
+  border: '1px solid var(--border)',
+  background: 'var(--bg)',
+  color: 'var(--fg)',
+  fontSize: 13,
+  lineHeight: 1.9,
+  whiteSpace: 'pre-wrap',
+  wordBreak: 'break-word',
+  fontFamily: 'inherit',
+};
