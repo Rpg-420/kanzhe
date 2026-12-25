@@ -9,7 +9,7 @@
       "kanzhe.radio"
     ],
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0b0d10",
+    "backgroundColor": "#0b0b0e",
     "icon": "./assets/icon.png",
     "extra": {
       "apiUrl": "https://kanzhe.ir"
@@ -17,7 +17,7 @@
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0b0d10"
+      "backgroundColor": "#0b0b0e"
     },
     "assetBundlePatterns": [
       "assets/fonts/*",
@@ -35,7 +35,7 @@
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0b0d10"
+        "backgroundColor": "#0b0b0e"
       },
       "intentFilters": [
         {

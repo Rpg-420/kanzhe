@@ -29,6 +29,17 @@ function Svg({ size = 18, children, ...rest }: IconProps) {
   );
 }
 
+/** Kanzhe brand mark: an open vinyl arc, three stems and the needle dot. */
+export function BrandMark({ size = 18, ...rest }: IconProps) {
+  return (
+    <Svg size={size} strokeWidth={1.9} {...rest}>
+      <path d="M5 17.5a8.5 8.5 0 1 1 14 0" />
+      <path d="M8.5 14.5v-5M12 17V7M15.5 14.5v-4" />
+      <circle cx="12" cy="19.5" r="1.2" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
 export function IconHome(p: IconProps) {
   return <Svg {...p}><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" /></Svg>;
 }

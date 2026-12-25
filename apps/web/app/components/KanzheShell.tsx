@@ -10,6 +10,7 @@ import { PlayerDock } from '../player-dock';
 import { MobileBottomNav } from './MobileBottomNav';
 import { AuthModal } from './AuthModal';
 import { Cover } from './kanzhe-cover';
+import { BrandMark } from './Icons';
 import { faDigits, readPlayerMode, setPlayerMode, showToast, type PlayerMode } from './kanzhe-ui';
 import {
   WEB_THEME_EVENT,
@@ -300,9 +301,7 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
             <div className="sb-brand-row">
               <div className="sb-brand-main">
                 <span className="brand-mark" aria-hidden="true">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                    <path d="M5 10v4M9.5 6v12M14 4v16M18.5 8v8" />
-                  </svg>
+                  <BrandMark size={19} />
                 </span>
                 <div className="sb-brand-text">
                   <strong>رادیو کانژه</strong>

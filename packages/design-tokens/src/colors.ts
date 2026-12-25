@@ -36,25 +36,26 @@ export const brand = {
 /** Page background / foreground per theme. */
 export const themes = {
   dark: {
-    bg: '#0b0d10',
-    fg: '#f2f4f8',
-    muted: '#aeb7c2',
-    card: '#14171c',
-    surfaceElevated: '#181c23',
-    border: '#23282f',
+    // Model A «هم‌نشین وب» palette — matte charcoal with an off-white ink.
+    bg: '#0b0b0e',
+    fg: '#f4f3f0',
+    muted: '#8f95a0',
+    card: '#141418',
+    surfaceElevated: '#1b1b21',
+    border: 'rgba(255, 255, 255, 0.075)',
     danger: '#b4232b',
-    dangerFg: '#ff8b8b',
+    dangerFg: '#ff8f8f',
     warning: '#e8a33d',
   },
   oled: {
     bg: '#000000',
-    fg: '#f2f4f8',
+    fg: '#f4f3f0',
     muted: '#9aa3ad',
-    card: '#080808',
-    surfaceElevated: '#0f1115',
-    border: '#1a1a1a',
+    card: '#0b0b0d',
+    surfaceElevated: '#131316',
+    border: 'rgba(255, 255, 255, 0.09)',
     danger: '#b4232b',
-    dangerFg: '#ff8b8b',
+    dangerFg: '#ff8f8f',
     warning: '#e8a33d',
   },
   light: {
@@ -80,6 +81,15 @@ export type ThemeName = keyof typeof themes;
  * is required (measured, see docs/REDESIGN-PHASE4-IMPLEMENTATION.md).
  */
 export const accentPalettes: Record<string, AccentPalette> = {
+  crimson: {
+    accent: '#e11d48',
+    // `#ff7c97` is the prototype's accent-as-text token on dark; `#be123c` on light.
+    accentText: { dark: '#ff7c97', oled: '#ff7c97', light: '#be123c' },
+    onAccent: '#ffffff',   // measured 4.70:1 on #e11d48 — AA for normal text
+    accentSoft: 'rgba(225, 29, 72, 0.15)',
+    lightAccent: '#be123c',
+    lightAccentSoft: 'rgba(190, 18, 60, 0.12)',
+  },
   teal: {
     accent: '#1db9a3',
     // light was #0d9488 (3.46:1 — FAILED AA as text); #0f766e is 5.06:1 — AA.
@@ -139,6 +149,19 @@ export function accentFor(theme: ThemeName, palette: AccentPaletteName): { accen
     onAccent: p.onAccent,
   };
 }
+
+/**
+ * Per-track ambient stage colours (the glow behind the player, never the
+ * action accent). Picked deterministically from the track identity.
+ */
+export const ambientColors = [
+  '#e11d48',
+  '#4f46e5',
+  '#0ea5e9',
+  '#10b981',
+  '#f59e0b',
+  '#a855f7',
+] as const;
 
 export const accentPaletteNames = Object.keys(accentPalettes) as Array<keyof typeof accentPalettes>;
 

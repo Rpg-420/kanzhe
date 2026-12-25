@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from './ui/Icon';
+import { BrandMark } from './BrandMark';
 import { apiUrl, isApiConfigured } from './config';
 import { useAppTheme } from './theme';
 
@@ -15,7 +15,7 @@ const PROXIED_COVER_HOSTS = [
   'rjassets.com',
 ];
 
-function resolveCoverUri(raw?: string | null): string | undefined {
+export function resolveCoverUri(raw?: string | null): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
   if (!trimmed || /\.svg(?:$|\?)/i.test(trimmed)) return undefined;
@@ -66,7 +66,7 @@ export function CoverArt({
       end={{ x: 1, y: 1 }}
       style={[styles.fallbackPlain, frame, { backgroundColor: theme.card }]}
     >
-      <Ionicons name="musical-notes" size={Math.max(16, Math.round(size * 0.4))} color={theme.accent} />
+      <BrandMark size={Math.max(18, Math.round(size * 0.42))} color={theme.accentText} />
     </LinearGradient>
   );
 

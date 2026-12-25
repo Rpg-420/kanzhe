@@ -7,6 +7,7 @@ import { storageSet } from '../storage';
 import { clearPrivateServiceWorkerCaches } from '../sw-client';
 import { createPkcePair, exchangeOAuthCode } from '../oauth-pkce';
 import { faDigits } from './kanzhe-ui';
+import { BrandMark } from './Icons';
 
 type AuthMode = 'login' | 'signup';
 type AuthMethod = 'password' | 'otp';
@@ -672,9 +673,7 @@ export function AuthModal() {
         <aside className="auth-stage" aria-label="پیش‌نمایش کارت شنونده">
           <div className="auth-stage-brand">
             <span className="brand-mark" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-                <path d="M5 10v4M9.5 6v12M14 4v16M18.5 8v8" />
-              </svg>
+              <BrandMark size={19} />
             </span>
             <div>
               <b>رادیو کانژه</b>
