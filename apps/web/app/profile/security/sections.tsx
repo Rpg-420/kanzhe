@@ -2,12 +2,12 @@
 
 /**
  * The three independent cards on the security page. State and API calls stay in
- * the parent; these sections only render it, which keeps the page's form logic
- * in one place while shrinking its JSX considerably.
+ * the parent; these sections only render them using the Kanzhe Pro card language
+ * so the security screen matches `/profile`.
  */
-import type { FormEvent } from 'react';
-import { Button, Card, SectionTitle, field, mutedText } from '@kanzhe/ui';
+import { useState, type FormEvent } from 'react';
 import { useLocale } from '../../i18n';
+import { IconCheck, IconClock, IconKey, IconLock, IconShield } from '../../components/Icons';
 import QrSvg from '../../qr/QrSvg';
 
 export interface TotpSetup {
@@ -24,18 +24,16 @@ export interface UserSession {
   expiresAt: string;
 }
 
-const codeBox: React.CSSProperties = {
-  background: 'var(--bg)',
-  border: '1px dashed var(--accent)',
-  borderRadius: 8,
-  padding: '8px 10px',
-  fontFamily: 'ui-monospace, monospace',
-  fontSize: 12,
-  overflowWrap: 'anywhere',
-  margin: '4px 0',
-};
+const SESSIONS_PREVIEW = 5;
 
-const stepUpLabel: React.CSSProperties = { fontSize: 12, display: 'grid', gap: 4 };
+function IconCopySmall() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="9" y="9" width="13" height="13" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
 
 export function TotpSetupPanel({
   setup, code, copied, busy, enabled, loadFailed, stepUp,
@@ -59,104 +57,135 @@ export function TotpSetupPanel({
 }) {
   const { t: tr } = useLocale();
   return (
-    <Card>
-      <SectionTitle>{tr('secTotpTitle')}</SectionTitle>
-      <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('secTotpDesc')}</p>
+    <section className="pref-card sec-card" aria-labelledby="sec-totp-title">
+      <div className="sec-card-head">
+        <div>
+          <h2 id="sec-totp-title">
+            <IconShield size={17} />
+            <span>{tr('secTotpTitle')}</span>
+          </h2>
+          <p className="pf-muted" style={{ marginTop: 4 }}>{tr('secTotpDesc')}</p>
+        </div>
+        {enabled !== null && !loadFailed && (
+          <span className={`sec-status${enabled ? ' is-on' : ''}`}>
+            {enabled ? tr('secOn') : tr('secOff')}
+          </span>
+        )}
+      </div>
+
       {loadFailed ? (
-        <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>
+        <div className="sec-banner is-error" role="alert">
           {tr('secLoadFailed')}{' '}
-          <button
-            type="button"
-            onClick={onRetry}
-            style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontFamily: 'inherit', padding: '8px 4px', minHeight: 44 }}
-          >
+          <button type="button" className="pf-link" style={{ background: 'none', border: 0, cursor: 'pointer', fontFamily: 'inherit', padding: '0 4px' }} onClick={onRetry}>
             {tr('secRetry')}
           </button>
-        </p>
-      ) : enabled === null ? (
-        <div style={{ display: 'grid', gap: 8 }} role="status" aria-live="polite" aria-label={tr('loading')}>
-          <div className="jm-skeleton" style={{ height: 20, width: '55%' }} />
         </div>
-      ) : (
-        <p style={{ color: enabled ? 'var(--accent)' : 'var(--muted)', fontWeight: 700, marginTop: 0 }}>
-          {enabled ? tr('secOn') : tr('secOff')}
-        </p>
-      )}
+      ) : enabled === null ? (
+        <div className="pf-stack" role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="kz-skel" style={{ height: 42, width: '52%' }} />
+        </div>
+      ) : null}
 
       {setup && (
-        <div style={{ display: 'grid', gap: 6, margin: '10px 0 14px' }}>
-          <b style={{ fontSize: 14 }}>{tr('secSetupTitle')}</b>
-          <span style={{ fontSize: 12 }}>{tr('secQrLabel')}</span>
-          <div style={{ display: 'flex', justifyContent: 'center', background: 'var(--qr-bg)', borderRadius: 8, padding: 8 }}>
-            <QrSvg value={setup.otpauthUri} size={192} title={tr('secQrLabel')} />
+        <div className="sec-totp-grid">
+          <div className="sec-qr-col">
+            <div className="sec-qr-frame">
+              <QrSvg value={setup.otpauthUri} size={176} title={tr('secQrLabel')} />
+            </div>
+            <span className="pf-muted" style={{ fontSize: 11, textAlign: 'center', maxWidth: 196 }}>{tr('secQrLabel')}</span>
           </div>
-          <span style={{ fontSize: 12 }}>{tr('secUriLabel')}</span>
-          <code dir="ltr" style={codeBox}>{setup.otpauthUri}</code>
-          <button type="button" onClick={() => onCopy(setup.otpauthUri, 'uri')} style={{ ...field, width: 'auto', cursor: 'pointer', minHeight: 44 }}>
-            {copied === 'uri' ? tr('secCopied') : tr('secCopy')}
-          </button>
-          <span style={{ fontSize: 12 }}>{tr('secSecretLabel')}</span>
-          <code dir="ltr" style={codeBox}>{setup.secret}</code>
-          <button type="button" onClick={() => onCopy(setup.secret, 'secret')} style={{ ...field, width: 'auto', cursor: 'pointer', minHeight: 44 }}>
-            {copied === 'secret' ? tr('secCopied') : tr('secCopy')}
-          </button>
-          <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-            <b>{tr('secManualTitle')}</b>
-            <ol style={{ margin: '4px 0', paddingInlineStart: 20 }}>
-              <li>{tr('secManual1')}</li>
-              <li>{tr('secManual2')}</li>
-              <li>{tr('secManual3')}</li>
-            </ol>
+
+          <div className="sec-setup-col">
+            <p className="sec-step-title">{tr('secSetupTitle')}</p>
+
+            <div>
+              <span className="sec-label">{tr('secUriLabel')}</span>
+              <div className="sec-copy-row">
+                <code dir="ltr" className="sec-code">{setup.otpauthUri}</code>
+                <button type="button" className="sec-copy-btn" onClick={() => onCopy(setup.otpauthUri, 'uri')}>
+                  {copied === 'uri' ? <IconCheck size={14} /> : <IconCopySmall />}
+                  <span>{copied === 'uri' ? tr('secCopied') : tr('secCopy')}</span>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <span className="sec-label">{tr('secSecretLabel')}</span>
+              <div className="sec-copy-row">
+                <code dir="ltr" className="sec-code">{setup.secret}</code>
+                <button type="button" className="sec-copy-btn" onClick={() => onCopy(setup.secret, 'secret')}>
+                  {copied === 'secret' ? <IconCheck size={14} /> : <IconCopySmall />}
+                  <span>{copied === 'secret' ? tr('secCopied') : tr('secCopy')}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="sec-manual">
+              <b>{tr('secManualTitle')}</b>
+              <ol>
+                <li>{tr('secManual1')}</li>
+                <li>{tr('secManual2')}</li>
+                <li>{tr('secManual3')}</li>
+              </ol>
+            </div>
+
+            <form onSubmit={onConfirm} className="sec-confirm-bar">
+              <span className="sec-step-title">{tr('secConfirmTitle')}</span>
+              <div className="sec-confirm-row">
+                <input
+                  value={code}
+                  onChange={(event) => onCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="••••••"
+                  aria-label={tr('secCodeLabel')}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  dir="ltr"
+                  maxLength={6}
+                  required
+                  className="sec-input sec-otp-input"
+                />
+                <button type="submit" className="btn-primary" disabled={busy === 'confirm' || !/^\d{6}$/.test(code)} aria-busy={busy === 'confirm'}>
+                  {busy === 'confirm' ? tr('secConfirmBusy') : tr('secConfirm')}
+                </button>
+                <button type="button" className="btn-ghost" onClick={onCancel} disabled={busy !== ''}>
+                  {tr('secCancel')}
+                </button>
+              </div>
+            </form>
           </div>
-          <b style={{ fontSize: 14 }}>{tr('secConfirmTitle')}</b>
-          <form onSubmit={onConfirm} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-            <input
-              value={code}
-              onChange={(event) => onCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder={tr('secCodeLabel')}
-              aria-label={tr('secCodeLabel')}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              dir="ltr"
-              maxLength={6}
-              required
-              style={{ ...field, width: 150, letterSpacing: 4 }}
-            />
-            <Button type="submit" disabled={busy === 'confirm' || !/^\d{6}$/.test(code)} aria-busy={busy === 'confirm'}>
-              {busy === 'confirm' ? tr('secConfirmBusy') : tr('secConfirm')}
-            </Button>
-            <Button variant="ghost" onClick={onCancel} disabled={busy !== ''}>
-              {tr('secCancel')}
-            </Button>
-          </form>
         </div>
       )}
 
       {!setup && enabled === false && (
-        <Button onClick={onStart} disabled={busy !== '' || loadFailed} aria-busy={busy === 'setup'}>
-          {busy === 'setup' ? tr('secStartBusy') : tr('secStart')}
-        </Button>
+        <div className="sec-btn-row">
+          <button type="button" className="btn-primary" onClick={onStart} disabled={busy !== '' || loadFailed} aria-busy={busy === 'setup'}>
+            <IconShield size={15} />
+            <span>{busy === 'setup' ? tr('secStartBusy') : tr('secStart')}</span>
+          </button>
+        </div>
       )}
+
       {!setup && enabled === true && (
-        <div style={{ display: 'grid', gap: 8, maxWidth: 380 }}>
-          <label htmlFor="sec-stepup-totp" style={stepUpLabel}>
-            {tr('secStepUpLabel')}
+        <div className="sec-disable-form">
+          <label htmlFor="sec-stepup-totp" className="sec-field">
+            <span>{tr('secStepUpLabel')}</span>
             <input
               id="sec-stepup-totp"
+              name="totp_disable_stepup"
               value={stepUp}
               onChange={(event) => onStepUp(event.target.value)}
               type="password"
               autoComplete="current-password"
               dir="ltr"
-              style={field}
+              className="sec-input"
             />
           </label>
-          <Button variant="ghost" onClick={onDisable} disabled={busy !== ''} aria-busy={busy === 'disable'}>
+          <button type="button" className="btn-ghost" onClick={onDisable} disabled={busy !== ''} aria-busy={busy === 'disable'}>
             {busy === 'disable' ? tr('secDisableBusy') : tr('secDisable')}
-          </Button>
+          </button>
         </div>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -170,49 +199,77 @@ export function SessionsPanel({
   onRevoke: (id: string) => void;
   onRetry: () => void;
 }) {
-  const { t: tr, date } = useLocale();
+  const { t: tr, date, num } = useLocale();
+  const [expanded, setExpanded] = useState(false);
+  const visible = expanded ? sessions : sessions.slice(0, SESSIONS_PREVIEW);
+  const hasMore = sessions.length > SESSIONS_PREVIEW;
+
   return (
-    <Card>
-      <SectionTitle>{tr('secSessionsTitle')}</SectionTitle>
-      <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('secSessionsDesc')}</p>
+    <section className="pref-card sec-card" aria-labelledby="sec-sessions-title">
+      <div className="sec-card-head">
+        <div>
+          <h2 id="sec-sessions-title">
+            <IconClock size={17} />
+            <span>{tr('secSessionsTitle')}</span>
+          </h2>
+          <p className="pf-muted" style={{ marginTop: 4 }}>{tr('secSessionsDesc')}</p>
+        </div>
+        {sessionsLoaded && (
+          <span className="ph-chip">{num(sessions.length)}</span>
+        )}
+      </div>
+
       {sessionsFailed ? (
-        <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>
+        <div className="sec-banner is-error" role="alert">
           {tr('secSessionsFailed')}{' '}
-          <button
-            type="button"
-            onClick={onRetry}
-            style={{ background: 'none', border: 'none', color: 'var(--accent)', cursor: 'pointer', fontFamily: 'inherit', padding: '8px 4px', minHeight: 44 }}
-          >
+          <button type="button" className="pf-link" style={{ background: 'none', border: 0, cursor: 'pointer', fontFamily: 'inherit', padding: '0 4px' }} onClick={onRetry}>
             {tr('secRetry')}
           </button>
-        </p>
+        </div>
       ) : !sessionsLoaded ? (
-        <div style={{ display: 'grid', gap: 8 }} role="status" aria-live="polite" aria-label={tr('secSessionsLoading')}>
-          <div className="jm-skeleton" style={{ height: 44 }} />
-          <div className="jm-skeleton" style={{ height: 44 }} />
+        <div className="pf-stack" role="status" aria-live="polite" aria-label={tr('secSessionsLoading')}>
+          <div className="kz-skel" style={{ height: 48 }} />
+          <div className="kz-skel" style={{ height: 48 }} />
+          <div className="kz-skel" style={{ height: 48 }} />
         </div>
       ) : sessions.length === 0 ? (
-        <p style={mutedText}>{tr('secNoSessions')}</p>
+        <p className="pf-muted">{tr('secNoSessions')}</p>
       ) : (
-        <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
-          {sessions.map((session) => (
-            <li key={session.id} style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
-              <span style={{ fontSize: 12 }}>
-                {tr('secCreatedAt')} {date(session.createdAt)} · {tr('secExpiresAt')} {date(session.expiresAt)}
-              </span>
-              <Button
-                variant="ghost"
-                onClick={() => onRevoke(session.id)}
-                disabled={busy !== ''}
-                aria-busy={busy === `session:${session.id}`}
-              >
-                {busy === `session:${session.id}` ? tr('secRevokeBusy') : tr('secRevoke')}
-              </Button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="sec-sessions">
+            {visible.map((session) => (
+              <li key={session.id} className="sec-session-row">
+                <div className="sec-session-main">
+                  <span className="sec-session-icon" aria-hidden="true">
+                    <IconKey size={14} />
+                  </span>
+                  <div className="sec-session-meta">
+                    <span>{tr('secCreatedAt')} {date(session.createdAt)}</span>
+                    <small>{tr('secExpiresAt')} {date(session.expiresAt)}</small>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="sec-revoke-btn"
+                  onClick={() => onRevoke(session.id)}
+                  disabled={busy !== ''}
+                  aria-busy={busy === `session:${session.id}`}
+                >
+                  {busy === `session:${session.id}` ? tr('secRevokeBusy') : tr('secRevoke')}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {hasMore && (
+            <div className="sec-sessions-foot">
+              <button type="button" className="pf-mini" onClick={() => setExpanded((v) => !v)}>
+                {expanded ? tr('pfShowLess') : tr('pfShowAll', { n: num(sessions.length) })}
+              </button>
+            </div>
+          )}
+        </>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -229,44 +286,58 @@ export function DangerZonePanel({
 }) {
   const { t: tr } = useLocale();
   return (
-    <Card style={{ borderColor: 'var(--danger)' }}>
-      <SectionTitle style={{ color: 'var(--danger-fg)' }}>{tr('secDangerTitle')}</SectionTitle>
-      <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('secDangerDesc')}</p>
-      <form onSubmit={onSubmit} style={{ display: 'grid', gap: 8 }}>
-        <label style={{ fontSize: 12, display: 'grid', gap: 4 }}>
-          {tr('secDangerLabel')}
-          <input
-            value={phrase}
-            onChange={(event) => onPhrase(event.target.value)}
-            placeholder={tr('secDangerPlaceholder')}
-            aria-label={tr('secDangerLabel')}
-            dir="ltr"
-            autoComplete="off"
-            spellCheck={false}
-            style={field}
-          />
-        </label>
-        <label htmlFor="sec-stepup-danger" style={stepUpLabel}>
-          {tr('secStepUpLabel')}
-          <input
-            id="sec-stepup-danger"
-            value={stepUp}
-            onChange={(event) => onStepUp(event.target.value)}
-            type="password"
-            autoComplete="current-password"
-            dir="ltr"
-            style={field}
-          />
-        </label>
-        <Button
-          type="submit"
-          disabled={busy !== '' || phrase !== confirmPhrase || !stepUp.trim()}
-          aria-busy={busy === 'delete-account'}
-          style={{ background: 'var(--danger)', color: 'var(--danger-fg)', width: 'fit-content', minHeight: 44 }}
-        >
-          {busy === 'delete-account' ? tr('secDangerBusy') : tr('secDangerAction')}
-        </Button>
+    <section className="pref-card sec-card sec-danger-card" aria-labelledby="sec-danger-title">
+      <div className="sec-card-head">
+        <div>
+          <h2 id="sec-danger-title">
+            <IconLock size={17} />
+            <span>{tr('secDangerTitle')}</span>
+          </h2>
+          <p className="pf-muted" style={{ marginTop: 4 }}>{tr('secDangerDesc')}</p>
+        </div>
+      </div>
+
+      <form onSubmit={onSubmit} className="pf-stack" style={{ gap: 12 }} autoComplete="off">
+        <div className="sec-danger-grid">
+          <label htmlFor="sec-danger-phrase" className="sec-field">
+            <span>{tr('secDangerLabel')}</span>
+            <input
+              id="sec-danger-phrase"
+              name="account_delete_confirm_phrase"
+              value={phrase}
+              onChange={(event) => onPhrase(event.target.value)}
+              placeholder={tr('secDangerPlaceholder')}
+              dir="ltr"
+              autoComplete="off"
+              spellCheck={false}
+              className="sec-input"
+            />
+          </label>
+          <label htmlFor="sec-stepup-danger" className="sec-field">
+            <span>{tr('secStepUpLabel')}</span>
+            <input
+              id="sec-stepup-danger"
+              name="account_delete_stepup"
+              value={stepUp}
+              onChange={(event) => onStepUp(event.target.value)}
+              type="password"
+              autoComplete="new-password"
+              dir="ltr"
+              className="sec-input"
+            />
+          </label>
+        </div>
+        <div className="sec-danger-actions">
+          <button
+            type="submit"
+            disabled={busy !== '' || phrase !== confirmPhrase || !stepUp.trim()}
+            aria-busy={busy === 'delete-account'}
+            className="sec-danger-btn"
+          >
+            {busy === 'delete-account' ? tr('secDangerBusy') : tr('secDangerAction')}
+          </button>
+        </div>
       </form>
-    </Card>
+    </section>
   );
 }

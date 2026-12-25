@@ -3,43 +3,27 @@
 /**
  * /profile/security — TOTP enrolment, account export and session management.
  *
- * All four endpoints come from `apps/api/src/account.ts` (registered under the
- * `/api/v1` prefix by the shared api client):
- *   POST   /me/totp/setup   -> { otpauthUri, secret, enabled, digits, period }
- *   POST   /me/totp/confirm -> { ok, enabled }   (body { code })
- *   DELETE /me/totp         -> { ok, enabled }
- *   GET    /me/sessions     -> { sessions: [{ id, createdAt, expiresAt }] }
- *   DELETE /me/sessions/:id -> { ok, removed }
- *   GET    /me/account/export -> JSON attachment (raw fetch, needs the token)
- *   DELETE /me/account       -> { ok, removed }  (body { confirm: 'DELETE MY ACCOUNT' })
- *
- * The otpauth URI is rendered as a real, locally generated QR code (see
- * `app/qr/QrSvg.tsx`) plus the copyable provisioning URI, the one-time plaintext
- * secret and explicit manual steps. QR encoding runs entirely in the browser
- * so the secret never leaves the device. All copy comes from the shared
- * message catalog so the page follows the visitor's locale.
+ * All endpoints come from `apps/api/src/account.ts` (under `/api/v1`):
+ *   POST   /me/totp/setup     -> { otpauthUri, secret, enabled, digits, period }
+ *   POST   /me/totp/confirm   -> { ok, enabled }   (body { code })
+ *   DELETE /me/totp           -> { ok, enabled }
+ *   GET    /me/sessions       -> { sessions: [{ id, createdAt, expiresAt }] }
+ *   DELETE /me/sessions/:id   -> { ok, removed }
+ *   GET    /me/account/export -> JSON attachment
+ *   DELETE /me/account        -> { ok, removed }  (body { confirm: 'DELETE MY ACCOUNT' })
  */
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import {
-  Button,
-  Card,
-  PageHeader,
-  SectionTitle,
-  mutedText,
-  pageWrap,
-} from '@kanzhe/ui';
 import { API, api, authHeaders } from '../../api';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { useConfirm } from '../../components/confirm-dialog';
+import { IconDownload, IconHeadphones, IconShield, IconUser } from '../../components/Icons';
 import { TotpSetupPanel, SessionsPanel, DangerZonePanel, type TotpSetup, type UserSession } from './sections';
 import { storageGet, storageRemove } from '../../storage';
 import { clearPrivateServiceWorkerCaches } from '../../sw-client';
 
-/** The server accepts erasure only with this exact phrase (no trim/case folding). */
 const DELETE_PHRASE = 'DELETE MY ACCOUNT';
 
-/** `/auth/me` puts the user under `user`; accept a flat field too. */
 interface MePayload {
   totpEnabled?: boolean;
   user?: { totpEnabled?: boolean };
@@ -50,23 +34,17 @@ const totpEnabledFrom = (payload: MePayload | null): boolean | null => {
   return typeof value === 'boolean' ? value : null;
 };
 
-/** Step-up takes either the current password or a fresh 6-digit TOTP code. */
 function stepUpBody(value: string): Record<string, string> {
   const trimmed = value.trim();
-  // The API checks `password` first, then `code` when 2FA is on. Sending the
-  // value as a password and also as a code when it is 6 digits covers both a
-  // numeric password and a verification code.
   return /^\d{6}$/.test(trimmed) ? { password: value, code: trimmed } : { password: value };
 }
 
-/** The API answers 403 with `{ stepUpRequired: true }` when a password/code is needed. */
 function stepUpRequired(res: { status: number; body: unknown }): boolean {
   if (res.status !== 403) return false;
   const body = res.body;
   return Boolean(body && typeof body === 'object' && (body as { stepUpRequired?: unknown }).stepUpRequired === true);
 }
 
-/** Copy with a textarea fallback for browsers without the async clipboard API. */
 async function copyText(value: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -74,7 +52,7 @@ async function copyText(value: string): Promise<boolean> {
       return true;
     }
   } catch {
-    /* fall through to the legacy path */
+    /* fall through to legacy path */
   }
   try {
     const area = document.createElement('textarea');
@@ -97,7 +75,6 @@ export default function SecurityPage() {
 
   const [token, setToken] = useState<string | null>(null);
   const [tokenReady, setTokenReady] = useState(false);
-  // null = still reading /auth/me; never render «disabled» before we know.
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [setup, setSetup] = useState<TotpSetup | null>(null);
   const [code, setCode] = useState('');
@@ -175,7 +152,6 @@ export default function SecurityPage() {
     setSetup(res.data);
     setCode('');
     setCopied('');
-    // The server keeps an existing enrolment active until the new secret is confirmed.
     if (typeof res.data.enabled === 'boolean') setEnabled(res.data.enabled);
     setStepUp('');
     say('');
@@ -216,7 +192,7 @@ export default function SecurityPage() {
     say(tr('secDisabled'));
   };
 
-  const loading = busy === 'export';
+  const exporting = busy === 'export';
 
   const exportAccount = async () => {
     setBusy('export');
@@ -257,12 +233,6 @@ export default function SecurityPage() {
     say(tr('secRevoked'));
   };
 
-  /**
-   * Irreversible: typed phrase + a final dialog guard the real erasure call.
-   * `api.del` attaches the bearer token (auth headers) and sends the JSON body.
-   * On success we drop every local auth trace and navigate home; the deleted
-   * session is already gone server-side, so nothing can silently re-auth.
-   */
   const deleteAccount = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (deletePhrase !== DELETE_PHRASE) { say(tr('secDangerMismatch'), true); return; }
@@ -294,34 +264,53 @@ export default function SecurityPage() {
     else say(tr('secCopyFailed'), true);
   };
 
-  const header = (
-    <PageHeader
-      title={tr('secTitle')}
-      right={(
-        <span style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <LocaleToggle />
-          <Link href="/profile" style={{ color: 'var(--accent)' }}>{tr('secBackProfile')}</Link>
-          <Link href="/" style={{ color: 'var(--accent)' }}>{tr('secBackPlayer')}</Link>
-        </span>
-      )}
-    />
-  );
-
   return (
-    <main id="main" style={pageWrap}>
-      {header}
+    <main id="main" className="sec-page">
+      <header className="sec-head">
+        <div className="sec-head-title">
+          <span className="sec-head-icon" aria-hidden="true">
+            <IconShield size={20} />
+          </span>
+          <h1>{tr('secTitle')}</h1>
+        </div>
+        <div className="sec-head-actions">
+          <LocaleToggle />
+          <Link href="/profile?tab=account" className="btn-ghost">
+            <IconUser size={14} />
+            <span>{tr('secBackProfile')}</span>
+          </Link>
+          <Link href="/" className="btn-ghost">
+            <IconHeadphones size={14} />
+            <span>{tr('secBackPlayer')}</span>
+          </Link>
+        </div>
+      </header>
+
+      {message && (
+        <div
+          role={failed ? 'alert' : 'status'}
+          aria-live={failed ? 'assertive' : 'polite'}
+          className={`sec-banner${failed ? ' is-error' : ''}`}
+        >
+          {message}
+        </div>
+      )}
+
       {!tokenReady ? (
-        <Card>
-          <div style={{ display: 'grid', gap: 10 }} role="status" aria-live="polite" aria-label={tr('loading')}>
-            <div className="jm-skeleton" style={{ height: 22, width: '40%' }} />
-            <div className="jm-skeleton" style={{ height: 72 }} />
+        <section className="pref-card sec-card">
+          <div className="pf-stack" role="status" aria-live="polite" aria-label={tr('loading')}>
+            <div className="kz-skel" style={{ height: 22, width: '36%' }} />
+            <div className="kz-skel" style={{ height: 84 }} />
           </div>
-        </Card>
+        </section>
       ) : !token ? (
-        <Card>
-          <p style={mutedText}>{tr('secLoginRequired')}</p>
-          <Link href="/" style={{ color: 'var(--accent)' }}>{tr('secBackPlayer')}</Link>
-        </Card>
+        <section className="pref-card sec-card">
+          <p className="pf-muted">{tr('secLoginRequired')}</p>
+          <Link href="/" className="btn-primary">
+            <IconHeadphones size={15} />
+            <span>{tr('secBackPlayer')}</span>
+          </Link>
+        </section>
       ) : (
         <>
           <TotpSetupPanel
@@ -342,16 +331,29 @@ export default function SecurityPage() {
             onRetry={() => void load()}
           />
 
-          <Card>
-            <SectionTitle>{tr('secExportTitle')}</SectionTitle>
-            <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('secExportDesc')}</p>
-            <Button onClick={() => void exportAccount()} disabled={busy !== ''} aria-busy={loading}>
-              {loading ? tr('secExportBusy') : tr('secExportAction')}
-            </Button>
-            <p style={{ ...mutedText, fontSize: 12, marginBottom: 0 }}>
-              <Link href="/profile" style={{ color: 'var(--accent)' }}>{tr('secBackProfile')}</Link>
-            </p>
-          </Card>
+          <section className="pref-card sec-card" aria-labelledby="sec-export-title">
+            <div className="sec-export-row">
+              <div className="sec-export-info">
+                <div className="sec-card-head">
+                  <h2 id="sec-export-title">
+                    <IconDownload size={17} />
+                    <span>{tr('secExportTitle')}</span>
+                  </h2>
+                </div>
+                <p className="pf-muted">{tr('secExportDesc')}</p>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => void exportAccount()}
+                disabled={busy !== ''}
+                aria-busy={exporting}
+              >
+                <IconDownload size={15} />
+                <span>{exporting ? tr('secExportBusy') : tr('secExportAction')}</span>
+              </button>
+            </div>
+          </section>
 
           <SessionsPanel
             sessions={sessions}
@@ -371,16 +373,6 @@ export default function SecurityPage() {
             busy={busy}
             confirmPhrase={DELETE_PHRASE}
           />
-
-          {message && (
-            <p
-              role={failed ? 'alert' : 'status'}
-              aria-live={failed ? 'assertive' : 'polite'}
-              style={{ color: failed ? 'var(--danger-fg)' : 'var(--accent)', marginBottom: 0 }}
-            >
-              {message}
-            </p>
-          )}
         </>
       )}
       {dialog}
