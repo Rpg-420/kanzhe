@@ -2,8 +2,8 @@
 /**
  * upload.am cold-copy (Phase 4): one encrypted object per archive object on each
  * of the three accounts, each self-describing (`<plain-sha256>.enc`), plus a
- * manifest file `_jamio__manifest.json` (the upload.am file-name form of
- * `_jamio/manifest.json`, since upload.am flattens names and stores by uuid).
+ * manifest file `_kanzhe__manifest.json` (the upload.am file-name form of
+ * `_kanzhe/manifest.json`, since upload.am flattens names and stores by uuid).
  *
  * Format: scripts/cold-crypto.mjs chunked AES-256-GCM (KZCOLD1). The upload uses
  * the documented REST flow: POST /upload/token → presigned PUT → /upload/confirm
@@ -27,7 +27,7 @@ export const GIB = 1024 ** 3;
 export const SINGLE_LIMIT = 8 * 1024 * 1024;
 export const DEFAULT_PART_SIZE = 32 * 1024 * 1024;
 const MIN_PART_SIZE = 5 * 1024 * 1024;
-export const MANIFEST_NAME = '_jamio__manifest.json';
+export const MANIFEST_NAME = '_kanzhe__manifest.json';
 
 /**
  * Capacity decision from the storage plan:
@@ -281,7 +281,7 @@ export async function copyObjectToUploadam({
 }
 
 /**
- * Write (upload) the account manifest file `_jamio__manifest.json` with the
+ * Write (upload) the account manifest file `_kanzhe__manifest.json` with the
  * given entries. upload.am keeps file versions, so a replaced manifest stays
  * auditable there.
  */
@@ -338,7 +338,7 @@ async function main() {
   const endpoint = args.endpoint ?? process.env.MEDIA_COLD_UPLOADAM_ENDPOINT ?? 'https://upload.am';
   const token = process.env[`MEDIA_COLD_UPLOADAM_TOKEN_ACC${idx[1]}`];
   if (!token) throw new Error(`MEDIA_COLD_UPLOADAM_TOKEN_ACC${idx[1]} is not set`);
-  const key = deriveKey(process.env.JAMIO_COLD_KEY ?? process.env.JAMIO_OFFSITE_KEY);
+  const key = deriveKey(process.env.KANZHE_COLD_KEY ?? process.env.KANZHE_OFFSITE_KEY);
   const entry = await copyObjectToUploadam({
     filePath: args.file, key, endpoint, token,
     statePath: typeof args.state === 'string' ? args.state : undefined,

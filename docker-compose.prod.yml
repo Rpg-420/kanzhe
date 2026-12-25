@@ -3,13 +3,13 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: jamiomusic
-      POSTGRES_USER: jamio
+      POSTGRES_DB: kanzhe
+      POSTGRES_USER: kanzhe
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U jamio -d jamiomusic']
+      test: ['CMD-SHELL', 'pg_isready -U kanzhe -d kanzhe']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -20,7 +20,7 @@ services:
       dockerfile: apps/api/Dockerfile
     command: ['npx', 'tsx', 'apps/api/scripts/migrate.ts']
     environment:
-      DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD}@postgres:5432/jamiomusic?schema=public
+      DATABASE_URL: postgresql://kanzhe:${POSTGRES_PASSWORD}@postgres:5432/kanzhe?schema=public
     depends_on:
       postgres:
         condition: service_healthy
@@ -32,12 +32,12 @@ services:
     restart: unless-stopped
     init: true
     environment:
-      DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD}@postgres:5432/jamiomusic?schema=public
+      DATABASE_URL: postgresql://kanzhe:${POSTGRES_PASSWORD}@postgres:5432/kanzhe?schema=public
       PORT: '4001'
-      # Origins come from .env (kanzhe.ir is the primary domain; m.jamio.ir is the
-      # legacy helper). Hard-coding m.jamio.ir here ignored .env and silently
+      # Origins come from .env (kanzhe.ir is the primary domain; m.kanzhe.ir is the
+      # legacy helper). Hard-coding m.kanzhe.ir here ignored .env and silently
       # broke OAuth redirect allowlisting on the primary domain.
-      CORS_ORIGINS: ${CORS_ORIGINS:-https://kanzhe.ir,https://m.jamio.ir,http://127.0.0.1:3100}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://kanzhe.ir,https://m.kanzhe.ir,http://127.0.0.1:3100}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://kanzhe.ir}
       SUBSONIC_USER: ${SUBSONIC_USER:-kanzhe}
       SUBSONIC_PASSWORD: ${SUBSONIC_PASSWORD:-}
@@ -56,7 +56,7 @@ services:
       IPPANEL_FROM_NUMBER: ${IPPANEL_FROM_NUMBER:-}
       TELEGRAM_ALERT_CHAT_ID: ${TELEGRAM_ALERT_CHAT_ID:-}
       # Sealing key for TOTP secrets, webhook secrets and Last.fm session keys.
-      JAMIO_SECRET_KEY: ${JAMIO_SECRET_KEY:-}
+      KANZHE_SECRET_KEY: ${KANZHE_SECRET_KEY:-}
       BULK_CONFIRM_SECRET: ${BULK_CONFIRM_SECRET:-}
       LASTFM_API_KEY: ${LASTFM_API_KEY:-}
       LASTFM_SHARED_SECRET: ${LASTFM_SHARED_SECRET:-}
@@ -71,13 +71,13 @@ services:
       EU_RELAY_FALLBACK_URL: ${EU_RELAY_FALLBACK_URL:-}
       TRUST_PROXY: '1'
       ADMIN_BOOTSTRAP_EMAIL: ${ADMIN_BOOTSTRAP_EMAIL:-}
-      JAMIO_IMPORT_DIR: /media
-      JAMIO_BACKUP_KEY: ${JAMIO_BACKUP_KEY:-}
+      KANZHE_IMPORT_DIR: /media
+      KANZHE_BACKUP_KEY: ${KANZHE_BACKUP_KEY:-}
       # Persist the warm audio cache inside the media_cache volume instead of the
       # container's /tmp: a redeploy used to wipe every warmed track, so listeners
       # paid a cold remote fetch again after each release.
-      JAMIO_AUDIO_CACHE: /app/apps/api/.media/audio-cache
-      JAMIO_AUDIO_CACHE_MAX_MB: ${JAMIO_AUDIO_CACHE_MAX_MB:-1024}
+      KANZHE_AUDIO_CACHE: /app/apps/api/.media/audio-cache
+      KANZHE_AUDIO_CACHE_MAX_MB: ${KANZHE_AUDIO_CACHE_MAX_MB:-1024}
       # The published Android build metadata (written by scripts/release-mobile.mjs)
       # lives in the host's media dir, which this container already mounts read-only:
       # the app reads it to know a newer APK exists.
@@ -98,7 +98,7 @@ services:
       MEDIA_HOT_PUBLIC_BASE: ${MEDIA_HOT_PUBLIC_BASE:-}
       MEDIA_HOT_DIRECT_BASE: ${MEDIA_HOT_DIRECT_BASE:-}
       MEDIA_COVER_PUBLIC_BASE: ${MEDIA_COVER_PUBLIC_BASE:-}
-      JAMIO_COVER_DIR: ${JAMIO_COVER_DIR:-/app/apps/api/.media/covers}
+      KANZHE_COVER_DIR: ${KANZHE_COVER_DIR:-/app/apps/api/.media/covers}
       MEDIA_MASTER_S3_ENDPOINT: ${MEDIA_MASTER_S3_ENDPOINT:-}
       MEDIA_MASTER_S3_REGION: ${MEDIA_MASTER_S3_REGION:-}
       MEDIA_MASTER_S3_BUCKET: ${MEDIA_MASTER_S3_BUCKET:-}
@@ -118,8 +118,8 @@ services:
       MEDIA_UPLOAD_CONCURRENCY: ${MEDIA_UPLOAD_CONCURRENCY:-}
       MEDIA_VERIFY_SAMPLE_PCT: ${MEDIA_VERIFY_SAMPLE_PCT:-}
       MEDIA_BANDWIDTH_METER: ${MEDIA_BANDWIDTH_METER:-false}
-      JAMIO_OFFSITE_KEY: ${JAMIO_OFFSITE_KEY:-}
-      JAMIO_COLD_KEY: ${JAMIO_COLD_KEY:-}
+      KANZHE_OFFSITE_KEY: ${KANZHE_OFFSITE_KEY:-}
+      KANZHE_COLD_KEY: ${KANZHE_COLD_KEY:-}
     ports:
       - '127.0.0.1:4001:4001'
     volumes:
@@ -148,7 +148,7 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         # Same-origin API: the bundle talks to whatever host served it, so the site
-        # works on kanzhe.ir, on the legacy m.jamio.ir and on any future mirror
+        # works on kanzhe.ir, on the legacy m.kanzhe.ir and on any future mirror
         # without a rebuild and without a CORS allowlist entry per domain.
         NEXT_PUBLIC_API_URL: ""
     restart: unless-stopped

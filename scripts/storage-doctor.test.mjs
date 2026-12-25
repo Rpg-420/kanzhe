@@ -42,7 +42,7 @@ test('a full hot + master config passes env validation and URL shape checks', ()
     MEDIA_STORAGE_MODE: 'hot',
     MEDIA_HOT_ENABLED: 'true',
     MEDIA_HOT_FTP_HOST: 'h', MEDIA_HOT_FTP_USER: 'u', MEDIA_HOT_FTP_PASS: 'p',
-    MEDIA_HOT_PUBLIC_BASE: 'https://dl2.jamio.ir', MEDIA_HOT_DIRECT_BASE: 'https://dl2.jamio.ir',
+    MEDIA_HOT_PUBLIC_BASE: 'https://dl2.kanzhe.ir', MEDIA_HOT_DIRECT_BASE: 'https://dl2.kanzhe.ir',
     MEDIA_MASTER_S3_ENDPOINT: 'https://c388443.parspack.net', MEDIA_MASTER_S3_BUCKET: 'c388443',
     MEDIA_MASTER_S3_ACCESS_KEY: 'k', MEDIA_MASTER_S3_SECRET_KEY: 's',
   };
@@ -100,11 +100,11 @@ test('hot http probe reports reachability and the CORS header for the web origin
     assert.equal(init.headers.Origin, 'https://kanzhe.ir');
     return new Response(null, { status: 200, headers: { 'access-control-allow-origin': 'https://kanzhe.ir' } });
   };
-  const ok = await runLiveProbes({ MEDIA_HOT_PUBLIC_BASE: 'https://dl2.jamio.ir', CORS_ORIGINS: 'https://kanzhe.ir' }, { fetchImpl: okFetch });
+  const ok = await runLiveProbes({ MEDIA_HOT_PUBLIC_BASE: 'https://dl2.kanzhe.ir', CORS_ORIGINS: 'https://kanzhe.ir' }, { fetchImpl: okFetch });
   assert.equal(ok.find((x) => x.backend === 'hot.http').status, 'ok');
 
   const noCors = await runLiveProbes(
-    { MEDIA_HOT_PUBLIC_BASE: 'https://dl2.jamio.ir' },
+    { MEDIA_HOT_PUBLIC_BASE: 'https://dl2.kanzhe.ir' },
     { fetchImpl: async () => new Response(null, { status: 200 }) },
   );
   assert.equal(noCors.find((x) => x.backend === 'hot.http').status, 'warn');

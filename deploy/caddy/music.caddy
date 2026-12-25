@@ -1,4 +1,4 @@
-m.jamio.ir {
+m.kanzhe.ir {
 	encode zstd gzip
 
 	header {
@@ -48,7 +48,7 @@ m.jamio.ir {
 #   - /api/v1/covers/* and versioned /downloads/*: keep public, immutable
 #   - The CDN drops query strings, so no cacheable URL may carry one; variant ids
 #     live in the path (`/api/v1/stream/:id/variant/:variantId`).
-# Do NOT apply this block to the m.jamio.ir origin vhost: downloads there need
+# Do NOT apply this block to the m.kanzhe.ir origin vhost: downloads there need
 # the API's Content-Disposition attachment header, not a cached redirect.
 http://edge14.843445.ir.cdn.ir, https://edge14.843445.ir.cdn.ir, http://jmo.425015.ir.cdn.ir, https://jmo.425015.ir.cdn.ir {
 	tls internal

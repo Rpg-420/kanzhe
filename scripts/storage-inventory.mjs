@@ -15,7 +15,7 @@
  *   node scripts/storage-inventory.mjs [--json] [--out <file>] [--dir <root>]
  *                                      [--cap-gb 200] [--skip-hash] [--concurrency 4]
  *
- * Reads DATABASE_URL and JAMIO_IMPORT_DIR/JAMIO_IMPORT_ROOT from the process
+ * Reads DATABASE_URL and KANZHE_IMPORT_DIR/KANZHE_IMPORT_ROOT from the process
  * environment, falling back to apps/api/.env (values are never printed).
  */
 import fs from 'node:fs';
@@ -56,9 +56,9 @@ export function loadEnvFile(file) {
   }
 }
 
-/** The import root the API uses, resolved the same way (JAMIO_IMPORT_DIR or cwd/imports). */
+/** The import root the API uses, resolved the same way (KANZHE_IMPORT_DIR or cwd/imports). */
 export function resolveImportRoot(env, which = ROOT) {
-  const configured = (env.JAMIO_IMPORT_DIR ?? env.JAMIO_IMPORT_ROOT ?? '').trim();
+  const configured = (env.KANZHE_IMPORT_DIR ?? env.KANZHE_IMPORT_ROOT ?? '').trim();
   return path.resolve(configured.length > 0 ? configured : path.join(which, 'apps', 'api', 'imports'));
 }
 

@@ -7,10 +7,10 @@ name: Release mobile
 # exactly one release path.
 #
 # Required repository secrets:
-#   JAMIO_RELEASE_STORE_B64   base64 of the .jks keystore
-#   JAMIO_RELEASE_STORE_PASSWORD
-#   JAMIO_RELEASE_KEY_ALIAS
-#   JAMIO_RELEASE_KEY_PASSWORD
+#   KANZHE_RELEASE_STORE_B64   base64 of the .jks keystore
+#   KANZHE_RELEASE_STORE_PASSWORD
+#   KANZHE_RELEASE_KEY_ALIAS
+#   KANZHE_RELEASE_KEY_PASSWORD
 #   DEPLOY_SSH_KEY            private key allowed to write /music/downloads
 #   DEPLOY_HOST               e.g. root@203.0.113.10
 #   DEPLOY_DIR                e.g. /music/downloads
@@ -76,7 +76,7 @@ jobs:
 
       - name: Restore keystore
         run: |
-          echo "${{ secrets.JAMIO_RELEASE_STORE_B64 }}" | base64 -d > apps/mobile/android/app/release-ci.jks
+          echo "${{ secrets.KANZHE_RELEASE_STORE_B64 }}" | base64 -d > apps/mobile/android/app/release-ci.jks
 
       - name: SSH agent
         uses: webfactory/ssh-agent@v0.9.0
@@ -90,10 +90,10 @@ jobs:
 
       - name: Build, verify, upload, publish metadata
         env:
-          JAMIO_RELEASE_STORE_FILE: ${{ github.workspace }}/apps/mobile/android/app/release-ci.jks
-          JAMIO_RELEASE_STORE_PASSWORD: ${{ secrets.JAMIO_RELEASE_STORE_PASSWORD }}
-          JAMIO_RELEASE_KEY_ALIAS: ${{ secrets.JAMIO_RELEASE_KEY_ALIAS }}
-          JAMIO_RELEASE_KEY_PASSWORD: ${{ secrets.JAMIO_RELEASE_KEY_PASSWORD }}
+          KANZHE_RELEASE_STORE_FILE: ${{ github.workspace }}/apps/mobile/android/app/release-ci.jks
+          KANZHE_RELEASE_STORE_PASSWORD: ${{ secrets.KANZHE_RELEASE_STORE_PASSWORD }}
+          KANZHE_RELEASE_KEY_ALIAS: ${{ secrets.KANZHE_RELEASE_KEY_ALIAS }}
+          KANZHE_RELEASE_KEY_PASSWORD: ${{ secrets.KANZHE_RELEASE_KEY_PASSWORD }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_DIR: ${{ secrets.DEPLOY_DIR }}
           CDN_BASE: ${{ secrets.CDN_BASE }}
@@ -105,7 +105,7 @@ jobs:
       - name: Keep artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: jamio-apks
+          name: kanzhe-apks
           path: |
             apps/mobile/android/app/build/outputs/apk/release/*.apk
             release.json

@@ -39,11 +39,17 @@ def main():
         log(f"round {r}: {stats}")
         if not stats or stats.get("to_import", 0) == 0:
             break
-        with open(SQL, "rb") as f:
-            q = subprocess.run(SSH + ["docker exec -i music-postgres-1 sh -c 'psql -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -v ON_ERROR_STOP=1 -q'"],
-                               stdin=f, capture_output=True, text=True, timeout=600)
-        if q.returncode != 0:
-            log("psql failed", q.stderr[-400:]); break
+        q = None
+        for attempt in range(3):
+            with open(SQL, "rb") as f:
+                q = subprocess.run(SSH + ["docker exec -i music-postgres-1 sh -c 'psql -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -v ON_ERROR_STOP=1 -q'"],
+                                   stdin=f, capture_output=True, text=True, timeout=900)
+            if q.returncode == 0:
+                break
+            log(f"psql attempt {attempt+1} failed:", (q.stderr or "")[-200:].replace("\n", " "))
+            time.sleep(10 + attempt * 10)
+        if q is None or q.returncode != 0:
+            log("psql failed after retries"); break
         # remember imported sourceIds so the next round skips them
         src = open(SQL, encoding="utf-8").read()
         ids = set(re.findall(r"'(apm-[A-Za-z0-9]+)'", src))

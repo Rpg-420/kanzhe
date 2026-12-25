@@ -2,16 +2,16 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: jamiomusic
-      POSTGRES_USER: jamio
+      POSTGRES_DB: kanzhe
+      POSTGRES_USER: kanzhe
       # Dev-only default; override with POSTGRES_PASSWORD in your shell or .env.
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jamio_dev_change_me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kanzhe_dev_change_me}
     ports:
       - '5438:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U jamio -d jamiomusic']
+      test: ['CMD-SHELL', 'pg_isready -U kanzhe -d kanzhe']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -24,7 +24,7 @@ services:
       dockerfile: apps/api/Dockerfile
     command: ['npx', 'tsx', 'apps/api/scripts/migrate.ts']
     environment:
-      DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD:-jamio_dev_change_me}@postgres:5432/jamiomusic?schema=public
+      DATABASE_URL: postgresql://kanzhe:${POSTGRES_PASSWORD:-kanzhe_dev_change_me}@postgres:5432/kanzhe?schema=public
     depends_on:
       postgres:
         condition: service_healthy
@@ -35,7 +35,7 @@ services:
       dockerfile: apps/api/Dockerfile
     init: true
     environment:
-      DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD:-jamio_dev_change_me}@postgres:5432/jamiomusic?schema=public
+      DATABASE_URL: postgresql://kanzhe:${POSTGRES_PASSWORD:-kanzhe_dev_change_me}@postgres:5432/kanzhe?schema=public
       PORT: '4001'
       # Dev origins only; set CORS_ORIGINS in production (see docker-compose.remote.yml).
       CORS_ORIGINS: http://localhost:3000,http://localhost:3100

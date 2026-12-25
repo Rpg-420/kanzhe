@@ -1,4 +1,4 @@
-# Jamio Music API examples
+# Radio Kanzhe API examples
 
 Small, runnable examples of the **public HTTP API** using an API key in the
 `x-api-key` header. Each example performs the same three operations:
@@ -15,7 +15,7 @@ key on every request so the header is visible in one place.
 
 - A running API (the examples default to `http://localhost:4001`, the port used
   by `docker compose`; the OpenAPI UI is at `/docs`).
-- An API key: `jamk_…`, created in the admin panel and shown only once. Create
+- An API key: `kanzhe_…`, created in the admin panel and shown only once. Create
   it with the **`personal:write`** scope — playlist creation is a mutation and
   checks `hasPersonalWrite(user)`; `personal:read` is read-only. A key (unlike
   an interactive session) must explicitly name the scope. Search and track
@@ -24,8 +24,8 @@ key on every request so the header is visible in one place.
 Set the environment variables, then run any example:
 
 ```bash
-export JAMIO_API_URL=http://localhost:4001   # optional; this is the default
-export JAMIO_API_KEY='jamk_…'                # required for playlist creation
+export KANZHE_API_URL=http://localhost:4001   # optional; this is the default
+export KANZHE_API_KEY='kanzhe_…'                # required for playlist creation
 ```
 
 | Example | Run |
@@ -34,15 +34,15 @@ export JAMIO_API_KEY='jamk_…'                # required for playlist creation
 | Node 22+ (`fetch`) | `node examples/node/fetch.mjs` |
 | Python 3 (`urllib`, stdlib only) | `python3 examples/python/urllib_example.py` |
 
-Optional override: `JAMIO_QUERY` changes the search term (default `dariush`).
-`JAMIO_TRACK_ID` sets the id used for the detail call — Node and Python fall
+Optional override: `KANZHE_QUERY` changes the search term (default `dariush`).
+`KANZHE_TRACK_ID` sets the id used for the detail call — Node and Python fall
 back to the first search hit; curl needs it set explicitly (and prints a
 reminder otherwise).
 
 Every call uses the same header:
 
 ```
-x-api-key: <your jamk_… key>
+x-api-key: <your kanzhe_… key>
 ```
 
 A `401` means the key is unknown/revoked/expired; a `403` on playlist creation

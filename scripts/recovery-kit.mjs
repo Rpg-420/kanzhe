@@ -14,7 +14,7 @@
  *   node scripts/recovery-kit.mjs --out <dir> [--max-gb 2]
  *        [--db-dump <file> ...] [--json-backup <file> ...]
  *        [--storage-manifest <file>] [--covers-archive <file>]
- * Key: JAMIO_RECOVERY_KEY or JAMIO_OFFSITE_KEY (≥ 32 chars recommended).
+ * Key: KANZHE_RECOVERY_KEY or KANZHE_OFFSITE_KEY (≥ 32 chars recommended).
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -43,7 +43,7 @@ ${manifest.files.map((f) => `- ${f.name}  ${f.bytes} bytes  (plain sha256 ${f.pl
 
 How to restore a file (run on a trusted machine that holds the key):
   node scripts/cold-crypto.mjs decrypt <file>.enc <output>
-  (JAMIO_COLD_KEY or JAMIO_OFFSITE_KEY must be set)
+  (KANZHE_COLD_KEY or KANZHE_OFFSITE_KEY must be set)
 
 Restore order for a full disaster (see docs/RECOVERY-RUNBOOK-FA.md):
   1. Restore the newest .enc database dump, verify its sha256 against kit-manifest.json.
@@ -122,7 +122,7 @@ async function main() {
     console.error('usage: recovery-kit.mjs --out <dir> [--db-dump f ...] [--json-backup f ...] [--storage-manifest f] [--covers-archive f] [--max-gb N]');
     process.exit(1);
   }
-  const rawKey = process.env.JAMIO_RECOVERY_KEY ?? process.env.JAMIO_OFFSITE_KEY ?? '';
+  const rawKey = process.env.KANZHE_RECOVERY_KEY ?? process.env.KANZHE_OFFSITE_KEY ?? '';
   const key = deriveKey(rawKey);
   const maxBytes = Math.round(Number(args['max-gb'] ?? DEFAULT_MAX_BYTES / 1024 ** 3) * 1024 ** 3);
   const result = await buildRecoveryKit({

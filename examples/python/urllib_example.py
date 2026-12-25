@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Jamio Music public API — stdlib urllib + x-api-key. See examples/README.md."""
+"""Radio Kanzhe public API — stdlib urllib + x-api-key. See examples/README.md."""
 
 import json
 import os
@@ -8,9 +8,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BASE = os.environ.get("JAMIO_API_URL", "http://localhost:4001").rstrip("/")
-KEY = os.environ.get("JAMIO_API_KEY", "")
-QUERY = os.environ.get("JAMIO_QUERY", "dariush")
+BASE = os.environ.get("KANZHE_API_URL", "http://localhost:4001").rstrip("/")
+KEY = os.environ.get("KANZHE_API_KEY", "")
+QUERY = os.environ.get("KANZHE_QUERY", "dariush")
 
 
 def api(path, payload=None):
@@ -31,7 +31,7 @@ def api(path, payload=None):
 
 def main():
     if not KEY:
-        raise SystemExit("Set JAMIO_API_KEY to a jamk_… key (personal:write is needed for playlists).")
+        raise SystemExit("Set KANZHE_API_KEY to a kanzhe_… key (personal:write is needed for playlists).")
 
     # 1) Search tracks — GET /api/v1/tracks?q=
     query = urllib.parse.urlencode({"q": QUERY, "limit": 5})
@@ -39,12 +39,12 @@ def main():
     print("search:", "\n  ".join(f"{t['id']} — {t['title']}" for t in tracks))
 
     # 2) Track detail — GET /api/v1/tracks/:id
-    track_id = os.environ.get("JAMIO_TRACK_ID") or (tracks[0]["id"] if tracks else None)
+    track_id = os.environ.get("KANZHE_TRACK_ID") or (tracks[0]["id"] if tracks else None)
     if track_id:
         track = api(f"/api/v1/tracks/{urllib.parse.quote(track_id, safe='')}")["track"]
         print("track detail:", track["title"], "—", track["artistName"])
     else:
-        print("track detail: no results; set JAMIO_TRACK_ID to inspect a known track.")
+        print("track detail: no results; set KANZHE_TRACK_ID to inspect a known track.")
 
     # 3) Create a playlist — POST /api/v1/playlists (needs the personal:write scope)
     playlist = api(

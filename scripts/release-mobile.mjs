@@ -19,7 +19,7 @@
  *                                   [--no-upload] [--dry-run]
  *
  * Required env for signing — stored in the operator secret store outside the repo:
- *   JAMIO_RELEASE_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD
+ *   KANZHE_RELEASE_STORE_FILE / _STORE_PASSWORD / _KEY_ALIAS / _KEY_PASSWORD
  * Required env for publishing:
  *   DEPLOY_HOST (default root@193.151.152.85), DEPLOY_DIR (/music/downloads),
  *   CDN_BASE (default https://kanzhe.ir/downloads)
@@ -95,12 +95,12 @@ function sha256(file) {
 const appJson = JSON.parse(readFileSync(APP_JSON, 'utf8')).expo;
 const versionName = appJson.version;
 const versionCode = appJson.android.versionCode;
-console.log(`\n📦 Jamio ${versionName} (${versionCode})`);
+console.log(`\n📦 Kanzhe ${versionName} (${versionCode})`);
 
 if (!SKIP_BUILD) {
   console.log('• gradle assembleRelease…');
   const env = { ...process.env };
-  if (!env.JAMIO_RELEASE_STORE_FILE) throw new Error('JAMIO_RELEASE_STORE_FILE تنظیم نشده — امضا بدون کلید ممکن نیست');
+  if (!env.KANZHE_RELEASE_STORE_FILE) throw new Error('KANZHE_RELEASE_STORE_FILE تنظیم نشده — امضا بدون کلید ممکن نیست');
   // pipefail: without it a failing gradle piped through tail exits 0 and the
   // release continues until it trips over a missing APK; chmod +x: git stores
   // gradlew 644, so a fresh Linux checkout/runner cannot execute it.
@@ -112,9 +112,9 @@ if (!SKIP_BUILD) {
 // points at these names; old versions stay downloadable for rollback.
 const versionSlug = `${versionCode}-${versionName.replace(/[^0-9A-Za-z._-]/g, '_')}`;
 const artifacts = [
-  { kind: 'arm64', file: join(OUT_DIR, 'app-arm64-v8a-release.apk'), remote: `jamio-mobile-${versionSlug}-arm64.apk`, alias: 'jamio-mobile.apk' },
-  { kind: 'armv7', file: join(OUT_DIR, 'app-armeabi-v7a-release.apk'), remote: `jamio-mobile-${versionSlug}-v7a.apk`, alias: 'jamio-mobile-v7a.apk' },
-  { kind: 'universal', file: join(OUT_DIR, 'app-universal-release.apk'), remote: `jamio-mobile-${versionSlug}-universal.apk`, alias: 'jamio-mobile-universal.apk' },
+  { kind: 'arm64', file: join(OUT_DIR, 'app-arm64-v8a-release.apk'), remote: `kanzhe-mobile-${versionSlug}-arm64.apk`, alias: 'kanzhe-mobile.apk' },
+  { kind: 'armv7', file: join(OUT_DIR, 'app-armeabi-v7a-release.apk'), remote: `kanzhe-mobile-${versionSlug}-v7a.apk`, alias: 'kanzhe-mobile-v7a.apk' },
+  { kind: 'universal', file: join(OUT_DIR, 'app-universal-release.apk'), remote: `kanzhe-mobile-${versionSlug}-universal.apk`, alias: 'kanzhe-mobile-universal.apk' },
 ];
 
 const apksigner = sdkTool('apksigner');
@@ -216,7 +216,7 @@ sh(`ssh -o BatchMode=yes ${DEPLOY_HOST} "mv ${DEPLOY_DIR}/release.json.tmp ${DEP
 if (existsSync(AAB_DIR)) {
   const aab = join(AAB_DIR, 'app-release.aab');
   if (existsSync(aab)) {
-    sh(`scp -o BatchMode=yes "${aab}" ${DEPLOY_HOST}:${DEPLOY_DIR}/jamio-mobile.aab`).toString();
+    sh(`scp -o BatchMode=yes "${aab}" ${DEPLOY_HOST}:${DEPLOY_DIR}/kanzhe-mobile.aab`).toString();
     console.log(`• AAB آپلود شد (${(statSync(aab).size / 1024 / 1024).toFixed(1)}MB)`);
   }
 }

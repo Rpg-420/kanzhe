@@ -29,7 +29,7 @@ test('checkHost reports a healthy CDN that passes 302 through', async () => {
       return new Response(null, { status: 204, headers: { 'access-control-allow-origin': 'https://kanzhe.ir' } });
     }
     if (String(url).includes('/api/v1/stream/')) {
-      return new Response(null, { status: 302, headers: { location: 'https://dl2.jamio.ir/audio/v1/aa/x.mp3' } });
+      return new Response(null, { status: 302, headers: { location: 'https://dl2.kanzhe.ir/audio/v1/aa/x.mp3' } });
     }
     return new Response('x', {
       status: 206,
@@ -43,22 +43,22 @@ test('checkHost reports a healthy CDN that passes 302 through', async () => {
     });
   };
   const res = await checkHost({
-    base: 'https://dl.jamio.ir/',
+    base: 'https://dl.kanzhe.ir/',
     path: '/robots.txt',
     origin: 'https://kanzhe.ir',
     redirectPath: '/api/v1/stream/t1',
     fetchImpl,
   });
-  assert.equal(res.base, 'https://dl.jamio.ir');
+  assert.equal(res.base, 'https://dl.kanzhe.ir');
   const by = Object.fromEntries(res.checks.map((c) => [c.check, c]));
   assert.equal(by['range.status'].status, 'ok');
   assert.equal(by['cors.acao'].status, 'ok');
   assert.equal(by['cors.preflight'].status, 'ok');
   assert.equal(by['redirect.passthrough'].status, 'ok');
-  assert.match(by['redirect.passthrough'].detail, /https:\/\/dl2\.jamio\.ir/);
+  assert.match(by['redirect.passthrough'].detail, /https:\/\/dl2\.kanzhe\.ir/);
   assert.equal(by['query.stripped'].status, 'info');
   assert.ok(calls.some(([u, m]) => u.endsWith('/robots.txt?probe=1') && m === 'GET'));
-  assert.ok(calls.some(([u, m]) => u === 'https://dl.jamio.ir/robots.txt' && m === 'GET'));
+  assert.ok(calls.some(([u, m]) => u === 'https://dl.kanzhe.ir/robots.txt' && m === 'GET'));
   assert.ok(calls.some(([, m]) => m === 'OPTIONS'));
 });
 

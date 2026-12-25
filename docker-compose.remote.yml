@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# Jamio Music — production / remote host recipe.
+# Radio Kanzhe — production / remote host recipe.
 #
 #   DOMAIN=music.example.com POSTGRES_PASSWORD=$(openssl rand -hex 24) \
 #   ADMIN_BOOTSTRAP_EMAIL=you@example.com \
@@ -28,13 +28,13 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: jamiomusic
-      POSTGRES_USER: jamio
+      POSTGRES_DB: kanzhe
+      POSTGRES_USER: kanzhe
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U jamio -d jamiomusic']
+      test: ['CMD-SHELL', 'pg_isready -U kanzhe -d kanzhe']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -46,7 +46,7 @@ services:
       dockerfile: apps/api/Dockerfile
     command: ['npx', 'tsx', 'apps/api/scripts/migrate.ts']
     environment:
-      DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD}@postgres:5432/jamiomusic?schema=public
+      DATABASE_URL: postgresql://kanzhe:${POSTGRES_PASSWORD}@postgres:5432/kanzhe?schema=public
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,7 +58,7 @@ services:
     restart: unless-stopped
     init: true
     environment:
-      DATABASE_URL: postgresql://jamio:${POSTGRES_PASSWORD}@postgres:5432/jamiomusic?schema=public
+      DATABASE_URL: postgresql://kanzhe:${POSTGRES_PASSWORD}@postgres:5432/kanzhe?schema=public
       PORT: '4001'
       CORS_ORIGINS: https://${DOMAIN:?set DOMAIN in .env}
       # Behind Caddy every request arrives from the proxy; trust X-Forwarded-For
@@ -70,8 +70,8 @@ services:
       # Feature envs the API reads: without these forward lines a self-hoster's
       # .env was silently ignored (secrets stayed plaintext, Telegram/OAuth/Last.fm
       # and CDN/relay settings never reached the container).
-      JAMIO_SECRET_KEY: ${JAMIO_SECRET_KEY:-}
-      JAMIO_BACKUP_KEY: ${JAMIO_BACKUP_KEY:-}
+      KANZHE_SECRET_KEY: ${KANZHE_SECRET_KEY:-}
+      KANZHE_BACKUP_KEY: ${KANZHE_BACKUP_KEY:-}
       BULK_CONFIRM_SECRET: ${BULK_CONFIRM_SECRET:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
@@ -96,10 +96,10 @@ services:
       FFMPEG_PATH: ${FFMPEG_PATH:-}
       ACOUSTID_API_KEY: ${ACOUSTID_API_KEY:-}
       APP_RELEASE_FILE: /media/release.json
-      JAMIO_AUDIO_CACHE: /app/apps/api/.media/audio-cache
-      JAMIO_AUDIO_CACHE_MAX_MB: ${JAMIO_AUDIO_CACHE_MAX_MB:-1024}
+      KANZHE_AUDIO_CACHE: /app/apps/api/.media/audio-cache
+      KANZHE_AUDIO_CACHE_MAX_MB: ${KANZHE_AUDIO_CACHE_MAX_MB:-1024}
       # The import route only reads inside this root; the volume below is /media.
-      JAMIO_IMPORT_DIR: /media
+      KANZHE_IMPORT_DIR: /media
     volumes:
       - quarantine:/app/apps/api/.quarantine
       - backups:/app/apps/api/backups

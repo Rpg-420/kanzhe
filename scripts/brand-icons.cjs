@@ -1,4 +1,4 @@
-// Rasterise the Jamio brand mark at every size the app and web need.
+// Rasterise the Kanzhe brand mark at every size the app and web need.
 // The geometry lives here (one source of truth) so the SVGs and PNGs can never drift.
 const fs = require('node:fs');
 const path = require('node:path');

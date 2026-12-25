@@ -8,8 +8,8 @@
  *   node scripts/offsite-backup.mjs --status --dest <dir>
  *
  * The destination should be a trusted volume on another host/mount. The key is
- * supplied out-of-band with JAMIO_OFFSITE_KEY (>= 32 chars) or
- * JAMIO_OFFSITE_KEY_FILE; it is never written into a backup or manifest.
+ * supplied out-of-band with KANZHE_OFFSITE_KEY (>= 32 chars) or
+ * KANZHE_OFFSITE_KEY_FILE; it is never written into a backup or manifest.
  * Envelope: "KZOFFS1\n" + 12-byte IV + AES-256-GCM ciphertext + 16-byte tag.
  */
 import fs from 'node:fs';
@@ -38,10 +38,10 @@ function parseArgs(argv) {
 }
 
 function loadKey(args, env) {
-  let raw = env.JAMIO_OFFSITE_KEY ?? '';
-  const keyFile = args['key-file'] ?? env.JAMIO_OFFSITE_KEY_FILE;
+  let raw = env.KANZHE_OFFSITE_KEY ?? '';
+  const keyFile = args['key-file'] ?? env.KANZHE_OFFSITE_KEY_FILE;
   if (!raw && keyFile) raw = fs.readFileSync(String(keyFile), 'utf8').trim();
-  if (!raw || raw.length < 32) throw new Error('JAMIO_OFFSITE_KEY (>= 32 chars) or JAMIO_OFFSITE_KEY_FILE is required');
+  if (!raw || raw.length < 32) throw new Error('KANZHE_OFFSITE_KEY (>= 32 chars) or KANZHE_OFFSITE_KEY_FILE is required');
   return crypto.createHash('sha256').update(raw).digest();
 }
 
@@ -214,7 +214,7 @@ async function backupToS3(args, env, dest, deps) {
       name, source: base, sourceSha256: sourceSha, encryptedSha256: encryptedSha, bytes,
       sourceMtimeMs: fs.statSync(source).mtimeMs, encryptedAt: new Date().toISOString(), restoreVerifyMs,
     });
-    const keep = Math.max(1, Number(args.keep ?? env.JAMIO_OFFSITE_KEEP ?? 7));
+    const keep = Math.max(1, Number(args.keep ?? env.KANZHE_OFFSITE_KEEP ?? 7));
     const removed = manifest.entries.slice(keep);
     manifest.entries = manifest.entries.slice(0, keep);
     manifest.latest = manifest.entries[0];
@@ -231,8 +231,8 @@ async function backupToS3(args, env, dest, deps) {
 async function backup(args, env, deps = {}) {
   const source = args.source;
   if (!source || !fs.existsSync(source)) throw new Error('--source must point to an existing backup file');
-  const destDir = args.dest ?? env.JAMIO_OFFSITE_DIR;
-  if (!destDir) throw new Error('--dest or JAMIO_OFFSITE_DIR is required');
+  const destDir = args.dest ?? env.KANZHE_OFFSITE_DIR;
+  if (!destDir) throw new Error('--dest or KANZHE_OFFSITE_DIR is required');
   if (destDir.startsWith('s3://')) return backupToS3(args, env, destDir, deps);
   if (destDir.includes('://') && !destDir.startsWith('file://')) throw new Error('unsupported offsite destination (use a directory or s3://bucket/prefix)');
   fs.mkdirSync(destDir, { recursive: true });
@@ -269,7 +269,7 @@ async function backup(args, env, deps = {}) {
     encryptedAt: new Date().toISOString(),
     restoreVerifyMs,
   });
-  const keep = Math.max(1, Number(args.keep ?? env.JAMIO_OFFSITE_KEEP ?? 7));
+  const keep = Math.max(1, Number(args.keep ?? env.KANZHE_OFFSITE_KEEP ?? 7));
   const removed = manifest.entries.slice(keep);
   manifest.entries = manifest.entries.slice(0, keep);
   manifest.latest = manifest.entries[0];
@@ -306,8 +306,8 @@ async function restore(args, env, deps = {}) {
 function statusResult(latest, exists, args, env) {
   if (!latest) return { ok: false, error: 'no offsite backup recorded', ageSeconds: null };
   const ageSeconds = Math.max(0, Math.round((Date.now() - Date.parse(latest.encryptedAt)) / 1000));
-  const maxAgeSeconds = Math.round(Number(args['max-age-hours'] ?? env.JAMIO_OFFSITE_MAX_AGE_HOURS ?? 26) * 3600);
-  const maxRtoSeconds = Math.round(Number(args['max-rto-seconds'] ?? env.JAMIO_OFFSITE_MAX_RTO_SECONDS ?? 900));
+  const maxAgeSeconds = Math.round(Number(args['max-age-hours'] ?? env.KANZHE_OFFSITE_MAX_AGE_HOURS ?? 26) * 3600);
+  const maxRtoSeconds = Math.round(Number(args['max-rto-seconds'] ?? env.KANZHE_OFFSITE_MAX_RTO_SECONDS ?? 900));
   const rtoSeconds = Math.round((latest.restoreVerifyMs ?? 0) / 1000);
   return {
     ok: ageSeconds <= maxAgeSeconds && rtoSeconds <= maxRtoSeconds && exists,
@@ -322,8 +322,8 @@ function statusResult(latest, exists, args, env) {
 }
 
 async function status(args, env, deps = {}) {
-  const destDir = args.dest ?? env.JAMIO_OFFSITE_DIR;
-  if (!destDir) throw new Error('--dest or JAMIO_OFFSITE_DIR is required');
+  const destDir = args.dest ?? env.KANZHE_OFFSITE_DIR;
+  if (!destDir) throw new Error('--dest or KANZHE_OFFSITE_DIR is required');
   if (destDir.startsWith('s3://')) {
     const s3 = await resolveS3(env, deps);
     const { bucket, prefix } = parseS3Dest(destDir);

@@ -68,28 +68,28 @@ test('scanRow hashes a real file, reports a missing one and flags one outside th
   }
 });
 
-test('resolveImportRoot honours JAMIO_IMPORT_DIR over the legacy alias and the default', () => {
-  assert.equal(resolveImportRoot({ JAMIO_IMPORT_DIR: '/srv/media', JAMIO_IMPORT_ROOT: '/other' }, '/repo'), path.resolve('/srv/media'));
-  assert.equal(resolveImportRoot({ JAMIO_IMPORT_ROOT: '/srv/media' }, '/repo'), path.resolve('/srv/media'));
+test('resolveImportRoot honours KANZHE_IMPORT_DIR over the legacy alias and the default', () => {
+  assert.equal(resolveImportRoot({ KANZHE_IMPORT_DIR: '/srv/media', KANZHE_IMPORT_ROOT: '/other' }, '/repo'), path.resolve('/srv/media'));
+  assert.equal(resolveImportRoot({ KANZHE_IMPORT_ROOT: '/srv/media' }, '/repo'), path.resolve('/srv/media'));
   assert.equal(resolveImportRoot({}, '/repo'), path.resolve('/repo/apps/api/imports'));
   assert.equal(LOCAL_MEDIA_PREFIX, '/api/v1/media/');
 });
 
 test('loadEnvFile does not override values already present in the environment', async () => {
   const file = path.join(await fsp.mkdtemp(path.join(os.tmpdir(), 'inv-env-')), 'x.env');
-  await fsp.writeFile(file, 'JAMIO_TEST_ONLY_A=from-file\nJAMIO_TEST_ONLY_B="quoted value"\nJAMIO_TEST_ONLY_C=\n');
+  await fsp.writeFile(file, 'KANZHE_TEST_ONLY_A=from-file\nKANZHE_TEST_ONLY_B="quoted value"\nKANZHE_TEST_ONLY_C=\n');
   const { loadEnvFile } = await import('./storage-inventory.mjs');
-  const prev = [process.env.JAMIO_TEST_ONLY_A, process.env.JAMIO_TEST_ONLY_B, process.env.JAMIO_TEST_ONLY_C];
-  process.env.JAMIO_TEST_ONLY_A = 'already-set';
-  delete process.env.JAMIO_TEST_ONLY_B;
-  delete process.env.JAMIO_TEST_ONLY_C;
+  const prev = [process.env.KANZHE_TEST_ONLY_A, process.env.KANZHE_TEST_ONLY_B, process.env.KANZHE_TEST_ONLY_C];
+  process.env.KANZHE_TEST_ONLY_A = 'already-set';
+  delete process.env.KANZHE_TEST_ONLY_B;
+  delete process.env.KANZHE_TEST_ONLY_C;
   try {
     loadEnvFile(file);
-    assert.equal(process.env.JAMIO_TEST_ONLY_A, 'already-set');
-    assert.equal(process.env.JAMIO_TEST_ONLY_B, 'quoted value');
-    assert.equal(process.env.JAMIO_TEST_ONLY_C, undefined, 'empty values are ignored, not stored as ""');
+    assert.equal(process.env.KANZHE_TEST_ONLY_A, 'already-set');
+    assert.equal(process.env.KANZHE_TEST_ONLY_B, 'quoted value');
+    assert.equal(process.env.KANZHE_TEST_ONLY_C, undefined, 'empty values are ignored, not stored as ""');
   } finally {
-    for (const [i, k] of ['JAMIO_TEST_ONLY_A', 'JAMIO_TEST_ONLY_B', 'JAMIO_TEST_ONLY_C'].entries()) {
+    for (const [i, k] of ['KANZHE_TEST_ONLY_A', 'KANZHE_TEST_ONLY_B', 'KANZHE_TEST_ONLY_C'].entries()) {
       if (prev[i] === undefined) delete process.env[k];
       else process.env[k] = prev[i];
     }

@@ -51,7 +51,7 @@ const ytCache = new Map(); // key -> { url, headers, exp }
  * Persist it next to the service and reload at boot: a warm entry answers in
  * well under a second.
  */
-const CACHE_FILE = process.env.CACHE_FILE || '/var/lib/jamio-eu-relay/yt-cache.json';
+const CACHE_FILE = process.env.CACHE_FILE || '/var/lib/kanzhe-eu-relay/yt-cache.json';
 let saveTimer = null;
 function loadCache() {
   try {
@@ -211,7 +211,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.url === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, node: 'jamio-eu-relay' }));
+      res.end(JSON.stringify({ ok: true, node: 'kanzhe-eu-relay' }));
       return;
     }
     const u = new URL(req.url || '/', `http://127.0.0.1:${PORT}`);
@@ -268,5 +268,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`jamio-eu-relay listening on 127.0.0.1:${PORT}`);
+  console.log(`kanzhe-eu-relay listening on 127.0.0.1:${PORT}`);
 });

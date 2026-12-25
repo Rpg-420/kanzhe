@@ -11,7 +11,7 @@
  *     (Location preserved) or follow it itself?
  *
  * Usage:
- *   node scripts/check-cdn.mjs --base https://dl2.jamio.ir [--path /robots.txt]
+ *   node scripts/check-cdn.mjs --base https://dl2.kanzhe.ir [--path /robots.txt]
  *        [--origin https://kanzhe.ir] [--redirect-path /api/v1/stream/<id>] [--json]
  *
  * Exit 0 when every hard check passes (warnings allowed), 1 on a hard failure.

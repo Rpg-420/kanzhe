@@ -205,13 +205,13 @@ export async function decryptFileChunked(inputPath, outputPath, key, opts = {}) 
 
 async function main() {
   const [mode, input, output] = process.argv.slice(2);
-  const key = deriveKey(process.env.JAMIO_COLD_KEY ?? process.env.JAMIO_OFFSITE_KEY);
+  const key = deriveKey(process.env.KANZHE_COLD_KEY ?? process.env.KANZHE_OFFSITE_KEY);
   if (mode === 'encrypt' && input && output) {
     console.log(JSON.stringify(await encryptFileChunked(input, output, key)));
   } else if (mode === 'decrypt' && input && output) {
     console.log(JSON.stringify(await decryptFileChunked(input, output, key)));
   } else {
-    console.error('usage: node scripts/cold-crypto.mjs encrypt|decrypt <input> <output>  (key: JAMIO_COLD_KEY or JAMIO_OFFSITE_KEY)');
+    console.error('usage: node scripts/cold-crypto.mjs encrypt|decrypt <input> <output>  (key: KANZHE_COLD_KEY or KANZHE_OFFSITE_KEY)');
     process.exit(1);
   }
 }

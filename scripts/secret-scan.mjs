@@ -48,8 +48,8 @@ const LOCAL_DB_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', 'db', 
 // Literal values assigned to variable names that are secret by definition. The
 // storage plan's keys never look like AKIA…, so the name is the reliable signal.
 const SECRET_VAR_NAMES = [
-  'JAMIO_BACKUP_KEY',
-  'JAMIO_OFFSITE_KEY',
+  'KANZHE_BACKUP_KEY',
+  'KANZHE_OFFSITE_KEY',
   'MEDIA_HOT_FTP_PASS',
   'MEDIA_MASTER_S3_ACCESS_KEY',
   'MEDIA_MASTER_S3_SECRET_KEY',

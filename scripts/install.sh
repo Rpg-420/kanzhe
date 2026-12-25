@@ -6,11 +6,11 @@ set -euo pipefail
 # terminal when stdin is not one.
 if [ ! -t 0 ] && [ -r /dev/tty ]; then exec < /dev/tty; fi
 
-# Jamio Music — One-Line Interactive Server Installer (Linux / Docker)
+# Radio Kanzhe — One-Line Interactive Server Installer (Linux / Docker)
 # Usage: curl -fsSL https://raw.githubusercontent.com/.../scripts/install.sh | bash
 
 echo "============================================"
-echo "  🎵 Jamio Music — راه‌اندازی سریع سرور"
+echo "  🎵 Radio Kanzhe — راه‌اندازی سریع سرور"
 echo "============================================"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -42,8 +42,8 @@ echo "[2/4] ساخت فایل .env با رمزهای امن..."
 cat > .env <<EOF
 DOMAIN=${DOMAIN}
 POSTGRES_PASSWORD=${PG_PASS}
-JAMIO_SECRET_KEY=${SECRET_KEY}
-DATABASE_URL=postgresql://jamio:${PG_PASS}@postgres:5432/jamiomusic?schema=public
+KANZHE_SECRET_KEY=${SECRET_KEY}
+DATABASE_URL=postgresql://kanzhe:${PG_PASS}@postgres:5432/kanzhe?schema=public
 CORS_ORIGINS=https://${DOMAIN},http://${DOMAIN},http://localhost:3000,http://localhost:3100
 NEXT_PUBLIC_API_URL=https://${DOMAIN}
 ADMIN_BOOTSTRAP_EMAIL=${ADMIN_EMAIL}

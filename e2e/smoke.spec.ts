@@ -22,7 +22,7 @@ test('home renders and the command palette navigates', async ({ page }) => {
   await page.goto('/');
   // The shell renders the brand h1 on desktop and the studio tagline h1 on
   // narrow viewports, so match either rather than one exact string.
-  await expect(page.getByRole('heading', { level: 1 }).first()).toContainText(/کانژه|Kanzhe|جامیو موزیک|Jamio Music|پلیر موزیک|Music player|موسیقی واقعی|Real music|استودیو و پخش زنده/);
+  await expect(page.getByRole('heading', { level: 1 }).first()).toContainText(/کانژه|Kanzhe|جامیو موزیک|Radio Kanzhe|پلیر موزیک|Music player|موسیقی واقعی|Real music|استودیو و پخش زنده/);
   // No 'networkidle': the shell keeps polling the API, so the network never
   // goes quiet. What this test needs is the palette's keyboard listener, which
   // only exists after hydration, so wait for a hydrated-only control instead.

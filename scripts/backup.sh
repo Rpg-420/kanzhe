@@ -24,27 +24,27 @@ umask 077
 mkdir -p "$OUT"
 
 echo "→ database"
-pg_dump --no-owner --clean --if-exists "$DATABASE_URL" | gzip -9 > "$OUT/jamio-db-$STAMP.sql.gz"
+pg_dump --no-owner --clean --if-exists "$DATABASE_URL" | gzip -9 > "$OUT/kanzhe-db-$STAMP.sql.gz"
 
 echo "→ media"
 if [ -d "$MEDIA_ROOT" ]; then
-  tar -C "$MEDIA_ROOT" -czf "$OUT/jamio-media-$STAMP.tar.gz" .
+  tar -C "$MEDIA_ROOT" -czf "$OUT/kanzhe-media-$STAMP.tar.gz" .
 else
   echo "Required media directory absent: $MEDIA_ROOT" >&2
   exit 1
 fi
-gzip -t "$OUT/jamio-db-$STAMP.sql.gz"
-tar -tzf "$OUT/jamio-media-$STAMP.tar.gz" >/dev/null
+gzip -t "$OUT/kanzhe-db-$STAMP.sql.gz"
+tar -tzf "$OUT/kanzhe-media-$STAMP.tar.gz" >/dev/null
 
 echo "→ checksums"
-( cd "$OUT" && shasum -a 256 jamio-*-"$STAMP".* > "jamio-$STAMP.sha256" 2>/dev/null || sha256sum jamio-*-"$STAMP".* > "jamio-$STAMP.sha256" )
+( cd "$OUT" && shasum -a 256 kanzhe-*-"$STAMP".* > "kanzhe-$STAMP.sha256" 2>/dev/null || sha256sum kanzhe-*-"$STAMP".* > "kanzhe-$STAMP.sha256" )
 
 # Keep the last N archives; anything older is deleted oldest-first (the db
 # dump, its media archive and the per-stamp checksum file together).
-ls -1t "$OUT"/jamio-db-*.sql.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
+ls -1t "$OUT"/kanzhe-db-*.sql.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
   echo "  pruning $(basename "$old")"
-  stamp="${old##*/jamio-db-}"; stamp="${stamp%.sql.gz}"
-  rm -f "$old" "$OUT/jamio-media-$stamp.tar.gz" "$OUT/jamio-$stamp.sha256" || true
+  stamp="${old##*/kanzhe-db-}"; stamp="${stamp%.sql.gz}"
+  rm -f "$old" "$OUT/kanzhe-media-$stamp.tar.gz" "$OUT/kanzhe-$stamp.sha256" || true
 done
 
 echo "done → $OUT"

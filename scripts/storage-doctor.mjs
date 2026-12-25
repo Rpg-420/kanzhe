@@ -127,7 +127,7 @@ export function runChecks({ env = process.env, root = ROOT } = {}) {
   } catch {
     localStatus = 'missing';
   }
-  checks.push({ backend: 'local', check: 'importRoot', status: localStatus, detail: diskDetail || 'JAMIO_IMPORT_DIR / apps/api/imports' });
+  checks.push({ backend: 'local', check: 'importRoot', status: localStatus, detail: diskDetail || 'KANZHE_IMPORT_DIR / apps/api/imports' });
   return {
     generatedAt: new Date().toISOString(),
     mode: (env.MEDIA_STORAGE_MODE ?? '').trim() || 'local',

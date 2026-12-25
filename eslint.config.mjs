@@ -1,4 +1,4 @@
-// ESLint (flat config) for the Jamio monorepo.
+// ESLint (flat config) for the Kanzhe monorepo.
 //
 // Scope, deliberately: this is a *net under the existing care*, not a style
 // reformat. It runs the non-type-checked recommended set (fast, no project
@@ -27,6 +27,10 @@ export default tseslint.config(
       '**/.turbo/**',
       '**/.expo/**',
       '**/build/**',
+      // Gradle sometimes writes to a custom build root (build-j8, build-release):
+      // generated bundle/sourcemap files inside it are not project source.
+      'apps/mobile/android/app/build*/**',
+      'apps/desktop/src-tauri/target/**',
       '**/*.d.ts',
       '**/*.tsbuildinfo',
       'apps/api/prisma/generated/**',

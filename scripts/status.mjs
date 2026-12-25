@@ -262,9 +262,9 @@ function collectEnv() {
     /\bprocess\.env\.([A-Za-z_][A-Za-z0-9_]*)/g,
     /\bprocess\.env\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\]/g,
     /\benvNumber\(\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]/g,
-    // Parameterised readers: `function seal(env = process.env) { env.JAMIO_SECRET_KEY }`
+    // Parameterised readers: `function seal(env = process.env) { env.KANZHE_SECRET_KEY }`
     // (lib/secrets.ts, lib/config-cache.ts). Without this the inventory reported
-    // JAMIO_SECRET_KEY as "example only (unused)".
+    // KANZHE_SECRET_KEY as "example only (unused)".
     /\benv\.([A-Z_][A-Z0-9_]*)/g,
   ];
   for (const dir of scanDirs) {
@@ -525,11 +525,11 @@ function render({ workspaces, tests, routes, migrations, env, i18n }) {
     out.push(bullets(unused.map((e) => `\`${e.name}\` (${e.example})`)));
     out.push('');
   }
-  if (env.some((e) => e.name === 'JAMIO_NO_LISTEN')) {
+  if (env.some((e) => e.name === 'KANZHE_NO_LISTEN')) {
     out.push('Notes on individual variables:');
     out.push('');
     out.push(
-      '- `JAMIO_NO_LISTEN` (`apps/api/src/server.ts:283`): set to `1` to skip the',
+      '- `KANZHE_NO_LISTEN` (`apps/api/src/server.ts:283`): set to `1` to skip the',
     );
     out.push('  `start()` call when the server module is imported by tests/tooling. It is');
     out.push('  off by default (documented, commented out in `.env.example`) and is not a');
@@ -580,9 +580,9 @@ function render({ workspaces, tests, routes, migrations, env, i18n }) {
 
 function main() {
   const rootPkgPath = path.join(ROOT, 'package.json');
-  if (!isFile(rootPkgPath)) die(`not a Jamio checkout: ${rel(rootPkgPath)} is missing`);
+  if (!isFile(rootPkgPath)) die(`not a Kanzhe checkout: ${rel(rootPkgPath)} is missing`);
   if (!isDir(path.join(ROOT, 'apps')) || !isDir(path.join(ROOT, 'packages'))) {
-    die('not a Jamio checkout: expected both apps/ and packages/ at the repository root');
+    die('not a Kanzhe checkout: expected both apps/ and packages/ at the repository root');
   }
 
   const rootPkg = readJson(rootPkgPath);

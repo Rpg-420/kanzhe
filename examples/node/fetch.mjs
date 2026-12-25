@@ -1,11 +1,11 @@
-// Jamio Music public API — Node 22+ native fetch + x-api-key.
-// Run: JAMIO_API_KEY='jamk_…' node examples/node/fetch.mjs
+// Radio Kanzhe public API — Node 22+ native fetch + x-api-key.
+// Run: KANZHE_API_KEY='kanzhe_…' node examples/node/fetch.mjs
 // See examples/README.md for the required personal:write scope.
 
-const base = (process.env.JAMIO_API_URL ?? 'http://localhost:4001').replace(/\/$/, '');
-const key = process.env.JAMIO_API_KEY;
+const base = (process.env.KANZHE_API_URL ?? 'http://localhost:4001').replace(/\/$/, '');
+const key = process.env.KANZHE_API_KEY;
 if (!key) {
-  console.error('JAMIO_API_KEY is required (a jamk_… key with personal:write for playlists).');
+  console.error('KANZHE_API_KEY is required (a kanzhe_… key with personal:write for playlists).');
   process.exit(1);
 }
 
@@ -25,17 +25,17 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 
 // 1) Search tracks — GET /api/v1/tracks?q=
-const query = process.env.JAMIO_QUERY ?? 'dariush';
+const query = process.env.KANZHE_QUERY ?? 'dariush';
 const { tracks } = await api(`/api/v1/tracks?q=${encodeURIComponent(query)}&limit=5`);
 console.log('search:', tracks.map((track) => `${track.id} — ${track.title}`).join('\n  '));
 
 // 2) Track detail — GET /api/v1/tracks/:id
-const id = process.env.JAMIO_TRACK_ID ?? tracks[0]?.id;
+const id = process.env.KANZHE_TRACK_ID ?? tracks[0]?.id;
 if (id) {
   const { track } = await api(`/api/v1/tracks/${encodeURIComponent(id)}`);
   console.log('track detail:', track.title, '—', track.artistName);
 } else {
-  console.log('track detail: no results; set JAMIO_TRACK_ID to inspect a known track.');
+  console.log('track detail: no results; set KANZHE_TRACK_ID to inspect a known track.');
 }
 
 // 3) Create a playlist — POST /api/v1/playlists (needs the personal:write scope)

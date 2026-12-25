@@ -14,7 +14,7 @@ test('offsite backup encrypts, verifies, restores, enforces RPO/RTO and rejects 
     const keyFile = path.join(dir, 'key');
     fs.writeFileSync(source, 'backup-content-'.repeat(100));
     fs.writeFileSync(keyFile, 'k'.repeat(48));
-    const env = { JAMIO_OFFSITE_KEY_FILE: keyFile };
+    const env = { KANZHE_OFFSITE_KEY_FILE: keyFile };
     const result = await backup({ source, dest }, env);
     assert.equal(result.ok, true);
     assert.equal(fs.existsSync(path.join(dest, result.name)), true);
@@ -31,7 +31,7 @@ test('offsite backup encrypts, verifies, restores, enforces RPO/RTO and rejects 
     bytes[bytes.length - 1] ^= 0xff;
     fs.writeFileSync(tampered, bytes);
     await assert.rejects(() => restore({ restore: tampered, out: restored + '.bad' }, env));
-    await assert.rejects(() => backup({ source, dest }, { JAMIO_OFFSITE_KEY_FILE: path.join(dir, 'missing') }));
+    await assert.rejects(() => backup({ source, dest }, { KANZHE_OFFSITE_KEY_FILE: path.join(dir, 'missing') }));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -73,21 +73,21 @@ test('s3:// destination encrypts, uploads, keeps a manifest, restores and prunes
     const source = path.join(dir, 'db.sql.gz');
     const restored = path.join(dir, 'restored.sql.gz');
     fs.writeFileSync(source, 's3-backup-content-'.repeat(80));
-    const env = { JAMIO_OFFSITE_KEY: 's'.repeat(48), JAMIO_OFFSITE_KEEP: '2' };
-    const dest = 's3://jamio-kit/offsite';
+    const env = { KANZHE_OFFSITE_KEY: 's'.repeat(48), KANZHE_OFFSITE_KEEP: '2' };
+    const dest = 's3://kanzhe-kit/offsite';
     const deps = { s3 };
 
     const first = await backup({ source, dest }, env, deps);
     assert.equal(first.ok, true);
     assert.equal(first.dest, 's3');
-    assert.ok(s3.objects.has(`jamio-kit/offsite/${first.name}`));
-    assert.ok(s3.objects.has('jamio-kit/offsite/manifest.json'));
+    assert.ok(s3.objects.has(`kanzhe-kit/offsite/${first.name}`));
+    assert.ok(s3.objects.has('kanzhe-kit/offsite/manifest.json'));
 
     const st = await status({ dest }, env, deps);
     assert.equal(st.ok, true);
     assert.equal(st.latest, first.name);
 
-    await restore({ restore: `s3://jamio-kit/offsite/${first.name}`, out: restored }, env, deps);
+    await restore({ restore: `s3://kanzhe-kit/offsite/${first.name}`, out: restored }, env, deps);
     assert.deepEqual(fs.readFileSync(restored), fs.readFileSync(source));
 
     // A third backup prunes beyond keep=2.
@@ -95,13 +95,13 @@ test('s3:// destination encrypts, uploads, keeps a manifest, restores and prunes
     const second = await backup({ source, dest }, env, deps);
     await new Promise((r) => setTimeout(r, 5));
     const third = await backup({ source, dest }, env, deps);
-    const manifest = JSON.parse(s3.objects.get('jamio-kit/offsite/manifest.json').toString('utf8'));
+    const manifest = JSON.parse(s3.objects.get('kanzhe-kit/offsite/manifest.json').toString('utf8'));
     assert.equal(manifest.entries.length, 2);
     assert.equal(manifest.latest.name, third.name);
-    assert.equal(s3.objects.has(`jamio-kit/offsite/${first.name}`), false, 'oldest object is deleted');
-    assert.ok(s3.objects.has(`jamio-kit/offsite/${second.name}`));
+    assert.equal(s3.objects.has(`kanzhe-kit/offsite/${first.name}`), false, 'oldest object is deleted');
+    assert.ok(s3.objects.has(`kanzhe-kit/offsite/${second.name}`));
 
-    await assert.rejects(() => backup({ source, dest: 's3://jamio-kit/offsite' }, { JAMIO_OFFSITE_KEY: 's'.repeat(48) }, {}), /OFFSITE_S3_/);
+    await assert.rejects(() => backup({ source, dest: 's3://kanzhe-kit/offsite' }, { KANZHE_OFFSITE_KEY: 's'.repeat(48) }, {}), /OFFSITE_S3_/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

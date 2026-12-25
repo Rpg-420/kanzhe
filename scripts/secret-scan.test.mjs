@@ -16,17 +16,17 @@ test('scanText leaves empty values, placeholders and env references alone', () =
     'MEDIA_MASTER_S3_SECRET_KEY=',
     'MEDIA_MASTER_S3_SECRET_KEY=your-secret-key-here',
     'MEDIA_HOT_FTP_PASS=${MEDIA_HOT_FTP_PASS}',
-    'const JAMIO_OFFSITE_KEY = process.env.JAMIO_OFFSITE_KEY;',
+    'const KANZHE_OFFSITE_KEY = process.env.KANZHE_OFFSITE_KEY;',
   ]) {
     assert.deepEqual(scanText(ok), [], ok);
   }
 });
 
 test('scanText flags a remote database URL with an inline password only', () => {
-  const remote = 'DATABASE_URL=postgresql://jamio:s3cretPass@db.example.net:5432/jamio';
+  const remote = 'DATABASE_URL=postgresql://kanzhe:s3cretPass@db.example.net:5432/kanzhe';
   assert.ok(scanText(remote).some((f) => f.kind === 'database URL with inline password'));
-  assert.deepEqual(scanText('DATABASE_URL=postgresql://jamio:s3cretPass@localhost:5432/jamio'), [], 'loopback dev DB is allowed');
-  assert.deepEqual(scanText('DATABASE_URL=postgresql://harmoniq@127.0.0.1:5434/jamiomusic'), []);
+  assert.deepEqual(scanText('DATABASE_URL=postgresql://kanzhe:s3cretPass@localhost:5432/kanzhe'), [], 'loopback dev DB is allowed');
+  assert.deepEqual(scanText('DATABASE_URL=postgresql://harmoniq@127.0.0.1:5434/kanzhe'), []);
   assert.deepEqual(scanText('DATABASE_URL=postgresql://user:${DB_PASS}@db.example.net:5432/x'), []);
 });
 

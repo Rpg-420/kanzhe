@@ -8,7 +8,7 @@
 import { spawnSync } from 'node:child_process';
 
 const databaseUrl = process.env.DATABASE_URL?.trim()
-  || 'postgresql://harmoniq@127.0.0.1:5434/jamiomusic?schema=public';
+  || 'postgresql://harmoniq@127.0.0.1:5434/kanzhe?schema=public';
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 console.log(`test:db → ${databaseUrl.replace(/:\/\/[^@]*@/, '://***@')}`);
 const result = spawnSync(npm, ['test'], {

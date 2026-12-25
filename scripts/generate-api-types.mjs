@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Generate TypeScript client types from the live Jamio Music OpenAPI document.
+ * Generate TypeScript client types from the live Radio Kanzhe OpenAPI document.
  *
  * Dependency-free: Node stdlib only (fetch, fs, path, url). Reads
  * `${API_URL}/openapi.json` (API_URL defaults to http://localhost:4001) and

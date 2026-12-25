@@ -39,7 +39,7 @@ Thumbs.db
 /.opencode/
 
 # Expo runtime state and generated Android build output. The hand-written
-# JamioMedia module under android/app/src IS source and stays tracked.
+# KanzheMedia module under android/app/src IS source and stays tracked.
 /apps/mobile/.expo/
 /apps/mobile/android/.gradle/
 /apps/mobile/android/build/
@@ -47,7 +47,7 @@ Thumbs.db
 /apps/mobile/android/app/.cxx/
 /apps/mobile/android/local.properties
 /apps/mobile/android/app/debug.keystore
-/apps/mobile/android/app/jamio-release.keystore
+/apps/mobile/android/app/kanzhe-release.keystore
 
 # local runtime state (telegram bot + admin quarantine)
 .tg-chats.json
@@ -103,7 +103,7 @@ blob-report/
 # generated mobile release metadata (scripts/release-mobile.mjs)
 release.json
 # deploy bundle artifact
-jamio-deploy.tar.gz
+kanzhe-deploy.tar.gz
 
 # tools/music-catalog local generated crawler data
 /tools/music-catalog/catalog.sqlite

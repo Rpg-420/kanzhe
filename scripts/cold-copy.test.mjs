@@ -177,7 +177,7 @@ test('multipart copy resumes from the state file after a failed part', async () 
   }
 });
 
-test('writeAccountManifest uploads _jamio__manifest.json with entries', async () => {
+test('writeAccountManifest uploads _kanzhe__manifest.json with entries', async () => {
   const fake = fakeUploadam();
   const res = await writeAccountManifest({
     entries: [{ name: 'abc.enc', uuid: 'uuid-1', size: 10 }],

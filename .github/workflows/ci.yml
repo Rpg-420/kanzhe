@@ -168,7 +168,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: jamio
+          POSTGRES_DB: kanzhe
         ports:
           - 5432:5432
         options: >-
@@ -177,7 +177,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/jamio
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/kanzhe
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -224,7 +224,7 @@ jobs:
         env:
           PORT: '4001'
           NODE_ENV: development
-          JAMIO_SCHEDULER: '0'
+          KANZHE_SCHEDULER: '0'
           CORS_ORIGINS: http://127.0.0.1:3100
         run: |
           set -euo pipefail
@@ -304,6 +304,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build API image
-        run: docker build -f apps/api/Dockerfile -t jamio-api:ci .
+        run: docker build -f apps/api/Dockerfile -t kanzhe-api:ci .
       - name: Build web image
-        run: docker build -f apps/web/Dockerfile --build-arg NEXT_PUBLIC_API_URL=http://localhost:4001 -t jamio-web:ci .
+        run: docker build -f apps/web/Dockerfile --build-arg NEXT_PUBLIC_API_URL=http://localhost:4001 -t kanzhe-web:ci .

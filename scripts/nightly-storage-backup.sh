@@ -7,15 +7,15 @@
 # 3. build + upload a recovery kit (encrypted DB/JSON set) and keep 7 days
 # 4. cold copies (upload.am x3 accounts) of the latest DB dump and JSON snapshot
 #
-# The API container must carry JAMIO_OFFSITE_KEY, JAMIO_COLD_KEY,
+# The API container must carry KANZHE_OFFSITE_KEY, KANZHE_COLD_KEY,
 # MEDIA_ARVAN_S3_* and MEDIA_COLD_UPLOADAM_TOKEN_ACC* (docker-compose.prod.yml).
 set -euo pipefail
 
 CONTAINER="${CONTAINER:-music-api-1}"
 HOST_BACKUP_DIR="${HOST_BACKUP_DIR:-/music/backups}"
 CBACK="/app/apps/api/backups"
-S3_OFFSITE="${S3_OFFSITE:-s3://jamio-meta-backup/offsite}"
-S3_KIT_BASE="${S3_KIT_BASE:-s3://jamio-meta-backup/recovery-kit}"
+S3_OFFSITE="${S3_OFFSITE:-s3://kanzhe-meta-backup/offsite}"
+S3_KIT_BASE="${S3_KIT_BASE:-s3://kanzhe-meta-backup/recovery-kit}"
 KEEP_OFFSITE="${KEEP_OFFSITE:-14}"
 KEEP_KITS="${KEEP_KITS:-7}"
 LOCK="/tmp/kanzhe-nightly-storage.lock"
@@ -43,7 +43,7 @@ if ! docker exec "$CONTAINER" test -f "$CBACK/$DUMP_NAME"; then
   # files that the node process cannot read (EACCES).
   docker exec -i "$CONTAINER" sh -c "umask 077; cat > '$CBACK/$DUMP_NAME'" < "$LATEST_DUMP_HOST"
 fi
-LATEST_JSON="$(docker exec "$CONTAINER" sh -lc "ls -t $CBACK/jamio-*.json 2>/dev/null | head -1" || true)"
+LATEST_JSON="$(docker exec "$CONTAINER" sh -lc "ls -t $CBACK/kanzhe-*.json 2>/dev/null | head -1" || true)"
 if [ -z "$LATEST_JSON" ]; then
   log "ERROR: no JSON snapshot in container $CBACK"
   exit 1
@@ -58,11 +58,11 @@ docker exec "$CONTAINER" node /app/scripts/offsite-backup.mjs \
 docker exec "$CONTAINER" node /app/scripts/offsite-backup.mjs \
   --status --dest "$S3_OFFSITE" >> /var/log/kanzhe-nightly-storage.log
 
-# 3) recovery kit (encrypted with JAMIO_OFFSITE_KEY/JAMIO_RECOVERY_KEY) + S3 upload
+# 3) recovery kit (encrypted with KANZHE_OFFSITE_KEY/KANZHE_RECOVERY_KEY) + S3 upload
 KIT_DIR="$CBACK/recovery-kits/$TODAY"
 docker exec "$CONTAINER" sh -lc "set -e; d=$KIT_DIR; rm -rf \"\$d\"; mkdir -p \"\$d\"; \
   args=''; for f in \$(ls -t $CBACK/db-*.sql.gz 2>/dev/null | head -3); do args=\"\$args --db-dump \$f\"; done; \
-  for f in \$(ls -t $CBACK/jamio-*.json 2>/dev/null | head -3); do args=\"\$args --json-backup \$f\"; done; \
+  for f in \$(ls -t $CBACK/kanzhe-*.json 2>/dev/null | head -3); do args=\"\$args --json-backup \$f\"; done; \
   node /app/scripts/recovery-kit.mjs --out \"\$d\" \$args" >> /var/log/kanzhe-nightly-storage.log
 docker exec "$CONTAINER" node /app/scripts/s3-upload-kit.mjs \
   --dir "$KIT_DIR" --dest "$S3_KIT_BASE/$TODAY" --keep "$KEEP_KITS" >> /var/log/kanzhe-nightly-storage.log

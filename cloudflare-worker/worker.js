@@ -254,7 +254,7 @@ export class RelayDo {
           let url = null;
           let status = 0;
           let head = '';
-          const r = await fetch(`https://api.audius.co/v1/tracks/${encodeURIComponent(task.id)}/stream?no_redirect=true&app_name=JamioMusic`, {
+          const r = await fetch(`https://api.audius.co/v1/tracks/${encodeURIComponent(task.id)}/stream?no_redirect=true&app_name=KanzheRadio`, {
             headers: { 'User-Agent': USER_AGENT },
           });
           status = r.status;
@@ -267,7 +267,7 @@ export class RelayDo {
             } catch { /* try metadata fallback */ }
           }
           if (!url) {
-            const r2 = await fetch(`https://api.audius.co/v1/tracks/${encodeURIComponent(task.id)}?app_name=JamioMusic`, {
+            const r2 = await fetch(`https://api.audius.co/v1/tracks/${encodeURIComponent(task.id)}?app_name=KanzheRadio`, {
               headers: { 'User-Agent': USER_AGENT },
             });
             status = r2.status;

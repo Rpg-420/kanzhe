@@ -19,7 +19,7 @@
 set -u
 
 PKG=ir.kanzhe.app
-ACTIVITY="$PKG/ir.jamiomusic.mobile.MainActivity"
+ACTIVITY="$PKG/ir.kanzhe.app.MainActivity"
 KEEP_APP=0
 [ "${1:-}" = "--keep-app" ] && KEEP_APP=1
 

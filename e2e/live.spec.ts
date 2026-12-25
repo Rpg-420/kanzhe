@@ -8,7 +8,7 @@ import { openAuth } from './helpers';
  *
  *   1. Postgres on :5499 (throwaway data dir)
  *   2. API      on :4999  (PORT=4999, DATABASE_URL=postgres://…:5499/…,
- *                          JAMIO_SCHEDULER=0, ADMIN_BOOTSTRAP_EMAIL=admin@example.com)
+ *                          KANZHE_SCHEDULER=0, ADMIN_BOOTSTRAP_EMAIL=admin@example.com)
  *   3. Web      on :3100  (`next build` + `next start` with
  *                          NEXT_PUBLIC_API_URL=http://127.0.0.1:4999)
  *
