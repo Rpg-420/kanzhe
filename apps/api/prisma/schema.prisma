@@ -1134,3 +1134,48 @@ model PhoneOtp {
 
   @@index([phone, purpose, createdAt])
 }
+
+/// Bulk-email campaign from /admin/mail (mail-admin.ts). Recipients are
+/// snapshotted when the campaign starts so later signups don't change it.
+model MailCampaign {
+  id         String                  @id @default(uuid())
+  name       String
+  subject    String
+  bodyHtml   String
+  bodyText   String                  @default("")
+  audience   String                  @default("verified")
+  status     String                  @default("draft") // draft | sending | sent | cancelled | failed
+  totalCount Int                     @default(0)
+  sentCount  Int                     @default(0)
+  failCount  Int                     @default(0)
+  createdBy  String?
+  createdAt  DateTime                @default(now())
+  startedAt  DateTime?
+  finishedAt DateTime?
+  recipients MailCampaignRecipient[]
+
+  @@index([status])
+}
+
+model MailCampaignRecipient {
+  id         String       @id @default(uuid())
+  campaignId String
+  campaign   MailCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  userId     String?
+  email      String
+  name       String?
+  status     String       @default("pending") // pending | sent | failed | skipped
+  error      String?
+  sentAt     DateTime?
+  createdAt  DateTime     @default(now())
+
+  @@unique([campaignId, email])
+  @@index([campaignId, status])
+}
+
+/// Addresses that asked not to get bulk mail (one-click unsubscribe link).
+model EmailOptOut {
+  email     String   @id
+  reason    String?
+  createdAt DateTime @default(now())
+}

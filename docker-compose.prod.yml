@@ -59,6 +59,12 @@ services:
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_SECURE: ${SMTP_SECURE:-false}
       MAIL_FROM: ${MAIL_FROM:-}
+      # Admin mail panel (IMAP inbox for support@kanzhe.ir) + campaign throttle
+      IMAP_HOST: ${IMAP_HOST:-mail.kanzhe.ir}
+      IMAP_PORT: ${IMAP_PORT:-993}
+      IMAP_USER: ${IMAP_USER:-support@kanzhe.ir}
+      IMAP_PASS: ${IMAP_PASS:-}
+      MAIL_CAMPAIGN_PER_MIN: ${MAIL_CAMPAIGN_PER_MIN:-20}
       IPPANEL_PATTERN_CODE: ${IPPANEL_PATTERN_CODE:-}
       IPPANEL_FROM_NUMBER: ${IPPANEL_FROM_NUMBER:-}
       TELEGRAM_ALERT_CHAT_ID: ${TELEGRAM_ALERT_CHAT_ID:-}

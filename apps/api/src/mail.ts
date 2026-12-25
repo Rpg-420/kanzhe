@@ -15,6 +15,7 @@ import { prisma } from './db';
 import { openSecretSafe, sealSecret } from './lib/secrets';
 import { requirePermission } from './acl';
 import { recordAudit } from './audit';
+import { userFromRequest } from './auth';
 
 export interface MailSettings {
   host: string;
@@ -112,6 +113,12 @@ export interface OutgoingMail {
   subject: string;
   text: string;
   html?: string;
+  /** Override the From header (the panel sends as support@ or noreply@). */
+  from?: string;
+  replyTo?: string;
+  inReplyTo?: string;
+  references?: string;
+  headers?: Record<string, string>;
 }
 
 export async function sendMail(msg: OutgoingMail): Promise<{ messageId: string }> {
@@ -219,7 +226,7 @@ export function registerMailRoutes(app: FastifyInstance, opts: { webBase?: strin
     await saveMailSettings(patch);
     const s = await getMailSettings();
     await recordAudit({
-      actorId: (req as unknown as { userId?: string }).userId ?? null,
+      actorId: (await userFromRequest(req))?.id ?? null,
       action: 'config.mail.save',
       targetType: 'config',
       targetId: 'mail',
