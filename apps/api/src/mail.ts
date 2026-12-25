@@ -58,7 +58,9 @@ export async function getMailSettings(): Promise<MailSettings> {
     host: (map.get(K.host) ?? d.host).trim(),
     port: Number.isFinite(port) && port > 0 ? port : d.port,
     user: (map.get(K.user) ?? d.user).trim(),
-    pass: openSecretSafe(map.get(K.pass), process.env) ?? d.pass,
+    // openSecret('') returns '' rather than null, so only consult the Config
+    // row when it actually has a value; otherwise fall back to SMTP_PASS.
+    pass: map.get(K.pass) ? (openSecretSafe(map.get(K.pass), process.env) ?? '') : d.pass,
     from: (map.get(K.from) ?? d.from).trim(),
     secure: String(map.get(K.secure) ?? d.secure) === 'true',
   };
