@@ -1,8 +1,8 @@
 {
-  "name": "jamiomusic",
+  "name": "kanzhe-radio",
   "private": true,
   "version": "0.1.0",
-  "description": "Jamio Music — a Persian-first, self-hostable, multi-device music player",
+  "description": "Radio Kanzhe - a Persian-first, self-hostable, multi-device music platform",
   "license": "AGPL-3.0-only",
   "packageManager": "npm@11.19.1",
   "engines": {

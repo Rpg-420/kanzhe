@@ -15,7 +15,7 @@ function stubFetch(reply: { status?: number; body?: string } = {}, capture: { ur
 }
 
 test('resolveApiBase prefers the env value, then same-origin in production', () => {
-  assert.equal(resolveApiBase('https://jamio.example/', 'development'), 'https://jamio.example');
+  assert.equal(resolveApiBase('https://kanzhe.example/', 'development'), 'https://kanzhe.example');
   assert.equal(resolveApiBase('  ', 'production'), '');
   assert.equal(resolveApiBase(undefined, 'production'), '');
   assert.equal(resolveApiBase(undefined, 'development'), 'http://localhost:4001');

@@ -50,7 +50,7 @@ test('a protocol-relative URL inherits the base scheme (http stays http)', () =>
 
 
 test('pickDirectPlaybackUrl returns a query-free absolute URL only when Hot is preferred', () => {
-  const direct = 'https://dl2.jamio.ir/audio/v1/ab/deadbeef.mp3';
+  const direct = 'https://dl2.kanzhe.ir/audio/v1/ab/deadbeef.mp3';
   assert.equal(pickDirectPlaybackUrl(direct, { preferHot: true }), direct);
   assert.equal(pickDirectPlaybackUrl(direct, { preferHot: false }), null);
   assert.equal(pickDirectPlaybackUrl(direct, {}), null);
@@ -58,7 +58,7 @@ test('pickDirectPlaybackUrl returns a query-free absolute URL only when Hot is p
   assert.equal(pickDirectPlaybackUrl(direct, { preferHot: true, variantId: 'v9' }), null);
   assert.equal(pickDirectPlaybackUrl(direct, { preferHot: true, fallback: true }), null);
   // Query strings are dropped by the CDN, relative paths are not direct.
-  assert.equal(pickDirectPlaybackUrl('https://dl2.jamio.ir/a.mp3?x=1', { preferHot: true }), null);
+  assert.equal(pickDirectPlaybackUrl('https://dl2.kanzhe.ir/a.mp3?x=1', { preferHot: true }), null);
   assert.equal(pickDirectPlaybackUrl('/api/v1/stream/t1', { preferHot: true }), null);
   assert.equal(pickDirectPlaybackUrl(null, { preferHot: true }), null);
   assert.equal(pickDirectPlaybackUrl('javascript:alert(1)', { preferHot: true }), null);

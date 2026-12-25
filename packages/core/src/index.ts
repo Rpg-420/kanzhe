@@ -1,4 +1,4 @@
-/** @jamiomusic/core — the single contract shared by every app (web/api/mobile/desktop). */
+/** @kanzhe/core — the single contract shared by every app (web/api/mobile/desktop). */
 
 export * from './player-engine';
 export * from './stream-url';

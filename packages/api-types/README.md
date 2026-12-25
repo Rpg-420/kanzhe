@@ -1,6 +1,6 @@
-# @jamiomusic/api-types
+# @kanzhe/api-types
 
-TypeScript client types generated from the Jamio Music API's own OpenAPI
+TypeScript client types generated from the Radio Kanzhe API's own OpenAPI
 document (`/openapi.json`). No runtime code, no dependencies — the package is a
 single `src/index.ts` of `export interface` / `export type` declarations.
 
@@ -31,7 +31,7 @@ the diff, don't hand-edit it.
 
 ## Import from a client
 
-The package name is `@jamiomusic/api-types`; `main` and `types` both point at
+The package name is `@kanzhe/api-types`; `main` and `types` both point at
 `src/index.ts`, so it works with the workspace's existing
 `moduleResolution: "Bundler"` TypeScript setup:
 
@@ -40,7 +40,7 @@ import type {
   PostApiV1AuthLoginRequestBody,
   GetApiV1TracksQuery,
   GetApiV1TracksIdPathParams,
-} from '@jamiomusic/api-types';
+} from '@kanzhe/api-types';
 
 const body: PostApiV1AuthLoginRequestBody = { email: 'a@b.c', password: 'secret' };
 const query: GetApiV1TracksQuery = { q: 'حافظ', limit: 20 };

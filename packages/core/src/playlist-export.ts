@@ -1,7 +1,7 @@
 /**
  * Playlist export — pure builders shared by the API and any future client.
  * Extended M3U is the lingua franca of players (VLC, foobar2000, car units),
- * so a Jamio playlist can leave the app without lock-in.
+ * so a Kanzhe playlist can leave the app without lock-in.
  */
 
 export interface PlaylistExportEntry {

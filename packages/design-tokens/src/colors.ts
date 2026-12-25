@@ -27,7 +27,7 @@ export interface AccentPalette {
   lightAccentSoft?: string;
 }
 
-/** Signature teal — the Jamio default accent. */
+/** Signature teal — the Kanzhe default accent. */
 export const brand = {
   teal: '#1db9a3',
   onTeal: '#04211d',

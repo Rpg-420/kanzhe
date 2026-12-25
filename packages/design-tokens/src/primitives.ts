@@ -1,5 +1,5 @@
 /**
- * Jamio Music — canonical platform-neutral design tokens.
+ * Radio Kanzhe — canonical platform-neutral design tokens.
  *
  * Single source of truth consumed by:
  *   • the web adapter (derives CSS custom properties in globals.css)
