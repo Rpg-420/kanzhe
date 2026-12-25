@@ -312,6 +312,8 @@ interface PlayerApi {
   skipBy(seconds: number): void;
   setShuffle(on: boolean): void;
   setRepeat(mode: RepeatMode): void;
+  /** Current playback speed (`1` = normal, `1.5` = 1.5×). */
+  rate: number;
   setRate(rate: number): void;
   /** Play a specific quality tier for the current track (`null` = default). */
   setQualityTier(variantId: string | null): void;
@@ -2256,6 +2258,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (!ownershipRef.current?.isOwner()) ownershipRef.current?.send({ kind: 'repeat', mode });
         engine.setRepeat(mode);
       },
+      rate,
       setRate: (value) => setRateState(value),
       setQualityTier: (variantId) => {
         const id = engine.current()?.id;
@@ -2347,7 +2350,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       spatialOn,
       setSpatialOn,
     };
-  }, [state, queue, current, currentId, adaptive, tier, notice, error, preparingStream, prefs, webMode, gapless, pitchSemitones, endlessRadio, spatialOn, volumeState, mutedState, setVolume, toggleMute, playQueue, playTrack, next, prev, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, setPitchSemitones, setEndlessRadio, setSpatialOn, engine]);
+  }, [state, queue, current, currentId, adaptive, tier, notice, error, preparingStream, prefs, webMode, gapless, rate, pitchSemitones, endlessRadio, spatialOn, volumeState, mutedState, setVolume, toggleMute, playQueue, playTrack, next, prev, seek, skipBy, stop, setCrossfade, setGapless, setEqOn, setEqBands, setNormalise, setTheme, setPitchSemitones, setEndlessRadio, setSpatialOn, engine]);
 
   // The command bridge from the remote tabs reaches the same functions the UI calls.
   apiRef.current = player;

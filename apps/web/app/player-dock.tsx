@@ -19,6 +19,12 @@ interface Variant {
   bitrate: number;
 }
 
+/** Speeds the dock offers; same set as the podcast players. */
+const DOCK_SPEEDS = [1, 1.25, 1.5, 2] as const;
+
+/** Persian label for a speed, e.g. `1.5` -> «۱٫۵×». */
+const rateLabel = (value: number): string => `${faDigits(String(value)).replace('.', '٫')}×`;
+
 interface SidePlaylist {
   id: string;
   title: string;
@@ -208,6 +214,11 @@ export function PlayerDock() {
     toggleMute,
     error,
     pause,
+    rate,
+    setRate,
+    gapless,
+    setGapless,
+    crossfade,
   } = player;
 
   const currentId = current?.id ?? null;
@@ -220,6 +231,9 @@ export function PlayerDock() {
   const [sleepOpen, setSleepOpen] = useState(false);
   const sleepBtnRef = useRef<HTMLButtonElement | null>(null);
   const sleepPopRef = useRef<HTMLDivElement | null>(null);
+  const [speedOpen, setSpeedOpen] = useState(false);
+  const speedBtnRef = useRef<HTMLButtonElement | null>(null);
+  const speedPopRef = useRef<HTMLDivElement | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'lyrics' | 'queue'>('lyrics');
@@ -278,12 +292,13 @@ export function PlayerDock() {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape') return;
       if (sleepOpen) setSleepOpen(false);
+      else if (speedOpen) setSpeedOpen(false);
       else if (addOpen) setAddOpen(false);
       else if (drawerOpen) setDrawerOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [addOpen, drawerOpen, sleepOpen]);
+  }, [addOpen, drawerOpen, sleepOpen, speedOpen]);
 
   // Sleep-timer popover closes on outside click.
   useEffect(() => {
@@ -296,6 +311,18 @@ export function PlayerDock() {
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
   }, [sleepOpen]);
+
+  // Speed/gapless popover closes on outside click, mirroring the sleep timer.
+  useEffect(() => {
+    if (!speedOpen) return;
+    const onDown = (ev: MouseEvent) => {
+      const target = ev.target as Node;
+      if (speedPopRef.current?.contains(target) || speedBtnRef.current?.contains(target)) return;
+      setSpeedOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [speedOpen]);
 
   // like state
   useEffect(() => {
@@ -644,6 +671,19 @@ export function PlayerDock() {
               </svg>
               <span className="rep-one" hidden={state.repeat !== 'one'}>۱</span>
             </button>
+            <button
+              ref={speedBtnRef}
+              type="button"
+              className={`p-btn p-rate-btn${rate !== 1 ? ' toggle-on' : ''}`}
+              onClick={() => setSpeedOpen((v) => !v)}
+              title={`سرعت پخش: ${rateLabel(rate)}`}
+              aria-label="سرعت پخش"
+              aria-expanded={speedOpen}
+              aria-controls="playerSpeedPop"
+              disabled={!current}
+            >
+              <span className="p-rate-val tnum">{rateLabel(rate)}</span>
+            </button>
           </div>
           <SeekRow duration={current?.duration ?? 0} onSeek={(s) => seek(s)} />
         </div>
@@ -775,6 +815,42 @@ export function PlayerDock() {
                 خاموش کردن
               </button>
             </div>
+          </div>
+        )}
+
+        {speedOpen && (
+          <div ref={speedPopRef} id="playerSpeedPop" className="p-sleep-pop p-speed-pop" role="dialog" aria-label="سرعت پخش و گاپلس">
+            <div className="p-sleep-head">
+              <b>سرعت پخش</b>
+              <span className="tnum">{rateLabel(rate)}</span>
+            </div>
+            <div className="p-sleep-opts" role="group" aria-label="سرعت پخش">
+              {DOCK_SPEEDS.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={`p-sleep-opt${rate === value ? ' active' : ''}`}
+                  aria-pressed={rate === value}
+                  onClick={() => setRate(value)}
+                >
+                  {rateLabel(value)}
+                </button>
+              ))}
+            </div>
+            <label className="p-gapless-row">
+              <input
+                type="checkbox"
+                checked={gapless}
+                onChange={(e) => setGapless(e.target.checked)}
+                aria-label="پخش بی‌وقفه (گاپلس)"
+              />
+              <span>پخش بی‌وقفه (گاپلس)</span>
+            </label>
+            <p className="p-speed-hint">
+              {crossfade > 0
+                ? 'گاپلس فقط وقتی محو تدریجی خاموش باشد اجرا می‌شود.'
+                : 'برای تست، یک پلی‌لیست یا آلبوم را پخش کن؛ انتقال ترک‌ها باید بدون سکوت و با همین سرعت باشد.'}
+            </p>
           </div>
         )}
 
