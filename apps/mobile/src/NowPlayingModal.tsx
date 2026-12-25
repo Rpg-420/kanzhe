@@ -645,7 +645,7 @@ function NowPlayingModalComponent({
                   </View>
                   <Text style={styles.carTitle} numberOfLines={2}>{normalizePersian(track.title)}</Text>
                   <Text style={styles.carArtist} numberOfLines={1}>
-                    {normalizePersian(track.artistName)}{track.albumTitle ? ` · ${normalizePersian(track.albumTitle)}` : ''}
+                    {normalizePersian(track.artistName)}{track.albumTitle ? `\u200E · \u200E${normalizePersian(track.albumTitle)}` : ''}
                   </Text>
                 </View>
 
@@ -1529,7 +1529,7 @@ function NowPlayingModalComponent({
                 <View style={styles.posterMeta}>
                   <Text style={styles.posterTitle} numberOfLines={1}>{normalizePersian(track.title)}</Text>
                   <Text style={styles.posterArtist} numberOfLines={1}>
-                    {normalizePersian(track.artistName)}{track.albumTitle ? ` · ${normalizePersian(track.albumTitle)}` : ''}
+                    {normalizePersian(track.artistName)}{track.albumTitle ? `\u200E · \u200E${normalizePersian(track.albumTitle)}` : ''}
                   </Text>
                 </View>
                 <Pressable
