@@ -83,21 +83,24 @@ export async function resolveBotToken(): Promise<string> {
 export async function sendTelegramMessage(
   chatId: string | number,
   text: string,
-  opts: { disablePreview?: boolean } = {},
+  opts: { disablePreview?: boolean; parseMode?: 'HTML' | 'none' } = {},
 ): Promise<boolean> {
   if (chatId === undefined || chatId === null || !String(chatId).trim() || !text) return false;
   const botToken = await resolveBotToken();
   if (!botToken) return false;
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    text,
+    disable_web_page_preview: opts.disablePreview ?? false,
+  };
+  // Campaign copy is typed by an operator as plain text: sending it with
+  // parse_mode HTML would let a stray `<` make Telegram reject the message.
+  if (opts.parseMode !== 'none') payload.parse_mode = 'HTML';
   try {
     const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text,
-        parse_mode: 'HTML',
-        disable_web_page_preview: opts.disablePreview ?? false,
-      }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(5000),
     });
     return res.ok;

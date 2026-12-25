@@ -17,6 +17,8 @@ import { auditFromReq, paginationLimit, paginationOffset } from './audit';
 import { requirePermission } from './acl';
 import { isAssignableRole, roleChangeError, type AssignableRole } from './user-admin';
 import { revokeApiKeys } from './auth';
+import { buildDeletionPlan } from './account-delete';
+import { normalizeIranPhone } from './sms';
 import { IMPORT_ROOT, resolveMeasurableInput } from './lib/media-input';
 import { measureLoudness, toMeasurement, FfmpegUnavailableError } from './lib/loudness-scan';
 import {
@@ -416,28 +418,313 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     return { users: withSocial, total, limit: take, offset: skip };
   });
 
+  /** One account with the counts the edit screen shows. */
+  app.get('/api/v1/admin/users/:id', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'read');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const u = await prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true, email: true, displayName: true, username: true, phone: true,
+        phoneVerifiedAt: true, emailVerifiedAt: true, role: true, showActivity: true,
+        totpEnabled: true, createdAt: true, googleId: true, githubId: true, telegramId: true,
+        _count: {
+          select: {
+            followers: true, following: true, playlists: true, sessions: true,
+            apiKeys: true, telegramLinks: true, trackComments: true, scrobbles: true,
+          },
+        },
+      },
+    });
+    if (!u) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    return {
+      user: {
+        id: u.id,
+        email: u.email,
+        displayName: u.displayName,
+        username: u.username,
+        phone: u.phone,
+        phoneVerified: Boolean(u.phone && u.phoneVerifiedAt),
+        phoneVerifiedAt: u.phoneVerifiedAt,
+        emailVerified: Boolean(u.emailVerifiedAt),
+        emailVerifiedAt: u.emailVerifiedAt,
+        role: u.role,
+        showActivity: u.showActivity,
+        totpEnabled: u.totpEnabled,
+        createdAt: u.createdAt,
+        googleLinked: Boolean(u.googleId),
+        githubLinked: Boolean(u.githubId),
+        telegramLinked: Boolean(u.telegramId),
+        counts: {
+          followers: u._count.followers,
+          following: u._count.following,
+          playlists: u._count.playlists,
+          sessions: u._count.sessions,
+          apiKeys: u._count.apiKeys,
+          telegramLinks: u._count.telegramLinks,
+          comments: u._count.trackComments,
+          scrobbles: u._count.scrobbles,
+        },
+      },
+    };
+  });
+
+  /**
+   * Account edit: identity fields (display name, username, email, phone and the
+   * two verification flags), visibility, and the role. Role rules stay in
+   * changeUserRole; field rules mirror the self-service `/me/profile` rules so
+   * an admin cannot store values the listener could not have saved themselves.
+   */
   app.patch('/api/v1/admin/users/:id', async (req, reply) => {
     const admin = await requirePermission(req, 'users', 'write');
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
-    const { role } = (req.body ?? {}) as { role?: unknown };
-    if (!isAssignableRole(role)) return reply.code(400).send({ error: 'نقش معتبر نیست.' });
-    const result = await changeUserRole(admin.id, id, role).catch((err: unknown) => {
-      if ((err as { code?: string })?.code === 'P2034') return { status: 'conflict' } as const;
-      throw err;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const target = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, role: true },
     });
-    if (result.status === 'not-found') return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
-    if (result.status === 'refusal') return reply.code(400).send({ error: result.error });
-    if (result.status === 'conflict') return reply.code(409).send({ error: 'نقش هم‌زمان تغییر کرد؛ دوباره تلاش کن.' });
-    if (result.status === 'unchanged') return { user: result.user, unchanged: true };
-    const { user, previousRole } = result;
-    // A key authenticates as `bot` with its OWN scopes, never the owner's role, so
-    // demoting someone left their `backup:read` key working forever (docs/ADMIN.md
-    // calls backups superadmin-only). Only a demotion needs this — promotions and
-    // lateral moves keep the keys their owner already trusted.
-    const revokedKeys = ROLE_RANK[role] < ROLE_RANK[previousRole] ? await revokeApiKeys(id) : 0;
-    await auditFromReq(req, 'user.role', { type: 'user', id }, { role: previousRole }, { role, revokedKeys });
-    return { user, revokedKeys };
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+
+    let roleResult: { role: AssignableRole; revokedKeys: number; previousRole: string } | null = null;
+    if (body.role !== undefined) {
+      if (!isAssignableRole(body.role)) return reply.code(400).send({ error: 'نقش معتبر نیست.' });
+      const nextRole: AssignableRole = body.role;
+      const result = await changeUserRole(admin.id, id, nextRole).catch((err: unknown) => {
+        if ((err as { code?: string })?.code === 'P2034') return { status: 'conflict' } as const;
+        throw err;
+      });
+      if (result.status === 'not-found') return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+      if (result.status === 'refusal') return reply.code(400).send({ error: result.error });
+      if (result.status === 'conflict') return reply.code(409).send({ error: 'نقش هم‌زمان تغییر کرد؛ دوباره تلاش کن.' });
+      if (result.status === 'updated') {
+        // A key authenticates as `bot` with its OWN scopes, never the owner's role, so
+        // demoting someone left their `backup:read` key working forever (docs/ADMIN.md
+        // calls backups superadmin-only). Only a demotion needs this — promotions and
+        // lateral moves keep the keys their owner already trusted.
+        const revokedKeys = ROLE_RANK[nextRole] < ROLE_RANK[result.previousRole] ? await revokeApiKeys(id) : 0;
+        roleResult = { role: nextRole, revokedKeys, previousRole: result.previousRole };
+      }
+    }
+
+    const data: Prisma.UserUncheckedUpdateInput = {};
+    const fields: string[] = [];
+    if (body.displayName !== undefined) {
+      if (typeof body.displayName !== 'string') return reply.code(400).send({ error: 'نام نمایشی معتبر نیست.' });
+      const name = body.displayName.trim().replace(/\s+/g, ' ');
+      if (name.length < 1 || name.length > 80) {
+        return reply.code(400).send({ error: 'نام نمایشی باید بین ۱ تا ۸۰ نویسه باشد.' });
+      }
+      data.displayName = name;
+      fields.push('displayName');
+    }
+    if (body.username !== undefined) {
+      if (body.username === null || body.username === '') {
+        data.username = null;
+        fields.push('username');
+      } else if (typeof body.username !== 'string') {
+        return reply.code(400).send({ error: 'نام کاربری معتبر نیست.' });
+      } else {
+        const username = body.username.trim().toLowerCase();
+        if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
+          return reply.code(400).send({ error: 'نام کاربری باید ۳ تا ۳۲ نویسهٔ لاتین (حروف کوچک، عدد، نقطه، خط تیره یا زیرخط) باشد.' });
+        }
+        data.username = username;
+        fields.push('username');
+      }
+    }
+    if (body.email !== undefined) {
+      if (typeof body.email !== 'string') return reply.code(400).send({ error: 'ایمیل معتبر نیست.' });
+      const email = body.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+        return reply.code(400).send({ error: 'ایمیل معتبر نیست.' });
+      }
+      data.email = email;
+      fields.push('email');
+    }
+    if (body.phone !== undefined) {
+      if (body.phone === null || body.phone === '') {
+        data.phone = null;
+        data.phoneVerifiedAt = null;
+        fields.push('phone');
+      } else {
+        const phone = normalizeIranPhone(body.phone);
+        if (!phone) return reply.code(400).send({ error: 'شماره موبایل معتبر نیست.' });
+        data.phone = phone;
+        // A changed number is unverified until proven again.
+        data.phoneVerifiedAt = null;
+        fields.push('phone');
+      }
+    }
+    if (body.phoneVerified !== undefined) {
+      if (typeof body.phoneVerified !== 'boolean') return reply.code(400).send({ error: 'وضعیت تأیید شماره معتبر نیست.' });
+      const current = await prisma.user.findUnique({ where: { id }, select: { phone: true } });
+      if (body.phoneVerified && !data.phone && !current?.phone) {
+        return reply.code(400).send({ error: 'برای تأیید شماره، اول شماره موبایل را وارد کنید.' });
+      }
+      data.phoneVerifiedAt = body.phoneVerified ? new Date() : null;
+      fields.push('phoneVerified');
+    }
+    if (body.emailVerified !== undefined) {
+      if (typeof body.emailVerified !== 'boolean') return reply.code(400).send({ error: 'وضعیت تأیید ایمیل معتبر نیست.' });
+      data.emailVerifiedAt = body.emailVerified ? new Date() : null;
+      fields.push('emailVerified');
+    }
+    if (body.showActivity !== undefined) {
+      if (typeof body.showActivity !== 'boolean') return reply.code(400).send({ error: 'مقدار نمایش فعالیت معتبر نیست.' });
+      data.showActivity = body.showActivity;
+      fields.push('showActivity');
+    }
+    if (fields.length === 0 && !roleResult && body.role === undefined) {
+      return reply.code(400).send({ error: 'هیچ تغییری ارسال نشده است.' });
+    }
+
+    let updated: {
+      id: string; email: string; displayName: string; username: string | null; phone: string | null;
+      phoneVerifiedAt: Date | null; emailVerifiedAt: Date | null; role: string; showActivity: boolean;
+    } | null = null;
+    if (fields.length > 0) {
+      const before = await prisma.user.findUnique({
+        where: { id },
+        select: {
+          id: true, email: true, displayName: true, username: true, phone: true,
+          phoneVerifiedAt: true, emailVerifiedAt: true, showActivity: true,
+        },
+      });
+      try {
+        updated = await prisma.user.update({
+          where: { id },
+          data,
+          select: {
+            id: true, email: true, displayName: true, username: true, phone: true,
+            phoneVerifiedAt: true, emailVerifiedAt: true, role: true, showActivity: true,
+          },
+        });
+      } catch (err) {
+        if ((err as { code?: string })?.code === 'P2002') {
+          const targetField = String((err as { meta?: { target?: unknown } })?.meta?.target ?? '');
+          if (targetField.includes('username')) return reply.code(409).send({ error: 'این نام کاربری قبلاً ثبت شده است.' });
+          if (targetField.includes('phone')) return reply.code(409).send({ error: 'این شماره موبایل قبلاً ثبت شده است.' });
+          return reply.code(409).send({ error: 'این ایمیل قبلاً ثبت شده است.' });
+        }
+        throw err;
+      }
+      await auditFromReq(
+        req,
+        'user.update',
+        { type: 'user', id },
+        before ? {
+          email: before.email, displayName: before.displayName, username: before.username, phone: before.phone,
+          phoneVerified: Boolean(before.phoneVerifiedAt), emailVerified: Boolean(before.emailVerifiedAt),
+          showActivity: before.showActivity,
+        } : undefined,
+        {
+          email: updated.email, displayName: updated.displayName, username: updated.username, phone: updated.phone,
+          phoneVerified: Boolean(updated.phoneVerifiedAt), emailVerified: Boolean(updated.emailVerifiedAt),
+          showActivity: updated.showActivity, fields,
+        },
+      );
+    }
+    if (roleResult) {
+      await auditFromReq(req, 'user.role', { type: 'user', id }, { role: roleResult.previousRole }, { role: roleResult.role, revokedKeys: roleResult.revokedKeys });
+    }
+    if (!updated) {
+      updated = await prisma.user.findUnique({
+        where: { id },
+        select: {
+          id: true, email: true, displayName: true, username: true, phone: true,
+          phoneVerifiedAt: true, emailVerifiedAt: true, role: true, showActivity: true,
+        },
+      });
+    }
+    return {
+      user: updated,
+      ...(roleResult ? { revokedKeys: roleResult.revokedKeys } : { unchanged: true }),
+    };
+  });
+
+  /**
+   * Hard-delete one account from the admin panel. Same erasure plan as the
+   * self-service delete (cascade + explicit Telegram tokens / play history),
+   * plus: never yourself, never the last superadmin, and the two-person
+   * approval gate when `requireApprovalForDestructive` is on.
+   */
+  app.delete('/api/v1/admin/users/:id', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    if (id === admin.id) {
+      return reply.code(400).send({ error: 'حساب خودت را نمی‌توانی از پنل حذف کنی.' });
+    }
+    const target = await prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, displayName: true, role: true },
+    });
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    if (target.role === 'superadmin') {
+      const superadmins = await prisma.user.count({ where: { role: 'superadmin' } });
+      if (superadmins <= 1) return reply.code(400).send({ error: 'آخرین سوپرادمین را نمی‌توان حذف کرد.' });
+    }
+
+    let approvedApprovalId: string | undefined;
+    if (await approvalRequiredNow()) {
+      const body = (req.body ?? {}) as { approvalId?: unknown };
+      const plan = { action: 'user.delete', id: target.id, email: target.email };
+      const expected = buildApprovalRequest('user.delete', plan);
+      if (!body.approvalId) {
+        const approval = await proposeDestructiveApproval('user.delete', plan, admin.id);
+        await auditFromReq(req, 'user.delete.proposal', { type: 'user', id }, undefined, { approvalId: approval.id });
+        return reply.code(202).send({ requiresApproval: true, approvalId: approval.id, status: approval.status, kind: 'user.delete', id });
+      }
+      const gate = await checkExecutionApproval(body.approvalId, admin.id, { kind: 'user.delete', hash: expected.hash });
+      if (!gate.ok) return reply.code(gate.status).send({ error: gate.error });
+      approvedApprovalId = gate.approvalId;
+    }
+
+    const plan = buildDeletionPlan(id);
+    let consumedApprovalId: string | undefined;
+    let removed: { telegramLinkTokens: number; playEvents: number } | null = null;
+    try {
+      if (approvedApprovalId) {
+        if (!(await consumeExecutionApproval(approvedApprovalId))) {
+          return reply.code(409).send({ error: 'تأییدیه قبلاً استفاده شده است.' });
+        }
+        consumedApprovalId = approvedApprovalId;
+      }
+      removed = await prisma.$transaction(async (tx) => {
+        // Serialise with every other account deletion so two concurrent calls
+        // cannot each see two superadmins and delete both.
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('kanzhe:last-superadmin'))`;
+        const row = await tx.user.findUnique({ where: { id }, select: { role: true } });
+        if (!row) return null;
+        if (row.role === 'superadmin') {
+          const superadmins = await tx.user.count({ where: { role: 'superadmin' } });
+          if (superadmins <= 1) return null;
+        }
+        const linkTokens = await tx.telegramLinkToken.deleteMany({ where: { userId: plan.userId } });
+        const plays = await tx.playEvent.deleteMany({ where: { userId: plan.userId } });
+        await tx.user.delete({ where: plan.deleteUser.where });
+        return { telegramLinkTokens: linkTokens.count, playEvents: plays.count };
+      });
+    } catch (err) {
+      if (consumedApprovalId) {
+        await prisma.approval
+          .updateMany({ where: { id: consumedApprovalId, status: 'CONSUMED' }, data: { status: 'APPROVED' } })
+          .catch(() => undefined);
+      }
+      throw err;
+    }
+    if (!removed) {
+      if (consumedApprovalId) {
+        await prisma.approval
+          .updateMany({ where: { id: consumedApprovalId, status: 'CONSUMED' }, data: { status: 'APPROVED' } })
+          .catch(() => undefined);
+      }
+      return reply.code(409).send({ error: 'آخرین سوپرادمین را نمی‌توان حذف کرد (یا حساب هم‌زمان حذف شد).' });
+    }
+    await auditFromReq(req, 'user.delete', { type: 'user', id }, target, { ...removed, approvalId: approvedApprovalId });
+    return { ok: true, removed };
   });
 
   /** Force-logout — revoke every session AND api key for a user (support / stolen device). */

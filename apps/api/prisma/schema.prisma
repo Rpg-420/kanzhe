@@ -1179,3 +1179,51 @@ model EmailOptOut {
   reason    String?
   createdAt DateTime @default(now())
 }
+
+/// SMS / Telegram broadcast campaigns from /admin/campaigns
+/// (broadcast-admin.ts). Email campaigns keep their own MailCampaign tables.
+model BroadcastCampaign {
+  id         String                @id @default(uuid())
+  /// sms | telegram
+  channel    String
+  name       String
+  /// Message text; SMS is plain text ({{name}} is replaced per recipient).
+  body       String
+  /// verified_phone | all_phone (SMS) · telegram_linked (Telegram)
+  audience   String
+  status     String                @default("draft") // draft | sending | sent | cancelled
+  totalCount Int                   @default(0)
+  sentCount  Int                   @default(0)
+  failCount  Int                   @default(0)
+  createdBy  String?
+  createdAt  DateTime              @default(now())
+  startedAt  DateTime?
+  finishedAt DateTime?
+  recipients BroadcastRecipient[]
+
+  @@index([channel, status])
+}
+
+model BroadcastRecipient {
+  id         String            @id @default(uuid())
+  campaignId String
+  campaign   BroadcastCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  userId     String?
+  /// Phone in E.164 for SMS, or the Telegram chat id as a string.
+  target     String
+  name       String?
+  status     String            @default("pending") // pending | sent | failed | skipped
+  error      String?
+  sentAt     DateTime?
+  createdAt  DateTime          @default(now())
+
+  @@unique([campaignId, target])
+  @@index([campaignId, status])
+}
+
+/// Phone numbers that must never receive bulk SMS (STOP replies, support requests).
+model SmsOptOut {
+  phone     String   @id
+  reason    String?
+  createdAt DateTime @default(now())
+}

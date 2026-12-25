@@ -1,0 +1,696 @@
+'use client';
+
+/**
+ * /admin/campaigns — one screen for group messages on every channel:
+ * SMS and Telegram through /admin/broadcasts (broadcast-admin.ts), email
+ * through the existing /admin/mail/campaigns endpoints (mail-admin.ts).
+ *
+ * Every campaign starts as a draft; sending is an explicit second step, shows
+ * a recipient count in the confirmation, and can be cancelled mid-flight.
+ */
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useLocale } from '../../i18n';
+import { useResource } from '../../use-resource';
+import { ResourceMessage } from '../../resource-state';
+import { useAdmin } from '../admin-context';
+import { adminRequest } from '../admin-fetch';
+import { useConfirm } from '../../components/confirm-dialog';
+import {
+  AdminGate, AdminLoading, AdminSection, Badge, PageHeader,
+  btn, btnGhost, input, muted, statCard, statGrid, statValue, table, td, th,
+} from '../admin-ui';
+
+type Tab = 'sms' | 'email' | 'telegram';
+type Tone = 'ok' | 'warn' | 'bad';
+
+const TABS: Array<{ id: Tab; key: 'campaignsTabSms' | 'campaignsTabEmail' | 'campaignsTabTelegram' }> = [
+  { id: 'sms', key: 'campaignsTabSms' },
+  { id: 'email', key: 'campaignsTabEmail' },
+  { id: 'telegram', key: 'campaignsTabTelegram' },
+];
+
+const BROADCAST_AUDIENCES: Record<Tab, Array<{ value: string; key: 'campaignsAudienceVerifiedPhone' | 'campaignsAudienceAllPhone' | 'campaignsAudienceTelegram' }>> = {
+  sms: [
+    { value: 'verified_phone', key: 'campaignsAudienceVerifiedPhone' },
+    { value: 'all_phone', key: 'campaignsAudienceAllPhone' },
+  ],
+  telegram: [{ value: 'telegram_linked', key: 'campaignsAudienceTelegram' }],
+  email: [],
+};
+
+const EMAIL_AUDIENCES: Array<{ value: string; key: 'campaignsAudienceVerified' | 'campaignsAudienceAllEmail' | 'campaignsAudienceUnverified' | 'campaignsAudienceActive30' }> = [
+  { value: 'verified', key: 'campaignsAudienceVerified' },
+  { value: 'all', key: 'campaignsAudienceAllEmail' },
+  { value: 'unverified', key: 'campaignsAudienceUnverified' },
+  { value: 'active30', key: 'campaignsAudienceActive30' },
+];
+
+const AUDIENCE_KEYS: Record<string, 'campaignsAudienceVerifiedPhone' | 'campaignsAudienceAllPhone' | 'campaignsAudienceTelegram' | 'campaignsAudienceVerified' | 'campaignsAudienceAllEmail' | 'campaignsAudienceUnverified' | 'campaignsAudienceActive30'> = {
+  verified_phone: 'campaignsAudienceVerifiedPhone',
+  all_phone: 'campaignsAudienceAllPhone',
+  telegram_linked: 'campaignsAudienceTelegram',
+  verified: 'campaignsAudienceVerified',
+  all: 'campaignsAudienceAllEmail',
+  unverified: 'campaignsAudienceUnverified',
+  active30: 'campaignsAudienceActive30',
+};
+
+const STATUS_KEYS: Record<string, { key: 'campaignsStatusDraft' | 'campaignsStatusSending' | 'campaignsStatusSent' | 'campaignsStatusCancelled'; tone?: Tone }> = {
+  draft: { key: 'campaignsStatusDraft' },
+  sending: { key: 'campaignsStatusSending', tone: 'warn' },
+  sent: { key: 'campaignsStatusSent', tone: 'ok' },
+  cancelled: { key: 'campaignsStatusCancelled', tone: 'bad' },
+};
+
+function firstAudience(tab: Tab): string {
+  return tab === 'email' ? 'verified' : BROADCAST_AUDIENCES[tab][0].value;
+}
+
+function fmtDate(iso: string): string {
+  try {
+    return new Date(iso).toLocaleDateString('fa-IR');
+  } catch {
+    return iso;
+  }
+}
+
+interface BroadcastOverview {
+  sms: { configured: boolean; bulkReady: boolean; fromNumber: string | null; verifiedPhones: number; allPhones: number; optOuts: number };
+  telegram: { configured: boolean; linkedChats: number };
+  campaigns: { total: number; byChannel: Record<string, Record<string, number>> };
+}
+
+interface MailOverview {
+  mailbox: { address: string; total: number; unseen: number; configured: boolean; error: string | null };
+  audience: { users: number; verified: number; unverified: number; optOut: number };
+  campaigns: { total: number; byStatus: Record<string, number> };
+}
+
+interface CampaignRow {
+  id: string;
+  channel?: string;
+  name: string;
+  subject?: string;
+  audience: string;
+  status: string;
+  totalCount: number;
+  sentCount: number;
+  failCount: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+interface CampaignDetail {
+  campaign: CampaignRow & { body?: string; bodyHtml?: string };
+  recipients: {
+    sent: number;
+    skipped?: number;
+    failedSample: Array<{ target?: string | null; email?: string | null; name?: string | null; error?: string | null; createdAt: string }>;
+  };
+}
+
+interface AudiencePreview {
+  count: number;
+  sample: Array<{ name: string | null; target?: string; email?: string }>;
+}
+
+interface OptOut {
+  phone: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+export default function CampaignsPage() {
+  const { t: tr, num } = useLocale();
+  const { canRead, canWrite } = useAdmin();
+  const { confirm, dialog } = useConfirm();
+  const allowed = canRead('config');
+  const writable = canWrite('config');
+
+  const [tab, setTab] = useState<Tab>('sms');
+  const [selectedId, setSelectedId] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [feedbackBad, setFeedbackBad] = useState(false);
+  const [busy, setBusy] = useState('');
+
+  // Create-draft form
+  const [name, setName] = useState('');
+  const [body, setBody] = useState('');
+  const [subject, setSubject] = useState('');
+  const [bodyHtml, setBodyHtml] = useState('');
+  const [audience, setAudience] = useState(firstAudience('sms'));
+
+  // Test + opt-outs
+  const [testTarget, setTestTarget] = useState('');
+  const [optPhone, setOptPhone] = useState('');
+  const [optReason, setOptReason] = useState('');
+
+  const overview = useResource<BroadcastOverview>(allowed ? '/admin/broadcasts/overview' : null);
+  const mailOverview = useResource<MailOverview>(allowed && tab === 'email' ? '/admin/mail/overview' : null);
+  const optOuts = useResource<{ optOuts: OptOut[] }>(allowed && tab === 'sms' ? '/admin/broadcasts/sms/opt-outs' : null);
+  const audiencePreview = useResource<AudiencePreview>(
+    allowed
+      ? tab === 'email'
+        ? `/admin/mail/audience?audience=${encodeURIComponent(audience)}`
+        : `/admin/broadcasts/audience?channel=${tab}&audience=${encodeURIComponent(audience)}`
+      : null,
+  );
+  const campaigns = useResource<{ campaigns: CampaignRow[] }>(
+    allowed ? (tab === 'email' ? '/admin/mail/campaigns' : `/admin/broadcasts?channel=${tab}`) : null,
+  );
+  const detail = useResource<CampaignDetail>(
+    allowed && selectedId
+      ? tab === 'email'
+        ? `/admin/mail/campaigns/${selectedId}`
+        : `/admin/broadcasts/${selectedId}`
+      : null,
+  );
+
+  // Default the audience whenever the channel changes.
+  useEffect(() => {
+    setAudience(firstAudience(tab));
+    setSelectedId('');
+    setFeedback('');
+    setTestTarget('');
+  }, [tab]);
+
+  // While a campaign is sending, keep its counters live.
+  const sending = detail.data?.campaign.status === 'sending';
+  const retryDetail = detail.retry;
+  const retryList = campaigns.retry;
+  useEffect(() => {
+    if (!sending) return;
+    const timer = setInterval(() => {
+      retryDetail();
+      retryList();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [sending, retryDetail, retryList]);
+
+  function say(text: string, bad = false) {
+    setFeedback(text);
+    setFeedbackBad(bad);
+  }
+
+  function refreshAll() {
+    campaigns.retry();
+    detail.retry();
+    overview.retry();
+    if (tab === 'email') mailOverview.retry();
+    if (tab === 'sms') optOuts.retry();
+  }
+
+  async function createCampaign() {
+    if (busy) return;
+    setBusy('create');
+    say('');
+    const out = tab === 'email'
+      ? await adminRequest<{ campaign?: { id: string } }>('/admin/mail/campaigns', {
+          method: 'POST',
+          body: { name, subject, bodyHtml, audience },
+        })
+      : await adminRequest<{ campaign?: { id: string } }>('/admin/broadcasts', {
+          method: 'POST',
+          body: { channel: tab, name, body, audience },
+        });
+    setBusy('');
+    if (!out.ok) {
+      say(out.error ?? tr('error'), true);
+      return;
+    }
+    say(tr('campaignsCreated'));
+    setName('');
+    setBody('');
+    setSubject('');
+    setBodyHtml('');
+    refreshAll();
+  }
+
+  async function action(kind: 'test' | 'start' | 'cancel' | 'delete') {
+    if (!selectedId || busy) return;
+    const c = detail.data?.campaign;
+    if (!c) return;
+    if (kind === 'delete') {
+      if (!(await confirm(tr('campaignsDeleteConfirm', { name: c.name })))) return;
+    } else if (kind === 'cancel') {
+      if (!(await confirm(tr('campaignsCancelConfirm', { name: c.name })))) return;
+    } else if (kind === 'start') {
+      const previewPath = tab === 'email'
+        ? `/admin/mail/audience?audience=${encodeURIComponent(c.audience)}`
+        : `/admin/broadcasts/audience?channel=${tab}&audience=${encodeURIComponent(c.audience)}`;
+      const preview = await adminRequest<{ count?: number }>(previewPath);
+      const count = preview.ok ? (preview.data?.count ?? 0) : c.totalCount;
+      if (preview.ok && count === 0) {
+        say(tr('campaignsNoAudience'), true);
+        return;
+      }
+      if (!(await confirm(tr('campaignsStartConfirm', { name: c.name, n: num(count) })))) return;
+    }
+
+    setBusy(kind);
+    say('');
+    let path: string;
+    let payload: Record<string, unknown> | undefined;
+    if (tab === 'email') {
+      path = `/admin/mail/campaigns/${selectedId}${kind === 'delete' ? '' : `/${kind}`}`;
+      payload = kind === 'test' ? { to: testTarget.trim() } : undefined;
+    } else {
+      path = `/admin/broadcasts/${selectedId}${kind === 'delete' ? '' : `/${kind}`}`;
+      payload = kind === 'test'
+        ? tab === 'sms'
+          ? (testTarget.trim() ? { to: testTarget.trim() } : {})
+          : (testTarget.trim() ? { chatId: testTarget.trim() } : {})
+        : undefined;
+    }
+    const out = await adminRequest(path, {
+      method: kind === 'delete' ? 'DELETE' : 'POST',
+      body: payload,
+    });
+    setBusy('');
+    if (!out.ok) {
+      say(out.error ?? tr('error'), true);
+      return;
+    }
+    if (kind === 'test') say(tr('campaignsTestOk'));
+    if (kind === 'delete') {
+      setSelectedId('');
+      campaigns.retry();
+      overview.retry();
+      if (tab === 'email') mailOverview.retry();
+      return;
+    }
+    refreshAll();
+  }
+
+  async function addOptOut() {
+    if (busy || !optPhone.trim()) return;
+    setBusy('optout-add');
+    say('');
+    const out = await adminRequest('/admin/broadcasts/sms/opt-outs', {
+      method: 'POST',
+      body: { phone: optPhone.trim(), reason: optReason.trim() },
+    });
+    setBusy('');
+    if (!out.ok) {
+      say(out.error ?? tr('error'), true);
+      return;
+    }
+    say(tr('campaignsOptoutAdded'));
+    setOptPhone('');
+    setOptReason('');
+    optOuts.retry();
+    overview.retry();
+  }
+
+  async function removeOptOut(phone: string) {
+    if (busy) return;
+    setBusy(`optout-${phone}`);
+    say('');
+    const out = await adminRequest(`/admin/broadcasts/sms/opt-outs/${encodeURIComponent(phone)}`, { method: 'DELETE' });
+    setBusy('');
+    if (!out.ok) {
+      say(out.error ?? tr('error'), true);
+      return;
+    }
+    say(tr('campaignsOptoutRemoved'));
+    optOuts.retry();
+    overview.retry();
+  }
+
+  const ov = overview.data;
+  const smsReady = Boolean(ov?.sms.bulkReady);
+  const tgReady = Boolean(ov?.telegram.configured);
+  const channelLabel = tab === 'sms' ? tr('campaignsTabSms') : tab === 'telegram' ? tr('campaignsTabTelegram') : tr('campaignsTabEmail');
+  const campaignsData = campaigns.data?.campaigns ?? [];
+  const d = detail.data;
+  const failed = d?.recipients.failedSample ?? [];
+
+  return (
+    <AdminGate allow={allowed}>
+      <PageHeader title={tr('campaignsTitle')} description={tr('campaignsDesc')} />
+
+      <div className="adm-inline" style={{ marginBottom: 16 }}>
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            style={tab === t.id ? btn : btnGhost}
+            aria-pressed={tab === t.id}
+          >
+            {tr(t.key)}
+          </button>
+        ))}
+        <button type="button" style={{ ...btnGhost, marginInlineStart: 'auto' }} onClick={refreshAll}>
+          {tr('campaignsRefresh')}
+        </button>
+      </div>
+
+      <AdminLoading status={overview.status} hasData={overview.data !== null} />
+      <ResourceMessage status={overview.status} error={overview.error} retry={overview.retry} />
+
+      {feedback && (
+        <p role="status" style={{ ...muted, color: feedbackBad ? 'var(--danger-fg, var(--danger))' : 'var(--accent)', marginBottom: 12 }}>
+          {feedback}
+        </p>
+      )}
+
+      {ov && tab === 'sms' && (
+        <div style={{ ...statGrid, marginBottom: 16 }}>
+          <div style={statCard}>
+            <div style={muted}>{tr('campaignsSmsReady')}</div>
+            <div style={{ marginTop: 6 }}>
+              <Badge tone={smsReady ? 'ok' : 'warn'}>
+                {smsReady ? tr('campaignsSmsReady') : tr('campaignsSmsNotReady')}
+              </Badge>
+            </div>
+          </div>
+          <div style={statCard}>
+            <div style={muted}>{tr('campaignsVerifiedPhones')}</div>
+            <div style={statValue}>{num(ov.sms.verifiedPhones)}</div>
+          </div>
+          <div style={statCard}>
+            <div style={muted}>{tr('campaignsAllPhones')}</div>
+            <div style={statValue}>{num(ov.sms.allPhones)}</div>
+          </div>
+          <div style={statCard}>
+            <div style={muted}>{tr('campaignsOptOuts')}</div>
+            <div style={statValue}>{num(ov.sms.optOuts)}</div>
+          </div>
+        </div>
+      )}
+
+      {ov && tab === 'telegram' && (
+        <div style={{ ...statGrid, marginBottom: 16 }}>
+          <div style={statCard}>
+            <div style={muted}>{tr('campaignsTelegramReady')}</div>
+            <div style={{ marginTop: 6 }}>
+              <Badge tone={tgReady ? 'ok' : 'warn'}>
+                {tgReady ? tr('campaignsTelegramReady') : tr('campaignsTelegramNotReady')}
+              </Badge>
+            </div>
+          </div>
+          <div style={statCard}>
+            <div style={muted}>{tr('campaignsTelegramChats')}</div>
+            <div style={statValue}>{num(ov.telegram.linkedChats)}</div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'email' && mailOverview.data && (
+        <div style={{ ...statGrid, marginBottom: 16 }}>
+          <div style={statCard}>
+            <div style={muted}>{tr('campaignsEmailConfigured')}</div>
+            <div style={statValue}>{num(mailOverview.data.audience.users)}</div>
+            <div style={muted}>{num(mailOverview.data.audience.verified)} / {tr('campaignsAudienceVerified')}</div>
+          </div>
+          <div style={statCard}>
+            <div style={muted}>{tr('campaignsOptOuts')}</div>
+            <div style={statValue}>{num(mailOverview.data.audience.optOut)}</div>
+          </div>
+          <div style={statCard}>
+            <div style={muted}>{tr('campaignsTitle')}</div>
+            <div style={statValue}>{num(mailOverview.data.campaigns.total)}</div>
+          </div>
+        </div>
+      )}
+
+      <AdminSection
+        title={tr('campaignsTitle')}
+        actions={
+          tab === 'email' ? (
+            <Link href="/admin/mail" className="adm-btn" data-size="sm" data-variant="ghost" style={{ textDecoration: 'none' }}>
+              {tr('campaignsMailLink')}
+            </Link>
+          ) : undefined
+        }
+      >
+        <div style={{ display: 'grid', gap: 10, maxWidth: 760 }}>
+          <div className="adm-form-row">
+            <label className="adm-field">
+              <span style={muted}>{tr('campaignsName')}</span>
+              <input style={input} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} disabled={!writable} />
+            </label>
+            <label className="adm-field">
+              <span style={muted}>{tr('campaignsAudience')}</span>
+              <select style={input} value={audience} onChange={(e) => setAudience(e.target.value)} disabled={!writable}>
+                {(tab === 'email' ? EMAIL_AUDIENCES : BROADCAST_AUDIENCES[tab]).map((a) => (
+                  <option key={a.value} value={a.value}>{tr(a.key)}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {tab === 'email' && (
+            <label className="adm-field">
+              <span style={muted}>{tr('campaignsSubject')}</span>
+              <input style={input} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={300} disabled={!writable} />
+            </label>
+          )}
+
+          {tab === 'email' ? (
+            <label className="adm-field">
+              <span style={muted}>{tr('campaignsBodyHtml')}</span>
+              <textarea
+                dir="ltr"
+                style={{ ...input, minHeight: 170, fontFamily: 'monospace', fontSize: 12.5 }}
+                value={bodyHtml}
+                onChange={(e) => setBodyHtml(e.target.value)}
+                disabled={!writable}
+              />
+            </label>
+          ) : (
+            <label className="adm-field">
+              <span style={muted}>{tr('campaignsBody')}</span>
+              <textarea
+                style={{ ...input, minHeight: 130, fontFamily: 'inherit', lineHeight: 1.9 }}
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                maxLength={2000}
+                disabled={!writable}
+              />
+              <span style={muted}>
+                {tab === 'sms' ? tr('campaignsBodyHintSms') : tr('campaignsBodyHintTelegram')}
+              </span>
+            </label>
+          )}
+
+          <div className="adm-inline">
+            <span style={muted}>
+              {audiencePreview.status === 'loading'
+                ? tr('campaignsLoadingAudience')
+                : audiencePreview.data
+                  ? tr('campaignsAudienceCount', { n: num(audiencePreview.data.count) })
+                  : ''}
+            </span>
+            {audiencePreview.data && audiencePreview.data.count === 0 && (
+              <span style={{ ...muted, color: 'var(--warning)' }}>{tr('campaignsNoAudience')}</span>
+            )}
+            {writable && (
+              <button
+                type="button"
+                style={btn}
+                disabled={busy === 'create' || !name.trim() || (tab === 'email' ? (!subject.trim() || !bodyHtml.trim()) : !body.trim())}
+                onClick={() => void createCampaign()}
+              >
+                {tr('campaignsCreate')}
+              </button>
+            )}
+          </div>
+        </div>
+      </AdminSection>
+
+      <AdminSection title={`${channelLabel} — ${tr('campaignsTitle')}`}>
+        <ResourceMessage status={campaigns.status} error={campaigns.error} retry={campaigns.retry} />
+        {campaigns.data && campaignsData.length === 0 && <p style={muted}>{tr('campaignsEmpty')}</p>}
+        {campaignsData.length > 0 && (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={table}>
+              <thead>
+                <tr>
+                  <th style={th}>{tr('campaignsName')}</th>
+                  {tab === 'email' && <th style={th}>{tr('campaignsSubject')}</th>}
+                  <th style={th}>{tr('campaignsAudience')}</th>
+                  <th style={th}>{tr('colStatus')}</th>
+                  <th style={th}>{tr('campaignsColSent')}</th>
+                  <th style={th}>{tr('campaignsColDate')}</th>
+                  <th style={th} />
+                </tr>
+              </thead>
+              <tbody>
+                {campaignsData.map((c) => {
+                  const st = STATUS_KEYS[c.status];
+                  return (
+                    <tr key={c.id}>
+                      <td style={td}>{c.name}</td>
+                      {tab === 'email' && <td style={td}>{c.subject}</td>}
+                      <td style={td}>{AUDIENCE_KEYS[c.audience] ? tr(AUDIENCE_KEYS[c.audience]) : c.audience}</td>
+                      <td style={td}>
+                        <Badge tone={st?.tone}>{st ? tr(st.key) : c.status}</Badge>
+                      </td>
+                      <td style={td}>
+                        {tr('campaignsSentOf', { sent: num(c.sentCount), total: num(c.totalCount) })}
+                        {c.failCount > 0 ? ` · ${tr('campaignsFailed')}: ${num(c.failCount)}` : ''}
+                      </td>
+                      <td style={td} dir="ltr">{fmtDate(c.createdAt)}</td>
+                      <td style={td}>
+                        <button type="button" className="adm-btn" data-size="sm" data-variant="ghost" onClick={() => { setSelectedId(c.id); setFeedback(''); setTestTarget(''); }}>
+                          {tr('campaignsSelect')}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {selectedId && (
+          <div style={{ marginTop: 16, border: '1px solid var(--border)', borderRadius: 12, padding: 14 }}>
+            <ResourceMessage status={detail.status} error={detail.error} retry={detail.retry} />
+            {d && (
+              <>
+                <div className="adm-inline" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                  <h3 style={{ fontSize: 15, margin: 0 }}>{d.campaign.name}</h3>
+                  <Badge tone={STATUS_KEYS[d.campaign.status]?.tone}>
+                    {STATUS_KEYS[d.campaign.status] ? tr(STATUS_KEYS[d.campaign.status].key) : d.campaign.status}
+                  </Badge>
+                </div>
+                <p style={muted}>
+                  {tr('campaignsSentOf', { sent: num(d.recipients.sent), total: num(d.campaign.totalCount) })}
+                  {' · '}
+                  {tr('campaignsFailed')}: {num(d.campaign.failCount)}
+                  {typeof d.recipients.skipped === 'number' ? ` · ${tr('campaignsSkipped')}: ${num(d.recipients.skipped)}` : ''}
+                </p>
+                {d.campaign.body && (
+                  <p style={{ whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.9, margin: '10px 0', padding: 12, border: '1px solid var(--border)', borderRadius: 10 }}>
+                    {d.campaign.body}
+                  </p>
+                )}
+
+                {writable && (
+                  <>
+                    <div className="adm-inline" style={{ margin: '10px 0' }}>
+                      <label className="adm-field" style={{ flex: '1 1 220px' }}>
+                        <span style={muted}>{tr('campaignsTestTarget')}</span>
+                        <input
+                          dir="ltr"
+                          style={input}
+                          value={testTarget}
+                          onChange={(e) => setTestTarget(e.target.value)}
+                          placeholder={tab === 'email' ? 'name@example.com' : tab === 'sms' ? '09xxxxxxxxx' : 'chat id'}
+                        />
+                      </label>
+                    </div>
+                    <p style={{ ...muted, marginTop: 0 }}>{tr('campaignsTestTargetHint')}</p>
+                    <div className="adm-inline" style={{ margin: '10px 0' }}>
+                      <button type="button" style={btnGhost} disabled={busy === 'test'} onClick={() => void action('test')}>
+                        {tr('campaignsTest')}
+                      </button>
+                      {(d.campaign.status === 'draft' || d.campaign.status === 'cancelled') && (
+                        <button type="button" style={btn} disabled={busy === 'start'} onClick={() => void action('start')}>
+                          {tr('campaignsStart')}
+                        </button>
+                      )}
+                      {d.campaign.status === 'sending' && (
+                        <button type="button" style={btnGhost} disabled={busy === 'cancel'} onClick={() => void action('cancel')}>
+                          {tr('campaignsCancel')}
+                        </button>
+                      )}
+                      {d.campaign.status !== 'sending' && (
+                        <button type="button" className="adm-btn" data-size="sm" data-variant="danger" disabled={busy === 'delete'} onClick={() => void action('delete')}>
+                          {tr('campaignsDelete')}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {failed.length > 0 && (
+                  <div>
+                    <h4 style={{ ...muted, marginBottom: 4 }}>{tr('campaignsRecentErrors')}</h4>
+                    {failed.map((f, i) => (
+                      <div key={i} dir="ltr" style={{ ...muted, textAlign: 'left' }}>
+                        {f.target || f.email || ''}: {f.error ?? ''} · {fmtDate(f.createdAt)}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </AdminSection>
+
+      {tab === 'sms' && (
+        <AdminSection title={tr('campaignsOptoutsTitle')}>
+          <ResourceMessage status={optOuts.status} error={optOuts.error} retry={optOuts.retry} />
+          {writable && (
+            <div className="adm-form-row" style={{ marginBottom: 12 }}>
+              <label className="adm-field">
+                <span style={muted}>{tr('campaignsOptoutPhone')}</span>
+                <input dir="ltr" style={input} value={optPhone} onChange={(e) => setOptPhone(e.target.value)} placeholder="09xxxxxxxxx" />
+              </label>
+              <label className="adm-field">
+                <span style={muted}>{tr('campaignsOptoutReason')}</span>
+                <input style={input} value={optReason} onChange={(e) => setOptReason(e.target.value)} maxLength={200} />
+              </label>
+              <button
+                type="button"
+                className="adm-btn"
+                data-size="sm"
+                style={{ alignSelf: 'end' }}
+                disabled={busy === 'optout-add' || !optPhone.trim()}
+                onClick={() => void addOptOut()}
+              >
+                {tr('campaignsOptoutAdd')}
+              </button>
+            </div>
+          )}
+          {optOuts.data && optOuts.data.optOuts.length === 0 && <p style={muted}>{tr('campaignsOptoutsEmpty')}</p>}
+          {optOuts.data && optOuts.data.optOuts.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={table}>
+                <thead>
+                  <tr>
+                    <th style={th}>{tr('campaignsOptoutPhone')}</th>
+                    <th style={th}>{tr('campaignsOptoutReason')}</th>
+                    <th style={th}>{tr('campaignsColDate')}</th>
+                    <th style={th} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {optOuts.data.optOuts.map((o) => (
+                    <tr key={o.phone}>
+                      <td style={td} dir="ltr">{o.phone}</td>
+                      <td style={td}>{o.reason ?? '—'}</td>
+                      <td style={td} dir="ltr">{fmtDate(o.createdAt)}</td>
+                      <td style={td}>
+                        {writable && (
+                          <button
+                            type="button"
+                            className="adm-btn"
+                            data-size="sm"
+                            data-variant="ghost"
+                            disabled={busy === `optout-${o.phone}`}
+                            onClick={() => void removeOptOut(o.phone)}
+                          >
+                            {tr('campaignsOptoutRemove')}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </AdminSection>
+      )}
+      {dialog}
+    </AdminGate>
+  );
+}

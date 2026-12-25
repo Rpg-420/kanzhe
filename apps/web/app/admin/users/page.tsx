@@ -10,6 +10,7 @@
  * own string, and the one destructive action kept small and last.
  */
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useLocale } from '../../i18n';
 import { api } from '../../api';
 import { useResource } from '../../use-resource';
@@ -194,13 +195,22 @@ export default function UsersPage() {
                     <td style={td} className="adm-num">{num(u.following)}</td>
                     {canWrite('users') && (
                       <td style={td}>
-                        <button
-                          className="adm-btn"
-                          data-size="sm"
-                          data-variant="danger"
-                          disabled={busy === u.id}
-                          onClick={() => void forceLogout(u)}
-                        >{tr('adminForceLogout')}</button>
+                        <span className="adm-inline" style={{ gap: 6 }}>
+                          <Link
+                            href={`/admin/users/${u.id}`}
+                            className="adm-btn"
+                            data-size="sm"
+                            data-variant="ghost"
+                            style={{ textDecoration: 'none' }}
+                          >{tr('adminUserEdit')}</Link>
+                          <button
+                            className="adm-btn"
+                            data-size="sm"
+                            data-variant="danger"
+                            disabled={busy === u.id}
+                            onClick={() => void forceLogout(u)}
+                          >{tr('adminForceLogout')}</button>
+                        </span>
                       </td>
                     )}
                   </tr>

@@ -90,6 +90,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { id: 'settings', labelKey: 'adminNavSettings', href: '/admin/settings', module: 'config' },
       { id: 'flags', labelKey: 'flagsTitle', href: '/admin/config', module: 'config' },
       { id: 'mail', labelKey: 'adminNavMail', href: '/admin/mail', module: 'config' },
+      { id: 'campaigns', labelKey: 'adminNavCampaigns', href: '/admin/campaigns', module: 'config' },
       { id: 'branding', labelKey: 'adminNavBranding', href: '/admin/branding', module: 'config' },
       { id: 'approvals', labelKey: 'adminNavApprovals', href: '/admin/approvals', module: 'config' },
       { id: 'keys', labelKey: 'keysTitle', href: '/admin/keys', module: 'keys' },

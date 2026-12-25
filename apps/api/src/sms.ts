@@ -43,6 +43,15 @@ export function smsConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(s.apiKey && s.patternCode && s.fromNumber);
 }
 
+/**
+ * Bulk (free-text) sends use the `webservice` type and need only the access
+ * key and an approved sending line — no pattern code.
+ */
+export function smsBulkConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  const s = ippanelSettings(env);
+  return Boolean(s.apiKey && s.fromNumber);
+}
+
 /** ASCII digits from a user-typed value; Persian and Arabic-Indic digits count. */
 export function digitsOnly(raw: unknown): string {
   return String(raw ?? '')
@@ -120,6 +129,58 @@ export async function sendOtpSms(
     }
     // The API's own sentence (e.g. «اپراتور سر شماره ارسالی غیرفعال می‌باشد.»)
     // is the only useful hint an operator gets from the logs.
+    const reason = payload?.meta?.message || `IPPANEL_HTTP_${res.status}`;
+    return { ok: false, error: reason };
+  } catch (err) {
+    const name = (err as Error)?.name;
+    return { ok: false, error: name === 'TimeoutError' ? 'IPPANEL_TIMEOUT' : 'IPPANEL_UNREACHABLE' };
+  }
+}
+
+/**
+ * Send one free-text message to a batch of recipients (IPPanel Edge
+ * `webservice` sending type). The same text goes to every number in the
+ * batch, so callers keep batches small (broadcast-admin.ts caps them) and
+ * track delivery per recipient. Never throws.
+ */
+export async function sendBulkSms(
+  message: string,
+  recipients: string[],
+  settings: IppanelSettings = ippanelSettings(),
+  fetchImpl: FetchLike = fetch,
+): Promise<SmsSendResult> {
+  const text = String(message ?? '').trim();
+  if (!text) return { ok: false, error: 'متن پیام خالی است.' };
+  const numbers = Array.from(new Set(recipients.map((r) => normalizeIranPhone(r)).filter((r): r is string => Boolean(r))));
+  if (numbers.length === 0) return { ok: false, error: 'شماره موبایل معتبری در این دسته نیست.' };
+  if (!settings.apiKey || !settings.fromNumber) {
+    return { ok: false, error: 'سرویس پیامک روی این سرور تنظیم نشده است.' };
+  }
+  const body = {
+    sending_type: 'webservice',
+    from_number: settings.fromNumber,
+    message: text,
+    params: { recipients: numbers },
+  };
+  try {
+    const res = await fetchImpl(`${settings.baseUrl}/api/send`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: settings.apiKey,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(IPPANEL_TIMEOUT_MS),
+    });
+    const payload = (await res.json().catch(() => null)) as {
+      data?: { message_outbox_ids?: Array<string | number> } | null;
+      meta?: { status?: boolean; message?: string } | null;
+    } | null;
+    const ids = payload?.data?.message_outbox_ids;
+    if (res.ok && payload?.meta?.status !== false && Array.isArray(ids) && ids.length > 0) {
+      return { ok: true, outboxId: String(ids[0]) };
+    }
     const reason = payload?.meta?.message || `IPPANEL_HTTP_${res.status}`;
     return { ok: false, error: reason };
   } catch (err) {
