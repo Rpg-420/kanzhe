@@ -20,6 +20,7 @@ import { pinAudio, reconcileAudio, savedAudio } from '../../offline-audio';
 import { usePlayer } from '../../player';
 import { LocaleToggle, useLocale } from '../../i18n';
 import { IconPin } from '../../components/Icons';
+import { useRoutingConfig } from '../../media-routing';
 
 interface OfflinePin {
   id: string;
@@ -65,6 +66,7 @@ export default function PodcastOfflinePage() {
   const { locale, t: tr, num } = useLocale();
   const s = text[locale];
   const player = usePlayer();
+  const routing = useRoutingConfig();
   const [showId, setShowId] = useState('');
   const [queryReady, setQueryReady] = useState(false);
   // Without ?id this page is still useful: it is where the nav's «دانلودهای آفلاین»
@@ -134,6 +136,10 @@ export default function PodcastOfflinePage() {
    * No service-worker or cache code is duplicated here.
    */
   const pin = async (entry: OfflinePin) => {
+    if (!storageGet('jm_token') && !routing.guestOfflineAllowed) {
+      setMsg(tr('offlineSignInRequired'));
+      return false;
+    }
     try {
       const saved = await pinAudio({ id: entry.id, title: entry.title, artistName: '', streamUrl: entry.url, duration: 0, coverUrl: '' });
       setPinnedUrls((prev) => new Set(prev).add(saved.url));

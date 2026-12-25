@@ -29,6 +29,9 @@ export const CONFIG_DEFAULTS: Record<string, boolean> = {
   require2FAForAdmin: false,
   monthlyRecapEnabled: true,
   requireApprovalForDestructive: false,
+  // Guests (no account) can pin audio for offline listening by default;
+  // turn this off to keep offline downloads for signed-in members only.
+  guestOfflineAllowed: true,
 };
 
 export async function getConfigFlag(key: string, fallback = false): Promise<boolean> {

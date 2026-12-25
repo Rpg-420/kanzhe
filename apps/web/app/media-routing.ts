@@ -36,11 +36,14 @@ export interface RoutingConfig {
    * per-track variants through `/stream/:id/variant/:id`.
    */
   preferHot: boolean;
+  /** Public flag: whether guests may pin audio for offline listening. */
+  guestOfflineAllowed: boolean;
 }
 
 interface ConfigPayload {
   mediaRouting?: { hosts?: unknown; mode?: unknown; preferHot?: unknown };
   streamCdnUrl?: unknown;
+  flags?: { guestOfflineAllowed?: unknown };
 }
 
 /** How stale the table may get before a focus event refetches it. */
@@ -51,7 +54,7 @@ function readEnvCdn(): string | null {
   return /^https?:\/\//i.test(raw) ? raw : null;
 }
 
-const FALLBACK: RoutingConfig = { mode: 'proxy', hosts: [], streamCdnUrl: readEnvCdn(), preferHot: false };
+const FALLBACK: RoutingConfig = { mode: 'proxy', hosts: [], streamCdnUrl: readEnvCdn(), preferHot: false, guestOfflineAllowed: true };
 
 let cached: RoutingConfig | null = null;
 let inflight: Promise<RoutingConfig> | null = null;
@@ -68,6 +71,7 @@ function readRouting(payload: ConfigPayload | null): RoutingConfig {
       : [],
     streamCdnUrl: /^https?:\/\//i.test(rawCdn) ? rawCdn : readEnvCdn(),
     preferHot: payload?.mediaRouting?.preferHot === true,
+    guestOfflineAllowed: payload?.flags?.guestOfflineAllowed !== false,
   };
 }
 
@@ -75,6 +79,7 @@ function same(a: RoutingConfig, b: RoutingConfig): boolean {
   return (
     a.mode === b.mode &&
     a.preferHot === b.preferHot &&
+    a.guestOfflineAllowed === b.guestOfflineAllowed &&
     a.streamCdnUrl === b.streamCdnUrl &&
     a.hosts.length === b.hosts.length &&
     a.hosts.every((h, i) => h === b.hosts[i])
@@ -88,7 +93,7 @@ export function cachedStreamCdn(): string | null {
 
 /** The cached table, or the safe proxy default when `/config` has not answered yet. */
 export function routingOrDefault(): RoutingConfig {
-  return cached ?? { mode: 'proxy', hosts: [], streamCdnUrl: cachedStreamCdn(), preferHot: false };
+  return cached ?? { mode: 'proxy', hosts: [], streamCdnUrl: cachedStreamCdn(), preferHot: false, guestOfflineAllowed: true };
 }
 
 /**

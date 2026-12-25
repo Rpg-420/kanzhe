@@ -20,9 +20,9 @@ import { smsConfigured } from './sms';
 import type { FastifyInstance } from 'fastify';
 import { fetch as undiciFetch } from 'undici';
 import { prisma } from './db';
-import { createSession, hashPassword } from './auth';
+import { createSession, hashPassword, verifyPassword, userFromRequest } from './auth';
 import { consumeTotp } from './step-up';
-import { requirePermission } from './acl';
+import { hasPersonalWrite, requirePermission } from './acl';
 import { safeRequestOrigin } from './lib/origin';
 import { getConfigFlag } from './config';
 import { auditFromReq } from './audit';
@@ -75,6 +75,8 @@ export interface OAuthStatePayload {
   cid: string;
   redirect?: string;
   challenge?: string;
+  /** Signed-in user id when this flow links a provider to an existing account. */
+  link?: string;
 }
 
 export interface CreateStateOptions {
@@ -83,6 +85,7 @@ export interface CreateStateOptions {
   clientId?: string;
   redirect?: string;
   codeChallenge?: string;
+  link?: string;
 }
 
 /** PKCE S256 challenge from a verifier (RFC 7636). */
@@ -119,6 +122,7 @@ export function createOAuthState(secret: string, options: CreateStateOptions = {
     cid: options.clientId ?? '',
     ...(options.redirect ? { redirect: options.redirect } : {}),
     ...(isValidPkceChallenge(options.codeChallenge) ? { challenge: options.codeChallenge } : {}),
+    ...(options.link ? { link: options.link } : {}),
   };
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return `${body}.${sign(body, secret)}`;
@@ -155,6 +159,7 @@ export function verifyOAuthState(state: unknown, secret: string, options: Verify
   if (typeof payload.nonce !== 'string' || !payload.nonce) return { ok: false, error: 'invalid oauth state' };
   if (options.clientId && payload.cid !== options.clientId) return { ok: false, error: 'invalid oauth state' };
   if (payload.challenge !== undefined && !isValidPkceChallenge(payload.challenge)) return { ok: false, error: 'invalid oauth state' };
+  if (payload.link !== undefined && typeof payload.link !== 'string') return { ok: false, error: 'invalid oauth state' };
   return { ok: true, payload };
 }
 
@@ -752,6 +757,66 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
   });
 
   // ── Google OAuth 2.0 ────────────────────────────────────────────────────────
+  /** Start linking Google to the signed-in account; returns the consent URL. */
+  app.post('/api/v1/me/oauth/google/link', async (req, reply) => {
+    const principal = await userFromRequest(req);
+    if (!principal) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalWrite(principal)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
+    const s = await loadAuthSettings();
+    if (!s.googleClientId || !s.googleClientSecret) {
+      return reply.code(503).send({ error: 'اتصال به گوگل در تنظیمات ادمین پیکربندی نشده است.' });
+    }
+    const state = createOAuthState(s.googleClientSecret, {
+      clientId: s.googleClientId,
+      link: principal.id,
+      redirect: '/profile?tab=account&oauth=google&linked=1',
+    });
+    const origin = safeRequestOrigin({
+      protocol: req.protocol,
+      host: req.headers.host,
+      forwardedHost: req.headers['x-forwarded-host'],
+      forwardedProto: req.headers['x-forwarded-proto'],
+    });
+    const redirectUri = s.googleRedirectUri || `${origin}/api/v1/auth/oauth/google/callback`;
+    const params = new URLSearchParams({
+      client_id: s.googleClientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      access_type: 'online',
+      prompt: 'select_account',
+    });
+    return { url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}` };
+  });
+
+  /** Disconnect Google from the signed-in account. */
+  app.post('/api/v1/me/oauth/google/unlink', async (req, reply) => {
+    const principal = await userFromRequest(req);
+    if (!principal) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalWrite(principal)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
+    const row = await prisma.user.findUnique({
+      where: { id: principal.id },
+      select: { id: true, googleId: true, phone: true, phoneVerifiedAt: true, passwordHash: true },
+    });
+    if (!row) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!row.googleId) return { ok: true, googleLinked: false };
+    const hasVerifiedPhone = Boolean(row.phone && row.phoneVerifiedAt);
+    if (!hasVerifiedPhone) {
+      const body = (req.body ?? {}) as { password?: unknown };
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!password) {
+        return reply.code(400).send({ error: 'برای قطع اتصال گوگل، رمز عبور حساب را وارد کنید.' });
+      }
+      if (!(await verifyPassword(password, row.passwordHash))) {
+        return reply.code(401).send({ error: 'رمز عبور درست نیست.' });
+      }
+    }
+    await prisma.user.update({ where: { id: row.id }, data: { googleId: null } });
+    await auditFromReq(req, 'user.oauth_unlink', { type: 'user', id: row.id }, undefined, undefined, { provider: 'google' });
+    return { ok: true, googleLinked: false };
+  });
+
   app.get('/api/v1/auth/oauth/google', async (req, reply) => {
     const s = await loadAuthSettings();
     if (!s.googleClientId || !s.googleClientSecret) {
@@ -826,6 +891,30 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     }
 
     const email = profile.email.toLowerCase();
+    // Linking flow: a signed-in user proved ownership of this Google account in
+    // the same browser and the state carries their user id. Attach it explicitly
+    // instead of signing in or touching any other account.
+    if (verified.payload.link) {
+      const target = await prisma.user.findUnique({
+        where: { id: verified.payload.link },
+        select: { id: true, email: true, googleId: true },
+      });
+      if (!target) return reply.code(404).send({ error: 'حساب کاربری برای اتصال پیدا نشد.' });
+      if (target.googleId && target.googleId !== profile.id) {
+        return reply.code(409).send({ error: 'این حساب به گوگل دیگری وصل است؛ ابتدا اتصال فعلی را قطع کنید.' });
+      }
+      const owner = await prisma.user.findFirst({ where: { googleId: profile.id }, select: { id: true } });
+      if (owner && owner.id !== target.id) {
+        return reply.code(409).send({ error: 'این حساب گوگل به حساب دیگری وصل است.' });
+      }
+      if (target.googleId !== profile.id) {
+        await prisma.user.update({ where: { id: target.id }, data: { googleId: profile.id } });
+      }
+      await auditFromReq(req, 'user.oauth_link', { type: 'user', id: target.id }, undefined, undefined, { provider: 'google' });
+      const back = safeClientRedirect(verified.payload.redirect) ?? '/profile?tab=account&oauth=google&linked=1';
+      return reply.redirect(back, 302);
+    }
+
     // Match the provider id first. Matching a pre-existing account by *email* and
     // then attaching `googleId` lets anyone pre-register a victim's address with a
     // password they know; the victim's next Google sign-in would land inside the

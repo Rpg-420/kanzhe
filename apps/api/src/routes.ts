@@ -23,6 +23,7 @@ import { consumeTotp } from './step-up';
 import { suggestCorrection } from './search-suggest';
 import { safeRequestOrigin } from './lib/origin';
 import { createTtlCache } from './lib/ttl-cache';
+import { auditFromReq } from './audit';
 
 /**
  * Single-flight for waveform cache misses. A public cache miss otherwise downloads
@@ -287,7 +288,94 @@ export async function registerRoutes(app: FastifyInstance) {
   app.get('/api/v1/auth/me', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    return { user };
+    const row = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: {
+        username: true, phone: true, phoneVerifiedAt: true, googleId: true,
+        githubId: true, telegramId: true, showActivity: true, createdAt: true,
+      },
+    });
+    if (!row) return reply.code(401).send({ error: 'unauthenticated' });
+    return {
+      user: {
+        ...user,
+        username: row.username,
+        phone: row.phone,
+        phoneVerifiedAt: row.phoneVerifiedAt ? row.phoneVerifiedAt.toISOString() : null,
+        googleLinked: Boolean(row.googleId),
+        githubLinked: Boolean(row.githubId),
+        telegramLinked: Boolean(row.telegramId),
+        showActivity: row.showActivity,
+        createdAt: row.createdAt.toISOString(),
+      },
+    };
+  });
+
+  /** Update the signed-in listener's own identity fields. */
+  app.patch('/api/v1/me/profile', async (req, reply) => {
+    const principal = await userFromRequest(req);
+    if (!principal) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!hasPersonalWrite(principal)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
+    const body = (req.body ?? {}) as { displayName?: unknown; username?: unknown; showActivity?: unknown };
+    const data: { displayName?: string; username?: string; showActivity?: boolean } = {};
+    if (body.displayName !== undefined) {
+      if (typeof body.displayName !== 'string') return reply.code(400).send({ error: 'نام نمایشی معتبر نیست.' });
+      const name = body.displayName.trim().replace(/\s+/g, ' ');
+      if (name.length < 1 || name.length > 80) {
+        return reply.code(400).send({ error: 'نام نمایشی باید بین ۱ تا ۸۰ نویسه باشد.' });
+      }
+      data.displayName = name;
+    }
+    if (body.username !== undefined) {
+      if (typeof body.username !== 'string') return reply.code(400).send({ error: 'نام کاربری معتبر نیست.' });
+      const username = body.username.trim().toLowerCase();
+      if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
+        return reply.code(400).send({ error: 'نام کاربری باید ۳ تا ۳۲ نویسهٔ لاتین (حروف کوچک، عدد، نقطه، خط تیره یا زیرخط) باشد.' });
+      }
+      data.username = username;
+    }
+    if (body.showActivity !== undefined) {
+      if (typeof body.showActivity !== 'boolean') return reply.code(400).send({ error: 'مقدار نمایش فعالیت معتبر نیست.' });
+      data.showActivity = body.showActivity;
+    }
+    if (Object.keys(data).length === 0) return reply.code(400).send({ error: 'هیچ تغییری ارسال نشده است.' });
+    try {
+      const updated = await prisma.user.update({
+        where: { id: principal.id },
+        data,
+        select: {
+          id: true, email: true, displayName: true, role: true, username: true, phone: true,
+          phoneVerifiedAt: true, googleId: true, githubId: true, telegramId: true,
+          showActivity: true, totpEnabled: true, createdAt: true,
+        },
+      });
+      await auditFromReq(req, 'user.profile.update', { type: 'user', id: principal.id }, undefined, undefined, {
+        fields: Object.keys(data),
+      });
+      return {
+        user: {
+          id: updated.id,
+          email: updated.email,
+          displayName: updated.displayName,
+          role: updated.role,
+          kind: principal.kind,
+          username: updated.username,
+          phone: updated.phone,
+          phoneVerifiedAt: updated.phoneVerifiedAt ? updated.phoneVerifiedAt.toISOString() : null,
+          googleLinked: Boolean(updated.googleId),
+          githubLinked: Boolean(updated.githubId),
+          telegramLinked: Boolean(updated.telegramId),
+          showActivity: updated.showActivity,
+          totpEnabled: updated.totpEnabled,
+          createdAt: updated.createdAt.toISOString(),
+        },
+      };
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'P2002') {
+        return reply.code(409).send({ error: 'این نام کاربری قبلاً ثبت شده است.' });
+      }
+      throw err;
+    }
   });
 
   // A signed-in viewer's own permissions are not an admin-scope read. Using

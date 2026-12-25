@@ -47,6 +47,16 @@ interface ApplyResult {
   deleted?: Record<string, number>;
 }
 
+/** Every declared boolean flag in `CONFIG_DEFAULTS` gets a toggle here. */
+const FLAG_ROWS = [
+  { key: 'registrationEnabled', labelKey: 'registrationFlag' },
+  { key: 'releaseRadarEnabled', labelKey: 'releaseRadarFlag' },
+  { key: 'require2FAForAdmin', labelKey: 'flag2FAForAdmin' },
+  { key: 'monthlyRecapEnabled', labelKey: 'flagMonthlyRecap' },
+  { key: 'requireApprovalForDestructive', labelKey: 'flagApprovalDestructive' },
+  { key: 'guestOfflineAllowed', labelKey: 'flagGuestOffline' },
+] as const;
+
 const stacked: React.CSSProperties = { display: 'grid', gap: 5 };
 const belowLabel: React.CSSProperties = {
   fontSize: 12.5,
@@ -113,6 +123,8 @@ export default function ConfigPage() {
   const [googleRedirectUri, setGoogleRedirectUri] = useState<string | null>(null);
   const [telegramBotUsername, setTelegramBotUsername] = useState<string | null>(null);
   const [telegramBotToken, setTelegramBotToken] = useState('');
+  const [githubClientId, setGithubClientId] = useState<string | null>(null);
+  const [githubClientSecret, setGithubClientSecret] = useState('');
   const [authSaving, setAuthSaving] = useState(false);
   const [authFeedback, setAuthFeedback] = useState('');
 
@@ -125,12 +137,15 @@ export default function ConfigPage() {
     if (googleRedirectUri !== null) body.googleRedirectUri = googleRedirectUri;
     if (telegramBotUsername !== null) body.telegramBotUsername = telegramBotUsername;
     if (telegramBotToken.trim()) body.telegramBotToken = telegramBotToken.trim();
+    if (githubClientId !== null) body.githubClientId = githubClientId;
+    if (githubClientSecret.trim()) body.githubClientSecret = githubClientSecret.trim();
     const out = await adminRequest<{ ok?: boolean }>('/admin/auth-settings', { method: 'PATCH', body });
     setAuthSaving(false);
     if (out.ok) {
       setAuthFeedback(tr('adminConfigAuthSaved'));
       setGoogleClientSecret('');
       setTelegramBotToken('');
+      setGithubClientSecret('');
       authSettingsRes.retry();
     } else {
       setAuthFeedback(out.error ?? tr('error'));
@@ -315,22 +330,19 @@ export default function ConfigPage() {
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {res.data !== null && (
         <AdminSection title={tr('flagsTitle')}>
-          <div style={row}>
-            <span>{tr('registrationFlag', { state: flags.registrationEnabled ? tr('enabled') : tr('disabled') })}</span>
-            {writable && (
-              <button style={btnGhost} disabled={busy === 'flag-registrationEnabled'} onClick={() => void toggleFlag('registrationEnabled', !flags.registrationEnabled)}>
-                {flags.registrationEnabled ? tr('disableSource') : tr('enableSource')}
-              </button>
-            )}
-          </div>
-          <div style={row}>
-            <span>{tr('releaseRadarFlag', { state: flags.releaseRadarEnabled ? tr('enabled') : tr('disabled') })}</span>
-            {writable && (
-              <button style={btnGhost} disabled={busy === 'flag-releaseRadarEnabled'} onClick={() => void toggleFlag('releaseRadarEnabled', !flags.releaseRadarEnabled)}>
-                {flags.releaseRadarEnabled ? tr('disableSource') : tr('enableSource')}
-              </button>
-            )}
-          </div>
+          {FLAG_ROWS.map((flagRow) => {
+            const value = Boolean(flags[flagRow.key]);
+            return (
+              <div key={flagRow.key} style={row}>
+                <span>{tr(flagRow.labelKey, { state: value ? tr('enabled') : tr('disabled') })}</span>
+                {writable && (
+                  <button style={btnGhost} disabled={busy === `flag-${flagRow.key}`} onClick={() => void toggleFlag(flagRow.key, !value)}>
+                    {value ? tr('disableSource') : tr('enableSource')}
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </AdminSection>
       )}
 
@@ -570,6 +582,32 @@ export default function ConfigPage() {
               onChange={(e) => setTelegramBotToken(e.target.value)}
               disabled={!writable}
               placeholder={authSettingsRes.data?.telegramBotTokenSet ? tr('adminConfigSecretSet') : 'Telegram Bot Token'}
+              dir="ltr"
+              style={input}
+            />
+          </label>
+          <label style={stacked}>
+            <span style={belowLabel}>{tr('adminConfigGithubClientId')}</span>
+            <input
+              type="text"
+              id="jm-github-client-id"
+              value={githubClientId ?? authSettingsRes.data?.githubClientId ?? ''}
+              onChange={(e) => setGithubClientId(e.target.value)}
+              disabled={!writable}
+              placeholder={tr('adminConfigGithubClientIdPlaceholder')}
+              dir="ltr"
+              style={input}
+            />
+          </label>
+          <label style={stacked}>
+            <span style={belowLabel}>{tr('adminConfigGithubClientSecret')}</span>
+            <input
+              type="password"
+              id="jm-github-client-secret"
+              value={githubClientSecret}
+              onChange={(e) => setGithubClientSecret(e.target.value)}
+              disabled={!writable}
+              placeholder={authSettingsRes.data?.githubClientSecretSet ? tr('adminConfigSecretSet') : 'GitHub Client Secret'}
               dir="ltr"
               style={input}
             />

@@ -287,6 +287,13 @@ export interface GetApiV1AdminUsers200Response {
     createdAt: string;
     followers: number;
     following: number;
+    username: string | null;
+    phone: string | null;
+    showActivity: boolean;
+    phoneVerified: boolean;
+    googleLinked: boolean;
+    githubLinked: boolean;
+    totpEnabled: boolean;
   }>;
   total: number;
   limit: number;

@@ -298,6 +298,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <span className="adm-badge" style={{ marginInlineStart: 'auto' }}>{readableModules.length}</span>
             )}
           </div>
+          <Link href="/profile?tab=account" className="adm-btn" data-variant="ghost" data-size="sm" style={{ justifyContent: 'flex-start' }}>
+            <IconUser size={14} />
+            {tr('menuAccount')}
+          </Link>
           <Link href="/" className="adm-btn" data-variant="ghost" data-size="sm" style={{ justifyContent: 'flex-start' }}>
             <IconHeadphones size={14} />
             {tr('backToPlayer')}

@@ -264,7 +264,7 @@ const USERS_RESPONSE = {
       type: 'array',
       items: {
         type: 'object',
-        required: ['id', 'email', 'displayName', 'role', 'createdAt', 'followers', 'following'],
+        required: ['id', 'email', 'displayName', 'role', 'createdAt', 'followers', 'following', 'username', 'phone', 'showActivity', 'phoneVerified', 'googleLinked', 'githubLinked', 'totpEnabled'],
         properties: {
           id: { type: 'string' },
           email: { type: 'string' },
@@ -273,6 +273,13 @@ const USERS_RESPONSE = {
           createdAt: { type: 'string', format: 'date-time' },
           followers: { type: 'integer' },
           following: { type: 'integer' },
+          username: { type: ['string', 'null'] },
+          phone: { type: ['string', 'null'] },
+          showActivity: { type: 'boolean' },
+          phoneVerified: { type: 'boolean' },
+          googleLinked: { type: 'boolean' },
+          githubLinked: { type: 'boolean' },
+          totpEnabled: { type: 'boolean' },
         },
       },
     },
@@ -373,7 +380,11 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const take = paginationLimit(limit, 50, 200);
     const skip = paginationOffset(offset);
     const users = await prisma.user.findMany({
-      select: { id: true, email: true, displayName: true, role: true, createdAt: true },
+      select: {
+        id: true, email: true, displayName: true, role: true, createdAt: true,
+        username: true, phone: true, phoneVerifiedAt: true, googleId: true,
+        githubId: true, totpEnabled: true, showActivity: true,
+      },
       orderBy: { createdAt: 'desc' },
       take,
       skip,
@@ -387,7 +398,18 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const followersMap = new Map(followersByUser.map((r) => [r.followingId, r._count]));
     const followingMap = new Map(followingByUser.map((r) => [r.followerId, r._count]));
     const withSocial = users.map((u) => ({
-      ...u,
+      id: u.id,
+      email: u.email,
+      displayName: u.displayName,
+      role: u.role,
+      createdAt: u.createdAt,
+      username: u.username,
+      phone: u.phone,
+      showActivity: u.showActivity,
+      phoneVerified: Boolean(u.phone && u.phoneVerifiedAt),
+      googleLinked: Boolean(u.googleId),
+      githubLinked: Boolean(u.githubId),
+      totpEnabled: u.totpEnabled,
       followers: followersMap.get(u.id) ?? 0,
       following: followingMap.get(u.id) ?? 0,
     }));

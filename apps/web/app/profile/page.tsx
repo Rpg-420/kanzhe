@@ -55,6 +55,25 @@ type Profile = {
 /** A track the service worker cached for offline playback (`jm_pins`). */
 type OfflinePin = SavedAudio;
 
+type MeAccount = {
+  id: string;
+  displayName: string;
+  email: string;
+  role: string;
+  kind?: string;
+  username?: string | null;
+  phone?: string | null;
+  phoneVerifiedAt?: string | null;
+  googleLinked?: boolean;
+  githubLinked?: boolean;
+  telegramLinked?: boolean;
+  showActivity?: boolean;
+  totpEnabled?: boolean;
+  createdAt?: string;
+};
+
+const LIST_PREVIEW = 5;
+
 type PlaylistRole = 'owner' | 'editor' | 'viewer';
 
 type PlaylistSummary = {
@@ -92,7 +111,26 @@ export default function ProfilePage() {
   const [sections, setSections] = useState<Record<SectionKey, SectionStatus>>(IDLE_SECTIONS);
   const loadSeq = useRef(0);
   const [followMsg, setFollowMsg] = useState('');
-  const [me, setMe] = useState<{ id: string; displayName: string; email: string; role: string } | null>(null);
+  const [me, setMe] = useState<MeAccount | null>(null);
+  const [providers, setProviders] = useState<{ google: boolean; github: boolean }>({ google: false, github: false });
+  const [profileMsg, setProfileMsg] = useState('');
+  const [profileErr, setProfileErr] = useState('');
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [displayNameDraft, setDisplayNameDraft] = useState<string | null>(null);
+  const [usernameDraft, setUsernameDraft] = useState<string | null>(null);
+  const [showActivityDraft, setShowActivityDraft] = useState<boolean | null>(null);
+  const [phoneInput, setPhoneInput] = useState('');
+  const [phoneCode, setPhoneCode] = useState('');
+  const [phoneStage, setPhoneStage] = useState<'idle' | 'sent'>('idle');
+  const [phoneMsg, setPhoneMsg] = useState('');
+  const [phoneErr, setPhoneErr] = useState('');
+  const [phoneBusy, setPhoneBusy] = useState(false);
+  const [googleMsg, setGoogleMsg] = useState('');
+  const [googleErr, setGoogleErr] = useState('');
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googlePassword, setGooglePassword] = useState('');
+  const [showAllLikes, setShowAllLikes] = useState(false);
+  const [showAllRecent, setShowAllRecent] = useState(false);
   const [playlists, setPlaylists] = useState<PlaylistSummary[]>([]);
   const [joinCode, setJoinCode] = useState('');
   const [collabMsg, setCollabMsg] = useState('');
@@ -126,12 +164,13 @@ export default function ProfilePage() {
     setSections(Object.fromEntries(Object.keys(IDLE_SECTIONS).map((key) => [key, 'loading'])) as Record<SectionKey, SectionStatus>);
 
     // Phase 1: account, playlists, family profiles, follows and notifications in parallel.
-    const [meS, plS, profS, folS, nS] = await Promise.allSettled([
-      api.get<{ user: { id: string; displayName: string; email: string; role: string } }>('/auth/me'),
+    const [meS, plS, profS, folS, nS, provS] = await Promise.allSettled([
+      api.get<{ user: MeAccount }>('/auth/me'),
       api.get<{ playlists: PlaylistSummary[] }>('/playlists'),
       api.get<{ profiles: Profile[] }>('/profiles'),
       api.get<{ artists: { id: string; name: string }[] }>('/follows'),
       api.get<{ notifications: { trackId: string; title: string; artistName: string; at: string }[] }>('/notifications'),
+      api.get<{ google?: boolean; github?: boolean }>('/auth/oauth/status'),
     ] as const);
     if (loadSeq.current !== seq) return;
 
@@ -140,6 +179,10 @@ export default function ProfilePage() {
     const profR = profS.status === 'fulfilled' ? profS.value : null;
     const folR = folS.status === 'fulfilled' ? folS.value : null;
     const nR = nS.status === 'fulfilled' ? nS.value : null;
+    const provR = provS.status === 'fulfilled' ? provS.value : null;
+    if (provR?.ok && provR.data) {
+      setProviders({ google: Boolean(provR.data.google), github: Boolean(provR.data.github) });
+    }
 
     // An expired session is a signed-out state, not a broken page.
     if (meR && meR.status === 401) {
@@ -206,6 +249,24 @@ export default function ProfilePage() {
     sync();
     window.addEventListener('jm-auth-changed', sync);
     return () => window.removeEventListener('jm-auth-changed', sync);
+  }, []);
+
+  /** Deep links: `/profile?tab=account` and the Google link return (`oauth=google&linked=1`). */
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'account') setTab('account');
+    if (params.get('oauth') === 'google') {
+      if (params.get('linked') === '1') setGoogleMsg(tr('pfGoogleLinked'));
+      else setGoogleErr(tr('pfGoogleFailed'));
+    }
+    if (params.has('tab') || params.has('oauth')) {
+      params.delete('oauth');
+      params.delete('linked');
+      const qs = params.toString();
+      window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- run once on mount
   }, []);
 
   useEffect(() => {
@@ -280,6 +341,113 @@ export default function ProfilePage() {
     }
     setTgMsg(tr('tgLinkSuccess'));
     setTgToken('');
+  };
+
+  /** Save display name, public ID and the activity visibility switch. */
+  const saveProfile = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!me) return;
+    setProfileMsg('');
+    setProfileErr('');
+    const displayName = (displayNameDraft ?? me.displayName).trim();
+    if (!displayName) { setProfileErr(tr('pfDisplayName')); return; }
+    const rawUsername = (usernameDraft ?? me.username ?? '').trim().toLowerCase();
+    const body: Record<string, unknown> = { displayName, showActivity: showActivityDraft ?? Boolean(me.showActivity) };
+    if (rawUsername) {
+      if (!/^[a-z0-9._-]{3,32}$/.test(rawUsername)) { setProfileErr(tr('pfUsernameHint')); return; }
+      body.username = rawUsername;
+    }
+    setProfileBusy(true);
+    const res = await api.patch<{ user: MeAccount }>('/me/profile', body);
+    setProfileBusy(false);
+    if (!res.ok || !res.data?.user) { setProfileErr(res.error ?? tr('msgGenericError')); return; }
+    setMe(res.data.user);
+    setDisplayNameDraft(null);
+    setUsernameDraft(null);
+    setShowActivityDraft(null);
+    setProfileMsg(tr('pfProfileSaved'));
+    window.dispatchEvent(new Event('jm-auth-changed'));
+  };
+
+  const requestPhoneCode = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPhoneMsg('');
+    setPhoneErr('');
+    const phone = phoneInput.trim();
+    if (!phone) return;
+    setPhoneBusy(true);
+    const res = await api.post<{ ok: true; ttlSeconds?: number }>('/me/phone/request', { phone });
+    setPhoneBusy(false);
+    if (!res.ok) { setPhoneErr(res.error ?? tr('msgGenericError')); return; }
+    setPhoneStage('sent');
+    setPhoneMsg(tr('pfPhoneSent'));
+  };
+
+  const verifyPhoneCode = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPhoneMsg('');
+    setPhoneErr('');
+    const phone = phoneInput.trim();
+    const code = phoneCode.trim();
+    if (!phone || !code) return;
+    setPhoneBusy(true);
+    const res = await api.post<{ ok: true; phone?: string }>('/me/phone/verify', { phone, code });
+    setPhoneBusy(false);
+    if (!res.ok) { setPhoneErr(res.error ?? tr('msgGenericError')); return; }
+    const verifiedPhone = res.data?.phone ?? phone;
+    setMe((prev) => (prev ? { ...prev, phone: verifiedPhone, phoneVerifiedAt: new Date().toISOString() } : prev));
+    setPhoneStage('idle');
+    setPhoneCode('');
+    setPhoneInput('');
+    setPhoneMsg(tr('pfPhoneVerifiedMsg'));
+  };
+
+  const removePhone = async () => {
+    if (!window.confirm(tr('pfPhoneRemoveConfirm'))) return;
+    setPhoneMsg('');
+    setPhoneErr('');
+    setPhoneBusy(true);
+    const res = await api.del('/me/phone');
+    setPhoneBusy(false);
+    if (!res.ok) { setPhoneErr(res.error ?? tr('msgGenericError')); return; }
+    setMe((prev) => (prev ? { ...prev, phone: null, phoneVerifiedAt: null } : prev));
+    setPhoneStage('idle');
+    setPhoneMsg(tr('pfPhoneRemoved'));
+  };
+
+  const connectGoogle = async () => {
+    setGoogleMsg('');
+    setGoogleErr('');
+    setGoogleBusy(true);
+    const res = await api.post<{ url?: string }>('/me/oauth/google/link');
+    if (!res.ok) {
+      setGoogleBusy(false);
+      setGoogleErr(res.error ?? tr('pfGoogleFailed'));
+      return;
+    }
+    if (!res.data?.url) {
+      setGoogleBusy(false);
+      setGoogleErr(tr('pfGoogleFailed'));
+      return;
+    }
+    window.location.assign(res.data.url);
+  };
+
+  const disconnectGoogle = async () => {
+    setGoogleMsg('');
+    setGoogleErr('');
+    const hasPhone = Boolean(me?.phone && me.phoneVerifiedAt);
+    if (!hasPhone && !googlePassword) {
+      setGoogleErr(tr('pfGooglePasswordPrompt'));
+      return;
+    }
+    setGoogleBusy(true);
+    const res = await api.post('/me/oauth/google/unlink', hasPhone ? {} : { password: googlePassword });
+    setGoogleBusy(false);
+    if (!res.ok) { setGoogleErr(res.error ?? tr('msgGenericError')); return; }
+    setMe((prev) => (prev ? { ...prev, googleLinked: false } : prev));
+    setGooglePassword('');
+    setGoogleMsg(tr('pfGoogleUnlinked'));
   };
 
   /**
@@ -750,6 +918,194 @@ export default function ProfilePage() {
     </section>
   );
 
+  const phoneVerified = Boolean(me?.phone && me.phoneVerifiedAt);
+  const statusPill = (done: boolean, label: string) => (
+    <li className={`ph-chip pf-chip${done ? ' on' : ''}`}>
+      <IconCheck size={12} />{label}: {done ? tr('pfStatusDone') : tr('pfStatusNotDone')}
+    </li>
+  );
+
+  const statusCard = me ? (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconShield size={16} />{tr('pfStatusTitle')}</h3>
+      </div>
+      <p className="pf-muted">
+        {tr('pfStatusMember')} · {accountRoleLabel(me.role, locale)}
+        {me.createdAt ? ` · ${tr('pfStatusJoined')} ${date(me.createdAt)}` : ''}
+      </p>
+      <ul className="pf-chip-list">
+        {statusPill(phoneVerified, tr('pfStatusPhone'))}
+        {statusPill(Boolean(me.googleLinked), tr('pfStatusGoogle'))}
+        {statusPill(Boolean(me.totpEnabled), tr('pfStatusTwoFactor'))}
+      </ul>
+      <p className="pf-form-actions">
+        <Link href="/profile/security" className="back-link">{tr('securitySessionsLink')}</Link>
+      </p>
+    </section>
+  ) : null;
+
+  const personalCard = me ? (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconUser size={16} />{tr('pfPersonalTitle')}</h3>
+      </div>
+      <p className="pf-muted">{tr('pfPersonalDesc')}</p>
+      <form className="pf-form" onSubmit={(e) => { void saveProfile(e); }}>
+        <input
+          value={displayNameDraft ?? me.displayName}
+          onChange={(e) => setDisplayNameDraft(e.target.value)}
+          placeholder={tr('pfDisplayName')}
+          aria-label={tr('pfDisplayName')}
+          maxLength={80}
+          required
+          style={{ ...field, flex: '1 1 140px', minWidth: 0 }}
+        />
+        <input
+          value={usernameDraft ?? me.username ?? ''}
+          onChange={(e) => setUsernameDraft(e.target.value)}
+          placeholder={tr('pfUsername')}
+          aria-label={tr('pfUsername')}
+          autoComplete="off"
+          dir="ltr"
+          maxLength={32}
+          style={{ ...field, flex: '1 1 140px', minWidth: 0 }}
+        />
+        <p className="pf-muted" style={{ flexBasis: '100%', margin: 0, fontSize: 12 }}>{tr('pfUsernameHint')}</p>
+        <input
+          value={me.email}
+          readOnly
+          disabled
+          aria-label={tr('pfEmail')}
+          title={tr('pfEmailHint')}
+          dir="ltr"
+          style={{ ...field, flex: '1 1 160px', minWidth: 0, opacity: 0.7 }}
+        />
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, flexBasis: '100%', fontSize: 13, minHeight: 44 }}>
+          <input
+            type="checkbox"
+            checked={showActivityDraft ?? Boolean(me.showActivity)}
+            onChange={(e) => setShowActivityDraft(e.target.checked)}
+          />
+          <span>{tr('pfShowActivity')}</span>
+        </label>
+        <div className="pf-form-actions">
+          <button type="submit" className="btn-primary" disabled={profileBusy}>
+            {profileBusy ? tr('loading') : tr('pfSaveProfile')}
+          </button>
+        </div>
+      </form>
+      {profileMsg && <p className="pf-note" role="status" aria-live="polite">{profileMsg}</p>}
+      {profileErr && <p className="pf-note pf-err" role="alert">{profileErr}</p>}
+    </section>
+  ) : null;
+
+  const phoneCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconPin size={16} />{tr('pfPhoneTitle')}</h3>
+      </div>
+      <p className="pf-muted">{tr('pfPhoneDesc')}</p>
+      {phoneVerified && me?.phone ? (
+        <>
+          <p className="pf-note" style={{ marginTop: 0 }}>
+            <IconCheck size={13} /> {tr('pfPhoneVerified')}: <span dir="ltr">{me.phone}</span>
+          </p>
+          <div className="pf-form-actions">
+            <button type="button" className="btn-ghost" disabled={phoneBusy} onClick={() => void removePhone()}>
+              {tr('pfPhoneRemove')}
+            </button>
+          </div>
+        </>
+      ) : phoneStage === 'sent' ? (
+        <form className="pf-form" onSubmit={(e) => { void verifyPhoneCode(e); }}>
+          <input
+            value={phoneCode}
+            onChange={(e) => setPhoneCode(e.target.value)}
+            placeholder={tr('pfPhoneCodePlaceholder')}
+            aria-label={tr('pfPhoneCodePlaceholder')}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            dir="ltr"
+            maxLength={6}
+            required
+            style={{ ...field, flex: '1 1 120px', minWidth: 0 }}
+          />
+          <div className="pf-form-actions">
+            <button type="submit" className="btn-primary" disabled={phoneBusy || !phoneCode.trim()}>
+              {tr('pfPhoneVerify')}
+            </button>
+            <button type="button" className="btn-ghost" disabled={phoneBusy} onClick={() => { setPhoneStage('idle'); setPhoneCode(''); setPhoneMsg(''); }}>
+              {tr('cancel')}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <form className="pf-form" onSubmit={(e) => { void requestPhoneCode(e); }}>
+          <input
+            value={phoneInput}
+            onChange={(e) => setPhoneInput(e.target.value)}
+            placeholder={tr('pfPhonePlaceholder')}
+            aria-label={tr('pfPhoneTitle')}
+            inputMode="tel"
+            autoComplete="tel"
+            dir="ltr"
+            required
+            style={{ ...field, flex: '1 1 140px', minWidth: 0 }}
+          />
+          <button type="submit" className="btn-primary" disabled={phoneBusy || !phoneInput.trim()}>
+            {phoneBusy ? tr('loading') : tr('pfPhoneSendCode')}
+          </button>
+        </form>
+      )}
+      {phoneMsg && <p className="pf-note" role="status" aria-live="polite">{phoneMsg}</p>}
+      {phoneErr && <p className="pf-note pf-err" role="alert">{phoneErr}</p>}
+    </section>
+  );
+
+  const googleCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconExternal size={16} />{tr('pfGoogleTitle')}</h3>
+      </div>
+      <p className="pf-muted">{tr('pfGoogleDesc')}</p>
+      <p className="pf-note" style={{ marginTop: 0 }}>
+        {me?.googleLinked ? <><IconCheck size={13} /> {tr('pfGoogleConnected')}</> : tr('pfGoogleNotConnected')}
+      </p>
+      {me?.googleLinked ? (
+        <div className="pf-form">
+          {!phoneVerified && (
+            <input
+              type="password"
+              value={googlePassword}
+              onChange={(e) => setGooglePassword(e.target.value)}
+              placeholder={tr('pfGooglePasswordPlaceholder')}
+              aria-label={tr('pfGooglePasswordPlaceholder')}
+              autoComplete="current-password"
+              style={{ ...field, flex: '1 1 160px', minWidth: 0 }}
+            />
+          )}
+          <div className="pf-form-actions">
+            <button type="button" className="btn-ghost" disabled={googleBusy} onClick={() => void disconnectGoogle()}>
+              {tr('pfGoogleDisconnect')}
+            </button>
+          </div>
+          {!phoneVerified && <p className="pf-muted" style={{ flexBasis: '100%', margin: 0, fontSize: 12 }}>{tr('pfGooglePasswordPrompt')}</p>}
+        </div>
+      ) : providers.google ? (
+        <div className="pf-form-actions">
+          <button type="button" className="btn-primary" disabled={googleBusy} onClick={() => void connectGoogle()}>
+            {tr('pfGoogleConnect')}
+          </button>
+        </div>
+      ) : (
+        <p className="pf-muted">{tr('pfGoogleUnavailable')}</p>
+      )}
+      {googleMsg && <p className="pf-note" role="status" aria-live="polite">{googleMsg}</p>}
+      {googleErr && <p className="pf-note pf-err" role="alert">{googleErr}</p>}
+    </section>
+  );
+
   const familyCard = (
     <section className="pref-card">
       <div className="pref-card-head">
@@ -852,7 +1208,7 @@ export default function ProfilePage() {
               <h2>{me.displayName}</h2>
               <span className="ph-badge"><IconShield size={11} />{accountRoleLabel(me.role, locale)}</span>
             </div>
-            <span className="ph-handle" dir="ltr">{me.email}</span>
+            <span className="ph-handle" dir="ltr">{me.username ? `@${me.username}` : me.email}</span>
             <div className="ph-meta">
               {activeName && <span className="ph-chip on"><IconStar size={12} />{activeName}</span>}
               <span className="ph-chip"><IconPin size={12} />{tr('offlinePinsTitle', { n: num(pins.length) })}</span>
@@ -916,15 +1272,37 @@ export default function ProfilePage() {
             <div className="pref-card-head">
               <h3><IconHeart size={16} />{tr('likedTitle', { n: num(likes.length) })}</h3>
             </div>
-            {renderTracks(likes, sections.likes, tr('nothingLiked'), (track) => playFrom(likes, likes.indexOf(track)))}
+            {renderTracks(
+              showAllLikes ? likes : likes.slice(0, LIST_PREVIEW),
+              sections.likes,
+              tr('nothingLiked'),
+              (track) => playFrom(likes, likes.indexOf(track)),
+            )}
+            {likes.length > LIST_PREVIEW && (
+              <div className="pf-form-actions">
+                <button type="button" className="btn-ghost" onClick={() => setShowAllLikes((v) => !v)} aria-expanded={showAllLikes}>
+                  {showAllLikes ? tr('pfShowLess') : tr('pfShowAll', { n: num(likes.length) })}
+                </button>
+              </div>
+            )}
           </section>
 
           <div className="pd-grid">
             <section className="pref-card">
               <div className="pref-card-head">
                 <h3><IconClock size={16} />{tr('recentPlays')}</h3>
+                {recent.length > LIST_PREVIEW && (
+                  <button type="button" className="back-link" onClick={() => setShowAllRecent((v) => !v)} aria-expanded={showAllRecent}>
+                    {showAllRecent ? tr('pfShowLess') : tr('pfShowAll', { n: num(recent.length) })}
+                  </button>
+                )}
               </div>
-              {renderTracks(recent, sections.recent, tr('noHistory'), (track) => playFrom(recent, recent.indexOf(track)))}
+              {renderTracks(
+                showAllRecent ? recent : recent.slice(0, LIST_PREVIEW),
+                sections.recent,
+                tr('noHistory'),
+                (track) => playFrom(recent, recent.indexOf(track)),
+              )}
             </section>
             {offlineCard}
           </div>
@@ -941,6 +1319,14 @@ export default function ProfilePage() {
         </div>
       ) : (
         <div id="pf-panel-account" role="tabpanel" aria-labelledby="pf-tab-account" className="pf-panel">
+          <div className="pd-grid">
+            {statusCard}
+            {personalCard}
+          </div>
+          <div className="pd-grid">
+            {phoneCard}
+            {googleCard}
+          </div>
           <div className="pd-grid">
             {securityCard}
             {telegramCard}

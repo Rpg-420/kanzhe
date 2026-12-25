@@ -74,6 +74,8 @@ export default function UsersPage() {
     return rows.filter((u) =>
       u.displayName.toLowerCase().includes(needle)
       || u.email.toLowerCase().includes(needle)
+      || (u.username ?? '').toLowerCase().includes(needle)
+      || (u.phone ?? '').includes(needle)
       || u.role.toLowerCase().includes(needle)
       || roleLabel(tr, u.role).includes(needle));
   }, [rows, q, tr]);
@@ -160,7 +162,14 @@ export default function UsersPage() {
                         <span className="adm-avatar" aria-hidden="true">{initials(u.displayName)}</span>
                         <span className="adm-identity-text">
                           <span className="adm-identity-name">{u.displayName}</span>
-                          <span className="adm-identity-sub" dir="ltr">{u.email}</span>
+                          <span className="adm-identity-sub" dir="ltr">{u.username ? `@${u.username} · ` : ''}{u.email}</span>
+                          {(u.phoneVerified || u.googleLinked || u.totpEnabled) && (
+                            <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                              {u.phoneVerified && <span className="adm-badge">{tr('adminBadgePhone')}{u.phone ? ` · ${u.phone}` : ''}</span>}
+                              {u.googleLinked && <span className="adm-badge">{tr('adminBadgeGoogle')}</span>}
+                              {u.totpEnabled && <span className="adm-badge">{tr('adminBadge2FA')}</span>}
+                            </span>
+                          )}
                         </span>
                       </span>
                     </td>

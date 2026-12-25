@@ -12,6 +12,8 @@ import { usePlayer } from '../player';
 import { useResource } from '../use-resource';
 import { ResourceMessage } from '../resource-state';
 import { EqualizerBars, IconList, IconPin, IconPlay } from '../components/Icons';
+import { storageGet } from '../storage';
+import { useRoutingConfig } from '../media-routing';
 
 interface AlbumDetailResponse {
   album: {
@@ -34,6 +36,7 @@ function AlbumDetailContent() {
 
   const { locale, t: tr, num } = useLocale();
   const player = usePlayer();
+  const routing = useRoutingConfig();
   const currentId = player.current?.id;
 
   const qs = new URLSearchParams({ title });
@@ -53,6 +56,10 @@ function AlbumDetailContent() {
   const pinAlbumOffline = async () => {
     if (tracks.length === 0) return;
     if (pinProgress && !pinProgress.cancelled) return;
+    if (!storageGet('jm_token') && !routing.guestOfflineAllowed) {
+      setAlbumNotice(tr('offlineSignInRequired'));
+      return;
+    }
     const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
     if (!sw) {
       setAlbumNotice(locale === 'fa' ? 'این مرورگر از ذخیره آفلاین پشتیبانی نمی‌کند.' : 'This browser does not support offline saving.');
