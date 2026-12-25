@@ -182,7 +182,7 @@ fn dispatch(app: &AppHandle, id: &str) {
 #[serde(rename_all = "camelCase")]
 struct ImportSelection {
     /// Absolute, canonical path of the chosen folder. Both shell and API still
-    /// enforce `JAMIO_IMPORT_ROOT`; this value is not itself a trust boundary.
+    /// enforce `KANZHE_IMPORT_ROOT`; this value is not itself a trust boundary.
     path: String,
     /// Absolute paths of non-symlink audio files found directly under `path`.
     files: Vec<String>,
@@ -239,16 +239,16 @@ fn authorize_import_origin(window: &WebviewWindow) -> Result<(), String> {
 /// The shell and API deliberately use the same root environment variable. No
 /// implicit home directory or cwd fallback is safe for a path-argument command.
 fn import_root() -> Result<PathBuf, String> {
-    // The API accepts both names (JAMIO_IMPORT_DIR is the documented one and
+    // The API accepts both names (KANZHE_IMPORT_DIR is the documented one and
     // what docker-compose sets); the shell accepts the same two so one .env
     // value configures the server and the desktop import picker together.
-    let configured = std::env::var_os("JAMIO_IMPORT_ROOT")
+    let configured = std::env::var_os("KANZHE_IMPORT_ROOT")
         .filter(|value| !value.is_empty())
-        .or_else(|| std::env::var_os("JAMIO_IMPORT_DIR").filter(|value| !value.is_empty()))
-        .ok_or_else(|| "JAMIO_IMPORT_ROOT / JAMIO_IMPORT_DIR برای وارد کردن پوشه تنظیم نشده است.".to_string())?;
+        .or_else(|| std::env::var_os("KANZHE_IMPORT_DIR").filter(|value| !value.is_empty()))
+        .ok_or_else(|| "KANZHE_IMPORT_ROOT / KANZHE_IMPORT_DIR برای وارد کردن پوشه تنظیم نشده است.".to_string())?;
     let root = fs::canonicalize(PathBuf::from(configured)).map_err(|err| err.to_string())?;
     if !root.is_dir() {
-        return Err("JAMIO_IMPORT_ROOT یک پوشه معتبر نیست.".to_string());
+        return Err("KANZHE_IMPORT_ROOT یک پوشه معتبر نیست.".to_string());
     }
     Ok(root)
 }
@@ -267,7 +267,7 @@ fn resolve_import_dir(path: &Path) -> Result<PathBuf, String> {
     };
     let dir = fs::canonicalize(candidate).map_err(|_| "پوشه معتبر نیست.".to_string())?;
     if !dir.is_dir() || (dir != root && !dir.starts_with(&root)) {
-        return Err("پوشه خارج از JAMIO_IMPORT_ROOT مجاز نیست.".to_string());
+        return Err("پوشه خارج از KANZHE_IMPORT_ROOT مجاز نیست.".to_string());
     }
     Ok(dir)
 }
@@ -578,7 +578,7 @@ fn discord_worker(rx: Receiver<DiscordMessage>, client_id: String) {
                 "details": message.title,
                 "state": format!("در حال گوش دادن · {}", message.artist),
                 "assets": {
-                    "large_image": "jamiomusic",
+                    "large_image": "kanzhe",
                     "large_text": "Radio Kanzhe"
                 }
             })
@@ -621,7 +621,7 @@ fn set_discord_presence(
     if !caller_allowed(&window) {
         return false;
     }
-    let client_id = match std::env::var("JAMIO_DISCORD_CLIENT_ID") {
+    let client_id = match std::env::var("KANZHE_DISCORD_CLIENT_ID") {
         Ok(value) if !value.trim().is_empty() => value.trim().to_string(),
         _ => return false,
     };

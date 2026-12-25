@@ -99,7 +99,7 @@ test('folder IPC has local-only plugin capabilities plus caller-origin/root guar
   assert.equal(capability.local, true, 'import IPC must be restricted to the bundled/local app origin');
   assert.equal(capability.remote, undefined, 'an arbitrary hosted player must not inherit filesystem IPC');
   assert.ok(main.includes('fn authorize_import_origin('), 'commands need a defense-in-depth origin check');
-  assert.ok(main.includes('JAMIO_IMPORT_ROOT'), 'the import root must be operator configured');
+  assert.ok(main.includes('KANZHE_IMPORT_ROOT'), 'the import root must be operator configured');
   assert.ok(main.includes('fs::canonicalize'), 'paths and roots need canonicalization');
   assert.ok(main.includes('dir.starts_with(&root)'), 'the resolved directory can escape its root');
   assert.ok(main.includes('file_type()'), 'directory-entry symlinks must not be followed as audio files');

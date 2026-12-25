@@ -87,7 +87,7 @@ the only real exit. Playback continuity is therefore a property of the shell
 
 ## Environment
 
-`JAMIO_IMPORT_ROOT` (or the API's documented `JAMIO_IMPORT_DIR`) must point at an
+`KANZHE_IMPORT_ROOT` (or the API's documented `KANZHE_IMPORT_DIR`) must point at an
 existing directory for the desktop process before the folder picker will open;
 the API accepts either name and both are checked before any directory read.
 
@@ -121,7 +121,7 @@ check in Rust. Both reject remote origins because an operator-selected hosted
 player must not gain local file read access. The local-folder import control is
 therefore unavailable from a hosted player; this restriction is intentional.
 
-Set `JAMIO_IMPORT_ROOT` for the desktop process to an existing directory before
+Set `KANZHE_IMPORT_ROOT` for the desktop process to an existing directory before
 using import (normally the same root supplied to the API). The picker starts at
 this root. Both commands canonicalize the root and selected directory, reject
 absolute or relative paths outside it, refuse symlink escapes, and list only
