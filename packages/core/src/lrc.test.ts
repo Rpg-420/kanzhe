@@ -30,6 +30,23 @@ test('parseLrc expands multiple cues that share one text', () => {
   ]);
 });
 
+test('parseLrc splits inline cues that share one physical line', () => {
+  const lines = parseLrc('[00:00.230]Ayo, A-Mine [00:01.430]Animé [00:02.810]Anemone');
+  assert.deepEqual(lines, [
+    { at: 0.23, text: 'Ayo, A-Mine' },
+    { at: 1.43, text: 'Animé' },
+    { at: 2.81, text: 'Anemone' },
+  ]);
+});
+
+test('parseLrc keeps bracketed non-time text in inline lines and drops trailing empty tags', () => {
+  const lines = parseLrc('[00:05.00](Yeah) hit up my baby girl (woo) [00:12.85]\'Cause I thought [00:20.00] ');
+  assert.deepEqual(lines, [
+    { at: 5, text: '(Yeah) hit up my baby girl (woo)' },
+    { at: 12.85, text: '\'Cause I thought' },
+  ]);
+});
+
 test('parseLrc skips metadata-only lines and strips every bracket tag from text', () => {
   const lines = parseLrc('[ar:Someone]\n[00:02] [verse] sing it');
   assert.equal(lines.length, 1);

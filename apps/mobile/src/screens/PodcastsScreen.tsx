@@ -12,7 +12,6 @@ import {
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '../ui/Icon';
 import * as FileSystem from 'expo-file-system';
@@ -23,7 +22,7 @@ import { useAppLang } from '../i18n';
 import { getAllPodcastResumeMs } from '../podcast-resume';
 import { TOUCH_TARGET, useAppTheme, type Theme } from '../theme';
 import { EmptyState, PressableScale, SectionHeader, Skeleton, Spinner, typeStyle } from '../ui';
-import { FONT, GUTTER, RADIUS, SPACE, TYPE } from '../ui/tokens';
+import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeTopInset } from '../ui/tokens';
 
 /**
  * The API (`apps/api/src/podcasts.ts`) speaks `episodeCount` / `streamUrl` /
@@ -61,9 +60,7 @@ export function PodcastsScreen({
   onPlayEpisode: (track: Track, list: Track[]) => void;
 }) {
   const { lang, isRTL, rowDir, alignStart, m, num, text } = useAppLang();
-  const { width: winWidth } = useWindowDimensions();
   const { theme } = useAppTheme();
-  const showTile = Math.floor((winWidth - GUTTER * 2 - SPACE.md) / 2);
   const styles = useMemo(() => createStyles(theme, rowDir), [theme, rowDir]);
   const [shows, setShows] = useState<PodcastShow[]>([]);
   const [selectedShow, setSelectedShow] = useState<PodcastShow | null>(null);
@@ -194,7 +191,10 @@ export function PodcastsScreen({
             <Text style={[styles.backText, { textAlign: alignStart }]}>{m.allPodcasts}</Text>
           </Pressable>
         ) : (
-          <Text style={[styles.heading, { textAlign: alignStart }]}>{m.podcastsHeading}</Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[styles.heading, { textAlign: alignStart }]}>{m.podcastsHeading}</Text>
+            <Text style={[styles.headingSub, { textAlign: alignStart }]}>{m.podcastsSub}</Text>
+          </View>
         )}
       </View>
 
@@ -373,26 +373,71 @@ export function PodcastsScreen({
               ))}
             </View>
           )}
-          <View style={[styles.grid, { flexDirection: rowDir }]}>
-            {shows.map((show) => (
+          {shows[0] ? (() => {
+            const feat = shows[0]!;
+            return (
               <PressableScale
-                key={show.id}
-                onPress={() => void openShow(show)}
-                style={[styles.showCard, { width: showTile }]}
-                accessibilityLabel={text(show.title)}
+                onPress={() => void openShow(feat)}
+                accessibilityLabel={text(feat.title)}
               >
-                <CoverArt uri={show.coverUrl ? absoluteUrl(show.coverUrl) : undefined} size={showTile} radius={RADIUS.sm} />
-                <View style={{ gap: SPACE.xxs, paddingHorizontal: SPACE.xxs, paddingTop: SPACE.xs }}>
-                  <Text numberOfLines={1} style={[styles.cardTitle, { textAlign: 'center' }]}>
-                    {text(show.title)}
-                  </Text>
-                  <Text numberOfLines={1} style={[styles.cardSub, { textAlign: 'center' }]}>
-                    {show.episodeCount ? `${num(show.episodeCount)} ${m.episodesUnit}` : text(show.author || '')}
-                  </Text>
+                <View style={styles.feature}>
+                  <View style={[styles.featureTop, { flexDirection: rowDir }]}>
+                    <CoverArt uri={feat.coverUrl ? absoluteUrl(feat.coverUrl) : undefined} size={76} radius={14} />
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <View style={styles.featureBadge}>
+                        <Text style={styles.featureBadgeText}>{lang === 'fa' ? 'قسمت تازه' : 'New episode'}</Text>
+                      </View>
+                      <Text numberOfLines={1} style={[styles.featureTitle, { textAlign: alignStart }]}>{text(feat.title)}</Text>
+                      <Text numberOfLines={1} style={[styles.featureMeta, { textAlign: alignStart }]}>
+                        {[feat.author ? text(feat.author) : null, feat.episodeCount ? `${num(feat.episodeCount)} ${m.episodesUnit}` : null].filter(Boolean).join(' · ')}
+                      </Text>
+                    </View>
+                  </View>
+                  {feat.description ? (
+                    <Text numberOfLines={2} style={[styles.featureDesc, { textAlign: alignStart }]}>{text(feat.description)}</Text>
+                  ) : null}
+                  <View style={[styles.featureActions, { flexDirection: rowDir }]}>
+                    <Pressable
+                      onPress={(e) => { e.stopPropagation(); void openShow(feat); }}
+                      style={styles.featurePlay}
+                      accessibilityRole="button"
+                      accessibilityLabel={lang === 'fa' ? 'باز کردن پادکست' : 'Open podcast'}
+                    >
+                      <Ionicons name="play" size={14} color={theme.onAccent} />
+                      <Text style={styles.featurePlayText}>{lang === 'fa' ? 'شنیدن قسمت‌ها' : 'Listen'}</Text>
+                    </Pressable>
+                  </View>
                 </View>
               </PressableScale>
-            ))}
-          </View>
+            );
+          })() : null}
+          {shows.length > 1 ? (
+            <View style={{ gap: SPACE.xs }}>
+              <Text style={[styles.secTitle, { textAlign: alignStart }]}>
+                {lang === 'fa' ? 'پادکست‌های دیگر' : 'More podcasts'}
+              </Text>
+              {shows.slice(1).map((show) => (
+                <PressableScale
+                  key={show.id}
+                  onPress={() => void openShow(show)}
+                  accessibilityLabel={text(show.title)}
+                >
+                  <View style={[styles.wideRow, { flexDirection: rowDir }]}>
+                    <CoverArt uri={show.coverUrl ? absoluteUrl(show.coverUrl) : undefined} size={58} radius={11} />
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Text numberOfLines={1} style={[styles.cardTitle, { textAlign: alignStart }]}>{text(show.title)}</Text>
+                      <Text numberOfLines={1} style={[styles.cardSub, { textAlign: alignStart }]}>
+                        {[show.author ? text(show.author) : null, show.episodeCount ? `${num(show.episodeCount)} ${m.episodesUnit}` : null].filter(Boolean).join(' · ')}
+                      </Text>
+                    </View>
+                    <View style={[styles.playBadge, { backgroundColor: theme.accent }]}>
+                      <Ionicons name="play" size={14} color={theme.onAccent} />
+                    </View>
+                  </View>
+                </PressableScale>
+              ))}
+            </View>
+          ) : null}
         </View>
       )}
     </ScrollView>
@@ -403,9 +448,54 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse') => StyleSheet
   scroll: { flex: 1, backgroundColor: theme.bg },
   // The mini player floats above the list; reserve its height so the last
   // row is not hidden underneath it.
-  content: { paddingHorizontal: GUTTER, paddingTop: SPACE.md, paddingBottom: 120, gap: SPACE.lg },
+  content: { paddingHorizontal: GUTTER, paddingTop: safeTopInset(SPACE.sm), paddingBottom: 120, gap: 14 },
   headerRow: { alignItems: 'center', minHeight: TOUCH_TARGET },
-  heading: { ...typeStyle(TYPE.title), color: theme.fg, fontFamily: FONT.black },
+  heading: { color: theme.fg, fontSize: 20, fontFamily: FONT.black, lineHeight: 26 },
+  headingSub: { color: theme.muted, fontSize: 11, fontFamily: FONT.regular, marginTop: 1 },
+  secTitle: { color: theme.fg, fontSize: 14, fontFamily: FONT.bold },
+  feature: {
+    gap: 11,
+    padding: 15,
+    borderRadius: 18,
+    backgroundColor: theme.card,
+    borderWidth: 1,
+    borderColor: theme.border,
+  },
+  featureTop: { alignItems: 'center', gap: 12 },
+  featureBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: theme.accentSoft,
+    marginBottom: 3,
+  },
+  featureBadgeText: { color: theme.accentText, fontSize: 9.5, fontFamily: FONT.semi },
+  featureTitle: { color: theme.fg, fontSize: 14, fontFamily: FONT.black },
+  featureMeta: { color: theme.muted, fontSize: 10.5, fontFamily: FONT.regular, marginTop: 2 },
+  featureDesc: { color: theme.muted, fontSize: 11.5, fontFamily: FONT.regular, lineHeight: 20 },
+  featureActions: { alignItems: 'center', gap: 8 },
+  featurePlay: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    backgroundColor: theme.accent,
+  },
+  featurePlayText: { color: theme.onAccent, fontSize: 12, fontFamily: FONT.bold },
+  wideRow: {
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 78,
+    padding: 10,
+    borderRadius: 15,
+    backgroundColor: theme.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
+  },
+  playBadge: { width: 32, height: 32, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   backBtn: {
     flexDirection: rowDir,
     alignItems: 'center',
@@ -421,22 +511,15 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse') => StyleSheet
   backText: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
   group: { gap: SPACE.xxs },
   grid: { flexWrap: 'wrap', gap: SPACE.md },
-  showCard: {
-    gap: SPACE.sm,
-    backgroundColor: theme.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.border,
-    borderRadius: RADIUS.md,
-    padding: SPACE.sm,
-  },
+  showCard: { gap: SPACE.sm },
   cardTitle: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },
   cardSub: { ...typeStyle(TYPE.caption), color: theme.muted },
   showHero: {
     alignItems: 'center',
-    gap: SPACE.md,
+    gap: 12,
     backgroundColor: theme.card,
-    padding: SPACE.md,
-    borderRadius: RADIUS.lg,
+    padding: 14,
+    borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border,
   },
@@ -445,13 +528,14 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse') => StyleSheet
   showMeta: { ...typeStyle(TYPE.mono), color: theme.muted },
   epRow: {
     alignItems: 'center',
-    gap: SPACE.sm,
-    minHeight: TOUCH_TARGET,
+    gap: 10,
+    minHeight: 60,
     backgroundColor: theme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border,
-    borderRadius: RADIUS.sm,
-    padding: SPACE.sm,
+    borderRadius: 13,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
   },
   epRowActive: { borderColor: theme.accent, backgroundColor: theme.surfaceElevated },
   epTitle: { ...typeStyle(TYPE.bodyStrong), color: theme.fg },

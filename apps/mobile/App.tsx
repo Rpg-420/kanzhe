@@ -42,7 +42,7 @@ import { bootstrapRTL } from './src/rtl';
 import { LOCALE, MOBILE_STRINGS } from './src/strings';
 import { s } from './src/styles';
 import { AppThemeProvider, theme, useAppTheme } from './src/theme';
-import { FONT, RADIUS, safeTopInset } from './src/ui/tokens';
+import { FONT, RADIUS } from './src/ui/tokens';
 import { AppErrorBoundary } from './src/AppErrorBoundary';
 import { BrandSplash } from './src/BrandSplash';
 
@@ -699,6 +699,10 @@ export default function App() {
                 onOpenPlaylist={(playlistId, playlistName) => setDetailTarget({ kind: 'playlist', playlistId, playlistName })}
                 onRefresh={() => reloadTracks(true)}
                 token={token}
+                likedTracks={likedTracks}
+                onOpenSearch={() => setActiveTab('explore')}
+                onOpenTab={(tab) => setActiveTab(tab)}
+                userName={me?.displayName ?? null}
               />
             )}
 
@@ -966,7 +970,7 @@ function ThemedShellRoot({ children }: { children: React.ReactNode }) {
   // updates re-style cleanly without unmounting screens or cancelling requests.
   return (
     <View
-      style={[s.root, directionStyle(isRTL), { backgroundColor: theme.bg, paddingHorizontal: 0, paddingTop: safeTopInset(6) }]}
+      style={[s.root, directionStyle(isRTL), { backgroundColor: theme.bg, paddingHorizontal: 0 }]}
     >
       <StatusBar style={mode === 'light' ? 'dark' : 'light'} />
       {children}

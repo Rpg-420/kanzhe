@@ -334,6 +334,11 @@ function NowPlayingModalComponent({
     return () => { jm?.setKeepScreenOn?.(false); };
   }, [visible, carMode]);
 
+  // Closing the player always leaves the driving screen behind.
+  useEffect(() => {
+    if (!visible) setCarMode(false);
+  }, [visible]);
+
   const persistActiveRouteAudio = (
     nextPreset: EqPresetKey,
     nextBands: number[],
@@ -578,7 +583,16 @@ function NowPlayingModalComponent({
   const posterResolved = resolveCoverUri(coverUri);
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="fullScreen"
+      onRequestClose={() => {
+        // Hardware back leaves the driving screen instead of closing the player.
+        if (carMode) setCarMode(false);
+        else onClose();
+      }}
+    >
       <View style={[styles.root, directionStyle(isRTL), { paddingTop: topInset }]}>
         {/* Deterministic per-track ambient stage glow (never the action accent). */}
         <LinearGradient
@@ -621,6 +635,16 @@ function NowPlayingModalComponent({
                     size={20}
                     color={theme.fg}
                   />
+                </Pressable>
+                <Pressable
+                  accessibilityLabel={m.exitCarMode}
+                  accessibilityRole="button"
+                  hitSlop={10}
+                  onPress={() => setCarMode(false)}
+                  style={styles.carExitBtn}
+                >
+                  <Ionicons name="exit-outline" size={18} color={theme.accentText} />
+                  <Text style={styles.carExitText}>{m.exitCarMode}</Text>
                 </Pressable>
               </View>
 
@@ -700,6 +724,10 @@ function NowPlayingModalComponent({
                   <Pressable onPress={() => setShowQueueSheet(true)} style={styles.carPill}>
                     <Ionicons name="list-outline" size={18} color={theme.fg} />
                     <Text style={styles.carPillText}>{m.queueTab}</Text>
+                  </Pressable>
+                  <Pressable onPress={() => setCarMode(false)} style={styles.carPill} accessibilityRole="button" accessibilityLabel={m.exitCarMode}>
+                    <Ionicons name="exit-outline" size={18} color={theme.accentText} />
+                    <Text style={[styles.carPillText, { color: theme.accentText }]}>{m.exitCarMode}</Text>
                   </Pressable>
                 </View>
                 <Text style={styles.carNote}>{m.carSafeNote}</Text>
@@ -1854,6 +1882,18 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     borderColor: theme.accent,
   },
   carBadgeText: { fontSize: 11.5, fontWeight: '700', color: theme.accentText, fontFamily: FONT.bold },
+  carExitBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.pill,
+    backgroundColor: theme.accentSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.accent,
+  },
+  carExitText: { fontSize: 12, fontWeight: '700', color: theme.accentText, fontFamily: FONT.bold },
   carWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: SPACE.xl, paddingVertical: SPACE.md },
   carNow: { alignItems: 'center', gap: 8 },
   carArt: {
@@ -2286,15 +2326,12 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
     if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
   }, []);
 
-  /** Maps window `pageX` onto the LTR audio timeline (left = 0). */
-  const seekFromPageX = (pageX: number, locationX: number, commit: boolean) => {
-    const { left, width } = barMetricsRef.current;
-    const trackW = Math.max(1, width);
-    const rawRatio = left !== null && width > 0
-      ? Math.max(0, Math.min(1, (pageX - left) / trackW))
-      : Math.max(0, Math.min(1, locationX / trackW));
+  const dragOriginRef = useRef<{ startPageX: number; startRatio: number } | null>(null);
+
+  const seekToRatio = (rawRatio: number, commit: boolean) => {
     if (totalMs <= 0) return;
-    const ms = Math.round(rawRatio * totalMs);
+    const ratio = Math.max(0, Math.min(1, rawRatio));
+    const ms = Math.round(ratio * totalMs);
     if (!commit) {
       setDragMs(ms);
       return;
@@ -2303,7 +2340,42 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
     onSeekTo(ms);
     // Let the engine report the new position before the preview is released.
     if (dragTimerRef.current) clearTimeout(dragTimerRef.current);
-    dragTimerRef.current = setTimeout(() => setDragMs(null), 500);
+    dragTimerRef.current = setTimeout(() => setDragMs(null), 600);
+  };
+
+  /**
+   * Anchor on the touch-down point and follow the finger's horizontal travel
+   * (`pageX` delta). Reading `locationX` on every move jumps whenever Android
+   * reports it against a different target; a pageX delta cannot drift, and a
+   * plain tap still lands exactly under the finger.
+   */
+  const onBarGrant = (event: { nativeEvent: { pageX: number; locationX: number } }) => {
+    measureBar();
+    const { left, width } = barMetricsRef.current;
+    const trackW = Math.max(1, width);
+    const ratio = left !== null && width > 0
+      ? (event.nativeEvent.pageX - left) / trackW
+      : event.nativeEvent.locationX / trackW;
+    const startRatio = Math.max(0, Math.min(1, ratio));
+    dragOriginRef.current = { startPageX: event.nativeEvent.pageX, startRatio };
+    seekToRatio(startRatio, false);
+  };
+  const onBarMove = (event: { nativeEvent: { pageX: number } }) => {
+    const origin = dragOriginRef.current;
+    if (!origin) return;
+    const trackW = Math.max(1, barMetricsRef.current.width);
+    seekToRatio(origin.startRatio + (event.nativeEvent.pageX - origin.startPageX) / trackW, false);
+  };
+  const onBarRelease = (event: { nativeEvent: { pageX: number } }) => {
+    const origin = dragOriginRef.current;
+    dragOriginRef.current = null;
+    if (!origin) return;
+    const trackW = Math.max(1, barMetricsRef.current.width);
+    seekToRatio(origin.startRatio + (event.nativeEvent.pageX - origin.startPageX) / trackW, true);
+  };
+  const onBarTerminate = () => {
+    dragOriginRef.current = null;
+    setDragMs(null);
   };
 
   const filledCount = Math.round(shownProgress * heights.length);
@@ -2327,12 +2399,10 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
         onResponderTerminationRequest={() => false}
-        onResponderGrant={(event) => {
-          measureBar();
-          seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, false);
-        }}
-        onResponderMove={(event) => seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, false)}
-        onResponderRelease={(event) => seekFromPageX(event.nativeEvent.pageX, event.nativeEvent.locationX, true)}
+        onResponderGrant={onBarGrant}
+        onResponderMove={onBarMove}
+        onResponderRelease={onBarRelease}
+        onResponderTerminate={onBarTerminate}
         accessibilityRole="adjustable"
         accessibilityLabel={m.playbackPosition}
         accessible
@@ -2436,11 +2506,13 @@ function Fader({
   const valueRef = useRef(value);
   const onChangeRef = useRef(onChange);
   const usableRef = useRef(usable);
+  const heightRef = useRef(height);
   const startRef = useRef(value);
   const hitRef = useRef<View>(null);
   valueRef.current = value;
   onChangeRef.current = onChange;
   usableRef.current = usable;
+  heightRef.current = height;
 
   const commit = (raw: number) => {
     const clamped = Math.max(-1, Math.min(1, raw));
@@ -2451,7 +2523,20 @@ function Fader({
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => { startRef.current = valueRef.current; },
+      onPanResponderGrant: (e) => {
+        // Touching the rail jumps the fader to that height; dragging then moves
+        // relative to where the finger actually landed (dy), never locationY.
+        const y = e.nativeEvent.locationY;
+        const h = heightRef.current;
+        if (Number.isFinite(y) && y >= 0 && y <= h) {
+          const bottom = h - y - thumb / 2;
+          const next = (bottom / Math.max(1, h - thumb)) * 2 - 1;
+          startRef.current = Math.max(-1, Math.min(1, next));
+          commit(startRef.current);
+        } else {
+          startRef.current = valueRef.current;
+        }
+      },
       onPanResponderMove: (_, g) => {
         commit(startRef.current - (g.dy / usableRef.current) * 2);
       },
@@ -2509,11 +2594,12 @@ function VolumeSlider({
   const [width, setWidth] = useState(200);
   const widthRef = useRef(width);
   const onChangeRef = useRef(onChange);
+  const dragOriginRef = useRef<{ startPageX: number; startRatio: number } | null>(null);
   widthRef.current = width;
   onChangeRef.current = onChange;
 
-  const setFromX = (x: number) => {
-    const ratio = Math.max(0, Math.min(1, x / Math.max(1, widthRef.current)));
+  const setFromRatio = (rawRatio: number) => {
+    const ratio = Math.max(0, Math.min(1, rawRatio));
     onChangeRef.current(Math.round(ratio * 100) / 100);
   };
 
@@ -2521,14 +2607,29 @@ function VolumeSlider({
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (e) => setFromX(e.nativeEvent.locationX),
-      onPanResponderMove: (e) => setFromX(e.nativeEvent.locationX),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (e) => {
+        // Anchor on touch-down, then follow the pageX delta so a drag cannot
+        // jump when Android reports locationX against a moving/child target.
+        const w = Math.max(1, widthRef.current);
+        const ratio = Math.max(0, Math.min(1, e.nativeEvent.locationX / w));
+        dragOriginRef.current = { startPageX: e.nativeEvent.pageX, startRatio: ratio };
+        setFromRatio(ratio);
+      },
+      onPanResponderMove: (e) => {
+        const origin = dragOriginRef.current;
+        if (!origin) return;
+        const w = Math.max(1, widthRef.current);
+        setFromRatio(origin.startRatio + (e.nativeEvent.pageX - origin.startPageX) / w);
+      },
+      onPanResponderRelease: () => { dragOriginRef.current = null; },
+      onPanResponderTerminate: () => { dragOriginRef.current = null; },
     }),
   ).current;
 
   return (
     <View
-      style={{ flex: 1, height: 44, justifyContent: 'center' }}
+      style={{ flex: 1, height: 44, justifyContent: 'center', direction: 'ltr' }}
       onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
       {...responder.panHandlers}
       accessible

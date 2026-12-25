@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '../ui/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { EngineTrack, Track } from '@kanzhe/core';
@@ -17,13 +17,12 @@ import { getAppSettings } from '../settings-store';
 import { TOUCH_TARGET, useAppTheme, type Theme } from '../theme';
 import {
   Badge,
-  Chip,
   EmptyState,
   PressableScale,
   Skeleton,
   typeStyle,
 } from '../ui';
-import { FONT, GUTTER, RADIUS, SPACE, TYPE } from '../ui/tokens';
+import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeTopInset } from '../ui/tokens';
 import type { LocalPin, Playlist } from '../types';
 import type { QueuedAction, ReplayConflict } from '../../offline-actions';
 
@@ -81,13 +80,47 @@ const createStyles = (theme: Theme) =>
     scroll: { flex: 1, backgroundColor: theme.bg },
     content: {
       paddingHorizontal: GUTTER,
-      paddingTop: SPACE.md,
+      paddingTop: safeTopInset(SPACE.md),
       paddingBottom: SPACE.xxl,
     },
     header: { gap: SPACE.md, marginBottom: SPACE.md },
     wash: { position: 'absolute', top: 0, left: 0, right: 0, height: 220 },
     titleRow: { alignItems: 'center', gap: SPACE.sm },
-    heading: { ...typeStyle(TYPE.title), color: theme.fg, fontFamily: FONT.black },
+    heading: { color: theme.fg, fontSize: 20, fontFamily: FONT.black, lineHeight: 26 },
+    headingSub: { color: theme.muted, fontSize: 11, fontFamily: FONT.regular, marginTop: 1 },
+    libTabs: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      padding: 4,
+      borderRadius: 13,
+      backgroundColor: theme.card,
+      borderWidth: 1,
+      borderColor: theme.border,
+    },
+    libTab: {
+      minHeight: 36,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 12,
+      borderRadius: 10,
+    },
+    libTabText: {
+      fontSize: 11.5,
+      fontFamily: FONT.semi,
+    },
+    listCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      minHeight: 60,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+      borderRadius: 13,
+      backgroundColor: theme.card,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.border,
+    },
     filterBar: { gap: SPACE.xs },
     filterHint: { ...typeStyle(TYPE.caption), color: theme.muted },
     offlineBanner: {
@@ -381,16 +414,13 @@ export function LibraryScreen({
     }
   }
 
-  /** Personal sections live in the first cluster, catalogue sections in the second. */
-  const personalTabs: Array<{ key: LibrarySubTab; label: string }> = [
-    { key: 'playlists', label: `${m.subPlaylists} ${num(playlists.length)}` },
-    { key: 'likes', label: `${m.subLikes} ${num(likedTracks.length)}` },
-    { key: 'offline', label: `${m.subOffline} ${num(pinnedTracks.length)}` },
-    { key: 'downloads', label: `${m.subDownloads} ${num(directFiles.length)}` },
-    { key: 'queue', label: `${m.subQueue} ${num(queue.length)}` },
-  ];
-  const catalogueTabs: Array<{ key: LibrarySubTab; label: string }> = [
-    { key: 'albums', label: `${lang === 'fa' ? 'آلبوم‌ها' : 'Albums'} ${num(albumTotal || albums.length)}` },
+  const libTabs: Array<{ key: LibrarySubTab; label: string }> = [
+    { key: 'likes', label: lang === 'fa' ? 'ذخیره‌شده‌ها' : 'Saved' },
+    { key: 'albums', label: lang === 'fa' ? 'آلبوم‌ها' : 'Albums' },
+    { key: 'playlists', label: lang === 'fa' ? 'پلی‌لیست‌ها' : 'Playlists' },
+    { key: 'offline', label: lang === 'fa' ? 'آفلاین' : 'Offline' },
+    { key: 'downloads', label: lang === 'fa' ? 'دانلودها' : 'Downloads' },
+    { key: 'queue', label: lang === 'fa' ? 'صف پخش' : 'Queue' },
   ];
 
   const offlineOnly = getAppSettings().offlineOnly;
@@ -477,7 +507,7 @@ export function LibraryScreen({
             onPress={() => onPlayPlaylist(p)}
             accessibilityLabel={`${text(p.name)} — Play`}
           >
-            <View style={[styles.row, { flexDirection: rowDir }]}>
+            <View style={[styles.listCard, { flexDirection: rowDir }]}>
               {collageUris.length >= 4 ? (
                 <View style={styles.collage}>
                   {collageUris.map((u: string, idx: number) => (
@@ -524,7 +554,7 @@ export function LibraryScreen({
             onPress={() => onPlayTrack(t, likedTracks)}
             accessibilityLabel={`${text(t.title)} — ${text(t.artistName)}`}
           >
-            <View style={[styles.row, { flexDirection: rowDir }]}>
+            <View style={[styles.listCard, { flexDirection: rowDir }]}>
               <CoverArt uri={cover} size={ART} radius={RADIUS.sm} />
               <View style={styles.rowBody}>
                 <Text numberOfLines={1} style={[styles.rowTitle, { textAlign: alignStart }]}>{text(t.title)}</Text>
@@ -555,7 +585,7 @@ export function LibraryScreen({
             onPress={() => onPlayTrack(t, pinnedTracks)}
             accessibilityLabel={`${text(t.title)} — ${text(t.artistName)}`}
           >
-            <View style={[styles.row, { flexDirection: rowDir }]}>
+            <View style={[styles.listCard, { flexDirection: rowDir }]}>
               <CoverArt uri={cover} size={ART} radius={RADIUS.sm} />
               <View style={styles.rowBody}>
                 <Text numberOfLines={1} style={[styles.rowTitle, { textAlign: alignStart }]}>{text(t.title)}</Text>
@@ -592,7 +622,7 @@ export function LibraryScreen({
             onPress={() => onPlayTrack(offlineTrack, [offlineTrack])}
             accessibilityLabel={f.filename}
           >
-            <View style={[styles.row, { flexDirection: rowDir }]}>
+            <View style={[styles.listCard, { flexDirection: rowDir }]}>
               <View style={styles.artFallback}>
                 <Ionicons name="document-text-outline" size={20} color={theme.accent} />
               </View>
@@ -635,7 +665,7 @@ export function LibraryScreen({
             accessibilityLabel={`${text(full?.title ?? queueItem.id)} — Play`}
             accessibilityState={{ selected: active }}
           >
-            <View style={[styles.row, { flexDirection: rowDir }, active && styles.rowActive]}>
+            <View style={[styles.listCard, { flexDirection: rowDir }, active && styles.rowActive]}>
               <CoverArt uri={cover} size={ART} radius={RADIUS.sm} />
               <View style={styles.rowBody}>
                 <Text
@@ -672,30 +702,30 @@ export function LibraryScreen({
         style={styles.wash}
       />
       <View style={[styles.header, hasHeaderControls && { marginBottom: SPACE.sm }]}>
-        <View style={[styles.titleRow, { flexDirection: rowDir }]}>
-          <Text style={[styles.heading, { textAlign: alignStart }]}>{m.libraryHeading}</Text>
+        <View style={[styles.titleRow, { flexDirection: rowDir, alignItems: 'flex-start' }]}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[styles.heading, { textAlign: alignStart }]}>{m.libraryHeading}</Text>
+            <Text style={[styles.headingSub, { textAlign: alignStart }]}>{m.librarySub}</Text>
+          </View>
           {offlineOnly ? <Badge label={lang === 'fa' ? 'فقط آفلاین' : 'Offline only'} /> : null}
         </View>
 
-        {/* Sort / filter strip: always visible, no matter which section is open. */}
-        <View style={styles.filterBar}>
-          <Text style={[styles.filterHint, { textAlign: alignStart }]}>
-            {lang === 'fa' ? 'بخش شما' : 'Your library'}
-          </Text>
-          <View style={{ flexDirection: rowDir, flexWrap: 'wrap', gap: SPACE.xs }}>
-            {personalTabs.map((t) => (
-              <Chip key={t.key} label={t.label} active={sub === t.key} onPress={() => setSub(t.key)} />
-            ))}
-          </View>
-          <Text style={[styles.filterHint, { textAlign: alignStart, marginTop: SPACE.xxs }]}>
-            {lang === 'fa' ? 'کاتالوگ کانژه' : 'Kanzhe catalogue'}
-          </Text>
-          <View style={{ flexDirection: rowDir, flexWrap: 'wrap', gap: SPACE.xs }}>
-            {catalogueTabs.map((t) => (
-              <Chip key={t.key} label={t.label} active={sub === t.key} onPress={() => setSub(t.key)} icon="library-outline" />
-            ))}
-          </View>
-        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.libTabs, { flexGrow: 1 }]}>
+          {libTabs.map((t) => {
+            const on = sub === t.key;
+            return (
+              <Pressable
+                key={t.key}
+                onPress={() => setSub(t.key)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+                style={[styles.libTab, on && { backgroundColor: theme.surfaceElevated }]}
+              >
+                <Text style={[styles.libTabText, { color: on ? theme.fg : theme.muted }]}>{t.label}</Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
 
         {offlineOnly && (
           <View style={[styles.offlineBanner, { flexDirection: rowDir }]}>

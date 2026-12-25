@@ -186,7 +186,9 @@ let activeDeck: ServiceDeck | null = null;
 
 class ServiceDeck implements NativeDeck {
   constructor(public adopted = false) {
-    this.timer = setInterval(() => { void this.poll(); }, 1000);
+    // 400ms keeps the waveform, the lyrics highlight and the mini player close
+    // to what is actually audible; the service read is a cheap state snapshot.
+    this.timer = setInterval(() => { void this.poll(); }, 400);
   }
   private cb: ((status: NativeDeckStatus) => void) | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -197,18 +199,30 @@ class ServiceDeck implements NativeDeck {
   private durationMs = 0;
   private playing = false;
   private playWhenReady = false;
+  /** After a seek the service can answer with the OLD position for a beat; keep
+   *  the target pinned until the player catches up or the grace window ends. */
+  private pendingSeek: { targetMs: number; until: number } | null = null;
 
   private async poll(): Promise<void> {
     if (this.polling || activeDeck !== this) return;
     this.polling = true;
     try {
       const state = nativeQueueAvailable ? await audioState() : null;
-      const [positionMs, durationMs, playing, buffering, ended, error] = state
+      const [statePos, durationMs, playing, buffering, ended, error] = state
         ? [state.positionMs, state.durationMs, state.playing, state.buffering, state.ended, state.error]
         : await Promise.all([
         audioPosition(), audioDuration(), audioPlaying(), audioBuffering(), audioEnded(), audioError(),
       ]);
       if (activeDeck !== this) return;
+      let positionMs = statePos;
+      if (this.pendingSeek) {
+        const caughtUp = Math.abs(positionMs - this.pendingSeek.targetMs) <= 1200;
+        if (caughtUp || Date.now() >= this.pendingSeek.until) {
+          this.pendingSeek = null;
+        } else {
+          positionMs = this.pendingSeek.targetMs;
+        }
+      }
       this.positionMs = positionMs;
       this.durationMs = durationMs;
       this.playing = playing;
@@ -265,6 +279,7 @@ class ServiceDeck implements NativeDeck {
     this.positionMs = positionMs;
     this.endedReported = false;
     this.errorReported = false;
+    this.pendingSeek = { targetMs: positionMs, until: Date.now() + 3000 };
     await audioSeek(positionMs);
   }
 

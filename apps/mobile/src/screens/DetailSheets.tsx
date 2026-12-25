@@ -309,8 +309,8 @@ export function DetailSheetModal({
 
         {/* Header */}
         <View style={{ flexDirection: rowDir, alignItems: 'center', paddingHorizontal: SPACE.sm, paddingTop: safeTopInset(6), paddingBottom: SPACE.xs }}>
-          <IconButton name="chevron-down" size={48} iconSize={22} tone="ghost" onPress={onClose} accessibilityLabel={m.close} />
-          <Text style={{ flex: 1, textAlign: 'center', ...typeStyle(TYPE.micro), color: theme.muted, fontFamily: FONT.semi }}>
+          <IconButton name={isRTL ? 'chevron-forward' : 'chevron-back'} size={48} iconSize={22} tone="ghost" onPress={onClose} accessibilityLabel={m.close} />
+          <Text style={{ flex: 1, textAlign: alignStart, color: theme.fg, fontSize: 15, fontFamily: FONT.bold }}>
             {kindLabel}
           </Text>
           {target?.kind === 'playlist' && token ? (
@@ -321,29 +321,36 @@ export function DetailSheetModal({
         </View>
 
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: safeBottomInset(24) }} showsVerticalScrollIndicator={false}>
-          {/* Hero */}
-          <View style={{ alignItems: 'center', paddingHorizontal: GUTTER, paddingTop: SPACE.sm, gap: SPACE.md }}>
-            <CoverArt uri={coverUri} size={184} radius={target?.kind === 'artist' ? 92 : RADIUS.lg} />
-            <Text numberOfLines={2} style={{ ...typeStyle(TYPE.title), color: theme.fg, textAlign: 'center' }}>
-              {headerTitle}
-            </Text>
-            <Text style={{ ...typeStyle(TYPE.caption), color: theme.muted, textAlign: 'center' }}>{headerSubtitle}</Text>
-            {artistInfo?.bio ? (
-              <Text numberOfLines={2} style={{ ...typeStyle(TYPE.caption), color: theme.muted, textAlign: 'center', opacity: 0.9 }}>
-                {normalizePersian(artistInfo.bio)}
+          {/* Hero: cover and metadata side by side, like the rest of the app. */}
+          <View style={{ flexDirection: rowDir, alignItems: 'center', paddingHorizontal: GUTTER, paddingTop: SPACE.xs, gap: 14 }}>
+            <CoverArt uri={coverUri} size={132} radius={target?.kind === 'artist' ? 66 : 16} />
+            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <Text style={{ color: theme.accentText, fontSize: 10.5, fontFamily: FONT.semi, textAlign: alignStart }}>
+                {kindLabel}
               </Text>
-            ) : null}
-            {inviteCode ? (
-              <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6, paddingHorizontal: SPACE.md, paddingVertical: 6, borderRadius: RADIUS.pill, backgroundColor: theme.accentSoft }}>
-                <Ionicons name="key-outline" size={13} color={theme.accent} />
-                <Text style={{ ...typeStyle(TYPE.micro), color: theme.accent, fontFamily: FONT.semi }}>
-                  {m.inviteCodeLabel}<Text style={{ fontFamily: FONT.bold }}>{inviteCode}</Text>
+              <Text numberOfLines={2} style={{ color: theme.fg, fontSize: 19, fontFamily: FONT.black, lineHeight: 26, textAlign: alignStart }}>
+                {headerTitle}
+              </Text>
+              <Text style={{ color: theme.muted, fontSize: 11.5, fontFamily: FONT.regular, textAlign: alignStart }}>{headerSubtitle}</Text>
+              {artistInfo?.bio ? (
+                <Text numberOfLines={2} style={{ color: theme.muted, fontSize: 11, fontFamily: FONT.regular, textAlign: alignStart, opacity: 0.9 }}>
+                  {normalizePersian(artistInfo.bio)}
                 </Text>
-              </View>
-            ) : null}
+              ) : null}
+              {inviteCode ? (
+                <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: RADIUS.pill, backgroundColor: theme.accentSoft, alignSelf: 'flex-start' }}>
+                  <Ionicons name="key-outline" size={13} color={theme.accent} />
+                  <Text style={{ ...typeStyle(TYPE.micro), color: theme.accent, fontFamily: FONT.semi }}>
+                    {m.inviteCodeLabel}<Text style={{ fontFamily: FONT.bold }}>{inviteCode}</Text>
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
 
+          <View style={{ paddingHorizontal: GUTTER, paddingTop: SPACE.md, gap: SPACE.sm }}>
             {/* Primary actions */}
-            <View style={{ flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm, marginTop: SPACE.xs }}>
+            <View style={{ flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm }}>
               <Pressable
                 onPress={() => {
                   if (list.length > 0) { onPlayTrack(list[0]!, list); onClose(); }
@@ -371,7 +378,7 @@ export function DetailSheetModal({
             </View>
 
             {/* Secondary actions */}
-            <View style={{ flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <View style={{ flexDirection: rowDir, alignItems: 'center', gap: SPACE.sm, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
               {target?.kind === 'artist' && artistInfo?.id && token ? (
                 <Pressable
                   onPress={() => void toggleFollow()}

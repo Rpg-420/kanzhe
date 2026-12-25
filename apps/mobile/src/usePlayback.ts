@@ -682,7 +682,11 @@ export function usePlayback({
           const reportedDuration = engineDurationMs > 0
             ? engineDurationMs
             : knownDurationMs || snapshotRef.current.durationMs;
-          if (secs !== lastEngineSecond.current || reportedDuration !== snapshotRef.current.durationMs) {
+          if (
+            secs !== lastEngineSecond.current
+            || Math.abs(ms - snapshotRef.current.positionMs) >= 250
+            || reportedDuration !== snapshotRef.current.durationMs
+          ) {
             emitPosition({ positionMs: ms, durationMs: reportedDuration });
           }
           // Keep the engine's position honest at 1 Hz — emitting on every 500ms

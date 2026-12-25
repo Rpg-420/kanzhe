@@ -19,7 +19,7 @@ import { CoverArt } from '../CoverArt';
 import { useAppLang } from '../i18n';
 import { useAppTheme, type Theme } from '../theme';
 import { EmptyState, IconButton, SectionHeader } from '../ui';
-import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeBottomInset, typeStyle } from '../ui/tokens';
+import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeBottomInset, safeTopInset, typeStyle } from '../ui/tokens';
 import { authHeader } from '../api';
 
 // Genre tiles tint from the canonical accent palettes rather than a private
@@ -384,7 +384,14 @@ export function ExploreScreen({
         style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 260 }}
       />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <Text style={[typeStyle(TYPE.title), { color: theme.fg, textAlign: alignStart }]}>{m.exploreHeading}</Text>
+        <View style={{ paddingTop: 4 }}>
+          <Text style={{ color: theme.fg, fontSize: 20, fontFamily: FONT.black, lineHeight: 26, textAlign: alignStart }}>
+            {m.exploreHeading}
+          </Text>
+          <Text style={{ color: theme.muted, fontSize: 11, fontFamily: FONT.regular, marginTop: 1, textAlign: alignStart }}>
+            {m.exploreSub}
+          </Text>
+        </View>
 
         {/* Mode Switch: Local Catalog vs Online Discover */}
         <View style={[styles.modeRow, { flexDirection: rowDir }]}>
@@ -801,9 +808,9 @@ const createStyles = (theme: Theme) => StyleSheet.create({
   // never clipped under the player.
   content: {
     paddingHorizontal: GUTTER,
-    paddingTop: SPACE.sm,
+    paddingTop: safeTopInset(SPACE.sm),
     paddingBottom: safeBottomInset(148),
-    gap: SPACE.xl,
+    gap: 14,
   },
   modeRow: { gap: SPACE.sm, flexDirection: 'row' as const },
   kindRow: { gap: SPACE.sm },
@@ -855,16 +862,16 @@ const createStyles = (theme: Theme) => StyleSheet.create({
     backgroundColor: theme.card,
     borderWidth: 1,
     borderColor: theme.border,
-    borderRadius: RADIUS.lg,
-    paddingHorizontal: SPACE.md,
-    minHeight: 48,
+    borderRadius: 12,
+    paddingHorizontal: 13,
+    minHeight: 44,
   },
   searchInput: {
     flex: 1,
-    minHeight: 48,
+    minHeight: 44,
     color: theme.fg,
     fontFamily: FONT.regular,
-    fontSize: 14,
+    fontSize: 12.5,
   },
   aiBox: {
     gap: SPACE.sm,
@@ -904,10 +911,13 @@ const createStyles = (theme: Theme) => StyleSheet.create({
   },
   genreCard: {
     width: '48.5%',
-    borderRadius: RADIUS.lg,
+    minHeight: 64,
+    borderRadius: 13,
     borderWidth: 1,
-    padding: SPACE.md,
-    gap: 4,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    gap: 3,
+    justifyContent: 'flex-end',
   },
   genreDot: { width: 10, height: 10, borderRadius: 5 },
   trackRow: {

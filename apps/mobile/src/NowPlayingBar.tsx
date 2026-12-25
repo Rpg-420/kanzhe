@@ -193,12 +193,12 @@ export function NowPlayingBar({
                 if (onResume) { onResume(); return; }
                 engine.play();
               }}
-                style={[styles.playBtn, { backgroundColor: theme.fg }]}
+                style={[styles.playBtn, { backgroundColor: theme.accent }]}
               >
                 {playing && isBuffering ? (
-                  <ActivityIndicator size="small" color={theme.bg} />
+                  <ActivityIndicator size="small" color={theme.onAccent} />
                 ) : (
-                  <Ionicons name={playing ? 'pause' : 'play'} size={20} color={theme.bg} />
+                  <Ionicons name={playing ? 'pause' : 'play'} size={20} color={theme.onAccent} />
                 )}
               </Pressable>
               {isRTL ? (
@@ -273,7 +273,7 @@ export function NowPlayingBar({
 const styles = StyleSheet.create({
   dock: {},
   card: {
-    borderRadius: RADIUS.lg,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
     ...(ELEVATION.floating as object),

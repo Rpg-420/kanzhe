@@ -17,7 +17,7 @@ import { RoomPanel, type PartyQueueEntry } from '../RoomPanel';
 import { SettingsModal } from './SettingsModal';
 import { useAppTheme, type Theme } from '../theme';
 import { Card, IconButton, PressableScale, SectionHeader } from '../ui';
-import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeBottomInset, typeStyle } from '../ui/tokens';
+import { FONT, GUTTER, RADIUS, SPACE, TYPE, safeBottomInset, safeTopInset, typeStyle } from '../ui/tokens';
 import type { Profile, RoomSummary } from '../types';
 import { authHeader } from '../api';
 
@@ -225,7 +225,10 @@ export function SocialProfileScreen({
       />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={{ flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text style={[typeStyle(TYPE.title), { color: theme.fg, textAlign: dynAlign }]}>{m.profileHeading}</Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[styles.heading, { textAlign: dynAlign }]}>{m.profileHeading}</Text>
+          <Text style={[styles.headingSub, { textAlign: dynAlign }]}>{m.profileSub}</Text>
+        </View>
         <IconButton
           name="settings-outline"
           size={48}
@@ -272,11 +275,11 @@ export function SocialProfileScreen({
                 <Text style={styles.kpiVal}>{num(likedIds.length)}</Text>
                 <Text numberOfLines={1} style={styles.kpiLabel}>{m.likedStat}</Text>
               </View>
-              <View style={[styles.kpiBox, styles.kpiDivider]}>
+              <View style={styles.kpiBox}>
                 <Text style={styles.kpiVal}>{num(playlistCount)}</Text>
                 <Text numberOfLines={1} style={styles.kpiLabel}>{m.playlistStat}</Text>
               </View>
-              <View style={[styles.kpiBox, styles.kpiDivider]}>
+              <View style={styles.kpiBox}>
                 <Text style={styles.kpiVal}>{num(followedArtists.length)}</Text>
                 <Text numberOfLines={1} style={styles.kpiLabel}>{m.followedStat}</Text>
               </View>
@@ -289,33 +292,33 @@ export function SocialProfileScreen({
           <View style={styles.actionGrid}>
             <PressableScale style={styles.actionTile} onPress={() => setShowStats(true)} accessibilityLabel={lang === 'fa' ? 'آمار شنیداری' : 'Listening stats'}>
               <View style={[styles.actionIcon, { backgroundColor: theme.accentSoft }]}>
-                <Ionicons name="stats-chart" size={19} color={theme.accent} />
+                <Ionicons name="stats-chart" size={18} color={theme.accentText} />
               </View>
               <Text style={styles.actionLabel}>{lang === 'fa' ? 'آمار شنیداری' : 'Listening stats'}</Text>
             </PressableScale>
             <PressableScale style={styles.actionTile} onPress={() => setShowRecap(true)} accessibilityLabel={lang === 'fa' ? 'بازپخش سالانه' : 'Your recap'}>
               <View style={[styles.actionIcon, { backgroundColor: theme.accentSoft }]}>
-                <Ionicons name="sparkles" size={19} color={theme.accent} />
+                <Ionicons name="sparkles" size={18} color={theme.accentText} />
               </View>
               <Text style={styles.actionLabel}>{lang === 'fa' ? 'بازپخش سالانه' : 'Your recap'}</Text>
             </PressableScale>
             <PressableScale style={styles.actionTile} onPress={() => setShowSettings(true)} accessibilityLabel={lang === 'fa' ? 'تنظیمات' : 'Settings'}>
               <View style={[styles.actionIcon, { backgroundColor: theme.accentSoft }]}>
-                <Ionicons name="options" size={19} color={theme.accent} />
+                <Ionicons name="options" size={18} color={theme.accentText} />
               </View>
               <Text style={styles.actionLabel}>{lang === 'fa' ? 'تنظیمات' : 'Settings'}</Text>
             </PressableScale>
             {isAdmin && onOpenAdmin ? (
               <PressableScale style={styles.actionTile} onPress={onOpenAdmin} accessibilityLabel={lang === 'fa' ? 'مدیریت' : 'Admin'}>
                 <View style={[styles.actionIcon, { backgroundColor: theme.accentSoft }]}>
-                  <Ionicons name="shield-checkmark" size={19} color={theme.accent} />
+                  <Ionicons name="shield-checkmark" size={18} color={theme.accentText} />
                 </View>
                 <Text style={styles.actionLabel}>{lang === 'fa' ? 'مدیریت' : 'Admin'}</Text>
               </PressableScale>
             ) : (
               <PressableScale style={styles.actionTile} onPress={() => setShowSettings(true)} accessibilityLabel={lang === 'fa' ? 'آفلاین' : 'Offline'}>
                 <View style={[styles.actionIcon, { backgroundColor: theme.accentSoft }]}>
-                  <Ionicons name="download-outline" size={19} color={theme.accent} />
+                  <Ionicons name="download-outline" size={18} color={theme.accentText} />
                 </View>
                 <Text style={styles.actionLabel}>{lang === 'fa' ? 'آفلاین' : 'Offline'}</Text>
               </PressableScale>
@@ -707,15 +710,16 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   // content reserves both layers' height plus a breathing gap.
   content: {
     paddingHorizontal: GUTTER,
-    paddingTop: SPACE.sm,
+    paddingTop: safeTopInset(SPACE.sm),
     paddingBottom: safeBottomInset(148),
-    gap: SPACE.xl,
+    gap: 14,
   },
-  heading: { color: theme.fg, fontSize: 24, fontFamily: FONT.black, textAlign: alignStart },
+  heading: { color: theme.fg, fontSize: 20, fontFamily: FONT.black, lineHeight: 26, textAlign: alignStart },
+  headingSub: { color: theme.muted, fontSize: 11, fontFamily: FONT.regular, marginTop: 1, textAlign: alignStart },
   heroCard: {
-    borderRadius: RADIUS.lg,
-    padding: SPACE.md,
-    gap: SPACE.xs,
+    borderRadius: 18,
+    padding: 15,
+    gap: 11,
     backgroundColor: theme.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.border,
@@ -735,51 +739,54 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   likedRow: { alignItems: 'center', gap: SPACE.sm, minHeight: 48, paddingVertical: SPACE.xs },
   likedTitle: { flex: 1, minWidth: 0, color: theme.fg, fontSize: 12.5, fontFamily: FONT.semi },
   likedArtist: { color: theme.muted, fontSize: 11, maxWidth: '38%' },
-  actionGrid: { flexDirection: rowDir, gap: 10 },
+  actionGrid: { flexDirection: rowDir, flexWrap: 'wrap', gap: 8 },
   actionTile: {
-    flex: 1,
+    flexBasis: '30%',
+    flexGrow: 1,
     minWidth: 0,
+    minHeight: 74,
     alignItems: 'center',
-    gap: SPACE.sm,
-    paddingVertical: SPACE.md,
-    borderRadius: RADIUS.md,
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 13,
     backgroundColor: theme.card,
     borderWidth: 1,
     borderColor: theme.border,
   },
-  actionIcon: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  actionLabel: { color: theme.fg, fontSize: 11.5, fontFamily: FONT.bold, textAlign: 'center' },
+  actionIcon: { alignItems: 'center', justifyContent: 'center' },
+  actionLabel: { color: theme.fg, fontSize: 10.5, fontFamily: FONT.semi, textAlign: 'center' },
   kpiRow: {
-    paddingTop: SPACE.md,
-    marginTop: SPACE.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: theme.border,
+    gap: 6,
   },
   kpiBox: {
     flex: 1,
     minWidth: 0,
     alignItems: 'center',
-    gap: 3,
+    gap: 2,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    borderRadius: 13,
+    backgroundColor: theme.surfaceElevated,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.border,
   },
   // Hairline separators instead of three white boxes: fewer surfaces, and it
   // survives the light theme where white-on-white looked like empty placeholders.
-  kpiDivider: {
-    borderStartWidth: StyleSheet.hairlineWidth,
-    borderStartColor: theme.border,
-  },
-  kpiVal: { color: theme.fg, fontSize: 19, fontFamily: FONT.black },
-  kpiLabel: { color: theme.muted, fontSize: 11 },
+  kpiVal: { color: theme.fg, fontSize: 14, fontFamily: FONT.black },
+  kpiLabel: { color: theme.muted, fontSize: 9.5 },
   avatar: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: theme.accent,
-    borderWidth: 2,
-    borderColor: theme.card,
+    width: 62,
+    height: 62,
+    borderRadius: 17,
+    backgroundColor: theme.accentSoft,
+    borderWidth: 1,
+    borderColor: theme.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { color: theme.onAccent, fontSize: 20, fontFamily: FONT.black },
+  avatarText: { color: theme.accentText, fontSize: 24, fontFamily: FONT.black },
   name: { color: theme.fg, fontSize: 16, fontFamily: FONT.black, textAlign: alignStart },
   email: { color: theme.muted, fontSize: 12, marginTop: 2, textAlign: alignStart },
   logoutBtn: {

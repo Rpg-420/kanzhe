@@ -66,26 +66,47 @@ export function hasSyncedTags(raw: string | null | undefined): boolean {
   return !!raw && /\[\d+:\d+/.test(raw);
 }
 
-/** Parse an LRC string into time-ordered `{ at, text }` lines. */
+/**
+ * Parse an LRC string into time-ordered `{ at, text }` lines.
+ *
+ * Two layouts carry the text for a timestamp:
+ *  - classical LRC puts one or more head tags before the text
+ *    (`[00:01][00:30] chorus`), so every tag shares the following text;
+ *  - inline LRC (what the lyrics provider returns for many synced tracks)
+ *    squeezes the whole song onto one line as `[00:00.2]one [00:01.4]two …`,
+ *    where each tag owns the text up to the next tag.
+ * Both are handled by attributing each tag's segment to that tag, and folding a
+ * tag whose segment is empty into the next tag that does carry text.
+ */
 export function parseLrc(raw: string | null | undefined): LrcLine[] {
   if (!hasSyncedTags(raw)) return [];
   const out: LrcLine[] = [];
   for (const line of (raw as string).split(/\r?\n/)) {
     const times = [...line.matchAll(TIME_TAG)];
     if (times.length === 0) continue; // metadata-only or blank line
-    const payload = line.replace(TIME_TAG, '');
-    const words = parseWordTags(payload);
-    const text = payload
-      .replace(WORD_TAG, '')
-      .replace(ANY_BRACKET, '')
-      .trim();
-    // A cue with no letter or digit in it is a file artefact (a stray "}" or a
-    // lone dash), not a lyric: there is nothing to sing and nothing to show.
-    if (!LYRIC_TEXT.test(text)) continue;
-    for (const match of times) {
-      out.push(words.length
-        ? { at: tagSeconds(match), text, words }
-        : { at: tagSeconds(match), text });
+    let pending: number[] = [];
+    for (let i = 0; i < times.length; i += 1) {
+      const match = times[i];
+      const start = (match.index ?? 0) + match[0].length;
+      const end = i + 1 < times.length ? times[i + 1].index ?? line.length : line.length;
+      const payload = line.slice(start, end);
+      const segWords = parseWordTags(payload);
+      const text = payload
+        .replace(WORD_TAG, '')
+        .replace(ANY_BRACKET, '')
+        .trim();
+      // A cue with no letter or digit in it is not a lyric: it is either a
+      // shared-head tag waiting for its text (classical LRC) or a file artefact
+      // (a stray "}" or a lone dash) with nothing to sing.
+      if (!LYRIC_TEXT.test(text)) {
+        if (i + 1 < times.length) pending.push(tagSeconds(match));
+        continue;
+      }
+      const ats = [...pending, tagSeconds(match)];
+      pending = [];
+      for (const at of ats) {
+        out.push(segWords.length ? { at, text, words: segWords } : { at, text });
+      }
     }
   }
   return out.sort((a, b) => a.at - b.at);
