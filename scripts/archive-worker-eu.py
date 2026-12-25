@@ -174,6 +174,8 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=20)
     ap.add_argument("--after", default="")
     ap.add_argument("--concurrency", type=int, default=1)
+    ap.add_argument("--min-plays", type=int, default=0)
+    ap.add_argument("--played-only", action="store_true")
     ap.add_argument("--max-bytes", type=int, default=0)
     ap.add_argument("--fetch", type=int, default=50)
     args = ap.parse_args()
@@ -193,6 +195,10 @@ def main() -> int:
     while remaining > 0:
         take = min(args.fetch, remaining)
         path = f"/api/v1/internal/archive/pending?source={args.source}&limit={take}" + (f"&after={after}" if after else "")
+        if args.played_only:
+            path += "&played=1"
+        if args.min_plays > 0:
+            path += f"&minPlays={args.min_plays}"
         payload = api_request(env, "GET", path)
         tracks = payload.get("tracks") or []
         if not tracks:

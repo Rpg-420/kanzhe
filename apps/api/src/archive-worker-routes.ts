@@ -30,9 +30,9 @@ function deny(reply: FastifyReply): FastifyReply {
 export async function registerArchiveWorkerRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Pending http-direct tracks in createdAt order; cursor via `after` ISO date.
-   * `played=1` restricts the queue to tracks that actually have a PlayEvent, so a
+   * `played=1` / `minPlays=N` restrict the queue to tracks played enough times, so a
    * catalogue-wide source (Aparat, 240k rows) does not archive dead rows nobody
-   * listens to — only what is played gets its own copy on Hot.
+   * listens to — only tracks that cross the play threshold get their own copy on Hot.
    */
   app.get('/api/v1/internal/archive/pending', async (req, reply) => {
     if (!workerKeyOk(req)) return deny(reply);
@@ -41,23 +41,40 @@ export async function registerArchiveWorkerRoutes(app: FastifyInstance): Promise
     const limit = Math.max(1, Math.min(Number(q.limit) || 20, 200));
     const after = q.after ? new Date(q.after) : null;
     const playedOnly = ['1', 'true', 'yes'].includes(String(q.played ?? '').toLowerCase());
+    const minPlays = Math.max(0, Math.min(1000, Math.trunc(Number(q.minPlays) || 0)));
+    const threshold = Math.max(playedOnly ? 1 : 0, minPlays);
     const where: Record<string, unknown> = {
       mediaObjectId: null,
       archiveSkippedAt: null,
       hiddenFromPublic: false,
       streamUrl: { startsWith: 'http' },
       ...(source !== 'ALL' ? { source } : {}),
-      ...(playedOnly ? { playEvents: { some: {} } } : {}),
+      ...(threshold > 0 ? { playEvents: { some: {} } } : {}),
       ...(after && !Number.isNaN(after.getTime()) ? { createdAt: { gt: after } } : {}),
     };
-    const tracks = await prisma.track.findMany({
+    // When a play threshold is requested fetch extra rows and keep those with enough
+    // PlayEvents; default limit is small (worker polls 10 at a time), so take x10.
+    const fetchLimit = threshold > 1 ? Math.min(limit * 10, 1000) : limit;
+    const fetched = await prisma.track.findMany({
       where,
-      select: { id: true, title: true, artistName: true, source: true, sourceId: true, streamUrl: true, duration: true, qualityBitrate: true, createdAt: true },
+      select: {
+        id: true, title: true, artistName: true, source: true, sourceId: true, streamUrl: true,
+        duration: true, qualityBitrate: true, createdAt: true,
+        ...(threshold > 1 ? { _count: { select: { playEvents: true } } } : {}),
+      },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      take: limit,
+      take: fetchLimit,
     });
+    const tracks = threshold > 1
+      ? (fetched as Array<(typeof fetched)[number] & { _count?: { playEvents: number } }>)
+          .filter((t) => (t._count?.playEvents ?? 0) >= threshold).slice(0, limit)
+      : fetched;
     return {
-      tracks: tracks.map((t) => ({ ...t, createdAt: t.createdAt.toISOString() })),
+      tracks: tracks.map((t) => ({
+        id: t.id, title: t.title, artistName: t.artistName, source: t.source, sourceId: t.sourceId,
+        streamUrl: t.streamUrl, duration: t.duration, qualityBitrate: t.qualityBitrate,
+        createdAt: t.createdAt.toISOString(),
+      })),
       next: tracks.length === limit ? tracks[tracks.length - 1]?.createdAt.toISOString() : null,
     };
   });
