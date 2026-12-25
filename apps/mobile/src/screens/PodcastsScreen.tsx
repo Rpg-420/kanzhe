@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '../ui/Icon';
 import * as FileSystem from 'expo-file-system';
-import type { Track } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import { useAppLang } from '../i18n';

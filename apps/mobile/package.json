@@ -1,5 +1,5 @@
 {
-  "name": "@jamiomusic/mobile",
+  "name": "@kanzhe/mobile",
   "version": "0.1.0",
   "license": "AGPL-3.0-only",
   "private": true,
@@ -15,8 +15,8 @@
   "comment": "Run `npm run setup` once, then `EXPO_PUBLIC_API_URL=http://<LAN-IP>:4001 npm start`.",
   "dependencies": {
     "@expo/vector-icons": "~14.0.4",
-    "@jamiomusic/core": "*",
-    "@jamiomusic/design-tokens": "*",
+    "@kanzhe/core": "*",
+    "@kanzhe/design-tokens": "*",
     "expo": "~52.0.0",
     "expo-asset": "~11.0.5",
     "expo-av": "~15.0.2",

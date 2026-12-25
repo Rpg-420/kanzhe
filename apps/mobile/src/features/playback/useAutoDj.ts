@@ -6,7 +6,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { getAppSettings, subscribeAppSettings } from '../../settings-store';
 import { apiUrl } from '../../config';
-import type { PlayerEngine, PlayerState, Track } from '@jamiomusic/core';
+import type { PlayerEngine, PlayerState, Track } from '@kanzhe/core';
 
 export interface AutoDjOptions {
   serverReady: boolean;

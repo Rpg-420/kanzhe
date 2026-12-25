@@ -34,7 +34,7 @@ export function useAppUpdate(serverReady: boolean): AppUpdateState {
     let active = true;
     void (async () => {
       try {
-        const installedCode: number = await NativeModules.JamioMedia?.getAppVersionCode?.().catch(() => APP_VERSION_CODE) ?? APP_VERSION_CODE;
+        const installedCode: number = await NativeModules.KanzheMedia?.getAppVersionCode?.().catch(() => APP_VERSION_CODE) ?? APP_VERSION_CODE;
         const r = await fetch(apiUrl('/api/v1/app/version'));
         if (!r.ok || !active) return;
         const d = (await r.json()) as { android?: { versionCode?: number; versionName?: string; downloadUrl?: string; releaseNotes?: string; sha256?: string | null } };
@@ -58,7 +58,7 @@ export function useAppUpdate(serverReady: boolean): AppUpdateState {
     setUpdateProgress(0);
     setUpdateError('');
     try {
-      const targetUri = `${FileSystem.cacheDirectory ?? FileSystem.documentDirectory}jamio-update.apk`;
+      const targetUri = `${FileSystem.cacheDirectory ?? FileSystem.documentDirectory}kanzhe-update.apk`;
       const downloader = FileSystem.createDownloadResumable(
         availableUpdate.downloadUrl,
         targetUri,
@@ -73,10 +73,10 @@ export function useAppUpdate(serverReady: boolean): AppUpdateState {
       const res = await downloader.downloadAsync();
       if (!res?.uri) throw new Error('download failed');
       setUpdateProgress(100);
-      if (NativeModules.JamioMedia?.installApk) {
+      if (NativeModules.KanzheMedia?.installApk) {
         // Native verifies package, signer certificate and SHA-256 before
         // handing the file to the system installer.
-        await NativeModules.JamioMedia.installApk(res.uri, availableUpdate.sha256 ?? '');
+        await NativeModules.KanzheMedia.installApk(res.uri, availableUpdate.sha256 ?? '');
       } else {
         await Linking.openURL(availableUpdate.downloadUrl);
       }

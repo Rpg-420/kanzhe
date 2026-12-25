@@ -1,4 +1,4 @@
-package ir.jamiomusic.mobile
+package ir.kanzhe.app
 
 import android.app.PendingIntent
 import android.content.Intent
@@ -285,7 +285,7 @@ class KanzhePlaybackService : MediaLibraryService() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     // MediaSessionService owns foregrounding: without this call the platform sees
     // `startForegroundService()` and no `startForeground()` and kills the process.
-    val custom = intent?.action?.startsWith("ir.jamiomusic.mobile.audio.") == true
+    val custom = intent?.action?.startsWith("ir.kanzhe.app.audio.") == true
     if (custom && intent?.getStringExtra(EXTRA_CONTROL_TOKEN) != controlToken) return START_NOT_STICKY
     val handled = super.onStartCommand(intent, flags, startId)
     Log.i(TAG, "cmd=${intent?.action} state=${player?.playbackState}")
@@ -490,16 +490,16 @@ class KanzhePlaybackService : MediaLibraryService() {
     /** Process-private capability; never persisted, logged or exported to JavaScript. */
     fun authorizeControl(intent: Intent): Intent = intent.putExtra(EXTRA_CONTROL_TOKEN, controlToken)
     const val TAG = "KanzhePlay"
-    const val ACTION_PLAY = "ir.jamiomusic.mobile.audio.PLAY"
-    const val ACTION_QUEUE = "ir.jamiomusic.mobile.audio.QUEUE"
+    const val ACTION_PLAY = "ir.kanzhe.app.audio.PLAY"
+    const val ACTION_QUEUE = "ir.kanzhe.app.audio.QUEUE"
     const val EXTRA_QUEUE = "queue"
-    const val ACTION_PAUSE = "ir.jamiomusic.mobile.audio.PAUSE"
-    const val ACTION_RESUME = "ir.jamiomusic.mobile.audio.RESUME"
-    const val ACTION_SEEK = "ir.jamiomusic.mobile.audio.SEEK"
-    const val ACTION_STOP = "ir.jamiomusic.mobile.audio.STOP"
-    const val ACTION_VOLUME = "ir.jamiomusic.mobile.audio.VOLUME"
-    const val ACTION_RATE = "ir.jamiomusic.mobile.audio.RATE"
-    const val ACTION_SLEEP = "ir.jamiomusic.mobile.audio.SLEEP"
+    const val ACTION_PAUSE = "ir.kanzhe.app.audio.PAUSE"
+    const val ACTION_RESUME = "ir.kanzhe.app.audio.RESUME"
+    const val ACTION_SEEK = "ir.kanzhe.app.audio.SEEK"
+    const val ACTION_STOP = "ir.kanzhe.app.audio.STOP"
+    const val ACTION_VOLUME = "ir.kanzhe.app.audio.VOLUME"
+    const val ACTION_RATE = "ir.kanzhe.app.audio.RATE"
+    const val ACTION_SLEEP = "ir.kanzhe.app.audio.SLEEP"
     const val EXTRA_SLEEP_MS = "sleepMs"
     private const val KEY_SLEEP_AT = "sleep_at_elapsed"
     const val EXTRA_URL = "url"
@@ -517,7 +517,7 @@ class KanzhePlaybackService : MediaLibraryService() {
      *
      * The player is owned by the service, so its position, duration and state
      * can only be read while the service exists. ExoPlayer is single-threaded:
-     * every reader must run on the main thread (JamioMediaModule posts there).
+     * every reader must run on the main thread (KanzheMediaModule posts there).
      */
     @Volatile
     private var instance: KanzhePlaybackService? = null

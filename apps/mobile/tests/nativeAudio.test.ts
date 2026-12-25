@@ -16,7 +16,7 @@ const bridge = {
 const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
 const original = loader._load;
 loader._load = function (name, ...args) {
-  return name === 'react-native' ? { NativeModules: { JamioMedia: bridge }, Platform: { OS: 'android' } } : original.call(this, name, ...args);
+  return name === 'react-native' ? { NativeModules: { KanzheMedia: bridge }, Platform: { OS: 'android' } } : original.call(this, name, ...args);
 };
 // Mocking the device-only native runtime requires a CommonJS load after the hook.
 // eslint-disable-next-line @typescript-eslint/no-require-imports

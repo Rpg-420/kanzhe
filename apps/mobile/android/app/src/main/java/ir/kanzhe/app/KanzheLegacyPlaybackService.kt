@@ -1,4 +1,4 @@
-package ir.jamiomusic.mobile
+package ir.kanzhe.app
 
 import android.app.Notification
 import android.app.Service
@@ -15,7 +15,7 @@ import android.os.PowerManager
  * Foreground service keeping audio playback alive when the screen turns off
  * or the app moves to the background on Android 8–15.
  */
-class JamioPlaybackService : Service() {
+class KanzheLegacyPlaybackService : Service() {
   private var wakeLock: PowerManager.WakeLock? = null
   private val handler = Handler(Looper.getMainLooper())
   /**
@@ -30,7 +30,7 @@ class JamioPlaybackService : Service() {
   private fun acquireWakeLock() {
     try {
       val wl = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
-        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "JamioMusic::PlaybackWakeLock")
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KanzheRadio::PlaybackWakeLock")
         .also {
           it.setReferenceCounted(false)
           wakeLock = it
@@ -74,7 +74,7 @@ class JamioPlaybackService : Service() {
 
     fun startOrUpdate(context: Context, notification: Notification, isPlaying: Boolean) {
       pendingNotification = notification
-      val intent = Intent(context, JamioPlaybackService::class.java).apply {
+      val intent = Intent(context, KanzheLegacyPlaybackService::class.java).apply {
         putExtra(EXTRA_STOP, !isPlaying)
       }
       try {
@@ -91,7 +91,7 @@ class JamioPlaybackService : Service() {
     fun stop(context: Context) {
       pendingNotification = null
       try {
-        context.stopService(Intent(context, JamioPlaybackService::class.java))
+        context.stopService(Intent(context, KanzheLegacyPlaybackService::class.java))
       } catch (_: Throwable) {}
     }
   }

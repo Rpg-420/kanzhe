@@ -3,7 +3,7 @@
  */
 import { useMemo, useState, type ComponentProps } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { ROOM_REACTIONS, type RoomReactionId } from '@jamiomusic/core';
+import { ROOM_REACTIONS, type RoomReactionId } from '@kanzhe/core';
 import { Ionicons } from './ui/Icon';
 import { formatAppString, useAppLang } from './i18n';
 import { useAppTheme, type Theme } from './theme';
@@ -36,7 +36,7 @@ type IonName = ComponentProps<typeof Ionicons>['name'];
 
 /**
  * Reaction icons. The reaction catalogue (wire emoji, order, labels) is shared
- * with the web client via `@jamiomusic/core`; this maps each reaction id to
+ * with the web client via `@kanzhe/core`; this maps each reaction id to
  * the vector icon used as the button's glyph.
  *
  * `emoji` is the WIRE value: `{type:'react', emoji}` is what the API accepts and

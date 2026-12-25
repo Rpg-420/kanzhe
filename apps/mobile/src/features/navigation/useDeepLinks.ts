@@ -3,14 +3,14 @@
  * token-bearing auth link that logs the listener in from a browser.
  *
  * Registered schemes are `kanzhe` and `kanzhe.radio`; older builds shared
- * `jamiomusic://` links, so the same paths are still accepted from that scheme.
+ * `kanzhe://` links, so the same paths are still accepted from that scheme.
  */
 import { useEffect } from 'react';
 import { AppState, Linking, NativeModules } from 'react-native';
 import { apiUrl, isApiConfigured } from '../../config';
 import { consumeOAuthVerifier } from '../../oauth-pkce';
 import { authHeader } from '../../api';
-import type { PlayerEngine, Track } from '@jamiomusic/core';
+import type { PlayerEngine, Track } from '@kanzhe/core';
 import type { Me } from '../authentication/useAuthSession';
 
 export interface DeepLinkOptions {
@@ -30,12 +30,12 @@ interface ParsedDeepLink {
 
 /**
  * Parse `kanzhe://track/abc`, `kanzhe.radio/mix` or the legacy
- * `jamiomusic://track/abc?x=1` into one normalized shape. Returns null for
+ * `kanzhe://track/abc?x=1` into one normalized shape. Returns null for
  * anything that is not one of our own schemes.
  */
 export function parseDeepLink(url: string): ParsedDeepLink | null {
   const raw = url.trim();
-  const schemeMatch = /^(kanzhe\.radio|kanzhe|jamiomusic):\/\/(.*)$/i.exec(raw);
+  const schemeMatch = /^(kanzhe\.radio|kanzhe):\/\/(.*)$/i.exec(raw);
   if (!schemeMatch) return null;
   const rest = schemeMatch[2] ?? '';
   const queryAt = rest.indexOf('?');
@@ -147,7 +147,7 @@ export function useDeepLinks({
     }
     const drainNativeShare = async () => {
       try {
-        const jm = (NativeModules as { JamioMedia?: { consumeSharedText?: () => Promise<string> } }).JamioMedia;
+        const jm = (NativeModules as { KanzheMedia?: { consumeSharedText?: () => Promise<string> } }).KanzheMedia;
         const text = await jm?.consumeSharedText?.();
         if (typeof text === 'string' && text.trim()) {
           await handleDeepLink(`kanzhe://share?text=${encodeURIComponent(text.trim().slice(0, 1000))}`);

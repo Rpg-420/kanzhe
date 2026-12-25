@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from './ui/Icon';
-import { PlayerEngine, type Track } from '@jamiomusic/core';
+import { PlayerEngine, type Track } from '@kanzhe/core';
 import { absoluteUrl } from './config';
 import { accessibleSeekSeconds } from './accessible-seek';
 import { CoverArt } from './CoverArt';

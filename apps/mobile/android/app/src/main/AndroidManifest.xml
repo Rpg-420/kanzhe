@@ -37,22 +37,22 @@
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="kanzhe"/>
         <data android:scheme="kanzhe.radio"/>
-        <data android:scheme="jamiomusic"/>
+        <data android:scheme="kanzhe"/>
       </intent-filter>
       <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
     </activity>
     <receiver
-      android:name=".JamioWidgetProvider"
+      android:name=".KanzheWidgetProvider"
       android:exported="true">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
       </intent-filter>
       <meta-data
         android:name="android.appwidget.provider"
-        android:resource="@xml/jamio_widget_info" />
+        android:resource="@xml/kanzhe_widget_info" />
     </receiver>
     <service
-      android:name=".JamioPlaybackService"
+      android:name=".KanzheLegacyPlaybackService"
       android:exported="false"
       android:stopWithTask="false"
       android:foregroundServiceType="mediaPlayback" />

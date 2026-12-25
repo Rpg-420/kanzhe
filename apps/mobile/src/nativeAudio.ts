@@ -24,7 +24,7 @@ export interface NativeState {
   playWhenReady: boolean; buffering: boolean; ended: boolean; error?: string | null; stopAfterTriggered: boolean;
 }
 
-interface JamioMediaAudio {
+interface KanzheMediaAudio {
   audioPlayQueue?: (queue: string, positionMs: number, shouldPlay: boolean) => Promise<boolean>;
   audioUpdateQueue?: (queue: string) => Promise<boolean>;
   audioState?: () => Promise<string | null>;
@@ -56,7 +56,7 @@ interface JamioMediaAudio {
   eqSetBand?: (index: number, levelMb: number) => Promise<boolean>;
 }
 
-const media = (NativeModules as { JamioMedia?: JamioMediaAudio }).JamioMedia;
+const media = (NativeModules as { KanzheMedia?: KanzheMediaAudio }).KanzheMedia;
 
 /** True only where the service's bridge exists (Android release/debug builds). */
 export const nativeAudioAvailable: boolean =

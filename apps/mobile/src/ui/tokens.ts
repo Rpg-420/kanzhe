@@ -1,5 +1,5 @@
 /**
- * Design tokens for the Jamio mobile app.
+ * Design tokens for the Kanzhe mobile app.
  *
  * One place for type, rhythm and depth so a screen never invents its own scale.
  * Colours live in `theme.ts` (they change with mode + palette); everything here is

@@ -8,7 +8,7 @@
     <intent
       android:action="android.intent.action.VIEW"
       android:targetPackage="ir.kanzhe.app"
-      android:targetClass="ir.jamiomusic.mobile.MainActivity"
+      android:targetClass="ir.kanzhe.app.MainActivity"
       android:data="kanzhe://mix" />
   </shortcut>
   <shortcut
@@ -19,7 +19,7 @@
     <intent
       android:action="android.intent.action.VIEW"
       android:targetPackage="ir.kanzhe.app"
-      android:targetClass="ir.jamiomusic.mobile.MainActivity"
+      android:targetClass="ir.kanzhe.app.MainActivity"
       android:data="kanzhe://likes" />
   </shortcut>
   <shortcut
@@ -30,7 +30,7 @@
     <intent
       android:action="android.intent.action.VIEW"
       android:targetPackage="ir.kanzhe.app"
-      android:targetClass="ir.jamiomusic.mobile.MainActivity"
+      android:targetClass="ir.kanzhe.app.MainActivity"
       android:data="kanzhe://explore" />
   </shortcut>
 </shortcuts>

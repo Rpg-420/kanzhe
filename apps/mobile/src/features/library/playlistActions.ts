@@ -7,7 +7,7 @@
 import { apiUrl } from '../../config';
 import { mapApiPlaylist, type ApiPlaylistLike } from '../../api';
 import type { Playlist } from '../../types';
-import type { Track } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
 import { toPersianDigits } from '../../persian';
 
 export interface PlaylistActionDeps {

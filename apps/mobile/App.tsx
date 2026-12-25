@@ -6,7 +6,7 @@
  * the app no longer logs the listener out.
  *
  * Playback state — queue order, next/prev, shuffle, repeat, position — lives in
- * the shared `PlayerEngine` from @jamiomusic/core, the same brain the web and
+ * the shared `PlayerEngine` from @kanzhe/core, the same brain the web and
  * desktop players use, so the three surfaces cannot drift. This file owns the
  * screen composition and account/catalogue state; audio lives in usePlayback,
  * offline replay in useOfflineSync, and the pure lock-screen helpers in
@@ -19,7 +19,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
-import { PlayerEngine, type PlayerState, type Track } from '@jamiomusic/core';
+import { PlayerEngine, type PlayerState, type Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl, isApiConfigured, loadRuntimeApiUrl, setStreamCdnUrl } from './src/config';
 import { audioCurrentTrackId, audioPlaying, audioPosition, nativeAudioAvailable } from './src/nativeAudio';
 import { foldSearch } from './src/persian';

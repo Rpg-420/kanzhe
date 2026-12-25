@@ -1,4 +1,4 @@
-package ir.jamiomusic.mobile
+package ir.kanzhe.app
 
 import android.Manifest
 import android.app.Activity
@@ -49,19 +49,19 @@ import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
-class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
+class KanzheMediaModule(private val reactCtx: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactCtx) {
 
   companion object {
-    private const val CHANNEL_ID = "jamio_playback"
+    private const val CHANNEL_ID = "kanzhe_playback"
     private const val NOTIF_ID = 4701
-    private const val ACTION_PREV = "ir.jamiomusic.mobile.ACTION_PREV"
-    private const val ACTION_TOGGLE = "ir.jamiomusic.mobile.ACTION_TOGGLE"
-    private const val ACTION_NEXT = "ir.jamiomusic.mobile.ACTION_NEXT"
+    private const val ACTION_PREV = "ir.kanzhe.app.ACTION_PREV"
+    private const val ACTION_TOGGLE = "ir.kanzhe.app.ACTION_TOGGLE"
+    private const val ACTION_NEXT = "ir.kanzhe.app.ACTION_NEXT"
     private const val VOICE_REQ_CODE = 4709
 
     @Volatile
-    private var activeInstance: JamioMediaModule? = null
+    private var activeInstance: KanzheMediaModule? = null
 
     fun dispatchExternalCommand(cmd: String) {
       activeInstance?.emitCommand(cmd)
@@ -167,7 +167,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
         ACTION_PREV -> "prev"
         ACTION_TOGGLE -> "toggle"
         ACTION_NEXT -> "next"
-        "ir.jamiomusic.mobile.LIKE" -> "like"
+        "ir.kanzhe.app.LIKE" -> "like"
         AudioManager.ACTION_AUDIO_BECOMING_NOISY -> "pause"
         // Screen lock/unlock: some devices duck media when the display turns off
         // and never undo it. The player re-asserts its own volume on this signal.
@@ -179,7 +179,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
     }
   }
 
-  override fun getName(): String = "JamioMedia"
+  override fun getName(): String = "KanzheMedia"
 
   init {
     activeInstance = this
@@ -212,21 +212,21 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
     val deliver = Runnable {
       try {
         if (!reactCtx.hasActiveReactInstance()) {
-          android.util.Log.w("JamioMedia", "remote $cmd dropped: no active React instance")
+          android.util.Log.w("KanzheMedia", "remote $cmd dropped: no active React instance")
           return@Runnable
         }
         reactCtx
           .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-          .emit("jamioRemoteCommand", cmd)
-        android.util.Log.d("JamioMedia", "remote $cmd → JS")
+          .emit("kanzheRemoteCommand", cmd)
+        android.util.Log.d("KanzheMedia", "remote $cmd → JS")
       } catch (t: Throwable) {
-        android.util.Log.w("JamioMedia", "remote $cmd failed: ${t.message}")
+        android.util.Log.w("KanzheMedia", "remote $cmd failed: ${t.message}")
       }
     }
     try {
       reactCtx.runOnNativeModulesQueueThread(deliver)
     } catch (t: Throwable) {
-      android.util.Log.w("JamioMedia", "remote $cmd queue failed, emitting inline: ${t.message}")
+      android.util.Log.w("KanzheMedia", "remote $cmd queue failed, emitting inline: ${t.message}")
       deliver.run()
     }
   }
@@ -256,7 +256,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
     }
 
     if (mediaSession == null) {
-      mediaSession = MediaSession(reactCtx, "JamioMusicSession").apply {
+      mediaSession = MediaSession(reactCtx, "KanzheRadioSession").apply {
         setCallback(object : MediaSession.Callback() {
           override fun onPlay() { emitCommand("play") }
           override fun onPause() { emitCommand("pause") }
@@ -305,7 +305,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
         addAction(ACTION_PREV)
         addAction(ACTION_TOGGLE)
         addAction(ACTION_NEXT)
-        addAction("ir.jamiomusic.mobile.LIKE")
+        addAction("ir.kanzhe.app.LIKE")
         addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         addAction(Intent.ACTION_SCREEN_OFF)
         addAction(Intent.ACTION_SCREEN_ON)
@@ -376,7 +376,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
       lastTitle = title
       lastArtist = artist
       lastPlayingState = isPlaying
-      JamioWidgetProvider.saveState(reactCtx, title, artist, isPlaying)
+      KanzheWidgetProvider.saveState(reactCtx, title, artist, isPlaying)
       return
     }
     // Audio focus belongs to expo-av's player. Requesting it here as well made the
@@ -384,7 +384,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
     // our listener relayed "focusLoss" to JS, and the player paused itself the
     // moment it started. Focus is therefore left entirely to expo-av.
     ensureInitialized()
-    JamioWidgetProvider.saveState(reactCtx, title, artist, isPlaying)
+    KanzheWidgetProvider.saveState(reactCtx, title, artist, isPlaying)
     val cleanCover = coverUrl?.trim()?.takeIf {
       it.startsWith("http://") || it.startsWith("https://") || it.startsWith("file://") || it.startsWith("content://")
     }
@@ -400,7 +400,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
         val bmp = decodeCoverBitmap(cleanCover)
         if (coverGen.get() == gen && lastCoverUrl == cleanCover) {
           lastBitmap = bmp
-          JamioWidgetProvider.saveState(reactCtx, title, artist, isPlaying, bmp)
+          KanzheWidgetProvider.saveState(reactCtx, title, artist, isPlaying, bmp)
           postNotification(title, artist, isPlaying, bmp)
         }
       }
@@ -532,7 +532,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
         Notification.Action.Builder(
           android.R.drawable.btn_star_big_on,
           "علاقه‌مندی",
-          actionIntent("ir.jamiomusic.mobile.LIKE", 4)
+          actionIntent("ir.kanzhe.app.LIKE", 4)
         ).build()
       )
 
@@ -540,7 +540,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
     if (contentPi != null) builder.setContentIntent(contentPi)
 
     val notification = builder.build()
-    JamioPlaybackService.startOrUpdate(reactCtx, notification, isPlaying)
+    KanzheLegacyPlaybackService.startOrUpdate(reactCtx, notification, isPlaying)
     val nm = reactCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     nm.notify(NOTIF_ID, notification)
   }
@@ -674,7 +674,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
     if (!reactCtx.hasActiveReactInstance()) return
     reactCtx
       .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-      .emit("jamioAudioRoute", detectAudioRouteMap())
+      .emit("kanzheAudioRoute", detectAudioRouteMap())
   }
 
   /** Current data network: wifi | cellular | ethernet | other | none. */
@@ -699,7 +699,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
     val map = Arguments.createMap().apply { putString("type", detectConnectionType()) }
     reactCtx
       .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-      .emit("jamioConnection", map)
+      .emit("kanzheConnection", map)
   }
 
   @ReactMethod
@@ -766,14 +766,14 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
         // Stopping there silenced the audio (STOP landed with the player in
         // state=3), so only a service with nothing playing is stopped.
         if (!KanzhePlaybackService.hasActivePlayback()) {
-          JamioWidgetProvider.saveState(reactCtx, "کانژه", "برای پخش لمس کنید", false)
+          KanzheWidgetProvider.saveState(reactCtx, "کانژه", "برای پخش لمس کنید", false)
           sendAudio(KanzhePlaybackService.ACTION_STOP)
           nativeEngineActive = false
         }
         return@post
       }
-      JamioWidgetProvider.saveState(reactCtx, "کانژه", "برای پخش لمس کنید", false)
-      JamioPlaybackService.stop(reactCtx)
+      KanzheWidgetProvider.saveState(reactCtx, "کانژه", "برای پخش لمس کنید", false)
+      KanzheLegacyPlaybackService.stop(reactCtx)
       val nm = reactCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       nm.cancel(NOTIF_ID)
     }
@@ -784,14 +784,14 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
    *
    * React Native prints nothing to logcat outside `__DEV__`, so a field bug in the
    * audio path had to be guessed at from the lock-screen title. This exposes
-   * `adb logcat -s JamioDebug` to the JS layer.
+   * `adb logcat -s KanzheDebug` to the JS layer.
    */
   @ReactMethod
   fun debugLog(message: String) {
     // Logcat is readable by anyone with adb access, and a release should not
     // narrate its internals: the bridge stays callable but writes only in dev.
     if (reactCtx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-      Log.i("JamioDebug", message)
+      Log.i("KanzheDebug", message)
     }
   }
 
@@ -896,7 +896,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
   override fun invalidate() {
     super.invalidate()
     if (activeInstance === this) activeInstance = null
-    JamioPlaybackService.stop(reactCtx)
+    KanzheLegacyPlaybackService.stop(reactCtx)
     executor.shutdownNow()
     if (receiverRegistered) {
       try { reactCtx.unregisterReceiver(actionReceiver) } catch (_: Throwable) {}
@@ -967,7 +967,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
       nativeEngineActive = true
       try { mediaSession?.release() } catch (_: Throwable) {}
       mediaSession = null
-      JamioPlaybackService.stop(reactCtx)
+      KanzheLegacyPlaybackService.stop(reactCtx)
       try {
         val nm = reactCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(NOTIF_ID)
@@ -989,7 +989,7 @@ class JamioMediaModule(private val reactCtx: ReactApplicationContext) :
       nativeEngineActive = true
       try { mediaSession?.release() } catch (_: Throwable) {}
       mediaSession = null
-      JamioPlaybackService.stop(reactCtx)
+      KanzheLegacyPlaybackService.stop(reactCtx)
       try { (reactCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ID) } catch (_: Throwable) {}
     }
     promise.resolve(ok)

@@ -14,7 +14,7 @@ import {
 import { FONT } from './ui/tokens';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from './ui/Icon';
-import type { Track } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
 import { directionStyle, useAppLang } from './i18n';
 import { useAppTheme, type Theme } from './theme';
 

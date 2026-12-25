@@ -1,4 +1,4 @@
-package ir.jamiomusic.mobile
+package ir.kanzhe.app
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -9,13 +9,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.widget.RemoteViews
 
-class JamioWidgetProvider : AppWidgetProvider() {
+class KanzheWidgetProvider : AppWidgetProvider() {
 
   companion object {
-    const val PREFS = "jamio_widget_prefs"
-    const val ACTION_WIDGET_PREV = "ir.jamiomusic.mobile.WIDGET_PREV"
-    const val ACTION_WIDGET_TOGGLE = "ir.jamiomusic.mobile.WIDGET_TOGGLE"
-    const val ACTION_WIDGET_NEXT = "ir.jamiomusic.mobile.WIDGET_NEXT"
+    const val PREFS = "kanzhe_widget_prefs"
+    const val ACTION_WIDGET_PREV = "ir.kanzhe.app.WIDGET_PREV"
+    const val ACTION_WIDGET_TOGGLE = "ir.kanzhe.app.WIDGET_TOGGLE"
+    const val ACTION_WIDGET_NEXT = "ir.kanzhe.app.WIDGET_NEXT"
 
     @Volatile
     private var latestCover: Bitmap? = null
@@ -39,7 +39,7 @@ class JamioWidgetProvider : AppWidgetProvider() {
 
     fun updateAll(context: Context) {
       val mgr = AppWidgetManager.getInstance(context)
-      val ids = mgr.getAppWidgetIds(ComponentName(context, JamioWidgetProvider::class.java))
+      val ids = mgr.getAppWidgetIds(ComponentName(context, KanzheWidgetProvider::class.java))
       if (ids.isEmpty()) return
 
       val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -48,7 +48,7 @@ class JamioWidgetProvider : AppWidgetProvider() {
       val isPlaying = prefs.getBoolean("isPlaying", false)
 
       for (id in ids) {
-        val views = RemoteViews(context.packageName, R.layout.jamio_widget)
+        val views = RemoteViews(context.packageName, R.layout.kanzhe_widget)
         val bmp = latestCover
         if (bmp != null) {
           views.setImageViewBitmap(R.id.widget_icon, bmp)
@@ -85,7 +85,7 @@ class JamioWidgetProvider : AppWidgetProvider() {
     }
 
     private fun widgetActionPi(context: Context, action: String, reqCode: Int): PendingIntent {
-      val intent = Intent(context, JamioWidgetProvider::class.java).apply {
+      val intent = Intent(context, KanzheWidgetProvider::class.java).apply {
         this.action = action
       }
       return PendingIntent.getBroadcast(
@@ -104,9 +104,9 @@ class JamioWidgetProvider : AppWidgetProvider() {
   override fun onReceive(context: Context, intent: Intent) {
     super.onReceive(context, intent)
     when (intent.action) {
-      ACTION_WIDGET_PREV -> JamioMediaModule.dispatchExternalCommand("prev")
-      ACTION_WIDGET_TOGGLE -> JamioMediaModule.dispatchExternalCommand("toggle")
-      ACTION_WIDGET_NEXT -> JamioMediaModule.dispatchExternalCommand("next")
+      ACTION_WIDGET_PREV -> KanzheMediaModule.dispatchExternalCommand("prev")
+      ACTION_WIDGET_TOGGLE -> KanzheMediaModule.dispatchExternalCommand("toggle")
+      ACTION_WIDGET_NEXT -> KanzheMediaModule.dispatchExternalCommand("next")
     }
   }
 }

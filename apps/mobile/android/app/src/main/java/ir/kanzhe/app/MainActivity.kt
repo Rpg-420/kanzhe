@@ -1,4 +1,4 @@
-package ir.jamiomusic.mobile
+package ir.kanzhe.app
 
 import android.content.Intent
 import android.net.Uri

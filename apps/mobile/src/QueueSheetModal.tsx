@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { FONT } from './ui/tokens';
 import { Ionicons } from './ui/Icon';
-import type { EngineTrack, PlayerEngine, PlayerState, Track } from '@jamiomusic/core';
+import type { EngineTrack, PlayerEngine, PlayerState, Track } from '@kanzhe/core';
 import { directionStyle, useAppLang } from './i18n';
 import { useAppTheme, type Theme } from './theme';
 

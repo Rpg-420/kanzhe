@@ -1,4 +1,4 @@
-package ir.jamiomusic.mobile
+package ir.kanzhe.app
 
 import android.app.Application
 import android.content.res.Configuration
@@ -24,7 +24,7 @@ class MainApplication : Application(), ReactApplication {
         object : DefaultReactNativeHost(this) {
           override fun getPackages(): List<ReactPackage> {
             val packages = PackageList(this).packages
-            packages.add(JamioMediaPackage())
+            packages.add(KanzheMediaPackage())
             return packages
           }
 
@@ -42,7 +42,7 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
-    // Jamio is Persian-first: the native RTL flag must be on *before* the React
+    // Kanzhe is Persian-first: the native RTL flag must be on *before* the React
     // instance is built, otherwise `I18nManager.isRTL` is false for the whole
     // session and every Text falls back to left alignment while Yoga still
     // mirrors the layout. Doing it here — not from JS — removes the reload dance.

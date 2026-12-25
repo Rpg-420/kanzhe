@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
-import type { Track } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl } from '../config';
 import { authHeader } from '../api';
 import { CoverArt } from '../CoverArt';

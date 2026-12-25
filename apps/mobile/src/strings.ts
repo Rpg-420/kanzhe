@@ -1,14 +1,14 @@
 /**
  * Mobile-only strings and the locale-bound translator.
  *
- * The shared catalog lives in @jamiomusic/core; these are the few strings that
+ * The shared catalog lives in @kanzhe/core; these are the few strings that
  * only the two mobile-only screens use. They are named once here so moving them
  * into the catalog later is a single-file change. Persian remains the default.
  */
 import {
   DEFAULT_LOCALE, t,
   type Locale, type MessageKey, type MessageParams,
-} from '@jamiomusic/core';
+} from '@kanzhe/core';
 import {
   actionIsDeferred, actionIsWaiting, actionKind,
   type QueuedAction,

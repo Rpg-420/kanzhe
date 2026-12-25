@@ -6,8 +6,8 @@ apply plugin: "com.facebook.react"
 // handle on app/build/outputs/apk/release/app-release.apk, which makes Gradle's
 // packageRelease fail with "Device or resource busy". Pointing the module's build
 // directory elsewhere sidesteps the lock without touching the locked file.
-if (System.getenv('JAMIO_BUILD_DIR')) {
-    layout.buildDirectory = file(System.getenv('JAMIO_BUILD_DIR'))
+if (System.getenv('KANZHE_BUILD_DIR')) {
+    layout.buildDirectory = file(System.getenv('KANZHE_BUILD_DIR'))
 }
 
 import groovy.json.JsonSlurper
@@ -87,10 +87,10 @@ def releaseEnv = { String key ->
   def trimmed = value?.toString()?.trim()
   return trimmed ? trimmed : null
 }
-def releaseStoreFile = releaseEnv('JAMIO_RELEASE_STORE_FILE')
-def releaseStorePassword = releaseEnv('JAMIO_RELEASE_STORE_PASSWORD')
-def releaseKeyAlias = releaseEnv('JAMIO_RELEASE_KEY_ALIAS')
-def releaseKeyPassword = releaseEnv('JAMIO_RELEASE_KEY_PASSWORD')
+def releaseStoreFile = releaseEnv('KANZHE_RELEASE_STORE_FILE')
+def releaseStorePassword = releaseEnv('KANZHE_RELEASE_STORE_PASSWORD')
+def releaseKeyAlias = releaseEnv('KANZHE_RELEASE_KEY_ALIAS')
+def releaseKeyPassword = releaseEnv('KANZHE_RELEASE_KEY_PASSWORD')
 def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
 /**
@@ -112,7 +112,7 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace 'ir.jamiomusic.mobile'
+    namespace 'ir.kanzhe.app'
     defaultConfig {
         applicationId 'ir.kanzhe.app'
         minSdkVersion rootProject.ext.minSdkVersion

@@ -21,7 +21,7 @@ extensions.configure(com.facebook.react.ReactSettingsExtension) { ex ->
   }
 }
 
-rootProject.name = 'Jamio Music'
+rootProject.name = 'Radio Kanzhe'
 
 dependencyResolutionManagement {
   versionCatalogs {

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '../ui/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
-import type { EngineTrack, Track } from '@jamiomusic/core';
+import type { EngineTrack, Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import {

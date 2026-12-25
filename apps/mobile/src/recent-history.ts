@@ -2,7 +2,7 @@
  * Recently Played track history persisted locally in FileSystem.documentDirectory.
  */
 import * as FileSystem from 'expo-file-system';
-import type { Track } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
 
 const HISTORY_FILE = `${FileSystem.documentDirectory ?? FileSystem.cacheDirectory ?? ''}recent_history.json`;
 const MAX_ITEMS = 25;

@@ -5,7 +5,7 @@
  */
 import * as FileSystem from 'expo-file-system';
 import { Platform, Share } from 'react-native';
-import type { Track } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
 import { inferAudioExt } from './api';
 import { apiUrl } from './config';
 import { captureAsyncGeneration, invalidateAsyncGeneration, isAsyncGenerationCurrent } from './async-generation';

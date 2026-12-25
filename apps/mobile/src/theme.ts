@@ -3,7 +3,7 @@
  * supporting Dark, Pure OLED Black, and Light modes with 6 curated accent palettes.
  *
  * SINGLE SOURCE: every colour / numeric value comes from
- * `@jamiomusic/design-tokens` (packages/design-tokens). This file no longer
+ * `@kanzhe/design-tokens` (packages/design-tokens). This file no longer
  * redeclares theme or palette literals — it only adapts the canonical tokens to
  * the mobile `Theme` shape its consumers read, keeps the palette picker labels,
  * and owns the theme-persistence plumbing (SecureStore via settings-store).
@@ -27,7 +27,7 @@ import {
   themes as tokenThemes,
   TOUCH_TARGET,
   rn,
-} from '@jamiomusic/design-tokens';
+} from '@kanzhe/design-tokens';
 
 /** Numeric design tokens (space / radius / fontSize / fontWeight / motionMs / zIndex)
  *  and the 48px minimum touch target, straight from the RN adapter. */

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-const base = new URL('../android/app/src/main/java/ir/jamiomusic/mobile/', import.meta.url);
+const base = new URL('../android/app/src/main/java/ir/kanzhe/app/', import.meta.url);
 const service = readFileSync(new URL('KanzhePlaybackService.kt', base), 'utf8');
-const bridge = readFileSync(new URL('JamioMediaModule.kt', base), 'utf8');
+const bridge = readFileSync(new URL('KanzheMediaModule.kt', base), 'utf8');
 
 test('service owns a Media3 playlist, policy, and atomic state bridge', () => {
   assert.match(service, /setMediaSources\(/);

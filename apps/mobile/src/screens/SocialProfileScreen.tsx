@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '../ui/Icon';
-import type { Track } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
 import { AuthScreen } from '../AuthScreen';
 import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';

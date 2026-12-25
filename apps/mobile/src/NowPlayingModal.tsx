@@ -32,7 +32,7 @@ import {
   type LrcLine,
   type RepeatMode,
   type Track,
-} from '@jamiomusic/core';
+} from '@kanzhe/core';
 import { apiUrl } from './config';
 import { accessibleSeekSeconds } from './accessible-seek';
 import {
@@ -228,14 +228,14 @@ function NowPlayingModalComponent({
 
   useEffect(() => {
     const jm = (NativeModules as {
-      JamioMedia?: {
+      KanzheMedia?: {
         getAudioRoute?: () => Promise<{ route: AudioRouteType; name: string; isCarLikely?: boolean } | null>;
         setEqualizerBands?: (b: number[]) => void;
         setBassBoost?: (s: number) => void;
         setReverbPreset?: (p: string) => void;
         setKeepScreenOn?: (on: boolean) => void;
       };
-    }).JamioMedia;
+    }).KanzheMedia;
 
     const applyRouteProfile = (route: AudioRouteType) => {
       void getRouteAudioProfile(route).then((prof) => {
@@ -256,7 +256,7 @@ function NowPlayingModalComponent({
       }
     }).catch(() => { });
 
-    const sub = DeviceEventEmitter.addListener('jamioAudioRoute', (info: { route?: AudioRouteType; name?: string; isCarLikely?: boolean } | null) => {
+    const sub = DeviceEventEmitter.addListener('kanzheAudioRoute', (info: { route?: AudioRouteType; name?: string; isCarLikely?: boolean } | null) => {
       if (!info?.route) return;
       setAudioRoute({ route: info.route, name: info.name ?? mRef.current.audioSpeaker, isCarLikely: info.isCarLikely });
       applyRouteProfile(info.route);
@@ -266,7 +266,7 @@ function NowPlayingModalComponent({
   }, []);
 
   useEffect(() => {
-    const jm = (NativeModules as { JamioMedia?: { setKeepScreenOn?: (on: boolean) => void } }).JamioMedia;
+    const jm = (NativeModules as { KanzheMedia?: { setKeepScreenOn?: (on: boolean) => void } }).KanzheMedia;
     jm?.setKeepScreenOn?.(visible && carMode);
     return () => { jm?.setKeepScreenOn?.(false); };
   }, [visible, carMode]);
@@ -936,8 +936,8 @@ function NowPlayingModalComponent({
                   onPress={() => {
                     const next = !bassBoost;
                     setBassBoost(next);
-                    (NativeModules as { JamioMedia?: { setBassBoost?: (s: number) => void } })
-                      .JamioMedia?.setBassBoost?.(next ? 700 : 0);
+                    (NativeModules as { KanzheMedia?: { setBassBoost?: (s: number) => void } })
+                      .KanzheMedia?.setBassBoost?.(next ? 700 : 0);
                     persistActiveRouteAudio(eqPreset, eqBands, next, reverbPreset);
                   }}
                   style={[styles.miniPill, bassBoost && styles.miniPillOn]}
@@ -946,7 +946,7 @@ function NowPlayingModalComponent({
                   <Text style={[styles.miniPillText, bassBoost && { color: theme.onAccent }]}>Bass Boost</Text>
                 </Pressable>
               </View>
-              {!(NativeModules as { JamioMedia?: { setEqualizerBands?: unknown } }).JamioMedia?.setEqualizerBands ? (
+              {!(NativeModules as { KanzheMedia?: { setEqualizerBands?: unknown } }).KanzheMedia?.setEqualizerBands ? (
                 <Text style={[typeStyle(TYPE.micro), { color: theme.muted, textAlign: dynAlign }]}>
                   {m.hardwareEqNote}
                 </Text>
@@ -967,8 +967,8 @@ function NowPlayingModalComponent({
                       const nextBands = EQ_PRESET_BANDS[eq.key];
                       setEqPreset(eq.key);
                       setEqBands(nextBands);
-                      (NativeModules as { JamioMedia?: { setEqualizerPreset?: (p: string) => void } })
-                        .JamioMedia?.setEqualizerPreset?.(eq.key);
+                      (NativeModules as { KanzheMedia?: { setEqualizerPreset?: (p: string) => void } })
+                        .KanzheMedia?.setEqualizerPreset?.(eq.key);
                       persistActiveRouteAudio(eq.key, nextBands, bassBoost, reverbPreset);
                     }}
                     style={[styles.miniPill, eqPreset === eq.key && styles.miniPillOn]}
@@ -989,8 +989,8 @@ function NowPlayingModalComponent({
                     const base = Array.from({ length: eqBandCount }, (_, i) => eqBands[i] ?? 0);
                     const next = base.map((v, i) => (i === idx ? Math.max(-1, Math.min(1, Number((v + delta).toFixed(2)))) : v));
                     setEqBands(next);
-                    (NativeModules as { JamioMedia?: { setEqualizerBands?: (b: number[]) => void } })
-                      .JamioMedia?.setEqualizerBands?.(next);
+                    (NativeModules as { KanzheMedia?: { setEqualizerBands?: (b: number[]) => void } })
+                      .KanzheMedia?.setEqualizerBands?.(next);
                     persistActiveRouteAudio(eqPreset, next, bassBoost, reverbPreset);
                   };
                   return (
@@ -1022,8 +1022,8 @@ function NowPlayingModalComponent({
                     key={rev.key}
                     onPress={() => {
                       setReverbPreset(rev.key);
-                      (NativeModules as { JamioMedia?: { setReverbPreset?: (p: string) => void } })
-                        .JamioMedia?.setReverbPreset?.(rev.key);
+                      (NativeModules as { KanzheMedia?: { setReverbPreset?: (p: string) => void } })
+                        .KanzheMedia?.setReverbPreset?.(rev.key);
                       persistActiveRouteAudio(eqPreset, eqBands, bassBoost, rev.key);
                     }}
                     style={[styles.miniPill, reverbPreset === rev.key && styles.miniPillOn]}

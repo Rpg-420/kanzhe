@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { AppState, DeviceEventEmitter, NativeModules } from 'react-native';
 import { Audio } from 'expo-av';
-import { PlayerEngine, type Track } from '@jamiomusic/core';
+import { PlayerEngine, type Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl, isApiConfigured, syncStreamRouting, trackStreamUrl } from './config';
 import {
   avRemoteEmitter, BACKGROUND_AUDIO_MODE, mediaMetadataFor, mediaPlaybackState,
@@ -747,7 +747,7 @@ export function usePlayback({
                 }
               }
             }
-            const jm = (NativeModules as { JamioMedia?: { updateProgress?: (pos: number, dur: number) => void } }).JamioMedia;
+            const jm = (NativeModules as { KanzheMedia?: { updateProgress?: (pos: number, dur: number) => void } }).KanzheMedia;
             jm?.updateProgress?.(ms, reportedDuration);
             const cfMs = getAppSettings().crossfadeSec * 1000;
             const durMs = reportedDuration;
@@ -973,7 +973,7 @@ export function usePlayback({
   }, [engine]);
 
   useEffect(() => {
-    const sub = DeviceEventEmitter.addListener('jamioRemoteCommand', (cmd: string) => {
+    const sub = DeviceEventEmitter.addListener('kanzheRemoteCommand', (cmd: string) => {
       console.info('[remote]', cmd);
       if (cmd === 'next') {
         if (remoteNextRef.current) remoteNextRef.current();
@@ -1029,17 +1029,17 @@ export function usePlayback({
   // Publish what is playing (and its cover) so the Android notification / lock screen
   // and web mediaSession show the same title, artist and play state.
   useEffect(() => {
-    const jamioMedia = (NativeModules as {
-      JamioMedia?: {
+    const kanzheMedia = (NativeModules as {
+      KanzheMedia?: {
         updateNowPlaying?: (title: string, artist: string, coverUrl: string | null, isPlaying: boolean) => void;
         clearNotification?: () => void;
       };
-    }).JamioMedia;
-    if (jamioMedia?.updateNowPlaying) {
+    }).KanzheMedia;
+    if (kanzheMedia?.updateNowPlaying) {
       if (!current) {
-        jamioMedia.clearNotification?.();
+        kanzheMedia.clearNotification?.();
       } else {
-        jamioMedia.updateNowPlaying(
+        kanzheMedia.updateNowPlaying(
           current.title,
           current.artistName,
           currentCoverUri ?? (current.coverUrl ? absoluteUrl(current.coverUrl) : null),

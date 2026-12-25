@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import { apiUrl } from '../../config';
-import type { Track } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
 import { readQueue } from '../../../offline-actions';
 import { readCache, writeCache } from '../offline/offline-cache';
 

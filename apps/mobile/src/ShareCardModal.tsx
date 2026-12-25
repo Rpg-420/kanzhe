@@ -13,8 +13,8 @@ import {
 import { FONT } from './ui/tokens';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from './ui/Icon';
-import { accentFor } from '@jamiomusic/design-tokens';
-import type { Track } from '@jamiomusic/core';
+import { accentFor } from '@kanzhe/design-tokens';
+import type { Track } from '@kanzhe/core';
 import { CoverArt } from './CoverArt';
 import { directionStyle, useAppLang } from './i18n';
 import { normalizePersian } from './persian';

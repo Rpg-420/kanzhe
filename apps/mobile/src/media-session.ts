@@ -7,8 +7,8 @@
  */
 import { NativeEventEmitter, NativeModules } from 'react-native';
 import { Audio, InterruptionModeAndroid } from 'expo-av';
-import type { Track } from '@jamiomusic/core';
-import type { PlayerEngine } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
+import type { PlayerEngine } from '@kanzhe/core';
 
 /**
  * Keeps a stream alive when the screen locks or the app is backgrounded, and

@@ -12,8 +12,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '../ui/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
-import type { Track } from '@jamiomusic/core';
-import { accentPalettes } from '@jamiomusic/design-tokens';
+import type { Track } from '@kanzhe/core';
+import { accentPalettes } from '@kanzhe/design-tokens';
 import { absoluteUrl, apiUrl } from '../config';
 import { CoverArt } from '../CoverArt';
 import { useAppLang } from '../i18n';
@@ -445,7 +445,7 @@ export function ExploreScreen({
               accessibilityRole="button"
               hitSlop={{ top: SPACE.sm, bottom: SPACE.sm, left: SPACE.sm, right: SPACE.sm }}
               onPress={() => {
-                const jm = (NativeModules as { JamioMedia?: { startVoiceSearch?: (l: string) => Promise<string> } }).JamioMedia;
+                const jm = (NativeModules as { KanzheMedia?: { startVoiceSearch?: (l: string) => Promise<string> } }).KanzheMedia;
                 if (!jm?.startVoiceSearch) {
                   setStatusMsg(lang === 'fa' ? 'جستجوی صوتی در این دستگاه پشتیبانی نمی‌شود' : 'Voice search unavailable on this device');
                   return;

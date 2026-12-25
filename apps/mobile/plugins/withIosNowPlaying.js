@@ -9,8 +9,8 @@ import MediaPlayer
 import AVFoundation
 import UIKit
 
-@objc(JamioMedia)
-class JamioMedia: NSObject {
+@objc(KanzheMedia)
+class KanzheMedia: NSObject {
   @objc static func requiresMainQueueSetup() -> Bool { true }
   @objc var bridge: RCTBridge?
 
@@ -22,7 +22,7 @@ class JamioMedia: NSObject {
 
   private func emitCommand(_ cmd: String) {
     DispatchQueue.main.async {
-      self.bridge?.eventDispatcher()?.sendDeviceEvent(withName: "jamioRemoteCommand", body: cmd)
+      self.bridge?.eventDispatcher()?.sendDeviceEvent(withName: "kanzheRemoteCommand", body: cmd)
     }
   }
 
@@ -140,7 +140,7 @@ class JamioMedia: NSObject {
 
 const BRIDGE_SOURCE = `#import <React/RCTBridgeModule.h>
 
-@interface RCT_EXTERN_MODULE(JamioMedia, NSObject)
+@interface RCT_EXTERN_MODULE(KanzheMedia, NSObject)
 RCT_EXTERN_METHOD(updateNowPlaying:(NSString *)title artist:(NSString *)artist coverUrl:(NSString *)coverUrl isPlaying:(BOOL)isPlaying)
 RCT_EXTERN_METHOD(updateProgress:(double)positionMs durationMs:(double)durationMs)
 RCT_EXTERN_METHOD(clearNotification)
@@ -151,21 +151,21 @@ module.exports = function withIosNowPlaying(config) {
   config = withDangerousMod(config, [
     'ios',
     async (cfg) => {
-      const appName = cfg.modRequest.projectName || 'JamioMusic';
+      const appName = cfg.modRequest.projectName || 'KanzheRadio';
       const iosDir = path.join(cfg.modRequest.platformProjectRoot, appName);
       fs.mkdirSync(iosDir, { recursive: true });
-      fs.writeFileSync(path.join(iosDir, 'JamioMedia.swift'), SWIFT_SOURCE, 'utf8');
-      fs.writeFileSync(path.join(iosDir, 'JamioMediaBridge.m'), BRIDGE_SOURCE, 'utf8');
+      fs.writeFileSync(path.join(iosDir, 'KanzheMedia.swift'), SWIFT_SOURCE, 'utf8');
+      fs.writeFileSync(path.join(iosDir, 'KanzheMediaBridge.m'), BRIDGE_SOURCE, 'utf8');
       return cfg;
     },
   ]);
 
   config = withXcodeProject(config, (cfg) => {
     const proj = cfg.modResults;
-    const appName = cfg.modRequest.projectName || 'JamioMusic';
+    const appName = cfg.modRequest.projectName || 'KanzheRadio';
     const groupKey = proj.findPBXGroupKey({ name: appName }) || proj.getFirstProject().firstProject.mainGroup;
-    proj.addSourceFile(`${appName}/JamioMedia.swift`, null, groupKey);
-    proj.addSourceFile(`${appName}/JamioMediaBridge.m`, null, groupKey);
+    proj.addSourceFile(`${appName}/KanzheMedia.swift`, null, groupKey);
+    proj.addSourceFile(`${appName}/KanzheMediaBridge.m`, null, groupKey);
     return cfg;
   });
 

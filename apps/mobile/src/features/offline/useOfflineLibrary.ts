@@ -11,7 +11,7 @@ import { absoluteUrl, trackStreamUrl, getApiBase } from '../../config';
 import { inferAudioExt } from '../../api';
 import { MOBILE_STRINGS, tr } from '../../strings';
 import type { CoverEntry, LocalPin } from '../../types';
-import { credentialHeadersFor, type Track } from '@jamiomusic/core';
+import { credentialHeadersFor, type Track } from '@kanzhe/core';
 import { CACHE_DIR, freshCover, PIN_DIR, PINS_FILE, readCache, writeCache } from './offline-cache';
 import { captureAsyncGeneration, invalidateAsyncGeneration, isAsyncGenerationCurrent } from '../../async-generation';
 

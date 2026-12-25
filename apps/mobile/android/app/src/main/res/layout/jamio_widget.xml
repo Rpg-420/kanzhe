@@ -3,7 +3,7 @@
   android:id="@+id/widget_root"
   android:layout_width="match_parent"
   android:layout_height="match_parent"
-  android:background="@drawable/jamio_widget_bg"
+  android:background="@drawable/kanzhe_widget_bg"
   android:gravity="center_vertical"
   android:orientation="horizontal"
   android:padding="12dp">

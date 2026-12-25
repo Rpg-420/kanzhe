@@ -4,7 +4,7 @@
  * Streaming bitrate follows the network: Wi-Fi and mobile data each have their
  * own quality setting, so playback has to know which one it is on *before* it
  * builds the stream URL — the request carries `?quality=` and the server picks
- * the matching `TrackVariant`. The native `JamioMedia` module reports the active
+ * the matching `TrackVariant`. The native `KanzheMedia` module reports the active
  * transport at startup and re-emits on every change (Wi-Fi <-> mobile handover),
  * and this store keeps the latest value for the synchronous callers in
  * `usePlayback`.
@@ -13,7 +13,7 @@ import { DeviceEventEmitter, NativeModules, Platform } from 'react-native';
 
 export type ConnectionType = 'wifi' | 'cellular' | 'ethernet' | 'other' | 'none';
 
-type JamioMediaNet = { getConnectionType?: () => Promise<string> };
+type KanzheMediaNet = { getConnectionType?: () => Promise<string> };
 
 const CONNECTION_TYPES: readonly ConnectionType[] = ['wifi', 'cellular', 'ethernet', 'other', 'none'];
 
@@ -47,12 +47,12 @@ export function applyConnectionType(raw: unknown): ConnectionType {
 export async function initNetworkType(): Promise<ConnectionType> {
   if (!listenerAttached) {
     listenerAttached = true;
-    DeviceEventEmitter.addListener('jamioConnection', (info?: { type?: string }) => {
+    DeviceEventEmitter.addListener('kanzheConnection', (info?: { type?: string }) => {
       applyConnectionType(info?.type);
     });
   }
   if (Platform.OS === 'android') {
-    const jm = (NativeModules as { JamioMedia?: JamioMediaNet }).JamioMedia;
+    const jm = (NativeModules as { KanzheMedia?: KanzheMediaNet }).KanzheMedia;
     try {
       const raw = await jm?.getConnectionType?.();
       if (raw) applyConnectionType(raw);

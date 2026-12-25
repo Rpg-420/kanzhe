@@ -220,7 +220,7 @@ export function useOfflineSync({
   // Connectivity can come back while the app is backgrounded, so replay on
   // resume as well as on the native transport change, the browser-style
   // 'online' event and on startup. React Native has no window `online` event;
-  // the native JamioMedia module emits `jamioConnection` on every handover.
+  // the native KanzheMedia module emits `kanzheConnection` on every handover.
   useEffect(() => {
     if (!isApiConfigured()) return;
     const onAppState = (state: AppStateStatus) => {
@@ -233,7 +233,7 @@ export function useOfflineSync({
       removeEventListener?: (type: string, listener: () => void) => void;
     };
     net.addEventListener?.('online', onlineHandler);
-    const connectionSub = DeviceEventEmitter.addListener('jamioConnection', (info?: { type?: string }) => {
+    const connectionSub = DeviceEventEmitter.addListener('kanzheConnection', (info?: { type?: string }) => {
       if (info?.type && info.type !== 'none') void replayOffline();
     });
     void replayOffline();

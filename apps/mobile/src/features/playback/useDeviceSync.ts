@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { apiUrl } from '../../config';
-import type { PlayerEngine, PlayerState } from '@jamiomusic/core';
+import type { PlayerEngine, PlayerState } from '@kanzhe/core';
 
 export interface DeviceSyncOptions {
   token: string | null;

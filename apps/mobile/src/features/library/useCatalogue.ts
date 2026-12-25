@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { apiUrl, isApiConfigured } from '../../config';
 import { MOBILE_STRINGS } from '../../strings';
-import type { Track } from '@jamiomusic/core';
+import type { Track } from '@kanzhe/core';
 import { readCache, writeCache } from '../offline/offline-cache';
 
 export type CuratedRail = { id: string; title: string; coverUrl: string | null; trackCount: number };
