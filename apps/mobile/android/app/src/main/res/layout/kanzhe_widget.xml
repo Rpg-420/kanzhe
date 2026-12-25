@@ -30,7 +30,7 @@
       android:ellipsize="end"
       android:maxLines="1"
       android:text="کانژه"
-      android:textColor="#F4F7FA"
+      android:textColor="#F4F3F0"
       android:textSize="14sp"
       android:textStyle="bold" />
 
@@ -42,7 +42,7 @@
       android:ellipsize="end"
       android:maxLines="1"
       android:text="برای پخش لمس کنید"
-      android:textColor="#9AA8B8"
+      android:textColor="#8F95A0"
       android:textSize="12sp" />
   </LinearLayout>
 
@@ -63,7 +63,7 @@
     android:background="@android:color/transparent"
     android:contentDescription="Play or Pause"
     android:src="@android:drawable/ic_media_play"
-    android:tint="#1DB9A3" />
+    android:tint="#E11D48" />
 
   <ImageButton
     android:id="@+id/widget_next"
