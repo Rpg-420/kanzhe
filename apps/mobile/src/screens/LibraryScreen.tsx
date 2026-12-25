@@ -25,7 +25,7 @@ import {
   ScreenHead,
   SecRow,
 } from '../ui/proto';
-import { FONT, GUTTER, SPACE, safeBottomInset, safeTopInset } from '../ui/tokens';
+import { FONT, GUTTER, SPACE, safeTopInset } from '../ui/tokens';
 import type { LocalPin, Playlist } from '../types';
 import type { QueuedAction, ReplayConflict } from '../../offline-actions';
 
@@ -49,7 +49,7 @@ const createStyles = (theme: Theme) =>
     content: {
       paddingHorizontal: GUTTER,
       paddingTop: safeTopInset(SPACE.sm),
-      paddingBottom: safeBottomInset(148),
+      paddingBottom: SPACE.xxl,
       gap: 12,
     },
     header: { gap: 12 },

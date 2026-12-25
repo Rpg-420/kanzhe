@@ -969,7 +969,7 @@ html[data-theme="light"] .sidebar-playlists::-webkit-scrollbar-thumb{
 html[data-theme="light"]{--shadow-card:0 12px 28px rgba(50,36,28,.14)}
 
 @media(prefers-reduced-motion:no-preference){
-  .rise{animation:rise .34s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--i,0)*45ms)}
+  .rise{animation:rise .26s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(min(var(--i,0)*24ms,120ms))}
   @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
   .fade{animation:fade .22s ease both}
   @keyframes fade{from{opacity:0}to{opacity:1}}
@@ -1476,7 +1476,7 @@ html[data-theme="light"]{--shadow-card:0 12px 28px rgba(50,36,28,.14)}
 
 /* Pro Scrubber with buffered bar, thumb knob & hover preview time */
 .p-seek{
-  display:flex;align-items:center;gap:10px;direction:ltr;font-size:11px;color:var(--muted);user-select:none;
+  display:flex;align-items:center;gap:10px;direction:inherit;font-size:11px;color:var(--muted);user-select:none;
 }
 .p-seek span.tnum{min-width:34px;text-align:center}
 .p-bar{
@@ -2289,7 +2289,7 @@ html[data-theme="light"] .ccard-prog{background:rgba(23,23,21,.12)}
   .p-btn#pPrev,.p-btn#pShuffle,.p-btn#pRepeat{display:none!important}
   .p-play{width:40px;height:40px}
   .p-mobile-prog{
-    display:block;position:absolute;inset-inline:0;bottom:0;height:2.5px;background:var(--border);direction:ltr;
+    display:block;position:absolute;inset-inline:0;bottom:0;height:2.5px;background:var(--border);
   }
   .p-mobile-prog i{display:block;height:100%;background:var(--accent);width:36%}
 }

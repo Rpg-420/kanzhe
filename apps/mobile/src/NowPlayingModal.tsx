@@ -2352,14 +2352,22 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
    * reports it against a different target; a pageX delta cannot drift, and a
    * plain tap still lands exactly under the finger.
    */
+  // Timeline is drawn from the right in RTL: convert physical (left-based)
+  // positions and rightward finger travel into logical progress.
+  const logicalRatio = (raw: number) => {
+    const clamped = Math.max(0, Math.min(1, raw));
+    return isRTL ? 1 - clamped : clamped;
+  };
+  const logicalDelta = (dx: number, width: number) => (isRTL ? -dx : dx) / width;
+
   const onBarGrant = (event: { nativeEvent: { pageX: number; locationX: number } }) => {
     measureBar();
     const { left, width } = barMetricsRef.current;
     const trackW = Math.max(1, width);
-    const ratio = left !== null && width > 0
+    const raw = left !== null && width > 0
       ? (event.nativeEvent.pageX - left) / trackW
       : event.nativeEvent.locationX / trackW;
-    const startRatio = Math.max(0, Math.min(1, ratio));
+    const startRatio = logicalRatio(raw);
     dragOriginRef.current = { startPageX: event.nativeEvent.pageX, startRatio };
     seekToRatio(startRatio, false);
   };
@@ -2367,14 +2375,14 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
     const origin = dragOriginRef.current;
     if (!origin) return;
     const trackW = Math.max(1, barMetricsRef.current.width);
-    seekToRatio(origin.startRatio + (event.nativeEvent.pageX - origin.startPageX) / trackW, false);
+    seekToRatio(origin.startRatio + logicalDelta(event.nativeEvent.pageX - origin.startPageX, trackW), false);
   };
   const onBarRelease = (event: { nativeEvent: { pageX: number } }) => {
     const origin = dragOriginRef.current;
     dragOriginRef.current = null;
     if (!origin) return;
     const trackW = Math.max(1, barMetricsRef.current.width);
-    seekToRatio(origin.startRatio + (event.nativeEvent.pageX - origin.startPageX) / trackW, true);
+    seekToRatio(origin.startRatio + logicalDelta(event.nativeEvent.pageX - origin.startPageX, trackW), true);
   };
   const onBarTerminate = () => {
     dragOriginRef.current = null;
@@ -2501,12 +2509,14 @@ const CarProgress = React.memo(function CarProgress({
     return () => clearTimeout(t);
   }, [visible]);
 
+  // Physical left-to-right coordinate → logical ratio (RTL starts on the right).
   const ratioAt = (pageX: number, locationX: number) => {
     const { left, width } = metricsRef.current;
     const w = Math.max(1, width);
-    const raw = left !== null && width > 0 ? (pageX - left) / w : locationX / w;
-    return Math.max(0, Math.min(1, raw));
+    const raw = Math.max(0, Math.min(1, left !== null && width > 0 ? (pageX - left) / w : locationX / w));
+    return isRTL ? 1 - raw : raw;
   };
+  const dragDelta = (dx: number, width: number) => (isRTL ? -dx : dx) / width;
   const previewAt = (ratio: number) => {
     if (totalMs > 0) setDragMs(Math.round(ratio * totalMs));
   };
@@ -2537,14 +2547,14 @@ const CarProgress = React.memo(function CarProgress({
           const origin = dragOriginRef.current;
           if (!origin) return;
           const w = Math.max(1, metricsRef.current.width);
-          previewAt(Math.max(0, Math.min(1, origin.startRatio + (e.nativeEvent.pageX - origin.startPageX) / w)));
+          previewAt(Math.max(0, Math.min(1, origin.startRatio + dragDelta(e.nativeEvent.pageX - origin.startPageX, w))));
         }}
         onResponderRelease={(e) => {
           const origin = dragOriginRef.current;
           dragOriginRef.current = null;
           if (!origin || totalMs <= 0) { setDragMs(null); return; }
           const w = Math.max(1, metricsRef.current.width);
-          const ratio = Math.max(0, Math.min(1, origin.startRatio + (e.nativeEvent.pageX - origin.startPageX) / w));
+          const ratio = Math.max(0, Math.min(1, origin.startRatio + dragDelta(e.nativeEvent.pageX - origin.startPageX, w)));
           setDragMs(null);
           onSeekTo(Math.round(ratio * totalMs));
         }}
@@ -2555,10 +2565,8 @@ const CarProgress = React.memo(function CarProgress({
         accessibilityState={{ disabled: totalMs <= 0 }}
         accessibilityValue={{ min: 0, max: Math.round(totalMs / 1000), now: Math.round(shownMs / 1000) }}
       >
-        {/* Car timeline follows the elapsed-left / remaining-right labels and
-            the pageX seek math, so it stays physically left-to-right even in
-            RTL: row-reverse under native RTL reverses the mirrored `row`.
-            (Absolute `left` would be mirrored by the modal's rtl direction.) */}
+        {/* Explicit physical anchor: RTL fills from the right edge leftward,
+            matching the elapsed-on-right labels and the inverted seek math. */}
         <View
           pointerEvents="none"
           style={{
@@ -2567,20 +2575,26 @@ const CarProgress = React.memo(function CarProgress({
             borderRadius: 3,
             overflow: 'hidden',
             backgroundColor: trackColor,
-            flexDirection: isRTL ? 'row-reverse' : 'row',
+            position: 'relative',
           }}
         >
           <View
-            style={{
-              height: '100%',
-              borderRadius: 3,
-              backgroundColor: accent,
-              width: `${progress * 100}%`,
-            }}
+            style={[
+              {
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                height: '100%',
+                borderRadius: 3,
+                backgroundColor: accent,
+                width: `${progress * 100}%`,
+              },
+              isRTL ? { right: 0 } : { left: 0 },
+            ]}
           />
         </View>
       </View>
-      <View style={[styles.carProgressTimes, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
+      <View style={[styles.carProgressTimes, { flexDirection: 'row' }]}>
         <Text style={styles.carTimeText}>{formatDuration(Math.floor(shownMs / 1000), lang)}</Text>
         <Text style={styles.carTimeText}>−{formatDuration(Math.ceil(remainingMs / 1000), lang)}</Text>
       </View>

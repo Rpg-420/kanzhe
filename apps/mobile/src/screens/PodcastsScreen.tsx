@@ -35,7 +35,7 @@ import {
   ScreenHead,
   SecRow,
 } from '../ui/proto';
-import { FONT, GUTTER, SPACE, safeBottomInset, safeTopInset } from '../ui/tokens';
+import { FONT, GUTTER, SPACE, safeTopInset } from '../ui/tokens';
 
 /**
  * The API (`apps/api/src/podcasts.ts`) speaks `episodeCount` / `streamUrl` /
@@ -637,7 +637,7 @@ const createStyles = (theme: Theme) => StyleSheet.create({
   scroll: { flex: 1, backgroundColor: theme.bg },
   // The mini player floats above the list; reserve its height so the last
   // row is not hidden underneath it.
-  content: { paddingHorizontal: GUTTER, paddingTop: safeTopInset(SPACE.sm), paddingBottom: safeBottomInset(148), gap: 14 },
+  content: { paddingHorizontal: GUTTER, paddingTop: safeTopInset(SPACE.sm), paddingBottom: SPACE.xxl, gap: 14 },
   skeletonTop: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 15 },
   podFeature: {
     gap: 11,

@@ -92,13 +92,17 @@ export function WaveformSeekBar({ trackId, max, label, height = 30, style }: {
       minHeight: WAVEFORM_MIN_BAR_HEIGHT,
       gap: cssWidth / bins.length > 2 ? 1 : 0,
     });
+    // RTL pages play the strip right-to-left: the first bin sits on the right
+    // and the played bins grow leftward, matching the range input's direction.
+    const rtl = styles?.direction === 'rtl';
     // Two passes: one fill per colour, so a 200-bar strip costs two draw calls
     // instead of 200 state changes.
     for (const played of [false, true]) {
       ctx.fillStyle = played ? accent : muted;
       for (const column of columns) {
         if (column.played !== played) continue;
-        ctx.fillRect(column.x, column.y, column.width, column.height);
+        const x = rtl ? cssWidth - column.x - column.width : column.x;
+        ctx.fillRect(x, column.y, column.width, column.height);
       }
     }
   }, [bins, drawable, height, progress, width]);
@@ -126,7 +130,6 @@ export function WaveformSeekBar({ trackId, max, label, height = 30, style }: {
     return (
       <input
         type="range"
-        dir="ltr"
         min={0}
         max={top}
         value={Math.min(position, top)}
@@ -141,7 +144,6 @@ export function WaveformSeekBar({ trackId, max, label, height = 30, style }: {
     <div className="jm-seek" style={{ ...style, position: 'relative', height }}>
       <canvas
         ref={canvasRef}
-        dir="ltr"
         aria-hidden="true"
         style={{
           position: 'absolute',
@@ -157,7 +159,6 @@ export function WaveformSeekBar({ trackId, max, label, height = 30, style }: {
       />
       <input
         type="range"
-        dir="ltr"
         min={0}
         max={top}
         value={Math.min(position, top)}

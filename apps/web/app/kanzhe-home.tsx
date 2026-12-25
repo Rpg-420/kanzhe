@@ -15,6 +15,7 @@ import { usePlayer, toPlayerTrack, type PlayerTrack } from './player';
 import { offlineQueue, reconcileAudio, savedAudio, type SavedAudio } from './offline-audio';
 import { useLiveRadio } from './components/use-live-radio';
 import { Cover } from './components/kanzhe-cover';
+import { GenreTiles } from './components/GenreTiles';
 import { faDigits, fmtTime, durFa, showToast, totalMinutes } from './components/kanzhe-ui';
 
 interface ApiTrack {
@@ -113,6 +114,7 @@ export default function KanzheHome() {
   const [dailyMix, setDailyMix] = useState<ApiTrack[]>([]);
   const [recent, setRecent] = useState<ApiTrack[]>([]);
   const [playlists, setPlaylists] = useState<DiscoverPlaylist[]>([]);
+  const [topGenres, setTopGenres] = useState<Array<{ genre: string; count: number }>>([]);
   const [artists, setArtists] = useState<ApiArtist[]>([]);
   const [meName, setMeName] = useState('');
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
@@ -147,22 +149,40 @@ export default function KanzheHome() {
     let cancelled = false;
     const safe = <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
     const load = async () => {
-      const [railsRes, tracksRes, plRes] = await Promise.all([
-        safe(api.get<{ weeklyTop?: ApiTrack[]; dailyMix?: ApiTrack[]; featured?: ApiTrack[] }>('/rails')),
-        safe(api.get<{ tracks?: ApiTrack[] }>('/tracks?limit=18')),
-        safe(api.get<{ playlists?: DiscoverPlaylist[] }>('/playlists/discover')),
+      // The genre shelf is secondary: it starts in parallel but never holds up
+      // the first usable paint (the endpoint runs several catalogue aggregates).
+      void safe(api.get<{ topGenres?: Array<{ genre: string; count: number }> }>('/discover/home')).then((genresRes) => {
+        if (cancelled) return;
+        if (genresRes?.ok) setTopGenres(genresRes.data?.topGenres ?? []);
+      });
+      // Reveal the shell as soon as the first shelf lands; the other shelves fill
+      // in as they arrive instead of holding the whole page on the slowest call.
+      const settle = () => { if (!cancelled) setLoading(false); };
+      await Promise.all([
+        safe(api.get<{ weeklyTop?: ApiTrack[]; dailyMix?: ApiTrack[]; featured?: ApiTrack[] }>('/rails'))
+          .then((railsRes) => {
+            if (cancelled || !railsRes?.ok || !railsRes.data) return;
+            setWeekly(railsRes.data.weeklyTop ?? []);
+            setDailyMix(railsRes.data.dailyMix ?? []);
+            setFeatured(railsRes.data.featured ?? []);
+          })
+          .finally(settle),
+        safe(api.get<{ tracks?: ApiTrack[] }>('/tracks?limit=18'))
+          .then((tracksRes) => {
+            if (cancelled) return;
+            setRecent(tracksRes?.ok ? (tracksRes.data?.tracks ?? []) : []);
+          })
+          .finally(settle),
+        safe(api.get<{ playlists?: DiscoverPlaylist[] }>('/playlists/discover'))
+          .then((plRes) => {
+            if (cancelled) return;
+            setPlaylists(plRes?.ok ? (plRes.data?.playlists ?? []) : []);
+          })
+          .finally(settle),
       ]);
       if (cancelled) return;
-      if (railsRes?.ok && railsRes.data) {
-        setWeekly(railsRes.data.weeklyTop ?? []);
-        setDailyMix(railsRes.data.dailyMix ?? []);
-        setFeatured(railsRes.data.featured ?? []);
-      }
-      setRecent(tracksRes?.ok ? (tracksRes.data?.tracks ?? []) : []);
-      setPlaylists(plRes?.ok ? (plRes.data?.playlists ?? []) : []);
       // The first usable screen must not wait on the popular-artists sort: it can
       // take several seconds on the live catalogue, so it fills the shelf after.
-      setLoading(false);
       const artistsRes = await safe(api.get<{ artists?: ApiArtist[] }>('/artists?sort=popular&limit=12'));
       if (cancelled) return;
       if (artistsRes?.ok) setArtists(artistsRes.data?.artists ?? []);
@@ -754,6 +774,22 @@ export default function KanzheHome() {
               </button>
             </div>
           </div>
+        </section>
+      )}
+
+      {/* Genre shelf: real catalogue counts from /discover/home */}
+      {showMusic && topGenres.length > 0 && (
+        <section className="rise" style={{ ['--i' as string]: 3 }} aria-label="مرور بر اساس سبک">
+          <div className="section-head">
+            <div><h2>مرور بر اساس سبک <span className="sub">از هر حال‌وهوا یک گوشه</span></h2></div>
+            <Link href="/archive" className="see-all">همه‌ی سبک‌ها</Link>
+          </div>
+          <GenreTiles
+            items={topGenres.map((g) => ({ name: g.genre, count: g.count }))}
+            hrefFor={(name) => `/archive?genre=${encodeURIComponent(name)}`}
+            ariaLabel="مرور بر اساس سبک"
+            max={10}
+          />
         </section>
       )}
 

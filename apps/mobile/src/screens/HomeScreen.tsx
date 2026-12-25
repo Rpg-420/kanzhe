@@ -16,9 +16,10 @@ import { CoverArt } from '../CoverArt';
 import { EqualizerBars } from '../EqualizerBars';
 import { useAppLang } from '../i18n';
 import { loadRecentHistory, subscribeRecentHistory } from '../recent-history';
+import { fetchCached, peekCache } from '../swr-cache';
 import { useAppTheme } from '../theme';
 import { EmptyState, PressableScale, Skeleton } from '../ui';
-import { FONT, GUTTER, safeBottomInset, safeTopInset } from '../ui/tokens';
+import { FONT, GUTTER, SPACE, safeTopInset } from '../ui/tokens';
 
 interface AlbumCard {
   albumTitle: string;
@@ -55,7 +56,19 @@ interface RadioStationCard {
 
 type HomeFilter = 'all' | 'music' | 'albums' | 'playlists';
 
-/** Horizontal cover rail card — the prototype's `.rail-card` (118px). */
+interface DiscoverHomePayload {
+  trending?: Track[];
+  latest?: Track[];
+  newAlbums?: AlbumCard[];
+  topGenres?: Array<{ genre: string; count: number }>;
+}
+
+const HOME_CACHE_KEY = '/api/v1/discover/home';
+const PLAYLISTS_CACHE_KEY = '/api/v1/playlists/discover';
+const ARTISTS_CACHE_KEY = '/api/v1/artists?limit=12&sort=popular';
+const RADIO_CACHE_KEY = '/api/v1/radio/stations';
+
+/** Horizontal cover rail card - the prototype's `.rail-card` (118px). */
 const RAIL_W = 118;
 const ARTIST_W = 74;
 
@@ -142,14 +155,21 @@ export function HomeScreen({
   const stylesT = useMemo(() => createStyles(), []);
   const [quickGridW, setQuickGridW] = useState(0);
   const quickTileW = quickGridW > 0 ? Math.floor((quickGridW - 8) / 2) : undefined;
-  const [trending, setTrending] = useState<Track[]>([]);
-  const [latestTracks, setLatestTracks] = useState<Track[]>([]);
+  // Seed from the last answer so returning to the tab paints the shelves at once.
+  const [trending, setTrending] = useState<Track[]>(() => peekCache<DiscoverHomePayload>(HOME_CACHE_KEY)?.trending ?? []);
+  const [latestTracks, setLatestTracks] = useState<Track[]>(() => peekCache<DiscoverHomePayload>(HOME_CACHE_KEY)?.latest ?? []);
   const [continueRails, setContinueRails] = useState<Track[]>([]);
   const [forYou, setForYou] = useState<Track[]>([]);
-  const [newAlbums, setNewAlbums] = useState<AlbumCard[]>([]);
-  const [smartPlaylists, setSmartPlaylists] = useState<SmartPlaylistCard[]>([]);
-  const [artists, setArtists] = useState<HomeArtistCard[]>([]);
-  const [radioStations, setRadioStations] = useState<RadioStationCard[]>([]);
+  const [newAlbums, setNewAlbums] = useState<AlbumCard[]>(() => peekCache<DiscoverHomePayload>(HOME_CACHE_KEY)?.newAlbums ?? []);
+  const [smartPlaylists, setSmartPlaylists] = useState<SmartPlaylistCard[]>(
+    () => peekCache<{ playlists?: SmartPlaylistCard[] }>(PLAYLISTS_CACHE_KEY)?.playlists ?? [],
+  );
+  const [artists, setArtists] = useState<HomeArtistCard[]>(
+    () => peekCache<{ artists?: HomeArtistCard[] }>(ARTISTS_CACHE_KEY)?.artists ?? [],
+  );
+  const [radioStations, setRadioStations] = useState<RadioStationCard[]>(
+    () => peekCache<{ stations?: RadioStationCard[] }>(RADIO_CACHE_KEY)?.stations ?? [],
+  );
   const [filter, setFilter] = useState<HomeFilter>('all');
 
   useEffect(() => {
@@ -185,36 +205,27 @@ export function HomeScreen({
     return subscribeRecentHistory(() => { void loadRecentHistory().then(setRecentHistory); });
   }, []);
 
-  async function loadHomeShelves() {
-    const bust = `ts=${Date.now()}`;
+  async function loadHomeShelves(force = false) {
     await Promise.all([
-      fetch(apiUrl(`/api/v1/discover/home?${bust}`), { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { trending?: Track[]; latest?: Track[]; newAlbums?: AlbumCard[] } | null) => {
+      fetchCached<DiscoverHomePayload>(HOME_CACHE_KEY, apiUrl('/api/v1/discover/home'), { force })
+        .then((d) => {
           if (!d) return;
           if (d.trending?.length) setTrending(d.trending);
           if (Array.isArray(d.latest)) setLatestTracks(d.latest);
           if (d.newAlbums?.length) setNewAlbums(d.newAlbums);
-        })
-        .catch(() => { }),
-      fetch(apiUrl(`/api/v1/playlists/discover?${bust}`), { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { playlists?: SmartPlaylistCard[] } | null) => {
+        }),
+      fetchCached<{ playlists?: SmartPlaylistCard[] }>(PLAYLISTS_CACHE_KEY, apiUrl('/api/v1/playlists/discover'), { force })
+        .then((d) => {
           if (Array.isArray(d?.playlists)) setSmartPlaylists(d.playlists);
-        })
-        .catch(() => { }),
-      fetch(apiUrl(`/api/v1/artists?limit=12&sort=popular&${bust}`), { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { artists?: HomeArtistCard[] } | null) => {
+        }),
+      fetchCached<{ artists?: HomeArtistCard[] }>(ARTISTS_CACHE_KEY, apiUrl('/api/v1/artists?limit=12&sort=popular'), { force })
+        .then((d) => {
           if (Array.isArray(d?.artists)) setArtists(d.artists);
-        })
-        .catch(() => { }),
-      fetch(apiUrl(`/api/v1/radio/stations?${bust}`), { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: { stations?: RadioStationCard[] } | null) => {
+        }),
+      fetchCached<{ stations?: RadioStationCard[] }>(RADIO_CACHE_KEY, apiUrl('/api/v1/radio/stations'), { force })
+        .then((d) => {
           if (Array.isArray(d?.stations)) setRadioStations(d.stations);
-        })
-        .catch(() => { }),
+        }),
     ]);
   }
 
@@ -225,7 +236,7 @@ export function HomeScreen({
     const before = new Set(tracksRef.current.map((t) => t.id));
     const startedAt = new Date();
     try {
-      const [refreshed] = await Promise.all([onRefresh?.(), loadHomeShelves()]);
+      const [refreshed] = await Promise.all([onRefresh?.(), loadHomeShelves(true)]);
       if (refreshed === false) {
         setRefreshFailed(true);
         setRefreshNote(m.refreshCatalogFailed);
@@ -845,7 +856,7 @@ const createStyles = () => StyleSheet.create({
   content: {
     paddingHorizontal: GUTTER,
     paddingTop: safeTopInset(4),
-    paddingBottom: safeBottomInset(148),
+    paddingBottom: SPACE.xxl,
     gap: 14,
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },

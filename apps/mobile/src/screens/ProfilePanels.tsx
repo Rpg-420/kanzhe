@@ -29,7 +29,7 @@ import { apiUrl } from '../config';
 import { inputTextStyle, useAppLang } from '../i18n';
 import { normalizePersian } from '../persian';
 import { useAppTheme } from '../theme';
-import { FONT, GUTTER, SPACE, safeBottomInset, safeTopInset } from '../ui/tokens';
+import { FONT, GUTTER, SPACE, safeTopInset } from '../ui/tokens';
 import {
   ActionBtn,
   CardBox,
@@ -199,7 +199,7 @@ function PanelScroll({ children }: { children: React.ReactNode }) {
       contentContainerStyle={{
         paddingHorizontal: GUTTER,
         paddingTop: safeTopInset(SPACE.sm),
-        paddingBottom: safeBottomInset(148),
+        paddingBottom: SPACE.xxl,
         gap: 12,
       }}
       showsVerticalScrollIndicator={false}

@@ -14,8 +14,10 @@ import { Ionicons } from '../ui/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Track } from '@kanzhe/core';
 import { absoluteUrl, apiUrl } from '../config';
-import { ambientForTrack, useAppTheme, type Theme } from '../theme';
+import { useAppTheme, type Theme } from '../theme';
+import { genreLabel, genreVibe, genreVisual } from '../genres';
 import { inputTextStyle, useAppLang } from '../i18n';
+import { fetchCached, peekCache } from '../swr-cache';
 import { EmptyState } from '../ui';
 import {
   ActionBtn,
@@ -26,7 +28,7 @@ import {
   SecRow,
   RoundBtn,
 } from '../ui/proto';
-import { FONT, GUTTER, SPACE, safeBottomInset, safeTopInset } from '../ui/tokens';
+import { FONT, GUTTER, SPACE, safeTopInset } from '../ui/tokens';
 import { authHeader } from '../api';
 
 interface DiscoverItem {
@@ -63,38 +65,6 @@ export interface ExploreScreenProps {
   onTrackImported?: () => void;
 }
 
-/** Genre names arrive in English from the API; the UI is Persian. */
-const GENRE_FA: Record<string, string> = {
-  pop: 'پاپ',
-  'hip-hop/rap': 'رپ و هیپ‌هاپ',
-  rap: 'رپ',
-  'hip hop': 'هیپ‌هاپ',
-  electronic: 'الکترونیک',
-  house: 'هاوس',
-  trap: 'ترپ',
-  dubstep: 'دابستپ',
-  rock: 'راک',
-  'r&b/soul': 'آر‌اند‌بی',
-  classical: 'کلاسیک',
-  jazz: 'جَز',
-  folk: 'فولک',
-  traditional: 'سنتی',
-  world: 'جهانی',
-  soundtrack: 'موسیقی متن',
-  alternative: 'آلترناتیو',
-  indie: 'ایندی',
-  metal: 'متال',
-  reggae: 'رگه',
-  blues: 'بلوز',
-  country: 'کانتری',
-  latin: 'لاتین',
-  punk: 'پانک',
-  ambient: 'امبینت',
-  dance: 'دنس',
-};
-const genreLabel = (genre: string, lang: string): string =>
-  lang === 'fa' ? (GENRE_FA[genre.trim().toLowerCase()] ?? genre) : genre;
-
 /** Used when /discover/home has not answered yet so the grid never appears empty. */
 const FALLBACK_GENRES: Array<{ genre: string; count: number }> = [
   { genre: 'pop', count: 0 },
@@ -127,7 +97,9 @@ export function ExploreScreen({
   const { theme } = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const searchRef = useRef<TextInput>(null);
-  const [genres, setGenres] = useState<Array<{ genre: string; count: number }>>([]);
+  const [genres, setGenres] = useState<Array<{ genre: string; count: number }>>(
+    () => peekCache<{ topGenres?: Array<{ genre: string; count: number }> }>('/api/v1/discover/home')?.topGenres ?? [],
+  );
   const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
   const [genreTracks, setGenreTracks] = useState<Track[]>([]);
   const [aiPrompt, setAiPrompt] = useState('');
@@ -148,12 +120,12 @@ export function ExploreScreen({
 
   useEffect(() => {
     let active = true;
-    void fetch(apiUrl('/api/v1/discover/home'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { topGenres?: Array<{ genre: string; count: number }> } | null) => {
+    // Shared cache with HomeScreen: the genre shelf paints immediately on a
+    // return visit while the fresh copy revalidates in the background.
+    void fetchCached<{ topGenres?: Array<{ genre: string; count: number }> }>('/api/v1/discover/home', apiUrl('/api/v1/discover/home'))
+      .then((d) => {
         if (active && d?.topGenres?.length) setGenres(d.topGenres);
-      })
-      .catch(() => {});
+      });
     return () => { active = false; };
   }, []);
 
@@ -641,8 +613,10 @@ export function ExploreScreen({
             <View style={styles.stackSm}>
               <SecRow title={m.browseByGenre} />
               <View style={styles.genreGrid}>
-                {genreList.slice(0, 6).map((g) => {
+                {genreList.slice(0, 6).map((g, index) => {
                   const active = selectedGenre === g.genre;
+                  const visual = genreVisual(g.genre, index, theme.mode);
+                  const sub = g.count > 0 ? `${num(g.count)} ${m.tracksUnit}` : genreVibe(g.genre, lang);
                   return (
                     <Pressable
                       key={g.genre}
@@ -650,18 +624,85 @@ export function ExploreScreen({
                       accessibilityRole="button"
                       accessibilityState={{ selected: active }}
                       accessibilityLabel={genreLabel(g.genre, lang)}
-                      style={({ pressed }) => [styles.genreTileWrap, { opacity: pressed ? 0.85 : 1 }]}
+                      style={({ pressed }) => [
+                        styles.genreTileWrap,
+                        { opacity: pressed ? 0.86 : 1, transform: [{ scale: pressed ? 0.985 : 1 }] },
+                      ]}
                     >
-                      <LinearGradient
-                        colors={[ambientForTrack(g.genre), theme.bg]}
-                        start={{ x: 0, y: 0 }}
-                        end={{ x: 1, y: 1 }}
-                        style={[styles.genreTile, active && { borderColor: theme.accent, borderWidth: 1.5 }]}
+                      <View
+                        style={[
+                          styles.genreTile,
+                          {
+                            backgroundColor: active
+                              ? visual.accentSoft
+                              : theme.mode === 'light'
+                                ? theme.card
+                                : theme.surfaceElevated,
+                            borderColor: active ? visual.accent : theme.border,
+                          },
+                        ]}
                       >
-                        <Text style={styles.genreTileText} numberOfLines={1}>
-                          {genreLabel(g.genre, lang)}
-                        </Text>
-                      </LinearGradient>
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.genreGlow,
+                            { backgroundColor: visual.accentSoft },
+                            isRTL ? { left: -26 } : { right: -26 },
+                          ]}
+                        />
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.genreWatermark,
+                            isRTL ? { left: -6 } : { right: -6 },
+                          ]}
+                        >
+                          <Ionicons name={visual.icon} size={64} color={visual.accent} />
+                        </View>
+                        <View style={styles.genreTop}>
+                          <View
+                            style={[
+                              styles.genreIconBadge,
+                              {
+                                backgroundColor: visual.accentSoft,
+                                borderColor: active ? visual.accent : 'transparent',
+                              },
+                            ]}
+                          >
+                            <Ionicons name={visual.icon} size={18} color={visual.accentText} />
+                          </View>
+                          {active ? (
+                            <View style={[styles.genreCheck, { backgroundColor: visual.accent }]}>
+                              <Ionicons name="checkmark" size={12} color={visual.onAccent} />
+                            </View>
+                          ) : null}
+                        </View>
+                        <View style={styles.genreMeta}>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.genreTileText,
+                              { color: theme.fg, textAlign: isRTL ? 'right' : 'left' },
+                            ]}
+                          >
+                            {genreLabel(g.genre, lang)}
+                          </Text>
+                          {sub ? (
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.genreTileSub,
+                                {
+                                  color: active ? visual.accentText : theme.muted,
+                                  textAlign: isRTL ? 'right' : 'left',
+                                },
+                              ]}
+                            >
+                              {sub}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
                     </Pressable>
                   );
                 })}
@@ -808,7 +849,7 @@ const createStyles = (theme: Theme) => StyleSheet.create({
   content: {
     paddingHorizontal: GUTTER,
     paddingTop: safeTopInset(SPACE.sm),
-    paddingBottom: safeBottomInset(148),
+    paddingBottom: SPACE.xxl,
     gap: 14,
   },
   seg: {
@@ -880,23 +921,59 @@ const createStyles = (theme: Theme) => StyleSheet.create({
     fontSize: 12,
   },
   section: { gap: 4 },
-  genreGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  genreTileWrap: { width: '48.6%' },
+  genreGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingTop: 2 },
+  genreTileWrap: { width: '48.4%' },
   genreTile: {
-    minHeight: 64,
-    borderRadius: 13,
+    minHeight: 104,
+    borderRadius: 17,
     borderWidth: 1,
-    borderColor: theme.border,
-    paddingHorizontal: 12,
-    paddingBottom: 11,
-    justifyContent: 'flex-end',
+    padding: 12,
+    justifyContent: 'space-between',
     overflow: 'hidden',
   },
-  genreTileText: {
-    color: theme.onOverlay,
-    fontFamily: FONT.black,
-    fontSize: 12.5,
-    textAlign: 'left',
+  genreGlow: {
+    position: 'absolute',
+    top: -28,
+    width: 92,
+    height: 92,
+    borderRadius: 999,
   },
-  fallbackTitle: { color: theme.fg, fontFamily: FONT.semi, fontSize: 13, textAlign: 'left' },
+  genreWatermark: {
+    position: 'absolute',
+    bottom: -12,
+    opacity: 0.14,
+  },
+  genreTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+  },
+  genreIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  genreCheck: {
+    width: 22,
+    height: 22,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  genreMeta: { gap: 1 },
+  genreTileText: {
+    color: theme.fg,
+    fontFamily: FONT.black,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  genreTileSub: {
+    fontFamily: FONT.regular,
+    fontSize: 10.5,
+    lineHeight: 15,
+  },
+  fallbackTitle: { color: theme.fg, fontFamily: FONT.semi, fontSize: 13 },
 });

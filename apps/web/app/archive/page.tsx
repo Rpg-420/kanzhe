@@ -10,6 +10,7 @@ import { usePlayer } from '../player';
 import { useResource } from '../use-resource';
 import { ResourceMessage } from '../resource-state';
 import { EqualizerBars, IconList, IconPlay } from '../components/Icons';
+import { GenreTiles } from '../components/GenreTiles';
 
 interface ArchiveResponse {
   tracks: Track[];
@@ -113,21 +114,14 @@ export default function ArchivePage() {
         </div>
 
         {facets && facets.genres.length > 0 && (
-          <div style={{ marginBottom: 10 }}>
-            <div className="jm-section-count" style={{ marginBottom: 6 }}>{tr('archiveGenres')}</div>
-            <div className="jm-chips jm-filter-rail" role="group" aria-label={tr('archiveGenres')} tabIndex={0}>
-              {facets.genres.map((g) => (
-                <button
-                  key={g.name}
-                  type="button"
-                  onClick={() => setGenre(genre === g.name ? '' : g.name)}
-                  aria-pressed={genre === g.name}
-                  className="jm-chip"
-                >
-                  {g.name} <span className="jm-section-count">{num(g.count)}</span>
-                </button>
-              ))}
-            </div>
+          <div style={{ marginBottom: 14 }}>
+            <div className="jm-section-count" style={{ marginBottom: 8 }}>{tr('archiveGenres')}</div>
+            <GenreTiles
+              items={facets.genres}
+              active={genre}
+              onSelect={(name) => setGenre(genre === name ? '' : name)}
+              ariaLabel={tr('archiveGenres')}
+            />
           </div>
         )}
 

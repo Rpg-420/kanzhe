@@ -29,7 +29,7 @@ import {
   SetRow,
   protoText,
 } from '../ui/proto';
-import { FONT, GUTTER, SPACE, safeBottomInset, safeTopInset } from '../ui/tokens';
+import { FONT, GUTTER, SPACE, safeTopInset } from '../ui/tokens';
 import type { Profile, RoomSummary } from '../types';
 import { authHeader } from '../api';
 import { listDirectDownloads } from '../direct-downloads';
@@ -988,7 +988,7 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: GUTTER,
     paddingTop: safeTopInset(SPACE.sm),
-    paddingBottom: safeBottomInset(148),
+    paddingBottom: SPACE.xxl,
     gap: 12,
   },
   hero: {

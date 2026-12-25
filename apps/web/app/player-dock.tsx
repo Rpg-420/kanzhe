@@ -47,10 +47,16 @@ function SeekRow({ duration, onSeek }: { duration: number; onSeek: (seconds: num
   const [drag, setDrag] = useState<number | null>(null);
   const [hover, setHover] = useState<number | null>(null);
 
+  // In RTL the rail starts at the right edge, so physical pointer positions and
+  // arrow keys are mirrored relative to the page direction.
+  const rtl = () => typeof document !== 'undefined'
+    && getComputedStyle(document.documentElement).direction === 'rtl';
+
   const ratioAt = (clientX: number): number => {
     const rect = barRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return 0;
-    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const raw = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return rtl() ? 1 - raw : raw;
   };
 
   const currentRatio = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
@@ -93,8 +99,11 @@ function SeekRow({ duration, onSeek }: { duration: number; onSeek: (seconds: num
         onPointerLeave={() => { if (drag === null) setHover(null); }}
         onKeyDown={(e) => {
           if (duration <= 0) return;
-          if (e.key === 'ArrowLeft') { e.preventDefault(); onSeek(Math.max(0, position - 5)); }
-          if (e.key === 'ArrowRight') { e.preventDefault(); onSeek(Math.min(duration, position + 5)); }
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            const forward = (e.key === 'ArrowLeft') === rtl();
+            onSeek(Math.max(0, Math.min(duration, position + (forward ? 5 : -5))));
+          }
         }}
       >
         {hover !== null && duration > 0 && (

@@ -255,14 +255,16 @@ export function NowPlayingBar({
           }}
           style={styles.progressHit}
         >
-          <View
-            style={[
-              styles.progressTrack,
-              { backgroundColor: theme.border, flexDirection: isRTL ? 'row' : 'row-reverse' },
-            ]}
-          >
-            <View style={[styles.progressFill, { backgroundColor: theme.accent, flex: progress }]} />
-            <View style={{ flex: Math.max(0, 1 - progress) }} />
+          <View style={[styles.progressTrack, { backgroundColor: theme.border }]}>
+            {/* Explicit physical anchor: in RTL the fill grows from the right
+                edge toward the left, with no flex rounding jitter. */}
+            <View
+              style={[
+                styles.progressFill,
+                { backgroundColor: theme.accent, width: `${progress * 100}%` },
+                isRTL ? { right: 0 } : { left: 0 },
+              ]}
+            />
           </View>
         </Pressable>
       </LinearGradient>
@@ -325,8 +327,12 @@ const styles = StyleSheet.create({
   progressTrack: {
     height: 3,
     overflow: 'hidden',
+    position: 'relative',
   },
   progressFill: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
     height: 3,
   },
 });

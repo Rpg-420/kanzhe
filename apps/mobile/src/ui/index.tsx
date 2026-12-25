@@ -411,9 +411,21 @@ export function Rail({ children, gap = SPACE.md }: { children: React.ReactNode; 
 /** A labelled slider-less progress line (player, downloads). */
 export function ProgressBar({ value, height = 4, color }: { value: number; height?: number; color?: string }) {
   const { theme } = useAppTheme();
+  const { isRTL } = useAppLang();
   return (
-    <View style={{ height, borderRadius: height, backgroundColor: theme.surfaceElevated, overflow: 'hidden' }}>
-      <View style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%`, height, borderRadius: height, backgroundColor: color ?? theme.accent }} />
+    <View style={{ height, borderRadius: height, backgroundColor: theme.surfaceElevated, overflow: 'hidden', position: 'relative' }}>
+      <View
+        style={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          width: `${Math.max(0, Math.min(1, value)) * 100}%`,
+          height,
+          borderRadius: height,
+          backgroundColor: color ?? theme.accent,
+          ...(isRTL ? { right: 0 } : { left: 0 }),
+        }}
+      />
     </View>
   );
 }
