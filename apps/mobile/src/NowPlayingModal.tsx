@@ -1808,10 +1808,10 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
     borderColor: theme.accent,
   },
   dragPillText: { fontSize: 10.5, color: theme.accentText, fontVariant: ['tabular-nums'] },
-  waveformHit: { height: 48, justifyContent: 'center', direction: 'ltr' },
+  waveformHit: { height: 48, justifyContent: 'center' },
   waveformBars: { alignItems: 'center', gap: 2, height: 40 },
   waveBar: { flex: 1, borderRadius: 2, minWidth: 2 },
-  timesRow: { alignItems: 'center', justifyContent: 'space-between', direction: 'ltr', paddingHorizontal: 2 },
+  timesRow: { alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2 },
   timeText: { fontSize: 11, color: theme.muted, fontVariant: ['tabular-nums'], fontFamily: FONT.medium },
   timeTextActive: { color: theme.accentText, fontFamily: FONT.bold },
   sleepBadge: { ...typeStyle(TYPE.micro), color: theme.accentText },
@@ -2429,9 +2429,12 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
           now: Math.round(shownMs / 1000),
         }}
       >
-        {/* Native RTL mirrors `row`, so `row-reverse` is what keeps the
-            timeline and the touch math both running physically left to right. */}
-        <View pointerEvents="none" style={[styles.waveformBars, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
+        {/* Plain `row` starts at the inline start edge: on the right in RTL, on
+            the left in LTR. The first bar is always the start of the track and
+            the filled prefix grows from that same edge the seek math measures
+            from, so the colour follows the finger. `direction` styles are
+            ignored on Android, so ordering rides the native layout direction. */}
+        <View pointerEvents="none" style={[styles.waveformBars, { flexDirection: 'row' }]}>
           {heights.map((h, i) => (
             <View
               key={i}
@@ -2446,7 +2449,9 @@ const PlaybackProgress = React.memo(function PlaybackProgress({
           ))}
         </View>
       </View>
-      <View style={[styles.timesRow, { flexDirection: isRTL ? 'row-reverse' : 'row' }]}>
+      {/* Elapsed sits at the inline start (right in RTL, under the start of
+          the timeline); remaining sits at the end. */}
+      <View style={[styles.timesRow, { flexDirection: 'row' }]}>
         <Text style={[styles.timeText, dragMs !== null && styles.timeTextActive]}>
           {formatDuration(Math.floor(shownMs / 1000), lang)}
         </Text>
@@ -2589,7 +2594,7 @@ const CarProgress = React.memo(function CarProgress({
                 backgroundColor: accent,
                 width: `${progress * 100}%`,
               },
-              isRTL ? { right: 0 } : { left: 0 },
+              { start: 0 },
             ]}
           />
         </View>

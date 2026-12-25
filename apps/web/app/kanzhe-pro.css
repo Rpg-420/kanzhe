@@ -1507,6 +1507,10 @@ html[data-theme="light"]{--shadow-card:0 12px 28px rgba(50,36,28,.14)}
   pointer-events:none;opacity:0;transition:opacity .1s ease;white-space:nowrap;z-index:5;
 }
 .p-bar:hover .p-hover-tip,.p-bar.dragging .p-hover-tip{opacity:1}
+/* RTL rail starts at the right edge: centre the knob and tip on their logical inset. */
+[dir='rtl'] .p-thumb{transform:translate(50%,-50%) scale(0)}
+[dir='rtl'] .p-bar:hover .p-thumb,[dir='rtl'] .p-bar.dragging .p-thumb{transform:translate(50%,-50%) scale(1)}
+[dir='rtl'] .p-hover-tip{transform:translateX(50%)}
 
 /* End utility cluster */
 .p-end{display:flex;align-items:center;justify-content:flex-end;gap:4px}

@@ -262,7 +262,7 @@ export function NowPlayingBar({
               style={[
                 styles.progressFill,
                 { backgroundColor: theme.accent, width: `${progress * 100}%` },
-                isRTL ? { right: 0 } : { left: 0 },
+                { start: 0 },
               ]}
             />
           </View>
