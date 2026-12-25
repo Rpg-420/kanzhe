@@ -128,6 +128,53 @@ export default function ConfigPage() {
   const [authSaving, setAuthSaving] = useState(false);
   const [authFeedback, setAuthFeedback] = useState('');
 
+  // Mail (SMTP) — server: /api/v1/admin/config/mail
+  const mailRes = useResource<{
+    mail?: { host: string; port: number; user: string; from: string; secure: boolean; hasPassword: boolean; configured: boolean };
+  }>(allowed ? '/admin/config/mail' : null);
+  const [mailHost, setMailHost] = useState<string | null>(null);
+  const [mailPort, setMailPort] = useState<string | null>(null);
+  const [mailUser, setMailUser] = useState<string | null>(null);
+  const [mailPass, setMailPass] = useState('');
+  const [mailFrom, setMailFrom] = useState<string | null>(null);
+  const [mailSecure, setMailSecure] = useState<boolean | null>(null);
+  const [mailTestTo, setMailTestTo] = useState('');
+  const [mailSaving, setMailSaving] = useState(false);
+  const [mailFeedback, setMailFeedback] = useState('');
+
+  async function saveMailSettings() {
+    setMailSaving(true);
+    setMailFeedback('');
+    const body: Record<string, unknown> = {};
+    if (mailHost !== null) body.host = mailHost;
+    if (mailPort !== null) body.port = Number(mailPort);
+    if (mailUser !== null) body.user = mailUser;
+    if (mailPass.trim()) body.pass = mailPass.trim();
+    if (mailFrom !== null) body.from = mailFrom;
+    if (mailSecure !== null) body.secure = mailSecure;
+    const out = await adminRequest<{ mail?: unknown }>('/admin/config/mail', { method: 'PUT', body });
+    setMailSaving(false);
+    if (out.ok) {
+      setMailFeedback('تنظیمات ایمیل ذخیره شد.');
+      setMailPass('');
+      mailRes.retry();
+    } else {
+      setMailFeedback(out.error ?? tr('error'));
+    }
+  }
+
+  async function sendMailTest() {
+    if (!mailTestTo.trim()) { setMailFeedback('ایمیل گیرنده تست را وارد کنید.'); return; }
+    setMailSaving(true);
+    setMailFeedback('');
+    const out = await adminRequest<{ ok?: boolean; messageId?: string }>('/admin/config/mail/test', {
+      method: 'POST',
+      body: { to: mailTestTo.trim() },
+    });
+    setMailSaving(false);
+    setMailFeedback(out.ok ? 'ایمیل تست ارسال شد؛ صندوق گیرنده را چک کنید.' : (out.error ?? tr('error')));
+  }
+
   async function saveAuthSettings() {
     setAuthSaving(true);
     setAuthFeedback('');
@@ -688,6 +735,72 @@ export default function ConfigPage() {
                 {mobSaving ? tr('loading') : tr('adminConfigSaveMobile')}
               </button>
               {mobFeedback && <span role="status" style={{ color: 'var(--accent)', fontSize: 13 }}>{mobFeedback}</span>}
+            </div>
+          )}
+        </div>
+      </AdminSection>
+      <AdminSection title="ایمیل (SMTP)">
+        <p style={{ ...muted, marginTop: 0 }}>
+          ارسال ایمیل تایید حساب، کد بازیابی رمز و پیام‌های پشتیبانی از طریق سرور میل خودمان (mail.kanzhe.ir).
+        </p>
+        <ResourceMessage status={mailRes.status} error={mailRes.error} retry={mailRes.retry} />
+        <div style={{ display: 'grid', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 10 }}>
+            <input
+              type="text" dir="ltr" style={input} disabled={!writable}
+              value={mailHost ?? mailRes.data?.mail?.host ?? ''}
+              onChange={(e) => setMailHost(e.target.value)}
+              placeholder="mail.kanzhe.ir" aria-label="SMTP host"
+            />
+            <input
+              type="number" style={input} disabled={!writable}
+              value={mailPort ?? String(mailRes.data?.mail?.port ?? 587)}
+              onChange={(e) => setMailPort(e.target.value)}
+              placeholder="587" aria-label="SMTP port"
+            />
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <input
+              type="text" dir="ltr" style={input} disabled={!writable}
+              value={mailUser ?? mailRes.data?.mail?.user ?? ''}
+              onChange={(e) => setMailUser(e.target.value)}
+              placeholder="noreply@kanzhe.ir" aria-label="SMTP user"
+            />
+            <input
+              type="password" dir="ltr" style={input} disabled={!writable}
+              value={mailPass} onChange={(e) => setMailPass(e.target.value)}
+              placeholder={mailRes.data?.mail?.hasPassword ? '•••••••• (برای تغییر، رمز جدید)' : 'رمز SMTP'}
+              aria-label="SMTP password"
+            />
+          </div>
+          <input
+            type="text" style={input} disabled={!writable}
+            value={mailFrom ?? mailRes.data?.mail?.from ?? ''}
+            onChange={(e) => setMailFrom(e.target.value)}
+            placeholder="کانژه <noreply@kanzhe.ir>" aria-label="فرستنده پیش‌فرض"
+          />
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+            <input
+              type="checkbox" disabled={!writable}
+              checked={mailSecure ?? Boolean(mailRes.data?.mail?.secure)}
+              onChange={(e) => setMailSecure(e.target.checked)}
+            />
+            اتصال رمزنگاری‌شده مستقیم (SMTPS روی ۴۶۵)
+          </label>
+          {writable && (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button style={btn} disabled={mailSaving} onClick={() => void saveMailSettings()}>
+                {mailSaving ? tr('loading') : 'ذخیره ایمیل'}
+              </button>
+              <input
+                type="email" dir="ltr" style={{ ...input, maxWidth: 260 }}
+                value={mailTestTo} onChange={(e) => setMailTestTo(e.target.value)}
+                placeholder="test@example.com" aria-label="ایمیل تست"
+              />
+              <button style={btnGhost} disabled={mailSaving} onClick={() => void sendMailTest()}>
+                ارسال ایمیل تست
+              </button>
+              {mailFeedback && <span role="status" style={{ color: 'var(--accent)', fontSize: 13 }}>{mailFeedback}</span>}
             </div>
           )}
         </div>

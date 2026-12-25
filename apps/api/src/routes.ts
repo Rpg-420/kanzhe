@@ -6,6 +6,7 @@ import { hotUrlForObject } from './storage/serve';
 import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions, revokeApiKeys } from './auth';
 import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT , why } from './lib';
 import { normalizeFa, buildTrackSearchText, foldConsonants, trackSearchArms, wordFoldArm, rankSearchResults } from './lib/search-core';
+import { issueVerificationEmail } from './mail';
 import { normalizePersianName } from './persian-identity';
 import { SOURCES, recordVariant } from './sourcer';
 import { getConfigFlag } from './config';
@@ -234,6 +235,9 @@ export async function registerRoutes(app: FastifyInstance) {
       });
     });
     const { token } = await createSession(user.id);
+    // Verification link goes out in the background when SMTP is configured;
+    // registration must not fail because the mail server is down.
+    void issueVerificationEmail(user.id, user.email, process.env.PUBLIC_ORIGIN || 'https://kanzhe.ir').catch(() => undefined);
     return { token, user };
   });
 

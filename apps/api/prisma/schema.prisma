@@ -66,6 +66,9 @@ model User {
   telegramLinkTokens   TelegramLinkToken[]
   /// One live row per account while a reset is in flight (password-reset.ts).
   passwordResetTokens  PasswordResetToken[]
+  /// Email verification tokens (mail.ts).
+  emailVerifiedAt      DateTime?
+  emailVerifications   EmailVerificationToken[]
   lastfmLink           LastfmLink?
   /**
    * Approvals this admin decided, via Approval.approvedBy (SetNull).
@@ -982,6 +985,18 @@ model PasswordResetToken {
   expiresAt DateTime
   attempts  Int       @default(0)
   createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// One live email-verification link per account (mail.ts); cascade with the user.
+model EmailVerificationToken {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 
   @@index([userId])
 }

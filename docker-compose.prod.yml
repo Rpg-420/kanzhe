@@ -52,6 +52,13 @@ services:
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
       IPPANEL_API_KEY: ${IPPANEL_API_KEY:-}
+      # Self-hosted mail server (mail.kanzhe.ir): verification links, reset codes, support.
+      SMTP_HOST: ${SMTP_HOST:-mail.kanzhe.ir}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-noreply@kanzhe.ir}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      MAIL_FROM: ${MAIL_FROM:-}
       IPPANEL_PATTERN_CODE: ${IPPANEL_PATTERN_CODE:-}
       IPPANEL_FROM_NUMBER: ${IPPANEL_FROM_NUMBER:-}
       TELEGRAM_ALERT_CHAT_ID: ${TELEGRAM_ALERT_CHAT_ID:-}

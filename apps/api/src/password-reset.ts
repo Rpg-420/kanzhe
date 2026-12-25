@@ -23,6 +23,7 @@ import { prisma } from './db';
 import { hashPassword } from './auth';
 import { recordAudit } from './audit';
 import { resolveBotToken, sendTelegramMessage } from './telegram';
+import { getMailSettings, mailConfigured, resetCodeMail, sendMail } from './mail';
 
 /** How long a delivered code stays valid. */
 export const RESET_CODE_TTL_MS = 15 * 60 * 1000;
@@ -136,7 +137,9 @@ export async function registerPasswordResetRoutes(app: FastifyInstance) {
 
     if (user) {
       const chatId = await linkedChatId(user.id);
-      if (chatId) {
+      const mail = await getMailSettings();
+      const mailReady = mailConfigured(mail);
+      if (chatId || mailReady) {
         const code = generateResetCode();
         const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS);
         // One live code per account: asking again invalidates the previous code,
@@ -153,10 +156,20 @@ export async function registerPasswordResetRoutes(app: FastifyInstance) {
         // unknown one.
         const deliver = async () => {
           let delivered = false;
-          try {
-            delivered = await sendTelegramMessage(chatId, resetCodeMessage(code));
-          } catch {
-            delivered = false;
+          if (chatId) {
+            try {
+              delivered = await sendTelegramMessage(chatId, resetCodeMessage(code));
+            } catch {
+              delivered = false;
+            }
+          }
+          if (mailReady) {
+            try {
+              await sendMail({ to: user.email, ...resetCodeMail(code, Math.round(RESET_CODE_TTL_MS / 60000)) });
+              delivered = true;
+            } catch (err) {
+              console.warn('[password-reset] email delivery failed:', (err as Error)?.message ?? err);
+            }
           }
           await recordAudit({
             actorId: user.id,
