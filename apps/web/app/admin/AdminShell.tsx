@@ -378,7 +378,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           {needTwoFactor && (
             <div className="adm-alert" data-tone="warn" role="status">
               <IconShield size={16} />
-              <span style={{ flex: 1 }}>{tr('adminTwoFaWarning')}</span>
+              <span className="adm-alert-text">{tr('adminTwoFaWarning')}</span>
               <Link href="/profile/security" className="adm-btn" data-size="sm">{tr('adminTwoFaLink')}</Link>
             </div>
           )}

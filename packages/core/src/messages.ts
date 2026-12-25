@@ -256,6 +256,9 @@ const fa = {
   // ── profile page ───────────────────────────────────────────────────────
   profileLoginRequired: 'برای پروفایل ابتدا وارد شو.',
   profileTitle: 'پروفایل',
+  badgesTitle: 'نشان‌ها و دستاوردهای شنیداری',
+  badgeUnlocked: 'باز شده',
+  badgesEmpty: 'هنوز نشانی باز نشده؛ با شنیدن بیشتر اولین نشانت را بگیر.',
   familyTitle: 'خانواده، پروفایل‌های این حساب',
   familyDesc:
     'هر عضو خانواده یک پروفایل دارد؛ لایک‌ها و تاریخچهٔ پخش هرکدام جداست. پروفایل پیش‌فرض حذف نمی‌شود.',
@@ -1797,6 +1800,9 @@ const en: Record<MessageKey, string> = {
 
   profileLoginRequired: 'Sign in to see your profile.',
   profileTitle: 'Profile',
+  badgesTitle: 'Listening badges and achievements',
+  badgeUnlocked: 'Unlocked',
+  badgesEmpty: 'No badges unlocked yet. Keep listening to earn your first one.',
   familyTitle: 'Family - profiles on this account',
   familyDesc:
     'Every family member gets a profile with its own likes and play history. The default profile cannot be deleted.',

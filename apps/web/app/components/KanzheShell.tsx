@@ -63,6 +63,9 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
   const [playlists, setPlaylists] = useState<SidePlaylist[]>([]);
   const [follows, setFollows] = useState<FollowedArtist[]>([]);
   const [likedCount, setLikedCount] = useState(0);
+  // Starts false on the server *and* the first client render so the markup
+  // hydrates identically; the mount effect flips it once storage is readable.
+  const [hasToken, setHasToken] = useState(false);
   const [sbFilter, setSbFilter] = useState<'all' | 'playlist' | 'artist'>('all');
   const [compact, setCompact] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
@@ -100,6 +103,7 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
   // ── account, library, likes ───────────────────────────────────────────
   const loadAccount = useCallback(() => {
     const token = storageGet('jm_token');
+    setHasToken(Boolean(token));
     if (!token) {
       setMe(null);
       setLikedCount(0);
@@ -250,6 +254,7 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
     clearPrivateServiceWorkerCaches();
     storageRemove('jm_profile');
     storageRemove('jm_token');
+    setHasToken(false);
     setMe(null);
     setLikedCount(0);
     setFollows([]);
@@ -276,7 +281,6 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
     showToast(`«${title}» ساخته شد`);
   };
 
-  const token = storageGet('jm_token');
   const isActive = (match: string) => (match === '/' ? pathname === '/' : pathname.startsWith(match));
   const navClass = (match: string, active?: boolean) =>
     (active ?? isActive(match)) ? 'nav-item active' : 'nav-item';
@@ -400,7 +404,7 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
                 </span>
                 <span className="liked-text">
                   <b>آهنگ‌های پسندیده‌شده</b>
-                  <span>{token ? `${faDigits(likedCount)} آهنگ` : 'وارد شوید تا ببینید'}</span>
+                  <span>{hasToken ? `${faDigits(likedCount)} آهنگ` : 'وارد شوید تا ببینید'}</span>
                 </span>
               </Link>
             )}
@@ -414,7 +418,7 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
                   </Link>
                 )) : (
                   <span className="pl-text" style={{ padding: '8px 6px', color: 'var(--muted)', fontSize: 12 }}>
-                    {token ? 'هنوز هنرمندی را دنبال نکرده‌ای.' : 'برای دیدن هنرمندان دنبال‌شده وارد شوید.'}
+                    {hasToken ? 'هنوز هنرمندی را دنبال نکرده‌ای.' : 'برای دیدن هنرمندان دنبال‌شده وارد شوید.'}
                   </span>
                 )
               ) : (

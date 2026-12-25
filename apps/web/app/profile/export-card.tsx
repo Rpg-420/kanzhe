@@ -13,8 +13,8 @@
  * offering a download that can only fail.
  */
 import { useState } from 'react';
-import { Button, Card, SectionTitle, mutedText } from '@kanzhe/ui';
 import { API, authHeaders } from '../api';
+import { IconDownload } from '../components/Icons';
 import { useLocale } from '../i18n';
 
 /** Body of a failed response, if it carried a readable reason. */
@@ -74,27 +74,35 @@ export function ExportCard({ signedIn }: { signedIn: boolean }) {
   };
 
   return (
-    <Card>
-      <SectionTitle>{t('exportTitle')}</SectionTitle>
-      <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{t('exportDesc')}</p>
-      <Button
-        onClick={() => void run()}
-        disabled={!signedIn || loading}
-        aria-busy={loading}
-        style={!signedIn ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
-      >
-        {loading ? t('exportBusy') : t('exportAction')}
-      </Button>
-      {!signedIn && <p style={{ ...mutedText, fontSize: 12, marginBottom: 0 }}>{t('exportNeedsLogin')}</p>}
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconDownload size={16} />{t('exportTitle')}</h3>
+      </div>
+      <p className="pf-muted">{t('exportDesc')}</p>
+      {!signedIn ? (
+        <p className="pf-muted">{t('exportNeedsLogin')}</p>
+      ) : (
+        <div>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => void run()}
+            disabled={loading}
+            aria-busy={loading}
+          >
+            {loading ? t('exportBusy') : t('exportAction')}
+          </button>
+        </div>
+      )}
       {message && (
         <p
-          style={{ color: failed ? 'var(--danger-fg)' : 'var(--accent)', fontSize: 13, marginBottom: 0 }}
+          className={failed ? 'pf-note pf-err' : 'pf-note'}
           role="status"
           aria-live="polite"
         >
           {message}
         </p>
       )}
-    </Card>
+    </section>
   );
 }

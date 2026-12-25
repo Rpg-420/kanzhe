@@ -15,8 +15,8 @@
  * exactly why it refused (503 = not configured, 502 = Last.fm rejected us).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Card, SectionTitle, mutedText } from '@kanzhe/ui';
 import { api } from '../api';
+import { IconMusic } from '../components/Icons';
 import { useLocale } from '../i18n';
 
 interface LastfmCounts {
@@ -131,39 +131,45 @@ export function LastfmCard({ signedIn }: { signedIn: boolean }) {
   const linked = Boolean(state?.configured && state.linked);
 
   return (
-    <Card>
-      <SectionTitle>{t('lastfmTitle')}</SectionTitle>
-      <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{t('lastfmDesc')}</p>
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconMusic size={16} />{t('lastfmTitle')}</h3>
+      </div>
+      <p className="pf-muted">{t('lastfmDesc')}</p>
 
-      {!signedIn && <p style={{ ...mutedText, marginBottom: 0 }}>{t('lastfmNeedsLogin')}</p>}
+      {!signedIn && <p className="pf-muted">{t('lastfmNeedsLogin')}</p>}
 
-      {signedIn && status === 'loading' && <p style={{ ...mutedText, marginBottom: 0 }}>{t('loading')}</p>}
+      {signedIn && status === 'loading' && <p className="pf-muted">{t('loading')}</p>}
 
       {signedIn && status === 'error' && (
-        <div>
-          <p style={errorText} role="status" aria-live="polite">{message || t('msgGenericError')}</p>
-          <Button variant="ghost" onClick={() => void load()}>{t('retryAction')}</Button>
+        <div className="pf-stack">
+          <p className="pf-note pf-err" role="status" aria-live="polite">{message || t('msgGenericError')}</p>
+          <div>
+            <button type="button" className="btn-ghost" onClick={() => void load()}>{t('retryAction')}</button>
+          </div>
         </div>
       )}
 
       {/* Configured by the operator or not - nothing the listener can do here. */}
       {signedIn && state && !state.configured && (
-        <p style={{ ...mutedText, marginBottom: 0 }}>{t('lastfmNotConfigured')}</p>
+        <p className="pf-muted">{t('lastfmNotConfigured')}</p>
       )}
 
       {signedIn && state && state.configured && !state.linked && (
-        <div style={{ display: 'grid', gap: 8 }}>
-          <Button onClick={() => void start()} disabled={busy === 'start'}>
-            {busy === 'start' ? t('lastfmConnectBusy') : t('lastfmConnect')}
-          </Button>
+        <div className="pf-stack">
+          <div>
+            <button type="button" className="btn-primary" onClick={() => void start()} disabled={busy === 'start'}>
+              {busy === 'start' ? t('lastfmConnectBusy') : t('lastfmConnect')}
+            </button>
+          </div>
           {awaiting && (
             <>
-              <p style={{ ...mutedText, fontSize: 12, margin: 0 }}>{t('lastfmAuthorizeHint')}</p>
+              <p className="pf-muted">{t('lastfmAuthorizeHint')}</p>
               <form
+                className="pf-form"
                 onSubmit={(e) => { e.preventDefault(); void complete(); }}
-                style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
               >
-                <label style={{ display: 'grid', gap: 4, flex: 1, minWidth: 180, fontSize: 12, color: 'var(--muted)' }}>
+                <label className="pf-field">
                   {t('lastfmTokenLabel')}
                   <input
                     value={token}
@@ -174,9 +180,14 @@ export function LastfmCard({ signedIn }: { signedIn: boolean }) {
                     style={input}
                   />
                 </label>
-                <Button type="submit" disabled={!token.trim() || busy === 'complete'} style={{ alignSelf: 'end' }}>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={!token.trim() || busy === 'complete'}
+                  style={{ alignSelf: 'end' }}
+                >
                   {busy === 'complete' ? t('lastfmCompleteBusy') : t('lastfmComplete')}
-                </Button>
+                </button>
               </form>
             </>
           )}
@@ -184,11 +195,11 @@ export function LastfmCard({ signedIn }: { signedIn: boolean }) {
       )}
 
       {linked && state && (
-        <div style={{ display: 'grid', gap: 8 }}>
+        <div className="pf-stack">
           <p style={{ margin: 0 }}>
             {t('lastfmLinkedAs', { username: state.username ?? t('dash') })}
           </p>
-          <p style={{ ...mutedText, fontSize: 12, margin: 0 }}>
+          <p className="pf-muted">
             {t('lastfmCounts', {
               pending: num(state.counts.pending),
               sent: num(state.counts.sent),
@@ -196,43 +207,38 @@ export function LastfmCard({ signedIn }: { signedIn: boolean }) {
             })}
           </p>
           {state.lastError && (
-            <p style={{ ...errorText, margin: 0 }}>{t('lastfmLastError', { error: state.lastError })}</p>
+            <p className="pf-note pf-err">{t('lastfmLastError', { error: state.lastError })}</p>
           )}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Button
-              variant="ghost"
+          <div className="pf-form-actions">
+            <button
+              type="button"
+              className={state.enabled ? 'btn-ghost liked' : 'btn-ghost'}
               onClick={() => void setEnabled(!state.enabled)}
               aria-pressed={Boolean(state.enabled)}
               disabled={busy === 'toggle'}
-              style={state.enabled ? { color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}
             >
               {state.enabled ? `${t('lastfmScrobbling')} · ${t('enabled')}` : `${t('lastfmScrobbling')} · ${t('disabled')}`}
-            </Button>
-            <Button variant="ghost" onClick={() => void unlink()} disabled={busy === 'unlink'}>
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => void unlink()} disabled={busy === 'unlink'}>
               {t('lastfmDisconnectAction')}
-            </Button>
+            </button>
           </div>
         </div>
       )}
 
       {message && status !== 'error' && (
-        <p style={errorText} role="status" aria-live="polite">{message}</p>
+        <p className="pf-note pf-err" role="status" aria-live="polite">{message}</p>
       )}
       {note && (
-        <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{note}</p>
+        <p className="pf-note" role="status" aria-live="polite">{note}</p>
       )}
-    </Card>
+    </section>
   );
 }
 
 // `t()` is typed by `MessageKey`, so a mistyped key is already a compile error;
 // no runtime list of used keys is needed here.
 
-const errorText: React.CSSProperties = {
-  color: 'var(--danger-fg)',
-  fontSize: 13,
-  margin: '6px 0 0',
-};
 const input: React.CSSProperties = {
   background: 'var(--bg)',
   border: '1px solid var(--border)',

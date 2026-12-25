@@ -4,23 +4,42 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { formatDuration, type Track } from '@kanzhe/core';
-import {
-  Button,
-  Card,
-  PageHeader,
-  SectionTitle,
-  chip,
-  field,
-  listRow,
-  mutedText,
-} from '@kanzhe/ui';
+import { field } from '@kanzhe/ui';
 import Image from 'next/image';
 import { LocaleToggle, useLocale } from '../i18n';
-import { EqualizerBars, IconBell, IconCheck, IconDownload, IconMedal, IconPin, IconPlay, IconStar } from '../components/Icons';
+import {
+  EqualizerBars,
+  IconBell,
+  IconChat,
+  IconCheck,
+  IconClock,
+  IconClose,
+  IconCrown,
+  IconDownload,
+  IconExternal,
+  IconFlame,
+  IconHeadphones,
+  IconHeart,
+  IconLayers,
+  IconList,
+  IconLock,
+  IconMedal,
+  IconMic,
+  IconMoon,
+  IconMusic,
+  IconPin,
+  IconPlay,
+  IconRadio,
+  IconSettings,
+  IconShield,
+  IconStar,
+  IconUser,
+  IconUsers,
+} from '../components/Icons';
 import { usePlayer } from '../player';
 import { api } from '../api';
 import { clearPrivateServiceWorkerCaches } from '../sw-client';
-import { openAuthHome, storageGet, storageRemove, storageSet } from '../storage';
+import { openAuthModal, storageGet, storageRemove, storageSet } from '../storage';
 import { ExportCard } from './export-card';
 import { reconcileAudio, savedAudio, type SavedAudio } from '../offline-audio';
 import { LastfmCard } from './lastfm-card';
@@ -47,6 +66,7 @@ type PlaylistSummary = {
 };
 
 type SectionKey = 'me' | 'playlists' | 'profiles' | 'likes' | 'recent' | 'follows' | 'notifs' | 'badges';
+type ProfileTab = 'library' | 'account';
 type SectionStatus = 'idle' | 'loading' | 'ok' | 'error' | 'unauthorized';
 const IDLE_SECTIONS: Record<SectionKey, SectionStatus> = {
   me: 'idle', playlists: 'idle', profiles: 'idle', likes: 'idle',
@@ -63,41 +83,6 @@ function accountRoleLabel(role: string, locale: 'fa' | 'en'): string {
   };
   return labels[role]?.[locale] ?? role;
 }
-
-const iconBtn: React.CSSProperties = {
-  background: 'transparent',
-  color: 'var(--muted)',
-  border: 'none',
-  cursor: 'pointer',
-  fontSize: 14,
-  minWidth: 44,
-  minHeight: 44,
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: 0,
-};
-
-const miniBtn: React.CSSProperties = {
-  background: 'transparent',
-  color: 'var(--fg)',
-  border: '1px solid var(--border)',
-  borderRadius: 8,
-  padding: '3px 9px',
-  cursor: 'pointer',
-  fontSize: 12,
-  fontFamily: 'inherit',
-  minHeight: 44,
-};
-
-const codeChip: React.CSSProperties = {
-  background: 'var(--bg)',
-  border: '1px dashed var(--accent)',
-  color: 'var(--accent)',
-  borderRadius: 8,
-  padding: '2px 8px',
-  fontSize: 12,
-};
 
 export default function ProfilePage() {
   const { locale, t: tr, num, date } = useLocale();
@@ -130,6 +115,7 @@ export default function ProfilePage() {
   const [tgBusy, setTgBusy] = useState(false);
   const [badges, setBadges] = useState<Array<{ id: string; icon: string; title: string; description: string; unlocked: boolean; progress: number; target: number }>>([]);
   const [pins, setPins] = useState<OfflinePin[]>([]);
+  const [tab, setTab] = useState<ProfileTab>('library');
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -419,518 +405,572 @@ export default function ProfilePage() {
     const start = list[index];
     if (start) player.playTrack(start, list);
   };
-  const libraryLinks = (
+
+  const pageLinks = (
     <span className="jm-page-actions">
       <LocaleToggle />
-      <Link href="/podcasts/offline" className="jm-ctl">{tr('podcastOfflineLink')}</Link>
-      <Link href="/feed" className="jm-ctl">{tr('feedTitle')}</Link>
       {me && <Link href={`/u/${me.id}`} className="jm-ctl">{tr('myPublicProfile')}</Link>}
       {me && <Link href={`/radio/${me.id}`} className="jm-ctl">{tr('myRadio')}</Link>}
+      <Link href="/feed" className="jm-ctl">{tr('feedTitle')}</Link>
+      <Link href="/podcasts/offline" className="jm-ctl">{tr('podcastOfflineLink')}</Link>
       <Link href="/" className="jm-ctl">{tr('backToPlayer')}</Link>
     </span>
   );
-  const header = (title: string) => (
-    <PageHeader
-      title={title}
-      right={libraryLinks}
-    />
+  const pageHead = (
+    <header className="greet-row">
+      <h1>{tr('topNavLibrary')}</h1>
+      {pageLinks}
+    </header>
   );
 
   if (!authReady) {
     return (
-      <main id="main" className="jm-page">
-        {header(tr('profileTitle'))}
-        <div style={{ display: 'grid', gap: 12 }} role="status" aria-live="polite" aria-label={tr('loading')}>
-          <div className="jm-skeleton" style={{ height: 140, borderRadius: 20 }} />
-          <div className="jm-skeleton" style={{ height: 72 }} />
-          <div className="jm-skeleton" style={{ height: 160 }} />
+      <div id="main" className="profile-page" tabIndex={-1}>
+        {pageHead}
+        <div className="profile-page" role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 150, borderRadius: 14 }} />
+          <div className="jm-skeleton" style={{ height: 84, borderRadius: 12 }} />
+          <div className="jm-skeleton" style={{ height: 220, borderRadius: 12 }} />
         </div>
-      </main>
+      </div>
     );
   }
 
   if (!token || signedOut) {
     return (
-      <main id="main" className="jm-page">
-        {header(tr('profileTitle'))}
-        <p style={mutedText}>{tr('profileLoginRequired')}</p>
-        <button
-          type="button"
-          onClick={openAuthHome}
-          style={{ background: 'var(--accent)', color: 'var(--on-accent)', border: 0, borderRadius: 999, padding: '10px 22px', fontWeight: 700, cursor: 'pointer', marginBottom: 18 }}
-        >
-          {tr('login')}
-        </button>
-        {/* The account cards still render signed out - their own copy says what
-            a signed-out visitor sees instead of a button that can only 401. */}
-        <ExportCard signedIn={false} />
-        <LastfmCard signedIn={false} />
-        <Card>
-          <SectionTitle>{tr('tgSectionTitle')}</SectionTitle>
-          <p style={mutedText}>{tr('profileLoginRequired')}</p>
-        </Card>
-      </main>
+      <div id="main" className="profile-page" tabIndex={-1}>
+        {pageHead}
+        <section className="profile-pass-banner">
+          <div>
+            <span className="ph-badge"><IconUser size={11} />{tr('menuAccountName')}</span>
+            <h2 style={{ marginTop: 8 }}>{tr('menuSignIn')}</h2>
+            <p>{tr('profileLoginRequired')}</p>
+          </div>
+          <div className="profile-pass-actions">
+            <button type="button" className="btn-primary" onClick={() => openAuthModal()}>{tr('login')}</button>
+          </div>
+        </section>
+        <div className="pd-grid">
+          <ExportCard signedIn={false} />
+          <LastfmCard signedIn={false} />
+        </div>
+      </div>
     );
   }
 
   const activeName = profiles.find((p) => p.id === activeProfile)?.name;
+  const statValue = (status: SectionStatus, count: number) => (status === 'ok' ? num(count) : '…');
+
+  const renderTracks = (
+    tracks: Track[],
+    status: SectionStatus,
+    emptyText: string,
+    onPlay: (track: Track) => void,
+  ) => (
+    <ul className="jm-list">
+      {tracks.map((track) => {
+        const active = player.current?.id === track.id;
+        return (
+          <li key={track.id} className="jm-row" data-active={active ? 'true' : undefined}>
+            <Image src={track.coverUrl ?? '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
+            <div className="jm-row-main">
+              <span className="jm-row-title">
+                <span>{track.title}</span>
+                {active && <EqualizerBars active={player.state.playing} />}
+              </span>
+              <span className="jm-row-sub">{track.artistName}</span>
+            </div>
+            {track.duration ? (
+              <span className="jm-row-dur" dir="ltr">{formatDuration(track.duration, locale)}</span>
+            ) : null}
+            <button
+              type="button"
+              className="jm-ctl jm-ctl-icon"
+              aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${track.title}`}
+              onClick={() => onPlay(track)}
+            >
+              <IconPlay size={16} />
+            </button>
+          </li>
+        );
+      })}
+      {status === 'loading' && (
+        <li className="jm-row" aria-hidden="true"><div className="jm-skeleton" style={{ height: 44, width: '100%' }} /></li>
+      )}
+      {status === 'error' && <li className="jm-row pf-muted" role="alert">{tr('errLoad')}</li>}
+      {status === 'ok' && tracks.length === 0 && <li className="jm-row pf-muted">{emptyText}</li>}
+    </ul>
+  );
+
+  const offlineCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconPin size={16} />{tr('offlinePinsTitle', { n: num(pins.length) })}</h3>
+        <Link href="/podcasts/offline" className="back-link">{tr('offlineManage')}</Link>
+      </div>
+      <p className="pf-muted">
+        {tr('offlinePinsHintPrefix')}{' '}
+        <Link href="/podcasts/offline" className="pf-link">{tr('offlinePageLink')}</Link>{tr('offlinePinsHintSuffix')}
+      </p>
+      <ul className="jm-list">
+        {pins.map((p) => (
+          <li key={p.url} className="jm-row">
+            <span className="jm-ctl jm-ctl-icon jm-lib-offline" aria-hidden="true">
+              <IconPin size={16} />
+            </span>
+            <div className="jm-row-main">
+              <span className="jm-row-title"><span>{p.title || p.url}</span></span>
+              <span className="jm-row-sub">{tr('savedOnDevice')}</span>
+            </div>
+            <button
+              type="button"
+              className="jm-ctl"
+              aria-label={`${tr('play')}: ${p.title || p.url}`}
+              onClick={() => player.playTrack(p.track ?? { id: p.id, title: p.title, artistName: '', streamUrl: p.url, duration: 0, coverUrl: '' })}
+            >
+              <IconPlay size={15} /> {tr('play')}
+            </button>
+            <button
+              type="button"
+              className="jm-ctl jm-ctl-icon"
+              aria-label={tr('removeOfflineDownload', { title: p.title || p.url })}
+              title={tr('removeFromDevice')}
+              onClick={() => unpinOffline(p.url)}
+            >
+              <IconClose size={15} />
+            </button>
+          </li>
+        ))}
+        {pins.length === 0 && <li className="jm-row pf-muted">{tr('offlineEmpty')}</li>}
+      </ul>
+    </section>
+  );
+
+  const playlistsCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconList size={16} />{tr('collabTitle')}</h3>
+      </div>
+      <p className="pf-muted">{tr('collabDesc')}</p>
+      <ul className="pf-list">
+        {playlists.map((p) => (
+          <li key={p.id} className="pf-list-row">
+            <div className="pf-list-head">
+              <span className="pf-list-name">
+                <Link href={`/playlist/${p.id}`}><b>{p.title}</b></Link>
+                <span className="pf-role">{roleLabel(p.role)}</span>
+              </span>
+              <span className="pf-list-actions">
+                {p.role === 'owner' ? (
+                  p.inviteCode ? (
+                    <>
+                      <code className="pf-code" dir="ltr">{p.inviteCode}</code>
+                      <button type="button" className="pf-mini" onClick={() => void revokeInvite(p.id)}>{tr('collabRevokeInvite')}</button>
+                    </>
+                  ) : (
+                    <button type="button" className="pf-mini" onClick={() => void createInvite(p.id)}>{tr('collabCreateInvite')}</button>
+                  )
+                ) : (
+                  <button type="button" className="pf-mini" onClick={() => void leavePlaylist(p.id)}>{tr('collabLeave')}</button>
+                )}
+              </span>
+            </div>
+            <small className="pref-hint">
+              {tr('collabMembers', { n: num(p.members?.length ?? 0) })}
+              {p.members && p.members.length > 0 ? ` · ${p.members.map((m) => m.user.displayName).join(tr('listSeparator'))}` : ''}
+            </small>
+          </li>
+        ))}
+        {sections.playlists === 'loading' && (
+          <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 44 }} /></li>
+        )}
+        {sections.playlists === 'error' && <li className="pf-muted" role="alert">{tr('errLoad')}</li>}
+        {sections.playlists === 'ok' && playlists.length === 0 && <li className="pf-muted">{tr('collabEmpty')}</li>}
+      </ul>
+      <form className="pf-form" onSubmit={(e) => { e.preventDefault(); void joinPlaylist(); }}>
+        <input
+          value={joinCode}
+          onChange={(e) => setJoinCode(e.target.value)}
+          placeholder={tr('collabJoinPlaceholder')}
+          aria-label={tr('collabJoinTitle')}
+          autoComplete="off"
+          style={{ ...field, flex: '1 1 160px', minWidth: 0 }}
+        />
+        <button type="submit" className="btn-primary" disabled={!joinCode.trim()}>{tr('collabJoinAction')}</button>
+      </form>
+      {collabMsg && <p className="pf-note" role="status" aria-live="polite">{collabMsg}</p>}
+    </section>
+  );
+
+  const followsCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconUsers size={16} />{tr('followedArtistsTitle', { n: num(follows.length) })}</h3>
+      </div>
+      <ul className="pf-chip-list">
+        {follows.map((a) => (
+          <li key={a.id} className="ph-chip pf-chip">
+            <span>{a.name}</span>
+            <button
+              type="button"
+              className="pf-chip-x"
+              onClick={() => void unfollow(a.id)}
+              title={tr('unfollow')}
+              aria-label={`${tr('unfollow')} ${a.name}`}
+            >
+              <IconClose size={12} />
+            </button>
+          </li>
+        ))}
+        {sections.follows === 'loading' && (
+          <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 28, width: 120, borderRadius: 999 }} /></li>
+        )}
+        {sections.follows === 'error' && <li className="pf-muted" role="alert">{tr('errLoad')}</li>}
+        {sections.follows === 'ok' && follows.length === 0 && <li className="pf-muted">{tr('noFollows')}</li>}
+      </ul>
+      {followMsg && <p className="pf-note pf-err" role="alert">{followMsg}</p>}
+    </section>
+  );
+
+  const badgesCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconMedal size={16} />{tr('badgesTitle')}</h3>
+        <span className="pf-count">{num(badges.filter((b) => b.unlocked).length)} / {num(badges.length)}</span>
+      </div>
+      {sections.badges === 'loading' ? (
+        <div className="pf-badge-grid" role="status" aria-live="polite" aria-label={tr('loading')}>
+          <div className="jm-skeleton" style={{ height: 104, borderRadius: 10 }} />
+          <div className="jm-skeleton" style={{ height: 104, borderRadius: 10 }} />
+        </div>
+      ) : badges.length === 0 ? (
+        <p className="pf-muted">{sections.badges === 'error' ? tr('errLoad') : tr('badgesEmpty')}</p>
+      ) : (
+        <div className="pf-badge-grid">
+          {badges.map((b) => (
+            <div key={b.id} className={`pf-badge${b.unlocked ? ' on' : ''}`}>
+              <span className="pf-badge-icon" aria-hidden="true">{badgeIcon(b.id, b.title)}</span>
+              <b>{b.title}</b>
+              <small>{b.description}</small>
+              <span className="pf-badge-foot">
+                {b.unlocked ? (
+                  <><IconCheck size={12} />{tr('badgeUnlocked')}</>
+                ) : (
+                  `${num(b.progress)} / ${num(b.target)}`
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+
+  const releasesCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconBell size={16} />{tr('releasesTitle')}</h3>
+      </div>
+      <ul className="jm-list">
+        {notifs.map((n) => (
+          <li key={n.trackId} className="jm-row">
+            <span className="act-icon" aria-hidden="true"><IconBell size={15} /></span>
+            <div className="jm-row-main">
+              <span className="jm-row-title"><span>{n.title}</span></span>
+              <span className="jm-row-sub">{n.artistName}</span>
+            </div>
+            <span className="jm-row-dur">{date(n.at)}</span>
+          </li>
+        ))}
+        {sections.notifs === 'loading' && (
+          <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 40, width: '100%' }} /></li>
+        )}
+        {sections.notifs === 'error' && <li className="jm-row pf-muted" role="alert">{tr('errLoad')}</li>}
+        {sections.notifs === 'ok' && notifs.length === 0 && <li className="jm-row pf-muted">{tr('noReleases')}</li>}
+      </ul>
+    </section>
+  );
+
+  const securityCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconLock size={16} />{tr('securityTitle')}</h3>
+        <Link href="/profile/security" className="back-link">{tr('securitySessionsLink')}</Link>
+      </div>
+      <p className="pf-muted">{tr('securityDesc')}</p>
+      <form className="pf-form" onSubmit={(e) => { void changePassword(e); }}>
+        <input
+          name="currentPassword"
+          type="password"
+          autoComplete="current-password"
+          placeholder={tr('currentPassword')}
+          aria-label={tr('currentPassword')}
+          required
+          style={{ ...field, flex: '1 1 160px', minWidth: 0 }}
+        />
+        <input
+          name="newPassword"
+          type="password"
+          autoComplete="new-password"
+          minLength={8}
+          placeholder={tr('newPassword')}
+          aria-label={tr('newPassword')}
+          required
+          style={{ ...field, flex: '1 1 160px', minWidth: 0 }}
+        />
+        <div className="pf-form-actions">
+          <button type="submit" className="btn-primary" disabled={secBusy}>{tr('save')}</button>
+          <button type="button" className="btn-ghost" onClick={() => void logoutEverywhere()}>{tr('logoutAll')}</button>
+        </div>
+      </form>
+      {secMsg && <p className="pf-note" role="status" aria-live="polite">{secMsg}</p>}
+    </section>
+  );
+
+  const telegramCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconChat size={16} />{tr('tgSectionTitle')}</h3>
+      </div>
+      <p className="pf-muted">{tr('tgLinkHelp')}</p>
+      <form className="pf-form" onSubmit={(e) => { void linkTelegram(e); }}>
+        <input
+          value={tgToken}
+          onChange={(e) => setTgToken(e.target.value)}
+          placeholder={tr('tgTokenPlaceholder')}
+          aria-label={tr('tgTokenLabel')}
+          autoComplete="off"
+          dir="ltr"
+          required
+          style={{ ...field, flex: '1 1 160px', minWidth: 0 }}
+        />
+        <button type="submit" className="btn-primary" disabled={tgBusy || !tgToken.trim()}>{tr('tgLinkAction')}</button>
+      </form>
+      {tgMsg && <p className="pf-note" role="status" aria-live="polite" dir="auto">{tgMsg}</p>}
+    </section>
+  );
+
+  const familyCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconUsers size={16} />{tr('familyTitle')}</h3>
+      </div>
+      <p className="pf-muted">{tr('familyDesc')}</p>
+      <ul className="pf-chip-list">
+        {profiles.map((p) => (
+          <li key={p.id} className={`ph-chip pf-chip${p.id === activeProfile ? ' on' : ''}`}>
+            <button
+              type="button"
+              className="pf-chip-btn"
+              onClick={() => switchProfile(p.id)}
+              aria-pressed={p.id === activeProfile}
+              aria-label={`${p.name} · ${tr('activateProfile')}`}
+            >
+              {p.name}{p.isDefault ? ` ${tr('defaultTag')}` : ''}{p.kidMode ? ` · ${tr('kidTag')}` : ''}
+            </button>
+            {!p.isDefault && (
+              <>
+                <button
+                  type="button"
+                  className="pf-chip-x"
+                  onClick={() => makeDefault(p.id)}
+                  title={tr('makeDefault')}
+                  aria-label={tr('makeDefault')}
+                >
+                  <IconStar size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="pf-chip-x"
+                  onClick={() => deleteProfile(p.id)}
+                  title={tr('deleteAction')}
+                  aria-label={`${tr('deleteAction')} ${p.name}`}
+                >
+                  <IconClose size={12} />
+                </button>
+              </>
+            )}
+          </li>
+        ))}
+        {sections.profiles === 'loading' && (
+          <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 28, width: 150, borderRadius: 999 }} /></li>
+        )}
+        {sections.profiles === 'error' && <li className="pf-muted" role="alert">{tr('errLoad')}</li>}
+        {sections.profiles === 'ok' && profiles.length === 0 && <li className="pf-muted">{tr('noProfiles')}</li>}
+      </ul>
+      <form className="pf-form" onSubmit={(e) => { e.preventDefault(); void createProfile(); }}>
+        <input
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          placeholder={tr('newMemberPlaceholder')}
+          aria-label={tr('newMemberPlaceholder')}
+          style={{ ...field, flex: '1 1 160px', minWidth: 0 }}
+        />
+        <button type="submit" className="btn-primary" disabled={!newName.trim()}>{tr('add')}</button>
+      </form>
+      {profMsg && <p className="pf-note" role="status" aria-live="polite">{profMsg}</p>}
+    </section>
+  );
+
+  const importCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconDownload size={16} />{tr('importTitle')}</h3>
+      </div>
+      <p className="pf-muted">{tr('importDesc')}</p>
+      <input
+        value={impTitle}
+        onChange={(e) => setImpTitle(e.target.value)}
+        placeholder={tr('importNamePlaceholder')}
+        aria-label={tr('importNamePlaceholder')}
+        style={{ ...field, width: '100%', boxSizing: 'border-box' }}
+      />
+      <textarea
+        value={impText}
+        onChange={(e) => setImpText(e.target.value)}
+        placeholder={tr('importTextPlaceholder')}
+        aria-label={tr('importTextPlaceholder')}
+        rows={5}
+        style={{ ...field, width: '100%', boxSizing: 'border-box', resize: 'vertical', lineHeight: 1.7 }}
+      />
+      <div>
+        <button type="button" className="btn-primary" onClick={importPlaylist} disabled={!impText.trim()}>{tr('importAction')}</button>
+      </div>
+      {impMsg && <p className="pf-note" role="status" aria-live="polite">{impMsg}</p>}
+    </section>
+  );
 
   return (
-    <main id="main" className="jm-page">
-      {header(`${tr('profileTitle')}${me ? `: ${me.displayName}` : ''}`)}
-
-      {/* Library toolbar: the personal collection is spread across several
-          sections of this page; this bar is the map, using the shared
-          Editorial Utility toolbar vocabulary. */}
-      <div className="jm-tbar" role="navigation" aria-label={tr('libSectionsLabel')}>
-        <span className="jm-tbar-label">{tr('topNavLibrary')}</span>
-        <a className="jm-ctl" href="#jm-lib-pins">{tr('offline')}</a>
-        <a className="jm-ctl" href="#jm-lib-liked">{tr('libLiked')}</a>
-        <a className="jm-ctl" href="#jm-lib-recent">{tr('libRecent')}</a>
-        <a className="jm-ctl" href="#jm-lib-playlists">{tr('libPlaylists')}</a>
-        <a className="jm-ctl" href="#jm-lib-follows">{tr('libFollows')}</a>
-        <Link className="jm-ctl" href="/podcasts/offline">{tr('offlineManage')}</Link>
-      </div>
+    <div id="main" className="profile-page" tabIndex={-1}>
+      {pageHead}
 
       {me && (
-        <section className="jm-liquid-glass" style={{ borderRadius: 20, padding: '20px 22px', marginBottom: 20 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 18 }}>
-            <div style={{
-              width: 60,
-              height: 60,
-              borderRadius: 16,
-              background: 'var(--accent)',
-              color: 'var(--on-accent)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 24,
-              fontWeight: 800,
-              flexShrink: 0,
-            }}>
-              {(me.displayName || 'J').slice(0, 1).toUpperCase()}
+        <section className="profile-hero">
+          <div className="ph-avatar" aria-hidden="true">{(me.displayName || 'ک').trim().slice(0, 1)}</div>
+          <div className="ph-main">
+            <div className="ph-name-row">
+              <h2>{me.displayName}</h2>
+              <span className="ph-badge"><IconShield size={11} />{accountRoleLabel(me.role, locale)}</span>
             </div>
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>{me.displayName}</h2>
-                <span className="jm-hero-badge">{accountRoleLabel(me.role, locale)}</span>
-              </div>
-              <div style={{ color: 'var(--muted)', fontSize: 13, marginTop: 4 }} dir="ltr">{me.email}</div>
+            <span className="ph-handle" dir="ltr">{me.email}</span>
+            <div className="ph-meta">
+              {activeName && <span className="ph-chip on"><IconStar size={12} />{activeName}</span>}
+              <span className="ph-chip"><IconPin size={12} />{tr('offlinePinsTitle', { n: num(pins.length) })}</span>
+              <span className="ph-chip"><IconUsers size={12} />{tr('followedArtistsTitle', { n: num(follows.length) })}</span>
             </div>
           </div>
-          <div className="jm-bento-grid">
-            <div className="jm-stat-bento">
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('likes')}</div>
-              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4, color: 'var(--accent)' }}>{sections.likes === 'ok' ? num(likes.length) : '…'}</div>
-            </div>
-            <div className="jm-stat-bento">
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('recentPlays')}</div>
-              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{sections.recent === 'ok' ? num(recent.length) : '…'}</div>
-            </div>
-            <div className="jm-stat-bento">
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('following')}</div>
-              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{sections.follows === 'ok' ? num(follows.length) : '…'}</div>
-            </div>
-            <div className="jm-stat-bento">
-              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('badgesOpened')}</div>
-              <div style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>{sections.badges === 'ok' ? num(badges.filter((b) => b.unlocked).length) : '…'}</div>
-            </div>
+          <div className="ph-actions">
+            <Link href="/profile/security" className="btn-ghost"><IconLock size={15} />{tr('securityTitle')}</Link>
+            <button type="button" className="btn-ghost" onClick={() => void logoutEverywhere()}><IconExternal size={15} />{tr('logoutAll')}</button>
           </div>
         </section>
       )}
 
-      {(sections.badges === 'loading' || badges.length > 0) && (
-        <Card>
-          <SectionTitle><IconMedal size={18} /> {locale === 'fa' ? 'نشان‌ها و دستاوردهای شنیداری' : 'Listening badges and achievements'}</SectionTitle>
-          {sections.badges === 'loading' ? (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 10 }} role="status" aria-live="polite" aria-label={tr('loading')}>
-              <div className="jm-skeleton" style={{ height: 92 }} />
-              <div className="jm-skeleton" style={{ height: 92 }} />
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 10 }}>
-              {badges.map((b) => (
-                <div
-                  key={b.id}
-                  style={{
-                    border: b.unlocked ? '1px solid var(--accent)' : '1px solid var(--border)',
-                    borderRadius: 10,
-                    padding: '10px 12px',
-                    opacity: b.unlocked ? 1 : 0.65,
-                    background: b.unlocked ? 'var(--accent-soft)' : 'transparent',
-                  }}
-                >
-                  <div style={{ fontSize: 20 }}>{b.icon}</div>
-                  <div style={{ fontWeight: 700, marginTop: 4 }}>{b.title}</div>
-                  <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>{b.description}</div>
-                  <div style={{ fontSize: 11, color: b.unlocked ? 'var(--accent)' : 'var(--muted)', marginTop: 6 }}>
-                    {b.unlocked ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <IconCheck size={13} /> {locale === 'fa' ? 'باز شده' : 'Unlocked'}
-                      </span>
-                    ) : `${num(b.progress)} / ${num(b.target)}`}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      )}
-
-      <Card>
-        <SectionTitle>{tr('securityTitle')}</SectionTitle>
-        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('securityDesc')}</p>
-        <form onSubmit={(e) => { void changePassword(e); }} style={{ display: 'grid', gap: 8, maxWidth: 380 }}>
-          <input
-            name="currentPassword"
-            type="password"
-            autoComplete="current-password"
-            placeholder={tr('currentPassword')}
-            aria-label={tr('currentPassword')}
-            required
-            style={field}
-          />
-          <input
-            name="newPassword"
-            type="password"
-            autoComplete="new-password"
-            minLength={8}
-            placeholder={tr('newPassword')}
-            aria-label={tr('newPassword')}
-            required
-            style={field}
-          />
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <Button type="submit" disabled={secBusy}>{tr('save')}</Button>
-            <Button variant="ghost" onClick={() => void logoutEverywhere()}>{tr('logoutAll')}</Button>
-            <Link href="/profile/security" style={{ color: 'var(--accent)', fontSize: 13 }}>
-              {tr('securitySessionsLink')}
-            </Link>
-          </div>
-        </form>
-        {secMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{secMsg}</p>}
-      </Card>
-
-      {/* Telegram chat linking: the bot issues a one-time token (via /linktoken
-          on the platform) that this form redeems against the user's session. */}
-      <Card>
-        <SectionTitle>{tr('tgSectionTitle')}</SectionTitle>
-        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>
-          {tr('tgLinkHelp')}
-        </p>
-        <form onSubmit={(e) => { void linkTelegram(e); }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', maxWidth: 460 }}>
-          <input
-            value={tgToken}
-            onChange={(e) => setTgToken(e.target.value)}
-            placeholder={tr('tgTokenPlaceholder')}
-            aria-label={tr('tgTokenLabel')}
-            autoComplete="off"
-            dir="ltr"
-            required
-            style={{ ...field, flex: 1, minWidth: 180 }}
-          />
-          <Button type="submit" disabled={tgBusy || !tgToken.trim()}>
-            {tr('tgLinkAction')}
-          </Button>
-        </form>
-        {tgMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite" dir="auto">{tgMsg}</p>}
-      </Card>
-
-      {/* Account section: the library export and the Last.fm link. */}
-      <ExportCard signedIn />
-      <LastfmCard signedIn />
-
-      <Card>
-        <SectionTitle>{tr('familyTitle')}</SectionTitle>
-        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('familyDesc')}</p>
-        <ul style={{ listStyle: 'none', padding: 0, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {profiles.map((p) => (
-            <li key={p.id} style={{ ...chip, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <button
-                onClick={() => switchProfile(p.id)}
-                aria-pressed={p.id === activeProfile}
-                aria-label={`${p.name} · ${tr('activateProfile')}`}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontWeight: p.id === activeProfile ? 700 : 400,
-                  color: p.id === activeProfile ? 'var(--accent)' : 'var(--fg)',
-                  fontFamily: 'inherit',
-                }}
-              >
-                {p.name}{p.isDefault ? ` ${tr('defaultTag')}` : ''}{p.kidMode ? ` · ${tr('kidTag')}` : ''}
-              </button>
-              {!p.isDefault && (
-                <button onClick={() => makeDefault(p.id)} title={tr('makeDefault')} aria-label={tr('makeDefault')} style={iconBtn}><IconStar size={16} /></button>
-              )}
-              {!p.isDefault && (
-                <button onClick={() => deleteProfile(p.id)} title={tr('deleteAction')} aria-label={`${tr('deleteAction')} ${p.name}`} style={iconBtn}>×</button>
-              )}
-            </li>
-          ))}
-          {sections.profiles === 'loading' && (
-            <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 32, width: 180 }} /></li>
-          )}
-          {sections.profiles === 'error' && <li style={mutedText} role="alert">{tr('errLoad')}</li>}
-          {sections.profiles === 'ok' && profiles.length === 0 && <li style={mutedText}>{tr('noProfiles')}</li>}
-        </ul>
-        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-          <input
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder={tr('newMemberPlaceholder')}
-            aria-label={tr('newMemberPlaceholder')}
-            style={{ ...field, flex: 1 }}
-          />
-          <Button onClick={createProfile}>{tr('add')}</Button>
+      <div className="stat-grid">
+        <div className="stat-card">
+          <small>{tr('libLiked')}</small>
+          <b className="tnum">{statValue(sections.likes, likes.length)}</b>
         </div>
-        {profMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{profMsg}</p>}
-      </Card>
+        <div className="stat-card">
+          <small>{tr('recentPlays')}</small>
+          <b className="tnum">{statValue(sections.recent, recent.length)}</b>
+        </div>
+        <div className="stat-card">
+          <small>{tr('libFollows')}</small>
+          <b className="tnum">{statValue(sections.follows, follows.length)}</b>
+        </div>
+        <div className="stat-card">
+          <small>{tr('badgesOpened')}</small>
+          <b className="tnum">{statValue(sections.badges, badges.filter((b) => b.unlocked).length)}</b>
+        </div>
+      </div>
 
-      <Card>
-        <SectionTitle id="jm-lib-playlists">{tr('collabTitle')}</SectionTitle>
-        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('collabDesc')}</p>
-        <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 8, margin: 0 }}>
-          {playlists.map((p) => (
-            <li key={p.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                <span>
-                  <Link href={`/playlist/${p.id}`} style={{ color: 'var(--fg)', fontWeight: 700 }}>{p.title}</Link>{' '}
-                  <span style={{ ...mutedText, fontSize: 11 }}>{roleLabel(p.role)}</span>
-                </span>
-                <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  {p.role === 'owner' ? (
-                    p.inviteCode ? (
-                      <>
-                        <code style={codeChip} dir="ltr">{p.inviteCode}</code>
-                        <button style={miniBtn} onClick={() => void revokeInvite(p.id)}>{tr('collabRevokeInvite')}</button>
-                      </>
-                    ) : (
-                      <button style={miniBtn} onClick={() => void createInvite(p.id)}>{tr('collabCreateInvite')}</button>
-                    )
-                  ) : (
-                    <button style={miniBtn} onClick={() => void leavePlaylist(p.id)}>{tr('collabLeave')}</button>
-                  )}
-                </span>
-              </div>
-              <div style={{ ...mutedText, fontSize: 11, marginTop: 4 }}>
-                {tr('collabMembers', { n: num(p.members?.length ?? 0) })}
-                {p.members && p.members.length > 0
-                  ? ` · ${p.members.map((m) => m.user.displayName).join(tr('listSeparator'))}`
-                  : ''}
-              </div>
-            </li>
-          ))}
-          {sections.playlists === 'loading' && (
-            <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 58 }} /></li>
-          )}
-          {sections.playlists === 'error' && <li style={mutedText} role="alert">{tr('errLoad')}</li>}
-          {sections.playlists === 'ok' && playlists.length === 0 && <li style={mutedText}>{tr('collabEmpty')}</li>}
-        </ul>
-        <form
-          onSubmit={(e) => { e.preventDefault(); void joinPlaylist(); }}
-          style={{ display: 'flex', gap: 8, marginTop: 12 }}
+      <div className="pf-tabs" role="tablist" aria-label={tr('libSectionsLabel')}>
+        <button
+          type="button"
+          role="tab"
+          id="pf-tab-library"
+          aria-controls="pf-panel-library"
+          aria-selected={tab === 'library'}
+          className="pf-tab"
+          onClick={() => setTab('library')}
         >
-          <input
-            value={joinCode}
-            onChange={(e) => setJoinCode(e.target.value)}
-            placeholder={tr('collabJoinPlaceholder')}
-            aria-label={tr('collabJoinTitle')}
-            autoComplete="off"
-            style={{ ...field, flex: 1 }}
-          />
-          <Button onClick={() => void joinPlaylist()} disabled={!joinCode.trim()}>{tr('collabJoinAction')}</Button>
-        </form>
-        {collabMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{collabMsg}</p>}
-      </Card>
+          <IconLayers size={15} />{tr('topNavLibrary')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="pf-tab-account"
+          aria-controls="pf-panel-account"
+          aria-selected={tab === 'account'}
+          className="pf-tab"
+          onClick={() => setTab('account')}
+        >
+          <IconSettings size={15} />{tr('menuAccount')}
+        </button>
+      </div>
 
-      <Card>
-        <SectionTitle><IconBell size={18} /> {tr('releasesTitle')}</SectionTitle>
-        <ul style={{ listStyle: 'none', padding: 0 }}>
-          {notifs.map((n) => (
-            <li key={n.trackId} style={listRow}>
-              <b>{n.artistName}</b> · {n.title}
-              <span style={{ ...mutedText, fontSize: 12, marginInlineStart: 8 }}>{date(n.at)}</span>
-            </li>
-          ))}
-          {sections.notifs === 'loading' && (
-            <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 40 }} /></li>
-          )}
-          {sections.notifs === 'error' && <li style={mutedText} role="alert">{tr('errLoad')}</li>}
-          {sections.notifs === 'ok' && notifs.length === 0 && <li style={mutedText}>{tr('noReleases')}</li>}
-        </ul>
-      </Card>
+      {tab === 'library' ? (
+        <div id="pf-panel-library" role="tabpanel" aria-labelledby="pf-tab-library" className="pf-panel">
+          <section className="pref-card">
+            <div className="pref-card-head">
+              <h3><IconHeart size={16} />{tr('likedTitle', { n: num(likes.length) })}</h3>
+            </div>
+            {renderTracks(likes, sections.likes, tr('nothingLiked'), (track) => playFrom(likes, likes.indexOf(track)))}
+          </section>
 
-      <Card>
-        <SectionTitle id="jm-lib-follows">{tr('followedArtistsTitle', { n: num(follows.length) })}</SectionTitle>
-        <ul style={{ listStyle: 'none', padding: 0, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {follows.map((a) => (
-            <li key={a.id} style={{ ...chip, display: 'flex', alignItems: 'center' }}>
-              {a.name}
-              <button
-                onClick={() => void unfollow(a.id)}
-                style={{ background: 'transparent', color: 'var(--muted)', border: 'none', cursor: 'pointer', fontSize: 14, marginInlineStart: 6, minWidth: 44, minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}
-                title={tr('unfollow')}
-                aria-label={`${tr('unfollow')} ${a.name}`}
-              >
-                ×
-              </button>
-            </li>
-          ))}
-          {sections.follows === 'loading' && (
-            <li aria-hidden="true"><div className="jm-skeleton" style={{ height: 32, width: 140 }} /></li>
-          )}
-          {sections.follows === 'error' && <li style={mutedText} role="alert">{tr('errLoad')}</li>}
-          {sections.follows === 'ok' && follows.length === 0 && <li style={mutedText}>{tr('noFollows')}</li>}
-        </ul>
-        {followMsg && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 13, marginBottom: 0 }}>{followMsg}</p>}
-      </Card>
-
-      <Card>
-        <SectionTitle>{activeName ? tr('statsTitleProfile', { name: activeName }) : tr('statsTitleMe')}</SectionTitle>
-        <p style={mutedText}>
-          {tr('statsCounts', { likes: num(likes.length), recent: num(recent.length) })}
-        </p>
-      </Card>
-
-      <Card>
-        <SectionTitle id="jm-lib-pins"><IconPin size={18} /> {tr('offlinePinsTitle', { n: num(pins.length) })}</SectionTitle>
-        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>
-          {tr('offlinePinsHintPrefix')}{' '}
-          <Link href="/podcasts/offline" style={{ color: 'var(--accent-text)' }}>{tr('offlinePageLink')}</Link>{tr('offlinePinsHintSuffix')}
-        </p>
-        <ul className="jm-list">
-          {pins.map((p) => (
-            <li key={p.url} className="jm-row">
-              <span className="jm-ctl jm-ctl-icon jm-lib-offline" aria-hidden="true">
-                <IconPin size={16} />
-              </span>
-              <div className="jm-row-main">
-                <span className="jm-row-title">{p.title || p.url}</span>
-                <span className="jm-row-sub">{tr('savedOnDevice')}</span>
+          <div className="pd-grid">
+            <section className="pref-card">
+              <div className="pref-card-head">
+                <h3><IconClock size={16} />{tr('recentPlays')}</h3>
               </div>
-              <button
-                type="button"
-                className="jm-ctl"
-                aria-label={`${tr('play')}: ${p.title || p.url}`}
-                onClick={() => player.playTrack(p.track ?? { id: p.id, title: p.title, artistName: '', streamUrl: p.url, duration: 0, coverUrl: '' })}
-              >
-                <IconPlay size={15} /> {tr('play')}
-              </button>
-              <button
-                type="button"
-                className="jm-ctl jm-ctl-icon"
-                aria-label={tr('removeOfflineDownload', { title: p.title || p.url })}
-                title={tr('removeFromDevice')}
-                onClick={() => unpinOffline(p.url)}
-              >
-                ×
-              </button>
-            </li>
-          ))}
-          {pins.length === 0 && (
-            <li className="jm-row" style={mutedText}>
-              {tr('offlineEmpty')}
-            </li>
-          )}
-        </ul>
-      </Card>
+              {renderTracks(recent, sections.recent, tr('noHistory'), (track) => playFrom(recent, recent.indexOf(track)))}
+            </section>
+            {offlineCard}
+          </div>
 
-      <Card>
-        <SectionTitle id="jm-lib-liked">{tr('likedTitle', { n: num(likes.length) })}</SectionTitle>
-        <ul className="jm-list">
-          {likes.map((track) => {
-            const active = player.current?.id === track.id;
-            return (
-              <li key={track.id} className="jm-row" data-active={active ? 'true' : undefined}>
-                <Image src={track.coverUrl ?? '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
-                <div className="jm-row-main">
-                  <span className="jm-row-title">
-                    <span>{track.title}</span>
-                    {active && <EqualizerBars active={player.state.playing} />}
-                  </span>
-                  <span className="jm-row-sub">{track.artistName}</span>
-                </div>
-                {track.duration ? (
-                  <span className="jm-row-dur" dir="ltr">{formatDuration(track.duration, locale)}</span>
-                ) : null}
-                <button
-                  type="button"
-                  className="jm-ctl jm-ctl-icon"
-                  aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${track.title}`}
-                  onClick={() => playFrom(likes, likes.indexOf(track))}
-                >
-                  <IconPlay size={16} />
-                </button>
-              </li>
-            );
-          })}
-          {sections.likes === 'loading' && (
-            <li className="jm-row" aria-hidden="true"><div className="jm-skeleton" style={{ height: 44, width: '100%' }} /></li>
-          )}
-          {sections.likes === 'error' && <li className="jm-row" style={mutedText} role="alert">{tr('errLoad')}</li>}
-          {sections.likes === 'ok' && likes.length === 0 && <li className="jm-row" style={mutedText}>{tr('nothingLiked')}</li>}
-        </ul>
-      </Card>
+          <div className="pd-grid">
+            {playlistsCard}
+            {followsCard}
+          </div>
 
-      <Card>
-        <SectionTitle id="jm-lib-recent">{tr('recentPlays')}</SectionTitle>
-        <ul className="jm-list">
-          {recent.map((track) => {
-            const active = player.current?.id === track.id;
-            return (
-              <li key={track.id} className="jm-row" data-active={active ? 'true' : undefined}>
-                <Image src={track.coverUrl ?? '/icon.svg'} alt="" width={44} height={44} unoptimized className="jm-row-art" />
-                <div className="jm-row-main">
-                  <span className="jm-row-title">
-                    <span>{track.title}</span>
-                    {active && <EqualizerBars active={player.state.playing} />}
-                  </span>
-                  <span className="jm-row-sub">{track.artistName}</span>
-                </div>
-                {track.duration ? (
-                  <span className="jm-row-dur" dir="ltr">{formatDuration(track.duration, locale)}</span>
-                ) : null}
-                <button
-                  type="button"
-                  className="jm-ctl jm-ctl-icon"
-                  aria-label={active ? tr('nowPlaying') : `${tr('play')}: ${track.title}`}
-                  onClick={() => playFrom(recent, recent.indexOf(track))}
-                >
-                  <IconPlay size={16} />
-                </button>
-              </li>
-            );
-          })}
-          {sections.recent === 'loading' && (
-            <li className="jm-row" aria-hidden="true"><div className="jm-skeleton" style={{ height: 44, width: '100%' }} /></li>
-          )}
-          {sections.recent === 'error' && <li className="jm-row" style={mutedText} role="alert">{tr('errLoad')}</li>}
-          {sections.recent === 'ok' && recent.length === 0 && <li className="jm-row" style={mutedText}>{tr('noHistory')}</li>}
-        </ul>
-      </Card>
-      <Card>
-        <SectionTitle><IconDownload size={18} /> {tr('importTitle')}</SectionTitle>
-        <p style={{ ...mutedText, fontSize: 12, marginTop: 0 }}>{tr('importDesc')}</p>
-        <input
-          value={impTitle}
-          onChange={(e) => setImpTitle(e.target.value)}
-          placeholder={tr('importNamePlaceholder')}
-          aria-label={tr('importNamePlaceholder')}
-          style={{ ...field, marginBottom: 8 }}
-        />
-        <textarea
-          value={impText}
-          onChange={(e) => setImpText(e.target.value)}
-          placeholder={tr('importTextPlaceholder')}
-          aria-label={tr('importTextPlaceholder')}
-          rows={5}
-          style={{ ...field, width: '100%', boxSizing: 'border-box', marginBottom: 8 }}
-        />
-        <Button onClick={importPlaylist}>{tr('importAction')}</Button>
-        {impMsg && <p style={{ color: 'var(--accent)', fontSize: 13, marginBottom: 0 }} role="status" aria-live="polite">{impMsg}</p>}
-      </Card>
-    </main>
+          <div className="pd-grid">
+            {badgesCard}
+            {releasesCard}
+          </div>
+        </div>
+      ) : (
+        <div id="pf-panel-account" role="tabpanel" aria-labelledby="pf-tab-account" className="pf-panel">
+          <div className="pd-grid">
+            {securityCard}
+            {telegramCard}
+          </div>
+          <div className="pd-grid">
+            {familyCard}
+            {importCard}
+          </div>
+          <div className="pd-grid">
+            <ExportCard signedIn />
+            <LastfmCard signedIn />
+          </div>
+        </div>
+      )}
+    </div>
   );
+}
+
+/** Badge rows carry an emoji in the API data; the UI draws a real icon instead. */
+function badgeIcon(id: string, title: string) {
+  const key = `${id} ${title}`.toLowerCase();
+  if (key.includes('flame') || key.includes('streak') || key.includes('fire')) return <IconFlame size={16} />;
+  if (key.includes('heart') || key.includes('like')) return <IconHeart size={16} />;
+  if (key.includes('headphone') || key.includes('listen') || key.includes('hour') || key.includes('time')) return <IconHeadphones size={16} />;
+  if (key.includes('crown')) return <IconCrown size={16} />;
+  if (key.includes('mic') || key.includes('karaoke')) return <IconMic size={16} />;
+  if (key.includes('radio')) return <IconRadio size={16} />;
+  if (key.includes('music') || key.includes('note') || key.includes('track')) return <IconMusic size={16} />;
+  if (key.includes('star')) return <IconStar size={16} />;
+  if (key.includes('clock') || key.includes('night')) return <IconMoon size={16} />;
+  if (key.includes('users') || key.includes('friend') || key.includes('social')) return <IconUsers size={16} />;
+  return <IconMedal size={16} />;
 }
