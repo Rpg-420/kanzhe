@@ -4,13 +4,13 @@ Read this BEFORE editing anything. Follow the rules exactly.
 
 ## Project facts (verified)
 - Monorepo, npm workspaces + Turborepo. Web app: apps/web (Next.js 15, React 19, App Router, RAW CSS — NO Tailwind).
-- Design tokens package: packages/design-tokens (@jamiomusic/design-tokens).
+- Design tokens package: packages/design-tokens (@kanzhe/design-tokens).
   - src/primitives.ts — numeric space, radius, fontWeight, fontSize, motionMs, zIndex.
   - src/colors.ts — themes (dark/oled/light), accentPalettes (teal/violet/sunset/rose/ocean/emerald), AccentPaletteName.
   - src/web-adapter.ts — cssVariables(theme,palette) -> CSS custom properties, cssVariablesBlock.
-- apps/web already depends on @jamiomusic/design-tokens ("*").
+- apps/web already depends on @kanzhe/design-tokens ("*").
 - Theme switching: data-theme = oled | light on <html> (absent = dark). Palette: data-palette = one of six on <html>. Persisted in localStorage keys jm_web_mode and jm_web_palette (see layout.tsx inline script — DO NOT change persistence).
-- Locale/RTL: <html dir=...> from @jamiomusic/core dir(locale) / resolveLocale. Persian-first. Never manually mirror; use logical CSS properties (margin-inline-*, inset-inline-*).
+- Locale/RTL: <html dir=...> from @kanzhe/core dir(locale) / resolveLocale. Persian-first. Never manually mirror; use logical CSS properties (margin-inline-*, inset-inline-*).
 
 ## CSS variable contract (in apps/web/app/globals.css)
 Required on every theme/palette combination:

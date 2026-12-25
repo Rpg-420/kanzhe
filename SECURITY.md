@@ -21,7 +21,7 @@ not as a public issue. Response within 72h; credit in release notes after the fi
 - Admin routes are role-gated server-side; the web admin page is a view, not
   the gate. Bot API keys authenticate as `bot` and are constrained by their own
   scopes — a key never inherits its owner's role.
-- Backups are encrypted with AES-256-GCM when `JAMIO_BACKUP_KEY` is set. Without
+- Backups are encrypted with AES-256-GCM when `KANZHE_BACKUP_KEY` is set. Without
   a key the snapshot omits `passwordHash` and is marked `restorable: false`;
   sessions, API-key hashes and plaintext webhook secrets are never included.
 - Webhook payloads are signed as `sha256=<hex>`; rotate a leaked secret with

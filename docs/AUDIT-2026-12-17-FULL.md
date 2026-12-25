@@ -1,4 +1,4 @@
-# گزارش بازبینی کامل پروژه — Jamio Music / Kanzhe Radio
+# گزارش بازبینی کامل پروژه — Radio Kanzhe / Kanzhe Radio
 
 **تاریخ:** ۲۰۲۶-۱۲-۱۷
 **مخزن:** `/media/ahmad/Data/mymusic` (branch `redesign/design-system-foundation`)
@@ -25,7 +25,7 @@
 | E2E (Playwright) | `npm run test:e2e` | ⏭ اجرا نشد (نیازمند dev server؛ در CI هست) |
 
 تفکیک تست‌ها: core ۱۵۹، sourcer ۵۵، ui ۳، api ۶۳۸ (با DB کامل)، desktop ۱۴.
-برای اجرای تست‌های DB-دار، ۱۳ مایگریشن اعما‌ل‌نشده روی دیتابیس تست محلی `jamio` اعمال شد (`prisma migrate deploy`) و سپس کل ۶۳۸ تست سبز شد.
+برای اجرای تست‌های DB-دار، ۱۳ مایگریشن اعما‌ل‌نشده روی دیتابیس تست محلی `kanzhe` اعمال شد (`prisma migrate deploy`) و سپس کل ۶۳۸ تست سبز شد.
 پوشش ۴۹ یافتهٔ unslop شامل ruleهای H-1 (خط تیرهٔ بلند در کامنت/متن)، J-5 (اندازه‌های غیراستاندارد فونت در `admin.css`)، E-3/E-8 (سایه‌های هارد‌کد) و B-7/B-8a/I-1a (رنگ‌های هارد‌کد و DOM). CI هم `lint:design` و هم `lint:tone` را اجرا نمی‌کند، پس این‌ها می‌توانند قرمز بمانند بدون این‌که کسی بفهمد.
 
 ---
@@ -62,8 +62,8 @@
 - **مدل `googleId` با ایمیل متفاوت باز هم وارد حساب می‌شود** — `oauth.ts:583`: اگر `byEmail.googleId` ست باشد ولی با `profile.id` فرق کند، بدون خطا وارد حساب لینک‌شده به هویت گوگل دیگر می‌شود؛ باید 409 باشد.
 - **`PATCH /admin/auth-settings` بدون audit** — `oauth.ts:457-491`: تغییر client secretها و توکن ربات هیچ رکورد audit نمی‌سازد.
 - **برایگ‌کردن وجود حساب با اختلاف زمان در forgot password** — `password-reset.ts:122-158`: مسیر کاربر موجود چند ثانیه (DB + تلگرام تا ۵s + audit) طول می‌کشد و ایمیل ناموجود فوری جواب می‌دهد. راه‌حل: پاسخ فوری و ارسال asynchronous.
-- **pepper بازنشانی رمز می‌تواند خالی شود** — `password-reset.ts:57-59`: `TELEGRAM_BOT_TOKEN || JAMIO_BACKUP_KEY || ''`؛ اگر ربات فقط در پنل ادمین (DB) باشد یا هر دو env پاک شوند، هش کد ۶ رقمی می‌شود `sha256(code)` خالی از pepper. راه‌حل: مشتق‌گیری از `JAMIO_SECRET_KEY` یا secret پایدار.
-- **`reset-channel` نام ربات را از env می‌خواند ولی توکن را از DB** — `password-reset.ts:246-248`؛ اگر ربات از پنل تنظیم شده باشد آدرس `@JamioMusicBot` اشتباه برمی‌گردد.
+- **pepper بازنشانی رمز می‌تواند خالی شود** — `password-reset.ts:57-59`: `TELEGRAM_BOT_TOKEN || KANZHE_BACKUP_KEY || ''`؛ اگر ربات فقط در پنل ادمین (DB) باشد یا هر دو env پاک شوند، هش کد ۶ رقمی می‌شود `sha256(code)` خالی از pepper. راه‌حل: مشتق‌گیری از `KANZHE_SECRET_KEY` یا secret پایدار.
+- **`reset-channel` نام ربات را از env می‌خواند ولی توکن را از DB** — `password-reset.ts:246-248`؛ اگر ربات از پنل تنظیم شده باشد آدرس `@KanzheRadioBot` اشتباه برمی‌گردد.
 - **فیلتر قرنطینه در سطوح کاربر عمومی رد می‌شود** — `users.ts:173-185, 228-237, 376-409`: `/users/:id/...` و `/users/:id/radio` بدون `hiddenFromPublic` و حتی با `streamUrl` ترک‌های قرنطینه را برمی‌گردانند.
 - **retention روزهای بی‌مرز** — `audit.ts:13-20, 144`: `1e20` روز → `Invalid Date` → ۵۰۰.
 - **رقابت (race) روی آخرین superadmin در حذف حساب** — `account-delete.ts:137-145` (read-then-delete بدون قفل؛ الگوی مشابه در admin.ts هم باید چک شود).
@@ -220,8 +220,8 @@
 - **`dj-transition`: نبود گذار قطری Camelot و NaN/فید بلندتر از ترک** — `packages/core/src/dj-transition.ts:24-45, 54-66`.
 
 ### ۴.۱۰ موبایل (Expo/RN)
-- **✅ deep linkهای share/shortcut با scheme ثبت‌شده نمی‌خوانند** — `apps/mobile/src/features/navigation/useDeepLinks.ts:27-44`: الگوی `jamiomusic://track/...` را می‌گیرد ولی `app.json:7-10` و Manifest فقط `kanzhe`/`kanzhe.radio` را ثبت کرده‌اند؛ در نتیجه لینک‌های `kanzhe://track/...` (از `NowPlayingModal.tsx:986`, `ShareCardModal.tsx:50`) هیچ‌وقت باز نمی‌شوند. `shortcuts.xml` هم `jamiomusic://` دارد که با فیلتر ثبت‌نشده هم‌خوان نیست.
-- **ورود گوگل هرگز به اپ برنمی‌گردد** — `AuthScreen.tsx:484` `redirect=kanzhe://auth` می‌فرستد ولی `safeClientRedirect` در API فقط `jamiomusic://`، `/` و originهای وب را می‌پذیرد (`apps/api/src/oauth.ts:273-292`).
+- **✅ deep linkهای share/shortcut با scheme ثبت‌شده نمی‌خوانند** — `apps/mobile/src/features/navigation/useDeepLinks.ts:27-44`: الگوی `kanzhe://track/...` را می‌گیرد ولی `app.json:7-10` و Manifest فقط `kanzhe`/`kanzhe.radio` را ثبت کرده‌اند؛ در نتیجه لینک‌های `kanzhe://track/...` (از `NowPlayingModal.tsx:986`, `ShareCardModal.tsx:50`) هیچ‌وقت باز نمی‌شوند. `shortcuts.xml` هم `kanzhe://` دارد که با فیلتر ثبت‌نشده هم‌خوان نیست.
+- **ورود گوگل هرگز به اپ برنمی‌گردد** — `AuthScreen.tsx:484` `redirect=kanzhe://auth` می‌فرستد ولی `safeClientRedirect` در API فقط `kanzhe://`، `/` و originهای وب را می‌پذیرد (`apps/api/src/oauth.ts:273-292`).
 - **کنش‌های آفلاین مهمان، کاربر وارد‌شده را لاگ‌اوت می‌کنند** — `offline-actions.ts:502-516, 543-548` + `useOfflineSync.ts:152`: rows با `userId:null` در بازپخش ۴۰۱ می‌گیرند → `authRequired` → `requestReauth()` سشن را پاک می‌کند.
 - **تایم‌اوت ۴ ثانیه‌ای cold start، سشن معتبر را دور می‌ریزد و صف را مسموم می‌کند** — `useAuthSession.ts:197-211` (فقط ۴۰۱ واقعی باید logout کند).
 - **پیش‌نمایش آنلاین Discover قابل پخش نیست** — `ExploreScreen.tsx:335-347` + `config.ts:145-147` (rewrite هر URL خارجی به `/api/v1/stream/preview-...` که ۴۰۴ می‌دهد).
@@ -229,14 +229,14 @@
 - **مهم‌های P2:** replay آفلاین فقط با foreground یا `online` وب (که در RN رخ نمی‌دهد) — `useOfflineSync.ts:214-230`; `BrandSplash` با هر render والد ری‌استارت (`BrandSplash.tsx:93-102`); DeviceSync debounce PUT را می‌اندازد (`useDeviceSync.ts:27-38`); pull-to-refresh همیشه موفقیت می‌گوید; دانلود آفلاین خطاها را نمی‌شمارد; History chip با کوئری قبلی جست‌وجو می‌کند (`ExploreScreen.tsx:451-456`); retry خطای صوتی همان deck خراب را adopt می‌کند (`usePlayback.ts:557-560`, `nativeAudio.ts:289-294`); Auto-DJ با `repeat:'all'` پیش‌فرض هرگز اجرا نمی‌شود (`useAutoDj.ts:21`, `App.tsx:163`); kid-PIN race/فقط UI (`kid-lock.ts:49-51`); `useAdminCapabilities` هر writer را admin می‌داند (`useAdminCapabilities.ts:17-28`); `UpdateBanner` تم را دنبال نمی‌کند; دیجیت لاتین و `#ffffff22` در DetailSheets; متن‌های فارسی هارد‌کد در حالت انگلیسی; تارگت‌های ۲۳/۲۶/۳۷px و دکمه‌های بدون label; نبود reduced-motion; `ScrollView` بدون virtualization در `LibraryScreen.tsx:320` و `likedIds.includes` در loop; درخواست‌ها بدون timeout (logout اول منتظر شبکه می‌ماند `useAuthSession.ts:284-306`); پاک‌نشدن کش‌ها/تاریخچه هنگام logout (نشتی بین اکانت‌ها); `direct-downloads.ts:52-55` مسیر ناموجود برمی‌گرداند.
 
 ### ۴.۱۱ دسکتاپ (Tauri) — بازبینی مستقیم من
-- **دو نام برند در یک اپ:** `tauri.conf.json` محصول را «Kanzhe Radio» و پنجره را «جامیو موزیک» و `dist/index.html` هم «جامیو موزیک» می‌گوید؛ `identifier` هم `ir.jamiomusic.desktop` است.
+- **دو نام برند در یک اپ:** `tauri.conf.json` محصول را «Kanzhe Radio» و پنجره را «جامیو موزیک» و `dist/index.html` هم «جامیو موزیک» می‌گوید؛ `identifier` هم `ir.kanzhe.desktop` است.
 - **`set_discord_presence` عملاً کار نمی‌کند/ناپایدار است** — `src-tauri/src/main.rs:298-357`: هر فراخوانی یک thread و سوکت جدید باز می‌کند، بلافاصله می‌بندد (Discord RPC نیاز به اتصال پایدار و خواندن READY قبل از SET_ACTIVITY دارد)، `nonce` ثابت است و هیچ clear-on-stop ندارد. هیچ origin-check هم ندارد برخلاف دو دستور دیگر.
 - **`get_audio_capabilities` ادعای `bit_perfect: true` و «WASAPI Exclusive / CoreAudio Bit-Perfect» دارد** — `main.rs:280-293` — اما هیچ backend صوتی بومی در شل وجود ندارد؛ فقط اطلاعات نمایشی/گمراه‌کننده است (اگر UI به آن تکیه کند، ادعای جعلی است).
 - **تست ضد‌drift پسوندهای صوتی، drift را تشخیص نمی‌دهد** — `apps/desktop/scripts/audio-extensions.test.ts:18-26`: فهرست مورد انتظار را داخل خود تست دارد و `apps/api/src/admin.ts` را نمی‌خواند؛ فقط دو ثابت محلی را با هم مقایسه می‌کند.
 - **تِرِی بدون `.icon(...)`** — `main.rs:369-373`: چون بستن پنجره `CloseRequested` را به hide تبدیل می‌کند، اگر آیکن tray روی پلتفرمی blank/نامرئی باشد (به‌خصوص لینوکس/ویندوز بدون icon صریح) کاربر پنجره را گم می‌کند. باید روی هر سه سیستم تست شود و آیکن صریح (`app.default_window_icon()`) ست شود.
 - **`withGlobalTauri: true`** — `tauri.conf.json`: `window.__TAURI__` را به محتوای remote هم تزریق می‌کند؛ ACL فقط local است (خوب) و دو دستور import گارد origin دارند (خوب)، ولی `set_discord_presence` و `get_audio_capabilities` گارد ندارند.
 - **import پوشه در بیلد packaged عملاً غیرقابل استفاده است:** `desktop-import.tsx` دکمه را روی هر صفحهٔ با `__TAURI_INTERNALS__` نشان می‌دهد (یعنی روی web میزبان هم)، ولی `authorize_import_origin` فقط `tauri://`/`localhost:3100` را می‌پذیرد → در اپ packaged کاربر دکمه را می‌بیند و با خطای «فقط از صفحه محلی» می‌خورد. یا دکمه را مخفی کنید یا مسیر امن برای اپ میزبان تعریف کنید (توضیح README درست است ولی UX ناقص است).
-- **تفاوت نام env بین API و شل:** API هر دو `JAMIO_IMPORT_DIR` و `JAMIO_IMPORT_ROOT` را می‌خواند (`lib/media-input.ts:31`)، ولی شل فقط `JAMIO_IMPORT_ROOT` را (`main.rs:213`)؛ `docker-compose.prod.yml:48`, `remote.yml:69`, `.env.example` و `docs/DEPLOYMENT-FA.md` نام `JAMIO_IMPORT_DIR` را مستند کرده‌اند و README دسکتاپ می‌گوید «هر دو عمداً یک متغیر مشترک دارند». یک نام را استاندارد کنید (پیشنهاد: هر دو جا هر دو نام پذیرفته شود).
+- **تفاوت نام env بین API و شل:** API هر دو `KANZHE_IMPORT_DIR` و `KANZHE_IMPORT_ROOT` را می‌خواند (`lib/media-input.ts:31`)، ولی شل فقط `KANZHE_IMPORT_ROOT` را (`main.rs:213`)؛ `docker-compose.prod.yml:48`, `remote.yml:69`, `.env.example` و `docs/DEPLOYMENT-FA.md` نام `KANZHE_IMPORT_DIR` را مستند کرده‌اند و README دسکتاپ می‌گوید «هر دو عمداً یک متغیر مشترک دارند». یک نام را استاندارد کنید (پیشنهاد: هر دو جا هر دو نام پذیرفته شود).
 - **`dist/index.html`:** رنگ‌های هارد‌کد و inline style دارد (برای صفحهٔ مستقل قابل قبول است اما با توکن‌های برند drift می‌کند)، هیچ هشدار امنیتی برای `http://` نمی‌دهد و هیچ sanity check اتصال (timeout/بازگشت به ویرایش) ندارد؛ اگر سرور جواب ندهد کاربر صفحهٔ سفید می‌بیند و باید از منو آدرس را عوض کند.
 - **نبود `tauri-plugin-single-instance`:** اجرای دوبارهٔ اپ دو پنجره/دو آیکن tray و دو صدای پخش می‌سازد.
 - **دکمه‌های منو/ترِی:** `نمایش پنجره`، پخش، بعدی، قبلی، تغییر کیفیت، خروج کاملاً با تست‌های contract پوشش داده شده‌اند (نکتهٔ مثبت).
@@ -246,13 +246,13 @@
 - **✅ اسکریپت install یک‌خطی با `curl | bash` خواندن `read` را می‌شکند** — `scripts/install.sh:21-29`: وقتی اسکریپت از stdin پایپ می‌شود، `read` خط بعدی خود اسکریپت را می‌خواند، نه ورودی کاربر. باید `exec < /dev/tty` یا نصب را از فایل اجرا کرد. (همچنین `install.sh` متغیرهای integrations را نمی‌نویسد.)
 - **✅ پشتیبان‌گیری روزانه failure را موفق گزارش می‌کند** — `scripts/backup-db.sh:8`: بدون `set -o pipefail` و `PIPESTATUS`، اگر `docker exec pg_dump` شکست بخورد `gzip` موفق می‌شود و فایل ناقص/خالی با پیام `ok` ذخیره می‌شود.
 - **✅ `lint:design` قرمز است و CI اجرا نمی‌کند** — `npm run lint:design` با ۴۹ یافته exit 1 می‌دهد (از جمله قرمزهای `AdminShell.tsx:338,345`, `ImageFallback.tsx:25`, `AiMixStudio.tsx:315`) و `.github/workflows/ci.yml` هیچ‌کدام از `lint:design`/`lint:tone` را اجرا نمی‌کند؛ AGENTS.md هم 「check:classes باید ۱۵۹ کلاس را چاپ کند」 می‌گوید ولی واقعیت ۲۰۳ است.
-- **`docker-compose.remote.yml` خیلی از تنظیمات را به کانتینر API نمی‌رساند** — `docker-compose.remote.yml:60-80`: فقط DATABASE_URL, PORT, CORS_ORIGINS, TRUST_PROXY, ADMIN_BOOTSTRAP_EMAIL, JAMIO_IMPORT_DIR, JAMIO_BACKUP_KEY. `TELEGRAM_BOT_TOKEN`, `JAMIO_SECRET_KEY` (رمزنگاری at-rest)، OAuth secrets، `STREAM_CDN_URL`/`EU_RELAY_*`, `APP_RELEASE_FILE`, `BULK_CONFIRM_SECRET` از `.env` forward نمی‌شوند؛ نصب self-hosted بخشی از قابلیت‌ها را بی‌صدا خاموش می‌کند (مقایسه با `docker-compose.prod.yml:35-60`).
-- **`deploy.sh` اشکالات:** rollback فقط سورس را برمی‌گرداند و DB مایگریشن‌شده را برنمی‌گرداند (drift نسخه)؛ IP پیش‌فرض سرور و مسیرها هارد‌کد شده‌اند (`scripts/deploy.sh:14`, `rollback.sh:8`, `release-mobile.mjs:52`, `deploy-prod.ps1:2`)؛ `jamio-deploy.tar.gz` (۱٫۲MB) در git ترک شده و با هر deploy تغییر می‌کند؛ `deploy-prod.ps1` نسخهٔ قدیمی‌تر و بدون بکاپ/rollback است و ایمیج migrate را rebuild نمی‌کند.
-- **`release-mobile.mjs`:** `new URL('..', import.meta.url).pathname` در مسیرهای دارای فاصله/کاراکتر غیرASCII روی ویندوز درست کار نمی‌کند (باید `fileURLToPath`)؛ `versionCode` از `app.json` بدون افزایش خودکار؛ `release.json` ترک‌شده در ریپو کهنه است (۱۰۲/۰٫۹٫۲۹ در برابر ۱۰۷/۰٫۹٫۳۴)؛ آپلود AAB هش‌چک نمی‌شود؛ خروجی `app.json` و `build.gradle` ناهماهنگ است: `app.json:30` `android.package = ir.jamiomusic.mobile` ولی `build.gradle:117` `applicationId = ir.kanzhe.app` (prebuild آیندهٔ Expo هویت اپ نصب‌شده را عوض می‌کند و آپدیت‌ها را می‌شکند)؛ `namespace` و MainActivity هم `ir.jamiomusic.mobile` است (و `e2e-playback.sh` درست به همین اشاره می‌کند).
+- **`docker-compose.remote.yml` خیلی از تنظیمات را به کانتینر API نمی‌رساند** — `docker-compose.remote.yml:60-80`: فقط DATABASE_URL, PORT, CORS_ORIGINS, TRUST_PROXY, ADMIN_BOOTSTRAP_EMAIL, KANZHE_IMPORT_DIR, KANZHE_BACKUP_KEY. `TELEGRAM_BOT_TOKEN`, `KANZHE_SECRET_KEY` (رمزنگاری at-rest)، OAuth secrets، `STREAM_CDN_URL`/`EU_RELAY_*`, `APP_RELEASE_FILE`, `BULK_CONFIRM_SECRET` از `.env` forward نمی‌شوند؛ نصب self-hosted بخشی از قابلیت‌ها را بی‌صدا خاموش می‌کند (مقایسه با `docker-compose.prod.yml:35-60`).
+- **`deploy.sh` اشکالات:** rollback فقط سورس را برمی‌گرداند و DB مایگریشن‌شده را برنمی‌گرداند (drift نسخه)؛ IP پیش‌فرض سرور و مسیرها هارد‌کد شده‌اند (`scripts/deploy.sh:14`, `rollback.sh:8`, `release-mobile.mjs:52`, `deploy-prod.ps1:2`)؛ `kanzhe-deploy.tar.gz` (۱٫۲MB) در git ترک شده و با هر deploy تغییر می‌کند؛ `deploy-prod.ps1` نسخهٔ قدیمی‌تر و بدون بکاپ/rollback است و ایمیج migrate را rebuild نمی‌کند.
+- **`release-mobile.mjs`:** `new URL('..', import.meta.url).pathname` در مسیرهای دارای فاصله/کاراکتر غیرASCII روی ویندوز درست کار نمی‌کند (باید `fileURLToPath`)؛ `versionCode` از `app.json` بدون افزایش خودکار؛ `release.json` ترک‌شده در ریپو کهنه است (۱۰۲/۰٫۹٫۲۹ در برابر ۱۰۷/۰٫۹٫۳۴)؛ آپلود AAB هش‌چک نمی‌شود؛ خروجی `app.json` و `build.gradle` ناهماهنگ است: `app.json:30` `android.package = ir.kanzhe.app` ولی `build.gradle:117` `applicationId = ir.kanzhe.app` (prebuild آیندهٔ Expo هویت اپ نصب‌شده را عوض می‌کند و آپدیت‌ها را می‌شکند)؛ `namespace` و MainActivity هم `ir.kanzhe.app` است (و `e2e-playback.sh` درست به همین اشاره می‌کند).
 - **`release.yml`:** فقط `npm install` + typecheck + test، بدون lint/build/artifact و با `gh release create --generate-notes` (ریلیز خالی از فایل).
 - **`release-mobile.yml`:** Node 20 در حالی که `engines.node` پروژه `>=22` است.
 - **CI gaps:** e2e stub job بدون DB/API اجرا می‌شود (فقط stub)؛ `tokens:check` و `status` هست ولی `lint:design`/`lint:tone`/`check:classes` نه؛ `release.yml` از `npm install` (نه `ci`) استفاده می‌کند.
-- **`scripts/status.mjs` در تشخیص envvar استفاده‌نشده غلط اعلام می‌کند:** `JAMIO_SECRET_KEY`، `SMOKE_ALLOW_LIVE`، `SMOKE_ALLOW_AUDIT_PURGE` و `JAMIO_STREAM_FORMAT` را «unused» می‌زند در حالی که خوانده می‌شوند (الگو فقط `process.env.NAME` را می‌بیند و `env.JAMIO_SECRET_KEY` پارامتری را نه). `docs/STATUS.md` تولیدشده گمراه‌کننده است.
+- **`scripts/status.mjs` در تشخیص envvar استفاده‌نشده غلط اعلام می‌کند:** `KANZHE_SECRET_KEY`، `SMOKE_ALLOW_LIVE`، `SMOKE_ALLOW_AUDIT_PURGE` و `KANZHE_STREAM_FORMAT` را «unused» می‌زند در حالی که خوانده می‌شوند (الگو فقط `process.env.NAME` را می‌بیند و `env.KANZHE_SECRET_KEY` پارامتری را نه). `docs/STATUS.md` تولیدشده گمراه‌کننده است.
 - **`backup.sh`:** فایل‌های `.sha256` هرگز prune نمی‌شوند؛ `KEEP` فقط روی db اعمال می‌شود.
 - **`deploy/Caddyfile`:** CSP فقط Report-Only است (مستند) و `deploy/caddy/music.caddy` نسخهٔ production قدیمی با دامنه‌های hardcode و بدون CSP است؛ دو نسخهٔ Caddy drift می‌کنند.
 - **`docker-compose.yml` (dev):** `web` با `NEXT_PUBLIC_API_URL=http://localhost:4001` بیلد می‌شود که از ماشین دیگری روی شبکه قابل استفاده نیست (برای dev روی همان ماشین ok است).
@@ -353,12 +353,12 @@
 36. **sklearn?** نه: **پیوند KPI با `next/link`**, skeletonها, `ResourceMessage` برای خوانش‌های ثانویه (S).
 
 ### ۶.۶ موبایل
-37. **یک URL router + تست قرارداد deep link** (`kanzhe://`, `kanzhe.radio`, `jamiomusic://`) (M).
+37. **یک URL router + تست قرارداد deep link** (`kanzhe://`, `kanzhe.radio`, `kanzhe://`) (M).
 38. **helper fetch مشترک با timeout/retry/خطای قابل‌نمایش** و جایگزینی ~۲۰ `.catch(() => {})` (M).
 39. **subscriptionهای ثانیه‌ای را visible-aware کنید** و `NowPlayingModal` را تکه‌تکه memo کنید (S).
-40. **اتصال `jamioConnection` بومی به replay آفلاین + replay بعد از لاگین** (S).
+40. **اتصال `kanzheConnection` بومی به replay آفلاین + replay بعد از لاگین** (S).
 41. **یک `Touchable`/`IconButton` با حداقل ۴۴px و label اجباری + `useReducedMotion`** (S/M).
-42. **نشان دادن تاریخ جلالی در آمار** با helperهای `@jamiomusic/core` (S).
+42. **نشان دادن تاریخ جلالی در آمار** با helperهای `@kanzhe/core` (S).
 43. **SetupScreen برای همهٔ کاربران** با «تست اتصال» تا URL خراب قابل بازیابی باشد (S).
 44. **کش‌ها/تاریخچه را به userId گره بزنید یا در logout پاک کنید** (S).
 
@@ -368,7 +368,7 @@
 47. **forward کردن کل envهای API در `docker-compose.remote.yml`** (S) و یکی کردن دو فایل Caddy (S).
 48. **rollback بکاپ DB قبل از مایگریشن**: اگر deploy بعد از migrate شکست خورد، dump را هم برگردان یا migration را سازگار با نسخهٔ قبل بنویس (M).
 49. **دسکتاپ:** آیکن tray صریح، single-instance، اصلاح Discord RPC (اتصال پایدار/READY/clear)، حذف یا واقعی‌کردن `get_audio_capabilities`، گارد origin برای دستورها، یکسان‌سازی برند/نام env، همگام‌کردن `app.json android.package` با `applicationId` (M).
-50. **CI:** اجرای `cargo clippy`؛ تست `audio-extensions` که واقعاً `admin.ts` را بخواند؛ پاک‌کردن APKهای ۱۳۹MB از ریشه و `jamio-deploy.tar.gz` از git (S/M).
+50. **CI:** اجرای `cargo clippy`؛ تست `audio-extensions` که واقعاً `admin.ts` را بخواند؛ پاک‌کردن APKهای ۱۳۹MB از ریشه و `kanzhe-deploy.tar.gz` از git (S/M).
 
 ---
 
@@ -385,5 +385,5 @@
 - `npm run test:e2e` و `npx playwright test` اجرا نشد (نیاز به dev server / stack زنده دارد؛ در CI هست).
 - روی دسکتاپ واقعی (Tauri runtime) اجرا نشد؛ فقط `cargo check` و تست‌های contract/unit سبز شدند. رفتار tray/Discord/import روی ویندوز/لینوکس نیاز به تست دستی دارد.
 - تست اندروید روی دستگاه واقعی انجام نشد (فقط خواندن کد و کانفیگ؛ `e2e-playback.sh` نیاز به adb و APK نصب‌شده دارد).
-- تست‌های DB واقعی روی دیتابیس محلی `jamio` اجرا و سبز شدند (پس از اعمال ۱۳ مایگریشن).
-- در این بازبینی هیچ فایلی در کد تغییر داده نشد؛ تنها خروجی این سند است. باینری‌های ریشه، `jamio-deploy.tar.gz` ترک‌شده و `release.json` کهنه فقط گزارش شده‌اند.
+- تست‌های DB واقعی روی دیتابیس محلی `kanzhe` اجرا و سبز شدند (پس از اعمال ۱۳ مایگریشن).
+- در این بازبینی هیچ فایلی در کد تغییر داده نشد؛ تنها خروجی این سند است. باینری‌های ریشه، `kanzhe-deploy.tar.gz` ترک‌شده و `release.json` کهنه فقط گزارش شده‌اند.

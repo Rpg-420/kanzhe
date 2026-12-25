@@ -31,8 +31,8 @@ The owner authorized a live deploy (site is a test project, no real users). Full
 **Backup taken BEFORE deploy (rollback available):**
 | Backup | Location | Size |
 |---|---|---|
-| Database (pg_dump) | server `/root/jamio-backups/db.sql` + local `backups/db-20261206.sql` | 16 MB / 55052 lines |
-| Source (pre-deploy) | server `/root/jamio-backups/source-pre-deploy.tar.gz` | 42 MB |
+| Database (pg_dump) | server `/root/kanzhe-backups/db.sql` + local `backups/db-20261206.sql` | 16 MB / 55052 lines |
+| Source (pre-deploy) | server `/root/kanzhe-backups/source-pre-deploy.tar.gz` | 42 MB |
 
 **Deployment outcome:**
 - Tarball: rebuilt WITHOUT runtime media dirs (`apps/api/.media/covers` etc.) → **1.2 MB** (the earlier 1.6 GB tarball was wrongly bundling thousands of cover images that already live on the server; that was a deploy-script gap, now known).
@@ -124,16 +124,16 @@ Signing is driven by **external environment variables** (never committed, never 
 
 | Env var | Purpose |
 |---|---|
-| `JAMIO_RELEASE_STORE_FILE` | path to the release `.keystore` / `.jks` |
-| `JAMIO_RELEASE_STORE_PASSWORD` | keystore password |
-| `JAMIO_RELEASE_KEY_ALIAS` | release key alias |
-| `JAMIO_RELEASE_KEY_PASSWORD` | key password |
+| `KANZHE_RELEASE_STORE_FILE` | path to the release `.keystore` / `.jks` |
+| `KANZHE_RELEASE_STORE_PASSWORD` | keystore password |
+| `KANZHE_RELEASE_KEY_ALIAS` | release key alias |
+| `KANZHE_RELEASE_KEY_PASSWORD` | key password |
 
 `build.gradle` uses `signingConfig signingConfigs.debug` by default and switches to `signingConfigs.release` only when `hasReleaseSigning` is true. **No keystore is in the repo; no signing credential was accessed or exposed.**
 
 **Release signing steps (owner runs these, keys stay external):**
 1. Place the release keystore outside the repo (e.g. a secure secret store / CI secret).
-2. Export the four `JAMIO_RELEASE_*` vars in the build environment (CI secrets or a local shell — never committed).
+2. Export the four `KANZHE_RELEASE_*` vars in the build environment (CI secrets or a local shell — never committed).
 3. `cd apps/mobile/android && ./gradlew assembleRelease` (or `bundleRelease` for an AAB).
 4. Verify: `apksigner verify app/build/outputs/apk/release/app-release.apk`.
 
@@ -167,7 +167,7 @@ Signing is driven by **external environment variables** (never committed, never 
 
 ## 6. iOS — explicitly unverified (§6)
 
-No iOS device or simulator in this environment. **No iOS build, install, playback, background-audio, theme, RTL, or touch-target test was executed.** The shared architecture (canonical `@jamiomusic/design-tokens`, Expo 52, Vazirmatn, native font scaling, native RTL) is in place and typechecks. Mobile Karaoke does not exist (Phase 7), so there is no iOS karaoke to test.
+No iOS device or simulator in this environment. **No iOS build, install, playback, background-audio, theme, RTL, or touch-target test was executed.** The shared architecture (canonical `@kanzhe/design-tokens`, Expo 52, Vazirmatn, native font scaling, native RTL) is in place and typechecks. Mobile Karaoke does not exist (Phase 7), so there is no iOS karaoke to test.
 
 ---
 

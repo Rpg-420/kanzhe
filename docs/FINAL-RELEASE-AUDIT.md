@@ -26,7 +26,7 @@
 |---|---|---|
 | docs | 18 | Phase reports (0-1, 2, 3, 4, 5, 5.1, 6, 6B, 7, 7.1, 8, 9, contexts) |
 | api | 10 | Owner pre-existing |
-| mobile | 7 | Owner (JamioPlaybackService.kt, eas.json, plugins/, network.ts, version.ts) + features/ (Phase 6) |
+| mobile | 7 | Owner (KanzheLegacyPlaybackService.kt, eas.json, plugins/, network.ts, version.ts) + features/ (Phase 6) |
 | web | 7 | Owner (Icons, IosInstallBanner, robots, sitemap, manifest) + SiteHeader (Phase 5) |
 | root/config | 5 | Owner |
 | packages | 1 | `packages/design-tokens/` (Phase 4) |
@@ -48,7 +48,7 @@
 
 **One item for the owner's decision (not changed):** `apps/web/app/home-view.BACKUP.tsx` is an **untracked** backup file left from the Phase 5 refactor. It is not staged/committed; the owner may delete it or keep it.
 
-**Android signing keys:** no `.jks`/`.keystore` in the repo. Release signing reads external env vars `JAMIO_RELEASE_STORE_FILE` / `JAMIO_RELEASE_STORE_PASSWORD` / key alias — **private keys are external and were never accessed.**
+**Android signing keys:** no `.jks`/`.keystore` in the repo. Release signing reads external env vars `KANZHE_RELEASE_STORE_FILE` / `KANZHE_RELEASE_STORE_PASSWORD` / key alias — **private keys are external and were never accessed.**
 
 ---
 
@@ -120,7 +120,7 @@ The specific `pinned audio answers an offline Range request with a 206 slice` te
 - [x] Debug build BUILD SUCCESSFUL
 - [x] On-device playback/background/transport regression PASS (A70)
 - [x] 18/18 theme+palette WCAG AA contrast
-- [x] Release signing via external `JAMIO_RELEASE_*` env vars (no keys in repo)
+- [x] Release signing via external `KANZHE_RELEASE_*` env vars (no keys in repo)
 - [ ] Owner: provide the release signing key to produce a signed release APK/AAB
 
 ### Desktop (Tauri v2)
@@ -144,7 +144,7 @@ The specific `pinned audio answers an offline Range request with a 206 slice` te
 ## 7. iOS limitations (honest)
 
 - No iOS device or simulator available in this environment — **no iOS build, install, playback, background-audio, theme, RTL or touch-target test was executed.**
-- The shared architecture (canonical `@jamiomusic/design-tokens`, Expo 52, Vazirmatn, native font scaling) is in place and typechecks, but iOS-specific behaviour (Safe Areas on notched devices, iOS audio-session/lock-screen, App Store submission) is **unverified**.
+- The shared architecture (canonical `@kanzhe/design-tokens`, Expo 52, Vazirmatn, native font scaling) is in place and typechecks, but iOS-specific behaviour (Safe Areas on notched devices, iOS audio-session/lock-screen, App Store submission) is **unverified**.
 - Karaoke does not exist on mobile (documented in Phase 7), so there is no iOS karaoke to test either.
 
 ---

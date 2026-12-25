@@ -46,11 +46,11 @@
 ## ۴. سرورها، دامن‌ها، CDN (از مخزن رمز محرمانهٔ بیرون از مخزن)
 
 فایل مخزن رمز محرمانهٔ بیرون از مخزن موجود و ۳۱۷ بایت است:
-- سرور ایران: 193.151.152.85 — دامن https://m.jamio.ir — CDN https://jmo.425015.ir.cdn.ir
-- سرور خارج (kharej): 188.130.154.42 — دامن https://eu.jamio.ir — CDN https://eu.729406.ir.cdn.ir
-- تلگرام: @JamioMusicBot + bot key
+- سرور ایران: 193.151.152.85 — دامن https://m.kanzhe.ir — CDN https://jmo.425015.ir.cdn.ir
+- سرور خارج (kharej): 188.130.154.42 — دامن https://eu.kanzhe.ir — CDN https://eu.729406.ir.cdn.ir
+- تلگرام: @KanzheRadioBot + bot key
 
-این‌ها با deploy/caddy/music.caddy (m.jamio.ir + edge14.843445.ir.cdn.ir, jmo.425015.ir.cdn.ir) و deploy/eu-relay/Caddyfile (eu.jamio.ir + eu.729406.ir.cdn.ir) مطابق‌اند.
+این‌ها با deploy/caddy/music.caddy (m.kanzhe.ir + edge14.843445.ir.cdn.ir, jmo.425015.ir.cdn.ir) و deploy/eu-relay/Caddyfile (eu.kanzhe.ir + eu.729406.ir.cdn.ir) مطابق‌اند.
 
 **وضعیت استقرار سرور (live):** music-web-1, music-api-1, music-postgres-1 — هر سه healthy. SSH با کلید تنظیم شده.
 

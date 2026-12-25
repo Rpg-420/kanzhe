@@ -863,7 +863,7 @@ Read-only static audit of the current working tree at `/media/ahmad/Data/mymusic
 - Fix: centralize an origin-scoped request builder and attach credentials only to the actual API origin; use token-free CDN/external fetches and verify redirect behavior. Add hostile-cover and preview-pin tests.
 
 ### N03 — Exported playback service bypasses controller authorization for raw intents
-- Evidence: `apps/mobile/android/app/src/main/AndroidManifest.xml:55-62`; `.../KanzhePlaybackService.kt:103-113,143-176,264-279` (full path under `apps/mobile/android/app/src/main/java/ir/jamiomusic/mobile/`).
+- Evidence: `apps/mobile/android/app/src/main/AndroidManifest.xml:55-62`; `.../KanzhePlaybackService.kt:103-113,143-176,264-279` (full path under `apps/mobile/android/app/src/main/java/ir/kanzhe/app/`).
 - Trigger: another installed app explicitly starts the exported service with the public PLAY/STOP/SEEK/VOLUME/RATE action strings and extras.
 - Impact: `MediaSession.Callback.onConnect` trust checks only apply to controller connections, not Android `startService` intents. External apps can replace/stop playback, request arbitrary URIs, or supply invalid rates to `PlaybackParameters` without validation/catch, causing denial of service.
 - Fix: separate private intent-control service from exported media-session entry point, or remove custom commands from the exported `onStartCommand` and use authenticated same-UID binder/session commands. Validate URI schemes and all numeric extras independently. Add an external-UID instrumentation test; do not treat onConnect checks as coverage of start intents.
@@ -871,7 +871,7 @@ Read-only static audit of the current working tree at `/media/ahmad/Data/mymusic
 ### N04 — Native audio has one item, no service-owned queue or native next/previous bridge
 - Evidence: `.../KanzhePlaybackService.kt:87-97,103-118,220-233`; `apps/mobile/src/nativeAudio.ts:174-205`; `apps/mobile/src/usePlayback.ts:690-755`.
 - Trigger: track finishes or headset/system next is pressed while React is suspended/destroyed after background/task removal.
-- Impact: service only calls `setMediaItem`, never supplies a playlist or Player listener that forwards skip/finish. Auto-advance depends on JS polling and `engine.next`. Media3 notification/controller next/previous operate on an empty native next/previous timeline; the old JS media session is released on handoff (`JamioMediaModule.kt:905-911`). A service surviving the Activity is not enough for continuous queue playback or remote next/previous.
+- Impact: service only calls `setMediaItem`, never supplies a playlist or Player listener that forwards skip/finish. Auto-advance depends on JS polling and `engine.next`. Media3 notification/controller next/previous operate on an empty native next/previous timeline; the old JS media session is released on handoff (`KanzheMediaModule.kt:905-911`). A service surviving the Activity is not enough for continuous queue playback or remote next/previous.
 - Fix: put queue/order/repeat and skip handling in Media3, synchronize JS via native state events, and persist a restorable service snapshot. Test lockscreen next/previous and multi-track completion after JS teardown. Also `START_STICKY` (`KanzhePlaybackService.kt:178-180`) cannot restore playback after process death: no item/position is reloaded when restarted with a null intent.
 
 ### N05 — Native pause/focus loss is not reconciled into JS; watchdog can undo an intentional pause
@@ -979,7 +979,7 @@ Read-only static audit of the current working tree at `/media/ahmad/Data/mymusic
 - Fix: implement increment/decrement seek actions, value text, clamping and disabled state when duration unknown; retain decorative icon wrapper and test assistive navigation rather than reverting it.
 
 ### N22 — MainActivity skips mandatory superclass destruction on fallback playback
-- Evidence: `apps/mobile/android/app/src/main/java/ir/jamiomusic/mobile/MainActivity.kt:59-64`; fallback `JamioPlaybackService.kt:103-104`.
+- Evidence: `apps/mobile/android/app/src/main/java/ir/kanzhe/app/MainActivity.kt:59-64`; fallback `KanzheLegacyPlaybackService.kt:103-104`.
 - Trigger: Activity destruction while legacy expo-av foreground service reports playing.
 - Impact: `onDestroy` returns without `super.onDestroy`; Android Activity lifecycle requires superclass invocation and can throw SuperNotCalledException; React/native activity cleanup is also skipped. This is primarily fallback path because normal native handoff stops legacy service.
 - Fix: always call super and keep playback independent in a lifecycle-safe service/host ownership model, not by skipping Android lifecycle.
@@ -1028,13 +1028,13 @@ Inventory: 155 tracked/untracked files; 70 fully read; 3 partially read; 82 unre
 - `apps/mobile/App.tsx`
 - `apps/mobile/android/app/build.gradle`
 - `apps/mobile/android/app/src/main/AndroidManifest.xml`
-- `apps/mobile/android/app/src/main/java/ir/jamiomusic/mobile/JamioMediaModule.kt`
-- `apps/mobile/android/app/src/main/java/ir/jamiomusic/mobile/JamioMediaPackage.kt`
-- `apps/mobile/android/app/src/main/java/ir/jamiomusic/mobile/JamioPlaybackService.kt`
-- `apps/mobile/android/app/src/main/java/ir/jamiomusic/mobile/JamioWidgetProvider.kt`
-- `apps/mobile/android/app/src/main/java/ir/jamiomusic/mobile/KanzhePlaybackService.kt`
-- `apps/mobile/android/app/src/main/java/ir/jamiomusic/mobile/MainActivity.kt`
-- `apps/mobile/android/app/src/main/java/ir/jamiomusic/mobile/MainApplication.kt`
+- `apps/mobile/android/app/src/main/java/ir/kanzhe/app/KanzheMediaModule.kt`
+- `apps/mobile/android/app/src/main/java/ir/kanzhe/app/KanzheMediaPackage.kt`
+- `apps/mobile/android/app/src/main/java/ir/kanzhe/app/KanzheLegacyPlaybackService.kt`
+- `apps/mobile/android/app/src/main/java/ir/kanzhe/app/KanzheWidgetProvider.kt`
+- `apps/mobile/android/app/src/main/java/ir/kanzhe/app/KanzhePlaybackService.kt`
+- `apps/mobile/android/app/src/main/java/ir/kanzhe/app/MainActivity.kt`
+- `apps/mobile/android/app/src/main/java/ir/kanzhe/app/MainApplication.kt`
 - `apps/mobile/android/app/src/main/res/xml/file_paths.xml`
 - `apps/mobile/android/app/src/main/res/xml/network_security_config.xml`
 - `apps/mobile/app.json`
@@ -1111,9 +1111,9 @@ Inventory: 155 tracked/untracked files; 70 fully read; 3 partially read; 82 unre
 - `apps/mobile/android/app/src/main/res/drawable-xxhdpi/splashscreen_logo.png`
 - `apps/mobile/android/app/src/main/res/drawable-xxxhdpi/splashscreen_logo.png`
 - `apps/mobile/android/app/src/main/res/drawable/ic_launcher_background.xml`
-- `apps/mobile/android/app/src/main/res/drawable/jamio_widget_bg.xml`
+- `apps/mobile/android/app/src/main/res/drawable/kanzhe_widget_bg.xml`
 - `apps/mobile/android/app/src/main/res/drawable/rn_edit_text_material.xml`
-- `apps/mobile/android/app/src/main/res/layout/jamio_widget.xml`
+- `apps/mobile/android/app/src/main/res/layout/kanzhe_widget.xml`
 - `apps/mobile/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml`
 - `apps/mobile/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml`
 - `apps/mobile/android/app/src/main/res/mipmap-hdpi/ic_launcher.webp`
@@ -1135,7 +1135,7 @@ Inventory: 155 tracked/untracked files; 70 fully read; 3 partially read; 82 unre
 - `apps/mobile/android/app/src/main/res/values/colors.xml`
 - `apps/mobile/android/app/src/main/res/values/strings.xml`
 - `apps/mobile/android/app/src/main/res/values/styles.xml`
-- `apps/mobile/android/app/src/main/res/xml/jamio_widget_info.xml`
+- `apps/mobile/android/app/src/main/res/xml/kanzhe_widget_info.xml`
 - `apps/mobile/android/app/src/main/res/xml/shortcuts.xml`
 - `apps/mobile/android/build.gradle`
 - `apps/mobile/android/gradle.properties`
@@ -1234,10 +1234,10 @@ Read-only review of the current working tree at `/media/ahmad/Data/mymusic`. No 
 - `apps/api/scripts/split-artists.ts:83-85` calls artistIdFor regardless of --apply; :38-41 creates artists unconditionally. Default '[dry run]' writes live data. Fix gate creation or compute a plan using synthetic IDs without persistence, with a DB assertion that default mode changes no counts.
 
 ### P2 — Backup retention/media/destination mismatch
-- `scripts/backup.sh:20` prefixes ROOT even when DEST is absolute; documented cron `docs/DEPLOYMENT-FA.md:144` writes under the checkout rather than /var/backups/jamio.
-- `backup.sh:42` prunes `jamio-media-<stamp>.sql.gz`, but :29 created `.tar.gz`; media archives accumulate forever (checksum pruning is already fixed).
+- `scripts/backup.sh:20` prefixes ROOT even when DEST is absolute; documented cron `docs/DEPLOYMENT-FA.md:144` writes under the checkout rather than /var/backups/kanzhe.
+- `backup.sh:42` prunes `kanzhe-media-<stamp>.sql.gz`, but :29 created `.tar.gz`; media archives accumulate forever (checksum pruning is already fixed).
 - Defaults back up apps/api/.media, not production's named-volume contents nor ./media imports nor karaoke volume; absent host media only prints skip (:28-31) while claiming whole-catalogue backup. Fix absolute-path handling, correct archive suffix, include explicit mounted-media roots/manifest and fail if required roots absent.
-- `scripts/backup-db.sh:11-20` has pipefail, gzip validation and rotation already; do NOT report those as absent. Its SQL backup is same-disk gzip, not encrypted; JAMIO_BACKUP_KEY applies to separate API JSON backups, not shell pg_dump. Parent separately confirmed both SQL and encrypted JSON exist. Recommend offsite encrypted copies and restore drills, not 'add backups'.
+- `scripts/backup-db.sh:11-20` has pipefail, gzip validation and rotation already; do NOT report those as absent. Its SQL backup is same-disk gzip, not encrypted; KANZHE_BACKUP_KEY applies to separate API JSON backups, not shell pg_dump. Parent separately confirmed both SQL and encrypted JSON exist. Recommend offsite encrypted copies and restore drills, not 'add backups'.
 
 ### P2 — Explicit timestamp rollback is broken
 - `scripts/rollback.sh:27-31,37`: TARGET is assigned in remote shell only when local argument is empty. Supplying the documented timestamp makes remote `$TARGET` unbound under set -u (safe equivalent shell probe confirmed). Fix set remote TARGET explicitly using positional arguments, validate stamp, then quote path.
@@ -1269,7 +1269,7 @@ Read-only review of the current working tree at `/media/ahmad/Data/mymusic`. No 
 ### P2 — Operational docs/config drift
 - docs/DEPLOYMENT-FA.md:191-196 uses quoted heredoc, making POSTGRES_PASSWORD literally command-substitution text (not generated), and 46/96 URL examples risk raw password interpolation. Generate before heredoc or use installer and URI-encode credentials.
 - README.md:46-50 first quickstart lacks DB start and Prisma generate, unlike later :103-118 correct recipe. CONTRIBUTING.md:23 runs prisma generate without schema at root; schema lives apps/api/prisma. Consolidate tested snippets.
-- docs/android-distribution.md:47 documents /app/version whereas release script contract is /app/release (:14-15); docs :42 `export JAMIO_RELEASE_STORE_*` is not valid wildcard export. AAB is described as built but release script only assembleRelease (:105) and uploads an already-existing AAB (:189-193). Fix recipe to bundleRelease + verify bundle or label optional stale artifacts explicitly.
+- docs/android-distribution.md:47 documents /app/version whereas release script contract is /app/release (:14-15); docs :42 `export KANZHE_RELEASE_STORE_*` is not valid wildcard export. AAB is described as built but release script only assembleRelease (:105) and uploads an already-existing AAB (:189-193). Fix recipe to bundleRelease + verify bundle or label optional stale artifacts explicitly.
 - SECURITY.md:16-18 says remote audio is never streamed by server, contradicting proxy notes :29-30 and actual relay/audio cache. SECURITY.md:31 says CI fails secret usage but no secret-scanner job exists. Add explicit credential scanner and precise policies.
 - FEATURES.md:46-49 / ARCHITECTURE.md:132-140 call YouTube/SoundCloud research-only, while checked-in relay and release remediation document deployed resolver integration. FEATURES.md:34-36 still describes expo-av as native source of truth despite Media3 dependency in android/app/build.gradle:205-210. Mark current vs historical assertions instead of accumulating contradictory 'shipped' claims.
 - Caddy headers deploy/Caddyfile:13 and deploy/caddy/music.caddy:7 impose X-Frame-Options DENY globally, unlike web next.config.mjs:89-102 / vercel.json:9-18 which intentionally exclude embed; cross-origin embeds fail under Caddy. Make embed matcher allow framing and align CSP.

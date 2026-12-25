@@ -70,16 +70,16 @@
 - broken-links با GET + مجوز sources؛ فرم پادکست (currentTarget قبل از await)؛ webhook بدون پاک‌کردن events؛ branding reload واقعی؛ گیت‌های مجوز درست (import-url/EnrichPanel/warm/tracks)؛ پیام موفقیت bulk؛ export scope؛ TrackEditor با key نسخه و validation؛ shell (عنوان metrics، آیکون‌ها، توست tone، useDialog، Kpi با Link، skeleton)؛ busy guards؛ config/settings fallback هم‌تراز؛ retention confirm؛ `confirmReplace` در restore؛ حذف uppercase/letter-spacing فارسی، توکن‌ها، ۴۴px coarse، ایموجی‌ها، صفحه‌بندی comments/podcasts/metrics، scope/caption جدول‌ها، رفرش توکن با storage/focus.
 
 ### موبایل
-- deep link یکپارچه (`kanzhe`/`kanzhe.radio`/legacy `jamiomusic`) و `track/<id>`؛ shortcuts با `targetPackage=ir.kanzhe.app` و اسکیم `kanzhe://`؛ `app.json android.package = ir.kanzhe.app`؛ Manifest اسکیم legacy را هم دارد.
+- deep link یکپارچه (`kanzhe`/`kanzhe.radio`/legacy `kanzhe`) و `track/<id>`؛ shortcuts با `targetPackage=ir.kanzhe.app` و اسکیم `kanzhe://`؛ `app.json android.package = ir.kanzhe.app`؛ Manifest اسکیم legacy را هم دارد.
 - actions آفلاین مهمان دیگر سشن را پاک نمی‌کند؛ cold-start فقط با ۴۰۱ واقعی logout؛ پیش‌نمایش discover قابل پخش؛ NowPlayingModal فقط وقتی visible ساعت را subscribe می‌کند.
-- P2: replay با `jamioConnection` و بعد از لاگین، BrandSplash، DeviceSync، pull-to-refresh صادق، شمارش خطای دانلود، history chip، audio retry، Auto-DJ، kid-PIN، admin capabilities، UpdateBanner، توکن‌ها/دیجیت‌ها/۴۴px/accessibilityLabel/reduced-motion، LibraryScreen با Set، timeoutها، پاک‌سازی کش‌ها بین اکانت‌ها، direct-downloads، assetBundlePatterns محدود، SetupScreen برای همه.
+- P2: replay با `kanzheConnection` و بعد از لاگین، BrandSplash، DeviceSync، pull-to-refresh صادق، شمارش خطای دانلود، history chip، audio retry، Auto-DJ، kid-PIN، admin capabilities، UpdateBanner، توکن‌ها/دیجیت‌ها/۴۴px/accessibilityLabel/reduced-motion، LibraryScreen با Set، timeoutها، پاک‌سازی کش‌ها بین اکانت‌ها، direct-downloads، assetBundlePatterns محدود، SetupScreen برای همه.
 
 ### پکیج‌ها/دسکتاپ/زیرساخت (والد)
 - core: grouping پیش‌فرض اعداد، تایم‌زون `Asia/Tehran` برای تاریخ‌ها، `toJalali/jalaliWeekday` تهران‌محور با Intl (سازگار با DST تاریخی)، اعتبارسنجی jalali، `buildUrl` با `&`، تایم‌اوت تا پایان بدنه، alias `moveQueue`→`move`، `startIndex` صحیح، Camelot قطری و clamp فید، پاک‌سازی em dash/گلیف/رشته‌های خراب در `messages.ts`.
 - sourcer: decode یک‌بار، `displayKey`، حفظ نسخه `(Live)`, حذف `"undefined"`، انتخاب بالاترین bitrate JioSaavn، decode attributeها، Deezer بدون preview→null و duration=30.
 - design-tokens/ui: `onAccent` تیره برای همه پالت‌ها در تم روشن (AA)، `rnColors` از `accentFor`، حذف letterSpacing منفی/radius 22/پدینگ‌های off-grid.
-- desktop: `githubId` نه (اینجا)؛ tray با آیکون صریح، Discord RPC با worker/سوکت پایدار و clear واقعی، `get_audio_capabilities` صادق، پشتیبانی `JAMIO_IMPORT_DIR` در شل، productName هم‌برند، تست پسوند صوتی واقعاً `admin.ts` را می‌خواند.
-- اسکریپت‌ها/CI/دیپلوی: `install.sh` با `exec < /dev/tty` + تولید `JAMIO_SECRET_KEY`، `backup-db.sh` با pipefail/gzip -t، prune فایل sha، `release-mobile.mjs` با `fileURLToPath`، `status.mjs` تشخیص env پارامتری/داینامیک، unslop allowlist با اسلش لاینکس، `docker-compose.remote.yml` forward کامل envها، CI اجرای `lint:design`/`lint:tone`، release workflow با ci/lint/build، node 22 در release-mobile، rollback دیپلوی با بازگردانی DB، rebuild ایمیج migrate در `deploy-prod.ps1`، `.gitattributes` برای LF ماندن `.sh`، به‌روزرسانی AGENTS.md و STATUS.md، بازتولید `docs/STATUS.md`.
+- desktop: `githubId` نه (اینجا)؛ tray با آیکون صریح، Discord RPC با worker/سوکت پایدار و clear واقعی، `get_audio_capabilities` صادق، پشتیبانی `KANZHE_IMPORT_DIR` در شل، productName هم‌برند، تست پسوند صوتی واقعاً `admin.ts` را می‌خواند.
+- اسکریپت‌ها/CI/دیپلوی: `install.sh` با `exec < /dev/tty` + تولید `KANZHE_SECRET_KEY`، `backup-db.sh` با pipefail/gzip -t، prune فایل sha، `release-mobile.mjs` با `fileURLToPath`، `status.mjs` تشخیص env پارامتری/داینامیک، unslop allowlist با اسلش لاینکس، `docker-compose.remote.yml` forward کامل envها، CI اجرای `lint:design`/`lint:tone`، release workflow با ci/lint/build، node 22 در release-mobile، rollback دیپلوی با بازگردانی DB، rebuild ایمیج migrate در `deploy-prod.ps1`، `.gitattributes` برای LF ماندن `.sh`، به‌روزرسانی AGENTS.md و STATUS.md، بازتولید `docs/STATUS.md`.
 
 ## موارد باقی‌مانده (عمداً defer شده)
 
@@ -87,7 +87,7 @@
 - `packages/api-types` بازتولید نشده (نیاز به API زنده و `generate:api-types`).
 - موبایل: `LibraryScreen` هنوز ScrollView است (فقط Set بهینه شد)، English-mode برخی رشته‌های هارد‌کد کامل نشد، NowPlayingModal memo نشد.
 - دسکتاپ: single-instance plugin اضافه نشد، گارد origin برای `set_discord_presence`/`get_audio_capabilities` اضافه نشد، `dist/index.html` همچنان رنگ‌های هارد‌کد و بدون timeout اتصال است.
-- `release.json` ترک‌شده هنوز کهنه است و `jamio-deploy.tar.gz` هنوز در git است؛ APKهای ۱۳۹MB در ریشهٔ ریپو باقی هستند.
+- `release.json` ترک‌شده هنوز کهنه است و `kanzhe-deploy.tar.gz` هنوز در git است؛ APKهای ۱۳۹MB در ریشهٔ ریپو باقی هستند.
 - `deploy/Caddyfile` هنوز CSP را Report-Only می‌فرستد و دو نسخهٔ Caddy (deploy/Caddyfile و deploy/caddy/music.caddy) جدا مانده‌اند.
 - E2E live (با API+DB واقعی) و تست روی گوشی واقعی اجرا نشد؛ فقط stub suite و unit/integration با DB محلی اجرا شد.
 - تست‌های visual/دسترسی‌پذیری و بررسی اسکرین‌شات موبایل/وب طبق قانون UI انجام نشد.
@@ -98,7 +98,7 @@
 - **api-types:** با اجرای API روی DB محلی، `npm run generate:api-types` انجام شد (۱۴۱ declaration؛ ۶۱ خط جدید).
 - **دسکتاپ:** `tauri-plugin-single-instance` + فوکوس پنجرهٔ موجود؛ گارد origin برای `get_audio_capabilities`/`set_discord_presence`؛ `probe` ۴ ثانیه‌ای سرور در صفحهٔ آدرس (CSP فقط در `connect-src` باز شد و تست CSP به‌روزرسانی شد)؛ توضیح ستون‌های `Webhook.secret` و `LastfmLink.sessionKey` از PLAINTEXT به `enc:v1` اصلاح شد (کد از قبل seal می‌کرد).
 - **موبایل:** `LibraryScreen` به FlatList تبدیل شد؛ ۱۱۹ رشتهٔ fa/en به `src/i18n.tsx` اضافه و در NowPlayingModal/DetailSheets/HomeScreen/OfflinePanel/QueueSheetModal/RoomPanel وصل شد؛ NowPlayingModal با React.memo و جداسازی PlaybackProgress/LyricsPanel/CommentsPanel/CoverLyricOverlay/ShareCardLayer و useCallback در App.tsx بهینه شد؛ placeholder ایمپورت پلی‌لیست کوتاه شد تا در فیلد جا شود.
-- **ریپو:** `release.json` و `jamio-deploy.tar.gz` از git خارج و به `.gitignore` اضافه شدند؛ دو APK ریشه به `backups/` (gitignored) منتقل شد؛ `.gitattributes` با `* text=auto eol=lf` (+ `.bat` CRLF) و نرمال‌سازی ۲۰۰ فایل CRLF→LF انجام شد.
+- **ریپو:** `release.json` و `kanzhe-deploy.tar.gz` از git خارج و به `.gitignore` اضافه شدند؛ دو APK ریشه به `backups/` (gitignored) منتقل شد؛ `.gitattributes` با `* text=auto eol=lf` (+ `.bat` CRLF) و نرمال‌سازی ۲۰۰ فایل CRLF→LF انجام شد.
 - **Caddy:** هدرهای امنیتی (X-Frame-Options + CSP Report-Only) به `deploy/caddy/music.caddy` هم اضافه شد؛ CSP عمداً همچنان Report-Only است تا پس از پایش لاگ مرورگر روی دامنهٔ اصلی enforcing شود.
 - **تأییدها:** E2E live روی build محلی + API + DB واقعی ۲/۲ سبز؛ `scripts/e2e-playback.sh` روی گوشی واقعی (SM-A705FN، نسخهٔ منتشرشده ۰.۹.۳۴) همه PASS؛ بازبینی UI وب (۲۰ مسیر دسکتاپ + ۹ مسیر موبایل + حالت واردشده + تعامل‌ها) و اپ (۵ صفحه) در `docs/UI-QA-2026-12-17.md` با ۴ اصلاح مستقیم (ورود بین‌صفحه‌ای، سرریز افقی، هدف لمسی، املای کارائوکه).
 - **باقی‌مانده‌های شناخته‌شده:** پوشش EN پوسته (~۲۵ رشتهٔ هدر/سایدبار/خانه)، بریدگی نوار افقی RTL «اخیراً پخش‌شده» در اپ، نبود CTA ورود در پروفایل/Wrapped خارج از حساب، enforcing نکردن CSP، و ساخت/نصب نشدن APK جدید از این درخت (تست گوشی روی نسخهٔ منتشرشدهٔ قبلی بود).

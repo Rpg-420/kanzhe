@@ -14,7 +14,7 @@
 2. **لایهٔ مرجع/مام (Master):** فضای ابری S3 پارس‌پک (HDD، ایران) به‌عنوان نسخهٔ پایدار و قابل‌اتوماسیون + باکت رایگان ۵ گیگ آروان برای بکاپ دیتابیس/متادیتا/کاورهای سبک.
 3. **لایهٔ سرد (Cold/DR):** سه اکانت upload.am (۱۰۰ + ۱۲۵ + ۱۰۰ = ۳۲۵ GiB مجموع) برای نسخه‌های رمزنگاری‌شده و خارج از سرور.
 
-CDN.ir فقط برای مسیرهای **بدون Query String** و فایل‌های **تغییرناپذیر** استفاده می‌شود. سایت، API و هر endpoint دارای `?query` روی مبدأ `m.jamio.ir` می‌ماند.
+CDN.ir فقط برای مسیرهای **بدون Query String** و فایل‌های **تغییرناپذیر** استفاده می‌شود. سایت، API و هر endpoint دارای `?query` روی مبدأ `m.kanzhe.ir` می‌ماند.
 هیچ پخش زنده‌ای مستقیماً از آبجکت استوریج پارس‌پک یا upload.am انجام نمی‌شود.
 
 ---
@@ -28,13 +28,13 @@ CDN.ir فقط برای مسیرهای **بدون Query String** و فایل‌ه
 - **موبایل:** Expo/RN در `apps/mobile` (`apps/mobile/src/config.ts` و `usePlayback.ts`).
 - **مدل صوت:**
   - `Track.streamUrl` یا آدرس upstream خارجی است، یا `/api/v1/media/<slug>` برای فایل لوکال، یا `/api/v1/discover/...` برای resolver.
-  - `Track.sourceUrl` برای ایمپورت لوکال مسیر فایل داخل `JAMIO_IMPORT_DIR`/`JAMIO_IMPORT_ROOT` است.
+  - `Track.sourceUrl` برای ایمپورت لوکال مسیر فایل داخل `KANZHE_IMPORT_DIR`/`KANZHE_IMPORT_ROOT` است.
   - `TrackVariant` برای نردبان کیفیت (`TrackVariant.url`) وجود دارد.
-  - کاورها در `apps/api/src/covers.ts` به `.media/covers` (یا `JAMIO_COVER_DIR`) آینه می‌شوند و با `/api/v1/covers/<hash>.<ext>` سرو می‌شوند.
+  - کاورها در `apps/api/src/covers.ts` به `.media/covers` (یا `KANZHE_COVER_DIR`) آینه می‌شوند و با `/api/v1/covers/<hash>.<ext>` سرو می‌شوند.
 - **پخش:**
   - `apps/api/src/stream.ts`: مسیر `/api/v1/stream/:trackId` فایل لوکال را با Range سرو می‌کند، remote را با `safeFetch`/relay پروکسی می‌کند و برای resolverها hop داخلی دارد.
   - `Cache-Control` پیش‌فرض استریم remote: `public, max-age=3600` (برای فایل‌های لوکال هدر کش اختصاصی در `media-file.ts` نیست).
-  - `apps/api/src/audio-cache.ts`: کش دیسک محلی با سقف `JAMIO_AUDIO_CACHE_MAX_MB=4096`.
+  - `apps/api/src/audio-cache.ts`: کش دیسک محلی با سقف `KANZHE_AUDIO_CACHE_MAX_MB=4096`.
   - `STREAM_CDN_URL` (در `apps/api/src/config.ts` و `/config`) فقط پایهٔ URL برای `/api/v1/stream/:id` است؛ نه URL مستقیم فایل.
   - `mediaRouting` فقط `mode: proxy|direct` و `hosts` را نگه می‌دارد.
 - **پشتیبان‌گیری:**
@@ -46,12 +46,12 @@ CDN.ir فقط برای مسیرهای **بدون Query String** و فایل‌ه
 
 ### وضعیت تأییدشدهٔ CDN.ir (سرویس `jmo`، شناسه `13354`)
 
-- مبدأ: `https://m.jamio.ir`؛ آدرس: `https://jmo.425015.ir.cdn.ir`؛ پلن رایگان.
-- چهار سرویس فعال رایگان: `cdn` (jamio.ir)، `dl` (dl2.jamio.ir)، `jmo` (m.jamio.ir)، `eu` (eu.jamio.ir).
+- مبدأ: `https://m.kanzhe.ir`؛ آدرس: `https://jmo.425015.ir.cdn.ir`؛ پلن رایگان.
+- چهار سرویس فعال رایگان: `cdn` (kanzhe.ir)، `dl` (dl2.kanzhe.ir)، `jmo` (m.kanzhe.ir)، `eu` (eu.kanzhe.ir).
 - `jmo` با `302` به `edge12`/`edge14.425015.ir.cdn.ir` هدایت می‌شود.
-- `/api/v1/health`، `/downloads/jamio-mobile.apk` و `/api/v1/stream/:id` با Range پاسخ ۲۰۶ می‌دهند و کش `Age` افزایش می‌یابد.
+- `/api/v1/health`، `/downloads/kanzhe-mobile.apk` و `/api/v1/stream/:id` با Range پاسخ ۲۰۶ می‌دهند و کش `Age` افزایش می‌یابد.
 - کاورها با `Cache-Control: public, max-age=31536000, immutable` کش می‌شوند.
-- CORS فقط برای Originهای مجاز در API (مثل `https://m.jamio.ir`) برمی‌گردد؛ `jmo...` و `edge...` هدر `Access-Control-Allow-Origin` نمی‌گیرند.
+- CORS فقط برای Originهای مجاز در API (مثل `https://m.kanzhe.ir`) برمی‌گردد؛ `jmo...` و `edge...` هدر `Access-Control-Allow-Origin` نمی‌گیرند.
 - **Query String در پلن رایگان حذف می‌شود** (`query_string_handling = DROP`). تست: `discover/search?q=baran` از CDN → ۴۰۰، مستقیم از مبدأ → ۲۰۰.
 - Log/Push/Purge/Origin Shield و تنظیمات کش در پلن رایگان قفل است؛ TTL تابع `Cache-Control` مبدأ است.
 - گزارش ترافیک و درآمدزایی در پنل رایگان ناقص/دیربه‌روز است؛ درآمد فعلاً نمادین است و نباید روی آن حساب کرد.
@@ -79,11 +79,11 @@ CDN.ir فقط برای مسیرهای **بدون Query String** و فایل‌ه
         API/دیتا و سایت          صوت آرشیوی (Hot)        صوت remote/resolver
               │                       │                        │
               ▼                       ▼                        ▼
-      https://m.jamio.ir     CDN.ir رایگان (dl)        /api/v1/stream/:id
+      https://m.kanzhe.ir     CDN.ir رایگان (dl)        /api/v1/stream/:id
       (Fastify + Next)       dl.843445.ir.cdn.ir       (پروکسی/کش/CDN jmo)
               │                       │                        │
               │                       ▼                        ▼
-              │               dl2.jamio.ir               سرور ایران + EU relay
+              │               dl2.kanzhe.ir               سرور ایران + EU relay
               │            هاست دانلود پارس‌پک 200GB
               │                 (SSD، FTP-only)
               │
@@ -102,8 +102,8 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 
 ### قاعدهٔ مسیریابی
 
-- **API، جستجو، auth، ادمین، وبهوک:** فقط `https://m.jamio.ir` (یا origin سرور). هرگز از CDN.
-- **فایل صوتی آرشیوی (Hot):** URL مستقیم روی `dl.843445.ir.cdn.ir` (یا `dl2.jamio.ir` در صورت مشکل ۳۰۲/CORS). بدون query؛ نام فایل content-addressed و `immutable`.
+- **API، جستجو، auth، ادمین، وبهوک:** فقط `https://m.kanzhe.ir` (یا origin سرور). هرگز از CDN.
+- **فایل صوتی آرشیوی (Hot):** URL مستقیم روی `dl.843445.ir.cdn.ir` (یا `dl2.kanzhe.ir` در صورت مشکل ۳۰۲/CORS). بدون query؛ نام فایل content-addressed و `immutable`.
 - **ترک‌های remote/resolver (Spotify/YouTube/Audius/...):** همان `/api/v1/stream/:id` فعلی روی مبدأ؛ در صورت استفاده از CDN فقط برای پاسخ‌های کش‌پذیر و بدون query. نسخه‌ها/variantها نباید query داشته باشند یا باید از مسیر مستقیم Hot بروند.
 - **کاورها:** در گام اول همان `/api/v1/covers/...` روی مبدأ/CDN موجود؛ نسخهٔ مرجع در آروان/پارس‌پک S3 نگهداری می‌شود. در صورت مهاجرت به دامنهٔ CDN، content-hash و immutable حفظ می‌شود.
 - **فایل‌های APK/دانلود:** `/downloads/*` روی مبدأ/سرویس `dl` با نام نسخه‌دار.
@@ -120,7 +120,7 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 | سه اکانت upload.am (100/125/100 GiB) | کپی سرد/DR | فقط فایل رمزنگاری‌شده؛ برای پخش استفاده نشود؛ API آن تست و تأیید شد؛ سقف هر فایل ۵GiB |
 | ArvanCloud Object Storage 5GB رایگان | بکاپ DB/JSON، متادیتا، کاورهای کوچک | S3-compatible؛ فعلاً نیازی به شارژ نیست |
 | CDN.ir رایگان (`jmo`, `dl`, ...) | CDN پخش/دانلود بدون query | فعلاً پلن پایه نخر |
-| سرور ایران `m.jamio.ir` | API/Web/DB/هماهنگی | دیسک محلی را از صوت خالی نگه دار |
+| سرور ایران `m.kanzhe.ir` | API/Web/DB/هماهنگی | دیسک محلی را از صوت خالی نگه دار |
 | EU relay | دسترسی به upstream و yt-dlp | برای پخش آرشیوی Hot استفاده نمی‌شود |
 
 ### ۴-۲. خرید پیشنهادی همین حالا
@@ -196,14 +196,14 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 
 این بخش فقط واقعیت‌های غیرحساس را ثبت می‌کند؛ کلیدها و رمزها جای دیگری می‌مانند.
 
-- `m.jamio.ir` و `eu.jamio.ir` پاسخ می‌دهند و `eu.729406.ir.cdn.ir` سالم است.
-- **DNS دامنهٔ هاست دانلود درست است:** NSهای authoritative و هر سه رزولوور عمومی (`1.1.1.1`، `8.8.8.8`، `9.9.9.9`) اکنون برای `dl2.jamio.ir` مقدار `194.147.142.36` را با TTL 3600 برمی‌گردانند. اگر روی دستگاهی هنوز IP قدیم (`193.151.152.85`) دیده می‌شود، فقط کش DNS محلی/systemd-resolved است و باید flush شود یا با `dig @1.1.1.1 dl2.jamio.ir` تست شود. پینگ نگرفتن هم می‌تواند به دلیل فیلتر ICMP روی هاست باشد و دلیل بر بد بودن DNS نیست.
-- **مشکل مسدودکنندهٔ Hot (سمت هاست، نه DNS):** روی هاست دانلود در مسیر FTP فقط دامنهٔ پیش‌فرض `pz26336.parspack.net` وجود دارد و پوشهٔ `domains/dl2.jamio.ir` ساخته نشده است. درخواست HTTP با Host `dl2.jamio.ir` به IP `194.147.142.36` پاسخ `403` می‌دهد، گواهی TLS فعلی دامنهٔ پیش‌فرض/منقضی `*.cloudydl.com` است و `https://dl.843445.ir.cdn.ir/` هنوز **502 Next Hop Connection Failed** می‌دهد.
-- **آخرین بررسی (۲۰۲۶-۱۲-۲۰ شب):** DNS روی هر سه رزولوور عمومی به `194.147.142.36` رسیده است، ولی همچنان درخواست مستقیم HTTP/HTTPS با Host `dl2.jamio.ir` روی `194.147.142.36` پاسخ **403** می‌دهد، گواهی TLS همان گواهی منقضی `*.cloudydl.com` (تا ۲۰۲۳) است و `https://dl.843445.ir.cdn.ir/` هنوز **502 Next Hop Connection Failed** می‌دهد. پس مشکل DNS نیست و کاملاً سمت پنل هاست (افزودن دامنه + SSL) است.
-- **اقدام لازم قبل از فاز ۲:** افزودن دامنهٔ `dl2.jamio.ir` در DirectAdmin/پارس‌پک (یا درخواست از پشتیبانی برای افزودن/تغییر دامنهٔ اصلی)، صدور SSL معتبر (Let's Encrypt)، سپس تست `https://dl2.jamio.ir/` و `https://dl.843445.ir.cdn.ir/` (Range/CORS/Age). تا آن زمان کد باید با درایور mock/local قابل توسعه و تست باشد.
+- `m.kanzhe.ir` و `eu.kanzhe.ir` پاسخ می‌دهند و `eu.729406.ir.cdn.ir` سالم است.
+- **DNS دامنهٔ هاست دانلود درست است:** NSهای authoritative و هر سه رزولوور عمومی (`1.1.1.1`، `8.8.8.8`، `9.9.9.9`) اکنون برای `dl2.kanzhe.ir` مقدار `194.147.142.36` را با TTL 3600 برمی‌گردانند. اگر روی دستگاهی هنوز IP قدیم (`193.151.152.85`) دیده می‌شود، فقط کش DNS محلی/systemd-resolved است و باید flush شود یا با `dig @1.1.1.1 dl2.kanzhe.ir` تست شود. پینگ نگرفتن هم می‌تواند به دلیل فیلتر ICMP روی هاست باشد و دلیل بر بد بودن DNS نیست.
+- **مشکل مسدودکنندهٔ Hot (سمت هاست، نه DNS):** روی هاست دانلود در مسیر FTP فقط دامنهٔ پیش‌فرض `pz26336.parspack.net` وجود دارد و پوشهٔ `domains/dl2.kanzhe.ir` ساخته نشده است. درخواست HTTP با Host `dl2.kanzhe.ir` به IP `194.147.142.36` پاسخ `403` می‌دهد، گواهی TLS فعلی دامنهٔ پیش‌فرض/منقضی `*.cloudydl.com` است و `https://dl.843445.ir.cdn.ir/` هنوز **502 Next Hop Connection Failed** می‌دهد.
+- **آخرین بررسی (۲۰۲۶-۱۲-۲۰ شب):** DNS روی هر سه رزولوور عمومی به `194.147.142.36` رسیده است، ولی همچنان درخواست مستقیم HTTP/HTTPS با Host `dl2.kanzhe.ir` روی `194.147.142.36` پاسخ **403** می‌دهد، گواهی TLS همان گواهی منقضی `*.cloudydl.com` (تا ۲۰۲۳) است و `https://dl.843445.ir.cdn.ir/` هنوز **502 Next Hop Connection Failed** می‌دهد. پس مشکل DNS نیست و کاملاً سمت پنل هاست (افزودن دامنه + SSL) است.
+- **اقدام لازم قبل از فاز ۲:** افزودن دامنهٔ `dl2.kanzhe.ir` در DirectAdmin/پارس‌پک (یا درخواست از پشتیبانی برای افزودن/تغییر دامنهٔ اصلی)، صدور SSL معتبر (Let's Encrypt)، سپس تست `https://dl2.kanzhe.ir/` و `https://dl.843445.ir.cdn.ir/` (Range/CORS/Age). تا آن زمان کد باید با درایور mock/local قابل توسعه و تست باشد.
 - ورود FTP دامنهٔ هاست دانلود موفق است (ProFTPD) و FTPS صریح (PORT 21) پشتیبانی می‌شود؛ مسیر `public_html` به `domains/pz26336.parspack.net/public_html` لینک است.
 - **ParsPack Cloud Storage — تأییدشده:** Endpoint `https://c388443.parspack.net`، نام باکت `c388443`؛ کلیدها معتبرند. تست واقعی `PUT`، `GET` امضاشده و `DELETE` موفق بود و `GET` عمومی `403` (باکت خصوصی) است. باکت خالی است. دسترسی **path-style** (`/c388443/<key>`) کار می‌کند؛ در تنظیمات S3 از endpoint بالا + bucket `c388443` + `forcePathStyle=true` استفاده شود. Region در تست هم با `us-east-1` و هم `ir-thr-at1` پذیرفته شد؛ `us-east-1` را پیش‌فرض بگذار. این endpoint یک endpoint سطح حساب است، نه دامنهٔ اختصاصی باکت، و نباید به آن ساب‌دامین وصل شود.
-- **ArvanCloud S3 — تأییدشده:** باکت `jamio-meta-backup` در منطقهٔ ایران مرکز (`ir-thr-at1` / endpoint `https://s3.ir-central1.arvanstorage.ir`)؛ کلیدها معتبرند. تست واقعی `PUT`، `GET` امضاشده و `DELETE` موفق بود و `GET` عمومی `403` (خصوصی) است. باکت خالی است. آدرس موجود در `مخزن رمز محرمانهٔ بیرون از مخزن` به‌صورت virtual-hosted (`jamio-meta-backup.s3.ir-central1.arvanstorage.ir`) هم کار می‌کند، ولی برای SDK بهتر است `endpoint=https://s3.ir-central1.arvanstorage.ir` + `bucket=jamio-meta-backup` (و در صورت نیاز path-style) ثبت شود. CORS/دامنهٔ عمومی لازم نیست چون آپلود/بازیابی سرور-به-سرور است.
+- **ArvanCloud S3 — تأییدشده:** باکت `kanzhe-meta-backup` در منطقهٔ ایران مرکز (`ir-thr-at1` / endpoint `https://s3.ir-central1.arvanstorage.ir`)؛ کلیدها معتبرند. تست واقعی `PUT`، `GET` امضاشده و `DELETE` موفق بود و `GET` عمومی `403` (خصوصی) است. باکت خالی است. آدرس موجود در `مخزن رمز محرمانهٔ بیرون از مخزن` به‌صورت virtual-hosted (`kanzhe-meta-backup.s3.ir-central1.arvanstorage.ir`) هم کار می‌کند، ولی برای SDK بهتر است `endpoint=https://s3.ir-central1.arvanstorage.ir` + `bucket=kanzhe-meta-backup` (و در صورت نیاز path-style) ثبت شود. CORS/دامنهٔ عمومی لازم نیست چون آپلود/بازیابی سرور-به-سرور است.
 - **upload.am — تأییدشده:** هر سه کلید API در `مخزن رمز محرمانهٔ بیرون از مخزن` معتبرند و `GET /api/v1/me` و لیست فایل‌ها پاسخ می‌دهند:
   - `acc1`: ۱۰۰ GiB سهمیه، مصرف ۰.
   - `acc2`: ۱۲۵ GiB سهمیه، مصرف ۵ بایت (یک فایل تست کوچک موجود)، توکن‌ها ۲/۲ پر.
@@ -232,7 +232,7 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 
 1. **بکاپ‌ها:** فقط ۲–۳ استمپ آخر `source/db/manifest` را نگه دار (حدود ۱–۱.۵GB)؛ بقیه (~۱۶.۵GB) حذف یا قبل از حذف به S3/upload.am منتقل شود. `scripts/deploy.sh` اصلاح شد تا از این به بعد فقط ۳ استمپ آخر را نگه دارد و `apps/api/imports` را در tar نیاورد.
 2. **Docker:** `docker builder prune -af` (کش build)؛ حذف ایمیج‌های known-good قدیمی‌تر و نگه‌داشتن جدیدترین (یا `docker image prune -a` اگر پنجرهٔ rollback لازم نیست)؛ ایمیج‌های در حال اجرا (`music-api`، `music-web`، `postgres`) و volume دیتابیس دست نخورند. **هرگز `docker volume prune` یا `docker system prune --volumes` اجرا نشود.**
-3. **کش صوت:** volume `music_media_cache` (~۶.۶GB) پاک شود؛ سپس `JAMIO_AUDIO_CACHE_MAX_MB=1024` (در composeهای prod/remote اعمال شد) و در آینده کش فقط برای ترک‌های resolver/remote باشد نه آرشیو Hot.
+3. **کش صوت:** volume `music_media_cache` (~۶.۶GB) پاک شود؛ سپس `KANZHE_AUDIO_CACHE_MAX_MB=1024` (در composeهای prod/remote اعمال شد) و در آینده کش فقط برای ترک‌های resolver/remote باشد نه آرشیو Hot.
 4. **موقت‌ها:** پوشه‌های `.measure-*` قدیمی در `imports` (حدود ۵۰۰MB)، `releases` قدیمی، و `downloads` قدیمی پاک/منتقل شوند.
 5. **لاگ‌ها:** `journalctl --vacuum-size=100M` و `apt-get clean` (~۵۰۰MB).
 
@@ -244,10 +244,10 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 - کش صوت `audio-cache` (~۴.۲GB) خالی شد؛ `covers` (~۲.۵GB) نگه داشته شد چون کاورهای واقعی سایت است و نباید پاک شود. سقف کش صوت در compose به ۱۰۲۴MB کاهش یافت.
 - ۴۴ پوشهٔ موقت `.measure-*` در `imports` (~۵۰۲MB) پاک شد.
 - `releases` از ۳۱ به ۳ نسخهٔ آخر کاهش یافت (~۱۸۰MB آزاد شد).
-- فایل‌های قدیمی APK در `/music/downloads` (نسخه‌های ۰٫۱٫۵ تا ۰٫۹٫۳۸ و AAB) حذف شدند؛ فقط نسخهٔ جاری `0.9.39` (هم نام‌های نسخه‌دار `jamio-mobile-112-0.9.39-*.apk` که `release.json` به آن‌ها اشاره دارد و هم aliasهای `jamio-mobile*.apk`) و `release.json` ماندند (~۱۹۰MB).
+- فایل‌های قدیمی APK در `/music/downloads` (نسخه‌های ۰٫۱٫۵ تا ۰٫۹٫۳۸ و AAB) حذف شدند؛ فقط نسخهٔ جاری `0.9.39` (هم نام‌های نسخه‌دار `kanzhe-mobile-112-0.9.39-*.apk` که `release.json` به آن‌ها اشاره دارد و هم aliasهای `kanzhe-mobile*.apk`) و `release.json` ماندند (~۱۹۰MB).
 - تارهای قدیمی `kanzhe-deploy-*` در `/root` (به‌جز آخرین استمپ) حذف شدند.
 - ژورنال سیستم تا ۱۰۰MB خلوت شد و کش apt پاک شد.
-- **نکتهٔ مهم:** در `/music/downloads` فایل‌های نسخه‌دار `jamio-mobile-112-0.9.39-arm64.apk`، `-v7a.apk` و `-universal.apk` باید حتماً بمانند چون `release.json` و لینک‌های دانلود سایت به همان نام‌ها اشاره می‌کنند؛ aliasهای بدون نسخه کافی نیستند.
+- **نکتهٔ مهم:** در `/music/downloads` فایل‌های نسخه‌دار `kanzhe-mobile-112-0.9.39-arm64.apk`، `-v7a.apk` و `-universal.apk` باید حتماً بمانند چون `release.json` و لینک‌های دانلود سایت به همان نام‌ها اشاره می‌کنند؛ aliasهای بدون نسخه کافی نیستند.
 
 سرور ایران فقط باید میزبان Next.js/Fastify/Postgres/Caddy باشد؛ آرشیو، کش، دانلود و بکاپ‌ها روی هاست دانلود/S3/upload.am بمانند. تغییرات `scripts/deploy.sh` و `docker-compose*.yml` در مخزن انجام شده ولی هنوز دیپلوی نشده‌اند؛ بعد از دیپلوی بعدی، نگهداری خودکار ۳ استمپ آخر فعال می‌شود.
 
@@ -261,11 +261,11 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 
 ### هاست دانلود پارس‌پک
 - آدرس FTP/FTPS، پورت، نام کاربری، رمز
-- دامنهٔ عمومی (مثلاً `dl2.jamio.ir`) و IP مقصد
+- دامنهٔ عمومی (مثلاً `dl2.kanzhe.ir`) و IP مقصد
 - مسیر ریشهٔ آپلود (`public_html` یا مسیر اختصاصی)
 - تأیید فعال بودن SSL (Let's Encrypt) روی دامنه
 - خروجی پشتیبانی از: نسبت ۱:۱۰، ترافیک بین‌المللی، محدودیت تعداد فایل/اینود، سرعت آپلود از سرور ایران
-- تنظیم `.htaccess` برای `Cache-Control: public, max-age=31536000, immutable` روی `/audio/`، هدر CORS برای `https://m.jamio.ir` (و دامنه‌های مجاز دیگر)، بستن ایندکس پوشه‌ها
+- تنظیم `.htaccess` برای `Cache-Control: public, max-age=31536000, immutable` روی `/audio/`، هدر CORS برای `https://m.kanzhe.ir` (و دامنه‌های مجاز دیگر)، بستن ایندکس پوشه‌ها
 
 ### ParsPack Cloud Storage (S3)
 - Endpoint/Region، نام باکت، Access Key، Secret Key
@@ -285,10 +285,10 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 - سیاست نگهداری/حذف فایل و پهنای باند دانلود/بازیابی را از پشتیبانی بپرس
 
 ### سرور ایران / CDN
-- `.env` فعلی سرور (متغیرها بدون مقدار در چت): `CORS_ORIGINS`، `STREAM_CDN_URL`، `JAMIO_IMPORT_DIR`، `JAMIO_COVER_DIR`، `JAMIO_AUDIO_CACHE`، `JAMIO_BACKUP_KEY`، `JAMIO_OFFSITE_*`
+- `.env` فعلی سرور (متغیرها بدون مقدار در چت): `CORS_ORIGINS`، `STREAM_CDN_URL`، `KANZHE_IMPORT_DIR`، `KANZHE_COVER_DIR`، `KANZHE_AUDIO_CACHE`، `KANZHE_BACKUP_KEY`، `KANZHE_OFFSITE_*`
 - وضعیت فضای دیسک سرور و مسیر بکاپ
-- در پنل CDN.ir: سرویس `dl` (origin `https://dl2.jamio.ir`) را با تست Range/CORS بررسی کنیم؛ اگر `dl` هنوز به هاست دانلود وصل نیست، DNS/SSL آن را تنظیم کن
-- تصمیم دربارهٔ دامنهٔ نهایی پخش: `https://dl.843445.ir.cdn.ir` (با ۳۰۲ لبه) یا `https://dl2.jamio.ir` مستقیم (بعد از تست)
+- در پنل CDN.ir: سرویس `dl` (origin `https://dl2.kanzhe.ir`) را با تست Range/CORS بررسی کنیم؛ اگر `dl` هنوز به هاست دانلود وصل نیست، DNS/SSL آن را تنظیم کن
+- تصمیم دربارهٔ دامنهٔ نهایی پخش: `https://dl.843445.ir.cdn.ir` (با ۳۰۲ لبه) یا `https://dl2.kanzhe.ir` مستقیم (بعد از تست)
 
 ---
 
@@ -298,7 +298,7 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 
 - [ ] تست امنیتی CDN: درخواست با `Authorization` به یک endpoint خصوصی از پشت `jmo/dl`؛ اطمینان از `private/no-store` یا عدم کش عمومی. تا نتیجه، هیچ API خصوصی از CDN سرو نشود.
 - [ ] اطمینان از این‌که `STREAM_CDN_URL` / `mediaRouting` فقط روی مسیرهای بدون query اعمال می‌شود؛ مسیر variant را از query به path تغییر بده (`/api/v1/stream/:trackId/variant/:variantId`) یا آن را از CDN خارج کن.
-- [ ] تست کامل سرویس `dl`: `GET`، `Range`، `206`، `Age`، CORS برای `https://m.jamio.ir`، رفتار ۳۰۲.
+- [ ] تست کامل سرویس `dl`: `GET`، `Range`، `206`، `Age`، CORS برای `https://m.kanzhe.ir`، رفتار ۳۰۲.
 - [ ] افزودن هدر صریح `Cache-Control` و CORS برای پاسخ‌های قابل‌کش (کاور/استریم) و `private, no-store` برای پاسخ‌های احراز‌هویت‌شده/ادمین.
 - [ ] پاک‌سازی `Cache-Control` و مسیر `/api/v1/stream/:id` از هر چیزی که با query نسخه‌بندی می‌شود؛ مستند کردن مسیرهای مجاز CDN.
 - [ ] اسکریپت smoke تست CDN (`scripts/check-cdn.mjs`) که ۲۰۰/۲۰۶/CORS/کش/بدون query را چک کند و در CI اختیاری یا چک دستی اجرا شود.
@@ -346,7 +346,7 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
   - گزارش حجم، تعداد، خطاها، اختلاف checksum
 - [ ] فایل‌های موجود در `.media`/import root سرور ایران را با اسکریپت بالا به Hot + Master منتقل کن (در حالت `--dry-run` اول).
 - [ ] صف prefetch: `POST /api/v1/stream/:id/prefetch` در صورت وجود فایل Hot، فقط لینک/تأیید دسترسی است؛ دانلود مجدد remote را فقط برای ترک‌های resolver نگه دار. `audio-cache.ts` برای ترک‌های آرشیوی دیگر لازم نیست (اما برای remote حذف نشود).
-- [ ] پاک‌سازی/کنترل دیسک: سقف `JAMIO_AUDIO_CACHE_MAX_MB`، حذف staging قدیمی، هشدار پر شدن دیسک.
+- [ ] پاک‌سازی/کنترل دیسک: سقف `KANZHE_AUDIO_CACHE_MAX_MB`، حذف staging قدیمی، هشدار پر شدن دیسک.
 
 **معیار پذیرش:** یک ترک نمونه از ingestion تا پخش با URL Hot روی CDN/dl کار کند؛ dry-run روی داده‌های واقعی گزارش درست بدهد؛ rerun باعث آپلود تکراری نشود.
 
@@ -373,7 +373,7 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
   - مانیفست هر مقصد و بررسی `restore-status` (سن، hash، زمان بازیابی آزمایشی)
 - [ ] کران/تایمر: بکاپ روزانهٔ DB/JSON به آروان؛ بکاپ هفتگی/ماهانهٔ آرشیو صوت به upload.am (یا افزایشی بر اساس مانیفست و sha256).
 - [ ] اسکریپت بازیابی آزمایشی (`scripts/restore-drill.mjs` یا مرحله در runbook): یک بکاپ را روی مقصد موقت رمزگشایی و checksum/سلامت DB را تأیید کند؛ خروجی در `docs/` ثبت شود.
-- [ ] کلیدها (`JAMIO_BACKUP_KEY`، `JAMIO_OFFSITE_KEY`، کلیدهای S3/FTP) فقط در `.env`/secret manager؛ در گیت و لاگ نباشد. چرخش/پشتیبان کلید مستند شود.
+- [ ] کلیدها (`KANZHE_BACKUP_KEY`، `KANZHE_OFFSITE_KEY`، کلیدهای S3/FTP) فقط در `.env`/secret manager؛ در گیت و لاگ نباشد. چرخش/پشتیبان کلید مستند شود.
 - [ ] بکاپ تنظیمات: محتوای `.env` رمزنگاری‌شده یا فهرست متغیرها/کلیدها جداگانه در جای امن (نه داخل بکاپ عمومی).
 
 **معیار پذیرش:** حداقل یک چرخهٔ کامل backup → restore → hash/DB check روی محیط تست یا staging با موفقیت اجرا و مستند شود؛ بکاپ آرشیو/کاور در مقصد دوم قابل مشاهده باشد.
@@ -442,7 +442,7 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 - `apps/web/app/media-routing.ts` — انتخاب URL پخش وب
 - `apps/mobile/src/config.ts` و `apps/mobile/src/usePlayback.ts` — مسیر پخش موبایل
 - `packages/core/src/stream-url.ts` — ساخت URL استریم/variant
-- `deploy/caddy/music.caddy` — روت‌های Caddy برای `m.jamio.ir` و دامنه‌های CDN
+- `deploy/caddy/music.caddy` — روت‌های Caddy برای `m.kanzhe.ir` و دامنه‌های CDN
 - `.env.example` — متغیرهای محیطی
 - `docs/DEPLOYMENT-FA.md` — استقرار و بکاپ فعلی
 
@@ -457,10 +457,10 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
   - `apps/api/src/stream.ts` — مسیر جدید `GET /api/v1/stream/:trackId/variant/:variantId` با همان handler مشترک؛ `?variant=` و `?quality=` و `?download=1` مثل قبل کار می‌کنند و `?download=1` روی مسیر path هم پذیرفته است.
   - `apps/web/app/player.tsx` — `withoutVariant` هر دو شکل path و query را نرمال می‌کند تا انتخاب تطبیقی کیفیت، نشستن variant با تأخیر را با بارگذاری مجدد اشتباه نگیرد.
   - تست‌ها: `packages/core/src/stream-url.test.ts` (مسیر/variant/نبود query) و `apps/api/src/stream-variant.test.ts` (روت path، روت query، ۴۰۴ variant/ترک، انتخاب URL پیش‌فرض بدون variant). تست روت با DB واقعی اجرا و پاس شد (۵/۵).
-- **`scripts/storage-inventory.mjs`** — فقط‌خواندنی: رکوردهای `streamUrl=/api/v1/media/*` یا `source=LOCAL_FILE` را از DB می‌خواند، فایل را زیر `JAMIO_IMPORT_DIR` (یا `apps/api/imports`) پیدا می‌کند، sha256 می‌گیرد، تکراری‌ها را بر اساس sha گروه می‌کند و گزارش متن/JSON (حجم، پسوند، inode/تعداد، headroom نسبت به سقف ۲۰۰GB) می‌دهد. مسیر خارج از روت (symlink escape) علامت می‌خورد. روی DB محلی فعلی ۰ رکورد LOCAL_FILE دارد (دادهٔ محلی همه resolver/خارجی است) و اسکریپت بدون خطا اجرا شد.
+- **`scripts/storage-inventory.mjs`** — فقط‌خواندنی: رکوردهای `streamUrl=/api/v1/media/*` یا `source=LOCAL_FILE` را از DB می‌خواند، فایل را زیر `KANZHE_IMPORT_DIR` (یا `apps/api/imports`) پیدا می‌کند، sha256 می‌گیرد، تکراری‌ها را بر اساس sha گروه می‌کند و گزارش متن/JSON (حجم، پسوند، inode/تعداد، headroom نسبت به سقف ۲۰۰GB) می‌دهد. مسیر خارج از روت (symlink escape) علامت می‌خورد. روی DB محلی فعلی ۰ رکورد LOCAL_FILE دارد (دادهٔ محلی همه resolver/خارجی است) و اسکریپت بدون خطا اجرا شد.
 - **`scripts/storage-doctor.mjs`** — اسکلت ماتریس JSON بدون سکرت: اعتبارسنجی env گروه‌های `hot.ftp` / `master.s3` / `arvan.s3` / `cold.uploadam` / `global`، شکل URL، و وضعیت import root و فضای آزاد دیسک. probeهای واقعی FTPS/S3/upload.am در فاز ۱ به همین ماتریس اضافه می‌شوند. در نبود env همه‌چیز `skip` است و خروجی هیچ مقدار محرمانه‌ای ندارد.
 - **`scripts/env-parity.mjs`** — دامنه به `scripts/` ریشه و `packages/` گسترش یافت، کامنت‌ها قبل از اسکن حذف می‌شوند تا متن توضیحی مثل `process.env.NEXT_PUBLIC_*` خطا ندهد. متغیرهای اسکریپت‌های انتشار/تولید (`API_URL`, `DEPLOY_HOST`, `DEPLOY_DIR`, `CDN_BASE`, `RELEASE_META_DIR`, `ANDROID_BUILD_TOOLS`) در `.env.example` مستند شدند. نتیجه: `env-parity OK — 75 used env vars`.
-- **`scripts/secret-scan.mjs`** — حالا علاوه بر الگوهای قبلی: مقدار دهی literal به نام متغیرهای محرمانهٔ ذخیره‌سازی (`MEDIA_*_S3_*_KEY`, `MEDIA_HOT_FTP_PASS`, `MEDIA_COLD_UPLOADAM_TOKEN_ACC1..3`, `JAMIO_BACKUP_KEY`, `JAMIO_OFFSITE_KEY`)، URL دیتابیس با رمز inline روی هاست غیرمحلی، `Bearer` بلند، و URL سرویس‌های ذخیره‌سازی با credential inline. فایل `.env` ردیابی‌شده در گیت هم خطا می‌دهد (`.env.example` مستثنی است). نتیجه: `secret-scan OK — 863 tracked files`.
+- **`scripts/secret-scan.mjs`** — حالا علاوه بر الگوهای قبلی: مقدار دهی literal به نام متغیرهای محرمانهٔ ذخیره‌سازی (`MEDIA_*_S3_*_KEY`, `MEDIA_HOT_FTP_PASS`, `MEDIA_COLD_UPLOADAM_TOKEN_ACC1..3`, `KANZHE_BACKUP_KEY`, `KANZHE_OFFSITE_KEY`)، URL دیتابیس با رمز inline روی هاست غیرمحلی، `Bearer` بلند، و URL سرویس‌های ذخیره‌سازی با credential inline. فایل `.env` ردیابی‌شده در گیت هم خطا می‌دهد (`.env.example` مستثنی است). نتیجه: `secret-scan OK — 863 tracked files`.
 - **`scripts/storage-inventory.test.mjs`, `scripts/storage-doctor.test.mjs`, `scripts/secret-scan.test.mjs`, `scripts/env-parity.test.mjs`** — تست واحد بدون شبکه/DB و اجرای `npm run test:scripts`.
 - **`package.json`** — اسکریپت‌های `storage:inventory`، `storage:doctor`، `test:scripts`.
 
@@ -476,7 +476,7 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 | `/api/v1/covers/*` | `public, max-age=31536000, immutable` | محتوامحور (`<sha>`) |
 | `/downloads/*` نسخه‌دار | `public, max-age=31536000, immutable` | نام فایل با نسخه عوض می‌شود، بازنویسی نشود |
 
-اعمال این بلوک فقط روی vhost لبه (`edge14…` / `jmo…`) مجاز است، نه vhost مبدأ `m.jamio.ir` که دانلودها به `Content-Disposition` استریم API نیاز دارند.
+اعمال این بلوک فقط روی vhost لبه (`edge14…` / `jmo…`) مجاز است، نه vhost مبدأ `m.kanzhe.ir` که دانلودها به `Content-Disposition` استریم API نیاز دارند.
 
 ### وضعیت baseline تست‌ها روی این ماشین (۲۰۲۶-۱۲-۲۱)
 
@@ -497,7 +497,7 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 - **مدل داده (مایگریشن `20261221000000_media_storage`):** جدول‌های `MediaObject` (sha256 یکتا، `sizeBytes BIGINT`، mime/kind/ext/bitrate/durationMs/sourceObjectId) و `MediaReplica` (backend/bucket/key یکتا، وضعیت PENDING|UPLOADING|READY|FAILED|RETIRED، attempts/nextAttemptAt/lastError/leaseUntil/verifiedAt). اتصال nullable با `onDelete: SetNull` به `Track.mediaObjectId` و `TrackVariant.mediaObjectId` + ایندکس. هیچ فیلد موجودی تغییر نکرد و ستون `url` ذخیره نمی‌شود.
 - **`apps/api/src/storage/`:**
   - `types.ts` — قرارداد مشترک `put/head/delete/publicUrl/healthy/verify`، `StorageError(retryable)`، `assertSafeKey` (رد `..`، مسیر مطلق، کاراکتر غیرمجاز).
-  - `keys.ts` — `audio/v1/<sha[0:2]>/<sha>.<ext>`، `covers/v1/<sha>.<ext>`، `backups/<kind>/<YYYYMMDDTHHMMSSZ>-<name>.enc`، `_jamio/manifest-<date>.json`، `uploadamFileName` (اسلش→`__`).
+  - `keys.ts` — `audio/v1/<sha[0:2]>/<sha>.<ext>`، `covers/v1/<sha>.<ext>`، `backups/<kind>/<YYYYMMDDTHHMMSSZ>-<name>.enc`، `_kanzhe/manifest-<date>.json`، `uploadamFileName` (اسلش→`__`).
   - `env.ts` — `readStorageConfig` با پیش‌فرض خاموش (`local`)، اعتبارسنجی گروه‌های Hot/S3/upload.am، و `STORAGE_ENV_NAMES` به‌عنوان فهرست رسمی متغیرها (تست می‌کند همه در `.env.example` باشند). مقدار محرمانه هرگز در پیام خطا نیاید (تست شده).
   - `mock.ts` — درایور حافظه‌ای با تزریق خطا برای تست retry.
   - `local.ts` — نوشتن `.part-*` و rename اتمیک، idempotent بر اساس اندازه.
@@ -524,7 +524,7 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 - **دسکتاپ Tauri:** فرانت‌اند همان وب را بارگذاری می‌کند، پس تغییر وب پس از بیلد بعدی اعمال می‌شود؛ CSP رابط desktop در فاز بعد باید `media-src` را برای دامنهٔ Hot/CDN باز کند (اقدام نسخهٔ بعدی، در گزارش آمده).
 - **`scripts/check-cdn.mjs`:** تست فقط‌خواندنی Range/206/Content-Range/Accept-Ranges/Age/Vary، CORS + OPTIONS preflight، حساسیت به query، و عبور ۳۰۲ (`--redirect-path`). تست واحد: `scripts/check-cdn.test.mjs` (۴ تست).
 - **تست واقعی روی زیرساخت فعلی (فقط‌خواندنی، ۲۰۲۶-۱۲-۲۱):**
-  - `https://dl2.jamio.ir/` و `https://dl.843445.ir.cdn.ir/` اکنون هر دو **HTTP 206** با `Content-Range: bytes 0-1023/114976` می‌دهند (بلوکر قبلی ۴۰۳/گواهی منقضی رفع شده است).
+  - `https://dl2.kanzhe.ir/` و `https://dl.843445.ir.cdn.ir/` اکنون هر دو **HTTP 206** با `Content-Range: bytes 0-1023/114976` می‌دهند (بلوکر قبلی ۴۰۳/گواهی منقضی رفع شده است).
   - اما: `Access-Control-Allow-Origin` برای `https://kanzhe.ir` **غایب** است (پخش cross-origin در وب/AudioGraph با CORS نیاز دارد)، هدر `Accept-Ranges` غایب است، `Vary` شامل `Origin` نیست، و `Age` روی CDN صفر است (کش سرد). این‌ها با `.htaccess` زیر و گرم‌شدن کش رفع می‌شوند.
 - **تست DB-محور مسیر کامل:** `apps/api/src/storage-hot-bridge.test.ts` (۱۰ تست) با DB واقعی و فایل محلی واقعی: حالت خاموش (۲۰۰ محلی)، حالت روشن (۳۰۲ بی‌بدنه + no-store + Location دقیق، بدون هیچ بایتی از مبدأ)، `download=1` روی مبدأ، variant path و query، `/api/v1/media/:slug`، `playbackUrl`/`coverUrl` در `/tracks/:id`، حذف `mediaObject` از خروجی، no-op بودن prefetch و نبود query در Location.
 
@@ -534,7 +534,7 @@ HDD 100/200GB ایران                  بکاپ DB/JSON/متادیتا/کاو
 
 ### مشخصات `.htaccess` هاست دانلود (اقدام دستی کاربر)
 
-مسیر docroot بعد از افزودن دامنه معمولاً `domains/dl2.jamio.ir/public_html` است؛ قبل از نوشتن با `PWD/LIST` در FTP تأیید شود. `.htaccess` نمونه:
+مسیر docroot بعد از افزودن دامنه معمولاً `domains/dl2.kanzhe.ir/public_html` است؛ قبل از نوشتن با `PWD/LIST` در FTP تأیید شود. `.htaccess` نمونه:
 
 ```apache
 Options -Indexes +FollowSymLinks
@@ -546,7 +546,7 @@ Options -Indexes +FollowSymLinks
 </IfModule>
 <IfModule mod_headers.c>
   # CORS برای Originهای مجاز وب/اپ (لیست را کامل کنید)
-  SetEnvIf Origin "^https://(kanzhe\.ir|www\.kanzhe\.ir|m\.jamio\.ir)$" CORS_OK=$0
+  SetEnvIf Origin "^https://(kanzhe\.ir|www\.kanzhe\.ir|m\.kanzhe\.ir)$" CORS_OK=$0
   Header always set Access-Control-Allow-Origin "%{CORS_OK}e" env=CORS_OK
   Header always set Access-Control-Allow-Methods "GET, HEAD, OPTIONS" env=CORS_OK
   Header always set Access-Control-Allow-Headers "Range, If-Range, Cache-Control" env=CORS_OK
@@ -599,7 +599,7 @@ Options -Indexes +FollowSymLinks
 1. افزودن `.htaccess` بالا (مخصوصاً CORS و `Accept-Ranges`) و قرار دادن یک `health.txt` در docroot دامنهٔ دانلود.
 2. پر کردن متغیرهای `MEDIA_HOT_*` (و در صورت تمایل `MEDIA_MASTER_S3_*`/`MEDIA_MASTER_*`) در `.env` سرور (از `مخزن رمز محرمانهٔ بیرون از مخزن`؛ مقادیر هرگز در گیت/چت نه)، سپس `npm run storage:doctor` برای probe واقعی.
 3. آپلود آزمایشی یک ابیکت با `storage:doctor` (یا اسکریپت مهاجرت فاز ۳) و سپس تست `check-cdn` روی همان مسیر.
-4. روشن‌کردن `preferHot` از Config (`PATCH /api/v1/admin/config/media-routing` با `{"hosts":[], "preferHot":true, "hotBase":"https://dl.jamio.ir", "coverBase":"..."}`) — برگشت با یک PATCH `preferHot:false`.
+4. روشن‌کردن `preferHot` از Config (`PATCH /api/v1/admin/config/media-routing` با `{"hosts":[], "preferHot":true, "hotBase":"https://dl.kanzhe.ir", "coverBase":"..."}`) — برگشت با یک PATCH `preferHot:false`.
 5. CSP دسکتاپ/اپ برای دامنهٔ Hot/CDN در نسخهٔ بعدی بیلد شود.
 
 ---
@@ -645,11 +645,11 @@ Options -Indexes +FollowSymLinks
 
 - **`scripts/offsite-backup.mjs`** — مقصد `s3://bucket/prefix` اضافه شد (Arvan/ParsPack) با کلیدهای `OFFSITE_S3_ENDPOINT/REGION/BUCKET/ACCESS_KEY/SECRET_KEY/FORCE_PATH_STYLE` (جدا از credentialهای آرشیو): رمزنگاری `KZOFFS1` + تأیید رمزگشایی/هش قبل از آپلود، `PutObject` + `HeadObject` تأیید وجود، مانیفست `manifest.json` در همان prefix (با `keep` و حذف قدیمی‌ها)، `--restore s3://…/<name>.enc` و `--status` روی S3 (async شد؛ تست قدیمی به‌روز و تست S3 با کلاینت جعلی اضافه شد). >۵GiB در این مسیر پشتیبانی نمی‌شود (پیام واضح)؛ فایل‌های بزرگ از مسیر کپی سرد upload.am چانکی می‌روند.
 - **`scripts/cold-crypto.mjs`** — پاکت چانکی AES-256-GCM (`KZCOLD1`): هدر JSON شامل نسخه/الگوریتم/`keyId`/`chunkSize`/`plainSize`، هر چانک با nonce یکتا و AAD شامل هدر+ایندکس (جلوگیری از جابه‌جایی/برش/کلید اشتباه). خروجی encrypt: `plainSha256`, `ciphertextSha256`, `chunkCount`؛ decrypt: تأیید `keyId` و هش. تست‌ها: roundtrip چندتکه، tamper/truncate/wrong key/wrong keyId/reorder.
-- **`scripts/cold-copy.mjs`** — آداپتور upload.am: رمزنگاری هر شیء به‌صورت جدا (`<plainSha256>.enc`)، آپلود presigned `token→PUT→confirm` برای ≤۸MB و multipart `create/sign-part/complete→confirm` برای بزرگ‌تر (part پیش‌فرض ۳۲MiB، حداقل ۵MiB)، ارسال `sha256` متن رمزشده در confirm، idempotent بر اساس نام/اندازه (اجرای دوم skip)، **resume** از فایل state (`<state>.enc` + state JSON؛ ناموفق در میانهٔ multipart → فقط پارت‌های باقی‌مانده آپلود می‌شوند)، و `writeAccountManifest` برای فایل `_jamio__manifest.json` (معادل uploaded.am از `_jamio/manifest.json`؛ upload.am نام‌ها را flatten می‌کند و با uuid ذخیره می‌کند). تصمیم ظرفیت (`planColdCopies`): ≤۹۵GiB سه کپی مستقل، ۹۵–۱۵۰GiB دو کپی منطقی، >۱۵۰GiB یک کپی + توصیهٔ فضای سرد دوم. `--plan --total-gb <N>`.
+- **`scripts/cold-copy.mjs`** — آداپتور upload.am: رمزنگاری هر شیء به‌صورت جدا (`<plainSha256>.enc`)، آپلود presigned `token→PUT→confirm` برای ≤۸MB و multipart `create/sign-part/complete→confirm` برای بزرگ‌تر (part پیش‌فرض ۳۲MiB، حداقل ۵MiB)، ارسال `sha256` متن رمزشده در confirm، idempotent بر اساس نام/اندازه (اجرای دوم skip)، **resume** از فایل state (`<state>.enc` + state JSON؛ ناموفق در میانهٔ multipart → فقط پارت‌های باقی‌مانده آپلود می‌شوند)، و `writeAccountManifest` برای فایل `_kanzhe__manifest.json` (معادل uploaded.am از `_kanzhe/manifest.json`؛ upload.am نام‌ها را flatten می‌کند و با uuid ذخیره می‌کند). تصمیم ظرفیت (`planColdCopies`): ≤۹۵GiB سه کپی مستقل، ۹۵–۱۵۰GiB دو کپی منطقی، >۱۵۰GiB یک کپی + توصیهٔ فضای سرد دوم. `--plan --total-gb <N>`.
 - **`scripts/recovery-kit.mjs`** — ساخت کیت بازیابی آروان: ۳ دامپ آخر + ۳ JSON snapshot آخر + `storage-manifest.json` + آرشیو کاور اختیاری؛ همه با `KZCOLD1` رمزنگاری می‌شوند؛ `kit-manifest.json` (هش‌ها + `keyId`، بدون کلید) و `README.txt` (مراحل بازیابی، بدون سکرت)؛ سقف حجم پیش‌فرض ۲GiB (خطای واضح در عبور). فایل‌های ورودی خام در کیت نمی‌مانند.
 - **`docs/RECOVERY-RUNBOOK-FA.md`** — سناریوهای A تا E (Hot از دست رفته، CDN خراب، تعلیق پارس‌پک، از دست رفتن یک اکانت upload.am، فاجعهٔ کامل)، مدیریت/چرخش کلیدها، تصمیم ظرفیت، سؤالات باز (retention 180 روز، سهمیهٔ ۸۰۰GB) و جدول ثبت تمرین بازیابی.
 - **تست‌های افزوده:** `scripts/offsite-backup.test.mjs` (+۱ تست S3: آپلود/مانیفست/restore/prune/خطای env)، `scripts/cold-crypto.test.mjs` (۴)، `scripts/cold-copy.test.mjs` (۴: ظرفیت، آپلود+رمزگشایی برگشتی، multipart resume، مانیفست)، `scripts/recovery-kit.test.mjs` (۳). همه در `npm run test:scripts`.
-- **آنچه نیازمند env/تأیید شماست:** آپلود واقعی به Arvan/ParsPack/upload.am و تمرین بازیابی DB روی دادهٔ واقعی (RTO واقعی) — با پر کردن `OFFSITE_S3_*`، `MEDIA_COLD_UPLOADAM_TOKEN_ACC*`، `JAMIO_OFFSITE_KEY`/`JAMIO_COLD_KEY`/`JAMIO_RECOVERY_KEY` و تأیید شما انجام می‌شود. هیچ داده‌ای روی سرویس واقعی نوشته نشده است.
+- **آنچه نیازمند env/تأیید شماست:** آپلود واقعی به Arvan/ParsPack/upload.am و تمرین بازیابی DB روی دادهٔ واقعی (RTO واقعی) — با پر کردن `OFFSITE_S3_*`، `MEDIA_COLD_UPLOADAM_TOKEN_ACC*`، `KANZHE_OFFSITE_KEY`/`KANZHE_COLD_KEY`/`KANZHE_RECOVERY_KEY` و تأیید شما انجام می‌شود. هیچ داده‌ای روی سرویس واقعی نوشته نشده است.
 
 ## ۱۴. گزارش پیاده‌سازی فاز ۵ (پایش، ادمین، مستندات، CI)
 
@@ -681,11 +681,11 @@ Options -Indexes +FollowSymLinks
 
 ### تأییدشده
 
-- **`dl.kanzhe.ir`:** DNS → `194.147.142.36`؛ TLS معتبر (SAN: `dl.kanzhe.ir`, `dl2.jamio.ir`؛ انقضا ۲۰۲۷-۰۳-۲۱). HTTP Range/206 و `Content-Range` سالم روی فایل ۱۱۴٬۹۷۶ بایتی (`Content-Range: bytes 0-1023/114976`)؛ `?probe=1` حذف و همان ۲۰۶.
+- **`dl.kanzhe.ir`:** DNS → `194.147.142.36`؛ TLS معتبر (SAN: `dl.kanzhe.ir`, `dl2.kanzhe.ir`؛ انقضا ۲۰۲۷-۰۳-۲۱). HTTP Range/206 و `Content-Range` سالم روی فایل ۱۱۴٬۹۷۶ بایتی (`Content-Range: bytes 0-1023/114976`)؛ `?probe=1` حذف و همان ۲۰۶.
 - **docroot هاست دانلود:** ریشهٔ FTP حساب `3264450084.cloudydl.com` است با پوشه‌های `Maildir`, `.php`, `imap`, `domains/pz26336.parspack.net` و `public_html`. دامنهٔ `dl.kanzhe.ir` همین `/public_html` را سرو می‌کند (فایل تأیید DirectAdmin `7AAPR61cLc5N4e.txt` از دامنه ۲۰۰ داد، و `domains/dl.kanzhe.ir` وجود ندارد). ⇒ **`MEDIA_HOT_FTP_ROOT=/public_html`** (نه `/`).
 - **FTP/FTPS:** ورود explicit FTPS و لیست/دانلود فایل با `basic-ftp` از این میزبان کار کرد (data channel در PASV باز شد: `194.147.142.36:35789`).
 - **ParsPack S3:** `HeadBucket` و `ListObjectsV2` روی باکت `c388443` (path-style) موفق، خالی.
-- **Arvan S3:** `HeadBucket` + `List` روی `jamio-meta-backup` (اروین `ir-thr-at1`) موفق، خالی.
+- **Arvan S3:** `HeadBucket` + `List` روی `kanzhe-meta-backup` (اروین `ir-thr-at1`) موفق، خالی.
 - **upload.am:** هر سه توکن (اولین word هر خط `acc1/2/3` در `مخزن رمز محرمانهٔ بیرون از مخزن`؛ دنبالهٔ «100GiB/125GiB» جزو توکن نیست) معتبرند: `GET /api/v1/me` → 200، ایمیل تأییدشده، پلن Free: `retention_days=180`، `max_file_bytes=5GiB`، `storage_bytes=100GiB` برای هر سه (acc2 هم ۱۰۰GiB گزارش می‌دهد نه ۱۲۵)، مصرف تقریباً صفر.
 
 ### مسائل باز
@@ -738,7 +738,7 @@ node scripts/storage-migrate.mjs --dry-run --to both
 ```
 ### بازبینی پس از اعلام پشتیبانی (۲۰۲۶-۱۲-۲۱ ۱۶:۲۱ UTC)
 
-- پشتیبانی پارس‌پک گفت CORS فعال شد؛ تست مجدد: روی `dl.kanzhe.ir` و `dl2.jamio.ir` (http/https، فایل‌های txt/html و probe موقت mp3/bin که بعد پاک شد، و با Host/IP مستقیم) هنوز `Access-Control-Allow-Origin` غایب است، `OPTIONS` همچنان `405` و `Vary` بدون `Origin`. یعنی تغییر روی vhost این دامنه‌ها اعمال/رلـود نشده (احتمالاً روی دامنهٔ اصلی حساب).
+- پشتیبانی پارس‌پک گفت CORS فعال شد؛ تست مجدد: روی `dl.kanzhe.ir` و `dl2.kanzhe.ir` (http/https، فایل‌های txt/html و probe موقت mp3/bin که بعد پاک شد، و با Host/IP مستقیم) هنوز `Access-Control-Allow-Origin` غایب است، `OPTIONS` همچنان `405` و `Vary` بدون `Origin`. یعنی تغییر روی vhost این دامنه‌ها اعمال/رلـود نشده (احتمالاً روی دامنهٔ اصلی حساب).
 - CDN جدید `https://kanzhe.218741.ir.cdn.ir` اکنون resolve و فعال است: ۲۰۶/Age:1 سالم، `?query` حذف می‌شود، ولی لبه (`edgeNN.218741.ir.cdn.ir`, Server: CDN.IR-v4.2) هم `Access-Control-Allow-Origin` ندارد و `OPTIONS` 405 است (فقط پاسخ ۳۰۲ مبدأ `ACAO: *` دارد؛ پاسخ نهایی ۲۰۶ بدون ACAO است).
 - `Accept-Ranges: bytes` روی پاسخ ۲۰۰ دیده می‌شود و Range/206 درست است.
 
@@ -750,25 +750,25 @@ node scripts/storage-migrate.mjs --dry-run --to both
 
 ### کلیدها
 
-- `JAMIO_OFFSITE_KEY` و `JAMIO_COLD_KEY` (base64 32 بایت) تولید و به `مخزن رمز محرمانهٔ بیرون از مخزن` اضافه شدند (فقط در فایل محرمانه و `.env` سرور؛ باید یک کپی آفلاین از آن‌ها نگهداری شود — بدون آن‌ها کیت و کپی سرد غیرقابل‌بازیابی‌اند). `JAMIO_RECOVERY_KEY` جداگانه ساخته نشد؛ کیت از `JAMIO_OFFSITE_KEY` استفاده می‌کند.
+- `KANZHE_OFFSITE_KEY` و `KANZHE_COLD_KEY` (base64 32 بایت) تولید و به `مخزن رمز محرمانهٔ بیرون از مخزن` اضافه شدند (فقط در فایل محرمانه و `.env` سرور؛ باید یک کپی آفلاین از آن‌ها نگهداری شود — بدون آن‌ها کیت و کپی سرد غیرقابل‌بازیابی‌اند). `KANZHE_RECOVERY_KEY` جداگانه ساخته نشد؛ کیت از `KANZHE_OFFSITE_KEY` استفاده می‌کند.
 
 ### `storage-doctor` زنده (env کامل از `مخزن رمز محرمانهٔ بیرون از مخزن`)
 
 - `hot.ftp` ✅ — `PWD /domains/pz26336.parspack.net/public_html`؛ put/SIZE/RNFR-RNTO/remove ۲۰ بایت سالم. (با `MEDIA_HOT_FTP_ROOT=/public_html` و برای گواهی منقضی سرور FTP فعلاً `MEDIA_HOT_FTP_ALLOW_SELF_SIGNED=true`.)
 - `master.s3` ✅ — `HeadBucket + put/get/delete round-trip ok` روی `c388443` (ParsPack).
-- `arvan.s3` ✅ — `HeadBucket + put/get/delete round-trip ok` روی `jamio-meta-backup`.
+- `arvan.s3` ✅ — `HeadBucket + put/get/delete round-trip ok` روی `kanzhe-meta-backup`.
 - `cold.uploadam` ✅ — `GET /me` ۲۰۰.
 - `hot.http` ⚠️ — `HEAD 200`؛ ACAO برای `https://kanzhe.ir` هنوز غایب (منتظر nginx).
 - دو باگ حین اجرای واقعی رفع شد: (۱) `storage-doctor` پس از `ensureDir('.doctor')` مسیر نسبی می‌ساخت چون basic-ftp داخل پوشه می‌شود (حالا مسیرها absolute از `PWD`؛ تست fake هم واقعی شد)؛ (۲) `offsite-backup.mjs` در ویندوز CLI را اجرا نمی‌کرد (`new URL(import.meta.url).pathname` vs `fileURLToPath`) — رفع شد.
 
 ### بکاپ آفلاین روی Arvan (S3 واقعی)
 
-- ۵ فایل از `/music/backups` سرور ایران (۳ دامپ آخر DB + JSON snapshot ۷۲٬۹۸۶٬۸۴۵ بایتی از والیوم `music_backups` + manifest دیپلوی) با `offsite-backup.mjs --dest s3://jamio-meta-backup/offsite` رمزنگاری (`KZOFFS1`) و آپلود شدند؛ `manifest.json` با هش‌ها نوشته شد؛ `--status` → `ok:true`.
-- **تمرین بازیابی واقعی:** `--restore s3://jamio-meta-backup/offsite/2026-12-21T16-50-13-655Z-db-20261221-033001.sql.gz.enc --out …` → ۲۳٫۹ ثانیه (دانلود ۱۲MB + رمزگشایی)؛ `sha256` بازگشتی `c556270e…` دقیقاً برابر دامپ مبدأ.
+- ۵ فایل از `/music/backups` سرور ایران (۳ دامپ آخر DB + JSON snapshot ۷۲٬۹۸۶٬۸۴۵ بایتی از والیوم `music_backups` + manifest دیپلوی) با `offsite-backup.mjs --dest s3://kanzhe-meta-backup/offsite` رمزنگاری (`KZOFFS1`) و آپلود شدند؛ `manifest.json` با هش‌ها نوشته شد؛ `--status` → `ok:true`.
+- **تمرین بازیابی واقعی:** `--restore s3://kanzhe-meta-backup/offsite/2026-12-21T16-50-13-655Z-db-20261221-033001.sql.gz.enc --out …` → ۲۳٫۹ ثانیه (دانلود ۱۲MB + رمزگشایی)؛ `sha256` بازگشتی `c556270e…` دقیقاً برابر دامپ مبدأ.
 
 ### کیت بازیابی روی Arvan
 
-- `recovery-kit.mjs` با ۳ دامپ آخر + JSON snapshot ساخت: **۱۰۸٫۵MB** (۴ فایل `.enc` + `kit-manifest.json` + `README.txt`)؛ در `s3://jamio-meta-backup/recovery-kit/2026-12-21/` آپلود و با `ListObjectsV2` تأیید شد (۶ شیء).
+- `recovery-kit.mjs` با ۳ دامپ آخر + JSON snapshot ساخت: **۱۰۸٫۵MB** (۴ فایل `.enc` + `kit-manifest.json` + `README.txt`)؛ در `s3://kanzhe-meta-backup/recovery-kit/2026-12-21/` آپلود و با `ListObjectsV2` تأیید شد (۶ شیء).
 - کاورها (۲۸٬۳۹۵ فایل، **۲٫۵GB** در والیوم `music_media_cache`) به‌دلیل سقف ۲GB داخل کیت نرفتند؛ باید در فاز بعد جداگانه (آرشیو zstd/سطل جدا) پشتیبان شوند.
 
 ### کپی سرد upload.am (واقعی)
@@ -777,10 +777,10 @@ node scripts/storage-migrate.mjs --dry-run --to both
   - acc1 → uuid `b79e5157-8a4f-425d-bdad-758756d5edbe` (۳۰ ثانیه)
   - acc2 → uuid `6289164c-b96a-4c26-96a0-4b2dadc905a2` (۱۹ ثانیه)
   - acc3 → uuid `131aac73-868d-44dc-a57f-2de5fdada5b6` (۲۱ ثانیه)
-- در هر حساب `_jamio__manifest.json` (۵۹۵ بایت) ساخته و آپلود شد.
+- در هر حساب `_kanzhe__manifest.json` (۵۹۵ بایت) ساخته و آپلود شد.
 - **تأیید رفت‌وبرگشت:** از acc1 دانلود شد (پلن رایگان: ۲۰۲/۴۲۹ انتظار ۱۰ ثانیه‌ای)، رمزگشایی شد و `plainSha256` با دامپ مبدأ مطابقت کرد.
 - JSON snapshot (۷۲٬۹۸۶٬۸۴۵ بایت) هم در هر سه حساب جداگانه رمزنگاری و آپلود شد (۹ چانک، ۷۲٬۹۸۷٬۲۳۹ بایت): acc1 `dbc4aa26…`، acc2 `87ac1619…`، acc3 `e8b2cba1…`؛ هر سه در ~۱۰۰ ثانیه.
-- مانیفست `_jamio__manifest.json` هر سه حساب به‌روزرسانی شد (۹۵۷ بایت، ۲ ورودی: دامپ DB و JSON snapshot) و لیست فایل‌های هر سه حساب هر سه شیء را نشان می‌دهد.
+- مانیفست `_kanzhe__manifest.json` هر سه حساب به‌روزرسانی شد (۹۵۷ بایت، ۲ ورودی: دامپ DB و JSON snapshot) و لیست فایل‌های هر سه حساب هر سه شیء را نشان می‌دهد.
 
 ### موجودی واقعی سرور ایران (فقط‌خواندنی)
 
@@ -838,7 +838,7 @@ node scripts/storage-migrate.mjs --dry-run --to both
 
 - **مدل داده:** `Track.coverMediaObjectId` (nullable، `onDelete: SetNull`، ایندکس) + رابطهٔ `TrackCover` به `MediaObject` (مایگریشن `20261221020000_cover_media`). شیء کاور `kind='cover'` با کلید `covers/v1/<sha256>.<ext>` است.
 - **`ingestCoverFile`** در `storage/ingest.ts`: فقط فرمت‌های raster مجاز `coverKey` (jpg/jpeg/png/webp/gif/avif)؛ SVGهای placeholder روی مبدأ می‌مانند. مثل صوت، replicaها `PENDING` ساخته می‌شوند و worker آپلود+verify می‌کند.
-- **`migrateCovers` + `scripts/storage-covers.mjs` (`npm run storage:covers`):** اسکن `JAMIO_COVER_DIR` (پیش‌فرض `.media/covers`) برای کاورهای محلی ارجاع‌شده در `Track.coverUrl`؛ گروه‌بندی ترک‌های هم‌کاور روی یک شیء؛ `--dry-run` بدون هیچ نوشتن؛ مانیفست `covers-manifest.json` قبل از اولین آپلود؛ آپلود idempotent (replica READY دوباره آپلود نمی‌شود)؛ `--verify` عدم تطابق را گزارش و replica را FAILED می‌کند؛ اتصال `Track.coverMediaObjectId`؛ گزارش `uploaded/alreadyReady/verifyOk/verifyFailed/tracksLinked/errors`.
+- **`migrateCovers` + `scripts/storage-covers.mjs` (`npm run storage:covers`):** اسکن `KANZHE_COVER_DIR` (پیش‌فرض `.media/covers`) برای کاورهای محلی ارجاع‌شده در `Track.coverUrl`؛ گروه‌بندی ترک‌های هم‌کاور روی یک شیء؛ `--dry-run` بدون هیچ نوشتن؛ مانیفست `covers-manifest.json` قبل از اولین آپلود؛ آپلود idempotent (replica READY دوباره آپلود نمی‌شود)؛ `--verify` عدم تطابق را گزارش و replica را FAILED می‌کند؛ اتصال `Track.coverMediaObjectId`؛ گزارش `uploaded/alreadyReady/verifyOk/verifyFailed/tracksLinked/errors`.
 - **سریالایزر:** `TRACK_PUBLIC_SELECT` و دو مسیر جزئیات `coverMediaObject` را با replica READY روی `ftp-hot` include می‌کنند؛ `publicTrack` فقط وقتی `coverUrl` نسبی `/api/v1/covers/...` و `preferHot` و `coverBase` فعال و replica کاور READY باشد آن را به `${coverBase}/covers/v1/...` بازنویسی می‌کند و رابطهٔ داخلی را حذف می‌کند. `coverUrlOnBase` قدیمی حذف شد (دیگر بازنویسی بدون replica ممکن نیست).
 - **گیت‌های انتشار:** `release-mobile.yml` قبل از build و `release-desktop.yml` در یک job جدا‌ی `quality` (قبل از هر سه پلتفرم) همان گیت‌های CI را اجرا می‌کنند: `prisma generate`، `typecheck`، `lint`، `lint:secrets`، `lint:env`، `lint:admin-dto`، `lint:tone`، `lint:design`، `tokens:check`، `status`، `npm test`، `test:scripts` + `test:offsite`.
 - **تست‌ها:** `storage/migrate-covers.test.ts` (dry-run/آپلود/لینک/idempotency/verify و demote) و تست بازنویسی کاور در `storage-hot-bridge.test.ts`.
@@ -847,7 +847,7 @@ node scripts/storage-migrate.mjs --dry-run --to both
 
 ## ۱۹. خودکارسازی بکاپ شبانه (۲۰۲۶-۱۲-۲۱)
 
-- `scripts/nightly-storage-backup.sh` (نصب روی سرور در `/usr/local/bin/kanzhe-nightly-storage-backup.sh`، cron ساعت ۰۵:۰۰): کپی جدیدترین دامپ DB میزبان به کانتینر، `offsite-backup --keep 14` برای DB و JSON به `s3://jamio-meta-backup/offsite`، ساخت و آپلود `recovery-kit` روزانه به `recovery-kit/<date>/` با نگه‌داری ۷ روز، و کپی سرد روی هر سه اکانت upload.am.
+- `scripts/nightly-storage-backup.sh` (نصب روی سرور در `/usr/local/bin/kanzhe-nightly-storage-backup.sh`، cron ساعت ۰۵:۰۰): کپی جدیدترین دامپ DB میزبان به کانتینر، `offsite-backup --keep 14` برای DB و JSON به `s3://kanzhe-meta-backup/offsite`، ساخت و آپلود `recovery-kit` روزانه به `recovery-kit/<date>/` با نگه‌داری ۷ روز، و کپی سرد روی هر سه اکانت upload.am.
 - `scripts/s3-upload-kit.mjs`: آپلود فایل‌های کیت (از قبل رمزنگاری‌شده با `KZCOLD1`) به S3 + پاک‌سازی خودکار پوشه‌های تاریخ قدیمی (`ListObjectsV2`/`DeleteObjects`).
 - `scripts/offsite-backup.mjs`: اگر `OFFSITE_S3_*` تنظیم نباشد، از `MEDIA_ARVAN_S3_*` کانتینر استفاده می‌کند (نیازی به تکرار secret در compose نیست).
 - فراخوانی‌ها از میزبان با `docker exec` انجام می‌شود؛ اسکریپت‌های به‌روز داخل `/app/scripts` کانتینر هم‌گام شده‌اند.

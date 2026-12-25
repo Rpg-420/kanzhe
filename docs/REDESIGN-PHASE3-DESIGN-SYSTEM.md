@@ -10,7 +10,7 @@
 | Rev | Change |
 |---|---|
 | 3.0 | Initial visual direction + token/component specification |
-| 3.1 | Measured WCAG contrast across all 6 accent palettes × 3 themes; corrected token architecture (platform-neutral primitives; mobile imports only `@jamiomusic/core`) |
+| 3.1 | Measured WCAG contrast across all 6 accent palettes × 3 themes; corrected token architecture (platform-neutral primitives; mobile imports only `@kanzhe/core`) |
 | 3.2 (final) | Consolidated single authoritative version. Resolved: explicit 7 primary destinations; music card is an article with independent controls (not a nested-button `<button>`); dedicated compact mobile player layout; native mobile tabs distinguished from responsive mobile web/PWA nav. |
 
 ---
@@ -167,7 +167,7 @@ Earlier figures (6.8 / 7.89 / 5.2) each measured a **different colour pair**; th
 **Font-scaling test:** enable the OS largest font size, open Home / Now-Playing / Settings, verify no clipped or overlapping text and that layout reflows. Record per screen.
 
 ### 5.4 Import-path reality
-`packages/ui` is `"main": "src/index.ts"` (source TS, no build). **`apps/mobile` imports only `@jamiomusic/core`, not `@jamiomusic/ui`.** Therefore the platform-neutral primitives belong in `packages/design-tokens` (consumable by web, mobile and ui) — avoiding a new mobile dependency on `packages/ui`.
+`packages/ui` is `"main": "src/index.ts"` (source TS, no build). **`apps/mobile` imports only `@kanzhe/core`, not `@kanzhe/ui`.** Therefore the platform-neutral primitives belong in `packages/design-tokens` (consumable by web, mobile and ui) — avoiding a new mobile dependency on `packages/ui`.
 
 ---
 

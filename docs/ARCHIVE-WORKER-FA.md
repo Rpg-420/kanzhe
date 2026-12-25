@@ -11,7 +11,7 @@
 
 ## راه‌اندازی
 
-1. روی سرور خارج از ایران (فعلاً `eu.jamio.ir`) فایل `/opt/kanzhe-archive/.env`:
+1. روی سرور خارج از ایران (فعلاً `eu.kanzhe.ir`) فایل `/opt/kanzhe-archive/.env`:
    - `KANZHE_API_BASE=https://kanzhe.ir`
    - `ARCHIVE_WORKER_KEY=<مقدار همین متغیر در /music/.env سرور ایران>`
    - `MEDIA_HOT_FTP_HOST` / `PORT` / `USER` / `PASS` / `ROOT` / `TLS` / `ALLOW_SELF_SIGNED`

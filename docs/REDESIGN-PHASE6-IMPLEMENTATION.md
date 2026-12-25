@@ -37,12 +37,12 @@
 
 ## 3. Design-system integration (§3) — DONE
 
-**`apps/mobile/src/theme.ts`** now consumes the canonical tokens from `@jamiomusic/design-tokens`:
+**`apps/mobile/src/theme.ts`** now consumes the canonical tokens from `@kanzhe/design-tokens`:
 - `themes` → `themes as tokenThemes` (dark/OLED/light backgrounds)
 - `accentPalettes` + `accentFor` → all six accent palettes and the light-theme accent resolution
 - `TOUCH_TARGET` (48) re-exported
 
-**Dependency declared properly.** `theme.ts` imports `@jamiomusic/design-tokens`; `apps/mobile/package.json` now **declares** it (`"@jamiomusic/design-tokens": "*"`, matching the `@jamiomusic/core` pattern) and `package-lock.json` is synced, so a clean checkout resolves it — it was resolving only via an existing node_modules symlink before. No new third-party package, no version upgrade.
+**Dependency declared properly.** `theme.ts` imports `@kanzhe/design-tokens`; `apps/mobile/package.json` now **declares** it (`"@kanzhe/design-tokens": "*"`, matching the `@kanzhe/core` pattern) and `package-lock.json` is synced, so a clean checkout resolves it — it was resolving only via an existing node_modules symlink before. No new third-party package, no version upgrade.
 
 **Duplicated literals removed:** the whole `COLOR_PALETTES` array (which hard-coded violet `onAccent: #ffffff`, the WCAG-defect value) and the `MODE_SURFACES` colour blocks are gone; only **mobile-only chrome** remains local (glass/overlay translucency, form placeholder, per-palette warning tints) — these do not exist in the shared package.
 

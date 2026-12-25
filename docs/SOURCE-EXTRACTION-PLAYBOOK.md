@@ -2,7 +2,7 @@
 
 > The measured matrix for attaching music/audio sources. Each row was probed
 > live before being trusted — this file exists so we never re-learn these the
-> hard way. Adapted from the Jamio platform's internal encyclopedia.
+> hard way. Adapted from the Kanzhe platform's internal encyclopedia.
 
 ## ✅ Working patterns (verified by live probe)
 
@@ -22,7 +22,7 @@
 
 | Target | Measured verdict | Note |
 |---|---|---|
-| `rj-api.com/api2` | HTTP 000 from all vantages | the old Jamio RJ scraper source; replaced by the play-site pattern |
+| `rj-api.com/api2` | HTTP 000 from all vantages | the old Kanzhe RJ scraper source; replaced by the play-site pattern |
 | YouTube player (innerTube) | ANDROID 400 · WEB `UNPLAYABLE` · TV-embedded `ERROR` from datacenter IPs | PO-token attestation. Workaround paths: PO-token generator (bgutils family), yt-dlp bridge on residential box, or device-side extraction (SimpMusic/SmartTube approach — Android) |
 | Piped public mesh | `pipedapi.kavin.rocks` 502; mesh dead since 2024 | |
 | SoundCloud API v2 | 401 without `client_id`; ids rotate | scrape-from-assets approach exists but is brittle |

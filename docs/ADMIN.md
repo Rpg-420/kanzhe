@@ -1,6 +1,6 @@
 # Admin Panel & Automation Surface
 
-Persian-first admin. Principle carried from the Jamio platform: **anything the
+Persian-first admin. Principle carried from the Kanzhe platform: **anything the
 system does automatically must be visible, understandable, editable and
 overridable in the admin panel** — and every dashboard number must trace to a
 real table.
@@ -107,7 +107,7 @@ real table.
 | Quality/URLs | **quality ladder shipped** — every resolved stream kept as a probe-gated `TrackVariant` (`/api/v1/tracks/:id/variants` public, admin add/promote/delete), player quality picker; "re-verify all" job still roadmap |
 | Podcasts | shows/episodes moderation, re-feed now button |
 
-Blacklist/Quarantine (learned from Jamio): deleted media goes to a restorable
+Blacklist/Quarantine (learned from Kanzhe): deleted media goes to a restorable
 quarantine with a reason — nothing hard-deleted by accident.
 
 ## 3. Automation (the "هرچی خودکارتر بهتر" layer)
@@ -130,7 +130,7 @@ quarantine with a reason — nothing hard-deleted by accident.
   right after ingestion.
 - **Scheduled jobs manager UI** — ✅ the panel lists every job with its type,
   interval, last run/status, a **run-now** button, an enable/disable toggle and
-  delete; the in-process scheduler (tick 60s, `JAMIO_SCHEDULER=0` to disable)
+  delete; the in-process scheduler (tick 60s, `KANZHE_SCHEDULER=0` to disable)
   runs due jobs. Three executors ship: `source.run` (`{key, limit}`), `backup`
   and `playlist.generate`. 🌙 A dead-letter view for failed runs is still roadmap.
 - **Auto-playlists** — ✅ `playlist.generate` (button in the panel or a scheduled

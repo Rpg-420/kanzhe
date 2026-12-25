@@ -5,7 +5,7 @@
 > says so — the live schema (`apps/api/prisma/schema.prisma`) and the routes
 > (`apps/api/src/*`) are the source of truth.
 >
-> Reviewed against the lessons of the Jamio platform (harmoniq) where the same
+> Reviewed against the lessons of the Kanzhe platform (harmoniq) where the same
 > problem space was built once already.
 
 ## 1. Monorepo layout
@@ -89,13 +89,13 @@ One concern per file, all wired in `server.ts`:
 - `backup.ts` — dependency-free JSON snapshots of the content/account tables.
 - `scheduler.ts` — one unref'd interval (60s) that runs the webhook retry sweep,
   the download auto-fulfil watcher, any due scheduled jobs, and (at most hourly)
-  the audit-retention prune. `JAMIO_SCHEDULER=0` disables it.
+  the audit-retention prune. `KANZHE_SCHEDULER=0` disables it.
 
 ## 3. The source-sourcer plugin system
 
 `apps/api/src/sourcer` runs the plugins: the registry and the pure HTML/URL
 parsers live in `packages/sourcer` (imported by `apps/api` as
-`@jamiomusic/sourcer`), while `apps/api/src/sourcer` keeps the side effects —
+`@kanzhe/sourcer`), while `apps/api/src/sourcer` keeps the side effects —
 the probe gate, the run ledger, download fulfilment, webhook dispatch. The
 contract is deliberately split across those two layers:
 

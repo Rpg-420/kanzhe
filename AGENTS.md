@@ -30,7 +30,7 @@ It is short, and it exists because three habits already broke this product once.
 - **Persian copy:** formal-but-human register, ZWNJ (نیم‌فاصله), «» quotes,
   ، and ؟, no English defaults ("Oops", "Loading"), no em dashes.
 - **Numbers and dates:** user-visible digits are Persian (۰–۹) via
-  `formatNumber`/`faNum`; UI dates are Jalali via `@jamiomusic/core`
+  `formatNumber`/`faNum`; UI dates are Jalali via `@kanzhe/core`
   (`toJalali`, `formatJalali`, `jalaliMonthLength`); the week starts Saturday;
   storage stays UTC ISO 8601 / `Asia/Tehran`.
 - **Touch targets** ≥ 44×44px; spacing, sizes and radii on the project's scale.

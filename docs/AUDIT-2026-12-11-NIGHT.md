@@ -109,8 +109,8 @@ dumpsys audio         → AudioPlaybackConfiguration … u/pid:10390/… state:s
 یعنی یک `AudioTrack` واقعی در حالت `started` و موقعیت پخش در حال افزایش.
 
 **کانال عیب‌یابی که در این مسیر ساخته شد و می‌ماند:** این گوشی logcat نمی‌دهد
-(`adb logcat -d` صفر خط برمی‌گرداند)، پس یک `debugLog(message)` به `JamioMediaModule`
-اضافه شد که با `adb logcat -s JamioDebug` روی دستگاه‌های دیگر کار می‌کند.
+(`adb logcat -d` صفر خط برمی‌گرداند)، پس یک `debugLog(message)` به `KanzheMediaModule`
+اضافه شد که با `adb logcat -s KanzheDebug` روی دستگاه‌های دیگر کار می‌کند.
 
 ## ۵) جاب‌های زمان‌بندی‌شده: همهٔ هشت نوع واقعاً اجرا می‌شوند (تأیید شد)
 
@@ -148,14 +148,14 @@ Radio Javan منقضی شده (403 کلادفلر). برای اینکه هشدا
 
 ### چرا قبلاً همه‌چیز skip می‌شد (و چطور درست شد)
 
-`apps/api/.env` تنها یک `DATABASE_URL` دارد: `…:5499/jamio_fresh`. **هیچ داده‌دایرکتوری
+`apps/api/.env` تنها یک `DATABASE_URL` دارد: `…:5499/kanzhe_fresh`. **هیچ داده‌دایرکتوری
 برای ۵۴۹۹ روی این ماشین نیست**، پس هر تست DB-محور بی‌صدا skip می‌شد (۷۲ فایل).
-خوشهٔ واقعی روی **۵۴۳۴** است و کاربر `harmoniq` با دیتابیس `jamiomusic`
+خوشهٔ واقعی روی **۵۴۳۴** است و کاربر `harmoniq` با دیتابیس `kanzhe`
 (۱۷٬۰۱۹ ردیف) وصل می‌شود.
 
 ```bash
 "D:/AiAnime/.pgbin/bin/pg_ctl.exe" -D "D:/mymusic/.pgdata" -o "-p 5434" start
-export DATABASE_URL="postgresql://harmoniq@127.0.0.1:5434/jamiomusic?schema=public"
+export DATABASE_URL="postgresql://harmoniq@127.0.0.1:5434/kanzhe?schema=public"
 cd apps/api && npx prisma migrate deploy   # سه مایگریشن عقب بود
 ```
 
@@ -192,8 +192,8 @@ cd apps/api && npx prisma migrate deploy   # سه مایگریشن عقب بود
 
 ## ۹) به‌روزرسانی بعد از تصمیم اپراتور (۱۱ دسامبر، صبح)
 
-- **`.env` اصلاح شد:** `apps/api/.env` از `…:5499/jamio_fresh` (که هیچ داده‌دایرکتوری
-  روی این ماشین ندارد) به `postgresql://harmoniq@127.0.0.1:5434/jamiomusic?schema=public`
+- **`.env` اصلاح شد:** `apps/api/.env` از `…:5499/kanzhe_fresh` (که هیچ داده‌دایرکتوری
+  روی این ماشین ندارد) به `postgresql://harmoniq@127.0.0.1:5434/kanzhe?schema=public`
   تغییر کرد؛ نسخهٔ قبلی در `apps/api/.env.bak-20261211` نگه داشته شد.
 - **اپ منتشر شد:** بیلد **۰٫۷٫۰ / vc69** روی CDN است و هش SHA-256 آن با فایل محلی
   یکسان است («0.7.0 69 22799198 sha match: True»). نسخهٔ زندهٔ قبلی ۰٫۶٫۸ بود.

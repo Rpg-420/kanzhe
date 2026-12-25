@@ -21,8 +21,8 @@
 
 ## آنچه برای هر فروشگاه لازم داری (همه آماده است)
 
-- **APK امضاشده** با کلید ثابت `jamio-signing.jks` — `npm run release:mobile`.
-- **AAB** (برای Play فقط): در `/music/downloads/jamio-mobile.aab`.
+- **APK امضاشده** با کلید ثابت `kanzhe-signing.jks` — `npm run release:mobile`.
+- **AAB** (برای Play فقط): در `/music/downloads/kanzhe-mobile.aab`.
 - **آیکون ۵۱۲×۵۱۲** و ۱۹۲×۱۹۲ (PNG): `apps/web/public/icon-512.png`، `icon-192.png`.
 - **اسکرین‌شات‌ها**: از صفحهٔ خانه، پلیر، آرشیو، رادیو (۳–۵ عدد ۱۰۸۰×۱۹۲۰).
 - **توضیح کوتاه و کامل** (فارسی) + **سیاست حریم خصوصی** (صفحهٔ `/privacy` در سایت).
@@ -39,7 +39,7 @@
 
 ```bash
 # نسخه را در apps/mobile/app.json زیاد کن (version + versionCode)
-export JAMIO_RELEASE_STORE_*    # از مخزن رمز محرمانهٔ بیرون از مخزن
+export KANZHE_RELEASE_STORE_*    # از مخزن رمز محرمانهٔ بیرون از مخزن
 npm run release:mobile -- --notes "شرح تغییرات"
 # APKهای arm64 / v7a / universal + release.json + AAB روی سرور
 ```

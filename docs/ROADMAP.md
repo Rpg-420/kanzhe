@@ -50,11 +50,11 @@
 - [x] `packages/core` PlayerEngine — framework-agnostic queue/shuffle/repeat/position
       state machine with tests (`packages/core/src/player-engine.ts`); web still
       drives its own `<audio>` but shares the type contract
-- [x] Workspace packages grow real seams — `@jamiomusic/sourcer` (source
-      registry + pure HTML/URL parsers, no DB/HTTP) and `@jamiomusic/ui` (style
+- [x] Workspace packages grow real seams — `@kanzhe/sourcer` (source
+      registry + pure HTML/URL parsers, no DB/HTTP) and `@kanzhe/ui` (style
       tokens + primitives, React as a peer), each with its own test suite; the
-      API imports `@jamiomusic/sourcer` directly, while the web app consumes it
-      **only through the API** (the web imports only `@jamiomusic/ui`)
+      API imports `@kanzhe/sourcer` directly, while the web app consumes it
+      **only through the API** (the web imports only `@kanzhe/ui`)
 - [x] DeviceSync — `DeviceSync` model + `GET/PUT /api/v1/sync`; the web player
       resumes the last session on login and pushes state (on transport change + every 10s)
 - [x] Mobile app (`apps/mobile`) — real login + auth'd playback, prev/next,
@@ -359,7 +359,7 @@ deleting a comment through the UI (API-tested) and the per-user 429 path.
 - [x] **OLED theme** — `theme: default | oled` in the audio prefs, applied as
       `data-theme` on `<html>` with a pre-paint restore and a pure-black token
       block; layout untouched.
-- [x] **Queue from chat** — Telegram `/link <jamk_…>`, `/unlink`,
+- [x] **Queue from chat** — Telegram `/link <kanzhe_…>`, `/unlink`,
       `/queue <query>` appending to the account's DeviceSync queue, plus a
       session-authed `/api/v1/me/telegram` mirror; search folding now lives in one
       shared helper used by the API, the import and the bot.
@@ -400,9 +400,9 @@ downgrade and the bot's Persian replies (script long-polls Telegram).
   guard rejects loopback/private URLs — so on a local run they print `SKIP` with
   the reason instead of failing.
 - The in-process scheduler runs every 60s (webhook retries, download auto-fulfil,
-  due jobs); disable with `JAMIO_SCHEDULER=0`, retune with `JAMIO_SCHEDULER_MS`.
+  due jobs); disable with `KANZHE_SCHEDULER=0`, retune with `KANZHE_SCHEDULER_MS`.
 - JSON backups are written to `apps/api/backups/` (git-ignored) and downloaded
-  from the panel with the `backup:read` permission (`superadmin` by default). With `JAMIO_BACKUP_KEY` set they are encrypted
+  from the panel with the `backup:read` permission (`superadmin` by default). With `KANZHE_BACKUP_KEY` set they are encrypted
   with AES-256-GCM; without a key, `passwordHash` is stripped and the snapshot is
   marked `restorable: false` (reset passwords after restoring). Sessions, API-key
   hashes and plaintext webhook secrets are never included. Restore with
@@ -427,12 +427,12 @@ or explicitly marked as not exercised.
   are re-checked. Tests cover every textual spelling.
 - **Media ranges** — an inverted range (`bytes=500-100`) now returns `416`
   instead of the rest of the file; the chunk cap and suffix handling are tested.
-- **Local import** — reads only inside `JAMIO_IMPORT_DIR` (default `./imports`),
+- **Local import** — reads only inside `KANZHE_IMPORT_DIR` (default `./imports`),
   with containment checks, async `readdir`, a 500-file cap, a 500 MB per-file
   cap and a 512 KB cover cap. It is no longer an arbitrary-filesystem reader.
 - **Webhooks** — signatures use `sha256=<hex>` (the documented format), and
   `POST /api/v1/admin/webhooks/:id/rotate-secret` rotates a leaked secret.
-- **Backups** — encrypted with AES-256-GCM when `JAMIO_BACKUP_KEY` is set;
+- **Backups** — encrypted with AES-256-GCM when `KANZHE_BACKUP_KEY` is set;
   otherwise `passwordHash` is stripped and the file is marked `restorable: false`.
 - **API keys** — scopes are sanitized, enforced through `scopesAllow`, and keys
   can expire (`expiresAt`); a bot key is constrained by its own scopes, never by
@@ -548,7 +548,7 @@ unexercised here.
 
 ## Phase 5 — Multi-Source Content Aggregation & Resilient Crawlers ✅ IN PROGRESS
 
-- [x] **JioSaavn Keyless Source Integration** — Added `@jamiomusic/sourcer` provider for JioSaavn API providing high-bitrate (320kbps AAC/MP4) audio streams and rich 500x500 album art, plus one-click ingestion via `POST /api/v1/discover/import`.
+- [x] **JioSaavn Keyless Source Integration** — Added `@kanzhe/sourcer` provider for JioSaavn API providing high-bitrate (320kbps AAC/MP4) audio streams and rich 500x500 album art, plus one-click ingestion via `POST /api/v1/discover/import`.
 - [x] **Keyless Deezer API Integration** — Direct REST integration for track/album/artist discovery and preview metadata lookup via `GET /api/v1/discover/search`.
 - [x] **Stream Health Patrol & Auto-Repair** — `GET/POST /api/v1/admin/stream-health` actively probes library streams and automatically searches and re-links dead tracks using live 320kbps JioSaavn streams.
 - [x] **Headless Media Resolver (`yt-dlp` Worker)** — Secure SSRF-safe `yt-dlp` worker (`apps/api/src/ytdlp-worker.ts`) and `POST /api/v1/admin/downloads/resolve-url` with probe-gated catalog persistence for YouTube / YouTube Music / SoundCloud links.

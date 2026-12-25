@@ -11,7 +11,7 @@
 | Issue | Resolution |
 |---|---|
 | RTL Library filter-chip clipping | **Investigated — NOT a defect.** Re-measured programmatically via `uiautomator` bounds on the A70 (1080px screen): all four chips sit inside the safe area, `x=42…999`. «آفلاین» starts at `x=42` = the `GUTTER` padding. The earlier Vision report of a clipped first chip was a visual misread; the measured layout is correct. Corrected in the Phase 6B report. |
-| Mobile playback smoke test after UI changes | **PASS.** Tapped a track from Recently Played → `PlaybackState state=3` (playing), `position 62063 → 65066` over 3s (real audio advancing), `JamioMusicSession` registered, app alive (no crash). |
+| Mobile playback smoke test after UI changes | **PASS.** Tapped a track from Recently Played → `PlaybackState state=3` (playing), `position 62063 → 65066` over 3s (real audio advancing), `KanzheRadioSession` registered, app alive (no crash). |
 | Large system font behaviour | **PASS.** Set `font_scale 1.3` (largest), force-stopped + relaunched: Status ok, cold launch, no crash. Vision review at 1.3x: no clipped/truncated text, filter pills and card titles fit, bottom 5-tab bar intact. Only note: one card title wraps to 2 lines (fully visible, not truncated). Font scale restored to 1.0. |
 | Contrast | **PASS (measured).** WCAG relative-luminance ratios from the canonical `colors.ts`: `fg/bg` = 17.67 (dark), 19.07 (OLED), 16.77 (light); `muted/bg` = 9.59, 8.22, 5.47. All pairs ≥ 4.5:1 (AA) across all three themes. |
 | iOS unavailable | **Documented.** No iOS device/simulator in this environment — all on-device checks ran on Android (Samsung Galaxy A70, Android 11). |

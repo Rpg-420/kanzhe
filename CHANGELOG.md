@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Jamio Music are documented here. The format follows
+All notable changes to Radio Kanzhe are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project adheres to
 semantic versioning and this file tracks work against `main` (unreleased).
 
@@ -60,7 +60,7 @@ the `personal:write` scope. See `examples/README.md`.
   (`--bg #000`, `--card #080808`, dimmed borders, same accent) and the toggle
   sits next to the normalise switch.
 - **Queue from chat (Telegram)** — `apps/api/src/telegram.ts` with a pure
-  `parseCommand` (handles `/cmd@botname`, case, multi-word args), `/link <jamk_…>`
+  `parseCommand` (handles `/cmd@botname`, case, multi-word args), `/link <kanzhe_…>`
   (resolved by hash, masked in logs, refuses unknown/revoked/expired),
   `/unlink`, and `/queue <query>` which appends the best archive match to that
   account's DeviceSync queue (bounded 100, duplicates reported instead of
@@ -195,7 +195,7 @@ browser, and the admin board against a source that has actually been throttled.
 - Radio button on every archive row, playlist row, dock and now-playing bar
   (queues `[seed, …similar]`, one request in flight, honest empty state).
 - Profile: "export my library" (authenticated blob download,
-  `jamio-export-YYYY-MM-DD.json`) and a Last.fm card that walks
+  `kanzhe-export-YYYY-MM-DD.json`) and a Last.fm card that walks
   not-configured → not-linked → linked (counts, on/off, disconnect).
 - Persian voice search (`fa-IR`, single utterance, hidden when the browser has
   no `SpeechRecognition`) and a mic-safe state reset on end/error/abort.
@@ -213,7 +213,7 @@ browser, and the admin board against a source that has actually been throttled.
 - `POST /api/v1/admin/tracks/:id/measure-loudness` measures a track with ffmpeg's
   EBU R128 filter and stores the resulting gain/peak. ffmpeg is optional: the
   route answers `503` when the binary is missing instead of inventing a number,
-  and it only reads a file inside `JAMIO_IMPORT_DIR` or a public http(s) URL that
+  and it only reads a file inside `KANZHE_IMPORT_DIR` or a public http(s) URL that
   passes the SSRF guard. `lib/loudness-scan.ts` parses the summary block (not the
   running per-frame value, which starts at −70 LUFS) and is tested both on real
   ffmpeg output and end-to-end against a generated 1 kHz tone.
@@ -260,7 +260,7 @@ fallback.
 - `POST /admin/backups/:name/restore` — `dryRun` by default, `merge` (insert
   missing rows) or `replace` (empty + refill in dependency order, one
   transaction), superadmin-only, and the file name must be repeated in `confirm`.
-  A snapshot taken without `JAMIO_BACKUP_KEY` has no password hashes, so those
+  A snapshot taken without `KANZHE_BACKUP_KEY` has no password hashes, so those
   users come back with an unusable hash and are listed in `usersNeedingReset`.
   The panel runs the dry-run first and shows the row count before asking.
 - `JmioClient.patch()` and a body on `del()` (account erasure needs one).
@@ -339,7 +339,7 @@ fallback.
 - `DELETE /auth/account` — self-service erasure (`{password, confirm:"DELETE"}`),
   refusing to delete the last superadmin.
 - `buildApp()` / `start()` split in `server.ts`: the app factory can be
-  `inject()`ed without a port or the scheduler (`JAMIO_NO_LISTEN=1`, and the node
+  `inject()`ed without a port or the scheduler (`KANZHE_NO_LISTEN=1`, and the node
   test runner is detected automatically).
 - The first HTTP-level tests: `apps/api/src/http.test.ts` drives real routes with
   `app.inject()` against a live DB (skipped without `DATABASE_URL`) and covers the
@@ -351,12 +351,12 @@ fallback.
   authenticates as `bot` with its own scopes, so a superadmin's `backup:read` key
   outlived the demotion that was supposed to remove that access.
 - Webhook signatures now cover `<timestamp>.<body>` and send
-  `X-Jamio-Timestamp`; the old HMAC-signed body alone could be replayed forever.
+  `X-Kanzhe-Timestamp`; the old HMAC-signed body alone could be replayed forever.
 - The relay no longer forwards the upstream `Content-Type` blindly — a
   `text/html` response is refused instead of being served from our origin.
 - `probeStream` requires audio magic bytes: `audio/*` alone was accepted without
   ever looking at the body, so an HTML page could enter the archive.
-- The stream proxy gained a per-IP ceiling (`JAMIO_MAX_STREAMS_PER_IP`, default 8)
+- The stream proxy gained a per-IP ceiling (`KANZHE_MAX_STREAMS_PER_IP`, default 8)
   and no longer answers HEAD with a full upstream fetch.
 
 **Fixed**
@@ -364,7 +364,7 @@ fallback.
   size cap, upstream reset) — it used to leak an open socket per stalled stream —
   and stops relaying a `Content-Length` the guard can invalidate, which left
   clients waiting for bytes that never came.
-- `JAMIO_MAX_STREAMS=abc` no longer disables the ceiling (`NaN` comparisons are
+- `KANZHE_MAX_STREAMS=abc` no longer disables the ceiling (`NaN` comparisons are
   always false).
 - Download-task fulfilment honours `nextAttemptAt` and claims the row atomically,
   so two watchers cannot fulfil the same task twice (and fire two webhooks).
@@ -420,7 +420,7 @@ fallback.
   added.
 - `GET /admin/users` honours `limit`/`offset` (1..200, default 50) and returns
   `total`; it used to return the whole user table on every panel load.
-- Local imports without artwork used `/jamio-logo.png`, a file that does not
+- Local imports without artwork used `/kanzhe-logo.png`, a file that does not
   exist — now `/icon.svg`.
 - An empty `application/json` body is treated as `{}` instead of 400 (Fastify
   rejected every body-less DELETE/POST from clients that always set the header).
@@ -446,7 +446,7 @@ fallback.
 - **Local import** accepts every container the media streamer serves
   (flac/m4a/aac/ogg/oga/opus/wav/weba), not only mp3.
 - **Portable WS scripts**: `ws-sanity`/`ws-test` log in via env vars
-  (`JAMIO_API`, `JAMIO_EMAIL`, `JAMIO_PASSWORD`), authenticate with the
+  (`KANZHE_API`, `KANZHE_EMAIL`, `KANZHE_PASSWORD`), authenticate with the
   first-message protocol and no longer read a machine-local token file.
 
 **Fixed**
@@ -576,7 +576,7 @@ against a throwaway live Postgres.
   metadata IP are refused).
 - **CSP** ships as `Content-Security-Policy-Report-Only` (observe first, then
   enforce) alongside STS; `Swagger`/OpenAPI UI is disabled in production unless
-  `JAMIO_ENABLE_DOCS=1`.
+  `KANZHE_ENABLE_DOCS=1`.
 - Lyrics endpoint carries a tight per-IP rate limit; cover-URL writes are parsed
   and restricted to `http(s)`; admin import uses the module ACL; room codes grew
   to 4 random bytes.
@@ -584,7 +584,7 @@ against a throwaway live Postgres.
 ### Changed
 - `/api/v1/rails` runs its independent queries as two concurrent `Promise.all`
   waves instead of five sequential round-trips (same semantics, fewer round-trips).
-- **LRC parsing extracted to `@jamiomusic/core`** (`parseLrc`, `activeLrcIndex`,
+- **LRC parsing extracted to `@kanzhe/core`** (`parseLrc`, `activeLrcIndex`,
   `hasSyncedTags`) with unit tests; the synced-lyrics UI now calls the shared,
   tested functions instead of an inline, untested copy (no behaviour change).
 - **Zero lint warnings** — the last four advisory `react-hooks` / unused-vars
@@ -605,7 +605,7 @@ against a throwaway live Postgres.
   the DB-fetching wrapper. Six offline tests pin behaviour the admin merge
   queue depends on: ZWNJ-vs-space title variants cluster together, junk keys
   never cluster, and the largest suspected set sorts first.
-- **Audio-preferences + room-chat logic extracted to `@jamiomusic/core`** with
+- **Audio-preferences + room-chat logic extracted to `@kanzhe/core`** with
   unit tests, following the LRC pattern: `sanitizeAudioPrefs`/`clampEqBand`
   (player.tsx's localStorage round-trip keeps only the `window` side) and
   `mergeRoomMessages` (dedupe-by-id, chronological re-order, cap). `EqBands`/

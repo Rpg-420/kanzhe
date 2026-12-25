@@ -10,7 +10,7 @@
 
 | File | Purpose |
 |---|---|
-| `packages/design-tokens/package.json` | New workspace package `@jamiomusic/design-tokens` (pure TS, no React/RN runtime dep) |
+| `packages/design-tokens/package.json` | New workspace package `@kanzhe/design-tokens` (pure TS, no React/RN runtime dep) |
 | `packages/design-tokens/tsconfig.json` | ES2022, strict, Bundler resolution |
 | `packages/design-tokens/src/primitives.ts` | Platform-neutral numeric primitives: `space`, `radius`, `fontWeight`, `fontSize`, `motionMs`, `zIndex` |
 | `packages/design-tokens/src/colors.ts` | Canonical colours: `brand`, `themes` (dark/OLED/light), `accentPalettes` (6 palettes × accent/accentText/onAccent/accentSoft), `AccentPaletteName` |
@@ -32,7 +32,7 @@
 
 ## 3. Architecture decisions
 
-1. **Package choice:** primitives live in the new `packages/design-tokens` (not `packages/ui`) because `apps/mobile` imports only `@jamiomusic/core` today; a separate dependency-free tokens package can be consumed by web, mobile and ui without adding a `packages/ui` dependency to mobile.
+1. **Package choice:** primitives live in the new `packages/design-tokens` (not `packages/ui`) because `apps/mobile` imports only `@kanzhe/core` today; a separate dependency-free tokens package can be consumed by web, mobile and ui without adding a `packages/ui` dependency to mobile.
 2. **Platform-neutral primitives are numeric** — no `px`, no `clamp()`, no CSS strings. `clamp()` fluid typography lives only in the **web adapter**.
 3. **Colours defined once** in `colors.ts`; both adapters reference them — no duplicated literals.
 4. **RN font scaling respected:** RN adapter emits base numeric sizes and does **not** multiply by `PixelRatio.getFontScale()` (that would double-scale).
@@ -83,7 +83,7 @@ WCAG relative luminance, `ratio = (L1+0.05)/(L2+0.05)`, AA normal-text threshold
 
 ```
 packages/design-tokens/
-├── package.json        @jamiomusic/design-tokens (type: module, no runtime deps)
+├── package.json        @kanzhe/design-tokens (type: module, no runtime deps)
 ├── tsconfig.json
 └── src/
     ├── primitives.ts   space · radius · fontWeight · fontSize · motionMs · zIndex

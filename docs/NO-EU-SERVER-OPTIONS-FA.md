@@ -6,13 +6,13 @@
 
 ## ۱. سرور خارج الان واقعاً چه کاری انجام می‌دهد؟
 
-سرور `eu.jamio.ir` فقط برای «استخراج آرشیو و کاور» نیست. سرویس `jamio-eu-relay` سه نقش دارد:
+سرور `eu.kanzhe.ir` فقط برای «استخراج آرشیو و کاور» نیست. سرویس `kanzhe-eu-relay` سه نقش دارد:
 
 1. **یوتیوب:** با `yt-dlp` جست‌وجو و URL صوتی را resolve می‌کند و صدا را از طریق `/yt-stream` و `/yt-search-stream` پروکسی می‌کند.
 2. **متادیتای منابع موسیقی:** درخواست‌های Deezer، Audius، SoundCloud، JioSaavn، Spotify، iTunes، MusicBrainz، LRCLIB و… را از طریق `/relay` عبور می‌دهد.
 3. **کاورها:** تصاویر `ytimg`، Spotify، Deezer، Audius، Radio Javan و… را پروکسی می‌کند.
 
-علاوه بر آن، `tinyproxy` روی پورت `8888` برای مرور شخصی (دور زدن محدودیت) اجراست و به‌طور جداگانه از سرویس Jamio استفاده می‌شود.
+علاوه بر آن، `tinyproxy` روی پورت `8888` برای مرور شخصی (دور زدن محدودیت) اجراست و به‌طور جداگانه از سرویس Kanzhe استفاده می‌شود.
 
 پس اگر سرور خارج فقط حذف شود، بدون جایگزین:
 - پخش ترک‌های یوتیوبی که آرشیو نشده‌اند می‌شکند.
@@ -127,7 +127,7 @@
 
 ### فاز ۳ — حذف تدریجی
 - `EU_RELAY_URL`/`EU_RELAY_SECRET` را خالی کن.
-- سرویس `jamio-eu-relay` و `tinyproxy` را غیرفعال کن.
+- سرویس `kanzhe-eu-relay` و `tinyproxy` را غیرفعال کن.
 - ۱–۲ هفته با لاگ/متریک بررسی کن؛ بعد سرور را حذف/کنسل کن.
 - اگر بعداً ۳۲۰kbps یا پایداری بیشتر خواستی: Oracle Always Free (با کارت) یا یک VPS ارزان.
 
@@ -168,7 +168,7 @@
 2. **۶٬۰۷۲ ترک YouTube/yt-search:** افزودن ماژول `Piped` (لیست `PIPED_API_URLS` با comma، timeout کوتاه، fallback بین نمونه‌ها) به‌جای `/yt-search-stream` و `/yt-stream` relay؛ برای آرشیو، ffmpeg صدا را از `videoStreams` جدا و مثل بقیه (۱۹۲k/۱۲۸k) در Hot ذخیره کند. کیفیت منبع ۱۲۸k است؛ برای پخش زنده هم می‌شود همان videoStream را پروکسی کرد.
 3. **~۱۰٬۱۰۰ ترک Audius بلاک‌شده:** یا (الف) در یک پنجرهٔ کوتاه با relay فعلی آرشیو شوند و بعد relay خاموش شود (ساده‌ترین و مطمئن‌ترین)، یا (ب) از طریق یک Cloudflare Worker رایگان/پروکسی خارجی دیگر fetch شوند، یا (ج) منبع Audius برای کراول جدید غیرفعال و ترک‌های موجودش بدون آرشیو حذف/جایگزین شوند. بدون یکی از این‌ها حذف EU یعنی ۴۰۰-/۱۰٬۱۰۰ ترک Audius از پخش می‌افتد.
 4. **کراول آینده:** منابعی که مستقیم جواب می‌دهند (iTunes/LRCLIB/سایت‌های ایرانی + Piped برای یوتیوب) بمانند؛ Deezer/Audius/SoundCloud/RadioJavan-API یا غیرفعال شوند یا از Worker/سرور رایگان عبور کنند. RadioJavan برای دانلود مستقیم مشکلی ندارد ولی API متادیتایش از ایران timeout است؛ برای افزودن آهنگ جدید RJ به relay یا منبع جایگزین نیاز است.
-5. **بعد از آرشیو:** `EU_RELAY_URL`/`EU_RELAY_SECRET` را در `.env` خالی کنید؛ سرویس `jamio-eu-relay` و `tinyproxy` را خاموش/حذف کنید. `tinyproxy` برای مرور شخصی جداست و باید جایگزین جداگانه‌ای برایش داشت.
+5. **بعد از آرشیو:** `EU_RELAY_URL`/`EU_RELAY_SECRET` را در `.env` خالی کنید؛ سرویس `kanzhe-eu-relay` و `tinyproxy` را خاموش/حذف کنید. `tinyproxy` برای مرور شخصی جداست و باید جایگزین جداگانه‌ای برایش داشت.
 
 **پیشنهاد عملی:** ابتدا ۲۲٬۱۵۰ ترک مستقیم را آرشیو کنیم (بدون ریسک، سریع و با ۵۰۰GB جا می‌شود)؛ هم‌زمان Piped را برای ۶٬۰۷۲ ترک پیاده کنیم؛ برای Audius تصمیم بگیریم: «آرشیو یک‌باره با relay سپس خاموشی» یا «غیرفعال‌کردن Audius». بعد از آن relay فقط برای کراول‌های بلاک‌شده اختیاری می‌ماند و می‌توان سرور اروپا را کامل حذف کرد.
 
@@ -183,7 +183,7 @@
   - `/yt-stream` برای ویدیوی آزمایشی: `206 audio/mp4` ✅ (اما پایین را ببینید)
   - تست‌های محلی `node --test cloudflare-worker/worker.test.mjs`: 4/4 ✅؛ lint/typecheck سبز.
 - **دامنهٔ اختصاصی Worker:** چون DNS ایران `*.workers.dev` را مسموم می‌کند (`10.10.34.43`)، روی زون `rpg.biz.id` رکورد AAAA پروکسی‌شده `kanzhe-edge.rpg.biz.id` و Worker Route به `kanzhe-proxy` ساخته شد؛ از ایران DNS تمیز (`104.21.44.248` / `172.67.206.152`) و `/health` ۲۰۰ است.
-- **وضعیت سرور (رول‌بک موقت):** اتصال سرور به Worker با نام متغیرهای فعلی تست شد (`EU_RELAY_URL=https://kanzhe-edge.rpg.biz.id/relay`) اما به‌دلیل مشکل زیر فعلاً `/music/.env` به رلهٔ قبلی (`eu.jamio.ir`) برگردانده شد تا پخش YouTube نشکند؛ Worker همچنان deploy و آماده است. بکاپ‌ها: `/music/.env.bak-edge-*` و `/music/.env.bak-worker-rollback-*`.
+- **وضعیت سرور (رول‌بک موقت):** اتصال سرور به Worker با نام متغیرهای فعلی تست شد (`EU_RELAY_URL=https://kanzhe-edge.rpg.biz.id/relay`) اما به‌دلیل مشکل زیر فعلاً `/music/.env` به رلهٔ قبلی (`eu.kanzhe.ir`) برگردانده شد تا پخش YouTube نشکند؛ Worker همچنان deploy و آماده است. بکاپ‌ها: `/music/.env.bak-edge-*` و `/music/.env.bak-worker-rollback-*`.
 - **نتیجهٔ تست Worker از مسیر سرور ایران:** Worker درخواست Audius را از کولو FRA به Cloudflare می‌فرستد (هدر `CF-Worker: rpg.biz.id`)، ولی Audius پاسخ `403` با صفحهٔ بلاک Cloudflare می‌دهد؛ همان درخواست از کولو ARN (تست محلی) `206 audio/mpeg` می‌گیرد. بنابراین در مسیر ایران، Worker برای Audius کار نمی‌کند؛ ضمناً رلهٔ قبلی هم برای Audius `502` می‌دهد (یعنی Audius از قبل هم از ایران قابل پخش نبوده). برای YouTube هم Worker/Piped با bot-check یوتیوب مواجه می‌شود (`LOGIN_REQUIRED` و `SignInConfirmNotBotException` روی هر دو نمونهٔ Piped)؛ رلهٔ اروپا برای YouTube کار می‌کند ولی بسیار کند است (~۳۶KB/s).
 - **باگ رفع‌شده در `stream.ts`:** هاست‌هایی که DNSشان از ایران resolve نمی‌شود (Audius) قبلاً قبل از رسیدن به relay با `403 untrusted stream target` رد می‌شدند؛ الان فقط خطای «host does not resolve» (پس از عبور از گارد SSRF) به relay سپرده می‌شود تا پخش Audius از Worker کار کند.
 - **محدودیت مهم YouTube:** Cloudflare Worker نه از InnerTube (پاسخ `LOGIN_REQUIRED` / precondition) و نه از نمونه‌های عمومی Piped برای ویدیوهای موسیقی جواب نمی‌گیرد (YouTube به IPهای دیتاسنتر/عمومی bot-check می‌دهد؛ ویدیوی آزمایشی dQw4w9WgXcQ کار می‌کند ولی اکثر موزیک‌ویدیوها روی هر دو Piped `500/SignInConfirmNotBotException` می‌دهند). بنابراین برای ~۶٬۰۷۲ ترک `yt-stream/yt-search` بعد از خاموشی EU، پخش زنده تضمینی نیست؛ گزینه‌ها: (الف) آرشیو یک‌بارهٔ همین ترک‌ها با یک مسیر دارای دسترسی یوتیوب/کوکی، (ب) غیرفعال‌کردن منبع YouTube و تکیه بر کاتالوگ مستقیم، (ج) نگه‌داشتن یک واسط یوتیوب مجاز (کوکی/سرویس بیرونی).
@@ -198,7 +198,7 @@
     همین مسیر استفاده می‌کند. آدرس امضاشدهٔ Audius روی `v.monophonic.digital` بازنویسی می‌شود تا از ایران و کلادفلر
     قابل دسترسی باشد.
 - **متغیرهای محیطی تولید**: `EU_RELAY_URL=https://kanzhe-edge.rpg.biz.id/relay` و `EU_RELAY_SECRET` (نام‌های قدیمی،
-  مقدار جدید Worker است). `YTDLP_PROXY` خالی شد؛ هیچ ارجاع فعالی به `eu.jamio.ir` یا `188.130.154.42` در `.env`
+  مقدار جدید Worker است). `YTDLP_PROXY` خالی شد؛ هیچ ارجاع فعالی به `eu.kanzhe.ir` یا `188.130.154.42` در `.env`
   باقی نمانده است (فقط بکاپ‌های `.env.bak-*`). سرور اروپا دیگر لازم نیست و می‌تواند خاموش شود.
 - **جایگزین یوتیوب**:
   - جست‌وجوی رادیوجوان (`/api/p/search`) از طریق Worker/DO انجام می‌شود و لینک مستقیم `host1/host2.rjmedia-content.app`

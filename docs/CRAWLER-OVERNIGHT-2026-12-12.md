@@ -72,7 +72,7 @@
 
 - `admin-route-guard.test.ts` مسیر سورس را نسبت به CWD می‌سازد؛ از ریشهٔ ریپو «پیدا نشد»
   می‌دهد و دروغِ قرمز تولید می‌کند. فقط `npm run test --workspace apps/api` معتبر است.
-- تست TOTP هنوز `Jamio Music` را assert می‌کرد؛ با `Kanzhe Radio` هم‌سو شد.
+- تست TOTP هنوز `Radio Kanzhe` را assert می‌کرد؛ با `Kanzhe Radio` هم‌سو شد.
 - `/admin/streams/warm` (۴۳ ثانیه) و `/admin/stream-health/scan` (۲۰ ثانیه) عمداً سریال‌اند
   (جلوگیری از bot-check یوتیوب). این دو باید به job پس‌زمینه با progress تبدیل شوند، وگرنه
   هر بار «دکمه کار نمی‌کند» به‌نظر می‌رسد چون مرورگر/پراکسی قبل از پایان قطع می‌کند.

@@ -7,7 +7,7 @@ records the contracts they would consume so the work can start without
 rediscovering the API.
 
 > Status (2026-12-21): an Android **home-screen widget already exists** in the
-> mobile app (`JamioWidgetProvider.kt` + `res/layout/jamio_widget.xml`, registered
+> mobile app (`KanzheWidgetProvider.kt` + `res/layout/kanzhe_widget.xml`, registered
 > in `AndroidManifest.xml`). The iOS WidgetKit widget, the Android Glance rewrite
 > and the other sections below are still unimplemented.
 
@@ -17,7 +17,7 @@ rediscovering the API.
 - **Data contract**: `GET /api/v1/sync` (session token stored in the shared
   keychain / encrypted prefs) gives `trackId`, `position`, `playing`, `shuffle`,
   `repeat`, `queueIds`. Widgets are read-only snapshots; taps deep-link to
-  `jamio://play?trackId=…` handled by the mobile app.
+  `kanzhe://play?trackId=…` handled by the mobile app.
 - **Refresh**: timeline entries every 15 min, plus a `reloadAllWidgets()` call
   from the mobile app on transport change. No background polling from the widget.
 - **Honesty rule**: show "not playing" rather than a guessed cover or position.

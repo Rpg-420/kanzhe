@@ -9,7 +9,7 @@
 ## 1. UX Strategy
 
 ### 1.1 Product thesis
-Jamio is a **Persian-first, self-hostable, multi-device music platform** with an unusually deep feature set (streaming, karaoke with recording, shared listening rooms, 24/7 radio, AI mix, offline pinning, podcasts, wrapped, Last.fm/Telegram). The current problem is not missing capability — it is **navigation overload and duplicated calls to action** that bury that capability.
+Kanzhe is a **Persian-first, self-hostable, multi-device music platform** with an unusually deep feature set (streaming, karaoke with recording, shared listening rooms, 24/7 radio, AI mix, offline pinning, podcasts, wrapped, Last.fm/Telegram). The current problem is not missing capability — it is **navigation overload and duplicated calls to action** that bury that capability.
 
 ### 1.2 Three strategy pillars
 1. **Listening first.** Every surface must get a user to *playing audio* in the fewest steps. Navigation and settings are secondary.
@@ -17,7 +17,7 @@ Jamio is a **Persian-first, self-hostable, multi-device music platform** with an
 3. **Progressive disclosure.** Deep/rare features (TV mode, sleep timer, pitch, crawlers, webhooks) live behind a "More"/settings layer, never in the primary bar.
 
 ### 1.3 Anti-goals
-- Not a Spotify clone; keep Jamio's Persian identity and karaoke/room differentiators.
+- Not a Spotify clone; keep Kanzhe's Persian identity and karaoke/room differentiators.
 - No dashboard-style admin aesthetics on user surfaces.
 - No removing working features for visual tidiness.
 

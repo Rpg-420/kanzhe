@@ -8,7 +8,7 @@
 
 ## 1. Design system applied (§1)
 
-`@jamiomusic/design-tokens` is the canonical source (declared in `apps/mobile/package.json`, consumed via `src/theme.ts` → `resolveTheme`/`accentFor`). Applied across every redesigned screen:
+`@kanzhe/design-tokens` is the canonical source (declared in `apps/mobile/package.json`, consumed via `src/theme.ts` → `resolveTheme`/`accentFor`). Applied across every redesigned screen:
 - **Cinematic Dark** → HomeScreen, ExploreScreen, NowPlayingModal, NowPlayingBar.
 - **Editorial Utility** → LibraryScreen, PodcastsScreen, SettingsModal, ListeningStatsModal, MobileAdminSheet, DetailSheets.
 - **Hybrid** → SocialProfileScreen (cinematic identity header + editorial lists).
@@ -26,7 +26,7 @@
 | `screens/ExploreScreen.tsx` | Cinematic Dark | same shared cover-card system + rail rhythm |
 | `screens/SocialProfileScreen.tsx` | hybrid | cinematic identity header (ambient gradient, raised surface, `TYPE.title` name) + editorial `Card`/`SectionHeader` rails, 120px covers, ≥48 `PressableScale` tiles |
 | `screens/DetailSheets.tsx` | Editorial Utility | shared `IconButton` header, hairline track rows, compact 44px art, `minHeight 52` targets |
-| `screens/LibraryScreen.tsx` | Editorial Utility | always-visible chip strip split "your library" vs "Jamio catalogue", 48px art rows, hairline borders |
+| `screens/LibraryScreen.tsx` | Editorial Utility | always-visible chip strip split "your library" vs "Kanzhe catalogue", 48px art rows, hairline borders |
 | `screens/PodcastsScreen.tsx` | Editorial Utility | 2-up show grid (one radius), 48px episode rows with resume/bookmark state on the row |
 | `screens/SettingsModal.tsx` | Editorial Utility | every group a `Card` + `SectionHeader`, unified radio-chip system for quality/crossfade/mode/palette/language |
 | `screens/ListeningStatsModal.tsx` | Editorial Utility | `StatTile` KPIs, 48px ranked artist rows |

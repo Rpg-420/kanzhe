@@ -45,12 +45,12 @@
 ## ۳. عدد، پول، تاریخ
 
 - ارقام قابل‌مشاهده فارسی ۰–۹؛ **مقادیر، URL و payload لاتین** می‌مانند.
-- همهٔ اعداد از `formatNumber(locale, …)` / `faNum()` در `@jamiomusic/core` رد
+- همهٔ اعداد از `formatNumber(locale, …)` / `faNum()` در `@kanzhe/core` رد
   می‌شوند — نه `toLocaleString` در محل مصرف.
 - جداکنندهٔ هزارگان «٬»، اعشار «٫»، درصد «٪» بعد از عدد.
 - پول: «۱۲٬۴۵۰٬۰۰۰ تومان» — واحد بعد از عدد؛ هرگز «$» یا «Toman»؛ تومان و ریال
   را با هم مخلوط نکن.
-- **تاریخ در UI شمسی است.** تبدیل روز از `@jamiomusic/core`:
+- **تاریخ در UI شمسی است.** تبدیل روز از `@kanzhe/core`:
   `toJalali/toGregorian`, `formatJalali` («۵ شهریور ۱۴۰۵»),
   `formatJalaliNumeric` («۱۴۰۵/۰۶/۰۵»), `jalaliMonthLength`, `isLeapJalaliYear`,
   `jalaliWeekday` (۰ = شنبه). ذخیره‌سازی همیشه UTC ISO 8601، منطقهٔ زمانی

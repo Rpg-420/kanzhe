@@ -25,7 +25,7 @@
 `START_STICKY`) پخش را نمی‌کشد.
 
 ```
-JS (PlayerEngine)  ──bridge──▶  JamioMediaModule  ──▶  KanzhePlaybackService
+JS (PlayerEngine)  ──bridge──▶  KanzheMediaModule  ──▶  KanzhePlaybackService
       ▲                                                     │
       └────────────────  events (position/state)  ◀─────────┘
 ```
@@ -41,7 +41,7 @@ JS (PlayerEngine)  ──bridge──▶  JamioMediaModule  ──▶  KanzhePla
    `onState`, `onPosition`, `onEnded` روی `DeviceEventEmitter`.
 4. **تعویض موتور** — `usePlayback` فعلی روی `expo-av` است. مسیر امن: یک لایهٔ `AudioEngine`
    که یا expo-av (وب/iOS) یا سرویس نیتیو (اندروید) را انتخاب می‌کند؛ `PlayerEngine` مشترک
-   در `@jamiomusic/core` دست نمی‌خورد.
+   در `@kanzhe/core` دست نمی‌خورد.
 5. **ویجت و مدیا باتن** — سرویس جدید همان `MediaSession` را می‌دهد، پس کنترل قفل صفحه و
    هدفون به‌طور طبیعی درست می‌شود و کد `media-session.ts` برای اندروید بازنشسته می‌شود.
 6. **آفلاین** — مسیر `file://` و کش آفلاین باید از همان سرویس پاس داده شود (ExoPlayer
@@ -71,7 +71,7 @@ JS (PlayerEngine)  ──bridge──▶  JamioMediaModule  ──▶  KanzhePla
   پخش متوقف است سرویس را می‌بندد.
 - ثبت در `AndroidManifest.xml` با `foregroundServiceType="mediaPlayback"` و
   `intent-filter` استاندارد Media3.
-- پل JS در `JamioMediaModule`: `audioPlay/audioPause/audioResume/audioSeek/audioStop`.
+- پل JS در `KanzheMediaModule`: `audioPlay/audioPause/audioResume/audioSeek/audioStop`.
 
 دو کرش مسیر راه‌اندازی که رفع شدند (هر دو واقعی و اندازه‌گیری‌شده):
 
@@ -88,11 +88,11 @@ JS (PlayerEngine)  ──bridge──▶  JamioMediaModule  ──▶  KanzhePla
 
 - آداپتر JS ساخته شد: `apps/mobile/src/nativeAudio.ts` (`ServiceDeck` با همان شکل کوچکی از
   `Audio.Sound` که `usePlayback` استفاده می‌کند؛ پُل فقط روی `Platform.OS === 'android'` و وقتی
-  `NativeModules.JamioMedia?.audioPlay` موجود باشد فعال است).
+  `NativeModules.KanzheMedia?.audioPlay` موجود باشد فعال است).
 - `usePlayback.ts` در نقطهٔ ساخت Sound (loader، `createNativeDeck`) روی اندروید به سرویس می‌دهد و
   اگر `null` برگردد به همان مسیر expo-av برمی‌گردد. وب/iOS دست‌نخورده‌اند.
 - موقعیت هر ثانیه با `audioPosition/audioDuration/audioPlaying/audioEnded` پُل می‌شود
-  (`audioPosition()` از قبل در `JamioMediaModule` وجود داشت؛ `KanzhePlaybackService.currentPositionMs`).
+  (`audioPosition()` از قبل در `KanzheMediaModule` وجود داشت؛ `KanzhePlaybackService.currentPositionMs`).
 - `next/prev` در JS (`PlayerEngine`) ماند؛ سرویس صف ندارد.
 
 دو باگ اندازه‌گیری‌شده و رفع‌شده روی گوشی (R58M62H4R2F، اندروید ۹):
@@ -121,7 +121,7 @@ JS (PlayerEngine)  ──bridge──▶  JamioMediaModule  ──▶  KanzhePla
 - **خطای منبع در سرویس به JS نمی‌رسد:** `audioEnded` فقط `STATE_ENDED` را map می‌کند، نه
   `STATE_IDLE` همراه با `playerError`؛ اسکیپ/فال‌بک مسیر expo-av برای دِک نیتیو اجرا نمی‌شود.
 
-1. `usePlayback`: روی اندروید، `play/pause/seek` را به `NativeModules.JamioMedia.audio*`
+1. `usePlayback`: روی اندروید، `play/pause/seek` را به `NativeModules.KanzheMedia.audio*`
    بسپار و از ساخت `Audio.Sound` صرف‌نظر کن (web/iOS دست‌نخورده با expo-av).
 2. رویدادهای سرویس → JS: `onPosition`, `onState`, `onEnded` با `DeviceEventEmitter` تا
    نوار پیشرفت و «بعدی» کار کند.
@@ -130,7 +130,7 @@ JS (PlayerEngine)  ──bridge──▶  JamioMediaModule  ──▶  KanzhePla
 
 ## آپدیت ۰.۹.۸ (versionCode 81)
 
-- **خطای منبع به JS رسید:** `audioError()` در `JamioMediaModule` (→ `KanzhePlaybackService.currentError()`،
+- **خطای منبع به JS رسید:** `audioError()` در `KanzheMediaModule` (→ `KanzhePlaybackService.currentError()`،
   پیام `playerError`) و `ServiceDeck.poll` آن را یک‌بار به شکل `isLoaded:false, error` گزارش می‌کند.
   `usePlayback` حالا روی دِک نیتیو هم همان مسیر ریکاوری مسیر expo-av را اجرا می‌کند: یک retry برای همان
   ترک (`reloadToken`، در ۰.۹.۸ اضافه شد)، و اگر باز هم خطا داد اسکیپ به ترک بعدی (حداکثر ۳ بار) و بعد پیام «پخش ناموفق».
@@ -159,7 +159,7 @@ JS (PlayerEngine)  ──bridge──▶  JamioMediaModule  ──▶  KanzhePla
 - **باز کردن دوبارهٔ اپ پخش را قطع نمی‌کند:** در `KanzhePlaybackService.play` اگر URI آیتم جاری با URL
   درخواستی یکی باشد، آیتم ریست نمی‌شود؛ فقط play/pause (موقعیت سرویس معتبر است، موقعیت restore‌شده نه).
 - **پاک‌سازی:** `apps/web/app/home-view.BACKUP.tsx` و آرتیفکت ۲۰ بایتی
-  `c/Users/Ahmad/AppData/Local/Temp/jamio-backup/jamio-db-...sql.gz` (فایل خالی که اشتباهاً کامیت شده بود) حذف شدند.
+  `c/Users/Ahmad/AppData/Local/Temp/kanzhe-backup/kanzhe-db-...sql.gz` (فایل خالی که اشتباهاً کامیت شده بود) حذف شدند.
 
 ## باز شدن دوبارهٔ اپ: adoption به‌جای hand-off دوباره (۰.۹.۱۰ / 83)
 
@@ -183,7 +183,7 @@ JS (PlayerEngine)  ──bridge──▶  JamioMediaModule  ──▶  KanzhePla
 
 1. `clearNotification()` در کاتلین (صدا زده‌شده از effect نوتیفیکیشن وقتی `current` هنوز null است) با
    `nativeEngineActive` مستقیم `ACTION_STOP` می‌فرستاد - نه از مسیر JS `audioStop`. لاگ:
-   `[play] queue empty` و بلافاصله `cmd=ir.jamiomusic.mobile.audio.STOP state=3`.
+   `[play] queue empty` و بلافاصله `cmd=ir.kanzhe.app.audio.STOP state=3`.
 2. restore صف، ردیفی قدیمی‌تر از آیتم سرویس را با `shouldPlay=false` تحویل می‌داد و آیتم در حال پخش را
    ریست می‌کرد (`sameUri=false state=3 shouldPlay=false`).
 3. دسترسی `hasActivePlayback()` از ترد native-modules باعث کرش
@@ -196,7 +196,7 @@ JS (PlayerEngine)  ──bridge──▶  JamioMediaModule  ──▶  KanzhePla
 - `usePlayback.ts`: شاخهٔ صف خالی دیگر `audioStop` نمی‌زند (فقط logout در `unloadSound`).
 - `KanzhePlaybackService.play()`: short-circuit بر اساس `trackId` (نه URL، چون CDN/origin بین اجراها عوض
   می‌شود)، هرگز pause نمی‌کند، و handoff متوقف را وقتی چیزی در حال پخش است نادیده می‌گیرد.
-- `JamioMediaModule.clearNotification()`: روی ترد main و فقط وقتی سرویس چیزی برای پخش ندارد stop می‌کند.
+- `KanzheMediaModule.clearNotification()`: روی ترد main و فقط وقتی سرویس چیزی برای پخش ندارد stop می‌کند.
 
 شواهد پذیرش (۰.۹.۲۱): قبل از reopen `state=3 position=16423`؛ بعد از reopen
 `37530 → 40538 → 46539 → 49547 → 55555` بدون ریست، `AudioPlaybackConfiguration ... u/pid:10391/6945 state:started`،
@@ -209,7 +209,7 @@ restore‌شده نیست (`at=-1`) و adopt نمی‌تواند آن را پی�
 ## باز شدن دوبارهٔ اپ: ردیف UI با ترک در حال پخش هم‌تراز می‌شود (۰.۹.۲۴ / 97)
 
 باقی‌ماندهٔ بخش قبل (UI تا اولین تعامل ردیف قدیمی را نشان می‌داد) ریشه‌یابی شد. یک پل موقت
-(`JamioMedia.jsLog` → `Log.d("KanzheJS", …)`) چون بیلد release خروجی JS را drop می‌کند، روی R58M62H4R2F این‌ها را داد:
+(`KanzheMedia.jsLog` → `Log.d("KanzheJS", …)`) چون بیلد release خروجی JS را drop می‌کند، روی R58M62H4R2F این‌ها را داد:
 
 - قبل از swipe بعد از پخش «خرابم»: `[save] idx=2 qlen=3 cur=b11432b8`
 - بعد از reopen: `[restore] svc=b11432b8 playing=true savedQlen=3 savedIdx=2 savedAt=2 qlen=3 idx=2 at=2 pos=65706`

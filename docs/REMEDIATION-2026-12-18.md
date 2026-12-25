@@ -66,9 +66,9 @@ APK روی Samsung مدل SM-A705FN با `adb install -r` به‌روزرسان�
 
 ### اپ موبایل
 
-- فایل `jamio-mobile.apk` نسخهٔ Arm64 با SHA-256 `3feec69dbfdae7d65e50d8f66bcf19708ac79bc006a6f8a6eb331854388a2ef5` و حجم ۲۲٬۶۱۰٬۲۹۴ بایت روی `/music/downloads` قرار گرفت و Metadata در `/music/media/release.json` به‌روز شد.
+- فایل `kanzhe-mobile.apk` نسخهٔ Arm64 با SHA-256 `3feec69dbfdae7d65e50d8f66bcf19708ac79bc006a6f8a6eb331854388a2ef5` و حجم ۲۲٬۶۱۰٬۲۹۴ بایت روی `/music/downloads` قرار گرفت و Metadata در `/music/media/release.json` به‌روز شد.
 - فایل‌های Armv7 و Universal هم آپلود و Checksum آن‌ها با فایل Remote تطبیق داده شد.
-- آدرس عمومی `https://kanzhe.ir/downloads/jamio-mobile.apk` با طول صحیح ۲۲٬۶۱۰٬۲۹۴ در دسترس است. Metadata عمومی `/api/v1/app/release` هم نسخهٔ ۱۱۰ و همان SHA-256 را برمی‌گرداند.
+- آدرس عمومی `https://kanzhe.ir/downloads/kanzhe-mobile.apk` با طول صحیح ۲۲٬۶۱۰٬۲۹۴ در دسترس است. Metadata عمومی `/api/v1/app/release` هم نسخهٔ ۱۱۰ و همان SHA-256 را برمی‌گرداند.
 
 ## کارهای باقی‌مانده که «کامل» اعلام نمی‌شوند
 
@@ -81,5 +81,5 @@ APK روی Samsung مدل SM-A705FN با `adb install -r` به‌روزرسان�
 ## مسیر بازگشت
 
 - API/Web: Imageهای `kanzhe-known-good-*:20261218-183619` و بکاپ‌های `db-20261218-183619.sql.gz` / `source-20261218-183619.tgz` روی سرور اصلی موجودند. بازگشت خودکار Database در این عملیات انجام نشده است؛ Rollback واقعی فقط با اسکریپت/رویهٔ کنترل‌شده باید انجام شود.
-- Relay: کپی پوشهٔ قبل از تغییر در `/root/jamio-eu-relay-before-<stamp>` و فایل‌های `.bak` روی سرور Relay باقی است.
+- Relay: کپی پوشهٔ قبل از تغییر در `/root/kanzhe-eu-relay-before-<stamp>` و فایل‌های `.bak` روی سرور Relay باقی است.
 - اپ: امضای APK با Build قبلی یکسان است؛ حذف یا نصب نسخهٔ قدیمی دوباره باید با تأیید کاربر و احتیاط انجام شود، اما APKهای قبلی همچنان در `downloads` و Backups موجودند.

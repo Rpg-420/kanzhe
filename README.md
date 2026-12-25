@@ -158,7 +158,7 @@ is for read-only endpoints only); the full reference is the Swagger UI below.
 - [docs/ROADMAP.md](docs/ROADMAP.md) — phases & milestones
 - [docs/SOURCE-EXTRACTION-PLAYBOOK.md](docs/SOURCE-EXTRACTION-PLAYBOOK.md) —
   the hard-won playbook for attaching music sources (what works, what is dead,
-  and the measured patterns). Adapted from the Jamio platform's internal
+  and the measured patterns). Adapted from the Kanzhe platform's internal
   encyclopedia.
 - [docs/ADMIN.md](docs/ADMIN.md) — admin panel & automation surface
 - [docs/UI-UX.md](docs/UI-UX.md) — design system (Persian-first, anti-slop, fonts, tone)

@@ -6,13 +6,13 @@ CRITICAL TOOL NOTE: some shell/patch tools hang on this host (bash heredoc quoti
 
 ## Project facts (verified)
 - Monorepo, npm workspaces + Turborepo. Web: apps/web (Next.js 15, React 19, App Router, RAW CSS — NO Tailwind).
-- Design tokens: packages/design-tokens (@jamiomusic/design-tokens).
+- Design tokens: packages/design-tokens (@kanzhe/design-tokens).
   - src/primitives.ts: numeric space, radius, fontWeight, fontSize, motionMs, zIndex.
   - src/colors.ts: themes(dark/oled/light), accentPalettes(teal/violet/sunset/rose/ocean/emerald) each {accent, accentText{dark,oled,light}, onAccent, accentSoft}, AccentPaletteName.
   - src/web-adapter.ts: cssVariables(theme,palette) -> Record<string,string> of CSS custom properties; cssVariablesBlock(theme,palette) -> serialized block.
-  - apps/web already depends on @jamiomusic/design-tokens ("*").
+  - apps/web already depends on @kanzhe/design-tokens ("*").
 - Theme: data-theme = oled | light on <html> (absent = dark). Palette: data-palette on <html>. Persisted localStorage jm_web_mode + jm_web_palette via layout.tsx inline script — DO NOT change persistence.
-- RTL: <html dir> from @jamiomusic/core. Persian-first. Logical CSS properties only.
+- RTL: <html dir> from @kanzhe/core. Persian-first. Logical CSS properties only.
 
 ## globals.css token contract
 Required vars on every theme/palette: --bg --fg --muted --card --surface-elevated --border --accent --accent-text --on-accent --accent-soft --danger --danger-fg --warning --qr-bg.

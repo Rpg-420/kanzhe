@@ -40,7 +40,7 @@
 | Item | Result |
 |---|---|
 | Window layout + resizing | IMPROVED — 1200×800 default, minWidth 900 / minHeight 640; made `center`, `visible`, `decorations`, `resizable`, `maximizable`, `minimizable`, `closable` **explicit** in `tauri.conf.json` so resizing is guaranteed, not incidental. |
-| Desktop navigation + sidebar | ✅ the shell adds no layout of its own — it loads the hosted web player, so the approved Jamio design system (sidebar, player dock, top nav) applies to the whole window. Bundled `dist/index.html` is `lang=fa / dir=rtl` with the brand teal + dark surface. |
+| Desktop navigation + sidebar | ✅ the shell adds no layout of its own — it loads the hosted web player, so the approved Kanzhe design system (sidebar, player dock, top nav) applies to the whole window. Bundled `dist/index.html` is `lang=fa / dir=rtl` with the brand teal + dark surface. |
 | Playback continuity | ✅ handled in Rust: `on_window_event` intercepts `CloseRequested`, `prevent_close()` + `window.hide()` → the webview (and audio engine) keeps running in the tray; "نمایش پنجره" restores it, "خروج" is the only real exit. |
 | Keyboard shortcuts | IMPROVED — three layers existed (OS media keys, global Ctrl/Cmd+Alt combos, in-window web keys) but were invisible in the menubar. Added `CmdOrCtrl`-aware accelerator constants attached to the menu items + a **Keyboard shortcuts** section in README. |
 | Native menu + tray | ✅ one `build_menu()` shared by menubar + tray; ids dispatched to the same `[data-jm-action]` controls the web transport uses. Verified against `menu-contract.test.ts`. |
@@ -57,7 +57,7 @@
 |---|---|
 | Website | Vazirmatn, teal `#1db9a3` accent, dark surface `#0b0d10`, `.jm-*` design system |
 | PWA | Same web app installed; `theme_color`/`background_color` from the approved palette; responsive web nav (not native tabs) |
-| Android | Native RTL (`MainApplication.kt`), Vazirmatn, canonical `@jamiomusic/design-tokens`, five bottom tabs (platform-appropriate) |
+| Android | Native RTL (`MainApplication.kt`), Vazirmatn, canonical `@kanzhe/design-tokens`, five bottom tabs (platform-appropriate) |
 | iOS architecture | Same canonical tokens + Expo architecture (no iOS device in this environment — documented) |
 | Desktop | Tauri wraps the web player → inherits the same design system; native chrome consistent; RTL from the locale cookie |
 

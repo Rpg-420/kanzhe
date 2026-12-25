@@ -100,7 +100,7 @@ rationale and, where relevant, the measured evidence that shaped it.
   self-serve subscriptions remain 🌙).
 
 ### Sharing & reach
-- **OG share cards** — per track/artist/playlist (the jamio round-8 pattern).
+- **OG share cards** — per track/artist/playlist (the kanzhe round-8 pattern).
   ✅ shipped (track: dynamic OG image; playlist + artist: server metadata).
 - **QR handoff** — scan a QR → that track opens on your other device, in phase
   with Resume-on-device.

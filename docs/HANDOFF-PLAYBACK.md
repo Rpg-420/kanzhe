@@ -2,7 +2,7 @@
 
 ## وضعیت
 - `KanzhePlaybackService.kt` (MediaSessionService + ExoPlayer) ساخته شده، در منیفست ثبت است، کامپایل و نصبش تأیید شده.
-- پل JS در `JamioMediaModule`: `audioPlay/audioPause/audioResume/audioSeek/audioStop` (با `startService`).
+- پل JS در `KanzheMediaModule`: `audioPlay/audioPause/audioResume/audioSeek/audioStop` (با `startService`).
 - `usePlayback.ts` هنوز expo-av است. دو کرش راه‌اندازی سرویس قبلاً رفع شده.
 
 ## نقطهٔ اتصال

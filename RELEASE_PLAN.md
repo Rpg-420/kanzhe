@@ -1,4 +1,4 @@
-# Jamio Music — Release v1.0 Execution Plan
+# Radio Kanzhe — Release v1.0 Execution Plan
 
 ## Phase 1: Open-Source, Self-Host & Vercel Deployment
 - [x] Create root `.env.example` documenting all environment variables (DB, JWT, CORS, Web URL, OAuth, Telegram, Last.fm) with zero hardcoded secrets

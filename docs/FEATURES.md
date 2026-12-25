@@ -99,7 +99,7 @@
 - Admin dashboard: source health (live ledgers), users, analytics (honest
   numbers only), download-task queue with attempts/backoff + retry
 - Open API (typed; Swagger UI at `/docs` in dev — production serves it only with
-  `JAMIO_ENABLE_DOCS=1`, and Caddy never proxies it) ✅ + API keys for bots ✅
+  `KANZHE_ENABLE_DOCS=1`, and Caddy never proxies it) ✅ + API keys for bots ✅
   (hashed, revocable, `x-api-key`, reduced `bot` role) + ingest webhooks ✅
   with a delivery log, retry/DLQ and a background retry sweep
 - Runtime config flags (e.g. registration on/off) changeable without redeploy ✅

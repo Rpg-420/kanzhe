@@ -22,7 +22,7 @@ NOTE: root `build`/`typecheck`/`test` do NOT include `apps/desktop` (Tauri). Des
 
 ### apps/web — Next.js 15 / React 19 / App Router
 - 41 route segments (`page.tsx`), including: `/`, `/archive`, `/albums`, `/album`, `/artist/[slug]`, `/track/[id]`, `/playlist/[id]`, `/podcasts`, `/podcasts/[id]`, `/podcasts/offline`, `/karaoke`, `/room`, `/radio/[id]`, `/feed`, `/wrapped`, `/profile`, `/profile/security`, `/car`, `/embed/track/[id]`, `/u/[id]`, plus 21 `/admin/*` routes.
-- Styling: raw CSS in `app/globals.css` (~836 lines) + shared tokens/components from `@jamiomusic/ui`. No Tailwind (per directive).
+- Styling: raw CSS in `app/globals.css` (~836 lines) + shared tokens/components from `@kanzhe/ui`. No Tailwind (per directive).
 - Fonts: locally hosted Vazirmatn variable via next font loader (`public/fonts`).
 - PWA: `public/manifest.webmanifest`, `public/sw.js` (272 lines).
 
@@ -32,7 +32,7 @@ NOTE: root `build`/`typecheck`/`test` do NOT include `apps/desktop` (Tauri). Des
 - Source surface is large: ~110 route/service modules in `apps/api/src` plus 27 ops scripts in `apps/api/scripts`.
 
 ### apps/mobile — React Native 0.76.5 / Expo 52
-- `app.json`: package `ir.jamiomusic.mobile`, versionCode 6, version 0.1.5, dark UI, portrait.
+- `app.json`: package `ir.kanzhe.app`, versionCode 6, version 0.1.5, dark UI, portrait.
 - Android permissions: FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK, POST_NOTIFICATIONS.
 - iOS: UIBackgroundModes audio; plugin `withIosNowPlaying`.
 - Native RTL configured at Android level (MainApplication.kt) — must not be bypassed.
@@ -40,7 +40,7 @@ NOTE: root `build`/`typecheck`/`test` do NOT include `apps/desktop` (Tauri). Des
 - Root `App.tsx` is 68KB — the mobile app concentrates most logic in one file.
 
 ### apps/desktop — Tauri v2
-- `src-tauri/tauri.conf.json`: identifier `ir.jamiomusic.desktop`, window 1200×800 (min 900×640), frontendDist `../dist`, targets msi/dmg/appimage.
+- `src-tauri/tauri.conf.json`: identifier `ir.kanzhe.desktop`, window 1200×800 (min 900×640), frontendDist `../dist`, targets msi/dmg/appimage.
 - CSP present; wraps the web player. Desktop tests run via `node --import tsx --test`.
 
 ## A.3 Shared Packages

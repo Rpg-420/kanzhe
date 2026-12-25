@@ -11,7 +11,7 @@
 **Files modified**
 | File | Change |
 |---|---|
-| `apps/web/package.json` | Added dependency `@jamiomusic/design-tokens` (`"*"`) |
+| `apps/web/package.json` | Added dependency `@kanzhe/design-tokens` (`"*"`) |
 | `apps/web/app/globals.css` | Added `--accent-text` to every theme and palette; fixed the remaining light/teal normal-text contrast defect; redirected accent-as-text rules to `var(--accent-text)` |
 
 **Light/Teal contrast fix (the outstanding AA defect).** `--accent-text` (accent used as normal-size text on the page background) is now defined on every theme/palette combination. On light, raw teal `#0d9488` measured 3.46:1 (large-only). Replaced with teal-700 `#0f766e` = **5.06:1** on `#f4f6f9` and **5.47:1** on white cards — AA normal-text pass. The accent-as-`color` rules (`.jm-hero-badge`, `.jm-icon-btn:hover`, `.jm-icon-btn[aria-pressed=true]`, `.jm-more-item:hover`) now consume `var(--accent-text)` so they automatically use the theme-safe variant.

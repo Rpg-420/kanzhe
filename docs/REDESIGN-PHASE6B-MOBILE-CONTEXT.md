@@ -12,7 +12,7 @@ PREFER Python (execute_code) for reading/editing — the terminal tool intermitt
 `apps/mobile/src/ui/index.tsx` exports: `Screen`, `PressableScale`, `Card`, `SectionHeader`, `Chip`, `IconButton`, `StatTile`, `Skeleton`, `EmptyState`, `Badge`, `Rail`, `ProgressBar`, `Spinner`.
 `apps/mobile/src/ui/tokens.ts` exports: `FONT`, `LINE`, `SPACE`, `RADIUS`, `TYPE`, `ELEVATION`, `MOTION`, `GUTTER`, `typeStyle`, `safeTopInset`, `safeBottomInset`.
 `apps/mobile/src/theme.ts` exports: `Theme`, `COLOR_PALETTES`, `resolveTheme`, `theme`, `AppThemeProvider`, `useAppTheme`, plus re-exported `rn` and `TOUCH_TARGET` (48). Theme carries the four accent roles incl. `accentText`; `resolveTheme()` applies canonical `accentFor()` so light gets the measured darker fill.
-- Canonical tokens: `@jamiomusic/design-tokens` (declared in apps/mobile/package.json).
+- Canonical tokens: `@kanzhe/design-tokens` (declared in apps/mobile/package.json).
 - Type is Vazirmatn (loaded in App.tsx `useFonts`). NEVER multiply fontSize by PixelRatio.getFontScale().
 
 ## Verified screens (all EXIST — redesign them, do NOT create fake screens)

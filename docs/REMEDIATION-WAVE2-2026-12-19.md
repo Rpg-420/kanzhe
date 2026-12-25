@@ -42,7 +42,7 @@
   - `/api/v1/covers/missingfixture0001.jpg`: وضعیت ۲۰۰، `image/png`، `Cache-Control: public, max-age=300`، ۲۷٬۵۴۵ بایت.
   - کاور یک آهنگ واقعی از `/api/v1/tracks`: همان URL محلی بدون تغییر پاسخ ۲۰۰ و `image/jpeg` داد.
   - Smoke مرورگر Production: پنج PASS و سه SKIP قدیمیِ وابسته به `QA_TOKEN`؛ خروجی `SMOKE_EXIT=0`.
-  - دانلود اپ: `HEAD /downloads/jamio-mobile.apk` با طول ۲۲٬۶۱۰٬۲۹۴ بایت همچنان در دسترس است.
+  - دانلود اپ: `HEAD /downloads/kanzhe-mobile.apk` با طول ۲۲٬۶۱۰٬۲۹۴ بایت همچنان در دسترس است.
 
 ## چیزهایی که هنوز روی این میزبان تأیید نشده‌اند
 

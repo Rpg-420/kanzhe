@@ -10,7 +10,7 @@ PREFER Python (execute_code) for read/edit — the terminal tool intermittently 
   - All 6 palettes x 3 themes already pass WCAG 2.2 AA. Do not regress. Light teal `--accent-text` must stay `#0f766e`.
 - `packages/ui/src/tokens.ts` exports: `pageWrap, surface, mutedText, sectionTitle, headerRow, btnSolid, btnGhost, field, chip, listRow` — REUSE these style objects.
 - Theme switching: `data-theme` = oled|light on <html> (absent = dark); `data-palette` = one of six. Persisted in localStorage `jm_web_mode`/`jm_web_palette` — DO NOT change persistence.
-- RTL: `<html dir>` from `@jamiomusic/core`. Persian-first. Logical CSS properties only (`margin-inline-*`, `inset-inline-*`), never manual mirroring.
+- RTL: `<html dir>` from `@kanzhe/core`. Persian-first. Logical CSS properties only (`margin-inline-*`, `inset-inline-*`), never manual mirroring.
 - Font: Vazirmatn variable, self-hosted.
 - Web player ambient artwork: `.jm-hero` / `--jm-cover-accent` radial pool, top corners only, reduced-motion aware.
 

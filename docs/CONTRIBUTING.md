@@ -47,7 +47,7 @@ no LAN address and the API can stay on the laptop's `localhost`:
 adb reverse tcp:8081 tcp:8081 && adb reverse tcp:4001 tcp:4001
 cd apps/mobile
 EXPO_PUBLIC_API_URL=http://localhost:4001 npx expo start --dev-client
-adb shell am start -n ir.jamiomusic.mobile/.MainActivity
+adb shell am start -n ir.kanzhe.app/.MainActivity
 ```
 
 `EXPO_PUBLIC_API_URL` is inlined at bundle time, so changing it needs a Metro

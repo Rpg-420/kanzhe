@@ -18,14 +18,14 @@ PWA RULES:
 
 ## PART B — Desktop (apps/desktop, Tauri v2 + Rust)
 Verified files:
-- `apps/desktop/package.json` — `@jamiomusic/desktop`, "desktop shell (Tauri v2) — wraps the web player". Scripts: `tauri`, `tauri:dev`, `tauri:build`, `test` (node --import tsx --test scripts/*.test.ts). Only devDependency: `@tauri-apps/cli ^2.0.0`.
+- `apps/desktop/package.json` — `@kanzhe/desktop`, "desktop shell (Tauri v2) — wraps the web player". Scripts: `tauri`, `tauri:dev`, `tauri:build`, `test` (node --import tsx --test scripts/*.test.ts). Only devDependency: `@tauri-apps/cli ^2.0.0`.
 - `apps/desktop/src-tauri/tauri.conf.json` keys: productName, version, identifier, build(frontendDist, devUrl, beforeDevCommand), app(windows[label,title,width,height,minWidth,minHeight], security.csp, withGlobalTauri), bundle(targets, icon, active).
 - Rust source under `apps/desktop/src-tauri/src/`.
 
 DESKTOP RULES:
 - PRESERVE the existing Tauri v2 architecture and all Rust functionality. Do NOT upgrade Tauri or Rust deps.
 - Verify/improve: window layout + resizing (width/height/minWidth/minHeight), desktop navigation, sidebar behaviour, music player, playback continuity, keyboard shortcuts, native menu + tray controls, theme persistence, RTL/LTR, CSP and permissions.
-- The desktop interface must use the approved Jamio Design System (it wraps the web player — so the web design system already applies; verify the shell/chrome around it is consistent).
+- The desktop interface must use the approved Kanzhe Design System (it wraps the web player — so the web design system already applies; verify the shell/chrome around it is consistent).
 - CSP: keep it strict; do not weaken it to make something work.
 
 ## CROSS-PLATFORM (both agents contribute observations)
