@@ -11,7 +11,7 @@
  * With no channel id configured it is a no-op. Called by the scheduler tick.
  */
 import { prisma } from './db';
-import { callTelegram, resolveBotToken, sendTelegramAudio, sendTelegramMessage, sendTelegramPhoto, sendTelegramVoice } from './telegram';
+import { callTelegram, resolveBotToken, sendTelegramAudio, sendTelegramAudioUpload, sendTelegramMessage, sendTelegramPhoto, sendTelegramVoice } from './telegram';
 import { buildVoicePreview } from './voice-preview';
 import { baleBotToken, sendBaleAudio, sendBaleMessage, sendBalePhoto, sendBaleVoice } from './bale';
 
@@ -118,6 +118,9 @@ export async function postNextChannelTrack(now = new Date(), opts: { force?: boo
   if (items.length === 0) return { posted: false, skipped: 'no-tracks' };
 
   const post = renderPost(kind, counter, origin, items, artist);
+  // Source line on every post: forwards stay attributable to the channel/site.
+  post.html = `${post.html}\n\n📢 کانال: <a href="https://t.me/RadioKanzhe">@RadioKanzhe</a> · 🌐 <a href="${origin}">kanzhe.ir</a>`;
+  post.plain = `${post.plain}\n📢 کانال بله: @radiokanzhe · 🌐 kanzhe.ir`;
   const tgMarkup = { inline_keyboard: [[{ text: post.button.label, url: post.button.url }], [{ text: '🔎 وب‌سایت کانژه', url: origin }]] };
   let postedAny = false;
 
@@ -136,15 +139,38 @@ export async function postNextChannelTrack(now = new Date(), opts: { force?: boo
       }
       let voice: Buffer | null = null;
       if (hasAudio) {
-        const sentAudio = await sendTelegramAudio(tgChannel, at!.streamUrl!, {
-          token,
-          title: at!.title,
-          performer: at!.artistName,
-          ...(hasCover ? {} : { caption: post.html }),
-          duration: at!.duration ?? undefined,
-          thumbnail: at!.coverUrl ?? undefined,
-          ...(hasCover ? {} : { replyMarkup: tgMarkup }),
-        }).catch(() => false);
+        let sentAudio = false;
+        // Upload the bytes with a human file name («artist - title.mp3») so the
+        // channel and every forward show the song, not the CDN object key.
+        const fileName = `${at!.artistName} - ${at!.title}.mp3`.replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90);
+        try {
+          const res = await fetch(at!.streamUrl!, { signal: AbortSignal.timeout(45000) });
+          if (res.ok) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            if (buf.length > 0 && buf.length <= 20 * 1024 * 1024) {
+              sentAudio = await sendTelegramAudioUpload(tgChannel, buf, fileName || 'kanzhe.mp3', {
+                token,
+                title: at!.title,
+                performer: at!.artistName,
+                duration: at!.duration ?? undefined,
+                thumbnail: at!.coverUrl ?? undefined,
+                ...(hasCover ? {} : { caption: post.html }),
+                ...(hasCover ? {} : { replyMarkup: tgMarkup }),
+              }).catch(() => false);
+            }
+          }
+        } catch { sentAudio = false; }
+        if (!sentAudio) {
+          sentAudio = await sendTelegramAudio(tgChannel, at!.streamUrl!, {
+            token,
+            title: at!.title,
+            performer: at!.artistName,
+            ...(hasCover ? {} : { caption: post.html }),
+            duration: at!.duration ?? undefined,
+            thumbnail: at!.coverUrl ?? undefined,
+            ...(hasCover ? {} : { replyMarkup: tgMarkup }),
+          }).catch(() => false);
+        }
         if (sentAudio) ok = true;
         // Short voice demo right after the full track (generated once, cached).
         voice = await buildVoicePreview(at!.id, at!.streamUrl!, at!.duration).catch(() => null);
@@ -162,13 +188,28 @@ export async function postNextChannelTrack(now = new Date(), opts: { force?: boo
       ok = await sendBalePhoto(baleChannel, post.cover!, post.plain).catch(() => false);
     }
     if (hasAudio) {
-      const sentAudio = await sendBaleAudio(baleChannel, at!.streamUrl!, hasCover ? '' : post.plain, { title: at!.title, performer: at!.artistName }).catch(() => false);
+      const baleAudioCaption = hasCover ? `🎵 ${at!.title} — ${at!.artistName}\n📢 @radiokanzhe · 🌐 kanzhe.ir` : post.plain;
+      const sentAudio = await sendBaleAudio(baleChannel, at!.streamUrl!, baleAudioCaption, { title: at!.title, performer: at!.artistName }).catch(() => false);
       if (sentAudio) ok = true;
       const voice = await buildVoicePreview(at!.id, at!.streamUrl!, at!.duration).catch(() => null);
       if (voice) await sendBaleVoice(baleChannel, voice, { duration: 24 }).catch(() => false);
     }
     if (!ok) ok = await sendBaleMessage(baleChannel, post.plain).catch(() => false);
     if (ok) postedAny = true;
+  }
+
+  // Collection posts («تازه‌های هفته», «خواننده‌ی هفته») also carry a short voice
+  // demo of the first track so every post has a playable preview.
+  if (!at && items[0]?.streamUrl && /^https?:\/\//.test(items[0].streamUrl)) {
+    const first = items[0];
+    const voice = await buildVoicePreview(first.id, first.streamUrl!, first.duration).catch(() => null);
+    if (voice) {
+      if (tgChannel) {
+        const token = await resolveBotToken();
+        if (token) await sendTelegramVoice(tgChannel, voice, { token, duration: 24 }).catch(() => false);
+      }
+      if (baleChannel && baleBotToken()) await sendBaleVoice(baleChannel, voice, { duration: 24 }).catch(() => false);
+    }
   }
 
   if (postedAny) {

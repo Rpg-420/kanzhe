@@ -140,6 +140,49 @@ function MobileProgress({ duration, onOpen }: { duration: number; onOpen: () => 
   );
 }
 
+/** Range slider for the full-screen sheet (the dock's .p-seek row is hidden on mobile). */
+function FullSeek({ duration, onSeek }: { duration: number; onSeek: (seconds: number) => void }) {
+  const position = usePlayerPosition();
+  const [drag, setDrag] = useState<number | null>(null);
+  const max = Math.max(1, duration || 1);
+  const value = Math.min(drag ?? position, max);
+  return (
+    <div className="np-seek" style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <input
+        type="range"
+        min={0}
+        max={max}
+        step={0.5}
+        value={value}
+        onChange={(e) => setDrag(Number(e.target.value))}
+        onPointerUp={(e) => {
+          const v = Number((e.target as HTMLInputElement).value);
+          setDrag(null);
+          onSeek(v);
+        }}
+        onTouchEnd={(e) => {
+          const v = Number((e.target as HTMLInputElement).value);
+          setDrag(null);
+          onSeek(v);
+        }}
+        onKeyUp={(e) => {
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+            const v = Number((e.target as HTMLInputElement).value);
+            setDrag(null);
+            onSeek(v);
+          }
+        }}
+        aria-label="جابه‌جایی زمان پخش"
+        style={{ width: '100%', accentColor: 'var(--accent, #e11d48)', height: 28 }}
+      />
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)' }}>
+        <span className="tnum">{fmtTime(duration)}</span>
+        <span className="tnum">{fmtTime(value)}</span>
+      </div>
+    </div>
+  );
+}
+
 const npBtn: React.CSSProperties = {
   background: 'transparent',
   border: 0,
@@ -929,7 +972,7 @@ export function PlayerDock() {
             <div style={{ fontSize: 19, fontWeight: 800, lineHeight: 1.6 }}>{current.title}</div>
             <div style={{ color: 'var(--muted)', fontSize: 14, marginTop: 2 }}>{current.artistName}</div>
           </div>
-          <SeekRow duration={current.duration ?? 0} onSeek={(s) => seek(s)} />
+          <FullSeek duration={current.duration ?? 0} onSeek={(s) => seek(s)} />
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
             <button type="button" className={`p-btn${state.shuffle ? ' toggle-on' : ''}`} onClick={() => setShuffle(!state.shuffle)} aria-label="پخش به‌هم‌ریخته" style={npBtn}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" /></svg>

@@ -36,6 +36,20 @@ export function middleware(req: NextRequest) {
       }
     }
   }
+  // Desktop browsers on the mobile host go back to the main site.
+  if (host === 'm.kanzhe.ir' && req.method === 'GET') {
+    const p2 = req.nextUrl.pathname;
+    if (!p2.startsWith('/api/') && !p2.startsWith('/admin') && !p2.startsWith('/downloads/') && !p2.startsWith('/embed') && !p2.startsWith('/_next/')) {
+      const ua = req.headers.get('user-agent') || '';
+      if (ua && !isMobileUA(ua)) {
+        const url = req.nextUrl.clone();
+        url.protocol = 'https:';
+        url.host = 'kanzhe.ir';
+        url.port = '';
+        return NextResponse.redirect(url, 307);
+      }
+    }
+  }
 
   if (process.env.NODE_ENV !== 'production') return NextResponse.next();
 

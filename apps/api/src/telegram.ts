@@ -240,6 +240,40 @@ export async function sendTelegramAudio(
   return res.ok;
 }
 
+/** Upload audio bytes as a named audio message (Telegram shows «artist - title» as the file name). */
+export async function sendTelegramAudioUpload(
+  chatId: string | number,
+  bytes: Buffer,
+  filename: string,
+  opts: { title?: string; performer?: string; caption?: string; duration?: number; thumbnail?: string | null; replyMarkup?: unknown; token?: string } = {},
+): Promise<boolean> {
+  const botToken = opts.token ?? (await resolveBotToken());
+  if (!botToken) return false;
+  try {
+    const fd = new FormData();
+    fd.append('chat_id', String(chatId));
+    fd.append('audio', new Blob([bytes as unknown as BlobPart], { type: 'audio/mpeg' }), filename);
+    if (opts.title) fd.append('title', opts.title.slice(0, 64));
+    if (opts.performer) fd.append('performer', opts.performer.slice(0, 64));
+    if (opts.duration && opts.duration > 0) fd.append('duration', String(Math.round(opts.duration)));
+    if (opts.caption) {
+      fd.append('caption', opts.caption);
+      fd.append('parse_mode', 'HTML');
+    }
+    if (opts.thumbnail && /^https?:\/\//.test(opts.thumbnail)) fd.append('thumbnail', opts.thumbnail);
+    if (opts.replyMarkup !== undefined) fd.append('reply_markup', JSON.stringify(opts.replyMarkup));
+    const res = await fetch(`${telegramApiBase()}/bot${botToken}/sendAudio`, {
+      method: 'POST',
+      body: fd,
+      signal: AbortSignal.timeout(120000),
+    });
+    const j = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    return j.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Send a photo message by URL with an HTML caption. */
 export async function sendTelegramPhoto(
   chatId: string | number,

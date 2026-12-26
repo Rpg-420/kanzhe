@@ -72,6 +72,19 @@ const PREFS_KEY = 'jm_audio';
 
 // Parsing and range-safety live in core (`sanitizeAudioPrefs`, unit-tested);
 // this wrapper only owns the localStorage side of the round-trip.
+/** True inside an embedded WebView (Telegram/Bale in-app browsers, Android wv). */
+function isWebView(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if ('TelegramWebviewProxy' in window || 'TelegramWebviewProxyProto' in window) return true;
+    const w = window as unknown as { Telegram?: unknown; Bale?: unknown };
+    if (w.Telegram || w.Bale) return true;
+    return /Telegram|Bale|; wv\)|Android.*Version\/[\d.]+.*Chrome\/[\d.]+ Mobile Safari/i.test(navigator.userAgent);
+  } catch {
+    return false;
+  }
+}
+
 function readPrefs(): AudioPrefs {
   if (typeof window === 'undefined') return DEFAULT_AUDIO_PREFS;
   try {
@@ -709,7 +722,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const fx = fxRef.current;
     if (!fx) return;
     const track = currentRef.current;
-    const factor = next.normalise ? loudnessFactor(track?.gainDb, track?.peak) : 1;
+    // In-app WebViews (Telegram/Bale) can keep a freshly created AudioContext
+    // suspended until a gesture. A MediaElementSource tap reroutes the element
+    // ONLY through that context, which is silence with a moving playhead — so
+    // in a WebView automatic loudness normalisation stays on the plain element
+    // path. Explicit equaliser / spatial mode still opt in.
+    const factor = next.normalise && !isWebView() ? loudnessFactor(track?.gainDb, track?.peak) : 1;
     if (next.eqOn || factor !== 1 || spatialRef.current) {
       // Normalisation/spatial may keep the graph engaged with the EQ off, but it
       // must never keep the previous tone curve alive with it.
