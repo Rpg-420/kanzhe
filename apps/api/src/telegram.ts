@@ -11,6 +11,8 @@
  * without a database; the thin DB functions below take an injectable client.
  */
 import crypto from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from './db';
 import { readPublishedRelease } from './app-release';
@@ -252,6 +254,63 @@ export async function sendTelegramPhoto(
   if (opts.replyMarkup !== undefined) payload.reply_markup = opts.replyMarkup;
   const res = await callTelegram('sendPhoto', payload, opts.token);
   return res.ok;
+}
+
+/** Upload a local file as a document (multipart through the Worker relay). */
+export async function sendTelegramDocument(
+  chatId: string | number,
+  filePath: string,
+  filename: string,
+  opts: { caption?: string; replyMarkup?: unknown; token?: string; mime?: string } = {},
+): Promise<boolean> {
+  const botToken = opts.token ?? (await resolveBotToken());
+  if (!botToken) return false;
+  try {
+    const bytes = await readFile(filePath);
+    const fd = new FormData();
+    fd.append('chat_id', String(chatId));
+    if (opts.caption) {
+      fd.append('caption', opts.caption);
+      fd.append('parse_mode', 'HTML');
+    }
+    if (opts.replyMarkup !== undefined) fd.append('reply_markup', JSON.stringify(opts.replyMarkup));
+    fd.append('document', new Blob([bytes as unknown as BlobPart], { type: opts.mime || 'application/octet-stream' }), filename);
+    const res = await fetch(`${telegramApiBase()}/bot${botToken}/sendDocument`, {
+      method: 'POST',
+      body: fd,
+      signal: AbortSignal.timeout(120000),
+    });
+    const j = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    return j.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Upload an OGG/Opus clip as a voice message (round bubble). */
+export async function sendTelegramVoice(
+  chatId: string | number,
+  ogg: Buffer,
+  opts: { duration?: number; token?: string; replyMarkup?: unknown } = {},
+): Promise<boolean> {
+  const botToken = opts.token ?? (await resolveBotToken());
+  if (!botToken) return false;
+  try {
+    const fd = new FormData();
+    fd.append('chat_id', String(chatId));
+    if (opts.duration) fd.append('duration', String(Math.round(opts.duration)));
+    if (opts.replyMarkup !== undefined) fd.append('reply_markup', JSON.stringify(opts.replyMarkup));
+    fd.append('voice', new Blob([ogg as unknown as BlobPart], { type: 'audio/ogg' }), 'demo.ogg');
+    const res = await fetch(`${telegramApiBase()}/bot${botToken}/sendVoice`, {
+      method: 'POST',
+      body: fd,
+      signal: AbortSignal.timeout(90000),
+    });
+    const j = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    return j.ok === true;
+  } catch {
+    return false;
+  }
 }
 
 export const TELEGRAM_COMMANDS = ['start', 'help', 'id', 'search', 'artist', 'new', 'random', 'hot', 'app', 'support', 'site', 'settings', 'profile', 'editname', 'status', 'pending', 'playlists', 'channelpin', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
@@ -867,10 +926,29 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
       } else if (parsed.command === 'app') {
         const rel = await readPublishedRelease().catch(() => null);
         const main = rel?.apkUrl ?? `${origin}/downloads/jamio-mobile-universal.apk`;
-        const rows: Array<Array<{ text: string; url: string }>> = [[{ text: '⬇️ دانلود اپلیکیشن اندروید', url: main }]];
-        if (rel?.apkUrlUniversal && rel.apkUrlUniversal !== main) rows.push([{ text: '⬇️ نسخه‌ی همه‌دستگاه‌ها (universal)', url: rel.apkUrlUniversal }]);
-        rows.push([{ text: '🔎 وب‌سایت کانژه', url: origin }]);
-        replyText = `<b>📱 اپلیکیشن کانژه</b>${rel?.versionName ? ` — نسخه ${escHtml(rel.versionName)}` : ''}\nاز دکمه‌ی زیر دانلود کنید (اندروید).\nبرای iOS فعلاً از نسخه‌ی وب استفاده کنید: ${origin}`;
+        const universal = rel?.apkUrlUniversal && rel.apkUrlUniversal !== main ? rel.apkUrlUniversal : null;
+        const rows: Array<Array<{ text: string; url: string }>> = [[{ text: '⬇️ لینک دانلود نسخه‌ی arm64', url: main }]];
+        if (universal) rows.push([{ text: '⬇️ لینک دانلود نسخه‌ی universal', url: universal }]);
+        rows.push([{ text: '📱 وب اپلیکیشن (PWA)', url: `https://m.kanzhe.ir/` }]);
+        // Send the APK file itself (arm64 split) when it is on disk and within
+        // Telegram's 50 MB bot upload limit; the links follow as a message.
+        let sentFile = false;
+        if (rel?.apkUrl) {
+          try {
+            const fileName = decodeURIComponent(rel.apkUrl.split('/').pop() || '');
+            const releaseDir = path.dirname(process.env.APP_RELEASE_FILE || '/music/downloads/release.json');
+            const filePath = path.join(releaseDir, fileName);
+            const st = await readFile(filePath).then((b) => b.length).catch(() => 0);
+            if (fileName && st > 0 && st <= 49 * 1024 * 1024) {
+              sentFile = await sendTelegramDocument(chatId, filePath, fileName, {
+                token: botToken,
+                mime: 'application/vnd.android.package-archive',
+                caption: `<b>📱 اپلیکیشن کانژه</b>${rel.versionName ? ` — نسخه ${escHtml(rel.versionName)}` : ''}\nاندروید (arm64) — همین‌جا قابل نصب`,
+              }).catch(() => false);
+            }
+          } catch { sentFile = false; }
+        }
+        replyText = `${sentFile ? '✅ فایل اپلیکیشن بالا ارسال شد.\n' : ''}<b>📱 اپلیکیشن کانژه</b>${rel?.versionName ? ` — نسخه ${escHtml(rel.versionName)}` : ''}\nلینک‌های دانلود:\n• arm64: ${main}${universal ? `\n• universal: ${universal}` : ''}\n\niOS: از وب نسخه‌ی موبایل استفاده کنید: https://m.kanzhe.ir/`;
         keyboard = { inline_keyboard: rows };
       } else if (parsed.command === 'support') {
         if (parsed.args) {

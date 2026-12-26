@@ -55,6 +55,43 @@ export async function sendBaleAudio(
   }
 }
 
+/** Send a document by URL (Bale fetches it; Bale's servers are in Iran so kanzhe.ir is reachable). */
+export async function sendBaleDocument(chatId: string | number, documentUrl: string, caption = '', opts: { token?: string } = {}): Promise<boolean> {
+  const token = opts.token ?? baleBotToken();
+  if (!token) return false;
+  try {
+    const res = await fetch(`${baleApiBase()}/bot${token}/sendDocument`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, document: documentUrl, ...(caption ? { caption } : {}) }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!res.ok) return false;
+    const j = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    return j.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Upload an OGG/Opus clip as a voice message (multipart, direct to Bale). */
+export async function sendBaleVoice(chatId: string | number, ogg: Buffer, opts: { duration?: number; token?: string } = {}): Promise<boolean> {
+  const token = opts.token ?? baleBotToken();
+  if (!token) return false;
+  try {
+    const fd = new FormData();
+    fd.append('chat_id', String(chatId));
+    if (opts.duration) fd.append('duration', String(Math.round(opts.duration)));
+    fd.append('voice', new Blob([ogg as unknown as BlobPart], { type: 'audio/ogg' }), 'demo.ogg');
+    const res = await fetch(`${baleApiBase()}/bot${token}/sendVoice`, { method: 'POST', body: fd, signal: AbortSignal.timeout(90000) });
+    if (!res.ok) return false;
+    const j = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    return j.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function sendBalePhoto(chatId: string | number, photoUrl: string, caption = '', opts: { token?: string } = {}): Promise<boolean> {
   const token = opts.token ?? baleBotToken();
   if (!token) return false;
@@ -235,7 +272,8 @@ export function registerBaleRoutes(app: FastifyInstance): void {
       const rel = await readPublishedRelease().catch(() => null);
       const main = rel?.apkUrl ?? 'https://kanzhe.ir/downloads/jamio-mobile-universal.apk';
       const alt = rel?.apkUrlUniversal && rel.apkUrlUniversal !== main ? `\nهمه‌دستگاه‌ها: ${rel.apkUrlUniversal}` : '';
-      replyText = `📱 اپلیکیشن کانژه${rel?.versionName ? ` — نسخه ${rel.versionName}` : ''} (اندروید):\n${main}${alt}\n\nدر iOS فعلاً از نسخه‌ی وب استفاده کنید: https://kanzhe.ir`;
+      const fileSent = await sendBaleDocument(chatId, main, `📱 اپلیکیشن کانژه${rel?.versionName ? ` — نسخه ${rel.versionName}` : ''} (اندروید)`, { token }).catch(() => false);
+      replyText = `${fileSent ? '✅ فایل اپلیکیشن بالا ارسال شد.\n' : ''}📱 اپلیکیشن کانژه${rel?.versionName ? ` — نسخه ${rel.versionName}` : ''} (اندروید):\n• arm64: ${main}${alt}\n\niOS: از وب نسخه‌ی موبایل استفاده کنید: https://m.kanzhe.ir/`;
     } else if (cmd === '/support') {
       const msg = text.replace(/^\/support\S*\s*/i, '').trim();
       if (msg) {

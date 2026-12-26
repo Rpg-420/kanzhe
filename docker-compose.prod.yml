@@ -161,6 +161,7 @@ services:
       - media_cache:/app/apps/api/.media
       - karaoke_takes:/app/apps/api/.karaoke
       - ./media:/media:ro
+      - /music/downloads:/music/downloads:ro
     depends_on:
       postgres:
         condition: service_healthy

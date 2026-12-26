@@ -13,7 +13,30 @@ import { NextResponse, type NextRequest } from 'next/server';
  * outside Next's own render and would be blocked, so dev keeps the relaxed
  * policy from next.config.mjs.
  */
+/** Lightweight UA sniff: enough to pick the mobile host, not a device database. */
+function isMobileUA(ua: string): boolean {
+  return /Android.+Mobile|iPhone|iPod|Windows Phone|BlackBerry|Opera Mini|IEMobile|Mobile Safari|SamsungBrowser.+Mobile/i.test(ua);
+}
+
 export function middleware(req: NextRequest) {
+  // Mobile browsers on the bare domain go to the mobile host (m.kanzhe.ir),
+  // which serves the same Next.js app with the mobile shell/PWA. API routes,
+  // downloads and the admin panel stay on their host.
+  const host = (req.headers.get('host') || '').split(':')[0].toLowerCase();
+  if ((host === 'kanzhe.ir' || host === 'www.kanzhe.ir') && req.method === 'GET') {
+    const p = req.nextUrl.pathname;
+    if (!p.startsWith('/api/') && !p.startsWith('/admin') && !p.startsWith('/downloads/') && !p.startsWith('/embed') && !p.startsWith('/_next/')) {
+      const ua = req.headers.get('user-agent') || '';
+      if (isMobileUA(ua)) {
+        const url = req.nextUrl.clone();
+        url.protocol = 'https:';
+        url.host = 'm.kanzhe.ir';
+        url.port = '';
+        return NextResponse.redirect(url, 307);
+      }
+    }
+  }
+
   if (process.env.NODE_ENV !== 'production') return NextResponse.next();
 
   const nonce = Buffer.from(crypto.randomUUID()).toString('base64');

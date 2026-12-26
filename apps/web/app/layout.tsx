@@ -14,9 +14,11 @@ import {
 } from '@kanzhe/core';
 import { LocaleProvider, SkipLink } from './i18n';
 import { RouteLoading } from './components/RouteLoading';
+import { BootSplash } from './components/BootSplash';
 import { PlayerProvider } from './player';
 import { CommandPalette } from './command-palette';
 import { LiveUpdates } from './live-updates';
+import { TelegramAutoLogin } from './telegram-auto-login';
 import { BrandingProvider } from './components/BrandingProvider';
 import { ImageFallback } from './components/ImageFallback';
 import { KanzheShell } from './components/KanzheShell';
@@ -113,6 +115,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang={localeTag(locale)} dir={dir(locale)}>
       <body className={vazirmatnVariable.variable}>
+        {/* Brand beat for the first entry of a session. The script runs before the
+            overlay is parsed, so returning visitors and framed embeds never see a flash. */}
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try{var seen=false;try{seen=sessionStorage.getItem('jm_boot_seen')==='1'}catch(e){}if(seen||window.top!==window.self){document.documentElement.setAttribute('data-boot','skip')}else{try{sessionStorage.setItem('jm_boot_seen','1')}catch(e){}}}catch(e){}` }} />
+        <BootSplash label={t(locale, 'loading')} />
         {/* Restore the palette before the first paint. The choice lives in
             localStorage, which the server cannot read, so an effect alone
             would flash the default palette on every reload; this runs while
@@ -159,6 +165,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               {/* Listens for the API's SSE stream so a crawl that just landed is
                   one click away instead of invisible until the next reload. */}
               <LiveUpdates />
+              <TelegramAutoLogin />
             </PlayerProvider>
           </BrandingProvider>
         </LocaleProvider>

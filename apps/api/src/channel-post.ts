@@ -11,8 +11,9 @@
  * With no channel id configured it is a no-op. Called by the scheduler tick.
  */
 import { prisma } from './db';
-import { callTelegram, resolveBotToken, sendTelegramAudio, sendTelegramMessage, sendTelegramPhoto } from './telegram';
-import { baleBotToken, sendBaleAudio, sendBaleMessage, sendBalePhoto } from './bale';
+import { callTelegram, resolveBotToken, sendTelegramAudio, sendTelegramMessage, sendTelegramPhoto, sendTelegramVoice } from './telegram';
+import { buildVoicePreview } from './voice-preview';
+import { baleBotToken, sendBaleAudio, sendBaleMessage, sendBalePhoto, sendBaleVoice } from './bale';
 
 export const CHANNEL_POST_STATE_KEY = 'channelPost.state';
 const WINDOW = 300;
@@ -133,6 +134,7 @@ export async function postNextChannelTrack(now = new Date(), opts: { force?: boo
       if (hasCover) {
         ok = await sendTelegramPhoto(tgChannel, post.cover!, { token, caption: post.html, replyMarkup: tgMarkup }).catch(() => false);
       }
+      let voice: Buffer | null = null;
       if (hasAudio) {
         const sentAudio = await sendTelegramAudio(tgChannel, at!.streamUrl!, {
           token,
@@ -144,6 +146,9 @@ export async function postNextChannelTrack(now = new Date(), opts: { force?: boo
           ...(hasCover ? {} : { replyMarkup: tgMarkup }),
         }).catch(() => false);
         if (sentAudio) ok = true;
+        // Short voice demo right after the full track (generated once, cached).
+        voice = await buildVoicePreview(at!.id, at!.streamUrl!, at!.duration).catch(() => null);
+        if (voice) await sendTelegramVoice(tgChannel, voice, { token, duration: 24 }).catch(() => false);
       }
       if (!ok) {
         ok = await sendTelegramMessage(tgChannel, post.html, { token, replyMarkup: tgMarkup }).catch(() => false);
@@ -159,6 +164,8 @@ export async function postNextChannelTrack(now = new Date(), opts: { force?: boo
     if (hasAudio) {
       const sentAudio = await sendBaleAudio(baleChannel, at!.streamUrl!, hasCover ? '' : post.plain, { title: at!.title, performer: at!.artistName }).catch(() => false);
       if (sentAudio) ok = true;
+      const voice = await buildVoicePreview(at!.id, at!.streamUrl!, at!.duration).catch(() => null);
+      if (voice) await sendBaleVoice(baleChannel, voice, { duration: 24 }).catch(() => false);
     }
     if (!ok) ok = await sendBaleMessage(baleChannel, post.plain).catch(() => false);
     if (ok) postedAny = true;

@@ -10,6 +10,7 @@
  * with the exact steps and what that notice actually means.
  */
 import { useLocale } from '../i18n';
+import { CommunityLinks } from '../community-links';
 
 // Both APKs live under the same release directory so a release never points
 // one architecture at an unrelated mirror.
@@ -63,6 +64,8 @@ export default function InstallPage() {
         </ul>
         <p style={{ ...p, color: 'var(--muted)' }}>{t('installSigningNote')}</p>
       </section>
+
+      <CommunityLinks />
 
       <p style={{ color: 'var(--muted)', fontSize: 13 }}>
         {t('installFooter', { app: t('appName') })}
