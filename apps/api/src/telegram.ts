@@ -19,6 +19,16 @@ import { trackSearchArms, wordFoldArm } from './lib/search-core';
 import { openSecretSafe } from './lib/secrets';
 
 /**
+ * Base URL for the Bot API. Countries/servers where api.telegram.org is
+ * filtered point TELEGRAM_API_BASE at a relay (the Cloudflare Worker at
+ * gw.rpg.biz.id forwards /bot<TOKEN>/... to Telegram). Trailing slash ignored.
+ */
+export function telegramApiBase(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.TELEGRAM_API_BASE || 'https://api.telegram.org').trim().replace(/\/+$/, '');
+}
+
+
+/**
  * One-time link tokens for the REST mirror. The bot issues a token inside the
  * chat (proving control of that chat); the web panel pastes it with the chat id.
  * The token is an HMAC over chatId+expiry, so a pasted id alone can never claim
@@ -97,7 +107,7 @@ export async function sendTelegramMessage(
   // parse_mode HTML would let a stray `<` make Telegram reject the message.
   if (opts.parseMode !== 'none') payload.parse_mode = 'HTML';
   try {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+    const res = await fetch(`${telegramApiBase()}/bot${botToken}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -577,7 +587,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
           },
         };
       });
-      await fetch(`https://api.telegram.org/bot${botToken}/answerInlineQuery`, {
+      await fetch(`${telegramApiBase()}/bot${botToken}/answerInlineQuery`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ inline_query_id: inlineId, results, cache_time: 60 }),

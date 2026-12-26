@@ -26,6 +26,11 @@ services:
         condition: service_healthy
 
   api:
+    # Pin the Telegram relay domain: Iran's resolver returns NXDOMAIN for it,
+    # any Cloudflare anycast IP answers for gw.rpg.biz.id.
+    extra_hosts:
+      - "gw.rpg.biz.id:172.67.206.152"
+      - "gw.rpg.biz.id:104.21.44.248"
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -68,6 +73,9 @@ services:
       IPPANEL_PATTERN_CODE: ${IPPANEL_PATTERN_CODE:-}
       IPPANEL_FROM_NUMBER: ${IPPANEL_FROM_NUMBER:-}
       TELEGRAM_ALERT_CHAT_ID: ${TELEGRAM_ALERT_CHAT_ID:-}
+      # Telegram Bot API base: api.telegram.org is filtered from Iran; point this at the
+      # Cloudflare Worker relay (gw.rpg.biz.id) which forwards /bot<TOKEN>/... to Telegram.
+      TELEGRAM_API_BASE: ${TELEGRAM_API_BASE:-https://api.telegram.org}
       # Sealing key for TOTP secrets, webhook secrets and Last.fm session keys.
       KANZHE_SECRET_KEY: ${KANZHE_SECRET_KEY:-}
       BULK_CONFIRM_SECRET: ${BULK_CONFIRM_SECRET:-}

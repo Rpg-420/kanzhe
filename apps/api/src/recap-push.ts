@@ -16,7 +16,7 @@ import {
 } from './telegram-recap';
 
 export const RECAP_FLAG = 'monthlyRecapEnabled';
-export const TELEGRAM_SEND_URL = 'https://api.telegram.org';
+export const TELEGRAM_SEND_URL = (process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').trim().replace(/\/+$/, '');
 /** Links fetched per page while walking the whole Telegram link table. */
 export const RECAP_LINK_PAGE = 500;
 /** Parallel sends per batch — a dead/blocked chat must not stall the rest. */

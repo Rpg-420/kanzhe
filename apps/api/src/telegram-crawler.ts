@@ -8,6 +8,7 @@
  * silently.
  */
 import { USER_AGENT, extractMp3s } from '@kanzhe/sourcer';
+import { telegramApiBase } from './telegram';
 
 export interface TelegramCrawlSource {
   username: string;
@@ -285,7 +286,7 @@ export async function collectTelegramGroupTracks(
 ): Promise<TelegramParsedTrack[]> {
   if (!botToken.trim()) return [];
   try {
-    const res = await fetch(`https://api.telegram.org/bot${botToken.trim()}/getUpdates?limit=100`, {
+    const res = await fetch(`${telegramApiBase()}/bot${botToken.trim()}/getUpdates?limit=100`, {
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return [];

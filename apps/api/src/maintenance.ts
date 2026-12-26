@@ -7,6 +7,7 @@ import { prisma } from './db';
 import { currentRetentionWindows, retentionCutoff, type RetentionTargetKey } from './retention';
 import { metric } from './observability';
 import { normalizeFa } from './lib/search-core';
+import { telegramApiBase } from './telegram';
 
 const DIGEST_FLAG = 'searchDigestEnabled';
 const DIGEST_KEY = 'search.digest.latest';
@@ -118,7 +119,7 @@ export async function runSearchDigest(now = new Date()): Promise<{ sent: number;
     let sent = 0;
     for (const link of links) {
       try {
-        const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        const res = await fetch(`${telegramApiBase()}/bot${token}/sendMessage`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ chat_id: link.chatId, text }),

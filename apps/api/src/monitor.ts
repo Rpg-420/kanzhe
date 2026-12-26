@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs';
 import { prisma } from './db';
+import { telegramApiBase } from './telegram';
 
 export interface MonitorResult {
   problems: string[];
@@ -123,7 +124,7 @@ export async function runMonitor(opts: { always?: boolean } = {}): Promise<Monit
   let sent = 0;
   for (const link of links) {
     try {
-      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      const res = await fetch(`${telegramApiBase()}/bot${token}/sendMessage`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ chat_id: link.chatId, text, disable_web_page_preview: true }),
