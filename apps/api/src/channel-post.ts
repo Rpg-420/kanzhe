@@ -12,7 +12,7 @@
  */
 import { prisma } from './db';
 import { callTelegram, resolveBotToken, sendTelegramAudio, sendTelegramMessage, sendTelegramPhoto } from './telegram';
-import { baleBotToken, sendBaleMessage, sendBalePhoto } from './bale';
+import { baleBotToken, sendBaleAudio, sendBaleMessage, sendBalePhoto } from './bale';
 
 export const CHANNEL_POST_STATE_KEY = 'channelPost.state';
 const WINDOW = 300;
@@ -143,7 +143,11 @@ export async function postNextChannelTrack(now = new Date()): Promise<{ posted: 
   }
   if (baleChannel && baleBotToken()) {
     let ok = false;
-    if (post.cover && /^https?:\/\//.test(post.cover)) {
+    const at = post.audioTrack;
+    if (at && at.streamUrl && /^https?:\/\//.test(at.streamUrl)) {
+      ok = await sendBaleAudio(baleChannel, at.streamUrl, post.plain, { title: at.title, performer: at.artistName }).catch(() => false);
+    }
+    if (!ok && post.cover && /^https?:\/\//.test(post.cover)) {
       ok = await sendBalePhoto(baleChannel, post.cover, post.plain).catch(() => false);
     }
     if (!ok) ok = await sendBaleMessage(baleChannel, post.plain).catch(() => false);

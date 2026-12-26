@@ -25,6 +25,36 @@ export function baleBotToken(): string {
 
 /** Send one plain-text message through the Bale bot. Never throws. */
 /** Send a photo message by URL (Bale fetches the image). Returns false when rejected. */
+/** Send a playable audio message by URL (Bale fetches the file from the CDN). */
+export async function sendBaleAudio(
+  chatId: string | number,
+  audioUrl: string,
+  caption = '',
+  opts: { title?: string; performer?: string; token?: string } = {},
+): Promise<boolean> {
+  const token = opts.token ?? baleBotToken();
+  if (!token) return false;
+  try {
+    const res = await fetch(`${baleApiBase()}/bot${token}/sendAudio`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        audio: audioUrl,
+        ...(opts.title ? { title: opts.title.slice(0, 64) } : {}),
+        ...(opts.performer ? { performer: opts.performer.slice(0, 64) } : {}),
+        ...(caption ? { caption } : {}),
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) return false;
+    const j = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    return j.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function sendBalePhoto(chatId: string | number, photoUrl: string, caption = '', opts: { token?: string } = {}): Promise<boolean> {
   const token = opts.token ?? baleBotToken();
   if (!token) return false;
