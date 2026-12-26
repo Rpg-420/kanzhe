@@ -367,6 +367,13 @@ export function KanzheShell({ children }: { children: React.ReactNode }) {
                 </svg>
                 <span>آمار من</span>
               </Link>
+              <Link href="/apps" className={navClass('/apps')} title="اپلیکیشن‌ها">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round">
+                  <rect x="6" y="2.5" width="12" height="19" rx="2.5" />
+                  <path d="M11 18.5h2" />
+                </svg>
+                <span>اپلیکیشن‌ها</span>
+              </Link>
             </nav>
           </div>
 

@@ -1626,6 +1626,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         });
       } catch { /* unsupported action */ }
     }
+    // Mobile WebViews (Telegram/Bale in-app browsers) may start the AudioContext
+    // suspended until a user gesture. Once a deck is tapped through
+    // `createMediaElementSource`, its output only goes through that context, so
+    // the element keeps advancing in silence. Resume from the first gesture
+    // anywhere and whenever a deck reports it is playing.
+    const unlockAudio = () => {
+      fxRef.current?.unlock();
+      const g = gaplessCtxRef.current;
+      if (g && g.state === 'suspended') void g.resume().catch(() => undefined);
+    };
+    const gestureEvents: Array<keyof WindowEventMap> = ['pointerdown', 'touchstart', 'keydown', 'click'];
+    for (const ev of gestureEvents) window.addEventListener(ev, unlockAudio, { capture: true, passive: true });
+    for (const a of decks) a.addEventListener('playing', unlockAudio);
+    handlers.push(() => {
+      for (const ev of gestureEvents) window.removeEventListener(ev, unlockAudio, { capture: true } as EventListenerOptions);
+      for (const a of decks) a.removeEventListener('playing', unlockAudio);
+    });
     return () => { for (const off of handlers) off(); };
   }, [activeEl, engine, next, parkDeck, prev, promote, recordListen, standbyEl]);
 

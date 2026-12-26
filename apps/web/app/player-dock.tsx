@@ -123,15 +123,35 @@ function SeekRow({ duration, onSeek }: { duration: number; onSeek: (seconds: num
 }
 
 /* ── Mobile hairline progress ───────────────────────────────────────────── */
-function MobileProgress({ duration }: { duration: number }) {
+function MobileProgress({ duration, onOpen }: { duration: number; onOpen: () => void }) {
   const position = usePlayerPosition();
   const pct = duration > 0 ? Math.max(0, Math.min(100, (position / duration) * 100)) : 0;
+  // Tapping the mobile hairline opens the full-screen Now Playing sheet.
   return (
-    <div className="p-mobile-prog" aria-hidden="true">
+    <button
+      type="button"
+      className="p-mobile-prog"
+      onClick={onOpen}
+      aria-label="باز کردن پخش‌کننده تمام‌صفحه"
+      style={{ border: 0, padding: 0, background: 'transparent', width: '100%', cursor: 'pointer' }}
+    >
       <i style={{ width: `${pct}%` }} />
-    </div>
+    </button>
   );
 }
+
+const npBtn: React.CSSProperties = {
+  background: 'transparent',
+  border: 0,
+  color: 'var(--fg)',
+  width: 46,
+  height: 46,
+  borderRadius: 14,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: 'pointer',
+};
 
 /* ── Lyrics list inside the drawer ──────────────────────────────────────── */
 function DrawerLyrics({
@@ -245,6 +265,8 @@ export function PlayerDock() {
   const speedPopRef = useRef<HTMLDivElement | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  /** Full-screen mobile Now Playing sheet (opened from the hairline bar). */
+  const [npOpen, setNpOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'lyrics' | 'queue'>('lyrics');
   const [dismissed, setDismissed] = useState(false);
   const [pmode, setPmode] = useState<'pinned' | 'auto'>('pinned');
@@ -872,8 +894,57 @@ export function PlayerDock() {
           </div>
         )}
 
-        <MobileProgress duration={current?.duration ?? 0} />
+        <MobileProgress duration={current?.duration ?? 0} onOpen={() => { if (current) setNpOpen(true); }} />
       </footer>
+
+      {npOpen && current && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="پخش‌کننده تمام‌صفحه"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 100000,
+            display: 'flex',
+            flexDirection: 'column',
+            background: 'linear-gradient(180deg, var(--bg, #0b0d10) 0%, var(--card, #12161b) 100%)',
+            padding: '16px 18px 26px',
+            gap: 12,
+            overflow: 'auto',
+            direction: 'rtl',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <button type="button" onClick={() => setNpOpen(false)} aria-label="بستن پخش‌کننده" style={{ background: 'transparent', border: 0, color: 'var(--fg)', fontSize: 28, lineHeight: 1, padding: 6 }}>⌄</button>
+            <span style={{ fontSize: 12, color: 'var(--muted)' }}>در حال پخش</span>
+            <button type="button" onClick={() => { setNpOpen(false); openDrawer('lyrics'); }} aria-label="متن آهنگ" style={{ background: 'transparent', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 10, padding: '6px 12px', fontSize: 12 }}>متن</button>
+          </div>
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}>
+            <div style={{ width: 'min(74vw, 320px)', aspectRatio: '1 / 1', borderRadius: 22, overflow: 'hidden', boxShadow: '0 18px 50px rgba(0,0,0,.45)' }}>
+              <Cover src={current.coverUrl} alt="" seed={current.title ?? 'کانژه'} />
+            </div>
+          </div>
+          <div style={{ textAlign: 'center' }}>
+            <div style={{ fontSize: 19, fontWeight: 800, lineHeight: 1.6 }}>{current.title}</div>
+            <div style={{ color: 'var(--muted)', fontSize: 14, marginTop: 2 }}>{current.artistName}</div>
+          </div>
+          <SeekRow duration={current.duration ?? 0} onSeek={(s) => seek(s)} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
+            <button type="button" className={`p-btn${state.shuffle ? ' toggle-on' : ''}`} onClick={() => setShuffle(!state.shuffle)} aria-label="پخش به‌هم‌ریخته" style={npBtn}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" /></svg>
+            </button>
+            <button type="button" onClick={() => prev()} aria-label="آهنگ قبلی" style={npBtn}><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2.2v12H6zm3.8 6L19 6v12z" /></svg></button>
+            <button type="button" onClick={() => toggle()} aria-label={playing ? 'توقف' : 'پخش'} style={{ ...npBtn, width: 62, height: 62, borderRadius: '50%', background: 'var(--accent, #e11d48)', color: 'var(--on-accent, #fff)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              {playing ? <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" /></svg> : <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>}
+            </button>
+            <button type="button" onClick={() => next()} aria-label="آهنگ بعدی" style={npBtn}><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M15.8 6H18v12h-2.2zM5 6l9.2 6L5 18z" /></svg></button>
+            <button type="button" className={`p-btn${state.repeat !== 'off' ? ' toggle-on' : ''}`} onClick={() => setRepeat(state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off')} aria-label="تکرار پخش" style={npBtn}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"><path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3" /></svg>
+            </button>
+          </div>
+        </div>
+      )}
 
       {current && (
         <button
