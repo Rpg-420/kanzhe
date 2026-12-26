@@ -108,11 +108,12 @@ export function resolveTrackSource(
   apiBase: string,
   options?: { variantId?: string | null; fallback?: boolean; preferGateway?: boolean },
 ): string {
-  // Resolver rows (/api/v1/discover/...) are proxied by our own /stream/:id and
-  // the CDN in front of the player rejects those responses in the browser; play
-  // them from the API origin instead. Direct-file rows keep the CDN.
-  const isResolverRow = typeof track.streamUrl === 'string' && track.streamUrl.startsWith('/api/v1/discover/');
-  const streamBase = !options?.fallback && routing.streamCdnUrl && !isResolverRow ? routing.streamCdnUrl : apiBase;
+  // The gateway `/stream/:id` is an API route and must always be requested from
+  // the API origin. `streamCdnUrl` is a static file CDN (cdn.ir) that only
+  // serves archived objects: pointing the gateway at it returned 404 on every
+  // play (confirmed on a phone: audio src was
+  // https://jmo.425015.ir.cdn.ir/api/v1/stream/<id> → load failed).
+  const streamBase = apiBase;
   // Offline pins must be cached same-origin by the service worker, so they pass
   // `preferGateway` and never jump to Hot.
   if (!options?.preferGateway) {

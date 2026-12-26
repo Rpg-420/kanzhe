@@ -1682,7 +1682,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setEndlessRadioState(endless);
     setSpatialOnState(spatial);
     try {
-      const v = Number(localStorage.getItem('jm_volume'));
+      // `Number(null)` is 0: without this guard every fresh browser / WebView
+      // (no saved jm_volume) started muted at volume 0 — a moving playhead with
+      // no sound.
+      const savedVolume = localStorage.getItem('jm_volume');
+      const v = savedVolume === null ? NaN : Number(savedVolume);
       if (Number.isFinite(v) && v >= 0 && v <= 1) {
         volumeRef.current = v;
         setVolumeState(v);
