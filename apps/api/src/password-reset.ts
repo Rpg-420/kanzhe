@@ -24,6 +24,7 @@ import { hashPassword } from './auth';
 import { recordAudit } from './audit';
 import { resolveBotToken, sendTelegramMessage } from './telegram';
 import { getMailSettings, mailConfigured, renderMailTemplate, resetCodeMail, sendMail } from './mail';
+import { linkedBaleChat, sendBaleMessage } from './bale';
 
 /** How long a delivered code stays valid. */
 export const RESET_CODE_TTL_MS = 15 * 60 * 1000;
@@ -162,6 +163,14 @@ export async function registerPasswordResetRoutes(app: FastifyInstance) {
             } catch {
               delivered = false;
             }
+          }
+          try {
+            const baleChat = await linkedBaleChat(user.id);
+            if (baleChat && (await sendBaleMessage(baleChat, `کد بازیابی رمز کانژه: ${code}\nاین کد ۱۵ دقیقه اعتبار دارد و یک‌بارمصرف است.`))) {
+              delivered = true;
+            }
+          } catch {
+            /* bale is best-effort, like telegram */
           }
           if (mailReady) {
             try {

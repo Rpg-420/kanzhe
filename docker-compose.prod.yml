@@ -76,6 +76,13 @@ services:
       # Telegram Bot API base: api.telegram.org is filtered from Iran; point this at the
       # Cloudflare Worker relay (gw.rpg.biz.id) which forwards /bot<TOKEN>/... to Telegram.
       TELEGRAM_API_BASE: ${TELEGRAM_API_BASE:-https://api.telegram.org}
+      TELEGRAM_ADMIN_BOT_TOKEN: ${TELEGRAM_ADMIN_BOT_TOKEN:-}
+      # Bale (بله) bot — Iranian messenger, reachable directly from Iran
+      BALE_BOT_TOKEN: ${BALE_BOT_TOKEN:-}
+      BALE_BOT_USERNAME: ${BALE_BOT_USERNAME:-}
+      BALE_ADMIN_BOT_TOKEN: ${BALE_ADMIN_BOT_TOKEN:-}
+      BALE_API_BASE: ${BALE_API_BASE:-https://api.bale.ai}
+      BALE_WEBHOOK_SECRET: ${BALE_WEBHOOK_SECRET:-}
       # Sealing key for TOTP secrets, webhook secrets and Last.fm session keys.
       KANZHE_SECRET_KEY: ${KANZHE_SECRET_KEY:-}
       BULK_CONFIRM_SECRET: ${BULK_CONFIRM_SECRET:-}

@@ -1,0 +1,139 @@
+/**
+ * Bale (بله) bot channel — an Iranian messenger with a Telegram-compatible Bot
+ * API, reachable directly from the Iran server (no relay needed). It mirrors
+ * the Telegram chat-linking flow: the user sends `/linktoken` to the bot, puts
+ * the signed token into the site (POST /api/v1/me/bale/linktoken), and the chat
+ * is bound to the account (BaleLink row). Linked chats receive the same kind of
+ * notifications as Telegram (password-reset code today; more callers can use
+ * linkedBaleChat + sendBaleMessage).
+ */
+import type { FastifyInstance } from 'fastify';
+import { prisma } from './db';
+import { userFromRequest } from './auth';
+import { hasPersonalAccess, hasPersonalWrite } from './acl';
+import { createChatLinkToken, readChatLinkToken } from './telegram';
+
+export function baleApiBase(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.BALE_API_BASE || 'https://api.bale.ai').trim().replace(/\/+$/, '');
+}
+
+export function baleBotToken(): string {
+  return (process.env.BALE_BOT_TOKEN || '').trim();
+}
+
+/** Send one plain-text message through the Bale bot. Never throws. */
+export async function sendBaleMessage(chatId: string | number, text: string): Promise<boolean> {
+  const token = baleBotToken();
+  if (!token || chatId === undefined || chatId === null || !String(chatId).trim() || !text) return false;
+  try {
+    const res = await fetch(`${baleApiBase()}/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text }),
+      signal: AbortSignal.timeout(8000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** The Bale chat bound to a user, if any (latest link wins). */
+export async function linkedBaleChat(userId: string): Promise<string | null> {
+  const link = await prisma.baleLink
+    .findFirst({ where: { userId }, select: { chatId: true }, orderBy: { createdAt: 'desc' } })
+    .catch(() => null);
+  return link?.chatId ?? null;
+}
+
+export function registerBaleRoutes(app: FastifyInstance): void {
+  async function me(req: { headers: Record<string, string | string[] | undefined> }) {
+    const user = await userFromRequest(req);
+    return user && hasPersonalAccess(user) ? user : null;
+  }
+  async function meWrite(req: { headers: Record<string, string | string[] | undefined> }) {
+    const user = await userFromRequest(req);
+    return user && hasPersonalWrite(user) ? user : null;
+  }
+
+  app.get('/api/v1/me/bale', async (req, reply) => {
+    const user = await me(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const link = await prisma.baleLink
+      .findFirst({ where: { userId: user.id }, select: { chatId: true, createdAt: true }, orderBy: { createdAt: 'desc' } })
+      .catch(() => null);
+    return {
+      linked: !!link,
+      chatId: link?.chatId ?? null,
+      createdAt: link?.createdAt.getTime() ?? null,
+      botUsername: (process.env.BALE_BOT_USERNAME || '').trim(),
+      available: Boolean(baleBotToken()),
+    };
+  });
+
+  /** Redeem the signed token the bot sent to a chat (mirrors Telegram). */
+  app.post('/api/v1/me/bale/linktoken', async (req, reply) => {
+    const user = await meWrite(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const { token } = (req.body ?? {}) as { token?: unknown };
+    if (typeof token !== 'string' || !token.trim()) {
+      return reply.code(400).send({ error: 'توکن لازم است — آن را از ربات بله بگیرید (/linktoken).' });
+    }
+    const parsed = readChatLinkToken(token.trim());
+    if (!parsed) {
+      return reply.code(403).send({ error: 'توکن نامعتبر یا منقضی است — در چت ربات دوباره /linktoken را بزن.' });
+    }
+    const chatId = String(parsed.chatId);
+    await prisma.baleLink.upsert({ where: { chatId }, create: { chatId, userId: user.id }, update: { userId: user.id } });
+    return { ok: true, chatId };
+  });
+
+  app.delete('/api/v1/me/bale', async (req, reply) => {
+    const user = await meWrite(req);
+    if (!user) return reply.code(401).send({ error: 'unauthenticated' });
+    const res = await prisma.baleLink.deleteMany({ where: { userId: user.id } });
+    return { ok: true, removed: res.count };
+  });
+
+  /**
+   * Bale bot webhook (setWebhook → .../api/v1/bale/webhook?s=<BALE_WEBHOOK_SECRET>).
+   * Supported chat commands: /start, /linktoken, /unlink, /id.
+   */
+  app.post('/api/v1/bale/webhook', async (req, reply) => {
+    const secret = (process.env.BALE_WEBHOOK_SECRET || '').trim();
+    const q = String(((req.query ?? {}) as { s?: string }).s ?? '');
+    const hdr = String(req.headers['x-bale-bot-api-secret-token'] ?? '');
+    if (secret) {
+      if (q !== secret && hdr !== secret) return reply.code(403).send({ error: 'forbidden' });
+    } else if (process.env.NODE_ENV === 'production') {
+      return reply.code(403).send({ error: 'webhook secret not configured' });
+    }
+    const update = (req.body ?? {}) as { message?: { chat?: { id?: number | string }; text?: string } };
+    const chatId = update.message?.chat?.id;
+    const text = (update.message?.text ?? '').trim();
+    if (chatId === undefined || !text.startsWith('/')) return { ok: true };
+    const cmd = text.split(/\s+/)[0].replace(/@\S+$/, '').toLowerCase();
+    let replyText = '';
+    if (cmd === '/start') {
+      replyText = 'به ربات کانژه خوش آمدید!\n\n• برای اتصال این چت به حسابتان در کانژه، دستور /linktoken را بفرستید و توکن را در سایت (بخش پروفایل) وارد کنید.\n• برای جدا کردن چت: /unlink\n• شناسه‌ی این چت: /id';
+    } else if (cmd === '/linktoken') {
+      try {
+        const token = createChatLinkToken(String(chatId));
+        replyText = `توکن اتصال این چت (اعتبار محدود):\n${token}\n\nآن را در سایت کانژه، بخش پروفایل ← اتصال بله وارد کنید.`;
+      } catch {
+        replyText = 'ساخت توکن اتصال در حال حاضر ممکن نیست؛ لطفاً بعداً تلاش کنید.';
+      }
+    } else if (cmd === '/unlink') {
+      try {
+        const res = await prisma.baleLink.deleteMany({ where: { chatId: String(chatId) } });
+        replyText = res.count > 0 ? 'این چت از حساب شما جدا شد. ✅' : 'این چت به هیچ حسابی متصل نیست.';
+      } catch {
+        replyText = 'جداسازی چت ناموفق بود؛ لطفاً بعداً تلاش کنید.';
+      }
+    } else if (cmd === '/id') {
+      replyText = `شناسه‌ی این چت: ${chatId}`;
+    }
+    if (replyText) await sendBaleMessage(chatId, replyText);
+    return { ok: true };
+  });
+}

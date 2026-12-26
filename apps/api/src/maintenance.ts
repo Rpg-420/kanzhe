@@ -7,7 +7,7 @@ import { prisma } from './db';
 import { currentRetentionWindows, retentionCutoff, type RetentionTargetKey } from './retention';
 import { metric } from './observability';
 import { normalizeFa } from './lib/search-core';
-import { telegramApiBase } from './telegram';
+import { adminBotToken, telegramApiBase } from './telegram';
 
 const DIGEST_FLAG = 'searchDigestEnabled';
 const DIGEST_KEY = 'search.digest.latest';
@@ -102,7 +102,7 @@ export async function runSearchDigest(now = new Date()): Promise<{ sent: number;
     metric('maintenance.search-digest').inc({ queries: String(top.length) });
     await prisma.config.upsert({ where: { key: DIGEST_KEY }, update: { value: text }, create: { key: DIGEST_KEY, value: text } });
 
-    const token = process.env.TELEGRAM_BOT_TOKEN;
+    const token = adminBotToken();
     if (!token) {
       await prisma.config.upsert({
         where: { key: 'search.digest.sentAt' },

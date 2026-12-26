@@ -23,6 +23,11 @@ import { openSecretSafe } from './lib/secrets';
  * filtered point TELEGRAM_API_BASE at a relay (the Cloudflare Worker at
  * gw.rpg.biz.id forwards /bot<TOKEN>/... to Telegram). Trailing slash ignored.
  */
+/** Token for operational alerts (prefers the dedicated admin bot when set). */
+export function adminBotToken(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.TELEGRAM_ADMIN_BOT_TOKEN || env.TELEGRAM_BOT_TOKEN || '').trim();
+}
+
 export function telegramApiBase(env: NodeJS.ProcessEnv = process.env): string {
   return (env.TELEGRAM_API_BASE || 'https://api.telegram.org').trim().replace(/\/+$/, '');
 }

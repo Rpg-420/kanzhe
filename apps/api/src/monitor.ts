@@ -13,7 +13,7 @@
  */
 import fs from 'node:fs';
 import { prisma } from './db';
-import { telegramApiBase } from './telegram';
+import { adminBotToken, telegramApiBase } from './telegram';
 
 export interface MonitorResult {
   problems: string[];
@@ -102,7 +102,7 @@ export async function runMonitor(opts: { always?: boolean } = {}): Promise<Monit
   const shouldSend = problems.length > 0 || opts.always === true;
   if (!shouldSend) return { problems, sent: 0, skipped: true };
 
-  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const token = adminBotToken();
   if (!token) return { problems, sent: 0, skipped: true };
 
   const text = problems.length > 0

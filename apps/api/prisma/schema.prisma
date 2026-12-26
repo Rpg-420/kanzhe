@@ -60,6 +60,7 @@ model User {
   trackComments        TrackComment[]
   playlistRules        PlaylistRule[]
   telegramLinks        TelegramLink[]
+  baleLinks            BaleLink[]
   /**
    * One-time Telegram deep-link tokens; cascade with the account.
    */
@@ -950,6 +951,16 @@ model PlaylistRule {
 /// and can be removed again from chat (`/unlink`); a chat holds exactly one
 /// account and a user may link several chats.
 model TelegramLink {
+  chatId    String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Bale (بله) chat linked to an account — mirrors TelegramLink (bale.ts).
+model BaleLink {
   chatId    String   @id
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
