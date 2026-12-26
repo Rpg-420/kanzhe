@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from './db';
 import { readPublishedRelease } from './app-release';
+import { createSupportTicket, getChatPrefs, isAdminChat, listPublicPlaylists, pendingReport, setChatPref, statusReport } from './bot-services';
 import { hashApiKey, userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { trackSearchArms, wordFoldArm } from './lib/search-core';
@@ -198,7 +199,7 @@ function client(deps?: TelegramDeps): TelegramDb {
 }
 
 // ── command parsing (pure) ─────────────────────────────────────────────────
-export const TELEGRAM_COMMANDS = ['start', 'help', 'id', 'search', 'artist', 'new', 'random', 'app', 'support', 'site', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
+export const TELEGRAM_COMMANDS = ['start', 'help', 'id', 'search', 'artist', 'new', 'random', 'app', 'support', 'site', 'settings', 'status', 'pending', 'playlists', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
 export type TelegramCommandName = (typeof TELEGRAM_COMMANDS)[number];
 
 export interface ParsedCommand {
@@ -572,13 +573,19 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     return true;
   }
 
+  const settingsText = (p: { recap: boolean }) =>
+    `⚙️ تنظیمات اعلان‌های این چت\n\n• گزارش ماهانه (خلاصه‌ی شنیدن‌های ماه): ${p.recap ? 'روشن 🔔' : 'خاموش 🔕'}\n\nکد بازیابی رمز همیشه فرستاده می‌شود.`;
+  const settingsKeyboard = (p: { recap: boolean }) => ({
+    inline_keyboard: [[{ text: p.recap ? '🔕 خاموش کردن گزارش ماهانه' : '🔔 روشن کردن گزارش ماهانه', callback_data: 'settings:recap' }]],
+  });
   const escHtml = (v: string) => v.replace(/[<>&]/g, '');
   const trackLink = (origin: string, t: { id: string; slug?: string | null }) => `${origin}/track/${encodeURIComponent(t.slug || t.id)}`;
   const fmtTrackLine = (origin: string, i: number, t: { id: string; slug?: string | null; title: string; artistName: string }) =>
     `${i + 1}. <b>${escHtml(t.title)}</b> — ${escHtml(t.artistName)}\n🔗 ${trackLink(origin, t)}`;
-  const randomKeyboard = (origin: string) => ({
+  const randomKeyboard = (origin: string, shareQuery?: string) => ({
     inline_keyboard: [
       [{ text: '🎲 یکی دیگه', callback_data: 'random:again' }],
+      ...(shareQuery ? [[{ text: '📤 اشتراک‌گذاری', switch_inline_query: shareQuery }]] : []),
       [{ text: '🔎 وب‌سایت کانژه', url: origin }],
     ],
   });
@@ -593,7 +600,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     }
     await sendTelegramMessage(chatId, `🎲 <b>${escHtml(t.title)}</b>\n🎤 ${escHtml(t.artistName)}\n\n🎧 <a href="${trackLink(origin, t)}">پخش در رادیو کانژه</a>`, {
       token: botToken,
-      replyMarkup: randomKeyboard(origin),
+      replyMarkup: randomKeyboard(origin, t.artistName),
     });
   }
 
@@ -659,6 +666,14 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
       if (cbChat !== undefined && (cb.data === 'random' || cb.data === 'random:again')) {
         await sendRandomTrack(cbChat, botToken, origin);
       }
+      if (cbChat !== undefined && cb.data === 'settings:recap') {
+        const cur = await getChatPrefs('telegram', cbChat);
+        const next = await setChatPref('telegram', cbChat, { recap: !cur.recap });
+        await sendTelegramMessage(cbChat, settingsText(next), { token: botToken, parseMode: 'none', replyMarkup: settingsKeyboard(next) });
+      }
+      if (cbChat !== undefined && cb.data === 'support:new') {
+        await sendTelegramMessage(cbChat, '✉️ پیامت را در یک پیام بعد از دستور /support بنویس، مثلاً:\n/support سلام، آهنگ X پخش نمی‌شود', { token: botToken, parseMode: 'none' });
+      }
       return { ok: true };
     }
 
@@ -672,7 +687,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
         replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید! 🎧\n\n• در هر چت بنویسید: <code>@${(process.env.TELEGRAM_BOT_USERNAME || 'kanzhebot').replace(/^@/, '')} نام آهنگ</code>\n• یا همین‌جا: <code>/search نام آهنگ</code>\n• اتصال این چت به حساب سایت: <code>/linktoken</code> و سپس وارد کردن توکن در پروفایل\n• فراموشی رمز: در صفحه ورود «بازیابی رمز» را بزنید؛ کد همین‌جا می‌آید.\n• دریافت اپلیکیشن: /app — پشتیبانی: /support — تازه‌ها: /new — تصادفی: /random\n• دستورها: /help\n\nورود به سایت: ${origin}`;
         keyboard = mainKeyboard(origin);
       } else if (parsed.command === 'help') {
-        replyText = `<b>دستورهای ربات</b>\n/start — خوش‌آمد و دکمه‌ها\n/search &lt;نام آهنگ یا خواننده&gt; — جست‌وجو\n/artist &lt;نام خواننده&gt; — آهنگ‌های یک خواننده\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/app — دریافت اپلیکیشن\n/support — پشتیبانی\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما`;
+        replyText = `<b>دستورهای ربات</b>\n/start — خوش‌آمد و دکمه‌ها\n/search &lt;نام آهنگ یا خواننده&gt; — جست‌وجو\n/artist &lt;نام خواننده&gt; — آهنگ‌های یک خواننده\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/app — دریافت اپلیکیشن\n/support — پشتیبانی\n/playlists — پلی‌لیست‌ها\n/settings — تنظیم اعلان‌ها\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما`;
         keyboard = mainKeyboard(origin);
       } else if (parsed.command === 'id') {
         replyText = `شناسه‌ی این چت: <code>${chatId}</code>`;
@@ -685,8 +700,26 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
         replyText = `<b>📱 اپلیکیشن کانژه</b>${rel?.versionName ? ` — نسخه ${escHtml(rel.versionName)}` : ''}\nاز دکمه‌ی زیر دانلود کنید (اندروید).\nبرای iOS فعلاً از نسخه‌ی وب استفاده کنید: ${origin}`;
         keyboard = { inline_keyboard: rows };
       } else if (parsed.command === 'support') {
-        replyText = `<b>🛠 پشتیبانی کانژه</b>\n📧 ایمیل: <a href="mailto:support@kanzhe.ir">support@kanzhe.ir</a>\n📝 ثبت درخواست: ${origin}/requests\n\nپیام‌ها معمولاً تا ۲۴ ساعت پاسخ داده می‌شوند.`;
-        keyboard = { inline_keyboard: [[{ text: '📝 ثبت درخواست', url: `${origin}/requests` }, { text: '📧 ایمیل پشتیبانی', url: 'mailto:support@kanzhe.ir' }]] };
+        if (parsed.args) {
+          const ticket = await createSupportTicket('telegram', chatId, parsed.args);
+          replyText = `✅ پیام شما برای پشتیبانی ثبت شد (شماره: <code>${escHtml(ticket.id.slice(0, 8))}</code>).\nبه‌زودی همین‌جا یا با ایمیل پاسخ می‌دهیم.`;
+        } else {
+          replyText = `<b>🛠 پشتیبانی کانژه</b>\nبرای ثبت پیام همین‌جا بنویس:\n<code>/support متن پیامت</code>\n\n📧 ایمیل: <a href="mailto:support@kanzhe.ir">support@kanzhe.ir</a>\n📝 ثبت درخواست در سایت: ${origin}/requests\n\nپیام‌ها معمولاً تا ۲۴ ساعت پاسخ داده می‌شوند.`;
+          keyboard = { inline_keyboard: [[{ text: '📝 ثبت درخواست', url: `${origin}/requests` }, { text: '📧 ایمیل پشتیبانی', url: 'mailto:support@kanzhe.ir' }]] };
+        }
+      } else if (parsed.command === 'settings') {
+        const prefs = await getChatPrefs('telegram', chatId);
+        replyText = settingsText(prefs);
+        keyboard = settingsKeyboard(prefs);
+      } else if (parsed.command === 'status') {
+        replyText = (await isAdminChat('telegram', chatId)) ? await statusReport() : 'این دستور فقط برای ادمین است.';
+      } else if (parsed.command === 'pending') {
+        replyText = (await isAdminChat('telegram', chatId)) ? await pendingReport() : 'این دستور فقط برای ادمین است.';
+      } else if (parsed.command === 'playlists') {
+        const lists = await listPublicPlaylists();
+        replyText = lists.length > 0
+          ? `🎧 <b>پلی‌لیست‌های کانژه</b>\n\n${lists.map((p, i) => `${i + 1}. ${escHtml(p.title)}\n🔗 ${origin}/playlist/${encodeURIComponent(p.id)}`).join('\n\n')}`
+          : 'فعلاً پلی‌لیست عمومی ثبت نشده است.';
       } else if (parsed.command === 'site') {
         replyText = `🔎 رادیو کانژه: ${origin}`;
         keyboard = mainKeyboard(origin);

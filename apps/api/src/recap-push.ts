@@ -15,6 +15,7 @@ import {
   type RecapEvent,
 } from './telegram-recap';
 import { sendBaleMessage } from './bale';
+import { getChatPrefs } from './bot-services';
 
 export const RECAP_FLAG = 'monthlyRecapEnabled';
 export const TELEGRAM_SEND_URL = (process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').trim().replace(/\/+$/, '');
@@ -227,6 +228,7 @@ export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPu
   for (const link of links) {
     const text = texts.get(link.userId);
     if (!text) continue;
+    if (!(await getChatPrefs('telegram', link.chatId).catch(() => ({ recap: true }))).recap) continue;
     const delivered = await prisma.config.findUnique({ where: { key: recapDeliveryKey(month, link.chatId) } });
     if (!delivered) pending.push({ chatId: link.chatId, text });
   }
@@ -265,6 +267,7 @@ export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPu
   for (const link of baleLinks) {
     const text = texts.get(link.userId);
     if (!text) continue;
+    if (!(await getChatPrefs('bale', link.chatId).catch(() => ({ recap: true }))).recap) continue;
     const marker = recapDeliveryKey(month, `bale:${link.chatId}`);
     if (await prisma.config.findUnique({ where: { key: marker } }).catch(() => null)) continue;
     const ok = await sendBaleMessage(link.chatId, text.replace(/<[^>]+>/g, '')).catch(() => false);

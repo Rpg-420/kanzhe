@@ -10,6 +10,7 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { readPublishedRelease } from './app-release';
+import { createSupportTicket, getChatPrefs, isAdminChat, listPublicPlaylists, pendingReport, setChatPref, statusReport } from './bot-services';
 import { userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { createChatLinkToken, readChatLinkToken } from './telegram';
@@ -120,14 +121,36 @@ export function registerBaleRoutes(app: FastifyInstance): void {
     if (cmd === '/start') {
       replyText = 'به ربات رسمی «رادیو کانژه» خوش آمدید! 🎧\n\n• اتصال چت به حساب: /linktoken و سپس وارد کردن توکن در سایت (پروفایل ← اتصال بله)\n• تازه‌ها: /new — تصادفی: /random — خواننده: /artist <نام>\n• اپلیکیشن: /app — پشتیبانی: /support — وب‌سایت: /site\n• /unlink — جدا کردن حساب · /id — شناسه‌ی چت · /help — راهنما\n\nhttps://kanzhe.ir';
     } else if (cmd === '/help') {
-      replyText = 'دستورهای ربات:\n/start — خوش‌آمد\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/artist <نام خواننده> — آهنگ‌های یک خواننده\n/app — دریافت اپلیکیشن\n/support — پشتیبانی\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما';
+      replyText = 'دستورهای ربات:\n/start — خوش‌آمد\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/artist <نام خواننده> — آهنگ‌های یک خواننده\n/app — دریافت اپلیکیشن\n/support متن پیام — پشتیبانی\n/playlists — پلی‌لیست‌ها\n/settings — تنظیم اعلان‌ها\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما';
     } else if (cmd === '/app') {
       const rel = await readPublishedRelease().catch(() => null);
       const main = rel?.apkUrl ?? 'https://kanzhe.ir/downloads/jamio-mobile-universal.apk';
       const alt = rel?.apkUrlUniversal && rel.apkUrlUniversal !== main ? `\nهمه‌دستگاه‌ها: ${rel.apkUrlUniversal}` : '';
       replyText = `📱 اپلیکیشن کانژه${rel?.versionName ? ` — نسخه ${rel.versionName}` : ''} (اندروید):\n${main}${alt}\n\nدر iOS فعلاً از نسخه‌ی وب استفاده کنید: https://kanzhe.ir`;
     } else if (cmd === '/support') {
-      replyText = '🛠 پشتیبانی کانژه:\n📧 support@kanzhe.ir\n📝 ثبت درخواست: https://kanzhe.ir/requests\n\nپیام‌ها معمولاً تا ۲۴ ساعت پاسخ داده می‌شوند.';
+      const msg = text.replace(/^\/support\S*\s*/i, '').trim();
+      if (msg) {
+        const ticket = await createSupportTicket('bale', chatId, msg);
+        replyText = `✅ پیام شما برای پشتیبانی ثبت شد (شماره: ${ticket.id.slice(0, 8)}).\nبه‌زودی همین‌جا یا با ایمیل پاسخ می‌دهیم.`;
+      } else {
+        replyText = '🛠 پشتیبانی کانژه:\nبرای ثبت پیام بنویس: /support متن پیامت\n\n📧 support@kanzhe.ir\n📝 ثبت درخواست: https://kanzhe.ir/requests\n\nپیام‌ها معمولاً تا ۲۴ ساعت پاسخ داده می‌شوند.';
+      }
+    } else if (cmd === '/settings') {
+      const arg = text.split(/\s+/).slice(1).join(' ').trim().toLowerCase();
+      const cur = await getChatPrefs('bale', chatId);
+      let next = cur;
+      if (arg === 'on' || arg === 'روشن' || arg === 'recap on') next = await setChatPref('bale', chatId, { recap: true });
+      else if (arg === 'off' || arg === 'خاموش' || arg === 'recap off') next = await setChatPref('bale', chatId, { recap: false });
+      replyText = `⚙️ تنظیمات اعلان‌های این چت\n\n• گزارش ماهانه: ${next.recap ? 'روشن 🔔' : 'خاموش 🔕'}\n\nبرای تغییر بفرست: /settings on یا /settings off\nکد بازیابی رمز همیشه فرستاده می‌شود.`;
+    } else if (cmd === '/status') {
+      replyText = (await isAdminChat('bale', chatId)) ? await statusReport() : 'این دستور فقط برای ادمین است.';
+    } else if (cmd === '/pending') {
+      replyText = (await isAdminChat('bale', chatId)) ? await pendingReport() : 'این دستور فقط برای ادمین است.';
+    } else if (cmd === '/playlists') {
+      const lists = await listPublicPlaylists();
+      replyText = lists.length > 0
+        ? '🎧 پلی‌لیست‌های کانژه:\n\n' + lists.map((p, i) => `${i + 1}. ${p.title}\nhttps://kanzhe.ir/playlist/${encodeURIComponent(p.id)}`).join('\n\n')
+        : 'فعلاً پلی‌لیست عمومی ثبت نشده است.';
     } else if (cmd === '/site') {
       replyText = '🔎 رادیو کانژه: https://kanzhe.ir';
     } else if (cmd === '/new') {
