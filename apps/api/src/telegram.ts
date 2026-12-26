@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from './db';
 import { readPublishedRelease } from './app-release';
+import { postPinnedChannelIndex } from './channel-post';
 import { createSupportTicket, getChatPrefs, isAdminChat, listPublicPlaylists, pendingReport, setChatPref, statusReport } from './bot-services';
 import { hashApiKey, userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
@@ -199,7 +200,61 @@ function client(deps?: TelegramDeps): TelegramDb {
 }
 
 // ── command parsing (pure) ─────────────────────────────────────────────────
-export const TELEGRAM_COMMANDS = ['start', 'help', 'id', 'search', 'artist', 'new', 'random', 'app', 'support', 'site', 'settings', 'status', 'pending', 'playlists', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
+/** Raw Bot API call (any method). Returns {ok, description} and never throws. */
+export async function callTelegram(method: string, payload: Record<string, unknown>, token?: string): Promise<{ ok: boolean; description?: string; result?: unknown }> {
+  const botToken = token ?? (await resolveBotToken());
+  if (!botToken) return { ok: false, description: 'bot token not configured' };
+  try {
+    const res = await fetch(`${telegramApiBase()}/bot${botToken}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string; result?: unknown };
+    return { ok: Boolean(json.ok), description: json.description, result: json.result };
+  } catch (err) {
+    return { ok: false, description: err instanceof Error ? err.message : 'request failed' };
+  }
+}
+
+/** Send a playable audio message (Telegram fetches the URL itself). */
+export async function sendTelegramAudio(
+  chatId: string | number,
+  audioUrl: string,
+  opts: { title?: string; performer?: string; caption?: string; duration?: number; thumbnail?: string | null; replyMarkup?: unknown; token?: string } = {},
+): Promise<boolean> {
+  const payload: Record<string, unknown> = { chat_id: chatId, audio: audioUrl };
+  if (opts.title) payload.title = opts.title.slice(0, 64);
+  if (opts.performer) payload.performer = opts.performer.slice(0, 64);
+  if (opts.duration && opts.duration > 0) payload.duration = Math.round(opts.duration);
+  if (opts.caption) {
+    payload.caption = opts.caption;
+    payload.parse_mode = 'HTML';
+  }
+  if (opts.thumbnail && /^https?:\/\//.test(opts.thumbnail)) payload.thumbnail = opts.thumbnail;
+  if (opts.replyMarkup !== undefined) payload.reply_markup = opts.replyMarkup;
+  const res = await callTelegram('sendAudio', payload, opts.token);
+  return res.ok;
+}
+
+/** Send a photo message by URL with an HTML caption. */
+export async function sendTelegramPhoto(
+  chatId: string | number,
+  photoUrl: string,
+  opts: { caption?: string; replyMarkup?: unknown; token?: string } = {},
+): Promise<boolean> {
+  const payload: Record<string, unknown> = { chat_id: chatId, photo: photoUrl };
+  if (opts.caption) {
+    payload.caption = opts.caption;
+    payload.parse_mode = 'HTML';
+  }
+  if (opts.replyMarkup !== undefined) payload.reply_markup = opts.replyMarkup;
+  const res = await callTelegram('sendPhoto', payload, opts.token);
+  return res.ok;
+}
+
+export const TELEGRAM_COMMANDS = ['start', 'help', 'id', 'search', 'artist', 'new', 'random', 'hot', 'app', 'support', 'site', 'settings', 'status', 'pending', 'playlists', 'channelpin', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
 export type TelegramCommandName = (typeof TELEGRAM_COMMANDS)[number];
 
 export interface ParsedCommand {
@@ -579,6 +634,19 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     inline_keyboard: [[{ text: p.recap ? '🔕 خاموش کردن گزارش ماهانه' : '🔔 روشن کردن گزارش ماهانه', callback_data: 'settings:recap' }]],
   });
   const escHtml = (v: string) => v.replace(/[<>&]/g, '');
+  /** Send a track as a playable audio message; returns false when Telegram rejects it. */
+  const sendTrackAudio = async (chatId: string | number, botToken: string, origin: string, t: { id: string; slug?: string | null; title: string; artistName: string; coverUrl?: string | null; streamUrl: string; duration?: number | null }) => {
+    const ok = await sendTelegramAudio(chatId, t.streamUrl, {
+      token: botToken,
+      title: t.title,
+      performer: t.artistName,
+      caption: `🎵 <b>${escHtml(t.title)}</b>\n🎤 ${escHtml(t.artistName)}\n\n🎧 <a href="${trackLink(origin, t)}">پخش در رادیو کانژه</a>`,
+      duration: t.duration ?? undefined,
+      thumbnail: t.coverUrl ?? undefined,
+      replyMarkup: { inline_keyboard: [[{ text: '▶️ پخش در کانژه', url: trackLink(origin, t) }], [{ text: '📤 اشتراک‌گذاری', switch_inline_query: t.artistName }]] },
+    });
+    return ok;
+  };
   const trackLink = (origin: string, t: { id: string; slug?: string | null }) => `${origin}/track/${encodeURIComponent(t.slug || t.id)}`;
   const fmtTrackLine = (origin: string, i: number, t: { id: string; slug?: string | null; title: string; artistName: string }) =>
     `${i + 1}. <b>${escHtml(t.title)}</b> — ${escHtml(t.artistName)}\n🔗 ${trackLink(origin, t)}`;
@@ -629,9 +697,19 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
         },
         take: 10,
         orderBy: { createdAt: 'desc' },
-        select: { id: true, slug: true, title: true, artistName: true, coverUrl: true },
+        select: { id: true, slug: true, title: true, artistName: true, coverUrl: true, streamUrl: true, duration: true },
       });
-      const results = tracks.map((t) => {
+      // Playable audio results first (Telegram renders a player), then article links.
+      const audioResults = tracks.slice(0, 6).filter((t) => /^https?:\/\//.test(t.streamUrl ?? '')).map((t) => ({
+        type: 'audio',
+        id: `a-${t.id}`,
+        audio_url: t.streamUrl,
+        title: t.title,
+        performer: t.artistName,
+        ...(t.duration && t.duration > 0 ? { audio_duration: t.duration } : {}),
+        ...(t.coverUrl && /^https?:\/\//.test(t.coverUrl) ? { thumb_url: t.coverUrl } : {}),
+      }));
+      const articleResults = tracks.map((t) => {
         const trackUrl = `${origin}/track/${encodeURIComponent(t.slug || t.id)}`;
         return {
           type: 'article',
@@ -645,6 +723,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
           },
         };
       });
+      const results = [...audioResults, ...articleResults].slice(0, 20);
       await fetch(`${telegramApiBase()}/bot${botToken}/answerInlineQuery`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -687,7 +766,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
         replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید! 🎧\n\n• در هر چت بنویسید: <code>@${(process.env.TELEGRAM_BOT_USERNAME || 'kanzhebot').replace(/^@/, '')} نام آهنگ</code>\n• یا همین‌جا: <code>/search نام آهنگ</code>\n• اتصال این چت به حساب سایت: <code>/linktoken</code> و سپس وارد کردن توکن در پروفایل\n• فراموشی رمز: در صفحه ورود «بازیابی رمز» را بزنید؛ کد همین‌جا می‌آید.\n• دریافت اپلیکیشن: /app — پشتیبانی: /support — تازه‌ها: /new — تصادفی: /random\n• دستورها: /help\n\nورود به سایت: ${origin}`;
         keyboard = mainKeyboard(origin);
       } else if (parsed.command === 'help') {
-        replyText = `<b>دستورهای ربات</b>\n/start — خوش‌آمد و دکمه‌ها\n/search &lt;نام آهنگ یا خواننده&gt; — جست‌وجو\n/artist &lt;نام خواننده&gt; — آهنگ‌های یک خواننده\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/app — دریافت اپلیکیشن\n/support — پشتیبانی\n/playlists — پلی‌لیست‌ها\n/settings — تنظیم اعلان‌ها\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما`;
+        replyText = `<b>دستورهای ربات</b>\n/start — خوش‌آمد و دکمه‌ها\n/search &lt;نام آهنگ یا خواننده&gt; — جست‌وجو\n/artist &lt;نام خواننده&gt; — آهنگ‌های یک خواننده\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/hot — داغ‌ترین‌های کانژه\n/app — دریافت اپلیکیشن\n/support — پشتیبانی\n/playlists — پلی‌لیست‌ها\n/settings — تنظیم اعلان‌ها\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما`;
         keyboard = mainKeyboard(origin);
       } else if (parsed.command === 'id') {
         replyText = `شناسه‌ی این چت: <code>${chatId}</code>`;
@@ -706,6 +785,34 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
         } else {
           replyText = `<b>🛠 پشتیبانی کانژه</b>\nبرای ثبت پیام همین‌جا بنویس:\n<code>/support متن پیامت</code>\n\n📧 ایمیل: <a href="mailto:support@kanzhe.ir">support@kanzhe.ir</a>\n📝 ثبت درخواست در سایت: ${origin}/requests\n\nپیام‌ها معمولاً تا ۲۴ ساعت پاسخ داده می‌شوند.`;
           keyboard = { inline_keyboard: [[{ text: '📝 ثبت درخواست', url: `${origin}/requests` }, { text: '📧 ایمیل پشتیبانی', url: 'mailto:support@kanzhe.ir' }]] };
+        }
+      } else if (parsed.command === 'hot') {
+        const hot = await prisma.playEvent.groupBy({
+          by: ['trackId'],
+          _count: { _all: true },
+          orderBy: { _count: { trackId: 'desc' } },
+          take: 5,
+        }).catch(() => [] as Array<{ trackId: string; _count: { _all: number } }>);
+        const ids = hot.map((h) => h.trackId);
+        const rows = ids.length > 0
+          ? await prisma.track.findMany({ where: { id: { in: ids }, hiddenFromPublic: false }, select: { id: true, slug: true, title: true, artistName: true, coverUrl: true, streamUrl: true, duration: true } })
+          : [];
+        const ordered = ids.map((id) => rows.find((r) => r.id === id)).filter(Boolean) as typeof rows;
+        const list = ordered.length > 0 ? ordered : await prisma.track.findMany({ where: { hiddenFromPublic: false }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, slug: true, title: true, artistName: true, coverUrl: true, streamUrl: true, duration: true } });
+        if (list.length === 0) {
+          replyText = 'فعلاً آهنگی ثبت نشده است.';
+        } else {
+          const topHit = list[0]!;
+          const audioSent = topHit.streamUrl ? await sendTrackAudio(chatId, botToken, origin, topHit).catch(() => false) : false;
+          replyText = `🔥 <b>داغ‌ترین‌های کانژه</b>\n\n${list.map((t, i) => fmtTrackLine(origin, i, t)).join('\n\n')}`;
+          if (audioSent) replyText = `🎵 <b>${escHtml(topHit.title)}</b> — ${escHtml(topHit.artistName)} ↑ (قابل پخش در تلگرام)\n\n` + replyText;
+        }
+      } else if (parsed.command === 'channelpin') {
+        if (!(await isAdminChat('telegram', chatId))) {
+          replyText = 'این دستور فقط برای ادمین است.';
+        } else {
+          const res = await postPinnedChannelIndex();
+          replyText = `📌 پست آرشیو هات: تلگرام ${res.tg ? '✅' : '❌'} · بله ${res.bale ? '✅' : '❌'}`;
         }
       } else if (parsed.command === 'settings') {
         const prefs = await getChatPrefs('telegram', chatId);
@@ -782,11 +889,20 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
             },
             take: 5,
             orderBy: { createdAt: 'desc' },
-            select: { id: true, slug: true, title: true, artistName: true },
+            select: { id: true, slug: true, title: true, artistName: true, coverUrl: true, streamUrl: true, duration: true },
           });
-          replyText = hits.length > 0
-            ? hits.map((t, i) => `${i + 1}. <b>${t.title.replace(/[<>&]/g, '')}</b> — ${t.artistName.replace(/[<>&]/g, '')}\n🔗 ${origin}/track/${encodeURIComponent(t.slug || t.id)}`).join('\n\n')
-            : `نتیجه‌ای برای «${parsed.args.replace(/[<>&]/g, '')}» پیدا نشد.`;
+          if (hits.length === 0) {
+            replyText = `نتیجه‌ای برای «${escHtml(parsed.args)}» پیدا نشد.`;
+          } else {
+            // Send the top hit as a playable audio message (Telegram fetches the
+            // CDN URL), then list the remaining hits with links.
+            const top = hits[0]!;
+            const audioSent = top.streamUrl ? await sendTrackAudio(chatId, botToken, origin, top).catch(() => false) : false;
+            const rest = audioSent ? hits.slice(1) : hits;
+            if (rest.length === 0) return { ok: true };
+            replyText = rest.map((t, i) => fmtTrackLine(origin, audioSent ? i + 1 : i, t)).join('\n\n');
+            if (audioSent) replyText = `🎵 <b>${escHtml(top.title)}</b> — ${escHtml(top.artistName)} ↑ (قابل پخش در تلگرام)\n\n` + replyText;
+          }
         }
       }
       if (replyText) await sendTelegramMessage(chatId, replyText, { token: botToken, replyMarkup: keyboard });

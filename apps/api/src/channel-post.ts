@@ -11,8 +11,8 @@
  * With no channel id configured it is a no-op. Called by the scheduler tick.
  */
 import { prisma } from './db';
-import { resolveBotToken, sendTelegramMessage } from './telegram';
-import { baleBotToken, sendBaleMessage } from './bale';
+import { callTelegram, resolveBotToken, sendTelegramAudio, sendTelegramMessage, sendTelegramPhoto } from './telegram';
+import { baleBotToken, sendBaleMessage, sendBalePhoto } from './bale';
 
 export const CHANNEL_POST_STATE_KEY = 'channelPost.state';
 const WINDOW = 300;
@@ -23,7 +23,7 @@ interface ChannelPostState {
   counter?: number;
 }
 
-interface PostTrack { id: string; slug: string | null; title: string; artistName: string }
+interface PostTrack { id: string; slug: string | null; title: string; artistName: string; coverUrl?: string | null; streamUrl?: string | null; duration?: number | null }
 
 function intervalMinutes(env: NodeJS.ProcessEnv = process.env): number {
   const n = Number(env.CHANNEL_POST_INTERVAL_MIN ?? 60);
@@ -33,15 +33,15 @@ const originOf = (env: NodeJS.ProcessEnv = process.env) => (env.PUBLIC_ORIGIN ||
 const esc = (s: string) => s.replace(/[<>&]/g, '');
 const linkOf = (origin: string, t: PostTrack) => `${origin}/track/${encodeURIComponent(t.slug || t.id)}`;
 
-function renderPost(kind: number, counter: number, origin: string, items: PostTrack[], artist?: string): { html: string; plain: string; button: { url: string; label: string } } {
+function renderPost(kind: number, counter: number, origin: string, items: PostTrack[], artist?: string): { html: string; plain: string; button: { url: string; label: string }; cover: string | null; audioTrack: PostTrack | null } {
   if (kind === 1) {
     const lines = items.map((t, i) => `${i + 1}. ${t.title} — ${t.artistName}`);
     const html = `🆕 <b>تازه‌های این هفته‌ی رادیو کانژه</b>\n\n${items.map((t, i) => `${i + 1}. <b>${esc(t.title)}</b> — ${esc(t.artistName)}\n🔗 ${linkOf(origin, t)}`).join('\n\n')}`;
-    return { html, plain: `🆕 تازه‌های این هفته‌ی رادیو کانژه\n\n${lines.join('\n')}\n\n${origin}`, button: { url: `${origin}/new`, label: '🆕 تازه‌ها در کانژه' } };
+    return { html, plain: `🆕 تازه‌های این هفته‌ی رادیو کانژه\n\n${lines.join('\n')}\n\n${origin}`, button: { url: `${origin}/new`, label: '🆕 تازه‌ها در کانژه' }, cover: items[0]?.coverUrl ?? null, audioTrack: null };
   }
   if (kind === 2 && artist) {
     const html = `🎤 <b>خواننده‌ی این هفته: ${esc(artist)}</b>\n\n${items.map((t, i) => `${i + 1}. <b>${esc(t.title)}</b>\n🔗 ${linkOf(origin, t)}`).join('\n\n')}`;
-    return { html, plain: `🎤 خواننده‌ی این هفته: ${artist}\n\n${items.map((t, i) => `${i + 1}. ${t.title}`).join('\n')}\n\n${origin}`, button: { url: linkOf(origin, items[0]!), label: '▶️ بشنو در کانژه' } };
+    return { html, plain: `🎤 خواننده‌ی این هفته: ${artist}\n\n${items.map((t, i) => `${i + 1}. ${t.title}`).join('\n')}\n\n${origin}`, button: { url: linkOf(origin, items[0]!), label: '▶️ بشنو در کانژه' }, cover: items[0]?.coverUrl ?? null, audioTrack: null };
   }
   if (kind === 3) {
     const t = items[0]!;
@@ -49,6 +49,8 @@ function renderPost(kind: number, counter: number, origin: string, items: PostTr
       html: `🎲 <b>یک آهنگ تصادفی از کانژه</b>\n\n🎵 <b>${esc(t.title)}</b>\n🎤 ${esc(t.artistName)}\n\n🎧 شاید امشب همین را بخواهی بشنوی`,
       plain: `🎲 یک آهنگ تصادفی از کانژه\n\n🎵 ${t.title}\n🎤 ${t.artistName}\n\n▶️ ${linkOf(origin, t)}`,
       button: { url: linkOf(origin, t), label: '▶️ پخش در کانژه' },
+      cover: t.coverUrl ?? null,
+      audioTrack: t,
     };
   }
   const t = items[counter % items.length]!;
@@ -56,6 +58,8 @@ function renderPost(kind: number, counter: number, origin: string, items: PostTr
     html: `🎵 <b>${esc(t.title)}</b>\n🎤 ${esc(t.artistName)}\n\n🎧 رادیو کانژه را همین حالا گوش کن`,
     plain: `🎵 ${t.title}\n🎤 ${t.artistName}\n\n▶️ پخش در کانژه:\n${linkOf(origin, t)}`,
     button: { url: linkOf(origin, t), label: '▶️ پخش در کانژه' },
+    cover: t.coverUrl ?? null,
+    audioTrack: t,
   };
 }
 
@@ -73,7 +77,7 @@ export async function postNextChannelTrack(now = new Date()): Promise<{ posted: 
   const counter = Number.isFinite(state.counter) ? state.counter! : 0;
   const kind = counter % KINDS;
   const origin = originOf();
-  const sel = { id: true, slug: true, title: true, artistName: true } as const;
+  const sel = { id: true, slug: true, title: true, artistName: true, coverUrl: true, streamUrl: true, duration: true } as const;
 
   let items: PostTrack[] = [];
   let artist: string | undefined;
@@ -95,7 +99,7 @@ export async function postNextChannelTrack(now = new Date()): Promise<{ posted: 
     }
   } else if (kind === 3) {
     items = await prisma.$queryRaw<PostTrack[]>`
-      SELECT id, slug, title, "artistName" FROM "Track" WHERE "hiddenFromPublic" = false ORDER BY random() LIMIT 1
+      SELECT id, slug, title, "artistName", "coverUrl", "streamUrl", duration FROM "Track" WHERE "hiddenFromPublic" = false ORDER BY random() LIMIT 1
     `.catch(() => []);
   }
   if (kind !== 2 && kind !== 3 && items.length === 0) {
@@ -107,20 +111,42 @@ export async function postNextChannelTrack(now = new Date()): Promise<{ posted: 
   if (items.length === 0) return { posted: false, skipped: 'no-tracks' };
 
   const post = renderPost(kind, counter, origin, items, artist);
+  const tgMarkup = { inline_keyboard: [[{ text: post.button.label, url: post.button.url }], [{ text: '🔎 وب‌سایت کانژه', url: origin }]] };
   let postedAny = false;
 
   if (tgChannel) {
     const token = await resolveBotToken();
     if (token) {
-      const ok = await sendTelegramMessage(tgChannel, post.html, {
-        token,
-        replyMarkup: { inline_keyboard: [[{ text: post.button.label, url: post.button.url }], [{ text: '🔎 وب‌سایت کانژه', url: origin }]] },
-      }).catch(() => false);
+      let ok = false;
+      // A track post goes out as a playable audio message with its cover as the
+      // thumbnail; collection posts go out as a photo card; text is the fallback.
+      const at = post.audioTrack;
+      if (at && at.streamUrl && /^https?:\/\//.test(at.streamUrl)) {
+        ok = await sendTelegramAudio(tgChannel, at.streamUrl, {
+          token,
+          title: at.title,
+          performer: at.artistName,
+          caption: post.html,
+          duration: at.duration ?? undefined,
+          thumbnail: at.coverUrl ?? undefined,
+          replyMarkup: tgMarkup,
+        }).catch(() => false);
+      }
+      if (!ok && post.cover && /^https?:\/\//.test(post.cover)) {
+        ok = await sendTelegramPhoto(tgChannel, post.cover, { token, caption: post.html, replyMarkup: tgMarkup }).catch(() => false);
+      }
+      if (!ok) {
+        ok = await sendTelegramMessage(tgChannel, post.html, { token, replyMarkup: tgMarkup }).catch(() => false);
+      }
       if (ok) postedAny = true;
     }
   }
   if (baleChannel && baleBotToken()) {
-    const ok = await sendBaleMessage(baleChannel, post.plain).catch(() => false);
+    let ok = false;
+    if (post.cover && /^https?:\/\//.test(post.cover)) {
+      ok = await sendBalePhoto(baleChannel, post.cover, post.plain).catch(() => false);
+    }
+    if (!ok) ok = await sendBaleMessage(baleChannel, post.plain).catch(() => false);
     if (ok) postedAny = true;
   }
 
@@ -133,4 +159,57 @@ export async function postNextChannelTrack(now = new Date()): Promise<{ posted: 
     }).catch(() => undefined);
   }
   return { posted: postedAny, track: items[0]!.id, kind };
+}
+
+/**
+ * /channelpin — post the «آرشیو هات» index to both channels and pin it on
+ * Telegram, so visitors can reach the site, the web archive and inline search
+ * from the top of the channel.
+ */
+export async function postPinnedChannelIndex(): Promise<{ tg: boolean; bale: boolean }> {
+  const tgChannel = (process.env.TELEGRAM_CHANNEL_ID || '').trim();
+  const baleChannel = (process.env.BALE_CHANNEL_ID || '').trim();
+  const origin = originOf();
+  const botUser = (process.env.TELEGRAM_BOT_USERNAME || 'kanzhebot').replace(/^@/, '');
+  const html = [
+    '📌 <b>آرشیو هات رادیو کانژه</b>',
+    '',
+    '🎧 در این کانال آهنگ‌ها با کاور و فایل قابل‌پخش در تلگرام منتشر می‌شوند.',
+    `🔎 وب‌سایت و پخش آنلاین: ${origin}`,
+    `📚 آرشیو وب: ${origin}/archive`,
+    `🤖 جست‌وجو در تلگرام: در هر چت بنویسید <code>@${botUser} نام آهنگ</code> تا آهنگ را همان‌جا پخش کنید.`,
+    '📱 اپلیکیشن اندروید: /app در ربات',
+    '🛠 پشتیبانی: /support در ربات',
+  ].join('\n');
+  const plain = [
+    '📌 آرشیو هات رادیو کانژه',
+    '',
+    '🎧 آهنگ‌ها با کاور و فایل قابل‌پخش در بله منتشر می‌شوند.',
+    `🔎 وب‌سایت و پخش آنلاین: ${origin}`,
+    `📚 آرشیو وب: ${origin}/archive`,
+    `🤖 جست‌وجو در روبات: @${botUser}`,
+  ].join('\n');
+  let tg = false;
+  let bale = false;
+  if (tgChannel) {
+    const token = await resolveBotToken();
+    if (token) {
+      const res = await callTelegram('sendMessage', {
+        chat_id: tgChannel,
+        text: html,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        reply_markup: { inline_keyboard: [[{ text: '▶️ وب‌سایت کانژه', url: origin }, { text: '📚 آرشیو', url: `${origin}/archive` }], [{ text: `🤖 @${botUser}`, url: `https://t.me/${botUser}` }]] },
+      }, token);
+      tg = res.ok;
+      const msgId = (res.result as { message_id?: number } | undefined)?.message_id;
+      if (tg && msgId) {
+        await callTelegram('pinChatMessage', { chat_id: tgChannel, message_id: msgId, disable_notification: true }, token).catch(() => ({ ok: false }));
+      }
+    }
+  }
+  if (baleChannel && baleBotToken()) {
+    bale = await sendBaleMessage(baleChannel, plain).catch(() => false);
+  }
+  return { tg, bale };
 }

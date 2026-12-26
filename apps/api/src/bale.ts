@@ -24,6 +24,25 @@ export function baleBotToken(): string {
 }
 
 /** Send one plain-text message through the Bale bot. Never throws. */
+/** Send a photo message by URL (Bale fetches the image). Returns false when rejected. */
+export async function sendBalePhoto(chatId: string | number, photoUrl: string, caption = '', opts: { token?: string } = {}): Promise<boolean> {
+  const token = opts.token ?? baleBotToken();
+  if (!token) return false;
+  try {
+    const res = await fetch(`${baleApiBase()}/bot${token}/sendPhoto`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, photo: photoUrl, ...(caption ? { caption } : {}) }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return false;
+    const j = (await res.json().catch(() => ({}))) as { ok?: boolean };
+    return j.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function sendBaleMessage(chatId: string | number, text: string, opts: { token?: string } = {}): Promise<boolean> {
   const token = opts.token ?? baleBotToken();
   if (!token || chatId === undefined || chatId === null || !String(chatId).trim() || !text) return false;
@@ -121,7 +140,7 @@ export function registerBaleRoutes(app: FastifyInstance): void {
     if (cmd === '/start') {
       replyText = 'به ربات رسمی «رادیو کانژه» خوش آمدید! 🎧\n\n• اتصال چت به حساب: /linktoken و سپس وارد کردن توکن در سایت (پروفایل ← اتصال بله)\n• تازه‌ها: /new — تصادفی: /random — خواننده: /artist <نام>\n• اپلیکیشن: /app — پشتیبانی: /support — وب‌سایت: /site\n• /unlink — جدا کردن حساب · /id — شناسه‌ی چت · /help — راهنما\n\nhttps://kanzhe.ir';
     } else if (cmd === '/help') {
-      replyText = 'دستورهای ربات:\n/start — خوش‌آمد\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/artist <نام خواننده> — آهنگ‌های یک خواننده\n/app — دریافت اپلیکیشن\n/support متن پیام — پشتیبانی\n/playlists — پلی‌لیست‌ها\n/settings — تنظیم اعلان‌ها\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما';
+      replyText = 'دستورهای ربات:\n/start — خوش‌آمد\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/hot — داغ‌ترین‌ها\n/artist <نام خواننده> — آهنگ‌های یک خواننده\n/app — دریافت اپلیکیشن\n/support متن پیام — پشتیبانی\n/playlists — پلی‌لیست‌ها\n/settings — تنظیم اعلان‌ها\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما';
     } else if (cmd === '/app') {
       const rel = await readPublishedRelease().catch(() => null);
       const main = rel?.apkUrl ?? 'https://kanzhe.ir/downloads/jamio-mobile-universal.apk';
@@ -146,6 +165,17 @@ export function registerBaleRoutes(app: FastifyInstance): void {
       replyText = (await isAdminChat('bale', chatId)) ? await statusReport() : 'این دستور فقط برای ادمین است.';
     } else if (cmd === '/pending') {
       replyText = (await isAdminChat('bale', chatId)) ? await pendingReport() : 'این دستور فقط برای ادمین است.';
+    } else if (cmd === '/hot') {
+      const hot = await prisma.playEvent.groupBy({ by: ['trackId'], _count: { _all: true }, orderBy: { _count: { trackId: 'desc' } }, take: 5 }).catch(() => [] as Array<{ trackId: string; _count: { _all: number } }>);
+      const ids = hot.map((h) => h.trackId);
+      const rows = ids.length > 0
+        ? await prisma.track.findMany({ where: { id: { in: ids }, hiddenFromPublic: false }, select: { id: true, slug: true, title: true, artistName: true } }).catch(() => [])
+        : [];
+      const ordered = ids.map((id) => rows.find((r) => r.id === id)).filter(Boolean) as typeof rows;
+      const list = ordered.length > 0 ? ordered : await prisma.track.findMany({ where: { hiddenFromPublic: false }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, slug: true, title: true, artistName: true } }).catch(() => []);
+      replyText = list.length > 0
+        ? '🔥 داغ‌ترین‌های کانژه:\n\n' + list.map((t, i) => `${i + 1}. ${t.title} — ${t.artistName}\nhttps://kanzhe.ir/track/${encodeURIComponent(t.slug || t.id)}`).join('\n\n')
+        : 'فعلاً آهنگی ثبت نشده است.';
     } else if (cmd === '/playlists') {
       const lists = await listPublicPlaylists();
       replyText = lists.length > 0
