@@ -14,6 +14,7 @@
  * carries a per-address unsubscribe link (HMAC token, no login needed).
  */
 import crypto from 'node:crypto';
+import { promises as dnsPromises } from 'node:dns';
 import type { FastifyInstance } from 'fastify';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
@@ -689,24 +690,26 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
   // ---- deliverability health (DNS via DoH) + bounces ---------------------
   app.get('/api/v1/admin/mail/health', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
-    const dns = async (name: string, type: string): Promise<string[]> => {
+    // System resolver (c-ares via /etc/resolv.conf): DoH to dns.google is not
+    // reliable from inside Iran, the host resolver is.
+    const txt = async (name: string): Promise<string[]> => {
       try {
-        const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`, { signal: AbortSignal.timeout(6000) });
-        const json = (await res.json()) as { Answer?: Array<{ data?: string }> };
-        return (json.Answer ?? []).map((a) => String(a.data ?? '')).filter(Boolean);
+        const rows = await dnsPromises.resolveTxt(name);
+        return rows.map((chunks) => chunks.join(''));
       } catch {
         return [];
       }
     };
-    const [mx, spfTxt, dkimTxt, dmarcTxt, ptr] = await Promise.all([
-      dns('kanzhe.ir', 'MX'),
-      dns('kanzhe.ir', 'TXT'),
-      dns('mail._domainkey.kanzhe.ir', 'TXT'),
-      dns('_dmarc.kanzhe.ir', 'TXT'),
-      dns('85.152.151.193.in-addr.arpa', 'PTR'),
+    const [mxRows, spfTxt, dkimTxt, dmarcTxt, ptr] = await Promise.all([
+      dnsPromises.resolveMx('kanzhe.ir').catch(() => [] as Array<{ exchange: string; priority: number }>),
+      txt('kanzhe.ir'),
+      txt('mail._domainkey.kanzhe.ir'),
+      txt('_dmarc.kanzhe.ir'),
+      dnsPromises.reverse('193.151.152.85').catch(() => [] as string[]),
     ]);
+    const mx = mxRows.map((m) => `${m.priority} ${m.exchange}`);
     const spf = spfTxt.find((t) => t.includes('v=spf1')) ?? '';
-    const dkim = dkimTxt.map((t) => t.replace(/"\s*"/g, '')).join('');
+    const dkim = dkimTxt.join('');
     const dmarc = dmarcTxt.find((t) => t.includes('v=DMARC1')) ?? '';
     const checks = [
       { key: 'mx', label: 'رکورد MX', ok: mx.some((m) => m.toLowerCase().includes('mail.kanzhe.ir')), detail: mx.join(' | ') || 'یافت نشد' },

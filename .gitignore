@@ -115,3 +115,7 @@ kanzhe-deploy.tar.gz
 /tools/music-catalog/relay/
 /tools/music-catalog/sources/
 /tools/music-catalog/site/
+
+# Python bytecode from helper scripts
+__pycache__/
+*.pyc

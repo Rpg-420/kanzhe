@@ -64,6 +64,8 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { id: 'rules', labelKey: 'rulePlaylistsTitle', href: '/admin/rules', module: 'tracks', write: true },
       { id: 'podcasts', labelKey: 'adminNavPodcasts', href: '/admin/podcasts', module: 'ingest' },
       { id: 'comments', labelKey: 'adminNavComments', href: '/admin/comments', module: 'tracks' },
+      // Persian/Latin artist alias pairs (routes.ts artist search uses them).
+      { id: 'aliases', labelKey: 'adminNavAliases', href: '/admin/aliases', module: 'tracks' },
     ],
   },
   {
@@ -95,6 +97,8 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { id: 'approvals', labelKey: 'adminNavApprovals', href: '/admin/approvals', module: 'config' },
       { id: 'keys', labelKey: 'keysTitle', href: '/admin/keys', module: 'keys' },
       { id: 'webhooks', labelKey: 'webhooksTitle', href: '/admin/webhooks', module: 'webhooks' },
+      // Archive coverage, gaps and missing-track requests (archive-transparency.ts).
+      { id: 'archive', labelKey: 'adminNavArchive', href: '/admin/archive', module: 'config' },
       { id: 'storage', labelKey: 'adminNavStorage', href: '/admin/storage', module: 'config' },
       { id: 'backups', labelKey: 'adminNavBackups', href: '/admin/backups', module: 'backup' },
       { id: 'audit', labelKey: 'adminNavAudit', href: '/admin/audit', module: 'audit' },
