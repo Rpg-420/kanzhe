@@ -13,6 +13,7 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from './db';
+import { readPublishedRelease } from './app-release';
 import { hashApiKey, userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { trackSearchArms, wordFoldArm } from './lib/search-core';
@@ -676,8 +677,13 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
       } else if (parsed.command === 'id') {
         replyText = `شناسه‌ی این چت: <code>${chatId}</code>`;
       } else if (parsed.command === 'app') {
-        replyText = `<b>📱 اپلیکیشن کانژه</b>\nنسخه‌ی اندروید (APK) از این صفحه دانلود کنید:\n${origin}/downloads/\n\nدر iOS فعلاً از وب‌سایت (نسخه‌ی وب) استفاده کنید.`;
-        keyboard = { inline_keyboard: [[{ text: '⬇️ دانلود اپلیکیشن اندروید', url: `${origin}/downloads/` }], [{ text: '🔎 وب‌سایت کانژه', url: origin }]] };
+        const rel = await readPublishedRelease().catch(() => null);
+        const main = rel?.apkUrl ?? `${origin}/downloads/jamio-mobile-universal.apk`;
+        const rows: Array<Array<{ text: string; url: string }>> = [[{ text: '⬇️ دانلود اپلیکیشن اندروید', url: main }]];
+        if (rel?.apkUrlUniversal && rel.apkUrlUniversal !== main) rows.push([{ text: '⬇️ نسخه‌ی همه‌دستگاه‌ها (universal)', url: rel.apkUrlUniversal }]);
+        rows.push([{ text: '🔎 وب‌سایت کانژه', url: origin }]);
+        replyText = `<b>📱 اپلیکیشن کانژه</b>${rel?.versionName ? ` — نسخه ${escHtml(rel.versionName)}` : ''}\nاز دکمه‌ی زیر دانلود کنید (اندروید).\nبرای iOS فعلاً از نسخه‌ی وب استفاده کنید: ${origin}`;
+        keyboard = { inline_keyboard: rows };
       } else if (parsed.command === 'support') {
         replyText = `<b>🛠 پشتیبانی کانژه</b>\n📧 ایمیل: <a href="mailto:support@kanzhe.ir">support@kanzhe.ir</a>\n📝 ثبت درخواست: ${origin}/requests\n\nپیام‌ها معمولاً تا ۲۴ ساعت پاسخ داده می‌شوند.`;
         keyboard = { inline_keyboard: [[{ text: '📝 ثبت درخواست', url: `${origin}/requests` }, { text: '📧 ایمیل پشتیبانی', url: 'mailto:support@kanzhe.ir' }]] };
