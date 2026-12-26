@@ -61,6 +61,116 @@ async function cachedResolutionFor(streamUrl: string): Promise<string | null> {
   return row?.streamUrl ?? null;
 }
 
+interface ProbeTrackRow {
+  id: string;
+  title: string;
+  artistName: string;
+  streamUrl: string;
+  sourceUrl: string | null;
+  duration: number | null;
+  qualityBitrate: number | null;
+  mediaObjectId: string | null;
+  hasMeasuredStream?: boolean;
+}
+
+/**
+ * The one probe decision shared by the batch patrol and a single-track re-probe:
+ * a Hot replica or a local file is healthy without network I/O, a resolver path
+ * is only checked when its cache row exists (otherwise "unchecked"), and a direct
+ * URL gets a real Range probe.
+ */
+async function evaluateTrackStream(track: ProbeTrackRow): Promise<{ isOk: boolean; unknown: boolean; totalBytes: number | null }> {
+  if (track.mediaObjectId && (await hotUrlForObject(track.mediaObjectId))) {
+    // A READY Hot replica is served by the download host: the patrol must not
+    // probe it through the origin (that would spend origin bandwidth on bytes
+    // the player never fetches from here).
+    return { isOk: true, unknown: false, totalBytes: null };
+  }
+  if (LOCAL_PREFIXES.some((prefix) => track.streamUrl.startsWith(prefix))) {
+    return { isOk: Boolean(track.sourceUrl && fs.existsSync(track.sourceUrl)), unknown: false, totalBytes: null };
+  }
+  if (track.streamUrl.startsWith(RESOLVER_PREFIX)) {
+    const direct = await cachedResolutionFor(track.streamUrl);
+    if (!direct) return { isOk: false, unknown: true, totalBytes: null };
+    const details = await probeStreamDetails(direct).catch(() => null);
+    return { isOk: Boolean(details?.ok), unknown: false, totalBytes: details?.totalBytes ?? null };
+  }
+  if (track.streamUrl.startsWith('http://') || track.streamUrl.startsWith('https://')) {
+    const details = await probeStreamDetails(track.streamUrl).catch(() => null);
+    return { isOk: Boolean(details?.ok), unknown: false, totalBytes: details?.totalBytes ?? null };
+  }
+  return { isOk: false, unknown: false, totalBytes: null };
+}
+
+/** Provider feeds that omit duration still get one from size / bitrate (CBR audio). */
+function estimatedDuration(track: ProbeTrackRow, totalBytes: number | null): number {
+  if (track.duration || !totalBytes) return 0;
+  const bitrate = track.qualityBitrate && track.qualityBitrate > 0 ? track.qualityBitrate : 192;
+  return Math.round(totalBytes / (bitrate * 125));
+}
+
+export interface ReprobeResult {
+  id: string;
+  title: string;
+  artistName: string;
+  status: 'healthy' | 'dead' | 'unchecked';
+  hasMeasuredStream: boolean;
+  lastProbedAt: string;
+  duration: number | null;
+}
+
+/**
+ * Re-probe one track on demand (the admin track editor button): the same
+ * decision the patrol makes, persisted with the same honest `hasMeasuredStream`
+ * semantics, so a row never claims to be verified without a probe behind it.
+ */
+export async function reprobeTrack(trackId: string): Promise<ReprobeResult | null> {
+  const track = await prisma.track.findUnique({
+    where: { id: trackId },
+    select: {
+      id: true, title: true, artistName: true, streamUrl: true, sourceUrl: true,
+      duration: true, qualityBitrate: true, mediaObjectId: true, hasMeasuredStream: true,
+    },
+  });
+  if (!track) return null;
+  const probedAt = new Date();
+  const { isOk, unknown, totalBytes } = await evaluateTrackStream(track);
+
+  if (unknown) {
+    await prisma.track.update({ where: { id: track.id }, data: { lastProbedAt: probedAt } }).catch(() => {});
+    return {
+      id: track.id, title: track.title, artistName: track.artistName,
+      status: 'unchecked', hasMeasuredStream: track.hasMeasuredStream,
+      lastProbedAt: probedAt.toISOString(), duration: track.duration,
+    };
+  }
+
+  if (isOk) {
+    const estimated = estimatedDuration(track, totalBytes);
+    const nextDuration = estimated > 0 ? estimated : track.duration;
+    await prisma.track
+      .update({
+        where: { id: track.id },
+        data: { hasMeasuredStream: true, lastProbedAt: probedAt, ...(estimated > 0 ? { duration: estimated } : {}) },
+      })
+      .catch(() => {});
+    return {
+      id: track.id, title: track.title, artistName: track.artistName,
+      status: 'healthy', hasMeasuredStream: true,
+      lastProbedAt: probedAt.toISOString(), duration: nextDuration,
+    };
+  }
+
+  await prisma.track
+    .update({ where: { id: track.id }, data: { hasMeasuredStream: false, lastProbedAt: probedAt } })
+    .catch(() => {});
+  return {
+    id: track.id, title: track.title, artistName: track.artistName,
+    status: 'dead', hasMeasuredStream: false,
+    lastProbedAt: probedAt.toISOString(), duration: track.duration,
+  };
+}
+
 export async function scanStreamHealth(options: PatrolOptions = {}): Promise<PatrolResult> {
   const take = Math.min(Math.max(Number(options.limit) || 20, 1), 100);
   const autoRepair = options.autoRepair ?? false;
@@ -96,31 +206,7 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
 
   for (const track of tracks) {
     const probedAt = new Date();
-    let isOk = false;
-    let totalBytes: number | null = null;
-    let unknown = false;
-
-    if (track.mediaObjectId && (await hotUrlForObject(track.mediaObjectId))) {
-      // A READY Hot replica is served by the download host: the patrol must not
-      // probe it through the origin (that would spend origin bandwidth on bytes
-      // the player never fetches from here).
-      isOk = true;
-    } else if (LOCAL_PREFIXES.some((prefix) => track.streamUrl.startsWith(prefix))) {
-      isOk = Boolean(track.sourceUrl && fs.existsSync(track.sourceUrl));
-    } else if (track.streamUrl.startsWith(RESOLVER_PREFIX)) {
-      const direct = await cachedResolutionFor(track.streamUrl);
-      if (!direct) {
-        unknown = true;
-      } else {
-        const details = await probeStreamDetails(direct).catch(() => null);
-        isOk = Boolean(details?.ok);
-        totalBytes = details?.totalBytes ?? null;
-      }
-    } else if (track.streamUrl.startsWith('http://') || track.streamUrl.startsWith('https://')) {
-      const details = await probeStreamDetails(track.streamUrl).catch(() => null);
-      isOk = Boolean(details?.ok);
-      totalBytes = details?.totalBytes ?? null;
-    }
+    const { isOk, totalBytes, unknown } = await evaluateTrackStream(track);
 
     if (unknown) {
       // Not a failure: nothing has resolved this yet, and the stream route will
@@ -135,9 +221,8 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
       healthy += 1;
       // A provider that reports no duration (Apple's feed) still gets one here: the
       // probe knows the byte size and these sources serve CBR audio, so size over
-      // bitrate is the real length — the same estimate the crawler uses.
-      const bitrate = track.qualityBitrate && track.qualityBitrate > 0 ? track.qualityBitrate : 192;
-      const estimated = !track.duration && totalBytes ? Math.round(totalBytes / (bitrate * 125)) : 0;
+      // bitrate is the real length - the same estimate the crawler uses.
+      const estimated = estimatedDuration(track, totalBytes);
       await prisma.track
         .update({
           where: { id: track.id },

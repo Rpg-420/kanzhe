@@ -93,6 +93,8 @@ export default function PodcastsPage() {
   const episodes = res.data?.episodes ?? [];
   const [showId, setShowId] = useState('');
   const [episodePage, setEpisodePage] = useState(0);
+  const [refetchBusy, setRefetchBusy] = useState('');
+  const canRefetch = (s: Show) => s.source === 'RSS' && /^https?:\/\//i.test(s.externalId ?? '');
   const episodeLabel = tr('podEpisode');
   const showTitle = (id: string) => shows.find((s) => s.id === id)?.title ?? shortId(id);
   const episodePageCount = Math.max(1, Math.ceil(episodes.length / EPISODE_PAGE_SIZE));
@@ -133,6 +135,23 @@ export default function PodcastsPage() {
       setMsg(tr('importRssSuccess', { n: num(out.data?.importedEpisodes ?? 0) }));
       form.reset();
       setEpisodePage(0);
+      res.retry();
+    } else {
+      setMsg(out.error ?? tr('error'), 'error');
+    }
+  }
+
+  async function refetchShow(show: Show) {
+    if (refetchBusy) return;
+    setRefetchBusy(show.id);
+    setMsg('');
+    const out = await adminRequest<{ importedEpisodes?: number; totalEpisodes?: number }>(
+      `/admin/podcasts/${encodeURIComponent(show.id)}/refetch`,
+      { method: 'POST' },
+    );
+    setRefetchBusy('');
+    if (out.ok) {
+      setMsg(tr('podRefetchDone', { n: num(out.data?.importedEpisodes ?? 0) }), 'ok');
       res.retry();
     } else {
       setMsg(out.error ?? tr('error'), 'error');
@@ -209,6 +228,7 @@ export default function PodcastsPage() {
                 <th scope="col" style={th}>{tr('adminExternalId')}</th>
                 <th scope="col" style={th}>{tr('colItems')}</th>
                 <th scope="col" style={th}>{tr('colTime')}</th>
+                {writable && <th scope="col" style={th}>{tr('colActions')}</th>}
               </tr>
             </thead>
             <tbody>
@@ -219,6 +239,22 @@ export default function PodcastsPage() {
                   <td style={{ ...td, direction: 'ltr' }} dir="ltr">{shortId(s.externalId)}</td>
                   <td style={td}>{num(s.episodeCount)}</td>
                   <td style={td}>{date(s.createdAt)}</td>
+                  {writable && (
+                    <td style={td}>
+                      {canRefetch(s) ? (
+                        <button
+                          type="button"
+                          style={btnGhost}
+                          disabled={refetchBusy !== ''}
+                          onClick={() => void refetchShow(s)}
+                        >
+                          {refetchBusy === s.id ? '…' : tr('podRefetchAction')}
+                        </button>
+                      ) : (
+                        <span style={muted}>{tr('dash')}</span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

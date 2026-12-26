@@ -9,7 +9,7 @@ import { hotUrlForObject } from './storage/serve';
 import { SOURCES, runSource, sourceHealth, persist, sourceRunHttpStatus } from './sourcer';
 import { slugify, probeStream, asBool, publicTrack } from './lib';
 import { buildTrackSearchText, foldConsonants } from './lib/search-core';
-import { scanStreamHealth } from './stream-patrol';
+import { scanStreamHealth, reprobeTrack } from './stream-patrol';
 import { streamLocalFile } from './lib/media-file';
 import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
 import { backoffFor } from './downloads';
@@ -1610,6 +1610,23 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       repaired: outcome.repaired,
     });
     return outcome;
+  });
+
+  /**
+   * Re-probe one track's stream on demand (track editor tool). Same decision as
+   * the patrol — a Hot replica / local file / direct URL / cached resolver — so
+   * the button never disagrees with the scheduled scan.
+   */
+  app.post('/api/v1/admin/tracks/:id/reprobe', async (req, reply) => {
+    if (!(await requirePermission(req, 'tracks', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const probe = await reprobeTrack(id);
+    if (!probe) return reply.code(404).send({ error: 'آهنگ یافت نشد.' });
+    await auditFromReq(req, 'track.reprobe', { type: 'track', id }, undefined, {
+      status: probe.status,
+      hasMeasuredStream: probe.hasMeasuredStream,
+    });
+    return { probe };
   });
 
   app.post('/api/v1/admin/tracks/auto-fix-metadata', async (req, reply) => {

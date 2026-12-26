@@ -17,6 +17,7 @@ import { prisma } from './db';
 import { requirePermission } from './acl';
 import { safeFetch, ResponseTooLargeError } from './lib/safe-fetch';
 import { assertPublicRedirect, assertPublicUrl } from './lib/url-guard';
+import { auditFromReq } from './audit';
 
 /** The permission module that gates the whole podcast admin surface. */
 export const PODCAST_MODULE = 'ingest' as const;
@@ -380,6 +381,99 @@ async function fetchPodcastFeed(feedUrl: string): Promise<Response> {
   throw new Error('too many redirects');
 }
 
+type RssIngestResult =
+  | {
+    ok: true;
+    show: { id: string; title: string; description: string | null; coverUrl: string | null; source: string; externalId: string | null; createdAt: Date };
+    importedEpisodes: number;
+    totalEpisodes: number;
+  }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Fetch, parse and upsert one RSS feed — shared by the "import URL" form and the
+ * per-show "re-feed now" button so a refresh cannot drift from the first import.
+ * Re-importing is idempotent: the show upserts on its feed URL and each episode
+ * on its stable dedupe key, clearing `streamCheckedAt` so a changed media URL is
+ * never trusted until it is probed again.
+ */
+async function ingestRssFeed(cleanFeedUrl: string): Promise<RssIngestResult> {
+  let res: Response;
+  try {
+    res = await fetchPodcastFeed(cleanFeedUrl);
+  } catch (err: unknown) {
+    if (err instanceof ResponseTooLargeError) {
+      return { ok: false, status: 422, error: 'حجم فید بیش از حد مجاز است.' };
+    }
+    return { ok: false, status: 422, error: `دریافت فید ناموفق بود: ${(err as Error)?.message}` };
+  }
+
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    return { ok: false, status: 422, error: `پاسخ فید نامعتبر بود (کد وضعیت: ${res.status}).` };
+  }
+
+  let xml: string;
+  try {
+    xml = await res.text();
+  } catch (err: unknown) {
+    await res.body?.cancel().catch(() => undefined);
+    if (err instanceof ResponseTooLargeError) {
+      return { ok: false, status: 422, error: 'حجم فید بیش از حد مجاز است.' };
+    }
+    return { ok: false, status: 422, error: `دریافت فید ناموفق بود: ${(err as Error)?.message}` };
+  }
+  const { show: showInput, episodes: episodeInputs } = parsePodcastRss(xml, cleanFeedUrl);
+  const safeHttpUrl = (raw?: string | null): string | null => {
+    if (!raw) return null;
+    try {
+      const u = new URL(raw);
+      return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null;
+    } catch {
+      return null;
+    }
+  };
+  showInput.coverUrl = safeHttpUrl(showInput.coverUrl) ?? undefined;
+  for (const ep of episodeInputs) {
+    ep.coverUrl = safeHttpUrl(ep.coverUrl) ?? undefined;
+    ep.streamUrl = safeHttpUrl(ep.streamUrl) ?? undefined;
+  }
+
+  // Upsert the show by externalId (feedUrl)
+  const show = await prisma.podcastShow.upsert({
+    where: { externalId: cleanFeedUrl },
+    create: showInput,
+    update: {
+      title: showInput.title,
+      description: showInput.description,
+      coverUrl: showInput.coverUrl,
+    },
+  });
+
+  let importedCount = 0;
+  for (const ep of episodeInputs) {
+    const externalId = stableEpisodeExternalId(ep);
+    await prisma.podcastEpisode.upsert({
+      where: { showId_externalId: { showId: show.id, externalId } },
+      create: { showId: show.id, ...ep, externalId },
+      update: {
+        title: ep.title,
+        description: ep.description,
+        publishedAt: ep.publishedAt,
+        duration: ep.duration,
+        streamUrl: ep.streamUrl,
+        coverUrl: ep.coverUrl,
+        // A changed (or refreshed) feed URL invalidates the old probe
+        // stamp; playback/listing stay honest until the new URL is probed.
+        streamCheckedAt: null,
+      },
+    });
+    importedCount += 1;
+  }
+
+  return { ok: true, show, importedEpisodes: importedCount, totalEpisodes: episodeInputs.length };
+}
+
 export async function registerPodcastRoutes(app: FastifyInstance) {
   /* Public catalogue — no permission needed to read the published catalogue. */
 
@@ -491,82 +585,34 @@ export async function registerPodcastRoutes(app: FastifyInstance) {
     if (typeof feedUrl !== 'string' || !feedUrl.trim()) {
       return reply.code(400).send({ error: 'آدرس فید RSS الزامی است.' });
     }
+    const out = await ingestRssFeed(feedUrl.trim());
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    return { show: out.show, importedEpisodes: out.importedEpisodes, totalEpisodes: out.totalEpisodes };
+  });
 
-    const cleanFeedUrl = feedUrl.trim();
-    let res: Response;
-    try {
-      res = await fetchPodcastFeed(cleanFeedUrl);
-    } catch (err: unknown) {
-      if (err instanceof ResponseTooLargeError) {
-        return reply.code(422).send({ error: 'حجم فید بیش از حد مجاز است.' });
-      }
-      return reply.code(422).send({ error: `دریافت فید ناموفق بود: ${(err as Error)?.message}` });
-    }
-
-    if (!res.ok) {
-      await res.body?.cancel().catch(() => undefined);
-      return reply.code(422).send({ error: `پاسخ فید نامعتبر بود (کد وضعیت: ${res.status}).` });
-    }
-
-    let xml: string;
-    try {
-      xml = await res.text();
-    } catch (err: unknown) {
-      await res.body?.cancel().catch(() => undefined);
-      if (err instanceof ResponseTooLargeError) {
-        return reply.code(422).send({ error: 'حجم فید بیش از حد مجاز است.' });
-      }
-      return reply.code(422).send({ error: `دریافت فید ناموفق بود: ${(err as Error)?.message}` });
-    }
-    const { show: showInput, episodes: episodeInputs } = parsePodcastRss(xml, cleanFeedUrl);
-    const safeHttpUrl = (raw?: string | null): string | null => {
-      if (!raw) return null;
-      try {
-        const u = new URL(raw);
-        return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null;
-      } catch {
-        return null;
-      }
-    };
-    showInput.coverUrl = safeHttpUrl(showInput.coverUrl) ?? undefined;
-    for (const ep of episodeInputs) {
-      ep.coverUrl = safeHttpUrl(ep.coverUrl) ?? undefined;
-      ep.streamUrl = safeHttpUrl(ep.streamUrl) ?? undefined;
-    }
-
-    // Upsert the show by externalId (feedUrl)
-    const show = await prisma.podcastShow.upsert({
-      where: { externalId: cleanFeedUrl },
-      create: showInput,
-      update: {
-        title: showInput.title,
-        description: showInput.description,
-        coverUrl: showInput.coverUrl,
-      },
+  /**
+   * Re-feed one RSS show now (docs/ADMIN.md roadmap: "podcast re-feed now").
+   * The feed URL was stored as `externalId` when the show was imported; a show
+   * without an http(s) feed URL is rejected instead of pretending to refresh.
+   */
+  app.post('/api/v1/admin/podcasts/:id/refetch', async (req, reply) => {
+    if (!(await requirePermission(req, PODCAST_MODULE, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const show = await prisma.podcastShow.findUnique({
+      where: { id },
+      select: { id: true, externalId: true },
     });
-
-
-    let importedCount = 0;
-    for (const ep of episodeInputs) {
-      const externalId = stableEpisodeExternalId(ep);
-      await prisma.podcastEpisode.upsert({
-        where: { showId_externalId: { showId: show.id, externalId } },
-        create: { showId: show.id, ...ep, externalId },
-        update: {
-          title: ep.title,
-          description: ep.description,
-          publishedAt: ep.publishedAt,
-          duration: ep.duration,
-          streamUrl: ep.streamUrl,
-          coverUrl: ep.coverUrl,
-          // A changed (or refreshed) feed URL invalidates the old probe
-          // stamp; playback/listing stay honest until the new URL is probed.
-          streamCheckedAt: null,
-          },
-      });
-      importedCount += 1;
+    if (!show) return reply.code(404).send({ error: 'پادکست یافت نشد.' });
+    const feedUrl = show.externalId?.trim() ?? '';
+    if (!/^https?:\/\//i.test(feedUrl)) {
+      return reply.code(400).send({ error: 'این پادکست فید RSS قابل بازخوانی ندارد.' });
     }
-
-    return { show, importedEpisodes: importedCount, totalEpisodes: episodeInputs.length };
+    const out = await ingestRssFeed(feedUrl);
+    if (!out.ok) return reply.code(out.status).send({ error: out.error });
+    await auditFromReq(req, 'podcast.refetch', { type: 'podcast', id: show.id }, undefined, {
+      importedEpisodes: out.importedEpisodes,
+      totalEpisodes: out.totalEpisodes,
+    });
+    return { show: out.show, importedEpisodes: out.importedEpisodes, totalEpisodes: out.totalEpisodes };
   });
 }

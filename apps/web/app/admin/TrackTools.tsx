@@ -12,6 +12,7 @@ import type { MessageKey } from '@kanzhe/core';
 import { useLocale } from '../i18n';
 import { IconChevronDown, IconChevronUp, IconClose } from '../components/Icons';
 import { adminRequest } from './admin-fetch';
+import { useAdmin } from './admin-context';
 import { btnGhost, h3, input, muted } from './admin-ui';
 
 export interface ToolTrack {
@@ -96,8 +97,16 @@ export default function TrackTools({
   track: ToolTrack;
   onMeta: (patch: TrackMetaPatch) => void;
 }) {
-  const { t: tr, num } = useLocale();
+  const { t: tr, num, dateTime } = useLocale();
+  const { canWrite } = useAdmin();
+  const writable = canWrite('tracks');
   const [open, setOpen] = useState(false);
+
+  const [probeBusy, setProbeBusy] = useState(false);
+  const [probeMsg, setProbeMsg] = useState('');
+  const [probeTone, setProbeTone] = useState<'ok' | 'warn' | 'bad' | ''>('');
+  const [probeAt, setProbeAt] = useState('');
+  const [probeError, setProbeError] = useState('');
 
   const [credits, setCredits] = useState<CreditGroup | null>(null);
   const [creditError, setCreditError] = useState('');
@@ -165,6 +174,32 @@ export default function TrackTools({
     void loadCredits();
     void loadVariants();
   }, [open, loadCredits, loadVariants]);
+
+  async function reprobeStream() {
+    if (probeBusy) return;
+    setProbeBusy(true);
+    setProbeMsg('');
+    setProbeError('');
+    setProbeAt('');
+    const out = await adminRequest<{
+      probe?: { status: 'healthy' | 'dead' | 'unchecked'; hasMeasuredStream: boolean; lastProbedAt: string; duration: number | null };
+    }>(`/admin/tracks/${encodeURIComponent(track.id)}/reprobe`, { method: 'POST' });
+    setProbeBusy(false);
+    const p = out.data?.probe;
+    if (!out.ok || !p) {
+      setProbeError(out.error ?? tr('error'));
+      return;
+    }
+    setProbeTone(p.status === 'healthy' ? 'ok' : p.status === 'dead' ? 'bad' : 'warn');
+    setProbeMsg(
+      p.status === 'healthy'
+        ? tr('trackToolsStreamProbeHealthy')
+        : p.status === 'dead'
+          ? tr('trackToolsStreamProbeDead')
+          : tr('trackToolsStreamProbeUnchecked'),
+    );
+    setProbeAt(p.lastProbedAt);
+  }
 
   async function saveGain() {
     if (gainBusy) return;
@@ -431,6 +466,26 @@ export default function TrackTools({
 
       {open && (
         <div style={{ display: 'grid', gap: 12, padding: 12, border: '1px solid var(--border)', borderRadius: 12, background: 'var(--card)' }}>
+          {/* Stream re-probe */}
+          <section style={{ display: 'grid', gap: 6 }}>
+            <h4 style={h3}>{tr('trackToolsStreamProbe')}</h4>
+            <p style={{ ...muted, margin: 0 }}>{tr('trackToolsStreamProbeNote')}</p>
+            {writable && (
+              <div>
+                <button type="button" style={btnGhost} disabled={probeBusy} onClick={() => void reprobeStream()}>
+                  {probeBusy ? tr('loading') : tr('trackToolsStreamProbeRun')}
+                </button>
+              </div>
+            )}
+            {probeMsg && (
+              <span role="status" style={probeTone === 'bad' ? errNote : probeTone === 'warn' ? warnNote : okNote}>
+                {probeMsg}
+              </span>
+            )}
+            {probeAt && <span style={muted}>{tr('trackToolsStreamProbedAt', { time: dateTime(probeAt) })}</span>}
+            {probeError && <span role="alert" style={errNote}>{probeError}</span>}
+          </section>
+
           {/* Loudness / gain */}
           <section style={{ display: 'grid', gap: 6 }}>
             <h4 style={h3}>{tr('trackToolsLoudness')}</h4>

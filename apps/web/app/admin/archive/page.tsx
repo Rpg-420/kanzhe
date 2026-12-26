@@ -10,6 +10,7 @@ import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
+import { adminRequest } from '../admin-fetch';
 import {
   AdminGate, AdminLoading, AdminSection, Badge, EmptyState, btnGhost, input, muted, srOnly, table, td, th,
   statCard, statGrid, statValue,
@@ -41,8 +42,9 @@ const REQUEST_STATUSES = ['PENDING', 'DONE', 'FAILED'] as const;
 
 export default function AdminArchivePage() {
   const { t: tr, num, dateTime } = useLocale();
-  const { canRead } = useAdmin();
+  const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
   const allowed = canRead('config');
+  const writable = canWrite('downloads');
   const res = useResource<Gaps>(allowed ? '/admin/archive/gaps' : null);
   const [statusFilter, setStatusFilter] = useState('');
   const requestsPath = `/admin/archive/requests?limit=100${statusFilter ? `&status=${statusFilter}` : ''}`;
@@ -62,6 +64,33 @@ export default function AdminArchivePage() {
     if (status === 'FAILED') return 'bad';
     return undefined;
   };
+
+  async function retryRequest(id: string) {
+    if (busy) return;
+    setBusy(`req-retry-${id}`);
+    setMsg('');
+    const out = await adminRequest(`/admin/downloads/${encodeURIComponent(id)}/retry`, { method: 'POST' });
+    setBusy('');
+    setMsg(out.ok ? tr('archiveRequestRetried') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
+    if (out.ok) {
+      res.retry();
+      reqRes.retry();
+    }
+  }
+
+  async function deleteRequest(r: ArchiveRequestRow) {
+    if (busy) return;
+    if (!window.confirm(tr('archiveRequestDeleteConfirm', { title: r.title, artist: r.artist }))) return;
+    setBusy(`req-delete-${r.id}`);
+    setMsg('');
+    const out = await adminRequest(`/admin/downloads/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
+    setBusy('');
+    setMsg(out.ok ? tr('archiveRequestDeleted') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
+    if (out.ok) {
+      res.retry();
+      reqRes.retry();
+    }
+  }
 
   return (
     <AdminGate allow={allowed}>
@@ -160,7 +189,7 @@ export default function AdminArchivePage() {
                       <th scope="col" style={th}>{tr('archiveColUpdated')}</th>
                       <th scope="col" style={th}>{tr('archiveColFulfilled')}</th>
                       <th scope="col" style={th}>{tr('archiveColError')}</th>
-                      <th scope="col" style={th}></th>
+                      <th scope="col" style={th}><span style={srOnly}>{tr('colActions')}</span></th>
                     </tr></thead>
                     <tbody>
                       {requests.map((r) => (
@@ -175,11 +204,33 @@ export default function AdminArchivePage() {
                           <td style={td}>{r.fulfilledAt ? dateTime(r.fulfilledAt) : tr('dash')}</td>
                           <td style={{ ...td, direction: 'ltr', maxWidth: 220 }} dir="ltr">{r.error ?? tr('dash')}</td>
                           <td style={td}>
-                            {r.trackId && (
-                              <Link href={`/admin/tracks?q=${encodeURIComponent(r.title)}`} style={{ color: 'var(--accent)', fontSize: 12.5, fontWeight: 600 }}>
-                                {tr('archiveOpenTrack')}
-                              </Link>
-                            )}
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                              {r.trackId && (
+                                <Link href={`/admin/tracks?q=${encodeURIComponent(r.title)}`} style={{ color: 'var(--accent)', fontSize: 12.5, fontWeight: 600 }}>
+                                  {tr('archiveOpenTrack')}
+                                </Link>
+                              )}
+                              {writable && r.status !== 'DONE' && (
+                                <button
+                                  type="button"
+                                  style={btnGhost}
+                                  disabled={busy === `req-retry-${r.id}`}
+                                  onClick={() => void retryRequest(r.id)}
+                                >
+                                  {busy === `req-retry-${r.id}` ? '…' : tr('archiveRequestRetry')}
+                                </button>
+                              )}
+                              {writable && (
+                                <button
+                                  type="button"
+                                  style={{ ...btnGhost, color: 'var(--danger-fg)' }}
+                                  disabled={busy === `req-delete-${r.id}`}
+                                  onClick={() => void deleteRequest(r)}
+                                >
+                                  {tr('archiveRequestDelete')}
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
