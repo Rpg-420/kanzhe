@@ -197,7 +197,7 @@ function client(deps?: TelegramDeps): TelegramDb {
 }
 
 // ── command parsing (pure) ─────────────────────────────────────────────────
-export const TELEGRAM_COMMANDS = ['start', 'help', 'id', 'search', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
+export const TELEGRAM_COMMANDS = ['start', 'help', 'id', 'search', 'artist', 'new', 'random', 'app', 'support', 'site', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
 export type TelegramCommandName = (typeof TELEGRAM_COMMANDS)[number];
 
 export interface ParsedCommand {
@@ -495,6 +495,8 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     }
     const res = await linkUserChat(user.id, chatId);
     if (!res.ok) return reply.code(409).send({ error: res.reason });
+    // Tell the chat right away so the user sees the link worked.
+    void sendTelegramMessage(chatId, '✅ این چت به حساب کانژه شما متصل شد. از این پس کد بازیابی و اطلاع‌رسانی‌ها همین‌جا می‌آید. برای جدا کردن: /unlink', { parseMode: 'none' }).catch(() => false);
     return { ok: true, chatId };
   });
 
@@ -569,9 +571,35 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     return true;
   }
 
+  const escHtml = (v: string) => v.replace(/[<>&]/g, '');
+  const trackLink = (origin: string, t: { id: string; slug?: string | null }) => `${origin}/track/${encodeURIComponent(t.slug || t.id)}`;
+  const fmtTrackLine = (origin: string, i: number, t: { id: string; slug?: string | null; title: string; artistName: string }) =>
+    `${i + 1}. <b>${escHtml(t.title)}</b> — ${escHtml(t.artistName)}\n🔗 ${trackLink(origin, t)}`;
+  const randomKeyboard = (origin: string) => ({
+    inline_keyboard: [
+      [{ text: '🎲 یکی دیگه', callback_data: 'random:again' }],
+      [{ text: '🔎 وب‌سایت کانژه', url: origin }],
+    ],
+  });
+  async function sendRandomTrack(chatId: string | number, botToken: string, origin: string): Promise<void> {
+    const rows = await prisma.$queryRaw<Array<{ id: string; slug: string | null; title: string; artistName: string }>>`
+      SELECT id, slug, title, "artistName" FROM "Track" WHERE "hiddenFromPublic" = false ORDER BY random() LIMIT 1
+    `.catch(() => []);
+    const t = rows[0];
+    if (!t) {
+      await sendTelegramMessage(chatId, 'فعلاً آهنگی برای پیشنهاد نیست.', { token: botToken, parseMode: 'none' });
+      return;
+    }
+    await sendTelegramMessage(chatId, `🎲 <b>${escHtml(t.title)}</b>\n🎤 ${escHtml(t.artistName)}\n\n🎧 <a href="${trackLink(origin, t)}">پخش در رادیو کانژه</a>`, {
+      token: botToken,
+      replyMarkup: randomKeyboard(origin),
+    });
+  }
+
   async function handleTelegramUpdate(req: { body?: unknown }, botToken: string): Promise<unknown> {
     const update = (req.body ?? {}) as {
       inline_query?: { id?: string; query?: string };
+      callback_query?: { id?: string; data?: string; message?: { chat?: { id?: number | string } } };
       message?: { chat?: { id?: number | string }; text?: string };
     };
     const origin = (process.env.PUBLIC_ORIGIN || 'https://kanzhe.ir').replace(/\/$/, '');
@@ -618,6 +646,21 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
       return { ok: true };
     }
 
+    const cb = update.callback_query;
+    if (cb?.id) {
+      await fetch(`${telegramApiBase()}/bot${botToken}/answerCallbackQuery`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callback_query_id: cb.id }),
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => undefined);
+      const cbChat = cb.message?.chat?.id;
+      if (cbChat !== undefined && (cb.data === 'random' || cb.data === 'random:again')) {
+        await sendRandomTrack(cbChat, botToken, origin);
+      }
+      return { ok: true };
+    }
+
     const chatId = update.message?.chat?.id;
     const text = update.message?.text;
     const parsed = parseCommand(text);
@@ -625,13 +668,49 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
       let replyText = '';
       let keyboard: unknown;
       if (parsed.command === 'start') {
-        replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید! 🎧\n\n• در هر چت بنویسید: <code>@${(process.env.TELEGRAM_BOT_USERNAME || 'kanzhebot').replace(/^@/, '')} نام آهنگ</code>\n• یا همین‌جا: <code>/search نام آهنگ</code>\n• اتصال این چت به حساب سایت: <code>/linktoken</code> و سپس وارد کردن توکن در پروفایل\n• فراموشی رمز: در صفحه ورود «بازیابی رمز» را بزنید؛ کد همین‌جا می‌آید.\n• دستورها: /help\n\nورود به سایت: ${origin}`;
+        replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید! 🎧\n\n• در هر چت بنویسید: <code>@${(process.env.TELEGRAM_BOT_USERNAME || 'kanzhebot').replace(/^@/, '')} نام آهنگ</code>\n• یا همین‌جا: <code>/search نام آهنگ</code>\n• اتصال این چت به حساب سایت: <code>/linktoken</code> و سپس وارد کردن توکن در پروفایل\n• فراموشی رمز: در صفحه ورود «بازیابی رمز» را بزنید؛ کد همین‌جا می‌آید.\n• دریافت اپلیکیشن: /app — پشتیبانی: /support — تازه‌ها: /new — تصادفی: /random\n• دستورها: /help\n\nورود به سایت: ${origin}`;
         keyboard = mainKeyboard(origin);
       } else if (parsed.command === 'help') {
-        replyText = `<b>دستورهای ربات</b>\n/start — خوش‌آمد و دکمه‌ها\n/search &lt;نام آهنگ یا خواننده&gt; — جست‌وجو\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما`;
+        replyText = `<b>دستورهای ربات</b>\n/start — خوش‌آمد و دکمه‌ها\n/search &lt;نام آهنگ یا خواننده&gt; — جست‌وجو\n/artist &lt;نام خواننده&gt; — آهنگ‌های یک خواننده\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/app — دریافت اپلیکیشن\n/support — پشتیبانی\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما`;
         keyboard = mainKeyboard(origin);
       } else if (parsed.command === 'id') {
         replyText = `شناسه‌ی این چت: <code>${chatId}</code>`;
+      } else if (parsed.command === 'app') {
+        replyText = `<b>📱 اپلیکیشن کانژه</b>\nنسخه‌ی اندروید (APK) از این صفحه دانلود کنید:\n${origin}/downloads/\n\nدر iOS فعلاً از وب‌سایت (نسخه‌ی وب) استفاده کنید.`;
+        keyboard = { inline_keyboard: [[{ text: '⬇️ دانلود اپلیکیشن اندروید', url: `${origin}/downloads/` }], [{ text: '🔎 وب‌سایت کانژه', url: origin }]] };
+      } else if (parsed.command === 'support') {
+        replyText = `<b>🛠 پشتیبانی کانژه</b>\n📧 ایمیل: <a href="mailto:support@kanzhe.ir">support@kanzhe.ir</a>\n📝 ثبت درخواست: ${origin}/requests\n\nپیام‌ها معمولاً تا ۲۴ ساعت پاسخ داده می‌شوند.`;
+        keyboard = { inline_keyboard: [[{ text: '📝 ثبت درخواست', url: `${origin}/requests` }, { text: '📧 ایمیل پشتیبانی', url: 'mailto:support@kanzhe.ir' }]] };
+      } else if (parsed.command === 'site') {
+        replyText = `🔎 رادیو کانژه: ${origin}`;
+        keyboard = mainKeyboard(origin);
+      } else if (parsed.command === 'new') {
+        const fresh = await prisma.track.findMany({
+          where: { hiddenFromPublic: false },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+          select: { id: true, slug: true, title: true, artistName: true },
+        });
+        replyText = fresh.length > 0
+          ? `🆕 <b>تازه‌ترین آهنگ‌های کانژه</b>\n\n${fresh.map((t, i) => fmtTrackLine(origin, i, t)).join('\n\n')}`
+          : 'فعلاً آهنگی ثبت نشده است.';
+      } else if (parsed.command === 'random') {
+        await sendRandomTrack(chatId, botToken, origin);
+        return { ok: true };
+      } else if (parsed.command === 'artist') {
+        if (!parsed.args) {
+          replyText = 'نام خواننده را بعد از <code>/artist</code> بنویسید.';
+        } else {
+          const hits = await prisma.track.findMany({
+            where: { hiddenFromPublic: false, artistName: { contains: parsed.args, mode: 'insensitive' } },
+            take: 5,
+            orderBy: { createdAt: 'desc' },
+            select: { id: true, slug: true, title: true, artistName: true },
+          });
+          replyText = hits.length > 0
+            ? `🎤 <b>${escHtml(parsed.args)}</b>\n\n${hits.map((t, i) => fmtTrackLine(origin, i, t)).join('\n\n')}`
+            : `آهنگی از «${escHtml(parsed.args)}» پیدا نشد.`;
+        }
       } else if (parsed.command === 'linktoken') {
         // The token embeds this chat id and is redeemable only from an
         // authenticated website session; no chat id is trusted on its own.
@@ -675,6 +754,15 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     } else if (chatId !== undefined && typeof text === 'string' && text.trim().startsWith('/')) {
       // Unknown command: answer once instead of leaving the chat silent.
       await sendTelegramMessage(chatId, 'دستور ناشناخته است. برای دیدن دستورها /help را بزنید.', { token: botToken, parseMode: 'none' });
+    } else if (chatId !== undefined && typeof text === 'string' && text.trim()) {
+      // Plain text: treat it as a search shortcut instead of ignoring the user.
+      const q = text.trim().slice(0, 60);
+      const botUser = (process.env.TELEGRAM_BOT_USERNAME || 'kanzhebot').replace(/^@/, '');
+      await sendTelegramMessage(
+        chatId,
+        `برای جست‌وجو بنویسید:\n<code>/search ${escHtml(q)}</code>\n\nیا در هر چت: <code>@${botUser} ${escHtml(q)}</code>\n📱 /app · 🛠 /support · 📖 /help`,
+        { token: botToken },
+      );
     }
     return { ok: true };
   }

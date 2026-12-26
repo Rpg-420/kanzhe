@@ -85,6 +85,7 @@ export function registerBaleRoutes(app: FastifyInstance): void {
     }
     const chatId = String(parsed.chatId);
     await prisma.baleLink.upsert({ where: { chatId }, create: { chatId, userId: user.id }, update: { userId: user.id } });
+    void sendBaleMessage(chatId, '✅ این چت به حساب کانژه شما متصل شد. از این پس کد بازیابی و اطلاع‌رسانی‌ها همین‌جا می‌آید. برای جدا کردن: /unlink').catch(() => false);
     return { ok: true, chatId };
   });
 
@@ -112,13 +113,52 @@ export function registerBaleRoutes(app: FastifyInstance): void {
     const update = (req.body ?? {}) as { message?: { chat?: { id?: number | string }; text?: string } };
     const chatId = update.message?.chat?.id;
     const text = (update.message?.text ?? '').trim();
-    if (chatId === undefined || !text.startsWith('/')) return { ok: true };
-    const cmd = text.split(/\s+/)[0].replace(/@\S+$/, '').toLowerCase();
+    if (chatId === undefined || !text) return { ok: true };
+    const cmd = text.startsWith('/') ? text.split(/\s+/)[0].replace(/@\S+$/, '').toLowerCase() : '';
     let replyText = '';
     if (cmd === '/start') {
-      replyText = 'به ربات رسمی «رادیو کانژه» خوش آمدید! 🎧\n\n• برای اتصال این چت به حسابتان در کانژه، دستور /linktoken را بفرستید و توکن را در سایت (بخش پروفایل ← اتصال بله) وارد کنید.\n• /unlink — جدا کردن حساب\n• /id — شناسه‌ی این چت\n• /help — راهنما\n\nورود به سایت: https://kanzhe.ir';
+      replyText = 'به ربات رسمی «رادیو کانژه» خوش آمدید! 🎧\n\n• اتصال چت به حساب: /linktoken و سپس وارد کردن توکن در سایت (پروفایل ← اتصال بله)\n• تازه‌ها: /new — تصادفی: /random — خواننده: /artist <نام>\n• اپلیکیشن: /app — پشتیبانی: /support — وب‌سایت: /site\n• /unlink — جدا کردن حساب · /id — شناسه‌ی چت · /help — راهنما\n\nhttps://kanzhe.ir';
     } else if (cmd === '/help') {
-      replyText = 'دستورهای ربات:\n/start — خوش‌آمد\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما';
+      replyText = 'دستورهای ربات:\n/start — خوش‌آمد\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/artist <نام خواننده> — آهنگ‌های یک خواننده\n/app — دریافت اپلیکیشن\n/support — پشتیبانی\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما';
+    } else if (cmd === '/app') {
+      replyText = '📱 اپلیکیشن کانژه (اندروید):\nhttps://kanzhe.ir/downloads/\n\nدر iOS فعلاً از نسخه‌ی وب استفاده کنید: https://kanzhe.ir';
+    } else if (cmd === '/support') {
+      replyText = '🛠 پشتیبانی کانژه:\n📧 support@kanzhe.ir\n📝 ثبت درخواست: https://kanzhe.ir/requests\n\nپیام‌ها معمولاً تا ۲۴ ساعت پاسخ داده می‌شوند.';
+    } else if (cmd === '/site') {
+      replyText = '🔎 رادیو کانژه: https://kanzhe.ir';
+    } else if (cmd === '/new') {
+      const fresh = await prisma.track.findMany({
+        where: { hiddenFromPublic: false },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+        select: { id: true, slug: true, title: true, artistName: true },
+      }).catch(() => []);
+      replyText = fresh.length > 0
+        ? `🆕 تازه‌ترین آهنگ‌های کانژه:\n\n${fresh.map((t, i) => `${i + 1}. ${t.title} — ${t.artistName}\nhttps://kanzhe.ir/track/${encodeURIComponent(t.slug || t.id)}`).join('\n\n')}`
+        : 'فعلاً آهنگی ثبت نشده است.';
+    } else if (cmd === '/random') {
+      const rows = await prisma.$queryRaw<Array<{ id: string; slug: string | null; title: string; artistName: string }>>`
+        SELECT id, slug, title, "artistName" FROM "Track" WHERE "hiddenFromPublic" = false ORDER BY random() LIMIT 1
+      `.catch(() => []);
+      const t = rows[0];
+      replyText = t
+        ? `🎲 ${t.title}\n🎤 ${t.artistName}\n\n▶️ پخش: https://kanzhe.ir/track/${encodeURIComponent(t.slug || t.id)}`
+        : 'فعلاً آهنگی برای پیشنهاد نیست.';
+    } else if (cmd === '/artist') {
+      const name = text.split(/\s+/).slice(1).join(' ').trim();
+      if (!name) {
+        replyText = 'نام خواننده را بعد از /artist بنویسید.';
+      } else {
+        const hits = await prisma.track.findMany({
+          where: { hiddenFromPublic: false, artistName: { contains: name, mode: 'insensitive' } },
+          take: 5,
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, slug: true, title: true, artistName: true },
+        }).catch(() => []);
+        replyText = hits.length > 0
+          ? `🎤 ${name}:\n\n${hits.map((t, i) => `${i + 1}. ${t.title}\nhttps://kanzhe.ir/track/${encodeURIComponent(t.slug || t.id)}`).join('\n\n')}`
+          : `آهنگی از «${name}» پیدا نشد.`;
+      }
     } else if (cmd === '/linktoken') {
       try {
         const token2 = createChatLinkToken(String(chatId));
@@ -135,8 +175,10 @@ export function registerBaleRoutes(app: FastifyInstance): void {
       }
     } else if (cmd === '/id') {
       replyText = `شناسه‌ی این چت: ${chatId}`;
-    } else {
+    } else if (text.startsWith('/')) {
       replyText = 'دستور ناشناخته است. برای دیدن دستورها /help را بزنید.';
+    } else {
+      replyText = `برای جست‌وجو در وب‌سایت از این لینک استفاده کنید: https://kanzhe.ir/search?q=${encodeURIComponent(text.slice(0, 60))}\n\n📱 /app · 🛠 /support · 📖 /help`;
     }
     if (replyText) await sendBaleMessage(chatId, replyText, { token });
     return { ok: true };

@@ -12,6 +12,7 @@ import { generateSmartCatalogPlaylists } from './playlists-auto';
 import { why } from './lib';
 import { pushMonthlyRecaps } from './recap-push';
 import { runRetentionSweep, runSearchDigest } from './maintenance';
+import { postNextChannelTrack } from './channel-post';
 import { pruneOldKaraokeTakes } from './karaoke';
 
 /**
@@ -179,6 +180,12 @@ export function startScheduler(): () => void {
       if (digest.sent > 0) console.log(`[scheduler] sent ${digest.sent} weekly search digest(s)`);
     } catch (err) {
       onDigestFail.fail(err);
+    }
+    try {
+      const posted = await postNextChannelTrack();
+      if (posted.posted) console.log(`[scheduler] channel post: ${posted.track ?? ''}`);
+    } catch (err) {
+      console.warn('[scheduler] channel post failed:', err instanceof Error ? err.message : err);
     }
     if (Date.now() - lastPurgeAt >= PURGE_EVERY_MS) {
       try {
