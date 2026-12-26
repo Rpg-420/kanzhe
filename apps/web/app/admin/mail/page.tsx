@@ -137,12 +137,13 @@ export default function AdminMailPage() {
   const [folder, setFolder] = useState('INBOX');
   const [search, setSearch] = useState('');
   const [searchApplied, setSearchApplied] = useState('');
+  const [page, setPage] = useState(0);
   const [uid, setUid] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
 
   const list = useResource<{ folder: string; total: number; page: number; limit: number; items: MailItem[] }>(
-    allowed && tab === 'inbox' ? `/admin/mail/messages?folder=${encodeURIComponent(folder)}&page=0&search=${encodeURIComponent(searchApplied)}` : null
+    allowed && tab === 'inbox' ? `/admin/mail/messages?folder=${encodeURIComponent(folder)}&page=${page}&search=${encodeURIComponent(searchApplied)}` : null
   );
   const detail = useResource<MessageDetail>(allowed && tab === 'inbox' && uid !== null ? `/admin/mail/message?folder=${encodeURIComponent(folder)}&uid=${uid}` : null);
   const ticketKey = detail.data?.messageId ?? null;
@@ -437,7 +438,7 @@ export default function AdminMailPage() {
         <AdminSection title="صندوق نامه">
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
             {FOLDERS.map((f) => (
-              <button key={f.path} type="button" style={folder === f.path ? btn : btnGhost} onClick={() => { setFolder(f.path); setUid(null); }}>
+              <button key={f.path} type="button" style={folder === f.path ? btn : btnGhost} onClick={() => { setFolder(f.path); setUid(null); setPage(0); }}>
                 {f.label}
               </button>
             ))}
@@ -446,11 +447,11 @@ export default function AdminMailPage() {
               style={{ ...input, maxWidth: 220 }}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') { setSearchApplied(search.trim()); setUid(null); } }}
+              onKeyDown={(e) => { if (e.key === 'Enter') { setSearchApplied(search.trim()); setPage(0); setUid(null); } }}
               placeholder="جستجو در نامه‌ها…"
               aria-label="جستجوی ایمیل"
             />
-            <button type="button" style={btnGhost} onClick={() => { setSearchApplied(search.trim()); list.retry(); }}>جستجو</button>
+            <button type="button" style={btnGhost} onClick={() => { setSearchApplied(search.trim()); setPage(0); list.retry(); }}>جستجو</button>
             <button type="button" style={btnGhost} onClick={() => list.retry()}>به‌روزرسانی</button>
             <button type="button" style={btnGhost} onClick={() => { setShowCannedMgr((v) => !v); canned.retry(); }}>
               پاسخ‌های آماده
@@ -477,6 +478,13 @@ export default function AdminMailPage() {
           )}
           {feedback && <p style={{ ...muted, color: 'var(--accent)' }}>{feedback}</p>}
           <ResourceMessage status={list.status} error={list.error} retry={list.retry} />
+          {list.data && list.data.total > list.data.limit && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+              <button type="button" style={btnGhost} disabled={page === 0} onClick={() => { setPage((v) => Math.max(0, v - 1)); setUid(null); }}>صفحه قبل</button>
+              <span style={muted}>صفحه {page + 1} از {Math.max(1, Math.ceil(list.data.total / list.data.limit))}</span>
+              <button type="button" style={btnGhost} disabled={(page + 1) * list.data.limit >= list.data.total} onClick={() => { setPage((v) => v + 1); setUid(null); }}>صفحه بعد</button>
+            </div>
+          )}
           {list.data && (
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.4fr)', gap: 14 }}>
               <div style={{ maxHeight: 600, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 10 }}>
