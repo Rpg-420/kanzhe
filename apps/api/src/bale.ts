@@ -14,7 +14,7 @@ import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { createChatLinkToken, readChatLinkToken } from './telegram';
 
 export function baleApiBase(env: NodeJS.ProcessEnv = process.env): string {
-  return (env.BALE_API_BASE || 'https://api.bale.ai').trim().replace(/\/+$/, '');
+  return (env.BALE_API_BASE || 'https://tapi.bale.ai').trim().replace(/\/+$/, '');
 }
 
 export function baleBotToken(): string {
