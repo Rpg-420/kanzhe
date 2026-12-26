@@ -20,12 +20,25 @@ import { simpleParser } from 'mailparser';
 import nodemailer from 'nodemailer';
 import { prisma } from './db';
 import { requirePermission } from './acl';
-import { userFromRequest } from './auth';
 import { recordAudit } from './audit';
-import { getMailSettings, mailConfigured, sendMail } from './mail';
+import { getMailSettings, mailConfigured, renderMailTemplate, sendMail, TEMPLATE_DEFAULTS } from './mail';
 
 const WEB = () => (process.env.PUBLIC_ORIGIN || 'https://kanzhe.ir').replace(/\/+$/, '');
 const ALLOWED_SENDERS = ['noreply@kanzhe.ir', 'support@kanzhe.ir'] as const;
+const SENDER_NAMES: Record<string, string> = {
+  'support@kanzhe.ir': 'پشتیبانی کانژه',
+  'noreply@kanzhe.ir': 'کانژه',
+};
+
+/** Base senders + any extra `mail.senders` Config rows (comma separated, @kanzhe.ir only). */
+async function allowedSenders(): Promise<string[]> {
+  const row = await prisma.config.findUnique({ where: { key: 'mail.senders' } }).catch(() => null);
+  const extra = String(row?.value ?? '')
+    .split(',')
+    .map((v) => v.trim().toLowerCase())
+    .filter((v) => /^[a-z0-9._-]+@kanzhe\.ir$/.test(v));
+  return [...new Set<string>([...ALLOWED_SENDERS, ...extra])];
+}
 
 // ---------------------------------------------------------------------------
 // IMAP
@@ -149,6 +162,7 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
       mailbox: { address: imapSettings().user, ...(mailbox ?? { total: 0, unseen: 0 }), configured: Boolean(imapSettings().pass), error: mailboxError },
       audience: { users, verified, unverified: users - verified, optOut },
       campaigns: { total: campaigns, byStatus },
+      senders: await allowedSenders(),
     };
   });
 
@@ -204,13 +218,24 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
               from: from[0] ?? { name: '', address: '' },
               to: addrText(addrList(env?.to)),
               date: dateIso,
+              messageId: env?.messageId ?? null,
               seen: flags.has('\\Seen'),
               flagged: flags.has('\\Flagged'),
               size: msg.size ?? 0,
             });
           }
         }
-        return { folder, total: exists, page, limit, items: items.sort((a, b) => String(b.date).localeCompare(String(a.date))) };
+        items.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        const mids = items.map((it) => it.messageId).filter((m): m is string => typeof m === 'string' && m.length > 0);
+        if (mids.length > 0) {
+          const tickets = await prisma.mailTicket.findMany({ where: { messageId: { in: mids } }, select: { messageId: true, status: true, labels: true } }).catch(() => []);
+          const by = new Map(tickets.map((t) => [t.messageId, t]));
+          for (const it of items) {
+            const t = by.get(String(it.messageId ?? ''));
+            it.ticket = t ? { status: t.status, labels: t.labels } : null;
+          }
+        }
+        return { folder, total: exists, page, limit, items };
       });
       return out;
     } catch (err) {
@@ -308,11 +333,27 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
     const subject = String(b.subject ?? '').trim().slice(0, 300);
     const text = String(b.text ?? '');
     const html = b.html === undefined ? undefined : String(b.html ?? '');
-    const fromAddr = ALLOWED_SENDERS.includes(String(b.from ?? '') as (typeof ALLOWED_SENDERS)[number]) ? String(b.from) : 'support@kanzhe.ir';
-    const fromName = fromAddr === 'support@kanzhe.ir' ? 'پشتیبانی کانژه' : 'کانژه';
+    const senders = await allowedSenders();
+    const requested = String(b.from ?? '').toLowerCase();
+    const fromAddr = senders.includes(requested) ? requested : 'support@kanzhe.ir';
+    const fromName = SENDER_NAMES[fromAddr] ?? 'کانژه';
     if (!to || !to.includes('@')) return reply.code(400).send({ error: 'گیرنده معتبر لازم است' });
     if (!subject) return reply.code(400).send({ error: 'موضوع لازم است' });
     if (!text.trim() && !(html ?? '').trim()) return reply.code(400).send({ error: 'متن پیام خالی است' });
+    // Attachments arrive as base64 JSON (max ~10 MB decoded in total).
+    const attachments: Array<{ filename: string; content: Buffer; contentType?: string }> = [];
+    if (Array.isArray(b.attachments)) {
+      let total = 0;
+      for (const raw of b.attachments as Array<Record<string, unknown>>) {
+        const filename = String(raw?.filename ?? '').replace(/[\\/\r\n]/g, '_').slice(0, 120);
+        const contentBase64 = String(raw?.contentBase64 ?? '');
+        if (!filename || !contentBase64) continue;
+        const content = Buffer.from(contentBase64, 'base64');
+        total += content.length;
+        if (total > 10 * 1024 * 1024) return reply.code(413).send({ error: 'حجم پیوست‌ها بیش از ۱۰ مگابایت است' });
+        attachments.push({ filename, content, contentType: raw?.contentType ? String(raw.contentType) : undefined });
+      }
+    }
 
     try {
       const info = await sendMail({
@@ -324,6 +365,7 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
         replyTo: b.replyTo ? String(b.replyTo) : undefined,
         inReplyTo: b.inReplyTo ? String(b.inReplyTo) : undefined,
         references: b.references ? String(b.references) : undefined,
+        attachments: attachments.length > 0 ? attachments : undefined,
       });
       // Best-effort copy into the mailbox's Sent folder so the panel shows it.
       if (b.saveToSent !== false) {
@@ -344,7 +386,7 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
     const rows = await prisma.mailCampaign.findMany({
       orderBy: { createdAt: 'desc' },
       take: 50,
-      select: { id: true, name: true, subject: true, audience: true, status: true, totalCount: true, sentCount: true, failCount: true, createdAt: true, startedAt: true, finishedAt: true },
+      select: { id: true, name: true, subject: true, subjectB: true, audience: true, kind: true, delayDays: true, scheduledAt: true, track: true, status: true, totalCount: true, sentCount: true, failCount: true, createdAt: true, startedAt: true, finishedAt: true },
     });
     return { campaigns: rows };
   });
@@ -358,8 +400,17 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
     const bodyHtml = String(b.bodyHtml ?? '');
     const bodyText = String(b.bodyText ?? '');
     const audience = ['verified', 'all', 'unverified', 'active30'].includes(String(b.audience)) ? String(b.audience) : 'verified';
+    const kind = b.kind === 'welcome' ? 'welcome' : 'broadcast';
+    const delayDays = Number.isInteger(Number(b.delayDays)) && Number(b.delayDays) >= 0 ? Math.min(365, Number(b.delayDays)) : 0;
+    const subjectB = typeof b.subjectB === 'string' && b.subjectB.trim() ? b.subjectB.trim().slice(0, 300) : null;
+    const track = b.track !== false;
+    let scheduledAt: Date | null = null;
+    if (typeof b.scheduledAt === 'string' && b.scheduledAt) {
+      const d = new Date(b.scheduledAt);
+      if (!Number.isNaN(d.getTime())) scheduledAt = d;
+    }
     if (!name || !subject || !bodyHtml.trim()) return reply.code(400).send({ error: 'نام، موضوع و متن HTML لازم است' });
-    const c = await prisma.mailCampaign.create({ data: { name, subject, bodyHtml, bodyText, audience, createdBy: user.id } });
+    const c = await prisma.mailCampaign.create({ data: { name, subject, subjectB, bodyHtml, bodyText, audience, kind, delayDays, scheduledAt, track, createdBy: user.id } });
     return { campaign: { id: c.id } };
   });
 
@@ -368,11 +419,23 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const c = await prisma.mailCampaign.findUnique({ where: { id } });
     if (!c) return reply.code(404).send({ error: 'کمپین پیدا نشد' });
-    const [failed, sent] = await Promise.all([
+    const [failed, sent, opens, clicks, variants] = await Promise.all([
       prisma.mailCampaignRecipient.findMany({ where: { campaignId: id, status: 'failed' }, orderBy: { createdAt: 'desc' }, take: 20, select: { email: true, error: true, createdAt: true } }),
       prisma.mailCampaignRecipient.count({ where: { campaignId: id, status: 'sent' } }),
+      prisma.mailCampaignRecipient.count({ where: { campaignId: id, openedAt: { not: null } } }),
+      prisma.mailCampaignRecipient.count({ where: { campaignId: id, clickedAt: { not: null } } }),
+      prisma.mailCampaignRecipient.groupBy({ by: ['variant'], _count: { _all: true } }),
     ]);
-    return { campaign: c, recipients: { sent, failedSample: failed } };
+    // Per-variant open/click counts for the subject A/B test.
+    const ab = await Promise.all(
+      (['a', 'b'] as const).map(async (variant) => ({
+        variant,
+        total: variants.find((v) => v.variant === variant)?._count._all ?? 0,
+        opened: await prisma.mailCampaignRecipient.count({ where: { campaignId: id, variant, openedAt: { not: null } } }),
+        clicked: await prisma.mailCampaignRecipient.count({ where: { campaignId: id, variant, clickedAt: { not: null } } }),
+      }))
+    );
+    return { campaign: c, recipients: { sent, failedSample: failed, opens, clicks, ab } };
   });
 
   app.put('/api/v1/admin/mail/campaigns/:id', async (req, reply) => {
@@ -388,6 +451,15 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
     if (typeof b.bodyHtml === 'string') data.bodyHtml = b.bodyHtml;
     if (typeof b.bodyText === 'string') data.bodyText = b.bodyText;
     if (['verified', 'all', 'unverified', 'active30'].includes(String(b.audience))) data.audience = String(b.audience);
+    if (b.kind === 'welcome' || b.kind === 'broadcast') data.kind = b.kind;
+    if (b.delayDays !== undefined && Number.isInteger(Number(b.delayDays)) && Number(b.delayDays) >= 0) data.delayDays = Math.min(365, Number(b.delayDays));
+    if (typeof b.subjectB === 'string') data.subjectB = b.subjectB.trim() ? b.subjectB.trim().slice(0, 300) : null;
+    if (typeof b.track === 'boolean') data.track = b.track;
+    if (b.scheduledAt === null || b.scheduledAt === '') data.scheduledAt = null;
+    else if (typeof b.scheduledAt === 'string') {
+      const d = new Date(b.scheduledAt);
+      if (!Number.isNaN(d.getTime())) data.scheduledAt = d;
+    }
     const updated = await prisma.mailCampaign.update({ where: { id }, data });
     return { campaign: updated };
   });
@@ -425,25 +497,44 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const c = await prisma.mailCampaign.findUnique({ where: { id } });
     if (!c) return reply.code(404).send({ error: 'کمپین پیدا نشد' });
-    if (c.status === 'sending') return reply.code(400).send({ error: 'در حال ارسال است' });
+    if (c.status === 'sending' || c.status === 'scheduled') return reply.code(400).send({ error: 'در حال ارسال / زمان‌بندی‌شده است' });
     if (c.status === 'sent') return reply.code(400).send({ error: 'این کمپین قبلاً ارسال شده است' });
     if (!mailConfigured(await getMailSettings())) return reply.code(400).send({ error: 'SMTP تنظیم نشده است' });
 
+    // Welcome drip: nothing is sent now — the worker enrols verified users once
+    // their signup is `delayDays` old and delivers per tick.
+    if (c.kind === 'welcome') {
+      await prisma.mailCampaign.update({ where: { id }, data: { status: 'active', startedAt: new Date(), finishedAt: null } });
+      await recordAudit({ actorId: user.id, action: 'mail.campaign.activate', targetType: 'mailCampaign', targetId: id, meta: { kind: 'welcome', delayDays: c.delayDays } }).catch(() => undefined);
+      kickCampaignWorker();
+      return { ok: true, total: 0, mode: 'welcome' };
+    }
+
     const recipients = await audienceRecipients(c.audience);
     if (recipients.length === 0) return reply.code(400).send({ error: 'مخاطبی برای این گروه پیدا نشد' });
+    const hasAb = Boolean(c.subjectB && c.subjectB.trim());
+    const scheduled = c.scheduledAt && c.scheduledAt.getTime() > Date.now();
     await prisma.$transaction([
       prisma.mailCampaignRecipient.deleteMany({ where: { campaignId: id } }),
       prisma.mailCampaignRecipient.createMany({
-        data: recipients.map((r) => ({ campaignId: id, userId: r.id, email: r.email, name: r.displayName })),
+        data: recipients.map((r) => ({ campaignId: id, userId: r.id, email: r.email, name: r.displayName, variant: hasAb && Math.random() < 0.5 ? 'b' : 'a' })),
       }),
       prisma.mailCampaign.update({
         where: { id },
-        data: { status: 'sending', totalCount: recipients.length, sentCount: 0, failCount: 0, startedAt: new Date(), finishedAt: null },
+        data: {
+          status: scheduled ? 'scheduled' : 'sending',
+          totalCount: recipients.length,
+          sentCount: 0,
+          failCount: 0,
+          startedAt: scheduled ? null : new Date(),
+          finishedAt: null,
+        },
       }),
     ]);
-    await recordAudit({ actorId: user.id, action: 'mail.campaign.start', targetType: 'mailCampaign', targetId: id, meta: { total: recipients.length } }).catch(() => undefined);
-    kickCampaignWorker();
-    return { ok: true, total: recipients.length };
+    await recordAudit({ actorId: user.id, action: 'mail.campaign.start', targetType: 'mailCampaign', targetId: id, meta: { total: recipients.length, scheduled: scheduled ? c.scheduledAt?.toISOString() : null } }).catch(() => undefined);
+    if (!scheduled) kickCampaignWorker();
+    else if (!workerTimer) kickCampaignWorker();
+    return { ok: true, total: recipients.length, mode: scheduled ? 'scheduled' : 'sending' };
   });
 
   app.post('/api/v1/admin/mail/campaigns/:id/cancel', async (req, reply) => {
@@ -461,6 +552,249 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
     const audience = ['verified', 'all', 'unverified', 'active30'].includes(String(q.audience)) ? String(q.audience) : 'verified';
     const list = await audienceRecipients(audience);
     return { audience, count: list.length, sample: list.slice(0, 5).map((r) => ({ email: r.email, name: r.displayName })) };
+  });
+
+  // ---- tickets + notes + canned replies -----------------------------------
+  app.get('/api/v1/admin/mail/ticket', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const q = (req.query ?? {}) as { messageId?: string };
+    const messageId = String(q.messageId ?? '').trim();
+    if (!messageId) return reply.code(400).send({ error: 'messageId لازم است' });
+    const ticket = await prisma.mailTicket.findUnique({ where: { messageId }, include: { notes: { orderBy: { createdAt: 'asc' } } } }).catch(() => null);
+    return { ticket: ticket ? { ...ticket, notes: ticket.notes.map((n) => ({ id: n.id, body: n.body, authorId: n.authorId, createdAt: n.createdAt })) } : null };
+  });
+
+  /** Create or update the ticket for a message (status + labels). */
+  app.post('/api/v1/admin/mail/ticket', async (req, reply) => {
+    if (!(await requireAdmin(req, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const messageId = String(b.messageId ?? '').trim().slice(0, 400);
+    if (!messageId) return reply.code(400).send({ error: 'messageId لازم است' });
+    const status = ['open', 'pending', 'closed', 'spam'].includes(String(b.status)) ? String(b.status) : undefined;
+    const labels = Array.isArray(b.labels)
+      ? (b.labels as unknown[]).map((l) => String(l).trim().slice(0, 40)).filter(Boolean).slice(0, 10)
+      : undefined;
+    const subject = String(b.subject ?? '').trim().slice(0, 400);
+    const fromEmail = String(b.fromEmail ?? '').trim().slice(0, 320);
+    const fromName = b.fromName ? String(b.fromName).slice(0, 200) : null;
+    const existing = await prisma.mailTicket.findUnique({ where: { messageId } });
+    const ticket = existing
+      ? await prisma.mailTicket.update({ where: { messageId }, data: { ...(status ? { status } : {}), ...(labels ? { labels } : {}) } })
+      : await prisma.mailTicket.create({ data: { messageId, subject: subject || '(بدون موضوع)', fromEmail: fromEmail || 'unknown', fromName, status: status ?? 'open', labels: labels ?? [] } });
+    return { ticket: { id: ticket.id, messageId: ticket.messageId, status: ticket.status, labels: ticket.labels } };
+  });
+
+  app.post('/api/v1/admin/mail/ticket/note', async (req, reply) => {
+    const actor = await requireAdmin(req, 'write');
+    if (!actor) return reply.code(403).send({ error: 'unauthorized' });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const messageId = String(b.messageId ?? '').trim().slice(0, 400);
+    const body = String(b.body ?? '').trim().slice(0, 4000);
+    if (!messageId || !body) return reply.code(400).send({ error: 'messageId و متن یادداشت لازم است' });
+    let ticket = await prisma.mailTicket.findUnique({ where: { messageId } });
+    if (!ticket) {
+      ticket = await prisma.mailTicket.create({
+        data: { messageId, subject: String(b.subject ?? '(بدون موضوع)').slice(0, 400), fromEmail: String(b.fromEmail ?? 'unknown').slice(0, 320), fromName: b.fromName ? String(b.fromName).slice(0, 200) : null },
+      });
+    }
+    const note = await prisma.mailTicketNote.create({ data: { ticketId: ticket.id, authorId: actor.id, body } });
+    return { note: { id: note.id, body: note.body, authorId: note.authorId, createdAt: note.createdAt } };
+  });
+
+  app.get('/api/v1/admin/mail/canned', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const replies = await prisma.mailCannedReply.findMany({ orderBy: { title: 'asc' }, select: { id: true, title: true, body: true } });
+    return { replies };
+  });
+
+  app.post('/api/v1/admin/mail/canned', async (req, reply) => {
+    if (!(await requireAdmin(req, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const title = String(b.title ?? '').trim().slice(0, 120);
+    const body = String(b.body ?? '').trim().slice(0, 8000);
+    if (!title || !body) return reply.code(400).send({ error: 'عنوان و متن پاسخ لازم است' });
+    const created = await prisma.mailCannedReply.create({ data: { title, body } });
+    return { reply: { id: created.id, title: created.title, body: created.body } };
+  });
+
+  app.delete('/api/v1/admin/mail/canned/:id', async (req, reply) => {
+    if (!(await requireAdmin(req, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    await prisma.mailCannedReply.deleteMany({ where: { id } });
+    return { ok: true };
+  });
+
+  // ---- editable transactional templates ----------------------------------
+  app.get('/api/v1/admin/mail/templates', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const rows = await prisma.mailTemplate.findMany().catch(() => []);
+    const byKey = new Map(rows.map((r) => [r.key, r]));
+    const templates = Object.entries(TEMPLATE_DEFAULTS).map(([key, d]) => {
+      const row = byKey.get(key);
+      return {
+        key,
+        label: d.label,
+        customized: Boolean(row),
+        subject: row?.subject ?? d.subject,
+        bodyText: row?.bodyText ?? d.bodyText,
+        bodyHtml: row?.bodyHtml ?? d.bodyHtml,
+        defaultSubject: d.subject,
+        sampleVars: d.sampleVars,
+      };
+    });
+    return { templates };
+  });
+
+  app.put('/api/v1/admin/mail/templates/:key', async (req, reply) => {
+    if (!(await requireAdmin(req, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { key } = req.params as { key: string };
+    if (!TEMPLATE_DEFAULTS[key]) return reply.code(404).send({ error: 'قالب ناشناخته' });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const subject = String(b.subject ?? '').trim().slice(0, 300);
+    const bodyText = String(b.bodyText ?? '');
+    const bodyHtml = String(b.bodyHtml ?? '');
+    if (!subject || (!bodyText.trim() && !bodyHtml.trim())) return reply.code(400).send({ error: 'موضوع و متن لازم است' });
+    await prisma.mailTemplate.upsert({ where: { key }, create: { key, subject, bodyText, bodyHtml }, update: { subject, bodyText, bodyHtml } });
+    return { ok: true };
+  });
+
+  app.delete('/api/v1/admin/mail/templates/:key', async (req, reply) => {
+    if (!(await requireAdmin(req, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { key } = req.params as { key: string };
+    await prisma.mailTemplate.deleteMany({ where: { key } });
+    return { ok: true };
+  });
+
+  app.post('/api/v1/admin/mail/templates/:key/test', async (req, reply) => {
+    const user = await requireAdmin(req, 'write');
+    if (!user) return reply.code(403).send({ error: 'unauthorized' });
+    const { key } = req.params as { key: string };
+    const def = TEMPLATE_DEFAULTS[key];
+    if (!def) return reply.code(404).send({ error: 'قالب ناشناخته' });
+    const b = (req.body ?? {}) as { to?: unknown };
+    const to = typeof b.to === 'string' && b.to.includes('@') ? b.to.trim() : user.email;
+    try {
+      const row = await prisma.mailTemplate.findUnique({ where: { key } });
+      const render = (t: string) => t.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => String(def.sampleVars[k] ?? ''));
+      const subject = render(row?.subject ?? def.subject);
+      const text = render(row?.bodyText ?? def.bodyText);
+      const html = render(row?.bodyHtml ?? def.bodyHtml);
+      const r = await sendMail({ to, subject: `[تست] ${subject}`, text, html, from: 'کانژه <noreply@kanzhe.ir>' });
+      return { ok: true, to, messageId: r.messageId };
+    } catch (err) {
+      return reply.code(502).send({ error: `ارسال ناموفق: ${(err as Error)?.message ?? 'unknown'}`.slice(0, 240) });
+    }
+  });
+
+  // ---- deliverability health (DNS via DoH) + bounces ---------------------
+  app.get('/api/v1/admin/mail/health', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const dns = async (name: string, type: string): Promise<string[]> => {
+      try {
+        const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`, { signal: AbortSignal.timeout(6000) });
+        const json = (await res.json()) as { Answer?: Array<{ data?: string }> };
+        return (json.Answer ?? []).map((a) => String(a.data ?? '')).filter(Boolean);
+      } catch {
+        return [];
+      }
+    };
+    const [mx, spfTxt, dkimTxt, dmarcTxt, ptr] = await Promise.all([
+      dns('kanzhe.ir', 'MX'),
+      dns('kanzhe.ir', 'TXT'),
+      dns('mail._domainkey.kanzhe.ir', 'TXT'),
+      dns('_dmarc.kanzhe.ir', 'TXT'),
+      dns('85.152.151.193.in-addr.arpa', 'PTR'),
+    ]);
+    const spf = spfTxt.find((t) => t.includes('v=spf1')) ?? '';
+    const dkim = dkimTxt.map((t) => t.replace(/"\s*"/g, '')).join('');
+    const dmarc = dmarcTxt.find((t) => t.includes('v=DMARC1')) ?? '';
+    const checks = [
+      { key: 'mx', label: 'رکورد MX', ok: mx.some((m) => m.toLowerCase().includes('mail.kanzhe.ir')), detail: mx.join(' | ') || 'یافت نشد' },
+      { key: 'spf', label: 'SPF', ok: /v=spf1\b/.test(spf), detail: spf || 'یافت نشد' },
+      { key: 'dkim', label: 'DKIM (mail._domainkey)', ok: dkim.includes('v=DKIM1') && /p=[A-Za-z0-9+/=]{60,}/.test(dkim), detail: dkim ? `${dkim.slice(0, 60)}… (${dkim.length} کاراکتر)` : 'یافت نشد' },
+      { key: 'dmarc', label: 'DMARC', ok: /v=DMARC1/.test(dmarc), detail: dmarc || 'یافت نشد' },
+      { key: 'ptr', label: 'PTR (معکوس IP)', ok: ptr.some((p) => p.toLowerCase().includes('mail.kanzhe.ir')), detail: ptr.join(' | ') || 'یافت نشد' },
+    ];
+    const [optOut, bounces] = await Promise.all([
+      prisma.emailOptOut.count().catch(() => 0),
+      prisma.emailOptOut.count({ where: { reason: { contains: 'bounce' } } }).catch(() => 0),
+    ]);
+    const mail = await getMailSettings();
+    return { checks, suppression: { total: optOut, bounces }, smtp: { host: mail.host, port: mail.port, user: mail.user, configured: mailConfigured(mail) } };
+  });
+
+  /** Scan the support inbox for bounces (MAILER-DAEMON) and suppress the failed addresses. */
+  app.post('/api/v1/admin/mail/health/bounce-scan', async (req, reply) => {
+    if (!(await requireAdmin(req, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    try {
+      const out = await withImap(async (c) => {
+        await c.mailboxOpen('INBOX');
+        const uids = (await c.search({ from: 'mailer-daemon' }, { uid: true })) as number[];
+        const recent = uids.slice(-30);
+        if (recent.length === 0) return { scanned: 0, suppressed: [] as string[] };
+        const suppressed: string[] = [];
+        for await (const msg of c.fetch(recent.join(','), { source: true }, { uid: true })) {
+          if (!msg.source) continue;
+          const parsed = await simpleParser(msg.source);
+          const text = parsed.text ?? '';
+          const found = new Set<string>();
+          for (const m of text.matchAll(/(?:Final-Recipient:\s*rfc822;\s*|X-Failed-Recipients:\s*|^\s*To:\s*|for <)([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/gim)) {
+            found.add(m[1].toLowerCase());
+          }
+          // Also catch plain "user@domain: ... 550" style lines.
+          for (const m of text.matchAll(/([\w.+-]+@[\w-]+(?:\.[\w-]+)+)[:\s].{0,80}(?:550|551|552|553|554|user unknown|does not exist|mailbox full|no such user)/gi)) {
+            found.add(m[1].toLowerCase());
+          }
+          for (const email of found) {
+            if (email.endsWith('@kanzhe.ir')) continue;
+            await prisma.emailOptOut.upsert({ where: { email }, create: { email, reason: 'bounce' }, update: { reason: 'bounce' } }).catch(() => undefined);
+            suppressed.push(email);
+          }
+        }
+        return { scanned: recent.length, suppressed: [...new Set(suppressed)] };
+      });
+      return out;
+    } catch (err) {
+      return reply.code(502).send({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/v1/admin/mail/suppression', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const rows = await prisma.emailOptOut.findMany({ orderBy: { createdAt: 'desc' }, take: 200, select: { email: true, reason: true, createdAt: true } });
+    return { rows };
+  });
+
+  app.delete('/api/v1/admin/mail/suppression', async (req, reply) => {
+    if (!(await requireAdmin(req, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const b = (req.body ?? {}) as { email?: unknown };
+    const email = String(b.email ?? '').trim().toLowerCase();
+    if (!email) return reply.code(400).send({ error: 'ایمیل لازم است' });
+    await prisma.emailOptOut.deleteMany({ where: { email } });
+    return { ok: true };
+  });
+
+  // ---- public open/click tracking (no auth; the token is the recipient id) --
+  const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+  app.get('/api/v1/mail/open', async (req, reply) => {
+    const t = String(((req.query ?? {}) as { t?: string }).t ?? '');
+    if (/^[0-9a-f-]{36}$/i.test(t)) {
+      await prisma.mailCampaignRecipient.updateMany({ where: { id: t }, data: { openCount: { increment: 1 } } }).catch(() => undefined);
+      await prisma.mailCampaignRecipient.updateMany({ where: { id: t, openedAt: null }, data: { openedAt: new Date() } }).catch(() => undefined);
+    }
+    return reply.type('image/gif').header('Cache-Control', 'no-store, max-age=0').send(GIF);
+  });
+
+  app.get('/api/v1/mail/click', async (req, reply) => {
+    const q = (req.query ?? {}) as { t?: string; u?: string };
+    const t = String(q.t ?? '');
+    const u = String(q.u ?? '');
+    if (/^[0-9a-f-]{36}$/i.test(t)) {
+      await prisma.mailCampaignRecipient.updateMany({ where: { id: t }, data: { clickCount: { increment: 1 } } }).catch(() => undefined);
+      await prisma.mailCampaignRecipient.updateMany({ where: { id: t, clickedAt: null }, data: { clickedAt: new Date(), openedAt: new Date() } }).catch(() => undefined);
+    }
+    const target = /^https?:\/\//i.test(u) ? u : WEB();
+    return reply.code(302).header('Location', target).send('');
   });
 
   // ---- public one-click unsubscribe --------------------------------------
@@ -573,18 +907,40 @@ function wrapCampaignHtml(html: string): string {
 interface CampaignRow {
   id: string;
   subject: string;
+  subjectB?: string | null;
   bodyHtml: string;
   bodyText: string;
+  track?: boolean;
 }
 
-async function deliverCampaignMail(c: CampaignRow, r: { email: string; name?: string | null }): Promise<{ messageId: string }> {
+/** Rewrite http(s) links through /api/v1/mail/click and append the open pixel. */
+function applyTracking(html: string, recipientId: string): string {
+  const base = WEB();
+  const withLinks = html.replace(/href=("|')(https?:\/\/[^"']+)\1/gi, (m, q, url: string) => {
+    if (url.includes('/api/v1/mail/')) return m;
+    return `href=${q}${base}/api/v1/mail/click?t=${recipientId}&u=${encodeURIComponent(url)}${q}`;
+  });
+  const pixel = `<img src="${base}/api/v1/mail/open?t=${recipientId}" width="1" height="1" alt="" style="display:none;border:0" />`;
+  return /<\/body>/i.test(withLinks) ? withLinks.replace(/<\/body>/i, `${pixel}</body>`) : `${withLinks}${pixel}`;
+}
+
+async function deliverCampaignMail(
+  c: CampaignRow,
+  r: { id?: string; email: string; name?: string | null; variant?: string }
+): Promise<{ messageId: string }> {
   const unsubUrl = `${WEB()}/api/v1/mail/unsubscribe?t=${encodeURIComponent(unsubToken(r.email))}`;
-  const body = campaignBody(c, r, unsubUrl);
+  const subjectRow = {
+    ...c,
+    subject: r.variant === 'b' && c.subjectB && c.subjectB.trim() ? c.subjectB : c.subject,
+  };
+  const body = campaignBody(subjectRow, r, unsubUrl);
+  let html = wrapCampaignHtml(body.html);
+  if (c.track && r.id) html = applyTracking(html, r.id);
   return sendMail({
     to: r.email,
     subject: body.subject,
     text: body.text,
-    html: wrapCampaignHtml(body.html),
+    html,
     from: `کانژه <noreply@kanzhe.ir>`,
     headers: {
       'List-Unsubscribe': `<${unsubUrl}>`,
@@ -648,6 +1004,30 @@ async function processCampaignBatch(): Promise<void> {
   workerBusy = true;
   try {
     const perTick = Math.max(1, Math.ceil(campaignRatePerMin() / 12));
+    const now = new Date();
+    // 1) scheduled broadcasts that came due
+    await prisma.mailCampaign.updateMany({ where: { status: 'scheduled', scheduledAt: { lte: now } }, data: { status: 'sending', startedAt: now } }).catch(() => undefined);
+    // 2) welcome drips: enrol verified users whose signup is `delayDays` old
+    const welcomes = await prisma.mailCampaign.findMany({ where: { kind: 'welcome', status: 'active' }, take: 3 });
+    for (const w of welcomes) {
+      const cutoff = new Date(now.getTime() - w.delayDays * 24 * 3600 * 1000);
+      const optOuts = (await prisma.emailOptOut.findMany({ select: { email: true } })).map((o) => o.email);
+      const already = new Set((await prisma.mailCampaignRecipient.findMany({ where: { campaignId: w.id }, select: { email: true } })).map((r) => r.email));
+      const users = await prisma.user.findMany({
+        where: { createdAt: { lte: cutoff }, emailVerifiedAt: { not: null }, ...(optOuts.length > 0 ? { email: { notIn: optOuts } } : {}) },
+        select: { id: true, email: true, displayName: true },
+        orderBy: { createdAt: 'asc' },
+        take: 400,
+      });
+      const fresh = users.filter((u) => !already.has(u.email)).slice(0, perTick);
+      if (fresh.length > 0) {
+        await prisma.mailCampaignRecipient.createMany({
+          data: fresh.map((u) => ({ campaignId: w.id, userId: u.id, email: u.email, name: u.displayName, variant: w.subjectB && Math.random() < 0.5 ? 'b' : 'a' })),
+          skipDuplicates: true,
+        });
+        await prisma.mailCampaign.update({ where: { id: w.id }, data: { status: 'sending', totalCount: { increment: fresh.length }, startedAt: w.startedAt ?? now } });
+      }
+    }
     const campaign = await prisma.mailCampaign.findFirst({ where: { status: 'sending' }, orderBy: { startedAt: 'asc' } });
     if (!campaign) return;
     const pending = await prisma.mailCampaignRecipient.findMany({
@@ -656,12 +1036,13 @@ async function processCampaignBatch(): Promise<void> {
       orderBy: { createdAt: 'asc' },
     });
     if (pending.length === 0) {
-      await prisma.mailCampaign.update({ where: { id: campaign.id }, data: { status: 'sent', finishedAt: new Date() } });
+      const doneData = campaign.kind === 'welcome' ? { status: 'active', finishedAt: new Date() } : { status: 'sent', finishedAt: new Date() };
+      await prisma.mailCampaign.update({ where: { id: campaign.id }, data: doneData });
       return;
     }
     for (const r of pending) {
       try {
-        await deliverCampaignMail(campaign, { email: r.email, name: r.name });
+        await deliverCampaignMail(campaign, { id: r.id, email: r.email, name: r.name, variant: r.variant });
         await prisma.mailCampaignRecipient.update({ where: { id: r.id }, data: { status: 'sent', sentAt: new Date() } });
         await prisma.mailCampaign.update({ where: { id: campaign.id }, data: { sentCount: { increment: 1 } } });
       } catch (err) {
@@ -671,7 +1052,8 @@ async function processCampaignBatch(): Promise<void> {
     }
     const remaining = await prisma.mailCampaignRecipient.count({ where: { campaignId: campaign.id, status: 'pending' } });
     if (remaining === 0) {
-      await prisma.mailCampaign.update({ where: { id: campaign.id }, data: { status: 'sent', finishedAt: new Date() } });
+      const doneData = campaign.kind === 'welcome' ? { status: 'active', finishedAt: new Date() } : { status: 'sent', finishedAt: new Date() };
+      await prisma.mailCampaign.update({ where: { id: campaign.id }, data: doneData });
     }
   } finally {
     workerBusy = false;
@@ -681,8 +1063,4 @@ async function processCampaignBatch(): Promise<void> {
 /** Called from server.ts after routes are registered. */
 export function startCampaignWorker(): void {
   kickCampaignWorker();
-}
-
-export async function mailPanelActor(req: { headers: Record<string, string | string[] | undefined> }): Promise<string | null> {
-  return (await userFromRequest(req))?.id ?? null;
 }

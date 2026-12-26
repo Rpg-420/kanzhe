@@ -1138,21 +1138,29 @@ model PhoneOtp {
 /// Bulk-email campaign from /admin/mail (mail-admin.ts). Recipients are
 /// snapshotted when the campaign starts so later signups don't change it.
 model MailCampaign {
-  id         String                  @id @default(uuid())
-  name       String
-  subject    String
-  bodyHtml   String
-  bodyText   String                  @default("")
-  audience   String                  @default("verified")
-  status     String                  @default("draft") // draft | sending | sent | cancelled | failed
-  totalCount Int                     @default(0)
-  sentCount  Int                     @default(0)
-  failCount  Int                     @default(0)
-  createdBy  String?
-  createdAt  DateTime                @default(now())
-  startedAt  DateTime?
-  finishedAt DateTime?
-  recipients MailCampaignRecipient[]
+  id          String                  @id @default(uuid())
+  name        String
+  subject     String
+  /// Optional B subject for an A/B test; half the recipients get it.
+  subjectB    String?
+  bodyHtml    String
+  bodyText    String                  @default("")
+  audience    String                  @default("verified")
+  /// broadcast (manual/scheduled) | welcome (drip: delayDays after signup)
+  kind        String                  @default("broadcast")
+  delayDays   Int                     @default(0)
+  scheduledAt DateTime?
+  /// Rewrite links + add the open pixel (per-recipient tracking).
+  track       Boolean                 @default(true)
+  status      String                  @default("draft") // draft | scheduled | sending | sent | active | cancelled | failed
+  totalCount  Int                     @default(0)
+  sentCount   Int                     @default(0)
+  failCount   Int                     @default(0)
+  createdBy   String?
+  createdAt   DateTime                @default(now())
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  recipients  MailCampaignRecipient[]
 
   @@index([status])
 }
@@ -1164,9 +1172,15 @@ model MailCampaignRecipient {
   userId     String?
   email      String
   name       String?
+  /// A/B subject variant assigned at snapshot time.
+  variant    String       @default("a")
   status     String       @default("pending") // pending | sent | failed | skipped
   error      String?
   sentAt     DateTime?
+  openedAt   DateTime?
+  openCount  Int          @default(0)
+  clickedAt  DateTime?
+  clickCount Int          @default(0)
   createdAt  DateTime     @default(now())
 
   @@unique([campaignId, email])
@@ -1226,4 +1240,51 @@ model SmsOptOut {
   phone     String   @id
   reason    String?
   createdAt DateTime @default(now())
+}
+
+/// Support inbox ticket state keyed by the message's Message-ID header, so it
+/// survives IMAP UID changes. Notes are internal (never emailed).
+model MailTicket {
+  id        String           @id @default(uuid())
+  messageId String           @unique
+  subject   String
+  fromEmail String
+  fromName  String?
+  status    String           @default("open") // open | pending | closed | spam
+  labels    String[]         @default([])
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  notes     MailTicketNote[]
+
+  @@index([status])
+}
+
+model MailTicketNote {
+  id        String     @id @default(uuid())
+  ticketId  String
+  ticket    MailTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorId  String?
+  body      String
+  createdAt DateTime   @default(now())
+
+  @@index([ticketId])
+}
+
+/// Canned replies offered in the compose box (mail panel).
+model MailCannedReply {
+  id        String   @id @default(uuid())
+  title     String
+  body      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Admin-editable override for a transactional mail template
+/// (verify_email, reset_code). Rendered with {{var}} substitution.
+model MailTemplate {
+  key       String   @id
+  subject   String
+  bodyText  String
+  bodyHtml  String
+  updatedAt DateTime @updatedAt
 }

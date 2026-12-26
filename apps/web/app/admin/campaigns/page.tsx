@@ -107,6 +107,9 @@ interface CampaignDetail {
   recipients: {
     sent: number;
     skipped?: number;
+    opens?: number;
+    clicks?: number;
+    ab?: Array<{ variant: string; total: number; opened: number; clicked: number }>;
     failedSample: Array<{ target?: string | null; email?: string | null; name?: string | null; error?: string | null; createdAt: string }>;
   };
 }
@@ -141,6 +144,11 @@ export default function CampaignsPage() {
   const [subject, setSubject] = useState('');
   const [bodyHtml, setBodyHtml] = useState('');
   const [audience, setAudience] = useState(firstAudience('sms'));
+  // Email extras: A/B subject, scheduling and the welcome drip.
+  const [subjectB, setSubjectB] = useState('');
+  const [scheduledAt, setScheduledAt] = useState('');
+  const [kind, setKind] = useState<'broadcast' | 'welcome'>('broadcast');
+  const [delayDays, setDelayDays] = useState('0');
 
   // Test + opt-outs
   const [testTarget, setTestTarget] = useState('');
@@ -209,7 +217,16 @@ export default function CampaignsPage() {
     const out = tab === 'email'
       ? await adminRequest<{ campaign?: { id: string } }>('/admin/mail/campaigns', {
           method: 'POST',
-          body: { name, subject, bodyHtml, audience },
+          body: {
+            name,
+            subject,
+            bodyHtml,
+            audience,
+            kind,
+            delayDays: kind === 'welcome' ? Number(delayDays) || 0 : 0,
+            scheduledAt: kind === 'broadcast' && scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
+            subjectB: subjectB.trim() || undefined,
+          },
         })
       : await adminRequest<{ campaign?: { id: string } }>('/admin/broadcasts', {
           method: 'POST',
@@ -225,6 +242,10 @@ export default function CampaignsPage() {
     setBody('');
     setSubject('');
     setBodyHtml('');
+    setSubjectB('');
+    setScheduledAt('');
+    setKind('broadcast');
+    setDelayDays('0');
     refreshAll();
   }
 
@@ -477,6 +498,35 @@ export default function CampaignsPage() {
             </label>
           )}
 
+          {tab === 'email' && (
+            <>
+              <div className="adm-form-row">
+                <label className="adm-field">
+                  <span style={muted}>نوع ارسال</span>
+                  <select style={input} value={kind} onChange={(e) => setKind(e.target.value === 'welcome' ? 'welcome' : 'broadcast')} disabled={!writable}>
+                    <option value="broadcast">گروهی — فوری یا زمان‌بندی‌شده</option>
+                    <option value="welcome">خوش‌آمد خودکار پس از ثبت‌نام</option>
+                  </select>
+                </label>
+                {kind === 'welcome' ? (
+                  <label className="adm-field">
+                    <span style={muted}>تاخیر پس از ثبت‌نام (روز)</span>
+                    <input dir="ltr" type="number" min={0} max={365} style={input} value={delayDays} onChange={(e) => setDelayDays(e.target.value)} disabled={!writable} />
+                  </label>
+                ) : (
+                  <label className="adm-field">
+                    <span style={muted}>زمان ارسال (خالی = فوری)</span>
+                    <input dir="ltr" type="datetime-local" style={input} value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} disabled={!writable} />
+                  </label>
+                )}
+              </div>
+              <label className="adm-field">
+                <span style={muted}>موضوع جایگزین برای تست A/B (اختیاری — نیمی از گیرندگان این را می‌بینند)</span>
+                <input style={input} value={subjectB} onChange={(e) => setSubjectB(e.target.value)} maxLength={300} disabled={!writable} />
+              </label>
+            </>
+          )}
+
           <div className="adm-inline">
             <span style={muted}>
               {audiencePreview.status === 'loading'
@@ -564,7 +614,16 @@ export default function CampaignsPage() {
                   {' · '}
                   {tr('campaignsFailed')}: {num(d.campaign.failCount)}
                   {typeof d.recipients.skipped === 'number' ? ` · ${tr('campaignsSkipped')}: ${num(d.recipients.skipped)}` : ''}
+                  {typeof d.recipients.opens === 'number' ? ` · بازشده: ${num(d.recipients.opens)}` : ''}
+                  {typeof d.recipients.clicks === 'number' ? ` · کلیک: ${num(d.recipients.clicks)}` : ''}
                 </p>
+                {d.recipients.ab && d.recipients.ab.some((v) => v.total > 0) && (
+                  <p style={muted}>
+                    تست A/B — نسخه A: {num(d.recipients.ab[0]?.opened ?? 0)}/{num(d.recipients.ab[0]?.total ?? 0)} بازشده
+                    {' · '}
+                    نسخه B: {num(d.recipients.ab[1]?.opened ?? 0)}/{num(d.recipients.ab[1]?.total ?? 0)} بازشده
+                  </p>
+                )}
                 {d.campaign.body && (
                   <p style={{ whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.9, margin: '10px 0', padding: 12, border: '1px solid var(--border)', borderRadius: 10 }}>
                     {d.campaign.body}

@@ -23,7 +23,7 @@ import { prisma } from './db';
 import { hashPassword } from './auth';
 import { recordAudit } from './audit';
 import { resolveBotToken, sendTelegramMessage } from './telegram';
-import { getMailSettings, mailConfigured, resetCodeMail, sendMail } from './mail';
+import { getMailSettings, mailConfigured, renderMailTemplate, resetCodeMail, sendMail } from './mail';
 
 /** How long a delivered code stays valid. */
 export const RESET_CODE_TTL_MS = 15 * 60 * 1000;
@@ -165,7 +165,9 @@ export async function registerPasswordResetRoutes(app: FastifyInstance) {
           }
           if (mailReady) {
             try {
-              await sendMail({ to: user.email, ...resetCodeMail(code, Math.round(RESET_CODE_TTL_MS / 60000)) });
+              const minutes = Math.round(RESET_CODE_TTL_MS / 60000);
+              const msg = await renderMailTemplate('reset_code', { code, minutes, email: user.email }, resetCodeMail(code, minutes));
+              await sendMail({ to: user.email, ...msg });
               delivered = true;
             } catch (err) {
               console.warn('[password-reset] email delivery failed:', (err as Error)?.message ?? err);

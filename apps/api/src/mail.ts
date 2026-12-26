@@ -119,6 +119,7 @@ export interface OutgoingMail {
   inReplyTo?: string;
   references?: string;
   headers?: Record<string, string>;
+  attachments?: Array<{ filename: string; content: Buffer | string; contentType?: string }>;
 }
 
 export async function sendMail(msg: OutgoingMail): Promise<{ messageId: string }> {
@@ -164,6 +165,51 @@ export function resetCodeMail(code: string, minutes: number): { subject: string;
 }
 
 // ---------------------------------------------------------------------------
+// Editable templates (MailTemplate rows override the built-in defaults)
+// ---------------------------------------------------------------------------
+
+export interface MailTemplateVars {
+  [key: string]: string | number | undefined;
+}
+
+/** Defaults shown in the admin editor and used when no override row exists. */
+export const TEMPLATE_DEFAULTS: Record<string, { label: string; subject: string; bodyText: string; bodyHtml: string; sampleVars: MailTemplateVars }> = {
+  verify_email: {
+    label: 'تایید ایمیل حساب',
+    subject: verificationMail('{{link}}').subject,
+    bodyText: verificationMail('{{link}}').text,
+    bodyHtml: verificationMail('{{link}}').html,
+    sampleVars: { link: 'https://kanzhe.ir/verify-email?token=نمونه', email: 'user@example.com' },
+  },
+  reset_code: {
+    label: 'کد بازیابی رمز',
+    subject: resetCodeMail('12345678', 15).subject,
+    bodyText: resetCodeMail('12345678', 15).text,
+    bodyHtml: resetCodeMail('12345678', 15).html,
+    sampleVars: { code: '12345678', minutes: 15, email: 'user@example.com' },
+  },
+};
+
+function fillVars(template: string, vars: MailTemplateVars): string {
+  return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => String(vars[k] ?? ''));
+}
+
+/** Render an override row, or the fallback when the admin never customised it. */
+export async function renderMailTemplate(
+  key: string,
+  vars: MailTemplateVars,
+  fallback: { subject: string; text: string; html: string }
+): Promise<{ subject: string; text: string; html: string }> {
+  const row = await prisma.mailTemplate.findUnique({ where: { key } }).catch(() => null);
+  if (!row) return fallback;
+  return {
+    subject: fillVars(row.subject, vars),
+    text: fillVars(row.bodyText, vars),
+    html: fillVars(row.bodyHtml, vars),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Email verification tokens
 // ---------------------------------------------------------------------------
 
@@ -186,7 +232,8 @@ export async function issueVerificationEmail(userId: string, email: string, webB
   ]);
   const link = `${webBase.replace(/\/$/, '')}/verify-email?token=${raw}`;
   try {
-    await sendMail({ to: email, ...verificationMail(link) });
+    const msg = await renderMailTemplate('verify_email', { link, email }, verificationMail(link));
+    await sendMail({ to: email, ...msg });
     return { sent: true };
   } catch (err) {
     console.warn('[mail] verification send failed:', (err as Error)?.message ?? err);
