@@ -8,6 +8,7 @@ import { currentRetentionWindows, retentionCutoff, type RetentionTargetKey } fro
 import { metric } from './observability';
 import { normalizeFa } from './lib/search-core';
 import { adminBotToken, telegramApiBase } from './telegram';
+import { sendBaleMessage } from './bale';
 
 const DIGEST_FLAG = 'searchDigestEnabled';
 const DIGEST_KEY = 'search.digest.latest';
@@ -127,6 +128,20 @@ export async function runSearchDigest(now = new Date()): Promise<{ sent: number;
         });
         if (res.ok) sent += 1;
       } catch { /* one dead chat must not stop the sweep */ }
+    }
+    // Bale ops chats (admin bot): BALE_ALERT_CHAT_ID + superadmin Bale links.
+    const baleAdmin = (process.env.BALE_ADMIN_BOT_TOKEN || '').trim();
+    if (baleAdmin) {
+      const baleLinks = await prisma.baleLink
+        .findMany({ where: { user: { role: 'superadmin' } }, select: { chatId: true }, take: 20 })
+        .catch(() => []);
+      const envBale = (process.env.BALE_ALERT_CHAT_ID ?? '').split(',').map((c) => c.trim()).filter(Boolean);
+      const baleChats = [...new Set([...envBale, ...baleLinks.map((l) => l.chatId)])];
+      for (const chatId of baleChats) {
+        try {
+          if (await sendBaleMessage(chatId, text.replace(/<[^>]+>/g, ''), { token: baleAdmin })) sent += 1;
+        } catch { /* one dead chat must not stop the sweep */ }
+      }
     }
     if (sent > 0) {
       await prisma.config.upsert({

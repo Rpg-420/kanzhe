@@ -83,6 +83,7 @@ services:
       BALE_ADMIN_BOT_TOKEN: ${BALE_ADMIN_BOT_TOKEN:-}
       BALE_API_BASE: ${BALE_API_BASE:-https://tapi.bale.ai}
       BALE_WEBHOOK_SECRET: ${BALE_WEBHOOK_SECRET:-}
+      BALE_ALERT_CHAT_ID: ${BALE_ALERT_CHAT_ID:-}
       # Sealing key for TOTP secrets, webhook secrets and Last.fm session keys.
       KANZHE_SECRET_KEY: ${KANZHE_SECRET_KEY:-}
       BULK_CONFIRM_SECRET: ${BULK_CONFIRM_SECRET:-}

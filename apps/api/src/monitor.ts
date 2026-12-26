@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import { prisma } from './db';
 import { adminBotToken, telegramApiBase } from './telegram';
+import { sendBaleMessage } from './bale';
 
 export interface MonitorResult {
   problems: string[];
@@ -132,6 +133,17 @@ export async function runMonitor(opts: { always?: boolean } = {}): Promise<Monit
       });
       if (res.ok) sent += 1;
     } catch { /* one unreachable chat must not stop the others */ }
+  }
+
+  // Bale ops chats (admin bot) — BALE_ALERT_CHAT_ID, comma separated.
+  const baleAdmin = (process.env.BALE_ADMIN_BOT_TOKEN || '').trim();
+  const baleChats = (process.env.BALE_ALERT_CHAT_ID ?? '').split(',').map((c) => c.trim()).filter(Boolean);
+  if (baleAdmin && baleChats.length > 0) {
+    for (const chatId of baleChats) {
+      try {
+        if (await sendBaleMessage(chatId, text.replace(/<[^>]+>/g, ''), { token: baleAdmin })) sent += 1;
+      } catch { /* one unreachable chat must not stop the others */ }
+    }
   }
 
   return { problems, sent, skipped: sent === 0 };
