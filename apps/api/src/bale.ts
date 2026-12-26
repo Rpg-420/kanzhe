@@ -73,14 +73,14 @@ export async function sendBalePhoto(chatId: string | number, photoUrl: string, c
   }
 }
 
-export async function sendBaleMessage(chatId: string | number, text: string, opts: { token?: string } = {}): Promise<boolean> {
+export async function sendBaleMessage(chatId: string | number, text: string, opts: { token?: string; replyMarkup?: unknown } = {}): Promise<boolean> {
   const token = opts.token ?? baleBotToken();
   if (!token || chatId === undefined || chatId === null || !String(chatId).trim() || !text) return false;
   try {
     const res = await fetch(`${baleApiBase()}/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text }),
+      body: JSON.stringify({ chat_id: chatId, text, ...(opts.replyMarkup !== undefined ? { reply_markup: opts.replyMarkup } : {}) }),
       signal: AbortSignal.timeout(8000),
     });
     return res.ok;
@@ -160,17 +160,77 @@ export function registerBaleRoutes(app: FastifyInstance): void {
     return q === secret || hdr === secret;
   }
 
+  const BTN_MAP: Record<string, string> = {
+    '🔎 جست‌وجو': '/search',
+    '🔥 داغ‌ترین‌ها': '/hot',
+    '🆕 تازه‌ها': '/new',
+    '🎲 آهنگ تصادفی': '/random',
+    '👤 پروفایل': '/profile',
+    '⚙️ تنظیمات': '/settings',
+    '📱 اپلیکیشن': '/app',
+    '🛠 پشتیبانی': '/support',
+    '📚 پلی‌لیست‌ها': '/playlists',
+    '📊 وضعیت': '/status',
+  };
+  const mainMenuKeyboard = {
+    keyboard: [
+      [{ text: '🔎 جست‌وجو' }, { text: '🔥 داغ‌ترین‌ها' }],
+      [{ text: '🆕 تازه‌ها' }, { text: '🎲 آهنگ تصادفی' }],
+      [{ text: '👤 پروفایل' }, { text: '⚙️ تنظیمات' }],
+      [{ text: '📱 اپلیکیشن' }, { text: '🛠 پشتیبانی' }],
+      [{ text: '📚 پلی‌لیست‌ها' }, { text: '📊 وضعیت' }],
+    ],
+    resize_keyboard: true,
+  };
+  const awaitKey = (chatId: string | number) => `botAwait.bale.${chatId}`;
+  const getAwait = async (chatId: string | number): Promise<string> => {
+    const row = await prisma.config.findUnique({ where: { key: awaitKey(chatId) } }).catch(() => null);
+    return row?.value ?? '';
+  };
+  const setAwait = async (chatId: string | number, v: string): Promise<void> => {
+    await prisma.config.upsert({ where: { key: awaitKey(chatId) }, create: { key: awaitKey(chatId), value: v }, update: { value: v } }).catch(() => undefined);
+  };
+
   async function handleBaleUpdate(req: { body?: unknown }, token: string): Promise<{ ok: boolean }> {
     const update = (req.body ?? {}) as { message?: { chat?: { id?: number | string }; text?: string } };
     const chatId = update.message?.chat?.id;
-    const text = (update.message?.text ?? '').trim();
+    let text = (update.message?.text ?? '').trim();
     if (chatId === undefined || !text) return { ok: true };
+    const isButton = Boolean(BTN_MAP[text]);
+    if (isButton) {
+      text = BTN_MAP[text]!;
+    } else if (!text.startsWith('/')) {
+      const awaiting = await getAwait(chatId);
+      if (awaiting === 'editname') {
+        await setAwait(chatId, '');
+        const name = text.slice(0, 40);
+        const link = await prisma.baleLink.findUnique({ where: { chatId: String(chatId) }, select: { userId: true } }).catch(() => null);
+        if (!link) await sendBaleMessage(chatId, 'حساب شما به این چت متصل نیست؛ ابتدا /linktoken.', { token });
+        else if (name.length < 2) await sendBaleMessage(chatId, 'نام نمایشی باید حداقل ۲ کاراکتر باشد. دوباره /editname را بزن.', { token });
+        else {
+          await prisma.user.update({ where: { id: link.userId }, data: { displayName: name } }).catch(() => undefined);
+          await sendBaleMessage(chatId, `✅ نام نمایشی به «${name}» تغییر کرد.`, { token });
+        }
+        return { ok: true };
+      }
+      if (awaiting === 'search') {
+        await setAwait(chatId, '');
+        text = `/search ${text}`;
+      } else if (text === '🔎 جست‌وجو') {
+        await setAwait(chatId, 'search');
+        await sendBaleMessage(chatId, '🔎 نام آهنگ یا خواننده را در پیام بعدی بنویس.', { token });
+        return { ok: true };
+      } else {
+        await sendBaleMessage(chatId, `برای جست‌وجو بنویسید:\n/search ${text.slice(0, 60)}\n\nراهنما: /help`, { token });
+        return { ok: true };
+      }
+    }
     const cmd = text.startsWith('/') ? text.split(/\s+/)[0].replace(/@\S+$/, '').toLowerCase() : '';
     let replyText = '';
     if (cmd === '/start') {
       replyText = 'به ربات رسمی «رادیو کانژه» خوش آمدید! 🎧\n\n• اتصال چت به حساب: /linktoken و سپس وارد کردن توکن در سایت (پروفایل ← اتصال بله)\n• تازه‌ها: /new — تصادفی: /random — خواننده: /artist <نام>\n• اپلیکیشن: /app — پشتیبانی: /support — وب‌سایت: /site\n• /unlink — جدا کردن حساب · /id — شناسه‌ی چت · /help — راهنما\n\nhttps://kanzhe.ir';
     } else if (cmd === '/help') {
-      replyText = 'دستورهای ربات:\n/start — خوش‌آمد\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/hot — داغ‌ترین‌ها\n/artist <نام خواننده> — آهنگ‌های یک خواننده\n/app — دریافت اپلیکیشن\n/support متن پیام — پشتیبانی\n/playlists — پلی‌لیست‌ها\n/settings — تنظیم اعلان‌ها\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما';
+      replyText = 'دستورهای ربات:\n/start — خوش‌آمد\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/hot — داغ‌ترین‌ها\n/profile — پروفایل من · /editname — ویرایش نام نمایشی\n/artist <نام خواننده> — آهنگ‌های یک خواننده\n/app — دریافت اپلیکیشن\n/support متن پیام — پشتیبانی\n/playlists — پلی‌لیست‌ها\n/settings — تنظیم اعلان‌ها\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما';
     } else if (cmd === '/app') {
       const rel = await readPublishedRelease().catch(() => null);
       const main = rel?.apkUrl ?? 'https://kanzhe.ir/downloads/jamio-mobile-universal.apk';
@@ -246,6 +306,19 @@ export function registerBaleRoutes(app: FastifyInstance): void {
           ? `🎤 ${name}:\n\n${hits.map((t, i) => `${i + 1}. ${t.title}\nhttps://kanzhe.ir/track/${encodeURIComponent(t.slug || t.id)}`).join('\n\n')}`
           : `آهنگی از «${name}» پیدا نشد.`;
       }
+    } else if (cmd === '/profile') {
+      const link = await prisma.baleLink.findUnique({ where: { chatId: String(chatId) }, select: { userId: true } }).catch(() => null);
+      if (!link) {
+        replyText = '👤 حساب شما هنوز به این چت متصل نیست.\n/linktoken را بزن و توکن را در پروفایل سایت (https://kanzhe.ir/profile) وارد کن.';
+      } else {
+        const u = await prisma.user.findUnique({ where: { id: link.userId }, select: { displayName: true, username: true, email: true, phone: true, phoneVerifiedAt: true, role: true, createdAt: true } }).catch(() => null);
+        replyText = u
+          ? `👤 پروفایل شما\n\nنام نمایشی: ${u.displayName}\nنام کاربری: ${u.username ? '@' + u.username : '—'}\nایمیل: ${u.email}\nشماره: ${u.phone ? (u.phoneVerifiedAt ? '✅ ' : '') + u.phone : '— ثبت نشده'}\nنقش: ${u.role}\nعضویت: ${new Date(u.createdAt).toLocaleDateString('fa-IR')}\n\nبرای ویرایش نام نمایشی: /editname`
+          : 'حساب یافت نشد.';
+      }
+    } else if (cmd === '/editname') {
+      await setAwait(chatId, 'editname');
+      replyText = '✏️ نام نمایشی جدیدت را در پیام بعدی بنویس (۲ تا ۴۰ کاراکتر).';
     } else if (cmd === '/linktoken') {
       try {
         const token2 = createChatLinkToken(String(chatId));
@@ -267,7 +340,14 @@ export function registerBaleRoutes(app: FastifyInstance): void {
     } else {
       replyText = `برای جست‌وجو در وب‌سایت از این لینک استفاده کنید: https://kanzhe.ir/search?q=${encodeURIComponent(text.slice(0, 60))}\n\n📱 /app · 🛠 /support · 📖 /help`;
     }
-    if (replyText) await sendBaleMessage(chatId, replyText, { token });
+    if (replyText) {
+      if (cmd === '/start') {
+        const withMenu = await sendBaleMessage(chatId, replyText, { token, replyMarkup: mainMenuKeyboard });
+        if (!withMenu) await sendBaleMessage(chatId, replyText, { token });
+      } else {
+        await sendBaleMessage(chatId, replyText, { token });
+      }
+    }
     return { ok: true };
   }
 

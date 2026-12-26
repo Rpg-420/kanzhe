@@ -14,9 +14,9 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from './db';
 import { readPublishedRelease } from './app-release';
-import { postPinnedChannelIndex } from './channel-post';
+import { postNextChannelTrack, postPinnedChannelIndex } from './channel-post';
 import { createSupportTicket, getChatPrefs, isAdminChat, listPublicPlaylists, pendingReport, setChatPref, statusReport } from './bot-services';
-import { hashApiKey, userFromRequest } from './auth';
+import { createSession, hashApiKey, userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
 import { trackSearchArms, wordFoldArm } from './lib/search-core';
 import { openSecretSafe } from './lib/secrets';
@@ -254,7 +254,7 @@ export async function sendTelegramPhoto(
   return res.ok;
 }
 
-export const TELEGRAM_COMMANDS = ['start', 'help', 'id', 'search', 'artist', 'new', 'random', 'hot', 'app', 'support', 'site', 'settings', 'status', 'pending', 'playlists', 'channelpin', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
+export const TELEGRAM_COMMANDS = ['start', 'help', 'id', 'search', 'artist', 'new', 'random', 'hot', 'app', 'support', 'site', 'settings', 'profile', 'editname', 'status', 'pending', 'playlists', 'channelpin', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
 export type TelegramCommandName = (typeof TELEGRAM_COMMANDS)[number];
 
 export interface ParsedCommand {
@@ -634,6 +634,41 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     inline_keyboard: [[{ text: p.recap ? '🔕 خاموش کردن گزارش ماهانه' : '🔔 روشن کردن گزارش ماهانه', callback_data: 'settings:recap' }]],
   });
   const escHtml = (v: string) => v.replace(/[<>&]/g, '');
+  // Persistent reply-keyboard menu: every feature is one tap away, no memorising
+  // slash commands. Labels map back to commands in the message handler.
+  const BTN_MAP: Record<string, string> = {
+    '🔎 جست‌وجو': '/search',
+    '🔥 داغ‌ترین‌ها': '/hot',
+    '🆕 تازه‌ها': '/new',
+    '🎲 آهنگ تصادفی': '/random',
+    '👤 پروفایل': '/profile',
+    '⚙️ تنظیمات': '/settings',
+    '📱 اپلیکیشن': '/app',
+    '🛠 پشتیبانی': '/support',
+    '📚 پلی‌لیست‌ها': '/playlists',
+    '📊 وضعیت': '/status',
+  };
+  const mainMenuKeyboard = (origin: string) => ({
+    keyboard: [
+      [{ text: '🔎 جست‌وجو' }, { text: '🔥 داغ‌ترین‌ها' }],
+      [{ text: '🆕 تازه‌ها' }, { text: '🎲 آهنگ تصادفی' }],
+      [{ text: '👤 پروفایل' }, { text: '⚙️ تنظیمات' }],
+      [{ text: '📱 اپلیکیشن' }, { text: '🛠 پشتیبانی' }],
+      [{ text: '📚 پلی‌لیست‌ها' }, { text: '📊 وضعیت' }],
+      [{ text: '🎧 باز کردن کانژه (مینی‌اپ)', web_app: { url: `${origin}/` } }],
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+  });
+  const awaitKey = (chatId: string | number) => `botAwait.telegram.${chatId}`;
+  const getAwait = async (chatId: string | number): Promise<string> => {
+    const row = await prisma.config.findUnique({ where: { key: awaitKey(chatId) } }).catch(() => null);
+    return row?.value ?? '';
+  };
+  const setAwait = async (chatId: string | number, v: string): Promise<void> => {
+    await prisma.config.upsert({ where: { key: awaitKey(chatId) }, create: { key: awaitKey(chatId), value: v }, update: { value: v } }).catch(() => undefined);
+  };
+  const adminKeyboard = { inline_keyboard: [[{ text: '📊 بروزرسانی وضعیت', callback_data: 'adm:status' }, { text: '⏳ در انتظار', callback_data: 'adm:pending' }], [{ text: '📮 پست فوری کانال', callback_data: 'adm:postnow' }, { text: '📌 پین آرشیو هات', callback_data: 'adm:pin' }]] };
   /** Send a track as a playable audio message; returns false when Telegram rejects it. */
   const sendTrackAudio = async (chatId: string | number, botToken: string, origin: string, t: { id: string; slug?: string | null; title: string; artistName: string; coverUrl?: string | null; streamUrl: string; duration?: number | null }) => {
     const ok = await sendTelegramAudio(chatId, t.streamUrl, {
@@ -753,18 +788,77 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
       if (cbChat !== undefined && cb.data === 'support:new') {
         await sendTelegramMessage(cbChat, '✉️ پیامت را در یک پیام بعد از دستور /support بنویس، مثلاً:\n/support سلام، آهنگ X پخش نمی‌شود', { token: botToken, parseMode: 'none' });
       }
+      if (cbChat !== undefined && cb.data === 'profile:editname') {
+        await setAwait(cbChat, 'editname');
+        await sendTelegramMessage(cbChat, '✏️ نام نمایشی جدیدت را در یک پیام بعدی بنویس (۲ تا ۴۰ کاراکتر).', { token: botToken, parseMode: 'none' });
+      }
+      if (cbChat !== undefined && cb.data === 'profile:unlink') {
+        await prisma.telegramLink.deleteMany({ where: { chatId: String(cbChat) } }).catch(() => undefined);
+        await sendTelegramMessage(cbChat, '🔓 این چت از حساب شما جدا شد. برای اتصال دوباره: /linktoken', { token: botToken, parseMode: 'none' });
+      }
+      if (cbChat !== undefined && cb.data === 'profile:refresh') {
+        await sendTelegramMessage(cbChat, 'برای دیدن پروفایل دکمه‌ی «👤 پروفایل» را بزن.', { token: botToken, parseMode: 'none' });
+      }
+      if (cbChat !== undefined && cb.data?.startsWith('adm:')) {
+        const isAdm = await isAdminChat('telegram', cbChat);
+        if (!isAdm) {
+          await sendTelegramMessage(cbChat, 'این دکمه فقط برای ادمین است.', { token: botToken, parseMode: 'none' });
+        } else if (cb.data === 'adm:status') {
+          await sendTelegramMessage(cbChat, await statusReport(), { token: botToken, parseMode: 'none', replyMarkup: adminKeyboard });
+        } else if (cb.data === 'adm:pending') {
+          await sendTelegramMessage(cbChat, await pendingReport(), { token: botToken, parseMode: 'none', replyMarkup: adminKeyboard });
+        } else if (cb.data === 'adm:postnow') {
+          const r = await postNextChannelTrack(new Date(), { force: true }).catch(() => ({ posted: false }));
+          await sendTelegramMessage(cbChat, r.posted ? '📮 پست فوری کانال ارسال شد.' : 'پستی ارسال نشد (کانال تنظیم نشده یا تلگرام نپذیرفت).', { token: botToken, parseMode: 'none' });
+        } else if (cb.data === 'adm:pin') {
+          const r = await postPinnedChannelIndex();
+          await sendTelegramMessage(cbChat, `📌 آرشیو هات — تلگرام ${r.tg ? '✅' : '❌'} · بله ${r.bale ? '✅' : '❌'}`, { token: botToken, parseMode: 'none' });
+        }
+      }
       return { ok: true };
     }
 
     const chatId = update.message?.chat?.id;
-    const text = update.message?.text;
-    const parsed = parseCommand(text);
+    const rawText = update.message?.text;
+    let text = rawText;
+    let parsed = parseCommand(text);
+    if (chatId !== undefined && typeof rawText === 'string') {
+      const trimmed = rawText.trim();
+      // Pending prompts (a name edit or a search started from a button).
+      const awaiting = await getAwait(chatId);
+      if (awaiting === 'editname' && trimmed && !trimmed.startsWith('/')) {
+        await setAwait(chatId, '');
+        const name = trimmed.slice(0, 40);
+        const link = await prisma.telegramLink.findUnique({ where: { chatId: String(chatId) }, select: { userId: true } }).catch(() => null);
+        if (!link) {
+          await sendTelegramMessage(chatId, 'حساب شما به این چت متصل نیست؛ ابتدا /linktoken.', { token: botToken, parseMode: 'none' });
+        } else if (name.length < 2) {
+          await sendTelegramMessage(chatId, 'نام نمایشی باید حداقل ۲ کاراکتر باشد. دوباره دکمه‌ی ویرایش را بزن.', { token: botToken, parseMode: 'none' });
+        } else {
+          await prisma.user.update({ where: { id: link.userId }, data: { displayName: name } }).catch(() => undefined);
+          await sendTelegramMessage(chatId, `✅ نام نمایشی به «${escHtml(name)}» تغییر کرد.`, { token: botToken });
+        }
+        return { ok: true };
+      }
+      if (awaiting === 'search' && trimmed && !trimmed.startsWith('/')) {
+        await setAwait(chatId, '');
+        parsed = { command: 'search', args: trimmed } as typeof parsed;
+        text = `/search ${trimmed}`;
+      } else if (trimmed === '🔎 جست‌وجو') {
+        await setAwait(chatId, 'search');
+        await sendTelegramMessage(chatId, '🔎 نام آهنگ یا خواننده را در پیام بعدی بنویس.', { token: botToken, parseMode: 'none' });
+        return { ok: true };
+      } else if (BTN_MAP[trimmed]) {
+        text = BTN_MAP[trimmed];
+        parsed = parseCommand(text);
+      }
+    }
     if (chatId !== undefined && parsed) {
       let replyText = '';
       let keyboard: unknown;
       if (parsed.command === 'start') {
         replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید! 🎧\n\n• در هر چت بنویسید: <code>@${(process.env.TELEGRAM_BOT_USERNAME || 'kanzhebot').replace(/^@/, '')} نام آهنگ</code>\n• یا همین‌جا: <code>/search نام آهنگ</code>\n• اتصال این چت به حساب سایت: <code>/linktoken</code> و سپس وارد کردن توکن در پروفایل\n• فراموشی رمز: در صفحه ورود «بازیابی رمز» را بزنید؛ کد همین‌جا می‌آید.\n• دریافت اپلیکیشن: /app — پشتیبانی: /support — تازه‌ها: /new — تصادفی: /random\n• دستورها: /help\n\nورود به سایت: ${origin}`;
-        keyboard = mainKeyboard(origin);
+        keyboard = mainMenuKeyboard(origin);
       } else if (parsed.command === 'help') {
         replyText = `<b>دستورهای ربات</b>\n/start — خوش‌آمد و دکمه‌ها\n/search &lt;نام آهنگ یا خواننده&gt; — جست‌وجو\n/artist &lt;نام خواننده&gt; — آهنگ‌های یک خواننده\n/new — تازه‌ترین آهنگ‌ها\n/random — یک آهنگ تصادفی\n/hot — داغ‌ترین‌های کانژه\n/app — دریافت اپلیکیشن\n/support — پشتیبانی\n/playlists — پلی‌لیست‌ها\n/settings — تنظیم اعلان‌ها\n/site — وب‌سایت کانژه\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما`;
         keyboard = mainKeyboard(origin);
@@ -814,14 +908,36 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
           const res = await postPinnedChannelIndex();
           replyText = `📌 پست آرشیو هات: تلگرام ${res.tg ? '✅' : '❌'} · بله ${res.bale ? '✅' : '❌'}`;
         }
+      } else if (parsed.command === 'profile') {
+        const link = await prisma.telegramLink.findUnique({ where: { chatId: String(chatId) }, select: { userId: true } }).catch(() => null);
+        if (!link) {
+          replyText = `👤 حساب شما هنوز به این چت متصل نیست.\nدر ربات /linktoken را بزن و توکن را در پروفایل سایت (${origin}/profile) وارد کن.`;
+        } else {
+          const u = await prisma.user.findUnique({ where: { id: link.userId }, select: { displayName: true, username: true, email: true, phone: true, phoneVerifiedAt: true, role: true, createdAt: true } }).catch(() => null);
+          if (!u) {
+            replyText = 'حساب یافت نشد.';
+          } else {
+            replyText = `👤 <b>پروفایل شما</b>\n\nنام نمایشی: <b>${escHtml(u.displayName)}</b>\nنام کاربری: ${u.username ? '@' + escHtml(u.username) : '—'}\nایمیل: ${escHtml(u.email)}\nشماره: ${u.phone ? (u.phoneVerifiedAt ? '✅ ' : '') + escHtml(u.phone) : '— ثبت نشده'}\nنقش: ${escHtml(u.role)}\nعضویت: ${new Date(u.createdAt).toLocaleDateString('fa-IR')}`;
+            keyboard = { inline_keyboard: [[{ text: '✏️ ویرایش نام نمایشی', callback_data: 'profile:editname' }, { text: '🔄 بروزرسانی', callback_data: 'profile:refresh' }], [{ text: '🔓 قطع اتصال این چت', callback_data: 'profile:unlink' }]] };
+          }
+        }
+      } else if (parsed.command === 'editname') {
+        await setAwait(chatId, 'editname');
+        replyText = '✏️ نام نمایشی جدیدت را در پیام بعدی بنویس (۲ تا ۴۰ کاراکتر).';
       } else if (parsed.command === 'settings') {
         const prefs = await getChatPrefs('telegram', chatId);
         replyText = settingsText(prefs);
         keyboard = settingsKeyboard(prefs);
       } else if (parsed.command === 'status') {
-        replyText = (await isAdminChat('telegram', chatId)) ? await statusReport() : 'این دستور فقط برای ادمین است.';
+        if (await isAdminChat('telegram', chatId)) {
+          replyText = await statusReport();
+          keyboard = adminKeyboard;
+        } else replyText = 'این دستور فقط برای ادمین است.';
       } else if (parsed.command === 'pending') {
-        replyText = (await isAdminChat('telegram', chatId)) ? await pendingReport() : 'این دستور فقط برای ادمین است.';
+        if (await isAdminChat('telegram', chatId)) {
+          replyText = await pendingReport();
+          keyboard = adminKeyboard;
+        } else replyText = 'این دستور فقط برای ادمین است.';
       } else if (parsed.command === 'playlists') {
         const lists = await listPublicPlaylists();
         replyText = lists.length > 0
@@ -927,6 +1043,39 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     const tok = await resolveBotToken();
     if (!tok) return { ok: true };
     return handleTelegramUpdate(req, tok);
+  });
+
+  /**
+   * Telegram Mini App auto-login: validates the WebApp initData HMAC
+   * (HMAC-SHA256 of the sorted data-check-string keyed by
+   * HMAC_SHA256("WebAppData", bot_token)) and, when the Telegram account is
+   * linked to a kanzhe user, returns a normal session token.
+   */
+  app.post('/api/v1/auth/telegram-webapp', async (req, reply) => {
+    const { initData } = (req.body ?? {}) as { initData?: unknown };
+    if (typeof initData !== 'string' || !initData.trim()) return reply.code(400).send({ error: 'initData لازم است' });
+    const botToken = await resolveBotToken();
+    if (!botToken) return reply.code(503).send({ error: 'ربات تلگرام تنظیم نشده است' });
+    const params = new URLSearchParams(initData);
+    const hash = params.get('hash') ?? '';
+    params.delete('hash');
+    const checkString = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join('\n');
+    const secretKey = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+    const expected = crypto.createHmac('sha256', secretKey).update(checkString).digest('hex');
+    if (!hash || expected.length !== hash.length || !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(hash))) {
+      return reply.code(403).send({ error: 'امضای initData نامعتبر است' });
+    }
+    const authDate = Number(params.get('auth_date') ?? 0);
+    if (!Number.isFinite(authDate) || Date.now() / 1000 - authDate > 86400) {
+      return reply.code(403).send({ error: 'initData منقضی شده است — مینی‌اپ را دوباره باز کنید' });
+    }
+    let tgUser: { id?: number } = {};
+    try { tgUser = JSON.parse(params.get('user') ?? '{}') as { id?: number }; } catch { tgUser = {}; }
+    if (!tgUser.id) return reply.code(400).send({ error: 'کاربر تلگرام در initData نیست' });
+    const link = await prisma.telegramLink.findUnique({ where: { chatId: String(tgUser.id) }, select: { userId: true } }).catch(() => null);
+    if (!link) return reply.code(404).send({ error: 'حساب تلگرام شما به حسابی در کانژه متصل نیست؛ ابتدا در ربات /linktoken را بزنید' });
+    const session = await createSession(link.userId);
+    return { ok: true, token: session.token, expiresAt: session.expiresAt.getTime() };
   });
 
   /** Same handler for the ops/admin bot (TELEGRAM_ADMIN_BOT_TOKEN). */

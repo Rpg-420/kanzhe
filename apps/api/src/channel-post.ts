@@ -31,23 +31,29 @@ function intervalMinutes(env: NodeJS.ProcessEnv = process.env): number {
 }
 const originOf = (env: NodeJS.ProcessEnv = process.env) => (env.PUBLIC_ORIGIN || 'https://kanzhe.ir').replace(/\/+$/, '');
 const esc = (s: string) => s.replace(/[<>&]/g, '');
+/** Telegram/Bale hashtags: one token, spaces→underscore, punctuation stripped. */
+const hashtag = (s: string) => '#' + s.trim().replace(/\s+/g, '_').replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 40);
+const tagsFor = (artist?: string, extra?: string) =>
+  ['#رادیو_کانژه', '#موسیقی', artist ? hashtag(artist) : '', extra ?? ''].filter(Boolean).join(' ');
 const linkOf = (origin: string, t: PostTrack) => `${origin}/track/${encodeURIComponent(t.slug || t.id)}`;
 
 function renderPost(kind: number, counter: number, origin: string, items: PostTrack[], artist?: string): { html: string; plain: string; button: { url: string; label: string }; cover: string | null; audioTrack: PostTrack | null } {
   if (kind === 1) {
     const lines = items.map((t, i) => `${i + 1}. ${t.title} — ${t.artistName}`);
-    const html = `🆕 <b>تازه‌های این هفته‌ی رادیو کانژه</b>\n\n${items.map((t, i) => `${i + 1}. <b>${esc(t.title)}</b> — ${esc(t.artistName)}\n🔗 ${linkOf(origin, t)}`).join('\n\n')}`;
-    return { html, plain: `🆕 تازه‌های این هفته‌ی رادیو کانژه\n\n${lines.join('\n')}\n\n${origin}`, button: { url: `${origin}/new`, label: '🆕 تازه‌ها در کانژه' }, cover: items[0]?.coverUrl ?? null, audioTrack: null };
+    const tags = tagsFor(undefined, '#تازه‌های_کانژه');
+    const html = `🆕 <b>تازه‌های این هفته‌ی رادیو کانژه</b>\n\n${items.map((t, i) => `${i + 1}. <b>${esc(t.title)}</b> — ${esc(t.artistName)}\n🔗 ${linkOf(origin, t)}`).join('\n\n')}\n\n${tags}`;
+    return { html, plain: `🆕 تازه‌های این هفته‌ی رادیو کانژه\n\n${lines.join('\n')}\n\n${tags}\n${origin}`, button: { url: `${origin}/new`, label: '🆕 تازه‌ها در کانژه' }, cover: items[0]?.coverUrl ?? null, audioTrack: null };
   }
   if (kind === 2 && artist) {
-    const html = `🎤 <b>خواننده‌ی این هفته: ${esc(artist)}</b>\n\n${items.map((t, i) => `${i + 1}. <b>${esc(t.title)}</b>\n🔗 ${linkOf(origin, t)}`).join('\n\n')}`;
-    return { html, plain: `🎤 خواننده‌ی این هفته: ${artist}\n\n${items.map((t, i) => `${i + 1}. ${t.title}`).join('\n')}\n\n${origin}`, button: { url: linkOf(origin, items[0]!), label: '▶️ بشنو در کانژه' }, cover: items[0]?.coverUrl ?? null, audioTrack: null };
+    const tags = tagsFor(artist, '#خواننده_هفته');
+    const html = `🎤 <b>خواننده‌ی این هفته: ${esc(artist)}</b>\n\n${items.map((t, i) => `${i + 1}. <b>${esc(t.title)}</b>\n🔗 ${linkOf(origin, t)}`).join('\n\n')}\n\n${tags}`;
+    return { html, plain: `🎤 خواننده‌ی این هفته: ${artist}\n\n${items.map((t, i) => `${i + 1}. ${t.title}`).join('\n')}\n\n${tags}\n${origin}`, button: { url: linkOf(origin, items[0]!), label: '▶️ بشنو در کانژه' }, cover: items[0]?.coverUrl ?? null, audioTrack: null };
   }
   if (kind === 3) {
     const t = items[0]!;
     return {
-      html: `🎲 <b>یک آهنگ تصادفی از کانژه</b>\n\n🎵 <b>${esc(t.title)}</b>\n🎤 ${esc(t.artistName)}\n\n🎧 شاید امشب همین را بخواهی بشنوی`,
-      plain: `🎲 یک آهنگ تصادفی از کانژه\n\n🎵 ${t.title}\n🎤 ${t.artistName}\n\n▶️ ${linkOf(origin, t)}`,
+      html: `🎲 <b>یک آهنگ تصادفی از کانژه</b>\n\n🎵 <b>${esc(t.title)}</b>\n🎤 ${esc(t.artistName)}\n\n🎧 شاید امشب همین را بخواهی بشنوی\n\n${tagsFor(t.artistName, '#پیشنهاد_کانژه')}`,
+      plain: `🎲 یک آهنگ تصادفی از کانژه\n\n🎵 ${t.title}\n🎤 ${t.artistName}\n\n${tagsFor(t.artistName, '#پیشنهاد_کانژه')}\n▶️ ${linkOf(origin, t)}`,
       button: { url: linkOf(origin, t), label: '▶️ پخش در کانژه' },
       cover: t.coverUrl ?? null,
       audioTrack: t,
@@ -55,15 +61,15 @@ function renderPost(kind: number, counter: number, origin: string, items: PostTr
   }
   const t = items[counter % items.length]!;
   return {
-    html: `🎵 <b>${esc(t.title)}</b>\n🎤 ${esc(t.artistName)}\n\n🎧 رادیو کانژه را همین حالا گوش کن`,
-    plain: `🎵 ${t.title}\n🎤 ${t.artistName}\n\n▶️ پخش در کانژه:\n${linkOf(origin, t)}`,
+    html: `🎵 <b>${esc(t.title)}</b>\n🎤 ${esc(t.artistName)}\n\n🎧 رادیو کانژه را همین حالا گوش کن\n\n${tagsFor(t.artistName)}`,
+    plain: `🎵 ${t.title}\n🎤 ${t.artistName}\n\n${tagsFor(t.artistName)}\n▶️ پخش در کانژه:\n${linkOf(origin, t)}`,
     button: { url: linkOf(origin, t), label: '▶️ پخش در کانژه' },
     cover: t.coverUrl ?? null,
     audioTrack: t,
   };
 }
 
-export async function postNextChannelTrack(now = new Date()): Promise<{ posted: boolean; track?: string; kind?: number; skipped?: string }> {
+export async function postNextChannelTrack(now = new Date(), opts: { force?: boolean } = {}): Promise<{ posted: boolean; track?: string; kind?: number; skipped?: string }> {
   const tgChannel = (process.env.TELEGRAM_CHANNEL_ID || '').trim();
   const baleChannel = (process.env.BALE_CHANNEL_ID || '').trim();
   if (!tgChannel && !baleChannel) return { posted: false, skipped: 'no-channel-configured' };
@@ -72,7 +78,7 @@ export async function postNextChannelTrack(now = new Date()): Promise<{ posted: 
   let state: ChannelPostState = {};
   try { state = raw?.value ? (JSON.parse(raw.value) as ChannelPostState) : {}; } catch { state = {}; }
   const last = state.lastAt ? Date.parse(state.lastAt) : 0;
-  if (last && now.getTime() - last < intervalMinutes() * 60_000) return { posted: false, skipped: 'not-due' };
+  if (!opts.force && last && now.getTime() - last < intervalMinutes() * 60_000) return { posted: false, skipped: 'not-due' };
 
   const counter = Number.isFinite(state.counter) ? state.counter! : 0;
   const kind = counter % KINDS;
@@ -114,26 +120,30 @@ export async function postNextChannelTrack(now = new Date()): Promise<{ posted: 
   const tgMarkup = { inline_keyboard: [[{ text: post.button.label, url: post.button.url }], [{ text: '🔎 وب‌سایت کانژه', url: origin }]] };
   let postedAny = false;
 
+  const at = post.audioTrack;
+  const hasAudio = Boolean(at && at.streamUrl && /^https?:\/\//.test(at.streamUrl));
+  const hasCover = Boolean(post.cover && /^https?:\/\//.test(post.cover));
+
   if (tgChannel) {
     const token = await resolveBotToken();
     if (token) {
       let ok = false;
-      // A track post goes out as a playable audio message with its cover as the
-      // thumbnail; collection posts go out as a photo card; text is the fallback.
-      const at = post.audioTrack;
-      if (at && at.streamUrl && /^https?:\/\//.test(at.streamUrl)) {
-        ok = await sendTelegramAudio(tgChannel, at.streamUrl, {
-          token,
-          title: at.title,
-          performer: at.artistName,
-          caption: post.html,
-          duration: at.duration ?? undefined,
-          thumbnail: at.coverUrl ?? undefined,
-          replyMarkup: tgMarkup,
-        }).catch(() => false);
+      // Order: cover photo with the description+hashtags+buttons first, then the
+      // playable audio file right under it; text is the fallback.
+      if (hasCover) {
+        ok = await sendTelegramPhoto(tgChannel, post.cover!, { token, caption: post.html, replyMarkup: tgMarkup }).catch(() => false);
       }
-      if (!ok && post.cover && /^https?:\/\//.test(post.cover)) {
-        ok = await sendTelegramPhoto(tgChannel, post.cover, { token, caption: post.html, replyMarkup: tgMarkup }).catch(() => false);
+      if (hasAudio) {
+        const sentAudio = await sendTelegramAudio(tgChannel, at!.streamUrl!, {
+          token,
+          title: at!.title,
+          performer: at!.artistName,
+          ...(hasCover ? {} : { caption: post.html }),
+          duration: at!.duration ?? undefined,
+          thumbnail: at!.coverUrl ?? undefined,
+          ...(hasCover ? {} : { replyMarkup: tgMarkup }),
+        }).catch(() => false);
+        if (sentAudio) ok = true;
       }
       if (!ok) {
         ok = await sendTelegramMessage(tgChannel, post.html, { token, replyMarkup: tgMarkup }).catch(() => false);
@@ -143,12 +153,12 @@ export async function postNextChannelTrack(now = new Date()): Promise<{ posted: 
   }
   if (baleChannel && baleBotToken()) {
     let ok = false;
-    const at = post.audioTrack;
-    if (at && at.streamUrl && /^https?:\/\//.test(at.streamUrl)) {
-      ok = await sendBaleAudio(baleChannel, at.streamUrl, post.plain, { title: at.title, performer: at.artistName }).catch(() => false);
+    if (hasCover) {
+      ok = await sendBalePhoto(baleChannel, post.cover!, post.plain).catch(() => false);
     }
-    if (!ok && post.cover && /^https?:\/\//.test(post.cover)) {
-      ok = await sendBalePhoto(baleChannel, post.cover, post.plain).catch(() => false);
+    if (hasAudio) {
+      const sentAudio = await sendBaleAudio(baleChannel, at!.streamUrl!, hasCover ? '' : post.plain, { title: at!.title, performer: at!.artistName }).catch(() => false);
+      if (sentAudio) ok = true;
     }
     if (!ok) ok = await sendBaleMessage(baleChannel, post.plain).catch(() => false);
     if (ok) postedAny = true;
