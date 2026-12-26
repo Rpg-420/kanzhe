@@ -11,7 +11,7 @@
  * without a database; the thin DB functions below take an injectable client.
  */
 import crypto from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from './db';
@@ -936,10 +936,22 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
         if (rel?.apkUrl) {
           try {
             const fileName = decodeURIComponent(rel.apkUrl.split('/').pop() || '');
-            const releaseDir = path.dirname(process.env.APP_RELEASE_FILE || '/music/downloads/release.json');
-            const filePath = path.join(releaseDir, fileName);
-            const st = await readFile(filePath).then((b) => b.length).catch(() => 0);
-            if (fileName && st > 0 && st <= 49 * 1024 * 1024) {
+            // The release.json lives next to the APKs in production
+            // (APP_RELEASE_FILE=/media/release.json may point at a copy), so look
+            // in its directory first and fall back to the mounted downloads dir.
+            const dirs = [path.dirname(process.env.APP_RELEASE_FILE || '/music/downloads/release.json'), '/music/downloads'];
+            let filePath = '';
+            let size = 0;
+            for (const dir of dirs) {
+              const candidate = path.join(dir, fileName);
+              const st = await stat(candidate).catch(() => null);
+              if (st?.isFile() && st.size > 0) {
+                filePath = candidate;
+                size = st.size;
+                break;
+              }
+            }
+            if (fileName && filePath && size <= 49 * 1024 * 1024) {
               sentFile = await sendTelegramDocument(chatId, filePath, fileName, {
                 token: botToken,
                 mime: 'application/vnd.android.package-archive',
