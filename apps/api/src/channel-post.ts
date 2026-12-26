@@ -199,8 +199,8 @@ export async function postPinnedChannelIndex(): Promise<{ tg: boolean; bale: boo
     `🔎 وب‌سایت و پخش آنلاین: ${origin}`,
     `📚 آرشیو وب: ${origin}/archive`,
     `🤖 جست‌وجو در تلگرام: در هر چت بنویسید <code>@${botUser} نام آهنگ</code> تا آهنگ را همان‌جا پخش کنید.`,
-    '📱 اپلیکیشن اندروید: /app در ربات',
-    '🛠 پشتیبانی: /support در ربات',
+    `📱 <a href="https://t.me/${botUser}?start=app">اپلیکیشن اندروید را در ربات بگیرید</a>`,
+    `🛠 <a href="https://t.me/${botUser}?start=support">پشتیبانی — پیام به پشتیبانی در ربات</a>`,
   ].join('\n');
   const plain = [
     '📌 آرشیو هات رادیو کانژه',
@@ -208,24 +208,35 @@ export async function postPinnedChannelIndex(): Promise<{ tg: boolean; bale: boo
     '🎧 آهنگ‌ها با کاور و فایل قابل‌پخش در بله منتشر می‌شوند.',
     `🔎 وب‌سایت و پخش آنلاین: ${origin}`,
     `📚 آرشیو وب: ${origin}/archive`,
-    `🤖 جست‌وجو در روبات: @${botUser}`,
+    `🤖 جست‌وجو در ربات: @${botUser}`,
+    `📱 اپلیکیشن اندروید در ربات: https://ble.ir/${botUser}?start=app`,
+    `🛠 پشتیبانی در ربات: https://ble.ir/${botUser}?start=support`,
   ].join('\n');
   let tg = false;
   let bale = false;
   if (tgChannel) {
     const token = await resolveBotToken();
     if (token) {
+      // Remember the currently pinned message so the replaced index is deleted
+      // (no duplicate archive post left behind).
+      let oldPinnedId: number | undefined;
+      const before = await callTelegram('getChat', { chat_id: tgChannel }, token);
+      const pm = (before.result as { pinned_message?: { message_id?: number } } | undefined)?.pinned_message;
+      if (pm?.message_id) oldPinnedId = pm.message_id;
       const res = await callTelegram('sendMessage', {
         chat_id: tgChannel,
         text: html,
         parse_mode: 'HTML',
         disable_web_page_preview: true,
-        reply_markup: { inline_keyboard: [[{ text: '▶️ وب‌سایت کانژه', url: origin }, { text: '📚 آرشیو', url: `${origin}/archive` }], [{ text: `🤖 @${botUser}`, url: `https://t.me/${botUser}` }]] },
+        reply_markup: { inline_keyboard: [[{ text: '▶️ وب‌سایت کانژه', url: origin }, { text: '📚 آرشیو', url: `${origin}/archive` }], [{ text: '📱 دریافت اپلیکیشن', url: `https://t.me/${botUser}?start=app` }, { text: '🛠 پشتیبانی در ربات', url: `https://t.me/${botUser}?start=support` }], [{ text: `🤖 جست‌وجو: @${botUser}`, url: `https://t.me/${botUser}` }]] },
       }, token);
       tg = res.ok;
       const msgId = (res.result as { message_id?: number } | undefined)?.message_id;
       if (tg && msgId) {
         await callTelegram('pinChatMessage', { chat_id: tgChannel, message_id: msgId, disable_notification: true }, token).catch(() => ({ ok: false }));
+        if (oldPinnedId && oldPinnedId !== msgId) {
+          await callTelegram('deleteMessage', { chat_id: tgChannel, message_id: oldPinnedId }, token).catch(() => ({ ok: false }));
+        }
       }
     }
   }

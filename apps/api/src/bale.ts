@@ -262,7 +262,15 @@ export function registerBaleRoutes(app: FastifyInstance): void {
         return { ok: true };
       }
     }
-    const cmd = text.startsWith('/') ? text.split(/\s+/)[0].replace(/@\S+$/, '').toLowerCase() : '';
+    let cmd = text.startsWith('/') ? text.split(/\s+/)[0].replace(/@\S+$/, '').toLowerCase() : '';
+    // Deep links: ble.ir/<bot>?start=app arrives as "/start app" → run /app.
+    if (cmd === '/start') {
+      const target = (text.split(/\s+/)[1] ?? '').toLowerCase();
+      if (['app', 'support', 'new', 'hot', 'random', 'playlists', 'settings', 'profile', 'id'].includes(target)) {
+        text = `/${target}`;
+        cmd = `/${target}`;
+      }
+    }
     let replyText = '';
     if (cmd === '/start') {
       replyText = 'به ربات رسمی «رادیو کانژه» خوش آمدید! 🎧\n\n• اتصال چت به حساب: /linktoken و سپس وارد کردن توکن در سایت (پروفایل ← اتصال بله)\n• تازه‌ها: /new — تصادفی: /random — خواننده: /artist <نام>\n• اپلیکیشن: /app — پشتیبانی: /support — وب‌سایت: /site\n• /unlink — جدا کردن حساب · /id — شناسه‌ی چت · /help — راهنما\n\nhttps://kanzhe.ir';

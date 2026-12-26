@@ -911,6 +911,13 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
         text = BTN_MAP[trimmed];
         parsed = parseCommand(text);
       }
+      // Deep links: t.me/<bot>?start=app arrives as "/start app" — run /app
+      // (same for support/new/hot/random/playlists/settings/profile/id).
+      if (parsed?.command === 'start' && parsed.args) {
+        const target = parsed.args.split(/\s+/)[0].toLowerCase();
+        const allowed = ['app', 'support', 'new', 'hot', 'random', 'playlists', 'settings', 'profile', 'id'];
+        if (allowed.includes(target)) parsed = { command: target as typeof parsed.command, args: '' };
+      }
     }
     if (chatId !== undefined && parsed) {
       let replyText = '';
