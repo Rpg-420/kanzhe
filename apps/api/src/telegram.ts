@@ -607,7 +607,7 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     if (chatId !== undefined && parsed) {
       let replyText = '';
       if (parsed.command === 'start') {
-        replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید!\n\n• در هر چت می‌توانید بنویسید: <code>@KanzheRadioBot نام آهنگ</code>\n• یا همین‌جا بفرستید: <code>/search نام آهنگ</code>\n• برای اتصال این چت به حساب سایت: <code>/linktoken</code> را بزنید و توکن را در بخش پروفایل وارد کنید.\n• رمز را فراموش کرده‌اید؟ در صفحه ورود سایت «بازیابی رمز» را بزنید؛ کد راه‌اندازی مجدد همین‌جا می‌آید.\n• ورود به سایت: ${origin}`;
+        replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید!\n\n• در هر چت می‌توانید بنویسید: <code>@${(process.env.TELEGRAM_BOT_USERNAME || 'kanzhebot').replace(/^@/, '')} نام آهنگ</code>\n• یا همین‌جا بفرستید: <code>/search نام آهنگ</code>\n• برای اتصال این چت به حساب سایت: <code>/linktoken</code> را بزنید و توکن را در بخش پروفایل وارد کنید.\n• رمز را فراموش کرده‌اید؟ در صفحه ورود سایت «بازیابی رمز» را بزنید؛ کد راه‌اندازی مجدد همین‌جا می‌آید.\n• ورود به سایت: ${origin}`;
       } else if (parsed.command === 'linktoken') {
         // The token embeds this chat id and is redeemable only from an
         // authenticated website session; no chat id is trusted on its own.
