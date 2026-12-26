@@ -21,21 +21,23 @@ import {
   btn, btnGhost, input, muted, statCard, statGrid, statValue, table, td, th,
 } from '../admin-ui';
 
-type Tab = 'sms' | 'email' | 'telegram';
+type Tab = 'sms' | 'email' | 'telegram' | 'bale';
 type Tone = 'ok' | 'warn' | 'bad';
 
-const TABS: Array<{ id: Tab; key: 'campaignsTabSms' | 'campaignsTabEmail' | 'campaignsTabTelegram' }> = [
+const TABS: Array<{ id: Tab; key: 'campaignsTabSms' | 'campaignsTabEmail' | 'campaignsTabTelegram' | 'campaignsTabBale' }> = [
   { id: 'sms', key: 'campaignsTabSms' },
   { id: 'email', key: 'campaignsTabEmail' },
   { id: 'telegram', key: 'campaignsTabTelegram' },
+  { id: 'bale', key: 'campaignsTabBale' },
 ];
 
-const BROADCAST_AUDIENCES: Record<Tab, Array<{ value: string; key: 'campaignsAudienceVerifiedPhone' | 'campaignsAudienceAllPhone' | 'campaignsAudienceTelegram' }>> = {
+const BROADCAST_AUDIENCES: Record<Tab, Array<{ value: string; key: 'campaignsAudienceVerifiedPhone' | 'campaignsAudienceAllPhone' | 'campaignsAudienceTelegram' | 'campaignsAudienceBale' }>> = {
   sms: [
     { value: 'verified_phone', key: 'campaignsAudienceVerifiedPhone' },
     { value: 'all_phone', key: 'campaignsAudienceAllPhone' },
   ],
   telegram: [{ value: 'telegram_linked', key: 'campaignsAudienceTelegram' }],
+  bale: [{ value: 'bale_linked', key: 'campaignsAudienceBale' }],
   email: [],
 };
 
@@ -46,10 +48,11 @@ const EMAIL_AUDIENCES: Array<{ value: string; key: 'campaignsAudienceVerified' |
   { value: 'active30', key: 'campaignsAudienceActive30' },
 ];
 
-const AUDIENCE_KEYS: Record<string, 'campaignsAudienceVerifiedPhone' | 'campaignsAudienceAllPhone' | 'campaignsAudienceTelegram' | 'campaignsAudienceVerified' | 'campaignsAudienceAllEmail' | 'campaignsAudienceUnverified' | 'campaignsAudienceActive30'> = {
+const AUDIENCE_KEYS: Record<string, 'campaignsAudienceVerifiedPhone' | 'campaignsAudienceAllPhone' | 'campaignsAudienceTelegram' | 'campaignsAudienceBale' | 'campaignsAudienceVerified' | 'campaignsAudienceAllEmail' | 'campaignsAudienceUnverified' | 'campaignsAudienceActive30'> = {
   verified_phone: 'campaignsAudienceVerifiedPhone',
   all_phone: 'campaignsAudienceAllPhone',
   telegram_linked: 'campaignsAudienceTelegram',
+  bale_linked: 'campaignsAudienceBale',
   verified: 'campaignsAudienceVerified',
   all: 'campaignsAudienceAllEmail',
   unverified: 'campaignsAudienceUnverified',
@@ -78,6 +81,7 @@ function fmtDate(iso: string): string {
 interface BroadcastOverview {
   sms: { configured: boolean; bulkReady: boolean; fromNumber: string | null; verifiedPhones: number; allPhones: number; optOuts: number };
   telegram: { configured: boolean; linkedChats: number };
+  bale: { configured: boolean; linkedChats: number };
   campaigns: { total: number; byChannel: Record<string, Record<string, number>> };
 }
 
@@ -343,7 +347,7 @@ export default function CampaignsPage() {
   const ov = overview.data;
   const smsReady = Boolean(ov?.sms.bulkReady);
   const tgReady = Boolean(ov?.telegram.configured);
-  const channelLabel = tab === 'sms' ? tr('campaignsTabSms') : tab === 'telegram' ? tr('campaignsTabTelegram') : tr('campaignsTabEmail');
+  const channelLabel = tab === 'sms' ? tr('campaignsTabSms') : tab === 'telegram' ? tr('campaignsTabTelegram') : tab === 'bale' ? tr('campaignsTabBale') : tr('campaignsTabEmail');
   const campaignsData = campaigns.data?.campaigns ?? [];
   const d = detail.data;
   const failed = d?.recipients.failedSample ?? [];
@@ -416,6 +420,21 @@ export default function CampaignsPage() {
           <div style={statCard}>
             <div style={muted}>{tr('campaignsTelegramChats')}</div>
             <div style={statValue}>{num(ov.telegram.linkedChats)}</div>
+          </div>
+        </div>
+      )}
+
+      {ov && tab === 'bale' && (
+        <div style={{ ...statGrid, marginBottom: 16 }}>
+          <div style={statCard}>
+            <div style={muted}>وضعیت ربات بله</div>
+            <div style={{ marginTop: 6 }}>
+              <Badge tone={ov.bale.configured ? 'ok' : 'warn'}>{ov.bale.configured ? 'آماده' : 'تنظیم نشده'}</Badge>
+            </div>
+          </div>
+          <div style={statCard}>
+            <div style={muted}>کاربران متصل به بله</div>
+            <div style={statValue}>{num(ov.bale.linkedChats)}</div>
           </div>
         </div>
       )}

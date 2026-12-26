@@ -151,6 +151,10 @@ export default function ProfilePage() {
   const [tgToken, setTgToken] = useState('');
   const [tgMsg, setTgMsg] = useState('');
   const [tgBusy, setTgBusy] = useState(false);
+  /** One-time token the Bale (بله) bot hands out for /linktoken. */
+  const [baleToken, setBaleToken] = useState('');
+  const [baleMsg, setBaleMsg] = useState('');
+  const [baleBusy, setBaleBusy] = useState(false);
   const [badges, setBadges] = useState<Array<{ id: string; icon: string; title: string; description: string; unlocked: boolean; progress: number; target: number }>>([]);
   const [pins, setPins] = useState<OfflinePin[]>([]);
   const [tab, setTab] = useState<ProfileTab>('library');
@@ -341,6 +345,23 @@ export default function ProfilePage() {
     }
     setTgMsg(tr('tgLinkSuccess'));
     setTgToken('');
+  };
+
+  /** Link the Bale (بله) chat the bot just gave us a one-time token for. */
+  const linkBale = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const value = baleToken.trim();
+    if (!value) return;
+    setBaleBusy(true);
+    setBaleMsg('');
+    const res = await api.post<{ ok: true }>('/me/bale/linktoken', { token: value });
+    setBaleBusy(false);
+    if (!res.ok) {
+      setBaleMsg(res.error ?? 'اتصال بله ناموفق بود.');
+      return;
+    }
+    setBaleMsg('حساب بله شما با موفقیت وصل شد. ✅');
+    setBaleToken('');
   };
 
   /** Save display name, public ID and the activity visibility switch. */
@@ -918,6 +939,31 @@ export default function ProfilePage() {
     </section>
   );
 
+  const baleCard = (
+    <section className="pref-card">
+      <div className="pref-card-head">
+        <h3><IconChat size={16} />اتصال بله</h3>
+      </div>
+      <p className="pf-muted">
+        در اپ بله به ربات <span dir="ltr">@kanzhebot</span> دستور <span dir="ltr">/linktoken</span> را بفرستید و توکنی که می‌دهد را اینجا وارد کنید؛ کد بازیابی رمز و اطلاع‌رسانی‌ها از طریق بله هم برایتان می‌آید.
+      </p>
+      <form className="pf-form" onSubmit={(e) => { void linkBale(e); }}>
+        <input
+          value={baleToken}
+          onChange={(e) => setBaleToken(e.target.value)}
+          placeholder="توکن اتصال بله"
+          aria-label="توکن اتصال بله"
+          autoComplete="off"
+          dir="ltr"
+          required
+          style={{ ...field, flex: '1 1 160px', minWidth: 0 }}
+        />
+        <button type="submit" className="btn-primary" disabled={baleBusy || !baleToken.trim()}>اتصال به بله</button>
+      </form>
+      {baleMsg && <p className="pf-note" role="status" aria-live="polite" dir="auto">{baleMsg}</p>}
+    </section>
+  );
+
   const phoneVerified = Boolean(me?.phone && me.phoneVerifiedAt);
   const statusPill = (done: boolean, label: string) => (
     <li className={`ph-chip pf-chip${done ? ' on' : ''}`}>
@@ -1330,6 +1376,7 @@ export default function ProfilePage() {
           <div className="pd-grid">
             {securityCard}
             {telegramCard}
+            {baleCard}
           </div>
           <div className="pd-grid">
             {familyCard}

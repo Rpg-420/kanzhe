@@ -14,6 +14,7 @@ import {
   yearMonthKey,
   type RecapEvent,
 } from './telegram-recap';
+import { sendBaleMessage } from './bale';
 
 export const RECAP_FLAG = 'monthlyRecapEnabled';
 export const TELEGRAM_SEND_URL = (process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').trim().replace(/\/+$/, '');
@@ -217,9 +218,10 @@ export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPu
   const key = recapSentKey(month);
 
   const links = await allTelegramLinks();
-  if (links.length === 0) return { sent: 0, skipped: true, month };
+  const baleLinks = await prisma.baleLink.findMany({ select: { chatId: true, userId: true } }).catch(() => []);
+  if (links.length === 0 && baleLinks.length === 0) return { sent: 0, skipped: true, month };
 
-  const userIds = [...new Set(links.map((link) => link.userId))];
+  const userIds = [...new Set([...links.map((link) => link.userId), ...baleLinks.map((link) => link.userId)])];
   const texts = await recapsByUser(userIds, start, end, month);
   const pending: Array<{ chatId: string; text: string }> = [];
   for (const link of links) {
@@ -228,35 +230,49 @@ export async function pushMonthlyRecaps(now: Date = new Date()): Promise<RecapPu
     const delivered = await prisma.config.findUnique({ where: { key: recapDeliveryKey(month, link.chatId) } });
     if (!delivered) pending.push({ chatId: link.chatId, text });
   }
-  if (pending.length === 0) return { sent: 0, skipped: true, month };
 
-  // Claim only after a real message exists so empty months do not leave a marker.
-  const claim = await claimRecapMonth(month, now.getTime());
-  if (!claim) return { sent: 0, skipped: true, month };
-
-  let results: boolean[] = [];
-  try {
-    results = await sendRecaps(token, pending);
-  } catch (err) {
-    await prisma.config.deleteMany({ where: { key, value: claim } }).catch(() => undefined);
-    throw err;
-  }
   let sent = 0;
-  for (let i = 0; i < pending.length; i += 1) {
-    if (!results[i]) continue;
-    sent += 1;
-    await prisma.config.upsert({
-      where: { key: recapDeliveryKey(month, pending[i]!.chatId) },
-      create: { key: recapDeliveryKey(month, pending[i]!.chatId), value: new Date(now.getTime()).toISOString() },
-      update: { value: new Date(now.getTime()).toISOString() },
-    }).catch(() => undefined);
+  if (pending.length > 0) {
+    const claim = await claimRecapMonth(month, now.getTime());
+    if (claim) {
+      let results: boolean[] = [];
+      try {
+        results = await sendRecaps(token, pending);
+      } catch (err) {
+        await prisma.config.deleteMany({ where: { key, value: claim } }).catch(() => undefined);
+        throw err;
+      }
+      for (let i = 0; i < pending.length; i += 1) {
+        if (!results[i]) continue;
+        sent += 1;
+        await prisma.config.upsert({
+          where: { key: recapDeliveryKey(month, pending[i]!.chatId) },
+          create: { key: recapDeliveryKey(month, pending[i]!.chatId), value: new Date(now.getTime()).toISOString() },
+          update: { value: new Date(now.getTime()).toISOString() },
+        }).catch(() => undefined);
+      }
+      if (sent === pending.length) {
+        await prisma.config.updateMany({ where: { key, value: claim }, data: { value: new Date().toISOString() } });
+      } else {
+        // Some recipients failed: release the claim so the next tick retries.
+        await prisma.config.deleteMany({ where: { key, value: claim } });
+      }
+    }
   }
-  if (sent === pending.length) {
-    await prisma.config.updateMany({ where: { key, value: claim }, data: { value: new Date().toISOString() } });
-  } else {
-    // Some recipients failed: release our claim so the next tick retries only
-    // the chats without a delivery marker.
-    await prisma.config.deleteMany({ where: { key, value: claim } });
+
+  // Bale (بله) chats alongside Telegram: same recap text with tags stripped.
+  let sentBale = 0;
+  for (const link of baleLinks) {
+    const text = texts.get(link.userId);
+    if (!text) continue;
+    const marker = recapDeliveryKey(month, `bale:${link.chatId}`);
+    if (await prisma.config.findUnique({ where: { key: marker } }).catch(() => null)) continue;
+    const ok = await sendBaleMessage(link.chatId, text.replace(/<[^>]+>/g, '')).catch(() => false);
+    if (ok) {
+      sentBale += 1;
+      await prisma.config.upsert({ where: { key: marker }, create: { key: marker, value: now.toISOString() }, update: { value: now.toISOString() } }).catch(() => undefined);
+    }
   }
-  return { sent, skipped: sent === 0, month };
+
+  return { sent: sent + sentBale, skipped: sent + sentBale === 0, month };
 }

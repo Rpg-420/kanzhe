@@ -11,7 +11,7 @@
  * without a database; the thin DB functions below take an injectable client.
  */
 import crypto from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import { prisma } from './db';
 import { hashApiKey, userFromRequest } from './auth';
 import { hasPersonalAccess, hasPersonalWrite } from './acl';
@@ -98,10 +98,10 @@ export async function resolveBotToken(): Promise<string> {
 export async function sendTelegramMessage(
   chatId: string | number,
   text: string,
-  opts: { disablePreview?: boolean; parseMode?: 'HTML' | 'none' } = {},
+  opts: { disablePreview?: boolean; parseMode?: 'HTML' | 'none'; replyMarkup?: unknown; token?: string } = {},
 ): Promise<boolean> {
   if (chatId === undefined || chatId === null || !String(chatId).trim() || !text) return false;
-  const botToken = await resolveBotToken();
+  const botToken = opts.token ?? (await resolveBotToken());
   if (!botToken) return false;
   const payload: Record<string, unknown> = {
     chat_id: chatId,
@@ -111,6 +111,7 @@ export async function sendTelegramMessage(
   // Campaign copy is typed by an operator as plain text: sending it with
   // parse_mode HTML would let a stray `<` make Telegram reject the message.
   if (opts.parseMode !== 'none') payload.parse_mode = 'HTML';
+  if (opts.replyMarkup !== undefined) payload.reply_markup = opts.replyMarkup;
   try {
     const res = await fetch(`${telegramApiBase()}/bot${botToken}/sendMessage`, {
       method: 'POST',
@@ -196,7 +197,7 @@ function client(deps?: TelegramDeps): TelegramDb {
 }
 
 // ── command parsing (pure) ─────────────────────────────────────────────────
-export const TELEGRAM_COMMANDS = ['start', 'search', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
+export const TELEGRAM_COMMANDS = ['start', 'help', 'id', 'search', 'now', 'link', 'linktoken', 'unlink', 'queue'] as const;
 export type TelegramCommandName = (typeof TELEGRAM_COMMANDS)[number];
 
 export interface ParsedCommand {
@@ -536,27 +537,43 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Telegram Bot Webhook — supports Inline Search (`@KanzheRadioBot query`) and
-   * direct chat `/start` + `/search <query>` commands.
+   * Telegram Bot Webhook — inline search + chat commands.
+   * Telegram cannot reach this server directly from Iran (its webhook deliveries
+   * get "Connection refused"), so the webhook URL goes through the Cloudflare
+   * Worker: https://gw.rpg.biz.id/tg-hook -> here. Two paths share one handler:
+   * the user-facing bot (resolveBotToken) and the ops bot (adminBotToken).
    */
-  app.post('/api/v1/telegram/webhook', async (req, reply) => {
+  const mainKeyboard = (origin: string) => ({
+    inline_keyboard: [
+      [{ text: '🔎 وب‌سایت کانژه', url: origin }],
+      [{ text: '👤 پروفایل و اتصال حساب', url: `${origin}/profile` }],
+    ],
+  });
+
+  async function webhookSecretOk(req: { headers: Record<string, string | string[] | undefined> }, reply: FastifyReply): Promise<boolean> {
     const secret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
     if (!secret) {
       // An unset secret used to mean "open to the world": anyone could POST forged
       // updates and drive bot replies / catalogue searches. Refuse in production;
       // local development keeps working without configuration.
       if (process.env.NODE_ENV === 'production') {
-        return reply.code(403).send({ error: 'webhook secret not configured' });
+        reply.code(403).send({ error: 'webhook secret not configured' });
+        return false;
       }
-    } else if (req.headers['x-telegram-bot-api-secret-token'] !== secret) {
-      return reply.code(403).send({ error: 'forbidden' });
+      return true;
     }
+    if (req.headers['x-telegram-bot-api-secret-token'] !== secret) {
+      reply.code(403).send({ error: 'forbidden' });
+      return false;
+    }
+    return true;
+  }
+
+  async function handleTelegramUpdate(req: { body?: unknown }, botToken: string): Promise<unknown> {
     const update = (req.body ?? {}) as {
       inline_query?: { id?: string; query?: string };
       message?: { chat?: { id?: number | string }; text?: string };
     };
-    const botToken = await resolveBotToken();
-    if (!botToken) return { ok: true };
     const origin = (process.env.PUBLIC_ORIGIN || 'https://kanzhe.ir').replace(/\/$/, '');
 
     const inlineId = update.inline_query?.id;
@@ -606,14 +623,21 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
     const parsed = parseCommand(text);
     if (chatId !== undefined && parsed) {
       let replyText = '';
+      let keyboard: unknown;
       if (parsed.command === 'start') {
-        replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید!\n\n• در هر چت می‌توانید بنویسید: <code>@${(process.env.TELEGRAM_BOT_USERNAME || 'kanzhebot').replace(/^@/, '')} نام آهنگ</code>\n• یا همین‌جا بفرستید: <code>/search نام آهنگ</code>\n• برای اتصال این چت به حساب سایت: <code>/linktoken</code> را بزنید و توکن را در بخش پروفایل وارد کنید.\n• رمز را فراموش کرده‌اید؟ در صفحه ورود سایت «بازیابی رمز» را بزنید؛ کد راه‌اندازی مجدد همین‌جا می‌آید.\n• ورود به سایت: ${origin}`;
+        replyText = `به ربات رسمی <b>رادیو کانژه</b> خوش آمدید! 🎧\n\n• در هر چت بنویسید: <code>@${(process.env.TELEGRAM_BOT_USERNAME || 'kanzhebot').replace(/^@/, '')} نام آهنگ</code>\n• یا همین‌جا: <code>/search نام آهنگ</code>\n• اتصال این چت به حساب سایت: <code>/linktoken</code> و سپس وارد کردن توکن در پروفایل\n• فراموشی رمز: در صفحه ورود «بازیابی رمز» را بزنید؛ کد همین‌جا می‌آید.\n• دستورها: /help\n\nورود به سایت: ${origin}`;
+        keyboard = mainKeyboard(origin);
+      } else if (parsed.command === 'help') {
+        replyText = `<b>دستورهای ربات</b>\n/start — خوش‌آمد و دکمه‌ها\n/search &lt;نام آهنگ یا خواننده&gt; — جست‌وجو\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما`;
+        keyboard = mainKeyboard(origin);
+      } else if (parsed.command === 'id') {
+        replyText = `شناسه‌ی این چت: <code>${chatId}</code>`;
       } else if (parsed.command === 'linktoken') {
         // The token embeds this chat id and is redeemable only from an
         // authenticated website session; no chat id is trusted on its own.
         try {
           const token = createChatLinkToken(String(chatId));
-          replyText = `توکن اتصال این چت (یک‌بارمصرف، اعتبار محدود):\n<code>${token.replace(/[<>&]/g, '')}</code>\n\nآن را در سایت، بخش پروفایل ← اتصال تلگرام وارد کنید.`;
+          replyText = `توکن اتصال این چت (اعتبار محدود):\n<code>${token.replace(/[<>&]/g, '')}</code>\n\nآن را در سایت، بخش پروفایل ← اتصال تلگرام وارد کنید.`;
         } catch {
           replyText = 'ساخت توکن اتصال در حال حاضر ممکن نیست؛ لطفاً بعداً تلاش کنید.';
         }
@@ -647,8 +671,26 @@ export async function registerTelegramRoutes(app: FastifyInstance) {
             : `نتیجه‌ای برای «${parsed.args.replace(/[<>&]/g, '')}» پیدا نشد.`;
         }
       }
-      if (replyText) await sendTelegramMessage(chatId, replyText);
+      if (replyText) await sendTelegramMessage(chatId, replyText, { token: botToken, replyMarkup: keyboard });
+    } else if (chatId !== undefined && typeof text === 'string' && text.trim().startsWith('/')) {
+      // Unknown command: answer once instead of leaving the chat silent.
+      await sendTelegramMessage(chatId, 'دستور ناشناخته است. برای دیدن دستورها /help را بزنید.', { token: botToken, parseMode: 'none' });
     }
     return { ok: true };
+  }
+
+  app.post('/api/v1/telegram/webhook', async (req, reply) => {
+    if (!(await webhookSecretOk(req, reply))) return;
+    const tok = await resolveBotToken();
+    if (!tok) return { ok: true };
+    return handleTelegramUpdate(req, tok);
+  });
+
+  /** Same handler for the ops/admin bot (TELEGRAM_ADMIN_BOT_TOKEN). */
+  app.post('/api/v1/telegram/admin-webhook', async (req, reply) => {
+    if (!(await webhookSecretOk(req, reply))) return;
+    const tok = adminBotToken();
+    if (!tok) return { ok: true };
+    return handleTelegramUpdate(req, tok);
   });
 }

@@ -22,8 +22,8 @@ export function baleBotToken(): string {
 }
 
 /** Send one plain-text message through the Bale bot. Never throws. */
-export async function sendBaleMessage(chatId: string | number, text: string): Promise<boolean> {
-  const token = baleBotToken();
+export async function sendBaleMessage(chatId: string | number, text: string, opts: { token?: string } = {}): Promise<boolean> {
+  const token = opts.token ?? baleBotToken();
   if (!token || chatId === undefined || chatId === null || !String(chatId).trim() || !text) return false;
   try {
     const res = await fetch(`${baleApiBase()}/bot${token}/sendMessage`, {
@@ -96,18 +96,19 @@ export function registerBaleRoutes(app: FastifyInstance): void {
   });
 
   /**
-   * Bale bot webhook (setWebhook → .../api/v1/bale/webhook?s=<BALE_WEBHOOK_SECRET>).
-   * Supported chat commands: /start, /linktoken, /unlink, /id.
+   * Bale bot webhook. The user bot URL carries ?s=<BALE_WEBHOOK_SECRET>; the ops
+   * bot has its own path (/api/v1/bale/admin-webhook) and token.
+   * Commands: /start /help /linktoken /unlink /id.
    */
-  app.post('/api/v1/bale/webhook', async (req, reply) => {
+  function secretOk(req: { headers: Record<string, string | string[] | undefined>; query?: unknown }): boolean {
     const secret = (process.env.BALE_WEBHOOK_SECRET || '').trim();
+    if (!secret) return process.env.NODE_ENV !== 'production';
     const q = String(((req.query ?? {}) as { s?: string }).s ?? '');
     const hdr = String(req.headers['x-bale-bot-api-secret-token'] ?? '');
-    if (secret) {
-      if (q !== secret && hdr !== secret) return reply.code(403).send({ error: 'forbidden' });
-    } else if (process.env.NODE_ENV === 'production') {
-      return reply.code(403).send({ error: 'webhook secret not configured' });
-    }
+    return q === secret || hdr === secret;
+  }
+
+  async function handleBaleUpdate(req: { body?: unknown }, token: string): Promise<{ ok: boolean }> {
     const update = (req.body ?? {}) as { message?: { chat?: { id?: number | string }; text?: string } };
     const chatId = update.message?.chat?.id;
     const text = (update.message?.text ?? '').trim();
@@ -115,11 +116,13 @@ export function registerBaleRoutes(app: FastifyInstance): void {
     const cmd = text.split(/\s+/)[0].replace(/@\S+$/, '').toLowerCase();
     let replyText = '';
     if (cmd === '/start') {
-      replyText = 'به ربات کانژه خوش آمدید!\n\n• برای اتصال این چت به حسابتان در کانژه، دستور /linktoken را بفرستید و توکن را در سایت (بخش پروفایل) وارد کنید.\n• برای جدا کردن چت: /unlink\n• شناسه‌ی این چت: /id';
+      replyText = 'به ربات رسمی «رادیو کانژه» خوش آمدید! 🎧\n\n• برای اتصال این چت به حسابتان در کانژه، دستور /linktoken را بفرستید و توکن را در سایت (بخش پروفایل ← اتصال بله) وارد کنید.\n• /unlink — جدا کردن حساب\n• /id — شناسه‌ی این چت\n• /help — راهنما\n\nورود به سایت: https://kanzhe.ir';
+    } else if (cmd === '/help') {
+      replyText = 'دستورهای ربات:\n/start — خوش‌آمد\n/linktoken — گرفتن توکن اتصال این چت به حساب\n/unlink — جدا کردن این چت از حساب\n/id — نمایش شناسه‌ی این چت\n/help — همین راهنما';
     } else if (cmd === '/linktoken') {
       try {
-        const token = createChatLinkToken(String(chatId));
-        replyText = `توکن اتصال این چت (اعتبار محدود):\n${token}\n\nآن را در سایت کانژه، بخش پروفایل ← اتصال بله وارد کنید.`;
+        const token2 = createChatLinkToken(String(chatId));
+        replyText = `توکن اتصال این چت (اعتبار محدود):\n${token2}\n\nآن را در سایت کانژه، بخش پروفایل ← اتصال بله وارد کنید.`;
       } catch {
         replyText = 'ساخت توکن اتصال در حال حاضر ممکن نیست؛ لطفاً بعداً تلاش کنید.';
       }
@@ -132,8 +135,20 @@ export function registerBaleRoutes(app: FastifyInstance): void {
       }
     } else if (cmd === '/id') {
       replyText = `شناسه‌ی این چت: ${chatId}`;
+    } else {
+      replyText = 'دستور ناشناخته است. برای دیدن دستورها /help را بزنید.';
     }
-    if (replyText) await sendBaleMessage(chatId, replyText);
+    if (replyText) await sendBaleMessage(chatId, replyText, { token });
     return { ok: true };
+  }
+
+  app.post('/api/v1/bale/webhook', async (req, reply) => {
+    if (!secretOk(req)) return reply.code(403).send({ error: 'forbidden' });
+    return handleBaleUpdate(req, baleBotToken());
+  });
+
+  app.post('/api/v1/bale/admin-webhook', async (req, reply) => {
+    if (!secretOk(req)) return reply.code(403).send({ error: 'forbidden' });
+    return handleBaleUpdate(req, (process.env.BALE_ADMIN_BOT_TOKEN || '').trim());
   });
 }

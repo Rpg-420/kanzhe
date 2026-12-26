@@ -24,21 +24,23 @@ import { requirePermission } from './acl';
 import { recordAudit } from './audit';
 import { ippanelSettings, normalizeIranPhone, sendBulkSms, smsBulkConfigured, smsConfigured } from './sms';
 import { resolveBotToken, sendTelegramMessage } from './telegram';
+import { baleBotToken, sendBaleMessage } from './bale';
 
-type Channel = 'sms' | 'telegram';
+type Channel = 'sms' | 'telegram' | 'bale';
 
-const CHANNELS: Channel[] = ['sms', 'telegram'];
+const CHANNELS: Channel[] = ['sms', 'telegram', 'bale'];
 const SMS_AUDIENCES = ['verified_phone', 'all_phone'] as const;
 const TG_AUDIENCES = ['telegram_linked'] as const;
+const BALE_AUDIENCES = ['bale_linked'] as const;
 
 function parseChannel(raw: unknown): Channel | null {
   return CHANNELS.includes(raw as Channel) ? (raw as Channel) : null;
 }
 
 function audienceAllowed(channel: Channel, audience: string): boolean {
-  return channel === 'sms'
-    ? (SMS_AUDIENCES as readonly string[]).includes(audience)
-    : (TG_AUDIENCES as readonly string[]).includes(audience);
+  if (channel === 'sms') return (SMS_AUDIENCES as readonly string[]).includes(audience);
+  if (channel === 'bale') return (BALE_AUDIENCES as readonly string[]).includes(audience);
+  return (TG_AUDIENCES as readonly string[]).includes(audience);
 }
 
 /** Replace {{name}} in campaign copy; plain text only, never HTML. */
@@ -89,8 +91,18 @@ async function telegramAudience(): Promise<TgRecipient[]> {
   return out;
 }
 
+async function baleAudience(): Promise<TgRecipient[]> {
+  const links = await prisma.baleLink.findMany({
+    select: { chatId: true, userId: true, user: { select: { displayName: true } } },
+    orderBy: { createdAt: 'asc' },
+  });
+  return links.map((l) => ({ userId: l.userId, target: l.chatId, name: l.user?.displayName ?? null }));
+}
+
 async function audienceFor(channel: Channel, audience: string): Promise<Array<{ userId: string; target: string; name: string | null }>> {
-  return channel === 'sms' ? smsAudience(audience) : telegramAudience();
+  if (channel === 'sms') return smsAudience(audience);
+  if (channel === 'bale') return baleAudience();
+  return telegramAudience();
 }
 
 const rateFromEnv = (name: string, fallback: number): number => {
@@ -105,11 +117,12 @@ export function registerBroadcastAdminRoutes(app: FastifyInstance): void {
   // ---- overview -----------------------------------------------------------
   app.get('/api/v1/admin/broadcasts/overview', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
-    const [verifiedPhones, allPhones, optOuts, tgChats, campaigns, statusRows, botToken] = await Promise.all([
+    const [verifiedPhones, allPhones, optOuts, tgChats, baleChats, campaigns, statusRows, botToken] = await Promise.all([
       prisma.user.count({ where: { phone: { not: null }, phoneVerifiedAt: { not: null } } }),
       prisma.user.count({ where: { phone: { not: null } } }),
       prisma.smsOptOut.count(),
       prisma.telegramLink.count(),
+      prisma.baleLink.count(),
       prisma.broadcastCampaign.count(),
       prisma.broadcastCampaign.groupBy({ by: ['channel', 'status'], _count: true }),
       resolveBotToken(),
@@ -133,6 +146,7 @@ export function registerBroadcastAdminRoutes(app: FastifyInstance): void {
         configured: Boolean(botToken),
         linkedChats: tgChats,
       },
+      bale: { configured: Boolean(baleBotToken()), linkedChats: baleChats },
       campaigns: { total: campaigns, byChannel },
     };
   });
@@ -143,7 +157,7 @@ export function registerBroadcastAdminRoutes(app: FastifyInstance): void {
     const q = (req.query ?? {}) as { channel?: string; audience?: string };
     const channel = parseChannel(q.channel);
     if (!channel) return reply.code(400).send({ error: 'کانال معتبر نیست.' });
-    const audience = channel === 'sms' && q.audience === 'all_phone' ? 'all_phone' : channel === 'sms' ? 'verified_phone' : 'telegram_linked';
+    const audience = channel === 'sms' && q.audience === 'all_phone' ? 'all_phone' : channel === 'sms' ? 'verified_phone' : channel === 'bale' ? 'bale_linked' : 'telegram_linked';
     const rows = await audienceFor(channel, audience);
     return { channel, audience, count: rows.length, sample: rows.slice(0, 5).map((r) => ({ name: r.name, target: r.target })) };
   });
@@ -210,7 +224,7 @@ export function registerBroadcastAdminRoutes(app: FastifyInstance): void {
     if (!channel) return reply.code(400).send({ error: 'کانال معتبر نیست.' });
     const name = String(b.name ?? '').trim().slice(0, 120);
     const body = String(b.body ?? '').trim();
-    const defaultAudience = channel === 'sms' ? 'verified_phone' : 'telegram_linked';
+    const defaultAudience = channel === 'sms' ? 'verified_phone' : channel === 'bale' ? 'bale_linked' : 'telegram_linked';
     const audience = audienceAllowed(channel, String(b.audience)) ? String(b.audience) : defaultAudience;
     if (!name || !body) return reply.code(400).send({ error: 'نام و متن کمپین لازم است.' });
     if (body.length > 2000) return reply.code(400).send({ error: 'متن کمپین حداکثر ۲۰۰۰ نویسه است.' });
@@ -298,6 +312,18 @@ export function registerBroadcastAdminRoutes(app: FastifyInstance): void {
       if (!sent.ok) return reply.code(502).send({ error: `ارسال ناموفق: ${sent.error ?? 'unknown'}`.slice(0, 240) });
       return { ok: true, to, outboxId: sent.outboxId ?? null };
     }
+    if (c.channel === 'bale') {
+      if (!baleBotToken()) return reply.code(400).send({ error: 'ربات بله تنظیم نشده است.' });
+      let baleChat = typeof b.chatId === 'string' ? b.chatId.trim() : '';
+      if (!baleChat) {
+        const link = await prisma.baleLink.findFirst({ where: { userId: admin.id }, select: { chatId: true } });
+        baleChat = link?.chatId ?? '';
+      }
+      if (!baleChat) return reply.code(400).send({ error: 'حساب شما به بله وصل نیست؛ یا chatId را وارد کنید.' });
+      const okBale = await sendBaleMessage(baleChat, text);
+      if (!okBale) return reply.code(502).send({ error: 'بله پیام آزمایشی را نپذیرفت.' });
+      return { ok: true, chatId: baleChat };
+    }
     if (!(await resolveBotToken())) return reply.code(400).send({ error: 'ربات تلگرام تنظیم نشده است.' });
     let chatId = typeof b.chatId === 'string' ? b.chatId.trim() : '';
     if (!chatId) {
@@ -325,6 +351,9 @@ export function registerBroadcastAdminRoutes(app: FastifyInstance): void {
     }
     if (channel === 'telegram' && !(await resolveBotToken())) {
       return reply.code(400).send({ error: 'ربات تلگرام تنظیم نشده است.' });
+    }
+    if (channel === 'bale' && !baleBotToken()) {
+      return reply.code(400).send({ error: 'ربات بله تنظیم نشده است.' });
     }
     const recipients = await audienceFor(channel, c.audience);
     if (recipients.length === 0) return reply.code(400).send({ error: 'مخاطبی برای این گروه پیدا نشد.' });
@@ -472,6 +501,38 @@ async function processTelegramCampaign(campaign: { id: string; body: string }): 
   await settleCampaign(campaign.id);
 }
 
+async function processBaleCampaign(campaign: { id: string; body: string }): Promise<void> {
+  const perMin = rateFromEnv('BALE_CAMPAIGN_PER_MIN', 40);
+  const perTick = Math.max(1, Math.ceil(perMin / 12));
+  const pending = await prisma.broadcastRecipient.findMany({
+    where: { campaignId: campaign.id, status: 'pending' },
+    take: Math.min(20, perTick),
+    orderBy: { createdAt: 'asc' },
+  });
+  if (pending.length === 0) return settleCampaign(campaign.id);
+  if (!baleBotToken()) {
+    await prisma.broadcastRecipient.updateMany({
+      where: { campaignId: campaign.id, status: 'pending' },
+      data: { status: 'failed', error: 'ربات بله تنظیم نشده است' },
+    });
+    const left = await prisma.broadcastRecipient.count({ where: { campaignId: campaign.id, status: 'failed' } });
+    await prisma.broadcastCampaign.update({ where: { id: campaign.id }, data: { status: 'cancelled', failCount: left, finishedAt: new Date() } });
+    return;
+  }
+  for (const r of pending) {
+    const ok = await sendBaleMessage(r.target, renderBroadcastBody(campaign.body, r.name));
+    await prisma.broadcastRecipient.update({
+      where: { id: r.id },
+      data: ok ? { status: 'sent', sentAt: new Date() } : { status: 'failed', error: 'بله پیام را نپذیرفت' },
+    });
+    await prisma.broadcastCampaign.update({
+      where: { id: campaign.id },
+      data: ok ? { sentCount: { increment: 1 } } : { failCount: { increment: 1 } },
+    });
+  }
+  await settleCampaign(campaign.id);
+}
+
 async function processBroadcastBatch(): Promise<void> {
   if (workerBusy) return;
   workerBusy = true;
@@ -486,6 +547,7 @@ async function processBroadcastBatch(): Promise<void> {
       });
       if (!campaign) continue;
       if (channel === 'sms') await processSmsCampaign(campaign);
+      else if (channel === 'bale') await processBaleCampaign(campaign);
       else await processTelegramCampaign(campaign);
     }
   } finally {
