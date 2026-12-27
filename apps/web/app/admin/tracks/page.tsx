@@ -565,9 +565,10 @@ export default function TracksPage() {
             <AdminSection title={tr('quarantineTitle', { n: num(quarantined.length) })}>
               <p style={{ ...muted, marginTop: 0 }}>{tr('quarantineDesc')}</p>
               <p role="note" style={{ ...muted, color: 'var(--danger-fg)' }}>{tr('quarantineRestoreWarning')}</p>
-              <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 6 }}>
+              <div className="adm-scroll-list">
+              <ul className="adm-ops-list">
                 {quarantined.map((q) => (
-                  <li key={q.id} style={row}>
+                  <li key={q.id} className="adm-op-row" style={{ ...row, padding: '12px 14px' }}>
                     <span><b>{q.title}</b> · <span style={{ color: 'var(--muted)' }}>{q.artistName}</span></span>
                     {canEdit && (
                       <button style={btnGhost} disabled={busy === q.id} onClick={() => void restoreTrack(q.id)}>{tr('restoreAction')}</button>
@@ -576,6 +577,7 @@ export default function TracksPage() {
                 ))}
                 {quarantined.length === 0 && <li style={{ color: 'var(--muted)' }}>{tr('emptyText')}</li>}
               </ul>
+              </div>
             </AdminSection>
           )}
         </>
