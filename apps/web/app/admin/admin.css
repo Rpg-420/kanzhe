@@ -1116,6 +1116,45 @@ a.adm-rank-title:hover { color: var(--accent-text); }
 }
 /* ── shared micro-pieces ───────────────────────────────────────────────── */
 
+/* Long lists that can grow without bound (operation history, logs) scroll
+   inside a fixed band so a busy queue never turns the page into a ribbon. */
+.adm-scroll-list {
+  max-height: min(62vh, 600px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 4px;
+  scrollbar-width: thin;
+}
+.adm-ops-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.adm-op-row {
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+  background: color-mix(in srgb, var(--fg) 2.5%, transparent);
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+.adm-op-row:hover {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.adm-op-row > div:first-child { padding-block: 0; }
+
+/* Track editor list: 20 full editors at once made the page 15,000px tall.
+   A scrolling band keeps the search and bulk bar in reach. */
+.adm-edit-list { display: grid; gap: 10px; }
+.adm-edit-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+/* A section body that holds many blocks (overview charts, previews) scrolls as
+   one region instead of stretching the page. */
+.adm-scroll-list-tall { max-height: min(78vh, 900px); }
+
 /* Smaller value variants inside secondary KPI cards (system status, storage). */
 .adm-kpi-value-sm { font-size: 17px; line-height: 1.45; }
 .adm-kpi-value-xs { font-size: 14.5px; line-height: 1.5; font-weight: 650; }

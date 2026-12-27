@@ -516,9 +516,9 @@ export default function TracksPage() {
             </div>
           )}
 
-          <div style={{ display: 'grid', gap: 8 }}>
+          <div className="adm-scroll-list adm-edit-list">
             {pageRows.map((track) => (
-              <div key={track.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 8, alignItems: 'start' }}>
+              <div key={track.id} className="adm-edit-row">
                 <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 44, height: 44, marginTop: 4 }}>
                   <input type="checkbox" checked={selected.has(track.id)} onChange={() => toggleRow(track.id)} aria-label={`${tr('edit')}: ${track.title}`} />
                 </label>

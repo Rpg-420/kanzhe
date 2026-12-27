@@ -566,7 +566,8 @@ export default function JobsPage() {
               <p style={{ ...muted, marginTop: 0 }}>{tr('adminOperationsDesc')}</p>
               {opError && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>{opError}</p>}
               {operations.length === 0 ? <EmptyState title={tr('adminOperationsEmpty')} /> : (
-                <ul className="adm-rank-list">
+                <div className="adm-scroll-list">
+                <ul className="adm-ops-list">
                   {operations.map((op) => {
                     const isOpen = expandedOp === op.id;
                     const detail = opDetails[op.id];
@@ -574,7 +575,7 @@ export default function JobsPage() {
                       ? `${num(op.progress)} / ${num(op.total)}`
                       : num(op.progress);
                     return (
-                      <li key={op.id} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 10, display: 'grid', gap: 6 }}>
+                      <li key={op.id} className="adm-op-row">
                         <div style={row}>
                           <div style={{ minWidth: 0 }}>
                             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -632,6 +633,7 @@ export default function JobsPage() {
                     );
                   })}
                 </ul>
+                </div>
               )}
             </AdminSection>
           )}
