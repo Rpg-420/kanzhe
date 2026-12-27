@@ -226,12 +226,24 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
     if (!(await requirePermission(req, 'moderation', 'read'))) {
       return reply.code(403).send({ error: 'unauthorized' });
     }
-    const q = (req.query ?? {}) as { limit?: string; offset?: string };
+    const q = (req.query ?? {}) as { limit?: string; offset?: string; q?: string };
     const take = paginationLimit(q.limit, 50, 100);
     const skip = paginationOffset(q.offset);
+    const rawQuery = typeof q.q === 'string' ? q.q.replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+    const where = rawQuery
+      ? {
+        OR: [
+          { body: { contains: rawQuery, mode: 'insensitive' as const } },
+          { user: { displayName: { contains: rawQuery, mode: 'insensitive' as const } } },
+          { track: { title: { contains: rawQuery, mode: 'insensitive' as const } } },
+          { track: { artistName: { contains: rawQuery, mode: 'insensitive' as const } } },
+        ],
+      }
+      : undefined;
 
     const [comments, total] = await Promise.all([
       prisma.trackComment.findMany({
+        where,
         orderBy: { createdAt: 'desc' },
         take,
         skip,
@@ -244,10 +256,10 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
           track: { select: { id: true, title: true, artistName: true } },
         },
       }),
-      prisma.trackComment.count(),
+      prisma.trackComment.count({ where }),
     ]);
 
-    return { comments, total, limit: take, offset: skip };
+    return { comments, total, query: rawQuery, limit: take, offset: skip };
   });
 
   /** Delete any comment from the moderation queue (audited). */
