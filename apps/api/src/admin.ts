@@ -1979,19 +1979,21 @@ export async function registerAdminRoutes(app: FastifyInstance) {
 
   app.post('/api/v1/admin/stream-health/scan', async (req, reply) => {
     if (!(await requirePermission(req, 'sources', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
-    const { limit, autoRepair, onlyUnmeasured } = (req.body ?? {}) as {
+    const { limit, autoRepair, onlyUnmeasured, all } = (req.body ?? {}) as {
       limit?: number;
       autoRepair?: boolean;
       onlyUnmeasured?: boolean;
+      all?: boolean;
     };
     // The loop lives in stream-patrol so the scheduled job runs exactly this code
     // instead of a second copy that drifts.
-    const outcome = await scanStreamHealth({ limit, autoRepair, onlyUnmeasured });
+    const outcome = await scanStreamHealth({ limit, autoRepair, onlyUnmeasured, all });
     await auditFromReq(req, 'stream.health_scan', { type: 'system', id: 'stream-health' }, undefined, {
       scanned: outcome.scanned,
       healthy: outcome.healthy,
       dead: outcome.dead,
       repaired: outcome.repaired,
+      all: Boolean(all),
     });
     return outcome;
   });

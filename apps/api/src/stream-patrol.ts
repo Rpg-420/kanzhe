@@ -27,6 +27,12 @@ export interface PatrolOptions {
   onlyUnmeasured?: boolean;
   /** Replace a dead stream by searching JioSaavn for the same artist + title. */
   autoRepair?: boolean;
+  /**
+   * Re-check the whole catalogue in rotation instead of only the newest rows:
+   * never-probed and least-recently-probed tracks come first so repeated passes
+   * cover every track instead of re-probing the same head.
+   */
+  all?: boolean;
 }
 
 export interface PatrolRow {
@@ -193,7 +199,7 @@ export async function scanStreamHealth(options: PatrolOptions = {}): Promise<Pat
     // Never-probed rows first, then the least recently probed: a row that keeps
     // failing rotates to the back of the queue instead of being retried forever
     // while older rows are never reached.
-    orderBy: options.onlyUnmeasured
+    orderBy: options.onlyUnmeasured || options.all
       ? [{ lastProbedAt: { sort: 'asc', nulls: 'first' } }]
       : [{ createdAt: 'desc' }],
   });

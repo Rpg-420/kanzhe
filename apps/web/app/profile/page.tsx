@@ -84,6 +84,18 @@ type PlaylistSummary = {
   members?: Array<{ userId: string; role: string; user: { id: string; displayName: string } }>;
 };
 
+type ProfileNotif = {
+  type?: 'release' | 'notice';
+  noticeId?: string;
+  trackId?: string;
+  title: string;
+  body?: string | null;
+  artistName?: string;
+  href?: string | null;
+  tone?: string;
+  at: string;
+};
+
 type SectionKey = 'me' | 'playlists' | 'profiles' | 'likes' | 'recent' | 'follows' | 'notifs' | 'badges';
 type ProfileTab = 'library' | 'account';
 type SectionStatus = 'idle' | 'loading' | 'ok' | 'error' | 'unauthorized';
@@ -137,7 +149,7 @@ export default function ProfilePage() {
   const [likes, setLikes] = useState<Track[]>([]);
   const [recent, setRecent] = useState<Track[]>([]);
   const [follows, setFollows] = useState<Array<{ id: string; name: string }>>([]);
-  const [notifs, setNotifs] = useState<Array<{ trackId: string; title: string; artistName: string; at: string }>>([]);
+  const [notifs, setNotifs] = useState<ProfileNotif[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [activeProfile, setActiveProfile] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
@@ -173,7 +185,7 @@ export default function ProfilePage() {
       api.get<{ playlists: PlaylistSummary[] }>('/playlists'),
       api.get<{ profiles: Profile[] }>('/profiles'),
       api.get<{ artists: { id: string; name: string }[] }>('/follows'),
-      api.get<{ notifications: { trackId: string; title: string; artistName: string; at: string }[] }>('/notifications'),
+      api.get<{ notifications: ProfileNotif[] }>('/notifications'),
       api.get<{ google?: boolean; github?: boolean }>('/auth/oauth/status'),
     ] as const);
     if (loadSeq.current !== seq) return;
@@ -861,12 +873,17 @@ export default function ProfilePage() {
         <h3><IconBell size={16} />{tr('releasesTitle')}</h3>
       </div>
       <ul className="jm-list">
-        {notifs.map((n) => (
-          <li key={n.trackId} className="jm-row">
+        {notifs.map((n, index) => (
+          <li key={n.noticeId ?? n.trackId ?? String(index)} className="jm-row">
             <span className="act-icon" aria-hidden="true"><IconBell size={15} /></span>
             <div className="jm-row-main">
               <span className="jm-row-title"><span>{n.title}</span></span>
-              <span className="jm-row-sub">{n.artistName}</span>
+              <span className="jm-row-sub" style={n.type === 'notice' ? { whiteSpace: 'pre-wrap' } : undefined}>
+                {n.type === 'notice' ? (n.body ?? '') : (n.artistName ?? '')}
+              </span>
+              {n.type === 'notice' && n.href && n.href.startsWith('/') && (
+                <Link href={n.href} className="back-link">{tr('noticeOpen')}</Link>
+              )}
             </div>
             <span className="jm-row-dur">{date(n.at)}</span>
           </li>

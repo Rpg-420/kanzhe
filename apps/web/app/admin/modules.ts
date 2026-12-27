@@ -48,6 +48,10 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { id: 'ops', labelKey: 'adminNavOps', href: '/admin/ops' },
       // Prioritized next-step list, scoped to what this admin may read.
       { id: 'assistant', labelKey: 'adminNavAssistant', href: '/admin/assistant' },
+      // One queue for failed jobs, deliveries, downloads, replicas and 5xx.
+      { id: 'errors', labelKey: 'adminNavErrors', href: '/admin/errors' },
+      // Shared team to-dos + assistant suggestions promoted to tasks.
+      { id: 'tasks', labelKey: 'adminNavTasks', href: '/admin/tasks' },
       // Global search lives in the palette; keep it in the registry so the
       // breadcrumb and page title resolve, but not in the rail.
       { id: 'search', labelKey: 'adminSearchTitle', href: '/admin/search', hidden: true },
@@ -91,6 +95,9 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     titleKey: 'adminNavCommunity',
     items: [
       { id: 'users', labelKey: 'adminNavUsers', href: '/admin/users', module: 'users' },
+      // Role matrix + admin roster: visible to every admin (the roster inside
+      // needs users:read; the API drops it otherwise).
+      { id: 'access', labelKey: 'adminNavAccess', href: '/admin/access' },
       { id: 'reports', labelKey: 'adminNavReports', href: '/admin/reports', module: 'moderation' },
       { id: 'rooms', labelKey: 'adminNavRooms', href: '/admin/rooms', module: 'moderation' },
     ],
@@ -103,6 +110,10 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { id: 'flags', labelKey: 'flagsTitle', href: '/admin/config', module: 'config' },
       { id: 'mail', labelKey: 'adminNavMail', href: '/admin/mail', module: 'config' },
       { id: 'campaigns', labelKey: 'adminNavCampaigns', href: '/admin/campaigns', module: 'config' },
+      // In-app announcements shown on the profile page (no SMS/Telegram).
+      { id: 'notices', labelKey: 'adminNavNotices', href: '/admin/notices', module: 'config' },
+      // Live robots.txt / sitemap.xml preview for search engines.
+      { id: 'seo', labelKey: 'adminNavSeo', href: '/admin/seo', module: 'config' },
       { id: 'branding', labelKey: 'adminNavBranding', href: '/admin/branding', module: 'config' },
       { id: 'approvals', labelKey: 'adminNavApprovals', href: '/admin/approvals', module: 'config' },
       { id: 'keys', labelKey: 'keysTitle', href: '/admin/keys', module: 'keys' },

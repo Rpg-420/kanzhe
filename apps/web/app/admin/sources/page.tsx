@@ -156,6 +156,28 @@ export default function SourcesPage() {
     }
   }
 
+  async function scanAllStreams() {
+    if (!(await confirm(tr('adminStreamScanAllConfirm')))) return;
+    setBusy('scan-all');
+    setMsg('');
+    const out = await adminRequest<{ scanned?: number; healthy?: number; dead?: number; repaired?: number }>(
+      '/admin/stream-health/scan',
+      { method: 'POST', body: { limit: 100, autoRepair: false, onlyUnmeasured: false, all: true } },
+    );
+    setBusy('');
+    if (out.ok && out.data) {
+      setMsg(tr('msgStreamScanDone', {
+        healthy: num(out.data.healthy ?? 0),
+        dead: num(out.data.dead ?? 0),
+        repaired: num(out.data.repaired ?? 0),
+      }));
+      streamHealth.retry();
+      res.retry();
+    } else {
+      setMsg(out.error ?? tr('error'), 'error');
+    }
+  }
+
   async function searchExternal(e: React.FormEvent) {
     e.preventDefault();
     if (!externalQuery.trim()) return;
@@ -555,10 +577,17 @@ export default function SourcesPage() {
                       </button>
                       <button
                         style={btn}
-                        disabled={busy === 'scan-health'}
+                        disabled={busy === 'scan-health' || busy === 'scan-all'}
                         onClick={() => void scanStreamHealth(true)}
                       >
                         {busy === 'scan-health' ? tr('loading') : tr('adminStreamScanRepair')}
+                      </button>
+                      <button
+                        style={btnGhost}
+                        disabled={busy === 'scan-health' || busy === 'scan-all'}
+                        onClick={() => void scanAllStreams()}
+                      >
+                        {busy === 'scan-all' ? tr('loading') : tr('adminStreamScanAll')}
                       </button>
                     </div>
                   )}

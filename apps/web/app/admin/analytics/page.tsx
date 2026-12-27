@@ -15,6 +15,7 @@ import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
 import { AdminGate, AdminLoading, AdminSection, EmptyState, btn, btnGhost, bar, barCol, barLabel, chart, h3, input, muted, statCard, statGrid, statValue } from '../admin-ui';
 import type { Analytics } from '../types';
+import { RangeReport } from './RangeReport';
 
 interface MonthlyRecap {
   key: string;
@@ -115,6 +116,7 @@ export default function AnalyticsPage() {
       {dialog}
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
+      {allowed && <RangeReport />}
       {res.data !== null && analytics && (
         <AdminSection title={tr('analyticsTitle')}>
           {/* The ops board (/admin/metrics) is the drill-down of this screen, so it

@@ -12,6 +12,7 @@ import { IconCheck, IconClock } from '../components/Icons';
 import { btnSolid, btnGhost as btnGhostToken, field } from '@kanzhe/ui';
 import TrackTools, { type TrackMetaPatch, type ToolTrack } from './TrackTools';
 import RecordHistory from './RecordHistory';
+import ContentNotes from './ContentNotes';
 import { useAdmin } from './admin-context';
 
 interface T {
@@ -326,6 +327,7 @@ export default function TrackEditor({
           <RecordHistory targetType="track" targetId={t.id} />
         </div>
       )}
+      {canRead('tracks') && <ContentNotes targetType="track" targetId={t.id} />}
       {hidden && (
         <input
           name="hiddenReason"

@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { hasPersonalAccess, hasPersonalWrite } from './acl';
+import { hasAnyAdmin, hasPersonalAccess, hasPersonalWrite } from './acl';
+import { audiencesForUser } from './admin-notices';
 import { asBool } from './lib';
 
 /** Follow-radar: فالو هنرمند → اعلانهای ریلیز از جدول واقعی Track، بدون عدد ساختگی. */
@@ -50,14 +51,38 @@ export async function registerSocialRoutes(app: FastifyInstance) {
     return { artists: follows.map((f) => f.artist) };
   });
 
-  /** Release radar: new tracks (last 14 days) by followed artists. */
+  /**
+   * In-panel announcements plus the release radar (new tracks in the last 14
+   * days by followed artists). Admin notices are returned first and are scoped
+   * to the caller's audience (all | verified | unverified | admins).
+   */
   app.get('/api/v1/notifications', async (req, reply) => {
     const user = await me(req);
     if (!user) return reply.code(401).send({ error: 'unauthenticated' });
-    const since = new Date(Date.now() - 14 * 24 * 3600 * 1000);
-    const follows = await prisma.artistFollow.findMany({ where: { userId: user.id }, select: { artistId: true } });
-    if (follows.length === 0) return { notifications: [], note: 'هنرمندها را فالو کن تا ریلیزهایشان اینجا بیاید' };
-    const tracks = await prisma.track.findMany({
+    const now = new Date();
+    const since = new Date(now.getTime() - 14 * 24 * 3600 * 1000);
+    const [follows, profile] = await Promise.all([
+      prisma.artistFollow.findMany({ where: { userId: user.id }, select: { artistId: true } }),
+      prisma.user.findUnique({
+        where: { id: user.id },
+        select: { role: true, phoneVerifiedAt: true, emailVerifiedAt: true },
+      }),
+    ]);
+    const audiences = audiencesForUser(
+      Boolean(profile?.phoneVerifiedAt || profile?.emailVerifiedAt),
+      hasAnyAdmin(profile?.role ?? user.role, user.scopes),
+    );
+    const notices = await prisma.adminNotice.findMany({
+      where: {
+        active: true,
+        audience: { in: audiences },
+        startsAt: { lte: now },
+        OR: [{ endsAt: null }, { endsAt: { gte: now } }],
+      },
+      orderBy: { startsAt: 'desc' },
+      take: 20,
+    }).catch(() => []);
+    const tracks = follows.length === 0 ? [] : await prisma.track.findMany({
       where: { artistId: { in: follows.map((f) => f.artistId) }, createdAt: { gte: since }, hiddenFromPublic: false },
       orderBy: { createdAt: 'desc' },
       take: 30,
@@ -68,20 +93,34 @@ export async function registerSocialRoutes(app: FastifyInstance) {
         },
       },
     });
-    return {
-      notifications: tracks.map((t) => ({
-        type: 'release' as const,
-        artistName: t.artistName,
-        credits: t.credits.map((credit) => ({
-          artistId: credit.artistId,
-          name: credit.artist.name,
-          role: credit.role,
-        })),
-        title: t.title,
-        trackId: t.id,
-        coverUrl: t.coverUrl,
-        at: t.createdAt,
+    const noticeItems = notices.map((n) => ({
+      type: 'notice' as const,
+      noticeId: n.id,
+      title: n.title,
+      body: n.body,
+      href: n.href,
+      tone: n.tone,
+      audience: n.audience,
+      at: n.startsAt,
+    }));
+    const releaseItems = tracks.map((t) => ({
+      type: 'release' as const,
+      artistName: t.artistName,
+      credits: t.credits.map((credit) => ({
+        artistId: credit.artistId,
+        name: credit.artist.name,
+        role: credit.role,
       })),
+      title: t.title,
+      trackId: t.id,
+      coverUrl: t.coverUrl,
+      at: t.createdAt,
+    }));
+    return {
+      notifications: [...noticeItems, ...releaseItems],
+      ...(follows.length === 0 && noticeItems.length === 0
+        ? { note: 'هنرمندها را فالو کن تا ریلیزهایشان اینجا بیاید' }
+        : {}),
     };
   });
 

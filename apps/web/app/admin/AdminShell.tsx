@@ -25,7 +25,7 @@ import { useDialog } from '../use-dialog';
 import type { DeliveryRow, DownloadRow, DupCluster, QuarantineRow, ScheduledJobRow } from './types';
 import {
   IconArchive, IconBell, IconChart, IconChat, IconCheck, IconClock, IconClose, IconDisc, IconDownload,
-  IconFile, IconGlobe, IconGrid, IconHeadphones, IconKey, IconLayers, IconMegaphone, IconMenu, IconMic,
+  IconFile, IconGlobe, IconGrid, IconHeadphones, IconKey, IconLayers, IconList, IconLock, IconMegaphone, IconMenu, IconMic,
   IconMusic, IconPalette, IconRadio, IconSearch, IconSettings, IconShield, IconSliders, IconSparkles,
   IconStethoscope, IconUser, IconUsers, IconWebhook, IconActivity,
 } from '../components/Icons';
@@ -34,6 +34,8 @@ import {
 const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = {
   dashboard: IconGrid,
   ops: IconActivity,
+  errors: IconShield,
+  tasks: IconList,
   search: IconSearch,
   analytics: IconChart,
   edits: IconMusic,
@@ -47,6 +49,7 @@ const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = 
   downloads: IconDownload,
   jobs: IconClock,
   users: IconUser,
+  access: IconLock,
   rooms: IconRadio,
   config: IconSliders,
   settings: IconSettings,
@@ -63,6 +66,8 @@ const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = 
   aliases: IconUsers,
   mail: IconGlobe,
   campaigns: IconMegaphone,
+  notices: IconBell,
+  seo: IconGlobe,
   archive: IconArchive,
 };
 
@@ -73,6 +78,11 @@ const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = 
 const PAGE_DESCRIPTIONS: Record<string, MessageKey> = {
   '/admin': 'adminPageDescDashboard',
   '/admin/ops': 'adminPageDescOps',
+  '/admin/errors': 'adminPageDescErrors',
+  '/admin/tasks': 'adminPageDescTasks',
+  '/admin/notices': 'adminPageDescNotices',
+  '/admin/seo': 'adminPageDescSeo',
+  '/admin/access': 'adminPageDescAccess',
   '/admin/search': 'adminPageDescSearch',
   '/admin/analytics': 'adminPageDescAnalytics',
   '/admin/tracks': 'adminPageDescTracks',

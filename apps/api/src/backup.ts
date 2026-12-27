@@ -46,6 +46,10 @@ export const BACKUP_TABLES = [
   ['User', 'users'],
   ['ContentReport', 'contentReports'],
   ['AdminNote', 'adminNotes'],
+  // Admin workbench: shared team tasks, internal content notes and in-app notices.
+  ['AdminTask', 'adminTasks'],
+  ['ContentNote', 'contentNotes'],
+  ['AdminNotice', 'adminNotices'],
   ['Artist', 'artists'],
   ['ArtistAlias', 'artistAliases'],
   // Credits live in their own table: without it a restore resurrects tracks whose
@@ -167,6 +171,9 @@ function tableDelegates(client: DelegateSource): Record<string, TableDelegate> {
     users: client.user as unknown as TableDelegate,
     contentReports: client.contentReport as unknown as TableDelegate,
     adminNotes: client.adminNote as unknown as TableDelegate,
+    adminTasks: client.adminTask as unknown as TableDelegate,
+    contentNotes: client.contentNote as unknown as TableDelegate,
+    adminNotices: client.adminNotice as unknown as TableDelegate,
     artists: client.artist as unknown as TableDelegate,
     artistAliases: client.artistAlias as unknown as TableDelegate,
     trackArtists: client.trackArtist as unknown as TableDelegate,

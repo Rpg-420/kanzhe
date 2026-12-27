@@ -12,7 +12,7 @@ import { api } from '../../api';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
-import { adminRequest } from '../admin-fetch';
+import { adminDownload, adminRequest } from '../admin-fetch';
 import { useConfirm } from '../../components/confirm-dialog';
 import { AdminGate, AdminLoading, AdminSection, Badge, btnGhost, cellSelect, input, muted, srOnly, table, td, th } from '../admin-ui';
 import type { UserRow } from '../types';
@@ -73,6 +73,16 @@ export default function UsersPage() {
     setMoreError('');
   }, [users.data]);
 
+  function exportCsv() {
+    const p = new URLSearchParams();
+    if (appliedQ) p.set('q', appliedQ);
+    if (roleFilter) p.set('role', roleFilter);
+    if (statusFilter) p.set('status', statusFilter);
+    const qs = p.toString();
+    void adminDownload(`/admin/users/export${qs ? '?' + qs : ''}`, `kanzhe-users-${new Date().toISOString().slice(0, 10)}.csv`)
+      .then((ok) => { if (!ok) setMsg(tr('msgExportFailed'), 'error'); });
+  }
+
   async function loadMore() {
     setLoadingMore(true);
     setMoreError('');
@@ -130,7 +140,12 @@ export default function UsersPage() {
       {users.data !== null && (
         <AdminSection
           title={tr('usersTitle', { n: num(total ?? rows.length) })}
-          actions={<span className="adm-hint">{shownLabel}</span>}
+          actions={(
+            <span style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span className="adm-hint">{shownLabel}</span>
+              <button type="button" style={btnGhost} onClick={exportCsv}>{tr('exportCsv')}</button>
+            </span>
+          )}
         >
           <div className="adm-toolbar">
             <input

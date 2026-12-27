@@ -12,7 +12,8 @@ import { IconSparkles } from '../../components/Icons';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
-import { adminRequest } from '../admin-fetch';
+import { adminDownload, adminRequest } from '../admin-fetch';
+import ContentNotes from '../ContentNotes';
 import {
   AdminGate,
   AdminLoading,
@@ -49,6 +50,7 @@ export default function AdminArtistsPage() {
   const [editBanner, setEditBanner] = useState('');
   const [editVerified, setEditVerified] = useState(false);
   const [enriching, setEnriching] = useState(false);
+  const [crawling, setCrawling] = useState(false);
 
   // Merge state
   const [sourceId, setSourceId] = useState('');
@@ -133,6 +135,33 @@ export default function AdminArtistsPage() {
     }
   };
 
+  const exportCsv = () => {
+    const qs = appliedQuery ? '?q=' + encodeURIComponent(appliedQuery) : '';
+    void adminDownload(`/admin/artists/export${qs}`, `kanzhe-artists-${new Date().toISOString().slice(0, 10)}.csv`)
+      .then((ok) => { if (!ok) setMsg(tr('msgExportFailed'), 'error'); });
+  };
+
+  const crawlDiscography = async () => {
+    if (!editingArtist || crawling) return;
+    if (!(await confirm(tr('adminArtistCrawlConfirm', { name: editingArtist.name })))) return;
+    setCrawling(true);
+    setMsg('');
+    const res = await adminRequest<{ imported?: number; skipped?: number }>('/discover/import-artist', {
+      method: 'POST',
+      body: { artist: editingArtist.name, albumLimit: 3, songLimit: 8 },
+    });
+    setCrawling(false);
+    if (res.ok && res.data) {
+      setMsg(tr('adminArtistCrawlDone', {
+        imported: num(res.data.imported ?? 0),
+        skipped: num(res.data.skipped ?? 0),
+      }));
+      artists.retry();
+    } else {
+      setMsg(res.error ?? tr('adminArtistCrawlFailed'), 'error');
+    }
+  };
+
   const handleMerge = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanSource = sourceId.trim();
@@ -185,6 +214,7 @@ export default function AdminArtistsPage() {
         title={tr('adminNavArtists')}
         actions={
           <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <button type="button" style={btnGhost} onClick={exportCsv}>{tr('exportCsv')}</button>
             {canEdit && (
               <button type="button" style={btnGhost} disabled={enriching} onClick={() => void runBatchEnrich()}>
                 {enriching ? tr('loading') : (<><IconSparkles size={16} /> {tr('adminArtistEnrichAction')}</>)}
@@ -258,6 +288,22 @@ export default function AdminArtistsPage() {
               <button style={btnGhost} onClick={cancelEdit}>
                 {tr('cancel')}
               </button>
+            </div>
+            {canWrite('sources') && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 10 }}>
+                <button
+                  type="button"
+                  style={{ ...btnGhost, minHeight: 44 }}
+                  disabled={crawling}
+                  onClick={() => void crawlDiscography()}
+                >
+                  {crawling ? tr('loading') : tr('adminArtistCrawlAction')}
+                </button>
+                <span style={{ ...muted, fontSize: 12 }}>{tr('adminArtistCrawlHint')}</span>
+              </div>
+            )}
+            <div style={{ marginTop: 12 }}>
+              <ContentNotes key={editingArtist.id} targetType="artist" targetId={editingArtist.id} defaultOpen />
             </div>
           </div>
         )}

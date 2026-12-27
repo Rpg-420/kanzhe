@@ -179,6 +179,28 @@ export function hasAnyAdmin(role: string, scopes?: string[]): boolean {
   return !!mods && Object.keys(mods).length > 0;
 }
 
+/** Resolve the role matrix with superadmin's implicit full access made explicit. */
+function fullRoleMatrix(): Record<string, Record<string, Action[]>> {
+  const matrix: Record<string, Record<string, Action[]>> = { superadmin: {} };
+  for (const m of ADMIN_MODULES) matrix.superadmin[m] = RW;
+  for (const [role, mods] of Object.entries(ROLE_MATRIX)) {
+    if (role === 'superadmin') continue;
+    matrix[role] = mods as Record<string, Action[]>;
+  }
+  return matrix;
+}
+
+function effectivePermissions(user: Pick<AuthedUser, 'role' | 'scopes'>): Record<string, Action[]> {
+  const mine: Record<string, Action[]> = {};
+  for (const m of ADMIN_MODULES) {
+    const a: Action[] = [];
+    if (can(user.role, m, 'read', user.scopes)) a.push('read');
+    if (can(user.role, m, 'write', user.scopes)) a.push('write');
+    if (a.length) mine[m] = a;
+  }
+  return mine;
+}
+
 export async function registerAclRoutes(app: FastifyInstance) {
   /** The matrix + the caller's own effective permissions (used to shape the panel). */
   app.get('/api/v1/admin/acl', async (req, reply) => {
@@ -186,20 +208,58 @@ export async function registerAclRoutes(app: FastifyInstance) {
     // Anyone with at least one admin module may read their own effective access;
     // the panel uses `mine` to decide which sections to fetch and show.
     if (!user || !hasAnyAdmin(user.role, user.scopes)) return reply.code(403).send({ error: 'unauthorized' });
-    const mine: Record<string, Action[]> = {};
-    for (const m of ADMIN_MODULES) {
-      const a: Action[] = [];
-      if (can(user.role, m, 'read', user.scopes)) a.push('read');
-      if (can(user.role, m, 'write', user.scopes)) a.push('write');
-      if (a.length) mine[m] = a;
+    return { role: user.role, modules: ADMIN_MODULES, matrix: fullRoleMatrix(), mine: effectivePermissions(user) };
+  });
+
+  /**
+   * The access screen: the role matrix for every admin, plus the admin roster
+   * (2FA, live sessions, last activity, 30-day action count) for callers who
+   * may read the user table. Role changes still go through PATCH /admin/users/:id
+   * (users:write + step-up).
+   */
+  app.get('/api/v1/admin/access', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user || !hasAnyAdmin(user.role, user.scopes)) return reply.code(403).send({ error: 'unauthorized' });
+    const canReadUsers = can(user.role, 'users', 'read', user.scopes);
+    let admins: Array<{
+      id: string; email: string; displayName: string; username: string | null;
+      role: string; totpEnabled: boolean; createdAt: Date; sessions: number;
+      lastActivityAt: Date | null; actions30d: number;
+    }> | undefined;
+    if (canReadUsers) {
+      const now = new Date();
+      const since = new Date(now.getTime() - 30 * 24 * 3600 * 1000);
+      const rows = await prisma.user.findMany({
+        where: { role: { in: ['superadmin', 'editor', 'moderator', 'viewer'] } },
+        select: { id: true, email: true, displayName: true, username: true, role: true, totpEnabled: true, createdAt: true },
+        orderBy: [{ role: 'asc' }, { createdAt: 'asc' }],
+        take: 200,
+      });
+      const ids = rows.map((r) => r.id);
+      const [lastSeen, actionCounts, sessionCounts] = await Promise.all([
+        prisma.auditLog.groupBy({ by: ['actorId'], where: { actorId: { in: ids } }, _max: { createdAt: true } }),
+        prisma.auditLog.groupBy({ by: ['actorId'], where: { actorId: { in: ids }, createdAt: { gte: since } }, _count: { _all: true } }),
+        prisma.session.groupBy({ by: ['userId'], where: { userId: { in: ids }, expiresAt: { gt: now } }, _count: { _all: true } }),
+      ]);
+      const lastMap = new Map(lastSeen.map((r) => [r.actorId, r._max.createdAt]));
+      const actionMap = new Map(actionCounts.map((r) => [r.actorId, r._count._all]));
+      const sessionMap = new Map(sessionCounts.map((r) => [r.userId, r._count._all]));
+      admins = rows.map((r) => ({
+        ...r,
+        totpEnabled: r.totpEnabled,
+        sessions: sessionMap.get(r.id) ?? 0,
+        lastActivityAt: lastMap.get(r.id) ?? null,
+        actions30d: actionMap.get(r.id) ?? 0,
+      }));
     }
-    // Resolve superadmin's implicit full access into an explicit map for display.
-    const matrix: Record<string, Record<string, Action[]>> = { superadmin: {} };
-    for (const m of ADMIN_MODULES) matrix.superadmin[m] = RW;
-    for (const [role, mods] of Object.entries(ROLE_MATRIX)) {
-      if (role === 'superadmin') continue;
-      matrix[role] = mods as Record<string, Action[]>;
-    }
-    return { role: user.role, modules: ADMIN_MODULES, matrix, mine };
+    return {
+      role: user.role,
+      modules: ADMIN_MODULES,
+      sensitiveModules: SENSITIVE_MODULES,
+      matrix: fullRoleMatrix(),
+      mine: effectivePermissions(user),
+      canManage: can(user.role, 'users', 'write', user.scopes),
+      admins,
+    };
   });
 }
