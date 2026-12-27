@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Kanzhe off-Iran archive worker (stdlib only).
+Kanzhe off-Iran archive worker (stdlib only). Canonical copy: tools/music-catalog/relay/archive-worker-eu.py
 
 Downloads direct HTTP audio outside Iran, uploads the bytes straight to the
 Hot FTP host (content-addressed `audio/v1/<sha[:2]>/<sha>.<ext>`), then sends
 only a tiny JSON registration to the Iran API. No audio byte passes through the
 Iran server.
 
-Run on the EU relay / any foreign VPS:
+Run on the Altare sandbox (nl-ams01.altare.global, /opt/kanzhe-archive) or any foreign VPS:
   python3 archive-worker.py --source AUDIUS --limit 100 --api https://kanzhe.ir --env /opt/kanzhe-archive/.env
 """
 from __future__ import annotations
@@ -143,12 +143,37 @@ def api_request(env: dict[str, str], method: str, path: str, payload: dict | Non
         return json.load(res)
 
 
+def probe_size(url: str) -> int:
+    """Cheap HEAD/range probe so oversized files are skipped without downloading 80MB first."""
+    headers = {"User-Agent": "KanzheArchive/1.0"}
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers=headers)
+        with urllib.request.urlopen(req, timeout=20) as res:
+            n = res.headers.get("Content-Length")
+            if n and n.strip().isdigit():
+                return int(n)
+    except Exception:
+        pass
+    try:
+        req = urllib.request.Request(url, headers={**headers, "Range": "bytes=0-0"})
+        with urllib.request.urlopen(req, timeout=20) as res:
+            cr = res.headers.get("Content-Range") or ""
+            if "/" in cr and cr.rsplit("/", 1)[1].strip().isdigit():
+                return int(cr.rsplit("/", 1)[1].strip())
+    except Exception:
+        pass
+    return 0
+
+
 def process_track(env: dict[str, str], track: dict, env_path: str) -> dict:
     url = track.get("streamUrl") or ""
     if not (url.startswith("http://") or url.startswith("https://")):
         raise RuntimeError("non-http streamUrl")
     tmp = None
     try:
+        announced = probe_size(url)
+        if announced > MAX_FILE_BYTES:
+            raise RuntimeError("file exceeds max size")
         tmp, sha256, ext, size = download(url)
         key = f"audio/v1/{sha256[:2]}/{sha256}.{ext}"
         upload_hot(env, key, tmp, size, env_path)
@@ -226,7 +251,16 @@ def main() -> int:
                 _, t, emsg = res
                 failed += 1
                 print(json.dumps({"event": "failed", "id": t.get("id"), "error": emsg}), flush=True)
-                if any(code in emsg for code in ("HTTP Error 403", "HTTP Error 404", "HTTP Error 410")):
+                # Permanent, per-track reasons: retrying can never succeed, and leaving
+                # the row unmarked keeps it at the head of the queue forever (wasting
+                # every later batch). Mark it skipped so the queue moves on.
+                permanent = (
+                    "HTTP Error 403", "HTTP Error 404", "HTTP Error 410",
+                    "file exceeds max size", "file too small",
+                    "unsupported audio container", "unexpected content-type",
+                    "non-http streamUrl",
+                )
+                if any(code in emsg for code in permanent):
                     try:
                         api_request(env, "POST", "/api/v1/internal/archive/mark-failed", {"trackId": t["id"]})
                     except Exception:

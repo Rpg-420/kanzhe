@@ -31,7 +31,7 @@
 ## ۲) فایل‌ها
 
 - مسیر همه‌چیز: **`/opt/kanzhe-archive/`** (از EU با `tar czf` کپی شد)
-  - اسکریپت‌ها: `archive-worker-eu.py`، `metadata-worker-eu.py`، `audio-worker-eu.py`، `aparat-archiver.py`، `aparat-archiver-watch.sh`، `ftp-upload.js`، `melodify-*.py/json`
+  - اسکریپت‌ها: `archive-worker-eu.py` (مرجع در ریپو: `tools/music-catalog/relay/archive-worker-eu.py`)، `metadata-worker-eu.py`، `audio-worker-eu.py`، `aparat-archiver.py` (مرجع: `tools/music-catalog/relay/aparat-archiver.py`)، `aparat-archiver-watch.sh`، `ftp-upload.js`، `melodify-*.py/json`
   - وابستگی Node: `node_modules/basic-ftp` (برای `ftp-upload.js` لازم است؛ پایتون `ftplib` روی ParsPack در آپلود TLS خطا می‌دهد)
   - **`.env`** (دسترسی ۶۰۰): همان مقادیر EU — `ARCHIVE_WORKER_KEY`، `KANZHE_API_BASE`، `MEDIA_HOT_FTP_*`، `DISCOGS_TOKEN`، `ARCHIVE_FTP_HELPER`. مقدارش را کپی/چاپ نکنید؛ فقط از خود سرور بخوانید.
 - لاگ‌ها در `/var/log/`:
@@ -101,7 +101,7 @@ s3.delete_object(Bucket="kanzhe-app", Key="_probe.txt")
 
 ## ۷) مسائل باز / یادآوری‌ها
 
-- **۲ ترک Audius اول صف** با خطای `file exceeds max size` همیشه رد می‌شوند (چون فایلشان از `MAX_FILE_BYTES = 80MB` در `archive-worker-eu.py` بزرگ‌تر است). چون صف همان‌ها را برمی‌گرداند ممکن است جلوی پیشرفت آرشیو Audius را بگیرد → باید در API یا ورکر علامت‌گذاری/رد شدن دائمی‌شان را درست کنیم.
+- **فایل‌های بزرگ‌تر از ۸۰MB** (ست‌های DJ و پادکست‌های ۱–۳ ساعتهٔ Audius) — رفع شد: در `archive-worker-eu.py` با `probe_size` (HEAD/Range) قبل از دانلود تشخیص داده می‌شوند و در `report()` خطاهای دائمی (`file exceeds max size`، `file too small`، `unsupported audio container`، `unexpected content-type`، `non-http streamUrl` و HTTP 403/404/410) با `POST /api/v1/internal/archive/mark-failed` → `Track.archiveSkippedAt` علامت می‌خورند و از صف `pending` حذف می‌شوند (قبلاً دو ترک اول صف برای همیشه گیر می‌کردند و صف جلو نمی‌رفت). نسخهٔ مرجع اسکریپت در ریپو: `tools/music-catalog/relay/archive-worker-eu.py`.
 - **MusicBrainz** گاهی `HTTP 503` می‌دهد (عادی است؛ اجرای بعدی دوباره امتحان می‌کند).
 - **U3** تا وقتی `PutObject` مجاز نشود قابل استفاده نیست.
 - بعد از ری‌استارت کانتینر Altare: `service cron start` (بالا).
