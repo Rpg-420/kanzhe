@@ -5,6 +5,7 @@
  * Reads only `/admin/backups`.
  */
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useLocale } from '../../i18n';
 import { useDialog } from '../../use-dialog';
 import { useResource } from '../../use-resource';
@@ -12,8 +13,19 @@ import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminDownload, adminRequest } from '../admin-fetch';
 import { useConfirm } from '../../components/confirm-dialog';
-import { AdminGate, AdminLoading, AdminSection, EmptyState, btn, btnGhost, h2, input, muted, srOnly, table, td, th } from '../admin-ui';
-import type { BackupRow } from '../types';
+import {
+  AdminGate, AdminLoading, AdminSection, Badge, EmptyState, btn, btnGhost, h2, input, muted, srOnly, statCard, statGrid, statValue, table, td, th,
+} from '../admin-ui';
+import type { BackupRow, ScheduledJobRow } from '../types';
+
+const STALE_AFTER_MS = 24 * 3600 * 1000;
+const SIZE_UNIT_KEYS = [
+  'adminSizeUnitBytes',
+  'adminSizeUnitKB',
+  'adminSizeUnitMB',
+  'adminSizeUnitGB',
+  'adminSizeUnitTB',
+] as const;
 
 /** Shape of `POST /admin/backups/:name/restore` (see apps/api/src/backup.ts). */
 interface RestoreReport {
@@ -29,11 +41,56 @@ const rowsIn = (report: RestoreReport, key: 'inBackup' | 'written') =>
 
 export default function BackupsPage() {
   const { t: tr, num, dateTime } = useLocale();
-  const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
+  const { canRead, canWrite, busy, setBusy, setMsg, role } = useAdmin();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const allowed = canRead('backup');
-  const res = useResource<{ backups?: BackupRow[]; retentionKeep?: number }>(allowed ? '/admin/backups' : null);
+  const res = useResource<{ backups?: BackupRow[]; retentionKeep?: number; encryptionEnabled?: boolean }>(
+    allowed ? '/admin/backups' : null,
+  );
   const backups = res.data?.backups ?? [];
+  const totalBytes = backups.reduce((sum, b) => sum + (Number.isFinite(b.bytes) ? b.bytes : 0), 0);
+  const latest = backups.reduce<BackupRow | null>((best, b) => {
+    if (!best) return b;
+    return new Date(b.createdAt).getTime() > new Date(best.createdAt).getTime() ? b : best;
+  }, null);
+  const stale = latest ? Date.now() - new Date(latest.createdAt).getTime() > STALE_AFTER_MS : false;
+  const fmtBytes = (bytes: number) => {
+    let value = Math.max(0, bytes);
+    let i = 0;
+    while (value >= 1024 && i < SIZE_UNIT_KEYS.length - 1) { value /= 1024; i += 1; }
+    return `${num(Math.round(value * 10) / 10)} ${tr(SIZE_UNIT_KEYS[i]!)}`;
+  };
+
+  // Scheduled backup job: visible to anyone who may read jobs; only a
+  // superadmin may create a backup job (the API enforces the same rule).
+  const jobsAllowed = canRead('jobs');
+  const jobsRes = useResource<{ jobs?: ScheduledJobRow[] }>(jobsAllowed ? '/admin/jobs' : null);
+  const backupJobs = (jobsRes.data?.jobs ?? []).filter((j) => j.type === 'backup');
+  const canCreateBackupJob = jobsAllowed && canWrite('jobs') && role === 'superadmin';
+  const [jobName, setJobName] = useState('');
+  const [jobInterval, setJobInterval] = useState('1440');
+  const [jobBusy, setJobBusy] = useState(false);
+
+  async function createBackupJob() {
+    if (jobBusy) return;
+    const minutes = Number(jobInterval);
+    if (!Number.isInteger(minutes) || minutes < 5 || minutes > 43200) {
+      setMsg(tr('adminBackupScheduleInvalid'), 'error');
+      return;
+    }
+    setJobBusy(true);
+    setMsg('');
+    const out = await adminRequest('/admin/jobs', {
+      method: 'POST',
+      body: { name: jobName.trim() || tr('adminBackupScheduleNameDefault'), type: 'backup', intervalMinutes: minutes },
+    });
+    setJobBusy(false);
+    setMsg(out.ok ? tr('adminBackupScheduleCreated') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
+    if (out.ok) {
+      setJobName('');
+      jobsRes.retry();
+    }
+  }
   const [retention, setRetention] = useState('');
   const [retentionInit, setRetentionInit] = useState(false);
   useEffect(() => {
@@ -161,6 +218,39 @@ export default function BackupsPage() {
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {res.data !== null && (
+        <>
+        <div style={statGrid} className="adm-kpi-grid">
+          <div style={statCard}>
+            <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminBackupKpiCount')}</div>
+            <div style={statValue}>{num(backups.length)}</div>
+          </div>
+          <div style={statCard}>
+            <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminBackupKpiTotalSize')}</div>
+            <div style={statValue}>{fmtBytes(totalBytes)}</div>
+          </div>
+          <div style={statCard}>
+            <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminBackupKpiLatest')}</div>
+            <div style={{ fontSize: 15, fontWeight: 700, marginTop: 6 }}>
+              {latest ? dateTime(latest.createdAt) : tr('adminBackupLatestNone')}
+            </div>
+            {latest && (
+              <div style={{ marginTop: 6 }}>
+                <Badge tone={stale ? 'warn' : 'ok'}>{stale ? tr('adminBackupStale') : tr('adminBackupFresh')}</Badge>
+              </div>
+            )}
+          </div>
+          <div style={statCard}>
+            <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminBackupKpiEncryption')}</div>
+            <div style={{ marginTop: 8 }}>
+              <Badge tone={res.data.encryptionEnabled ? 'ok' : 'warn'}>
+                {res.data.encryptionEnabled ? tr('adminBackupEncryptionOn') : tr('adminBackupEncryptionOff')}
+              </Badge>
+            </div>
+            <p style={{ ...muted, marginBottom: 0 }}>
+              {res.data.encryptionEnabled ? tr('adminBackupEncryptionNoteOn') : tr('adminBackupEncryptionNoteOff')}
+            </p>
+          </div>
+        </div>
         <AdminSection
           title={tr('backupsTitle', { n: num(backups.length) })}
           actions={writable && (
@@ -234,6 +324,89 @@ export default function BackupsPage() {
           </div>
           )}
         </AdminSection>
+        {jobsAllowed && (
+          <AdminSection
+            title={tr('adminBackupScheduleTitle')}
+            actions={(
+              <Link href="/admin/jobs" style={{ ...btnGhost, textDecoration: 'none' }}>
+                {tr('adminBackupOpenJobs')}
+              </Link>
+            )}
+          >
+            <p style={{ ...muted, marginTop: 0 }}>{tr('adminBackupScheduleDesc')}</p>
+            {jobsRes.status !== 'ok' && (
+              <ResourceMessage status={jobsRes.status} error={jobsRes.error} retry={jobsRes.retry} />
+            )}
+            {jobsRes.status === 'ok' && backupJobs.length === 0 && (
+              <EmptyState title={tr('adminBackupScheduleNone')} />
+            )}
+            {backupJobs.length > 0 && (
+              <div className="adm-table-wrap">
+                <table style={table}>
+                  <caption style={srOnly}>{tr('adminBackupScheduleTitle')}</caption>
+                  <thead><tr>
+                    <th scope="col" style={th}>{tr('colName')}</th>
+                    <th scope="col" style={th}>{tr('adminBackupScheduleIntervalShort')}</th>
+                    <th scope="col" style={th}>{tr('adminBackupJobState')}</th>
+                    <th scope="col" style={th}>{tr('adminBackupJobLastRun')}</th>
+                    <th scope="col" style={th}>{tr('adminBackupJobNextRun')}</th>
+                  </tr></thead>
+                  <tbody>
+                    {backupJobs.map((j) => (
+                      <tr key={j.id}>
+                        <td style={td}>{j.name}</td>
+                        <td style={td}>{tr('minutesShortAdmin', { n: num(j.intervalMinutes) })}</td>
+                        <td style={td}>
+                          <Badge tone={j.enabled ? 'ok' : 'warn'}>
+                            {j.enabled ? tr('adminBackupJobEnabled') : tr('adminBackupJobDisabled')}
+                          </Badge>
+                        </td>
+                        <td style={td}>{j.lastRunAt ? dateTime(j.lastRunAt) : tr('adminBackupJobNever')}</td>
+                        <td style={td}>{j.nextRunAt ? dateTime(j.nextRunAt) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {canCreateBackupJob ? (
+              <div className="adm-form-row" style={{ marginTop: 12 }}>
+                <label className="adm-field">
+                  <span style={muted}>{tr('adminBackupScheduleName')}</span>
+                  <input
+                    name="backupJobName"
+                    value={jobName}
+                    onChange={(e) => setJobName(e.target.value)}
+                    placeholder={tr('adminBackupScheduleNameDefault')}
+                    maxLength={120}
+                    style={{ ...input, maxWidth: 280 }}
+                  />
+                </label>
+                <label className="adm-field">
+                  <span style={muted}>{tr('adminBackupScheduleInterval')}</span>
+                  <input
+                    name="backupJobInterval"
+                    type="number"
+                    min={5}
+                    max={43200}
+                    dir="ltr"
+                    value={jobInterval}
+                    onChange={(e) => setJobInterval(e.target.value)}
+                    style={{ ...input, maxWidth: 160 }}
+                  />
+                </label>
+                <div>
+                  <button type="button" style={btnGhost} disabled={jobBusy} onClick={() => void createBackupJob()}>
+                    {jobBusy ? '…' : tr('adminBackupScheduleCreate')}
+                  </button>
+                </div>
+              </div>
+            ) : jobsAllowed && (
+              <p style={{ ...muted, marginBottom: 0 }}>{tr('adminBackupScheduleSuperadmin')}</p>
+            )}
+          </AdminSection>
+        )}
+        </>
       )}
       {restoreTarget && dryReport && (
         <div
