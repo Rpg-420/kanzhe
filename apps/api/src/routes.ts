@@ -3,7 +3,7 @@ import type { Track } from '@prisma/client';
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { hotUrlForObject } from './storage/serve';
-import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions, revokeApiKeys } from './auth';
+import { hashPassword, verifyPassword, createSession, userFromRequest, bearerToken, revokeSession, revokeAllSessions, revokeApiKeys, banActive } from './auth';
 import { slugify, probeStream, asBool, publicTrack, publicTracks, TRACK_PUBLIC_SELECT , why } from './lib';
 import { normalizeFa, buildTrackSearchText, foldConsonants, trackSearchArms, wordFoldArm, rankSearchResults } from './lib/search-core';
 import { issueVerificationEmail } from './mail';
@@ -273,6 +273,13 @@ export async function registerRoutes(app: FastifyInstance) {
     if (!user || !(await verifyPassword(password, user.passwordHash))) {
       return reply.code(401).send({ error: 'نام کاربری/ایمیل یا رمز عبور اشتباه است.' });
     }
+    if (banActive(user)) {
+      const until = user.banExpiresAt ? ` تا ${user.banExpiresAt.toISOString().slice(0, 10)}` : '';
+      return reply.code(403).send({
+        error: `این حساب مسدود شده است${until}${user.banReason ? `؛ دلیل: ${user.banReason}` : ''}.`,
+        banned: true,
+      });
+    }
     // 2FA is an authentication factor, not a decoration on destructive routes:
     // when it is enabled the password alone must never mint a session. The
     // challenge is flagged so a client knows to ask for the second step.
@@ -285,7 +292,11 @@ export async function registerRoutes(app: FastifyInstance) {
         return reply.code(401).send({ error: 'کد تأیید دو مرحله‌ای نادرست است.', totpRequired: true });
       }
     }
-    const { token } = await createSession(user.id);
+    const ua = req.headers['user-agent'];
+    const { token } = await createSession(user.id, {
+      userAgent: typeof ua === 'string' ? ua : null,
+      ip: req.ip,
+    });
     return { token, user: { id: user.id, email: user.email, username: user.username, displayName: user.displayName, role: user.role } };
   });
 
@@ -577,6 +588,13 @@ export async function registerRoutes(app: FastifyInstance) {
     // strict arms only when page 1 was empty meant a phonetic (loose) match set
     // vanished from page 2 onward because every later offset stayed strict.
     const strictWhere = { hiddenFromPublic: false, OR: strictArms };
+    // Relevance ranking only reorders rows we actually fetched, so the page must
+    // be a wider candidate pool than the requested page: DB order (featured /
+    // createdAt) says nothing about how well a row matches. First 200 results
+    // are ranked as one set; paging beyond that falls back to plain fetch.
+    const rankedWindow = skip + pageSize <= 200;
+    const poolTake = rankedWindow ? Math.min(200, skip + Math.max(pageSize * 5, 60)) : pageSize;
+    const poolSkip = rankedWindow ? 0 : skip;
     // Count and page fetch are independent: run them together so a hit query
     // pays one round trip instead of two. If the count turns out to be zero the
     // page is discarded and the looser arms are tried below.
@@ -586,8 +604,8 @@ export async function registerRoutes(app: FastifyInstance) {
         where: strictWhere,
         select,
         orderBy,
-        take: pageSize,
-        skip,
+        take: poolTake,
+        skip: poolSkip,
       }),
     ]);
     let total = strictTotal;
@@ -599,7 +617,7 @@ export async function registerRoutes(app: FastifyInstance) {
       const looseWhere = { hiddenFromPublic: false, OR: or };
       const [looseTotal, looseRows] = await Promise.all([
         prisma.track.count({ where: looseWhere }),
-        prisma.track.findMany({ where: looseWhere, select, orderBy, take: pageSize, skip }),
+        prisma.track.findMany({ where: looseWhere, select, orderBy, take: poolTake, skip: poolSkip }),
       ]);
       total = looseTotal;
       rows = looseRows;
@@ -613,14 +631,15 @@ export async function registerRoutes(app: FastifyInstance) {
         const wordWhere = { hiddenFromPublic: false, OR: [...or, wordArm] };
         const [wordTotal, wordRows] = await Promise.all([
           prisma.track.count({ where: wordWhere }),
-          prisma.track.findMany({ where: wordWhere, select, orderBy, take: pageSize, skip }),
+          prisma.track.findMany({ where: wordWhere, select, orderBy, take: poolTake, skip: poolSkip }),
         ]);
         total = wordTotal;
         rows = wordRows;
       }
     }
     if (total === 0) rows = [];
-    const tracks = rankSearchResults(rows, raw);
+    const ranked = rankSearchResults(rows, raw);
+    const tracks = rankedWindow ? ranked.slice(skip, skip + pageSize) : ranked;
     // A zero-hit query is a product signal: group them in the admin panel and
     // decide which source/artist to add next. Never block the response on it.
     // Tested against the total, not the current page, so the logging and

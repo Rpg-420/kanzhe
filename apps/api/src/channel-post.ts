@@ -93,20 +93,35 @@ export async function postNextChannelTrack(now = new Date(), opts: { force?: boo
     items = await prisma.track.findMany({ where: { hiddenFromPublic: false, createdAt: { gte: weekAgo } }, orderBy: { createdAt: 'desc' }, take: 3, select: sel }).catch(() => []);
     if (items.length === 0) items = await prisma.track.findMany({ where: { hiddenFromPublic: false }, orderBy: { createdAt: 'desc' }, take: 3, select: sel }).catch(() => []);
   } else if (kind === 2) {
+    // "Artist of the week" is about what is fresh: the all-time top artists are
+    // the old Aparat/RadioJavan warehouses, so only artists with tracks added in
+    // the last 90 days are considered.
+    const fresh = new Date(now.getTime() - 90 * 86400_000);
     const top = await prisma.track.groupBy({
       by: ['artistName'],
-      where: { hiddenFromPublic: false, artistName: { not: '' } },
+      where: { hiddenFromPublic: false, artistName: { not: '' }, createdAt: { gte: fresh } },
       _count: { _all: true },
       orderBy: { _count: { artistName: 'desc' } },
-      take: 20,
+      take: 25,
     }).catch(() => [] as Array<{ artistName: string }>);
     if (top.length > 0) {
       artist = top[Math.floor(counter / KINDS) % top.length]!.artistName;
       items = await prisma.track.findMany({ where: { hiddenFromPublic: false, artistName: artist }, orderBy: { createdAt: 'desc' }, take: 3, select: sel }).catch(() => []);
     }
   } else if (kind === 3) {
+    // Random pick from the newest 2,000 tracks (last 90 days) instead of the
+    // whole table: 93% of rows are the old Aparat/RadioJavan back catalogue.
+    const freshFrom = new Date(now.getTime() - 90 * 86400_000);
     items = await prisma.$queryRaw<PostTrack[]>`
-      SELECT id, slug, title, "artistName", "coverUrl", "streamUrl", duration FROM "Track" WHERE "hiddenFromPublic" = false ORDER BY random() LIMIT 1
+      SELECT id, slug, title, "artistName", "coverUrl", "streamUrl", duration FROM (
+        SELECT id, slug, title, "artistName", "coverUrl", "streamUrl", duration
+        FROM "Track"
+        WHERE "hiddenFromPublic" = false AND "createdAt" >= ${freshFrom}
+        ORDER BY "createdAt" DESC
+        LIMIT 2000
+      ) recent
+      ORDER BY random()
+      LIMIT 1
     `.catch(() => []);
   }
   if (kind !== 2 && kind !== 3 && items.length === 0) {
