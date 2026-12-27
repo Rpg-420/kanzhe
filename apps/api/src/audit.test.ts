@@ -20,6 +20,17 @@ test('buildAuditWhere combines action, actor and date filters', () => {
     actorEmail: { contains: 'Ali@Example', mode: 'insensitive' },
   });
 
+  assert.deepEqual(buildAuditWhere({ targetType: ' user ', targetId: ' u1 ' }), {
+    targetType: 'user',
+    targetId: 'u1',
+  });
+  assert.deepEqual(buildAuditWhere({ targetType: '   ', targetId: '' }), undefined);
+  assert.deepEqual(buildAuditWhere({ targetType: 'track', targetId: 't9', action: 'track.update' }), {
+    action: 'track.update',
+    targetType: 'track',
+    targetId: 't9',
+  });
+
   const range = buildAuditWhere({ from: '2026-03-21', to: '2026-03-22', action: 'user.ban' });
   assert.deepEqual(range, {
     action: 'user.ban',

@@ -14,6 +14,7 @@ import { ResourceMessage } from '../../../resource-state';
 import { useAdmin } from '../../admin-context';
 import { adminRequest } from '../../admin-fetch';
 import { useConfirm } from '../../../components/confirm-dialog';
+import RecordHistory from '../../RecordHistory';
 import {
   AdminGate, AdminLoading, AdminSection, Badge, EmptyState, PageHeader, btn, btnGhost, input, muted, srOnly, statCard, statGrid, statValue, table, td, th,
 } from '../../admin-ui';
@@ -629,6 +630,12 @@ export default function UserDetailPage() {
               </>
             )}
           </AdminSection>
+
+          {canRead('audit') && (
+            <AdminSection title={tr('adminUserHistoryTitle')}>
+              <RecordHistory targetType="user" targetId={id} />
+            </AdminSection>
+          )}
 
           <AdminSection title={tr('adminUserNotesTitle')}>
             {notesRes.status !== 'ok' && (

@@ -40,6 +40,8 @@ export function paginationOffset(raw: unknown): number {
 export interface AuditFilterQuery {
   action?: string;
   actor?: string;
+  targetType?: string;
+  targetId?: string;
   from?: string;
   to?: string;
 }
@@ -65,6 +67,10 @@ export function buildAuditWhere(filters: AuditFilterQuery): Prisma.AuditLogWhere
   if (action) where.action = action;
   const actor = filters.actor?.trim();
   if (actor) where.actorEmail = { contains: actor, mode: 'insensitive' };
+  const targetType = filters.targetType?.trim();
+  if (targetType) where.targetType = targetType;
+  const targetId = filters.targetId?.trim();
+  if (targetId) where.targetId = targetId;
   const from = auditBoundary(filters.from, false);
   const to = auditBoundary(filters.to, true);
   if (from || to) {
@@ -255,12 +261,13 @@ export async function registerAuditRoutes(app: FastifyInstance, options: AuditRo
   app.get('/api/v1/admin/audit', async (req, reply) => {
     const access = await allowedRead(req);
     if (!access.ok) return reply.code(403).send({ error: 'unauthorized' });
-    const { limit, offset, action, actor, from, to } = (req.query ?? {}) as {
-      limit?: string; offset?: string; action?: string; actor?: string; from?: string; to?: string;
+    const { limit, offset, action, actor, targetType, targetId, from, to } = (req.query ?? {}) as {
+      limit?: string; offset?: string; action?: string; actor?: string;
+      targetType?: string; targetId?: string; from?: string; to?: string;
     };
     const take = paginationLimit(limit, 50, 200);
     const skip = paginationOffset(offset);
-    const where = buildAuditWhere({ action, actor, from, to });
+    const where = buildAuditWhere({ action, actor, targetType, targetId, from, to });
     const [entries, total] = await Promise.all([
       db.findMany({
         where,
@@ -288,12 +295,13 @@ export async function registerAuditRoutes(app: FastifyInstance, options: AuditRo
   app.get('/api/v1/admin/audit/export', async (req, reply) => {
     const access = await allowedRead(req);
     if (!access.ok) return reply.code(403).send({ error: 'unauthorized' });
-    const { limit, action, actor, from, to } = (req.query ?? {}) as {
-      limit?: string; action?: string; actor?: string; from?: string; to?: string;
+    const { limit, action, actor, targetType, targetId, from, to } = (req.query ?? {}) as {
+      limit?: string; action?: string; actor?: string;
+      targetType?: string; targetId?: string; from?: string; to?: string;
     };
     const take = paginationLimit(limit, 1000, 10_000);
     const raw = await prisma.auditLog.findMany({
-      where: buildAuditWhere({ action, actor, from, to }),
+      where: buildAuditWhere({ action, actor, targetType, targetId, from, to }),
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take,
     });

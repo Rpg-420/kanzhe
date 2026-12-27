@@ -11,6 +11,8 @@ import { adminRequest } from './admin-fetch';
 import { IconCheck, IconClock } from '../components/Icons';
 import { btnSolid, btnGhost as btnGhostToken, field } from '@kanzhe/ui';
 import TrackTools, { type TrackMetaPatch, type ToolTrack } from './TrackTools';
+import RecordHistory from './RecordHistory';
+import { useAdmin } from './admin-context';
 
 interface T {
   id: string;
@@ -41,6 +43,7 @@ export default function TrackEditor({
 }) {
   const { t: tr } = useLocale();
   const { confirm, dialog } = useConfirm();
+  const { canRead } = useAdmin();
   const [title, setTitle] = useState(t.title);
   const [artistName, setArtistName] = useState(t.artistName);
   const [albumTitle, setAlbumTitle] = useState(t.albumTitle ?? '');
@@ -54,6 +57,7 @@ export default function TrackEditor({
   const [lyrics, setLyrics] = useState(t.syncedLyrics ?? '');
   const [lyricsEdited, setLyricsEdited] = useState(false);
   const [showLyrics, setShowLyrics] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [featured, setFeatured] = useState(t.isFeatured);
   const [hidden, setHidden] = useState(Boolean(t.hiddenFromPublic));
   const [hiddenReason, setHiddenReason] = useState(t.hiddenReason ?? '');
@@ -300,6 +304,11 @@ export default function TrackEditor({
         <button type="button" style={{ ...btnGhost, color: 'var(--danger-fg)' }} disabled={busyAction !== ''} onClick={() => void quarantineTrack()}>
           {approvalId ? tr('retryAction') : tr('deleteAction')}
         </button>
+        {canRead('audit') && (
+          <button type="button" style={btnGhost} aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>
+            {showHistory ? tr('adminRecordHistoryHide') : tr('adminRecordHistory')}
+          </button>
+        )}
         {approvalId && (
           <Link href={`/admin/approvals?id=${encodeURIComponent(approvalId)}`} style={{ ...btnGhost, textDecoration: 'none' }}>
             {tr('adminApprovalOpen')}
@@ -312,6 +321,11 @@ export default function TrackEditor({
         )}
         {error && <span role="alert" style={{ color: 'var(--danger-fg)', alignSelf: 'center' }} dir="auto">{error}</span>}
       </div>
+      {showHistory && canRead('audit') && (
+        <div style={{ marginTop: 4 }}>
+          <RecordHistory targetType="track" targetId={t.id} />
+        </div>
+      )}
       {hidden && (
         <input
           name="hiddenReason"
