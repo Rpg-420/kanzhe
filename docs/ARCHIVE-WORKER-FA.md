@@ -25,3 +25,5 @@
 - `POST /api/v1/internal/archive/register` — ثبت `{trackId, sha256, sizeBytes, ext, bitrate, durationMs}`؛ فقط پس از آپلود و SIZE-check روی Hot
 
 `streamUrl`های غیرمستقیم (مسیر `/api/v1/discover/...`) در این مسیر نیستند؛ Worker فقط URLهای مستقیم http(s) را برمی‌دارد. برای منبع جدید، کافی است resolver سمت EU همان URL مستقیم را تولید کند یا ردیف با `streamUrl` مستقیم ساخته شود.
+
+> **به‌روزرسانی (۲۰۲۶-۱۲-۲۷):** ورکرها از سرور EU به کانتینر رایگان Altare منتقل شدند — راه‌اندازی، crontab، تست‌ها و نکات ری‌استارت در `docs/ALTARE-WORKERS-FA.md`.
