@@ -43,6 +43,12 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     titleKey: 'adminNavOverview',
     items: [
       { id: 'dashboard', labelKey: 'adminTitle', href: '/admin' },
+      // Control room: live alerts, counts, ops probes and the event timeline.
+      // No module gate — every admin role lands on the screen it can read.
+      { id: 'ops', labelKey: 'adminNavOps', href: '/admin/ops' },
+      // Global search lives in the palette; keep it in the registry so the
+      // breadcrumb and page title resolve, but not in the rail.
+      { id: 'search', labelKey: 'adminSearchTitle', href: '/admin/search', hidden: true },
       // One entry for analytics: the totals board and the ops/metrics board are
       // the same job, and the metrics route is linked from inside the page.
       { id: 'analytics', labelKey: 'adminNavAnalytics', href: '/admin/analytics', module: 'analytics' },

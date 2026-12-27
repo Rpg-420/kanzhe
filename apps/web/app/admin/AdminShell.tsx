@@ -27,12 +27,14 @@ import {
   IconArchive, IconBell, IconChart, IconChat, IconCheck, IconClock, IconClose, IconDisc, IconDownload,
   IconFile, IconGlobe, IconGrid, IconHeadphones, IconKey, IconLayers, IconMegaphone, IconMenu, IconMic,
   IconMusic, IconPalette, IconRadio, IconSearch, IconSettings, IconShield, IconSliders, IconSparkles,
-  IconStethoscope, IconUser, IconUsers, IconWebhook,
+  IconStethoscope, IconUser, IconUsers, IconWebhook, IconActivity,
 } from '../components/Icons';
 
 /** One icon per module — the rail has to be scanable by shape, not by reading. */
 const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = {
   dashboard: IconGrid,
+  ops: IconActivity,
+  search: IconSearch,
   analytics: IconChart,
   edits: IconMusic,
   artists: IconUser,
@@ -70,6 +72,8 @@ const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = 
  */
 const PAGE_DESCRIPTIONS: Record<string, MessageKey> = {
   '/admin': 'adminPageDescDashboard',
+  '/admin/ops': 'adminPageDescOps',
+  '/admin/search': 'adminPageDescSearch',
   '/admin/analytics': 'adminPageDescAnalytics',
   '/admin/tracks': 'adminPageDescTracks',
   '/admin/artists': 'adminPageDescArtists',
@@ -370,6 +374,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       return label.includes(q) || item.href.toLowerCase().includes(q) || item.id.toLowerCase().includes(q);
     });
   }, [allowed, paletteQuery, tr]);
+
+  // A real phrase also offers one extra row: the global search screen, which
+  // looks beyond navigation destinations (users, tracks, artists, playlists).
+  const paletteSearchQuery = paletteQuery.trim();
+  const paletteSearchHref = paletteSearchQuery.length >= 2
+    ? `/admin/search?q=${encodeURIComponent(paletteSearchQuery)}`
+    : null;
+  const paletteTotal = filteredItems.length + (paletteSearchHref ? 1 : 0);
 
   // Longest matching href so a drill-down (/admin/users/:id) resolves to its
   // parent module instead of falling back to the generic title.
@@ -680,21 +692,25 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 role="combobox"
                 aria-expanded="true"
                 aria-controls="adm-palette-list"
-                aria-activedescendant={filteredItems.length ? `adm-palette-opt-${paletteIndex}` : undefined}
+                aria-activedescendant={paletteTotal ? `adm-palette-opt-${paletteIndex}` : undefined}
                 aria-label={tr('adminPaletteSearchLabel')}
                 value={paletteQuery}
                 onChange={(e) => { setPaletteQuery(e.target.value); setPaletteIndex(0); }}
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowDown') {
                     e.preventDefault();
-                    setPaletteIndex((i) => Math.min(Math.max(0, filteredItems.length - 1), i + 1));
+                    setPaletteIndex((i) => Math.min(Math.max(0, paletteTotal - 1), i + 1));
                   } else if (e.key === 'ArrowUp') {
                     e.preventDefault();
                     setPaletteIndex((i) => Math.max(0, i - 1));
-                  } else if (e.key === 'Enter' && filteredItems[paletteIndex]) {
+                  } else if (e.key === 'Enter' && paletteIndex < filteredItems.length && filteredItems[paletteIndex]) {
                     e.preventDefault();
                     closePalette();
                     router.push(filteredItems[paletteIndex].item.href);
+                  } else if (e.key === 'Enter' && paletteSearchHref && paletteIndex >= filteredItems.length) {
+                    e.preventDefault();
+                    closePalette();
+                    router.push(paletteSearchHref);
                   }
                 }}
                 placeholder={tr('adminPalettePlaceholder')}
@@ -727,7 +743,29 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   </Link>
                 </li>
               ))}
-              {filteredItems.length === 0 && <li className="adm-hint" style={{ padding: '10px 12px' }}>{tr('adminPaletteEmpty')}</li>}
+              {paletteSearchHref && (
+                <li
+                  id={`adm-palette-opt-${filteredItems.length}`}
+                  role="option"
+                  aria-selected={paletteIndex === filteredItems.length}
+                >
+                  <Link
+                    href={paletteSearchHref}
+                    onClick={closePalette}
+                    onMouseEnter={() => setPaletteIndex(filteredItems.length)}
+                    tabIndex={-1}
+                    className="adm-list-item"
+                    style={{ border: 0, background: paletteIndex === filteredItems.length ? 'var(--accent-soft)' : 'transparent' }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      <span className="adm-nav-icon"><IconSearch size={15} /></span>
+                      {tr('adminSearchPaletteAction', { query: paletteSearchQuery })}
+                    </span>
+                    <span style={{ color: 'var(--muted)', fontSize: 11.5 }}>{tr('adminSearchTitle')}</span>
+                  </Link>
+                </li>
+              )}
+              {filteredItems.length === 0 && !paletteSearchHref && <li className="adm-hint" style={{ padding: '10px 12px' }}>{tr('adminPaletteEmpty')}</li>}
             </ul>
             <div className="adm-palette-foot">
               <span>{tr('adminPaletteMove')}</span>
