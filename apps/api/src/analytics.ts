@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { requirePermission } from './acl';
 import { zonedMidnight, zonedParts } from './telegram-recap';
+import { fillCountDays, growth } from './analytics-growth';
 
 /**
  * Admin analytics (docs/ADMIN.md). Every number is a real aggregate over the
@@ -71,6 +72,10 @@ export async function registerAnalyticsRoutes(app: FastifyInstance) {
       sourceTracks,
       sourcePlays,
       follows,
+      newUsers7d,
+      newUsersPrev7d,
+      playsPrev7d,
+      newUserDayRows,
     ] = await Promise.all([
       prisma.user.count(),
       prisma.track.count(),
@@ -119,6 +124,17 @@ export async function registerAnalyticsRoutes(app: FastifyInstance) {
         ORDER BY plays DESC
       `,
       prisma.userFollow.count(),
+      // Growth compares the trailing 7 days with the 7 days before them.
+      prisma.user.count({ where: { createdAt: { gte: last7d } } }),
+      prisma.user.count({ where: { createdAt: { gte: new Date(now - 14 * DAY), lt: last7d } } }),
+      prisma.playEvent.count({ where: { playedAt: { gte: new Date(now - 14 * DAY), lt: last7d } } }),
+      prisma.$queryRaw<Array<{ day: string; count: number }>>`
+        SELECT to_char((("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tehran')::date, 'YYYY-MM-DD') AS day, COUNT(*)::int AS count
+        FROM "User"
+        WHERE "createdAt" >= ${last14d}
+        GROUP BY 1
+        ORDER BY 1
+      `,
     ]);
 
     // `findMany({ in })` does not preserve the groupBy ranking, so rebuild it.
@@ -152,6 +168,16 @@ export async function registerAnalyticsRoutes(app: FastifyInstance) {
       topArtists: topArtists.map((row) => ({ ...row, plays: Number(row.plays), tracks: Number(row.tracks) })),
       sources,
       byDay: fillDays(byDayRows.map((row) => ({ day: row.day, plays: Number(row.plays) })), 14, nowDate),
+      newUsers7d,
+      newUsersByDay: fillCountDays(
+        newUserDayRows.map((row) => ({ day: row.day, count: Number(row.count) })),
+        14,
+        nowParts,
+      ),
+      growth: {
+        plays: growth(plays7d, playsPrev7d),
+        newUsers: growth(newUsers7d, newUsersPrev7d),
+      },
     };
   });
 

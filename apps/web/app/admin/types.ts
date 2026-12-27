@@ -178,6 +178,20 @@ export interface Analytics {
   topArtists: Array<{ name: string; plays: number; tracks: number }>;
   sources: Array<{ source: string; tracks: number; plays: number }>;
   byDay: Array<{ day: string; plays: number }>;
+  newUsers7d?: number;
+  newUsersByDay?: Array<{ day: string; count: number }>;
+  growth?: {
+    plays: GrowthMetric;
+    newUsers: GrowthMetric;
+  };
+}
+
+export interface GrowthMetric {
+  current: number;
+  previous: number;
+  delta: number;
+  /** Percent change vs the previous 7-day window; null when that window was 0. */
+  percent: number | null;
 }
 
 export interface EditTrackRow {

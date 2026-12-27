@@ -63,6 +63,9 @@ export default function AnalyticsPage() {
   const analytics = res.data;
   const retentionData = retention.data;
   const chartMax = analytics ? Math.max(...analytics.byDay.map((d) => d.plays), 1) : 1;
+  const newUsersChartMax = analytics
+    ? Math.max(...(analytics.newUsersByDay ?? []).map((d) => d.count), 1)
+    : 1;
   const hourMax = retentionData ? Math.max(...retentionData.byHour.map((h) => h.plays), 1) : 1;
 
   const [monthInput, setMonthInput] = useState(currentTehranMonth);
@@ -144,6 +147,36 @@ export default function AnalyticsPage() {
             <span>{tr('analyticsActiveUsers')}: <b>{num(analytics.activeUsers7d)}</b></span>
           </div>
 
+          {analytics.growth && (
+            <div style={{ ...statGrid, marginTop: 14 }}>
+              {([
+                ['adminGrowthPlays7d', analytics.growth.plays],
+                ['adminGrowthNewUsers7d', analytics.growth.newUsers],
+              ] as const).map(([key, g]) => (
+                <div key={key} style={statCard}>
+                  <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr(key)}</div>
+                  <div style={statValue}>{num(g.current)}</div>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      color: g.delta > 0 ? 'var(--accent-text)' : g.delta < 0 ? 'var(--danger-fg)' : 'var(--muted)',
+                    }}
+                  >
+                    {g.percent === null
+                      ? tr('adminGrowthNoBaseline')
+                      : g.delta === 0
+                        ? tr('adminGrowthFlat')
+                        : g.delta > 0
+                          ? tr('adminGrowthUp', { percent: num(Math.abs(g.percent)) })
+                          : tr('adminGrowthDown', { percent: num(Math.abs(g.percent)) })}
+                  </div>
+                  <div style={muted}>{tr('adminGrowthVsPrevious', { n: num(g.previous) })}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
           <h3 style={h3}>{tr('analyticsByDay')}</h3>
           {analytics.byDay.every((d) => d.plays === 0) ? (
             <p style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('analyticsNoData')}</p>
@@ -156,6 +189,24 @@ export default function AnalyticsPage() {
                 </div>
               ))}
             </div>
+          )}
+
+          {analytics.newUsersByDay && analytics.newUsersByDay.length > 0 && (
+            <>
+              <h3 style={h3}>{tr('adminGrowthNewUsersChart')}</h3>
+              {analytics.newUsersByDay.every((d) => d.count === 0) ? (
+                <p style={{ color: 'var(--muted)', fontSize: 13 }}>{tr('analyticsNoData')}</p>
+              ) : (
+                <div style={chart} dir="ltr" role="img" aria-label={tr('adminGrowthNewUsersChart')}>
+                  {analytics.newUsersByDay.map((d) => (
+                    <div key={d.day} style={barCol} title={`${date(`${d.day}T00:00:00`)} ${num(d.count)}`}>
+                      <div style={{ ...bar, height: `${Math.max((d.count / newUsersChartMax) * 100, 2)}%` }} />
+                      <span style={barLabel}>{date(`${d.day}T00:00:00`, { month: 'short', day: 'numeric' })}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
 
           <div className="jm-cols-2">
