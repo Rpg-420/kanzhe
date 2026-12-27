@@ -474,7 +474,7 @@ export async function createBackup(): Promise<{ file: string; bytes: number; cou
   return { file: name, bytes, counts, encrypted: Boolean(key), restorable };
 }
 
-function listBackups(): Array<{ name: string; bytes: number; createdAt: string }> {
+export function listBackups(): Array<{ name: string; bytes: number; createdAt: string }> {
   if (!fs.existsSync(BACKUP_DIR)) return [];
   return fs
     .readdirSync(BACKUP_DIR)

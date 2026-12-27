@@ -46,6 +46,8 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       // Control room: live alerts, counts, ops probes and the event timeline.
       // No module gate — every admin role lands on the screen it can read.
       { id: 'ops', labelKey: 'adminNavOps', href: '/admin/ops' },
+      // Prioritized next-step list, scoped to what this admin may read.
+      { id: 'assistant', labelKey: 'adminNavAssistant', href: '/admin/assistant' },
       // Global search lives in the palette; keep it in the registry so the
       // breadcrumb and page title resolve, but not in the rail.
       { id: 'search', labelKey: 'adminSearchTitle', href: '/admin/search', hidden: true },
