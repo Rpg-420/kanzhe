@@ -27,7 +27,7 @@ import time
 import urllib.request
 
 AUDIO_EXTENSIONS = {"mp3", "m4a", "flac", "ogg", "oga", "opus", "wav", "aac", "weba"}
-MAX_FILE_BYTES = 300 * 1024 * 1024
+MAX_FILE_BYTES = 80 * 1024 * 1024
 MIN_FILE_BYTES = 32 * 1024
 
 
@@ -203,28 +203,52 @@ def main() -> int:
         tracks = payload.get("tracks") or []
         if not tracks:
             break
-        for t in tracks:
-            if remaining <= 0:
-                break
-            if args.max_bytes and bytes_total >= args.max_bytes:
+        batch = tracks[:remaining]
+        if args.max_bytes:
+            affordable = []
+            for t in batch:
+                if bytes_total >= args.max_bytes:
+                    break
+                affordable.append(t)
+            if not affordable:
                 print(json.dumps({"event": "budget-hit", "bytes": bytes_total}), flush=True)
                 remaining = 0
                 break
-            try:
-                r = process_track(env, t, args.env)
+            batch = affordable
+        def report(res: tuple) -> None:
+            nonlocal done, failed, bytes_total
+            if res[0] == "ok":
+                r = res[1]
                 done += 1
                 bytes_total += r["bytes"]
                 print(json.dumps({"event": "archived", **r}), flush=True)
-            except Exception as e:
+            else:
+                _, t, emsg = res
                 failed += 1
-                emsg = str(e)[:220]
                 print(json.dumps({"event": "failed", "id": t.get("id"), "error": emsg}), flush=True)
                 if any(code in emsg for code in ("HTTP Error 403", "HTTP Error 404", "HTTP Error 410")):
                     try:
                         api_request(env, "POST", "/api/v1/internal/archive/mark-failed", {"trackId": t["id"]})
                     except Exception:
                         pass
-            remaining -= 1
+
+        workers = max(1, min(args.concurrency, len(batch)))
+        if workers > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = {ex.submit(process_track, env, t, args.env): t for t in batch}
+                for fut in concurrent.futures.as_completed(futs):
+                    t = futs[fut]
+                    try:
+                        report(("ok", fut.result()))
+                    except Exception as e:
+                        report(("err", t, str(e)[:220]))
+        else:
+            for t in batch:
+                try:
+                    report(("ok", process_track(env, t, args.env)))
+                except Exception as e:
+                    report(("err", t, str(e)[:220]))
+        remaining -= len(batch)
         next_cursor = payload.get("next")
         if not next_cursor or next_cursor == after:
             break
