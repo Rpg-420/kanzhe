@@ -4,6 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
+import { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { auditFromReq } from './audit';
 import { adminStepUp, requirePermission, STEP_UP_REQUIRED } from './acl';
@@ -92,6 +93,21 @@ export const BACKUP_TABLES = [
   ['MailTicket', 'mailTickets'],
   ['MailTicketNote', 'mailTicketNotes'],
 ] as const;
+
+/**
+ * Tables whose model has no scalar `id` field (composite primary keys like
+ * ProfileLike/PlaylistMember, and keyed tables like Config). Prisma rejects
+ * `orderBy: { id }` for them and logs a prisma:error before the fallback
+ * kicks in, so these go straight to offset paging.
+ */
+const MODELS_WITHOUT_ID = new Set(
+  Prisma.dmmf.datamodel.models
+    .filter((model) => !model.fields.some((field) => field.name === 'id'))
+    .map((model) => model.name),
+);
+export const BACKUP_NO_ID_TABLES: ReadonlySet<string> = new Set(
+  BACKUP_TABLES.filter(([model]) => MODELS_WITHOUT_ID.has(model)).map(([, table]) => table),
+);
 
 /**
  * Deliberately excluded: credentials and ephemeral room state.
@@ -301,14 +317,15 @@ function scrub(table: string, row: Record<string, unknown>, key: Buffer | null):
  */
 async function* tablePages(
   delegate: TableDelegate & { findMany?: (args: Record<string, unknown>) => Promise<Array<Record<string, unknown>>> },
+  hasId = true,
 ): AsyncGenerator<Array<Record<string, unknown>>> {
   if (!delegate.findMany) return;
-  // Join tables (TrackArtist, Like, …) have a composite key and no `id`, so keyset
-  // paging cannot address them. Those fall back to offset paging, which is slower
-  // but only runs for the handful of small tables that need it.
+  // Join tables (TrackArtist, ProfileLike, …) have a composite key and no `id`,
+  // so keyset paging cannot address them. They start in offset paging instead
+  // of failing once; the catch below stays as a safety net for anything else.
   let cursor: string | null = null;
   let offset = 0;
-  let mode: 'cursor' | 'offset' = 'cursor';
+  let mode: 'cursor' | 'offset' = hasId ? 'cursor' : 'offset';
   for (;;) {
     let rows: Array<Record<string, unknown>>;
     if (mode === 'cursor') {
@@ -354,7 +371,7 @@ async function writeDataSnapshot(
     await writeChunk(plain, `${firstTable ? '' : ','}${JSON.stringify(table)}:[`);
     firstTable = false;
     let firstRow = true;
-    for await (const rows of tablePages(delegate as never)) {
+    for await (const rows of tablePages(delegate as never, !BACKUP_NO_ID_TABLES.has(table))) {
       for (const row of rows) {
         if (table === 'configs' && typeof row.key === 'string' && (row.key.startsWith('auth.factor.') || row.key.startsWith('auth.exchange.'))) continue;
         const safe = scrub(table, row, key);

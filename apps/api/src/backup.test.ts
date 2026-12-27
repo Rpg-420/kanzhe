@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Prisma } from '@prisma/client';
 import {
-  BACKUP_TABLES, BACKUP_EXCLUDED_MODELS, BACKUP_VERSION, DELEGATES,
+  BACKUP_TABLES, BACKUP_EXCLUDED_MODELS, BACKUP_VERSION, BACKUP_NO_ID_TABLES, DELEGATES,
   backupKey, decryptBackup, parseBackupBody, sanitizeRestoredUsers,
   restoreBackup, writeChunk,
 } from './backup';
@@ -46,6 +46,18 @@ test('credential and ephemeral-room models stay excluded', () => {
 test('every snapshotted table has a restore delegate', () => {
   const keys = BACKUP_TABLES.map(([, key]) => key);
   assert.deepEqual(Object.keys(DELEGATES).sort(), [...keys].sort());
+});
+
+/** Tables without an `id` column must not issue a keyset query that logs an error. */
+test('tables without an id column use offset paging from the start', () => {
+  const models = new Map(Prisma.dmmf.datamodel.models.map((m) => [m.name, m]));
+  for (const [model, table] of BACKUP_TABLES) {
+    const hasId = models.get(model)?.fields.some((f) => f.name === 'id') ?? false;
+    assert.equal(BACKUP_NO_ID_TABLES.has(table), !hasId, `${model} has the wrong paging mode`);
+  }
+  for (const table of ['profileLikes', 'playlistMembers', 'userFollows', 'configs']) {
+    assert.ok(BACKUP_NO_ID_TABLES.has(table), `${table} must use offset paging`);
+  }
 });
 
 /** Parents must come before children: `createMany` cannot satisfy a missing FK. */

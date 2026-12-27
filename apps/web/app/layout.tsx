@@ -112,8 +112,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const locale = await activeLocale();
   // Nonce for the inline scripts below (production only; set by middleware.ts).
   const nonce = (await headers()).get('x-nonce') ?? undefined;
+  // suppressHydrationWarning: the inline boot/palette scripts below set
+  // data-boot, data-theme and data-palette on <html> before React hydrates,
+  // which is intentional and must not surface as a hydration error.
   return (
-    <html lang={localeTag(locale)} dir={dir(locale)}>
+    <html lang={localeTag(locale)} dir={dir(locale)} suppressHydrationWarning>
       <body className={vazirmatnVariable.variable}>
         {/* Brand beat for the first entry of a session. The script runs before the
             overlay is parsed, so returning visitors and framed embeds never see a flash. */}

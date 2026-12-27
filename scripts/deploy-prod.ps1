@@ -19,7 +19,17 @@ $archiveWin = Join-Path $env:TEMP "kanzhe-deploy.tar.gz"
 # Convert the Windows path to an MSYS path for the Git-Bash tar:
 #   C:\Users\...\x.tar.gz  ->  /c/Users/.../x.tar.gz
 $archive = "/" + $archiveWin.Substring(0,1).ToLower() + $archiveWin.Substring(2).Replace("\\", "/")
-tar -czf $archive --exclude="node_modules" --exclude=".next" --exclude="android" --exclude=".expo" --exclude="dist" apps/api apps/web packages package.json package-lock.json
+# Never ship local runtime data, build output or secrets. apps/api/imports,
+# .media and backups can be gigabytes on a developer machine and used to blow
+# the upload up to 225MB; .env files carry local credentials and must never
+# overwrite the server's. (.env.example is kept so the template stays in sync.)
+tar -czf $archive `
+  --exclude="node_modules" --exclude=".next" --exclude="android" --exclude=".expo" --exclude="dist" `
+  --exclude=".turbo" --exclude="*.tsbuildinfo" --exclude="*.log" `
+  --exclude="apps/api/imports" --exclude="apps/api/.media" --exclude="apps/api/backups" --exclude="apps/api/.quarantine" `
+  --exclude=".env" --exclude=".env.local" --exclude=".env.bak-*" `
+  --exclude=".env.production" --exclude=".env.production.local" --exclude=".env.development" --exclude=".env.test" `
+  apps/api apps/web packages package.json package-lock.json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 scp $archive "${ServerHost}:/tmp/kanzhe-deploy.tar.gz"
