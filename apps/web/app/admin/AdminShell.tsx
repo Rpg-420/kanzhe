@@ -20,7 +20,7 @@ import { ResourceMessage } from '../resource-state';
 import { useResource } from '../use-resource';
 import { ADMIN_NAV_GROUPS, type AdminNavGroup, type AdminNavItem } from './modules';
 import { useAdmin } from './admin-context';
-import { setStepUpHandler, type StepUpCredentials } from './admin-fetch';
+import { adminRequest, setStepUpHandler, type StepUpCredentials } from './admin-fetch';
 import { useDialog } from '../use-dialog';
 import type { DeliveryRow, DownloadRow, DupCluster, QuarantineRow, ScheduledJobRow } from './types';
 import {
@@ -130,6 +130,7 @@ interface AlertRow {
   tone: 'bad' | 'warn';
   count: number;
   href: string;
+  unread?: boolean;
 }
 
 /**
@@ -232,9 +233,21 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const { canRead, canWrite, session, msg, msgTone, setMsg, role, totpEnabled, readableModules } = useAdmin();
   const needTwoFactor = TWO_FA_ROLES.includes(role) && totpEnabled !== true;
 
-  // Alerts: one small scoped feed for the top-bar bell and the rail badge.
-  const alertsRes = useResource<{ alerts?: AlertRow[] }>(session.ready ? '/admin/alerts' : null);
+  // Alerts: one small scoped feed with per-admin read state for the top-bar bell.
+  const alertsRes = useResource<{ alerts?: AlertRow[]; unread?: number; total?: number }>(
+    session.ready ? '/admin/inbox' : null,
+  );
   const alerts = useMemo(() => alertsRes.data?.alerts ?? [], [alertsRes.data]);
+  const unreadCount = alertsRes.data?.unread ?? 0;
+  const [markingRead, setMarkingRead] = useState(false);
+  async function markAlertsRead() {
+    if (markingRead || unreadCount === 0) return;
+    setMarkingRead(true);
+    const out = await adminRequest('/admin/inbox/read', { method: 'POST', body: {} });
+    setMarkingRead(false);
+    if (out.ok) alertsRes.retry();
+    else setMsg(out.error ?? tr('adminAlertsLoadFailed'), 'error');
+  }
   // An active maintenance window changes what every screen means to visitors;
   // surface it on every admin page (not only on /admin/settings).
   const maintenanceRes = useResource<{ state?: { active?: boolean; mode?: 'readonly' | 'full'; until?: string | null; message?: string } }>(
@@ -543,9 +556,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   onClick={() => setAlertsOpen((v) => !v)}
                 >
                   <IconBell size={14} />
-                  {alerts.length > 0 && (
-                    <span className="adm-badge" data-tone={alerts.some((a) => a.tone === 'bad') ? 'bad' : 'warn'}>
-                      {num(alerts.length)}
+                  {unreadCount > 0 && (
+                    <span
+                      className="adm-badge"
+                      data-tone={alerts.some((a) => a.unread !== false && a.tone === 'bad') ? 'bad' : 'warn'}
+                    >
+                      {num(unreadCount)}
                     </span>
                   )}
                 </button>
@@ -557,7 +573,22 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                     tabIndex={-1}
                     style={{ position: 'absolute', insetInlineEnd: 0, top: 'calc(100% + 6px)', zIndex: 30, minWidth: 240, maxWidth: 320, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: 8, display: 'grid', gap: 4 }}
                   >
-                    <strong style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('adminAlertsTitle')}</strong>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <strong style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('adminAlertsTitle')}</strong>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          className="adm-btn"
+                          data-size="sm"
+                          data-variant="ghost"
+                          style={{ minHeight: 44 }}
+                          disabled={markingRead}
+                          onClick={() => void markAlertsRead()}
+                        >
+                          {markingRead ? '…' : tr('adminInboxMarkAllRead')}
+                        </button>
+                      )}
+                    </div>
                     {alertsRes.status === 'loading' || alertsRes.status === 'idle' ? (
                       <div className="adm-skeleton" style={{ height: 44, borderRadius: 8 }} />
                     ) : alertsRes.status !== 'ok' ? (
@@ -592,9 +623,15 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                           color: 'var(--fg)',
                           fontSize: 12.5,
                           background: a.tone === 'bad' ? 'color-mix(in srgb, var(--danger) 12%, transparent)' : 'var(--accent-soft)',
+                          border: a.unread ? '1px solid var(--accent)' : '1px solid transparent',
                         }}
                       >
                         <span>{tr(ALERT_LABEL_KEYS[a.id] ?? 'adminAlertsLabel', { n: num(a.count) })}</span>
+                        {a.unread && (
+                          <span style={{ flex: 'none', fontSize: 11, fontWeight: 700, color: 'var(--accent-text)' }}>
+                            {tr('adminInboxNew')}
+                          </span>
+                        )}
                       </Link>
                     ))}
                   </div>

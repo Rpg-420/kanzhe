@@ -11,9 +11,12 @@ import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { userFromRequest } from './auth';
-import { can, hasAnyAdmin, requirePermission } from './acl';
+import { hasAnyAdmin, requirePermission } from './acl';
 import { auditFromReq, paginationLimit, paginationOffset } from './audit';
 import { setConfigValue } from './config';
+import {
+  buildInbox, collectAdminAlerts, inboxSeenKey, parseInboxSeen, snapshotSeen,
+} from './admin-inbox';
 import { invalidateAllConfigValues } from './lib/config-cache';
 import {
   MAINTENANCE_CONFIG_KEYS, currentMaintenanceState, normalizeMaintenanceMode,
@@ -64,6 +67,12 @@ async function readMaintenanceConfig(): Promise<{ mode: 'off' | 'readonly' | 'fu
     until: map.get(MAINTENANCE_CONFIG_KEYS.until) ?? null,
     message: map.get(MAINTENANCE_CONFIG_KEYS.message) ?? '',
   };
+}
+
+/** Any admin may mark their own alert feed as read; this is not a module write. */
+async function requireAdmin(req: { headers: Record<string, string | string[] | undefined> }) {
+  const user = await userFromRequest(req);
+  return user && hasAnyAdmin(user.role, user.scopes) ? user : null;
 }
 
 export async function registerAdminToolkitRoutes(app: FastifyInstance) {
@@ -123,35 +132,32 @@ export async function registerAdminToolkitRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/alerts', async (req, reply) => {
     const user = await userFromRequest(req);
     if (!user || !hasAnyAdmin(user.role, user.scopes)) return reply.code(403).send({ error: 'unauthorized' });
-    type Alert = { id: string; tone: 'bad' | 'warn'; count: number; href: string };
-    const alerts: Alert[] = [];
-    const checks: Array<Promise<void>> = [];
-    if (can(user.role, 'moderation', 'read', user.scopes)) {
-      checks.push(prisma.contentReport.count({ where: { status: 'OPEN' } }).then((count) => {
-        if (count > 0) alerts.push({ id: 'reports', tone: 'warn', count, href: '/admin/reports' });
-      }).catch(() => undefined));
-    }
-    if (can(user.role, 'config', 'read', user.scopes)) {
-      checks.push(prisma.approval.count({ where: { status: 'PENDING' } }).then((count) => {
-        if (count > 0) alerts.push({ id: 'approvals', tone: 'warn', count, href: '/admin/approvals' });
-      }).catch(() => undefined));
-      checks.push(currentMaintenanceState().then((state) => {
-        if (state.active) alerts.push({ id: 'maintenance', tone: 'bad', count: 1, href: '/admin/settings' });
-      }).catch(() => undefined));
-    }
-    if (can(user.role, 'jobs', 'read', user.scopes)) {
-      checks.push(prisma.scheduledJob.count({ where: { lastStatus: 'FAILED' } }).then((count) => {
-        if (count > 0) alerts.push({ id: 'jobs', tone: 'bad', count, href: '/admin/jobs' });
-      }).catch(() => undefined));
-    }
-    if (can(user.role, 'downloads', 'read', user.scopes)) {
-      checks.push(prisma.downloadTask.count({ where: { status: 'FAILED' } }).then((count) => {
-        if (count > 0) alerts.push({ id: 'downloads', tone: 'bad', count, href: '/admin/downloads' });
-      }).catch(() => undefined));
-    }
-    await Promise.all(checks);
-    alerts.sort((a, b) => (a.tone === b.tone ? a.id.localeCompare(b.id) : a.tone === 'bad' ? -1 : 1));
-    return { alerts };
+    return { alerts: await collectAdminAlerts(user) };
+  });
+
+  /**
+   * Alert feed with per-admin read state. A snapshot of the counts the admin
+   * has seen lives in Config; alerts that are new or grew stay unread until the
+   * admin marks the feed read (POST /admin/inbox/read).
+   */
+  app.get('/api/v1/admin/inbox', async (req, reply) => {
+    const user = await userFromRequest(req);
+    if (!user || !hasAnyAdmin(user.role, user.scopes)) return reply.code(403).send({ error: 'unauthorized' });
+    const alerts = await collectAdminAlerts(user);
+    const row = await prisma.config
+      .findUnique({ where: { key: inboxSeenKey(user.id) }, select: { value: true } })
+      .catch(() => null);
+    return buildInbox(alerts, parseInboxSeen(row?.value));
+  });
+
+  /** Mark every current alert as read for the calling admin (own snapshot only). */
+  app.post('/api/v1/admin/inbox/read', async (req, reply) => {
+    const admin = await requireAdmin(req);
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const alerts = await collectAdminAlerts(admin);
+    const seen = snapshotSeen(alerts);
+    await setConfigValue(inboxSeenKey(admin.id), JSON.stringify(seen));
+    return buildInbox(alerts, seen);
   });
 
   /** Queue depth by status for jobs, downloads and tracked operations. */
