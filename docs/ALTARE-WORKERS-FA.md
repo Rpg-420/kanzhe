@@ -17,17 +17,16 @@
 | سیستم‌عامل | Ubuntu 24.04 داخل کانتینر `proot` (tini + altare-sshd) — **systemd ندارد** |
 | نصب‌شده‌ها | `python3` 3.12، `node` 18 + `npm`، `ffmpeg` 6.1، `aubio-tools`، `cron`، `curl`، `git`، `ca-certificates` |
 
-### ⚠️ نکته‌ی مهم: cron بعد از ری‌استارت کانتینر خودکار بالا نمی‌آید
-پنل Altare «Startup command» ندارد و `~/.ssh/rc` هم توسط `altare-sshd` اجرا نمی‌شود.
-بنابراین بعد از هر ری‌استارت کانتینر، اول از همه:
-
-```bash
-ssh -i ~/.ssh/id_ed25519 -p 26727 root@nl-ams01.altare.global
-pgrep -x cron || service cron start     # cron را روشن کن
-crontab -l | wc -l                      # باید ۵ باشد
-```
-
-(بدون این کار هیچ ورکری اجرا نمی‌شود چون همه از طریق cron زمان‌بندی می‌شوند.)
+### ⚠️ نکته‌ی مهم: cron بعد از ری‌استارت کانتینر
+پنل Altare فیلد **Startup command** را **قابل ویرایش نمی‌دهد** (همیشه `./.sandbox/start.sh` است و ذخیره نمی‌شود؛ `~/.ssh/rc` هم توسط altare-sshd اجرا نمی‌شود).
+برای همین یک **نگهبان (guard)** روی سرور ایران گذاشته شد: کرون ایران هر ۱۵ دقیقه با کلید `/root/.ssh/altare_guard` به Altare وصل می‌شود و اگر `cron` خاموش باشد آن را روشن می‌کند.
+- خط crontab روی ایران:
+  ```
+  */15 * * * * ssh -i /root/.ssh/altare_guard -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o ConnectTimeout=15 -p 26727 root@nl-ams01.altare.global "pgrep -x cron >/dev/null || service cron start" >> /var/log/altare-cron-guard.log 2>&1
+  ```
+- کلید عمومی نگهبان در `/root/.ssh/authorized_keys` سرور Altare اضافه است.
+- اسکریپت `/opt/kanzhe-archive/startup.sh` هم هست (برای وقتی که روزی Startup command قابل ویرایش شد): `service cron start` + `exec tail -f /dev/null`.
+- باز هم اگر خواستید دستی مطمئن شوید: `ssh ... 'pgrep -x cron || service cron start'`.
 
 ## ۲) فایل‌ها
 
