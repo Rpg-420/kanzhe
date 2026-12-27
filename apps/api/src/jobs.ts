@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { prisma } from './db';
+import { normalizeJobCreate, normalizeJobUpdate } from './job-input';
 import { runSource } from './sourcer';
 import { createBackup } from './backup';
 import { generateAutoPlaylists, generateSmartCatalogPlaylists } from './playlists-auto';
@@ -316,43 +318,60 @@ export async function registerScheduleRoutes(app: FastifyInstance) {
   app.post('/api/v1/admin/jobs', async (req, reply) => {
     const user = await requirePermission(req, 'jobs', 'write');
     if (!user) return reply.code(403).send({ error: 'unauthorized' });
-    const { name, type, payload, intervalMinutes, enabled } = (req.body ?? {}) as {
-      name?: string; type?: string; payload?: Record<string, unknown>; intervalMinutes?: number; enabled?: boolean;
-    };
-    if (!name?.trim()) return reply.code(400).send({ error: 'name لازم است' });
-    if (!type || !JOB_TYPES.includes(type as JobType)) return reply.code(400).send({ error: `type باید یکی از ${JOB_TYPES.join(', ')} باشد` });
-    if (type === 'backup' && user.role !== 'superadmin') return reply.code(403).send({ error: 'نقش backup را فقط سوپرادمین می‌سازد' });
-    if (payload !== undefined && (typeof payload !== 'object' || payload === null || Array.isArray(payload))) {
-      return reply.code(400).send({ error: 'payload باید یک شیء باشد' });
-    }
-    const payloadObj = (payload ?? {}) as Record<string, unknown>;
-    // source.run without a key used to be accepted and then failed on every tick.
-    if (type === 'source.run') {
-      if (typeof payloadObj.key !== 'string' || !payloadObj.key.trim()) {
-        return reply.code(400).send({ error: 'برای اجرای منبع، کلید منبع (payload.key) لازم است' });
-      }
-      payloadObj.key = payloadObj.key.trim().slice(0, 80);
-      if (payloadObj.limit !== undefined) {
-        const limit = Number(payloadObj.limit);
-        if (!Number.isFinite(limit) || limit < 1) return reply.code(400).send({ error: 'payload.limit باید عدد مثبت باشد' });
-        payloadObj.limit = Math.min(100, Math.trunc(limit));
-      }
-    }
-    if (intervalMinutes !== undefined && !Number.isInteger(Number(intervalMinutes))) {
-      return reply.code(400).send({ error: 'intervalMinutes باید عدد صحیح باشد' });
-    }
-    const minutes = Math.max(5, Math.min(Number(intervalMinutes) || 360, 60 * 24 * 30));
+    const parsed = normalizeJobCreate((req.body ?? {}) as Record<string, unknown>, { types: JOB_TYPES, role: user.role });
+    if (!parsed.ok) return reply.code(parsed.status).send({ error: parsed.error });
+    const { name, type, payload, intervalMinutes: minutes, enabled } = parsed.value;
     const job = await prisma.scheduledJob.create({
       data: {
-        name: name.trim(),
+        name,
         type,
-        payload: (Object.keys(payloadObj).length > 0 ? payloadObj : undefined) as never,
+        payload: payload as never,
         intervalMinutes: minutes,
-        enabled: enabled ?? true,
+        enabled,
         nextRunAt: new Date(Date.now() + minutes * 60_000),
       },
     });
     await auditFromReq(req, 'job.create', { type: 'job', id: job.id }, undefined, { name: job.name, type: job.type, intervalMinutes: job.intervalMinutes });
+    return { job };
+  });
+
+  /** Edit a job in place: name, interval, payload and enabled. Type is immutable. */
+  app.patch('/api/v1/admin/jobs/:id', async (req, reply) => {
+    const user = await requirePermission(req, 'jobs', 'write');
+    if (!user) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const existing = await prisma.scheduledJob.findUnique({ where: { id } });
+    if (!existing) return reply.code(404).send({ error: 'not found' });
+    const parsed = normalizeJobUpdate((req.body ?? {}) as Record<string, unknown>, {
+      role: user.role,
+      existing: { type: existing.type },
+    });
+    if (!parsed.ok) return reply.code(parsed.status).send({ error: parsed.error });
+    const { name, payload, intervalMinutes, enabled } = parsed.value;
+    const nextInterval = intervalMinutes ?? existing.intervalMinutes;
+    const nextEnabled = enabled ?? existing.enabled;
+    const data: Prisma.ScheduledJobUpdateInput = {};
+    if (name !== undefined) data.name = name;
+    if (payload !== undefined) {
+      data.payload = payload === null ? Prisma.DbNull : (payload as Prisma.InputJsonValue);
+    }
+    if (intervalMinutes !== undefined) data.intervalMinutes = intervalMinutes;
+    if (enabled !== undefined) data.enabled = enabled;
+    // Keep nextRunAt honest: disabling clears it, enabling/re-timing restarts the
+    // wait from now instead of leaving a stale timestamp in the past (which would
+    // fire the job on the next scheduler tick).
+    if (!nextEnabled) data.nextRunAt = null;
+    else if ((enabled === true && !existing.enabled) || intervalMinutes !== undefined) {
+      data.nextRunAt = new Date(Date.now() + nextInterval * 60_000);
+    }
+    const job = await prisma.scheduledJob.update({ where: { id }, data });
+    await auditFromReq(
+      req,
+      'job.update',
+      { type: 'job', id },
+      { name: existing.name, intervalMinutes: existing.intervalMinutes, enabled: existing.enabled, payload: existing.payload },
+      { name: job.name, intervalMinutes: job.intervalMinutes, enabled: job.enabled, payload: job.payload },
+    );
     return { job };
   });
 

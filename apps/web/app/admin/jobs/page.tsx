@@ -4,7 +4,7 @@
  * /admin/jobs — the scheduler: create, run, enable/disable and delete jobs.
  * Reads only `/admin/jobs`.
  */
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
@@ -91,6 +91,12 @@ export default function JobsPage() {
   const jobTypes = (res.data?.types ?? Object.keys(JOB_TYPE_KEYS)).filter((t) => t !== 'backup' || role === 'superadmin');
   const typeLabel = (type: string) => (JOB_TYPE_KEYS[type] ? tr(JOB_TYPE_KEYS[type]!) : type);
   const [newJobType, setNewJobType] = useState('source.run');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<{ name: string; interval: string; key: string; limit: string } | null>(null);
+  const [historyId, setHistoryId] = useState<string | null>(null);
+  const [history, setHistory] = useState<Record<string, OperationRow[]>>({});
+  const [historyLoading, setHistoryLoading] = useState('');
+  const [historyError, setHistoryError] = useState('');
 
   const [expandedOp, setExpandedOp] = useState<string | null>(null);
   const [opDetails, setOpDetails] = useState<Record<string, OperationRow>>({});
@@ -239,6 +245,84 @@ export default function JobsPage() {
     res.retry();
   }
 
+  function startEdit(job: ScheduledJobRow) {
+    setEditingId(job.id);
+    setEditDraft({
+      name: job.name,
+      interval: String(job.intervalMinutes),
+      key: job.payload?.key ?? '',
+      limit: job.payload?.limit != null ? String(job.payload.limit) : '15',
+    });
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditDraft(null);
+  }
+
+  async function saveEdit(job: ScheduledJobRow) {
+    if (!editDraft || busy === job.id) return;
+    const name = editDraft.name.trim();
+    const intervalMinutes = Number(editDraft.interval);
+    if (!name) {
+      setMsg(tr('adminJobNameRequired'), 'error');
+      return;
+    }
+    if (!Number.isInteger(intervalMinutes) || intervalMinutes < 5 || intervalMinutes > 43200) {
+      setMsg(tr('adminJobIntervalInvalid'), 'error');
+      return;
+    }
+    let payload: Record<string, unknown> | undefined;
+    if (job.type === 'source.run') {
+      const key = editDraft.key.trim();
+      if (!key) {
+        setMsg(tr('adminJobKeyRequired'), 'error');
+        return;
+      }
+      const rawLimit = editDraft.limit.trim();
+      const limit = rawLimit === '' ? undefined : Number(rawLimit);
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) {
+        setMsg(tr('adminJobLimitInvalid'), 'error');
+        return;
+      }
+      payload = { ...(job.payload ?? {}), key, ...(limit !== undefined ? { limit } : {}) };
+    }
+    setBusy(job.id);
+    setMsg('');
+    const out = await adminRequest(`/admin/jobs/${job.id}`, {
+      method: 'PATCH',
+      body: { name, intervalMinutes, ...(payload ? { payload } : {}) },
+    });
+    setBusy('');
+    if (out.ok) {
+      setMsg(tr('adminJobUpdated'));
+      cancelEdit();
+      res.retry();
+    } else {
+      setMsg(out.error ?? tr('error'), 'error');
+    }
+  }
+
+  async function toggleHistory(job: ScheduledJobRow) {
+    if (historyId === job.id) {
+      setHistoryId(null);
+      return;
+    }
+    setHistoryId(job.id);
+    setHistoryError('');
+    setHistoryLoading(job.id);
+    const out = await adminRequest<{ operations?: OperationRow[] }>(
+      `/admin/operations?resourceId=${encodeURIComponent(job.id)}`,
+    );
+    setHistoryLoading('');
+    if (!out.ok) {
+      setHistoryError(out.error ?? tr('error'));
+      return;
+    }
+    const rows = out.data?.operations ?? [];
+    setHistory((prev) => ({ ...prev, [job.id]: rows }));
+  }
+
   return (
     <AdminGate allow={allowed}>
       {dialog}
@@ -291,42 +375,152 @@ export default function JobsPage() {
               <th scope="col" style={th}>{tr('colStatus')}</th>
               <th scope="col" style={th}></th>
             </tr></thead>
-            <tbody>{jobs.map((j) => (
-              <tr key={j.id}>
-                <td style={td}>{j.name}</td>
-                <td style={td}>
-                  {typeLabel(j.type)}
-                  {j.payload?.key && <span className="adm-mono" dir="ltr" style={{ marginInlineStart: 6, color: 'var(--muted)' }}>{j.payload.key}</span>}
-                </td>
-                <td style={td}>{tr('minutesShortAdmin', { n: num(j.intervalMinutes) })}</td>
-                <td style={td}>{j.enabled && j.nextRunAt ? dateTime(j.nextRunAt) : tr('dash')}</td>
-                <td style={td}>{j.lastRunAt ? dateTime(j.lastRunAt) : tr('dash')}</td>
-                <td style={td}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    {j.lastStatus ? (
-                      <Badge tone={j.lastStatus === 'OK' ? 'ok' : j.lastStatus === 'FAILED' ? 'bad' : undefined}>
-                        {j.lastStatus === 'OK' ? tr('adminJobOk') : j.lastStatus === 'FAILED' ? tr('adminJobFailed') : j.lastStatus}
-                      </Badge>
-                    ) : <span style={muted}>{tr('dash')}</span>}
-                    {!j.enabled && <span style={muted}>{tr('disabled')}</span>}
-                  </span>
-                  {j.lastOperationId && (
-                    <div title={`${tr('adminOperationId')}: ${j.lastOperationId}`} className="adm-mono" dir="ltr" style={{ ...muted, fontSize: 11 }}>
-                      {j.lastOperationId.slice(0, 8)}
-                    </div>
+            <tbody>{jobs.map((j) => {
+              const draft = editingId === j.id ? editDraft : null;
+              const showHistory = historyId === j.id;
+              const jobHistory = history[j.id] ?? [];
+              return (
+                <Fragment key={j.id}>
+                  {draft ? (
+                    <tr>
+                      <td style={td}>
+                        <input
+                          aria-label={tr('colName')}
+                          value={draft.name}
+                          onChange={(e) => setEditDraft({ ...draft, name: e.target.value })}
+                          style={input}
+                          maxLength={120}
+                        />
+                      </td>
+                      <td style={td}>
+                        <div>{typeLabel(j.type)}</div>
+                        {j.type === 'source.run' && (
+                          <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
+                            <input
+                              aria-label={tr('sourceKeyPlaceholder')}
+                              placeholder={tr('sourceKeyPlaceholder')}
+                              value={draft.key}
+                              onChange={(e) => setEditDraft({ ...draft, key: e.target.value })}
+                              dir="ltr"
+                              style={input}
+                            />
+                            <input
+                              type="number"
+                              aria-label={tr('adminJobLimit')}
+                              placeholder={tr('adminJobLimit')}
+                              min={1}
+                              max={100}
+                              step={1}
+                              value={draft.limit}
+                              onChange={(e) => setEditDraft({ ...draft, limit: e.target.value })}
+                              dir="ltr"
+                              style={input}
+                            />
+                          </div>
+                        )}
+                        <div style={{ ...muted, fontSize: 11, marginTop: 4 }}>{tr('adminJobTypeLocked')}</div>
+                      </td>
+                      <td style={td}>
+                        <input
+                          type="number"
+                          aria-label={tr('colInterval')}
+                          min={5}
+                          max={43200}
+                          step={1}
+                          value={draft.interval}
+                          onChange={(e) => setEditDraft({ ...draft, interval: e.target.value })}
+                          dir="ltr"
+                          style={{ ...input, maxWidth: 110 }}
+                        />
+                      </td>
+                      <td style={td}>{j.enabled && j.nextRunAt ? dateTime(j.nextRunAt) : tr('dash')}</td>
+                      <td style={td}>{j.lastRunAt ? dateTime(j.lastRunAt) : tr('dash')}</td>
+                      <td style={td}>
+                        {j.lastStatus ? (
+                          <Badge tone={j.lastStatus === 'OK' ? 'ok' : j.lastStatus === 'FAILED' ? 'bad' : undefined}>
+                            {j.lastStatus === 'OK' ? tr('adminJobOk') : j.lastStatus === 'FAILED' ? tr('adminJobFailed') : j.lastStatus}
+                          </Badge>
+                        ) : <span style={muted}>{tr('dash')}</span>}
+                      </td>
+                      <td style={td}>
+                        <button type="button" style={btn} disabled={busy === j.id} onClick={() => void saveEdit(j)}>
+                          {busy === j.id ? '…' : tr('adminJobSave')}
+                        </button>{' '}
+                        <button type="button" style={btnGhost} disabled={busy === j.id} onClick={cancelEdit}>
+                          {tr('adminJobCancel')}
+                        </button>
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr>
+                      <td style={td}>{j.name}</td>
+                      <td style={td}>
+                        {typeLabel(j.type)}
+                        {j.payload?.key && <span className="adm-mono" dir="ltr" style={{ marginInlineStart: 6, color: 'var(--muted)' }}>{j.payload.key}</span>}
+                      </td>
+                      <td style={td}>{tr('minutesShortAdmin', { n: num(j.intervalMinutes) })}</td>
+                      <td style={td}>{j.enabled && j.nextRunAt ? dateTime(j.nextRunAt) : tr('dash')}</td>
+                      <td style={td}>{j.lastRunAt ? dateTime(j.lastRunAt) : tr('dash')}</td>
+                      <td style={td}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          {j.lastStatus ? (
+                            <Badge tone={j.lastStatus === 'OK' ? 'ok' : j.lastStatus === 'FAILED' ? 'bad' : undefined}>
+                              {j.lastStatus === 'OK' ? tr('adminJobOk') : j.lastStatus === 'FAILED' ? tr('adminJobFailed') : j.lastStatus}
+                            </Badge>
+                          ) : <span style={muted}>{tr('dash')}</span>}
+                          {!j.enabled && <span style={muted}>{tr('disabled')}</span>}
+                        </span>
+                        {j.lastOperationId && (
+                          <div title={`${tr('adminOperationId')}: ${j.lastOperationId}`} className="adm-mono" dir="ltr" style={{ ...muted, fontSize: 11 }}>
+                            {j.lastOperationId.slice(0, 8)}
+                          </div>
+                        )}
+                      </td>
+                      <td style={td}>
+                        <button type="button" style={btnGhost} aria-expanded={showHistory} onClick={() => void toggleHistory(j)}>
+                          {showHistory ? tr('adminJobHistoryHide') : tr('adminJobHistory')}
+                        </button>{' '}
+                        {writable && (
+                          <>
+                            <button type="button" style={btnGhost} disabled={busy === j.id} onClick={() => startEdit(j)}>{tr('adminJobEdit')}</button>{' '}
+                            <button style={btnGhost} disabled={busy === j.id} onClick={() => void runJob(j.id)}>{busy === j.id ? '…' : tr('runAction')}</button>{' '}
+                            <button style={btnGhost} disabled={busy === j.id} onClick={() => void toggleJob(j, !j.enabled)}>{j.enabled ? tr('disableSource') : tr('enableSource')}</button>{' '}
+                            <button style={btnGhost} disabled={busy === j.id} onClick={() => void deleteJob(j)}>{tr('deleteAction')}</button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
                   )}
-                </td>
-                <td style={td}>
-                  {writable && (
-                    <>
-                      <button style={btnGhost} disabled={busy === j.id} onClick={() => void runJob(j.id)}>{busy === j.id ? '…' : tr('runAction')}</button>{' '}
-                      <button style={btnGhost} disabled={busy === j.id} onClick={() => void toggleJob(j, !j.enabled)}>{j.enabled ? tr('disableSource') : tr('enableSource')}</button>{' '}
-                      <button style={btnGhost} disabled={busy === j.id} onClick={() => void deleteJob(j)}>{tr('deleteAction')}</button>
-                    </>
+                  {showHistory && (
+                    <tr>
+                      <td colSpan={7} style={{ ...td, background: 'color-mix(in srgb, var(--fg) 3%, transparent)' }}>
+                        {historyLoading === j.id ? (
+                          <span style={muted}>{tr('adminJobHistoryLoading')}</span>
+                        ) : historyError ? (
+                          <div role="alert" style={{ display: 'grid', gap: 6 }}>
+                            <span style={{ color: 'var(--danger-fg)', fontSize: 12.5 }}>{historyError}</span>
+                            <button type="button" style={btnGhost} onClick={() => void toggleHistory(j)}>{tr('retryAction')}</button>
+                          </div>
+                        ) : jobHistory.length === 0 ? (
+                          <span style={muted}>{tr('adminJobHistoryEmpty')}</span>
+                        ) : (
+                          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 6 }}>
+                            {jobHistory.map((op) => (
+                              <li key={op.id} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 12.5 }}>
+                                <Badge tone={opTone(op.status)}>{opStatusLabel(op.status)}</Badge>
+                                <span style={muted}>{dateTime(op.createdAt)}</span>
+                                {op.message && <span style={{ color: 'var(--fg)' }}>{op.message}</span>}
+                                <span className="adm-mono" dir="ltr" style={{ ...muted, fontSize: 11 }}>{op.id.slice(0, 8)}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                    </tr>
                   )}
-                </td>
-              </tr>
-            ))}</tbody>
+                </Fragment>
+              );
+            })}</tbody>
           </table>
           </div>
           {jobs.length === 0 && <EmptyState title={tr('noJobs')} />}
