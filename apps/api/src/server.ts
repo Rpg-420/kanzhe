@@ -358,10 +358,12 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.get('/api/v1/app/version', async () => {
     const { getMobileAppConfig } = await import('./config');
     const { readPublishedRelease } = await import('./app-release');
+    const { publicUpdatePolicy } = await import('./lib/mobile-update');
     const [dbCfg, published] = await Promise.all([
       getMobileAppConfig().catch(() => null),
       readPublishedRelease(),
     ]);
+    const policy = publicUpdatePolicy(dbCfg);
     const downloadUrlFallback = 'https://kanzhe.ir/downloads/kanzhe-mobile.apk';
     return {
       ok: true,
@@ -369,6 +371,11 @@ export async function buildApp(): Promise<FastifyInstance> {
         versionCode: published?.versionCode || dbCfg?.versionCode || Number(process.env.MOBILE_ANDROID_VERSION_CODE || 0),
         versionName: published?.versionName || dbCfg?.versionName || process.env.MOBILE_ANDROID_VERSION_NAME || '',
         minSupportedVersionCode: dbCfg?.minSupportedVersionCode ?? Number(process.env.MOBILE_ANDROID_MIN_VERSION_CODE || 1),
+        // Update policy comes from the admin row only: a build file has no say
+        // over whether an update is optional or mandatory.
+        channel: policy.channel,
+        forceUpdate: policy.forceUpdate,
+        updateMessage: policy.updateMessage,
         // The published file wins for every field: a DB row left over from an old
         // rollout was announcing a stale build while the version came from the
         // file — mixed sources are worse than one slightly stale source.

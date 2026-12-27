@@ -62,6 +62,11 @@ export async function readPublishedRelease(): Promise<AppRelease | null> {
 export async function registerAppReleaseRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/v1/app/release', async () => {
     const release = await readPublishedRelease();
-    return { ok: true, release };
+    // The update policy is optional metadata: a missing DB row or an offline
+    // table must never turn the release feed into an error.
+    const { getMobileAppConfig } = await import('./config');
+    const { publicUpdatePolicy } = await import('./lib/mobile-update');
+    const cfg = await getMobileAppConfig().catch(() => null);
+    return { ok: true, release, policy: publicUpdatePolicy(cfg) };
   });
 }

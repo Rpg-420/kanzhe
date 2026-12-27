@@ -4,6 +4,11 @@ import { auditFromReq } from './audit';
 import { requirePermission } from './acl';
 import { getConfigValueCached, invalidateConfigValue } from './lib/config-cache';
 import {
+  parseMobileAppConfig,
+  validateMobileAppInput,
+  type MobileAppConfig,
+} from './lib/mobile-update';
+import {
   DEFAULT_MEDIA_MODE,
   MEDIA_ROUTING_KEY,
   parseMediaRoutingExtras,
@@ -412,27 +417,13 @@ const CONFIG_RESPONSE = {
 } as const;
 export const MOBILE_APP_CONFIG_KEY = 'mobileAppConfig';
 
-export interface MobileAppConfig {
-  versionCode: number;
-  versionName: string;
-  minSupportedVersionCode?: number;
-  downloadUrl: string;
-  releaseNotes: string;
-}
+export type { MobileAppConfig } from './lib/mobile-update';
 
 export async function getMobileAppConfig(): Promise<MobileAppConfig | null> {
   try {
     const row = await prisma.config.findUnique({ where: { key: MOBILE_APP_CONFIG_KEY } });
     if (!row) return null;
-    const parsed = JSON.parse(row.value) as Partial<MobileAppConfig>;
-    if (!parsed || typeof parsed.versionCode !== 'number' || !parsed.versionName) return null;
-    return {
-      versionCode: parsed.versionCode,
-      versionName: String(parsed.versionName),
-      minSupportedVersionCode: typeof parsed.minSupportedVersionCode === 'number' ? parsed.minSupportedVersionCode : 1,
-      downloadUrl: typeof parsed.downloadUrl === 'string' && parsed.downloadUrl ? parsed.downloadUrl : 'https://kanzhe.ir/downloads/kanzhe-mobile.apk',
-      releaseNotes: typeof parsed.releaseNotes === 'string' ? parsed.releaseNotes : '',
-    };
+    return parseMobileAppConfig(JSON.parse(row.value));
   } catch {
     return null;
   }
@@ -538,40 +529,10 @@ export async function registerConfigRoutes(app: FastifyInstance) {
 
   app.patch('/api/v1/admin/config/mobile-app', async (req, reply) => {
     if (!(await requirePermission(req, 'config', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
-    const body = (req.body ?? {}) as {
-      versionCode?: unknown;
-      versionName?: unknown;
-      minSupportedVersionCode?: unknown;
-      downloadUrl?: unknown;
-      releaseNotes?: unknown;
-    };
-    const code = Number(body.versionCode);
-    if (!Number.isInteger(code) || code < 1 || code > 100000) {
-      return reply.code(400).send({ error: 'versionCode باید عدد صحیح معتبر باشد.' });
-    }
-    const minCodeRaw = Number(body.minSupportedVersionCode ?? 1);
-    if (!Number.isInteger(minCodeRaw) || minCodeRaw < 1 || minCodeRaw > code) {
-      return reply.code(400).send({ error: 'minSupportedVersionCode باید عدد صحیح بین ۱ و versionCode باشد.' });
-    }
-    const minCode = minCodeRaw;
-    const name = typeof body.versionName === 'string' ? body.versionName.trim().slice(0, 40) : '';
-    if (!name) return reply.code(400).send({ error: 'versionName الزامی است.' });
-    const urlRaw = typeof body.downloadUrl === 'string' ? body.downloadUrl.trim() : '';
-    let parsedUrl: URL | null = null;
-    try { parsedUrl = new URL(urlRaw); } catch { parsedUrl = null; }
-    if (!parsedUrl || !['http:', 'https:'].includes(parsedUrl.protocol) || urlRaw.length > 500) {
-      return reply.code(400).send({ error: 'downloadUrl باید یک نشانی کامل http یا https باشد.' });
-    }
-    const url = urlRaw;
-    const notes = typeof body.releaseNotes === 'string' ? body.releaseNotes.trim().slice(0, 400) : '';
+    const parsed = validateMobileAppInput(req.body);
+    if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
     const before = await getMobileAppConfig();
-    const after = await setMobileAppConfig({
-      versionCode: code,
-      versionName: name,
-      minSupportedVersionCode: minCode,
-      downloadUrl: url,
-      releaseNotes: notes,
-    });
+    const after = await setMobileAppConfig(parsed.value);
     await auditFromReq(req, 'config.mobile-app', { type: 'config', id: MOBILE_APP_CONFIG_KEY }, before, after);
     return { mobileApp: after };
   });

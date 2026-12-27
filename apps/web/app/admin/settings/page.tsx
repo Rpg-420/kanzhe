@@ -22,7 +22,7 @@ import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, muted, row } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, Kpi, btn, btnGhost, input, muted, row } from '../admin-ui';
 import { MaintenanceCacheSections } from './OpsSections';
 
 interface SiteBranding {
@@ -41,6 +41,23 @@ interface MobileApp {
   minSupportedVersionCode?: number;
   downloadUrl: string;
   releaseNotes: string;
+  channel?: 'stable' | 'beta';
+  forceUpdate?: boolean;
+  updateMessage?: string;
+}
+
+/** What GET /api/v1/app/version actually serves to phones right now. */
+interface LiveAppVersion {
+  ok: boolean;
+  android: {
+    versionCode: number;
+    versionName: string;
+    minSupportedVersionCode: number;
+    channel?: 'stable' | 'beta';
+    forceUpdate?: boolean;
+    updateMessage?: string;
+    publishedAt?: string | null;
+  };
 }
 
 interface Announcement {
@@ -81,13 +98,14 @@ const inputBox: React.CSSProperties = {
 };
 
 export default function AdminSettingsPage() {
-  const { t: tr, num } = useLocale();
+  const { t: tr, num, dateTime } = useLocale();
   const { canRead, canWrite, setMsg } = useAdmin();
   const allowed = canRead('config');
   const writable = canWrite('config');
 
   const brandingRes = useResource<{ branding?: SiteBranding }>(allowed ? '/admin/branding' : null);
   const appRes = useResource<{ mobileApp?: MobileApp | null }>(allowed ? '/admin/config/mobile-app' : null);
+  const liveRes = useResource<LiveAppVersion>(allowed ? '/app/version' : null);
   const cfgRes = useResource<ConfigPayload>(allowed ? '/config' : null);
 
   const [branding, setBranding] = useState<SiteBranding | null>(null);
@@ -112,15 +130,17 @@ export default function AdminSettingsPage() {
     if (res && !dirtyRef.current.app) {
       // A fresh install has no row yet: the fields still need a sensible start,
       // so it seeds from what is actually published rather than from zero.
-      setApp(
-        res.mobileApp ?? {
-          versionCode: 1,
-          versionName: '1.0.0',
-          minSupportedVersionCode: 1,
-          downloadUrl: 'https://kanzhe.ir/downloads/kanzhe-mobile.apk',
-          releaseNotes: '',
-        },
-      );
+      const seed: MobileApp = {
+        versionCode: 1,
+        versionName: '1.0.0',
+        minSupportedVersionCode: 1,
+        downloadUrl: 'https://kanzhe.ir/downloads/kanzhe-mobile.apk',
+        releaseNotes: '',
+        channel: 'stable',
+        forceUpdate: false,
+        updateMessage: '',
+      };
+      setApp(res.mobileApp ? { ...seed, ...res.mobileApp } : seed);
     }
   }, [appRes.data]);
 
@@ -172,6 +192,10 @@ export default function AdminSettingsPage() {
       setMsg(tr('adminSettingsVersionInvalid'), 'error');
       return;
     }
+    if ((app.minSupportedVersionCode ?? 1) > app.versionCode) {
+      setMsg(tr('adminConfigMinVersionTooHigh'), 'error');
+      return;
+    }
     setBusy('app');
     setMsg('');
     const out = await adminRequest<{ mobileApp?: MobileApp }>('/admin/config/mobile-app', {
@@ -182,6 +206,9 @@ export default function AdminSettingsPage() {
         minSupportedVersionCode: Number(app.minSupportedVersionCode ?? 1),
         downloadUrl: app.downloadUrl,
         releaseNotes: app.releaseNotes,
+        channel: app.channel === 'beta' ? 'beta' : 'stable',
+        forceUpdate: app.forceUpdate === true,
+        updateMessage: app.updateMessage ?? '',
       },
     });
     setBusy(null);
@@ -190,6 +217,7 @@ export default function AdminSettingsPage() {
       setApp(out.data.mobileApp);
       setMsg(tr('adminSettingsAppSaved'));
       appRes.retry();
+      liveRes.retry();
     } else {
       setMsg(out.error ?? tr('error'), 'error');
     }
@@ -356,6 +384,33 @@ export default function AdminSettingsPage() {
                 <input name="downloadUrl" style={inputBox} dir="ltr" aria-label={tr('adminSettingsDownloadUrl')} value={app.downloadUrl} disabled={!writable}
                   onChange={(e) => setApp({ ...app, downloadUrl: e.target.value })} />
               </div>
+              <div style={field}>
+                <span style={label}>{tr('adminSettingsChannel')}</span>
+                <select name="channel" style={inputBox} aria-label={tr('adminSettingsChannel')} value={app.channel === 'beta' ? 'beta' : 'stable'} disabled={!writable}
+                  onChange={(e) => setApp({ ...app, channel: e.target.value === 'beta' ? 'beta' : 'stable' })}>
+                  <option value="stable">{tr('adminSettingsChannelStable')}</option>
+                  <option value="beta">{tr('adminSettingsChannelBeta')}</option>
+                </select>
+                <span className="adm-hint">{tr('adminSettingsChannelHint')}</span>
+              </div>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, cursor: writable ? 'pointer' : 'default' }}>
+              <input
+                name="forceUpdate"
+                type="checkbox"
+                checked={app.forceUpdate === true}
+                disabled={!writable}
+                onChange={(e) => setApp({ ...app, forceUpdate: e.target.checked })}
+                style={{ width: 20, height: 20, accentColor: 'var(--accent)' }}
+              />
+              <span style={label}>{tr('adminSettingsForceUpdate')}</span>
+            </label>
+            <span className="adm-hint" style={{ marginTop: -6 }}>{tr('adminSettingsForceUpdateHint')}</span>
+            <div style={field}>
+              <span style={label}>{tr('adminSettingsUpdateMessage')}</span>
+              <input name="updateMessage" style={inputBox} maxLength={200} aria-label={tr('adminSettingsUpdateMessage')}
+                placeholder={tr('adminSettingsUpdateMessagePlaceholder')} value={app.updateMessage ?? ''} disabled={!writable}
+                onChange={(e) => setApp({ ...app, updateMessage: e.target.value })} />
             </div>
             <div style={field}>
               <span style={label}>{tr('adminSettingsChangelog')}</span>
@@ -377,6 +432,54 @@ export default function AdminSettingsPage() {
             )}
           </form>
         )}
+
+        <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)', display: 'grid', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 13.5 }}>{tr('adminSettingsLiveTitle')}</strong>
+            <button
+              type="button"
+              style={btnGhost}
+              onClick={() => liveRes.retry()}
+              disabled={liveRes.status === 'loading'}
+            >
+              <IconRefresh size={14} /> {tr('adminSettingsLiveUpdate')}
+            </button>
+          </div>
+          <p style={{ ...muted, margin: 0 }}>{tr('adminSettingsLiveHint')}</p>
+          {liveRes.status === 'loading' && liveRes.data === null ? (
+            <div className="adm-skeleton" style={{ height: 74, borderRadius: 12 }} />
+          ) : liveRes.data?.android ? (
+            <div className="adm-kpis" style={{ marginBottom: 0 }}>
+              <Kpi
+                label={tr('adminSettingsLiveVersion')}
+                value={`${liveRes.data.android.versionName} (${num(liveRes.data.android.versionCode)})`}
+                hint={liveRes.data.android.publishedAt ? dateTime(liveRes.data.android.publishedAt) : undefined}
+              />
+              <Kpi
+                label={tr('adminSettingsChannel')}
+                value={liveRes.data.android.channel === 'beta' ? tr('adminSettingsChannelBeta') : tr('adminSettingsChannelStable')}
+              />
+              <Kpi
+                label={tr('adminSettingsLivePolicy')}
+                value={
+                  liveRes.data.android.forceUpdate || liveRes.data.android.minSupportedVersionCode > 1
+                    ? tr('adminSettingsLiveMandatory')
+                    : tr('adminSettingsLiveOptional')
+                }
+                hint={
+                  liveRes.data.android.forceUpdate
+                    ? tr('adminSettingsForceUpdate')
+                    : liveRes.data.android.minSupportedVersionCode > 1
+                      ? tr('adminSettingsLiveMandatoryMin', { min: num(liveRes.data.android.minSupportedVersionCode) })
+                      : undefined
+                }
+                tone={liveRes.data.android.forceUpdate ? 'warn' : undefined}
+              />
+            </div>
+          ) : (
+            <ResourceMessage status={liveRes.status} error={liveRes.error} retry={liveRes.retry} />
+          )}
+        </div>
       </AdminSection>
 
       <AdminSection title={tr('adminSettingsAnnouncementTitle')}>

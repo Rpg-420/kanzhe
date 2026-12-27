@@ -10,6 +10,7 @@
  * render.
  */
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { isBareHostname } from '@kanzhe/core';
 import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
@@ -340,13 +341,13 @@ export default function ConfigPage() {
     retention.retry();
   }
 
+  // Read-only summary: the release form (version, channel, update policy) lives
+  // on /admin/settings so there is one editor, not two that can drift apart.
   const mobileRes = useResource<{
     mobileApp?: {
       versionCode: number;
       versionName: string;
       minSupportedVersionCode?: number;
-      downloadUrl: string;
-      releaseNotes: string;
     } | null;
   }>(allowed ? '/admin/config/mobile-app' : null);
   const relayRes = useResource<{
@@ -357,60 +358,6 @@ export default function ConfigPage() {
     latencyMs: number | null;
     error: string | null;
   }>(allowed ? '/admin/relay-health' : null);
-  const [mobCode, setMobCode] = useState<string | null>(null);
-  const [mobMinCode, setMobMinCode] = useState<string | null>(null);
-  const [mobName, setMobName] = useState<string | null>(null);
-  const [mobUrl, setMobUrl] = useState<string | null>(null);
-  const [mobNotes, setMobNotes] = useState<string | null>(null);
-  const [mobSaving, setMobSaving] = useState(false);
-  const [mobFeedback, setMobFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-
-  async function saveMobileApp() {
-    if (mobSaving || mobileRes.status === 'loading' || mobileRes.status === 'idle' || mobileRes.data === null) return;
-    setMobFeedback(null);
-    const cur = mobileRes.data?.mobileApp;
-    const code = Number(mobCode ?? cur?.versionCode ?? 1);
-    const minCode = Number(mobMinCode ?? cur?.minSupportedVersionCode ?? 1);
-    const nameValue = (mobName ?? cur?.versionName ?? '1.0.0').trim();
-    const urlValue = (mobUrl ?? cur?.downloadUrl ?? 'https://kanzhe.ir/downloads/kanzhe-mobile.apk').trim();
-    if (!Number.isInteger(code) || code < 1 || !Number.isInteger(minCode) || minCode < 1) {
-      setMobFeedback({ tone: 'error', text: tr('adminSettingsVersionInvalid') });
-      return;
-    }
-    if (minCode > code) {
-      setMobFeedback({ tone: 'error', text: tr('adminConfigMinVersionTooHigh') });
-      return;
-    }
-    if (!nameValue) {
-      setMobFeedback({ tone: 'error', text: tr('adminConfigVersionNameRequired') });
-      return;
-    }
-    let parsedUrl: URL;
-    try { parsedUrl = new URL(urlValue); } catch { parsedUrl = null as unknown as URL; }
-    if (!parsedUrl || !['http:', 'https:'].includes(parsedUrl.protocol)) {
-      setMobFeedback({ tone: 'error', text: tr('adminSettingsUrlInvalid') });
-      return;
-    }
-    setMobSaving(true);
-    const out = await adminRequest('/admin/config/mobile-app', {
-      method: 'PATCH',
-      body: {
-        versionCode: code,
-        minSupportedVersionCode: minCode,
-        versionName: nameValue,
-        downloadUrl: urlValue,
-        releaseNotes: (mobNotes ?? cur?.releaseNotes ?? '').trim(),
-      },
-    });
-    setMobSaving(false);
-    if (!out.ok) {
-      setMobFeedback({ tone: 'error', text: out.error ?? tr('error') });
-      return;
-    }
-    setMobFeedback({ tone: 'ok', text: tr('adminConfigMobileSaved') });
-    mobileRes.retry();
-  }
-
   return (
     <AdminGate allow={allowed}>
       {dialog}
@@ -748,84 +695,23 @@ export default function ConfigPage() {
 
       <AdminSection title={tr('adminConfigMobileTitle')}>
         <p style={{ ...muted, marginTop: 0 }}>
-          {tr('adminConfigMobileHint')}
+          {tr('adminConfigMobileMoved')}
         </p>
         <ResourceMessage status={mobileRes.status} error={mobileRes.error} retry={mobileRes.retry} />
-        <div style={{ display: 'grid', gap: 10 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
-            <input
-              name="mobileVersionCode"
-              type="number"
-              min={1}
-              value={mobCode ?? String(mobileRes.data?.mobileApp?.versionCode ?? 1)}
-              onChange={(e) => setMobCode(e.target.value)}
-              disabled={!writable || mobileRes.data === null}
-              placeholder={tr('adminConfigVersionCodePlaceholder')}
-              aria-label={tr('adminVersionCode')}
-              dir="ltr"
-              style={input}
-            />
-            <input
-              name="mobileMinVersionCode"
-              type="number"
-              min={1}
-              value={mobMinCode ?? String(mobileRes.data?.mobileApp?.minSupportedVersionCode ?? 1)}
-              onChange={(e) => setMobMinCode(e.target.value)}
-              disabled={!writable || mobileRes.data === null}
-              placeholder={tr('adminConfigMinVersionPlaceholder')}
-              aria-label={tr('adminConfigMinVersion')}
-              title={tr('adminConfigMinVersionTitle')}
-              style={input}
-            />
-            <input
-              name="mobileVersionName"
-              type="text"
-              value={mobName ?? mobileRes.data?.mobileApp?.versionName ?? '1.0.0'}
-              onChange={(e) => setMobName(e.target.value)}
-              disabled={!writable || mobileRes.data === null}
-              placeholder={tr('adminConfigVersionNamePlaceholder')}
-              aria-label={tr('adminVersionName')}
-              dir="ltr"
-              style={input}
-            />
-          </div>
-          <input
-            name="mobileDownloadUrl"
-            type="text"
-            value={mobUrl ?? mobileRes.data?.mobileApp?.downloadUrl ?? 'https://kanzhe.ir/downloads/kanzhe-mobile.apk'}
-            onChange={(e) => setMobUrl(e.target.value)}
-            disabled={!writable || mobileRes.data === null}
-            placeholder={tr('adminConfigApkUrlPlaceholder')}
-            aria-label={tr('adminConfigApkUrlPlaceholder')}
-            dir="ltr"
-            style={input}
-          />
-          <input
-            name="mobileReleaseNotes"
-            type="text"
-            value={mobNotes ?? mobileRes.data?.mobileApp?.releaseNotes ?? ''}
-            onChange={(e) => setMobNotes(e.target.value)}
-            disabled={!writable || mobileRes.data === null}
-            placeholder={tr('adminConfigChangelogPlaceholder')}
-            aria-label={tr('adminConfigChangelogA11y')}
-            style={input}
-          />
-          {writable && (
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <button
-                style={btn}
-                disabled={mobSaving || mobileRes.status === 'loading' || mobileRes.status === 'idle' || mobileRes.data === null}
-                onClick={() => void saveMobileApp()}
-              >
-                {mobSaving ? tr('loading') : tr('adminConfigSaveMobile')}
-              </button>
-              {mobFeedback && (
-                <span role={mobFeedback.tone === 'error' ? 'alert' : 'status'} style={{ color: mobFeedback.tone === 'error' ? 'var(--danger-fg)' : 'var(--accent-text)', fontSize: 13 }}>
-                  {mobFeedback.text}
-                </span>
-              )}
-            </div>
-          )}
+        {mobileRes.data?.mobileApp && (
+          <p style={{ ...muted, marginTop: 0 }}>
+            {tr('adminSettingsLatestRelease', {
+              name: mobileRes.data.mobileApp.versionName,
+              code: num(mobileRes.data.mobileApp.versionCode),
+              min: num(mobileRes.data.mobileApp.minSupportedVersionCode ?? 1),
+            })}
+          </p>
+        )}
+        <div style={row}>
+          <span>{tr('adminSettingsAndroidTitle')}</span>
+          <Link href="/admin/settings" style={{ ...btnGhost, textDecoration: 'none' }}>
+            {tr('adminConfigOpenAppSettings')}
+          </Link>
         </div>
       </AdminSection>
       <AdminSection title={tr('adminConfigMailTitle')}>
