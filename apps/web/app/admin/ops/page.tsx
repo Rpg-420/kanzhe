@@ -9,14 +9,16 @@
  * demand; the API scopes each section to the caller's own permissions, so a
  * missing section simply is not rendered.
  */
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { MessageKey } from '@kanzhe/core';
 import { useLocale } from '../../i18n';
 import { IconRefresh } from '../../components/Icons';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
+import { adminRequest } from '../admin-fetch';
 import { AdminLoading, AdminSection, Badge, EmptyState, Kpi, muted, srOnly } from '../admin-ui';
 
 interface OpsAlert {
@@ -72,9 +74,15 @@ const REFRESH_MS = 30_000;
 
 export default function AdminOpsPage() {
   const { t: tr, num, dateTime } = useLocale();
-  const { canRead } = useAdmin();
+  const { canRead, canWrite, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const overview = useResource<OpsOverview>('/admin/ops/overview');
   const refresh = overview.retry;
+  // The emergency lock is a config:write action; the two endpoints it drives
+  // (maintenance POST and flag POST) are already gated server-side.
+  const canEmergency = canWrite('config');
+  const flagsRes = useResource<{ flags?: Record<string, boolean> }>(canEmergency ? '/admin/config' : null);
+  const [emergencyBusy, setEmergencyBusy] = useState<string | null>(null);
 
   // A control room that only updates on click is a screenshot. Poll while the
   // screen is mounted; useResource ignores the late answer after unmount.
@@ -84,6 +92,60 @@ export default function AdminOpsPage() {
   }, [refresh]);
 
   const data = overview.data;
+  const registrationEnabled = flagsRes.data?.flags?.registrationEnabled !== false;
+
+  async function setMaintenance(mode: 'readonly' | 'full' | 'off') {
+    if (emergencyBusy) return;
+    const question = mode === 'readonly'
+      ? tr('adminEmergencyConfirmReadonly')
+      : mode === 'full'
+        ? tr('adminEmergencyConfirmFull')
+        : tr('adminEmergencyConfirmOff');
+    if (!(await confirm(question))) return;
+    setEmergencyBusy(mode);
+    const minutes = mode === 'readonly' ? 60 : 30;
+    const until = mode === 'off' ? '' : new Date(Date.now() + minutes * 60_000).toISOString();
+    const out = await adminRequest('/admin/maintenance', {
+      method: 'POST',
+      body: {
+        mode,
+        from: '',
+        until,
+        message: mode === 'off' ? '' : tr('adminEmergencyMessage'),
+      },
+    });
+    setEmergencyBusy(null);
+    if (out.ok) {
+      setMsg(
+        mode === 'readonly'
+          ? tr('adminEmergencyReadonlyDone')
+          : mode === 'full'
+            ? tr('adminEmergencyFullDone')
+            : tr('adminEmergencyOffDone'),
+      );
+      overview.retry();
+    } else {
+      setMsg(out.error ?? tr('error'), 'error');
+    }
+  }
+
+  async function toggleRegistration() {
+    if (emergencyBusy) return;
+    const next = !registrationEnabled;
+    if (!next && !(await confirm(tr('adminEmergencyRegistrationConfirmStop')))) return;
+    setEmergencyBusy('registration');
+    const out = await adminRequest('/admin/config/registrationEnabled', {
+      method: 'POST',
+      body: { value: next },
+    });
+    setEmergencyBusy(null);
+    if (out.ok) {
+      setMsg(next ? tr('adminEmergencyRegistrationResumed') : tr('adminEmergencyRegistrationStopped'));
+      flagsRes.retry();
+    } else {
+      setMsg(out.error ?? tr('error'), 'error');
+    }
+  }
 
   const kpis: Array<{ id: string; labelKey: MessageKey; value: number; href: string; tone?: 'ok' | 'warn' | 'bad' }> = [];
   if (data) {
@@ -116,6 +178,7 @@ export default function AdminOpsPage() {
 
   return (
     <>
+      {dialog}
       <div className="adm-toolbar">
         <button
           type="button"
@@ -136,6 +199,75 @@ export default function AdminOpsPage() {
 
       <AdminLoading status={overview.status} hasData={data !== null} />
       <ResourceMessage status={overview.status} error={overview.error} retry={overview.retry} />
+
+      {canEmergency && (
+        <AdminSection
+          title={tr('adminEmergencyTitle')}
+          actions={data?.maintenance ? (
+            <Badge tone={data.maintenance.active ? 'bad' : 'ok'}>
+              {data.maintenance.active ? tr('adminMaintenanceActive') : tr('adminMaintenanceInactive')}
+            </Badge>
+          ) : undefined}
+        >
+          <p style={{ ...muted, marginTop: 0 }}>{tr('adminEmergencyHint')}</p>
+          {data?.maintenance?.active && (
+            <p style={{ ...muted, marginTop: 0 }}>
+              {tr(data.maintenance.mode === 'full' ? 'adminMaintenanceFull' : 'adminMaintenanceReadonly')}
+              {data.maintenance.until ? ` · ${tr('adminMaintenanceUntil')}: ${dateTime(data.maintenance.until)}` : ''}
+            </p>
+          )}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {data?.maintenance?.active ? (
+              <button
+                type="button"
+                className="adm-btn"
+                data-variant="primary"
+                style={{ minHeight: 44 }}
+                disabled={emergencyBusy !== null}
+                onClick={() => void setMaintenance('off')}
+              >
+                {emergencyBusy === 'off' ? tr('savingAction') : tr('adminEmergencyEnd')}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="adm-btn"
+                  style={{ minHeight: 44 }}
+                  disabled={emergencyBusy !== null || !data}
+                  onClick={() => void setMaintenance('readonly')}
+                >
+                  {emergencyBusy === 'readonly' ? tr('savingAction') : tr('adminEmergencyReadonly')}
+                </button>
+                <button
+                  type="button"
+                  className="adm-btn"
+                  data-variant="danger"
+                  style={{ minHeight: 44 }}
+                  disabled={emergencyBusy !== null || !data}
+                  onClick={() => void setMaintenance('full')}
+                >
+                  {emergencyBusy === 'full' ? tr('savingAction') : tr('adminEmergencyFull')}
+                </button>
+              </>
+            )}
+            <span aria-hidden="true" style={{ color: 'var(--border)', padding: '0 2px' }}>|</span>
+            <span style={{ fontSize: 13 }}>
+              {tr('adminEmergencyRegistration')}: <strong>{registrationEnabled ? tr('enabled') : tr('disabled')}</strong>
+            </span>
+            <button
+              type="button"
+              className="adm-btn"
+              data-variant={registrationEnabled ? 'danger' : 'primary'}
+              style={{ minHeight: 44 }}
+              disabled={emergencyBusy !== null || !flagsRes.data}
+              onClick={() => void toggleRegistration()}
+            >
+              {registrationEnabled ? tr('adminEmergencyRegistrationStop') : tr('adminEmergencyRegistrationStart')}
+            </button>
+          </div>
+        </AdminSection>
+      )}
 
       {data && (
         <>
