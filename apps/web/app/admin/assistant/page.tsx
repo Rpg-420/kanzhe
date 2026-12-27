@@ -82,7 +82,7 @@ export default function AssistantPage() {
                     <span style={{ display: 'grid', gap: 4, minWidth: 0 }}>
                       <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                         <Badge tone={item.severity === 'bad' ? 'bad' : item.severity === 'warn' ? 'warn' : 'ok'}>
-                          {tr(titleKey)}
+                          {tr(titleKey, { n: num(item.count) })}
                         </Badge>
                         {item.count > 1 && <span className="adm-mono">{num(item.count)}</span>}
                       </span>

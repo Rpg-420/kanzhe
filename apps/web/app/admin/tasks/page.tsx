@@ -201,7 +201,7 @@ export default function TasksPage() {
     const titleKey = ITEM_TITLE[item.id];
     const hintKey = ITEM_HINT[item.id];
     await createTask({
-      title: titleKey ? tr(titleKey) : item.id,
+      title: titleKey ? tr(titleKey, { n: num(item.count) }) : item.id,
       note: hintKey ? tr(hintKey, { n: num(item.count) }) : null,
       priority: item.severity === 'bad' ? 'high' : item.severity === 'warn' ? 'normal' : 'low',
       href: item.href,
@@ -272,7 +272,7 @@ export default function TasksPage() {
                         <span style={{ display: 'grid', gap: 4, minWidth: 0 }}>
                           <span style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                             <Badge tone={item.severity === 'bad' ? 'bad' : item.severity === 'warn' ? 'warn' : 'ok'}>
-                              {titleKey ? tr(titleKey) : item.id}
+                              {titleKey ? tr(titleKey, { n: num(item.count) }) : item.id}
                             </Badge>
                             {item.count > 1 && <span className="adm-mono">{num(item.count)}</span>}
                           </span>
