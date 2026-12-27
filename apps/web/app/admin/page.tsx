@@ -206,10 +206,13 @@ export default function AdminOverviewPage() {
                 {attention.map((item) => (
                   <li key={item.href}>
                     <Link href={item.href} className="adm-list-item">
-                      <span>{item.action}</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                        <span className="adm-dot" data-tone="warn" />
+                        <span>{item.action}</span>
+                      </span>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <Badge tone="warn">{num(item.count)}</Badge>
-                        <span aria-hidden="true" style={{ color: 'var(--muted)' }}>←</span>
+                        <span aria-hidden="true" className="adm-arrow">←</span>
                       </span>
                     </Link>
                   </li>
@@ -266,15 +269,15 @@ export default function AdminOverviewPage() {
             <div className="adm-kpi">
               <span className="adm-kpi-label">{tr('adminDashDatabase')}</span>
               <span
-                className="adm-kpi-value"
-                style={{ fontSize: 18, color: health.db.ok ? 'var(--accent)' : 'var(--danger-fg)' }}
+                className="adm-kpi-value adm-kpi-value-sm"
+                style={{ color: health.db.ok ? 'var(--accent)' : 'var(--danger-fg)' }}
               >
                 {health.db.ok ? tr('adminDbHealthyLatency', { ms: num(health.db.latencyMs) }) : tr('adminDbDown')}
               </span>
             </div>
             <div className="adm-kpi">
               <span className="adm-kpi-label">{tr('adminDashMediaTools')}</span>
-              <span className="adm-kpi-value" style={{ fontSize: 18, display: 'flex', gap: 8 }}>
+              <span className="adm-kpi-value adm-kpi-value-sm" style={{ display: 'flex', gap: 8 }}>
                 <Badge tone={health.binaries.ffmpeg ? 'ok' : 'bad'} title={health.binaryIssues?.ffmpeg ?? undefined}>
                   ffmpeg
                 </Badge>
@@ -285,14 +288,14 @@ export default function AdminOverviewPage() {
             </div>
             <div className="adm-kpi">
               <span className="adm-kpi-label">{tr('adminApiMemory')}</span>
-              <span className="adm-kpi-value" style={{ fontSize: 18, textAlign: 'start' }}>
+              <span className="adm-kpi-value adm-kpi-value-sm" style={{ textAlign: 'start' }}>
                 {tr('adminMemoryUsage', { size: `${num(health.process.memoryRssMb)} ${tr('adminSizeUnitMB')}` })}
               </span>
               <span className="adm-kpi-hint adm-mono" dir="ltr">{health.process.nodeVersion}</span>
             </div>
             <div className="adm-kpi">
               <span className="adm-kpi-label">{tr('adminDiskArchive')}</span>
-              <span className="adm-kpi-value" style={{ fontSize: 15 }}>
+              <span className="adm-kpi-value adm-kpi-value-xs">
                 {tr('adminFileCount', { n: num(health.storage.imports.files) })}
                 {' · '}
                 {num(Number(sizeWords(health.storage.imports.bytes, tr).value.toFixed(1)))}{' '}
@@ -309,7 +312,7 @@ export default function AdminOverviewPage() {
               return (
                 <div className="adm-kpi">
                   <span className="adm-kpi-label">{tr('adminStoragePlanLabel')}</span>
-                  <span className="adm-kpi-value" style={{ fontSize: 15, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span className="adm-kpi-value adm-kpi-value-xs" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                     <Badge tone={plan.mode ? 'ok' : undefined}>
                       {plan.mode === 'hot' ? tr('adminStorageModeHot') : plan.mode === 'mock' ? tr('adminStorageModeMock') : plan.mode === 'local' ? tr('adminStorageModeLocal') : plan.mode ?? tr('dash')}
                     </Badge>

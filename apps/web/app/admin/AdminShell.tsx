@@ -159,41 +159,32 @@ function StepUpDialog({ message, onCancel, onSubmit }: {
     });
   }
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="adm-stepup-title"
-      style={{ position: 'fixed', inset: 0, background: 'color-mix(in srgb, var(--bg) 70%, transparent)', display: 'grid', placeItems: 'center', zIndex: 60, padding: 16 }}
-    >
-      <div
-        ref={ref}
-        tabIndex={-1}
-        style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14, padding: 20, width: '100%', maxWidth: 420 }}
-      >
-        <h2 id="adm-stepup-title" style={{ fontSize: 16, margin: '0 0 8px' }}>{tr('adminStepUpTitle')}</h2>
+    <div role="dialog" aria-modal="true" aria-labelledby="adm-stepup-title" className="adm-modal-backdrop">
+      <div ref={ref} tabIndex={-1} className="adm-modal">
+        <h2 id="adm-stepup-title" className="adm-modal-title">{tr('adminStepUpTitle')}</h2>
         <p style={{ color: 'var(--muted)', fontSize: 12.5, marginTop: 0 }}>{tr('adminStepUpDesc')}</p>
         {message && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12.5, marginTop: 0 }}>{message}</p>}
-        <form onSubmit={submit} style={{ display: 'grid', gap: 10 }}>
-          <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-            <span>{tr('adminStepUpPassword')}</span>
+        <form onSubmit={submit} style={{ display: 'grid', gap: 12 }}>
+          <label className="adm-field">
+            <span className="adm-label">{tr('adminStepUpPassword')}</span>
             <input
               autoFocus
               type="password"
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '9px 11px', fontFamily: 'inherit' }}
+              className="adm-input"
             />
           </label>
-          <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
-            <span>{tr('adminStepUpCode')}</span>
+          <label className="adm-field">
+            <span className="adm-label">{tr('adminStepUpCode')}</span>
             <input
               inputMode="numeric"
               dir="ltr"
               maxLength={6}
               value={code}
               onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-              style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '9px 11px', fontFamily: 'inherit' }}
+              className="adm-input"
             />
           </label>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
@@ -239,6 +230,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   );
   const alerts = useMemo(() => alertsRes.data?.alerts ?? [], [alertsRes.data]);
   const unreadCount = alertsRes.data?.unread ?? 0;
+  const retryAlerts = alertsRes.retry;
+  // The bell is the panel's heartbeat: a quiet 45s poll keeps counts and the
+  // live dot current while any admin screen stays open.
+  useEffect(() => {
+    if (!session.ready) return;
+    const timer = setInterval(() => retryAlerts(), 45_000);
+    return () => clearInterval(timer);
+  }, [session.ready, retryAlerts]);
   const [markingRead, setMarkingRead] = useState(false);
   async function markAlertsRead() {
     if (markingRead || unreadCount === 0) return;
@@ -571,17 +570,16 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                     role="region"
                     aria-label={tr('adminAlertsTitle')}
                     tabIndex={-1}
-                    style={{ position: 'absolute', insetInlineEnd: 0, top: 'calc(100% + 6px)', zIndex: 30, minWidth: 240, maxWidth: 320, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: 8, display: 'grid', gap: 4 }}
+                    className="adm-popover"
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <strong style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('adminAlertsTitle')}</strong>
+                    <div className="adm-popover-head">
+                      <strong className="adm-popover-title">{tr('adminAlertsTitle')}</strong>
                       {unreadCount > 0 && (
                         <button
                           type="button"
                           className="adm-btn"
                           data-size="sm"
                           data-variant="ghost"
-                          style={{ minHeight: 44 }}
                           disabled={markingRead}
                           onClick={() => void markAlertsRead()}
                         >
@@ -590,12 +588,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                       )}
                     </div>
                     {alertsRes.status === 'loading' || alertsRes.status === 'idle' ? (
-                      <div className="adm-skeleton" style={{ height: 44, borderRadius: 8 }} />
+                      <div className="adm-skeleton" style={{ height: 48 }} />
                     ) : alertsRes.status !== 'ok' ? (
-                      <div role="alert" style={{ display: 'grid', gap: 6 }}>
-                        <span style={{ fontSize: 12.5, color: 'var(--danger-fg)' }}>
-                          {alertsRes.error || tr('adminAlertsLoadFailed')}
-                        </span>
+                      <div role="alert" className="adm-popover-error">
+                        <span>{alertsRes.error || tr('adminAlertsLoadFailed')}</span>
                         <button
                           type="button"
                           className="adm-btn"
@@ -607,31 +603,18 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                         </button>
                       </div>
                     ) : alerts.length === 0 ? (
-                      <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>{tr('adminAlertsNone')}</span>
+                      <span className="adm-popover-empty">{tr('adminAlertsNone')}</span>
                     ) : alerts.map((a) => (
                       <Link
                         key={a.id}
                         href={a.href}
                         onClick={() => setAlertsOpen(false)}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                          padding: '8px 10px',
-                          borderRadius: 8,
-                          textDecoration: 'none',
-                          color: 'var(--fg)',
-                          fontSize: 12.5,
-                          background: a.tone === 'bad' ? 'color-mix(in srgb, var(--danger) 12%, transparent)' : 'var(--accent-soft)',
-                          border: a.unread ? '1px solid var(--accent)' : '1px solid transparent',
-                        }}
+                        className="adm-alert-row"
+                        data-tone={a.tone}
+                        data-unread={a.unread ? 'true' : undefined}
                       >
                         <span>{tr(ALERT_LABEL_KEYS[a.id] ?? 'adminAlertsLabel', { n: num(a.count) })}</span>
-                        {a.unread && (
-                          <span style={{ flex: 'none', fontSize: 11, fontWeight: 700, color: 'var(--accent-text)' }}>
-                            {tr('adminInboxNew')}
-                          </span>
-                        )}
+                        {a.unread && <span className="adm-alert-new">{tr('adminInboxNew')}</span>}
                       </Link>
                     ))}
                   </div>
@@ -701,7 +684,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <div className="adm-skeleton" style={{ height: 120 }} />
             </div>
           ) : session.ready ? (
-            children
+            <div key={pathname} className="adm-page">{children}</div>
           ) : (
             <ResourceMessage status={session.status} error={session.error} retry={session.retry} />
           )}
