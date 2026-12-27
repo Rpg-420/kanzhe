@@ -23,6 +23,7 @@ import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
 import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, muted, row } from '../admin-ui';
+import { MaintenanceCacheSections } from './OpsSections';
 
 interface SiteBranding {
   brandName: string;
@@ -133,9 +134,15 @@ export default function AdminSettingsPage() {
     }
   }, [cfgRes.data]);
 
+  const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
   async function saveBranding(e: React.FormEvent) {
     e.preventDefault();
     if (!branding || !writable || brandingRes.status !== 'ok' || busy) return;
+    if (!HEX_COLOR.test(branding.accentColor) || !HEX_COLOR.test(branding.secondaryColor)) {
+      setMsg(tr('adminSettingsColorInvalid'), 'error');
+      return;
+    }
     setBusy('branding');
     setMsg('');
     const out = await adminRequest<{ branding?: SiteBranding }>('/admin/branding', { method: 'PATCH', body: branding });
@@ -147,13 +154,24 @@ export default function AdminSettingsPage() {
       window.dispatchEvent(new CustomEvent('jm-branding-updated', { detail: out.data.branding }));
       brandingRes.retry();
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
   async function saveApp(e: React.FormEvent) {
     e.preventDefault();
     if (!app || !writable || appRes.status !== 'ok' || busy) return;
+    try {
+      const parsed = new URL(app.downloadUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('protocol');
+    } catch {
+      setMsg(tr('adminSettingsUrlInvalid'), 'error');
+      return;
+    }
+    if (!Number.isInteger(app.versionCode) || app.versionCode < 1 || !Number.isInteger(app.minSupportedVersionCode ?? 1) || (app.minSupportedVersionCode ?? 1) < 1) {
+      setMsg(tr('adminSettingsVersionInvalid'), 'error');
+      return;
+    }
     setBusy('app');
     setMsg('');
     const out = await adminRequest<{ mobileApp?: MobileApp }>('/admin/config/mobile-app', {
@@ -173,7 +191,7 @@ export default function AdminSettingsPage() {
       setMsg(tr('adminSettingsAppSaved'));
       appRes.retry();
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
@@ -193,7 +211,7 @@ export default function AdminSettingsPage() {
       setMsg(announcement.text.trim() ? tr('adminSettingsAnnouncementShown') : tr('adminSettingsAnnouncementCleared'));
       cfgRes.retry();
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
@@ -212,7 +230,7 @@ export default function AdminSettingsPage() {
       setMsg(tr('adminSettingsRoutingSaved'));
       cfgRes.retry();
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
@@ -226,54 +244,57 @@ export default function AdminSettingsPage() {
         title={tr('adminSettingsBrandingTitle')}
         actions={<Link href="/admin/branding" style={{ ...btnGhost, textDecoration: 'none' }}>{tr('adminSettingsFullBranding')}</Link>}
       >
-        {!branding ? (
+        {brandingRes.status === 'error' && (
           <ResourceMessage status={brandingRes.status} error={brandingRes.error} retry={brandingRes.retry} />
+        )}
+        {!branding ? (
+          brandingRes.status !== 'error' && <ResourceMessage status={brandingRes.status} error={brandingRes.error} retry={brandingRes.retry} />
         ) : (
           <form onSubmit={saveBranding} onChange={() => { dirtyRef.current.branding = true; }} style={{ display: 'grid', gap: 12 }}>
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
               <div style={field}>
                 <span style={label}>{tr('adminSettingsSiteName')}</span>
-                <input style={inputBox} aria-label={tr('adminSettingsSiteName')} value={branding.brandName} disabled={!writable}
+                <input name="brandName" style={inputBox} aria-label={tr('adminSettingsSiteName')} value={branding.brandName} disabled={!writable}
                   onChange={(e) => setBranding({ ...branding, brandName: e.target.value })} />
               </div>
               <div style={field}>
                 <span style={label}>{tr('adminSettingsTagline')}</span>
-                <input style={inputBox} aria-label={tr('adminSettingsTagline')} value={branding.tagline} disabled={!writable}
+                <input name="tagline" style={inputBox} aria-label={tr('adminSettingsTagline')} value={branding.tagline} disabled={!writable}
                   onChange={(e) => setBranding({ ...branding, tagline: e.target.value })} />
               </div>
               <div style={field}>
                 <span style={label}>{tr('adminSettingsHeroTitle')}</span>
-                <input style={inputBox} aria-label={tr('adminSettingsHeroTitle')} value={branding.heroTitle} disabled={!writable}
+                <input name="heroTitle" style={inputBox} aria-label={tr('adminSettingsHeroTitle')} value={branding.heroTitle} disabled={!writable}
                   onChange={(e) => setBranding({ ...branding, heroTitle: e.target.value })} />
               </div>
               <div style={field}>
                 <span style={label}>{tr('adminSettingsHeroSubtitle')}</span>
-                <input style={inputBox} aria-label={tr('adminSettingsHeroSubtitle')} value={branding.heroSubtitle} disabled={!writable}
+                <input name="heroSubtitle" style={inputBox} aria-label={tr('adminSettingsHeroSubtitle')} value={branding.heroSubtitle} disabled={!writable}
                   onChange={(e) => setBranding({ ...branding, heroSubtitle: e.target.value })} />
               </div>
               <div style={field}>
                 <span style={label}>{tr('accentColorLabel')}</span>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <input type="color" aria-label={tr('accentColorLabel')} value={branding.accentColor} disabled={!writable}
+                  <input type="color" name="accentColorPicker" aria-label={tr('accentColorLabel')} value={HEX_COLOR.test(branding.accentColor) ? branding.accentColor : '#000000'} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, accentColor: e.target.value })}
-                    style={{ width: 46, height: 38, padding: 2, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--card)' }} />
-                  <input style={{ ...inputBox, direction: 'ltr', flex: 1, minWidth: 0 }} dir="ltr" aria-label={tr('accentColorLabel')} value={branding.accentColor} disabled={!writable}
+                    style={{ width: 44, height: 44, padding: 2, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--card)' }} />
+                  <input name="accentColor" style={{ ...inputBox, direction: 'ltr', flex: 1, minWidth: 0 }} dir="ltr" aria-label={tr('accentColorLabel')} value={branding.accentColor} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, accentColor: e.target.value })} />
                 </div>
               </div>
               <div style={field}>
                 <span style={label}>{tr('adminSettingsSecondary')}</span>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <input type="color" aria-label={tr('adminSettingsSecondary')} value={branding.secondaryColor} disabled={!writable}
+                  <input type="color" name="secondaryColorPicker" aria-label={tr('adminSettingsSecondary')} value={HEX_COLOR.test(branding.secondaryColor) ? branding.secondaryColor : '#000000'} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, secondaryColor: e.target.value })}
-                    style={{ width: 46, height: 38, padding: 2, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--card)' }} />
-                  <input style={{ ...inputBox, direction: 'ltr', flex: 1, minWidth: 0 }} dir="ltr" aria-label={tr('adminSettingsSecondary')} value={branding.secondaryColor} disabled={!writable}
+                    style={{ width: 44, height: 44, padding: 2, borderRadius: 10, border: '1px solid var(--border)', background: 'var(--card)' }} />
+                  <input name="secondaryColor" style={{ ...inputBox, direction: 'ltr', flex: 1, minWidth: 0 }} dir="ltr" aria-label={tr('adminSettingsSecondary')} value={branding.secondaryColor} disabled={!writable}
                     onChange={(e) => setBranding({ ...branding, secondaryColor: e.target.value })} />
                 </div>
               </div>
               <div style={field}>
                 <span style={label}>{tr('adminSettingsFooterText')}</span>
-                <input style={inputBox} aria-label={tr('adminSettingsFooterText')} value={branding.footerText} disabled={!writable}
+                <input name="footerText" style={inputBox} aria-label={tr('adminSettingsFooterText')} value={branding.footerText} disabled={!writable}
                   onChange={(e) => setBranding({ ...branding, footerText: e.target.value })} />
               </div>
             </div>
@@ -282,7 +303,8 @@ export default function AdminSettingsPage() {
                 <button type="submit" style={btn} disabled={busy === 'branding'}>
                   <IconSave size={16} /> {busy === 'branding' ? tr('savingAction') : tr('adminSettingsSaveIdentity')}
                 </button>
-                <button type="button" style={btnGhost} disabled={brandingRes.status === 'loading'} onClick={() => brandingRes.retry()}>
+                <button type="button" style={btnGhost} disabled={brandingRes.status === 'loading'}
+                  onClick={() => { dirtyRef.current.branding = false; brandingRes.retry(); }}>
                   <IconRefresh size={16} /> {tr('adminSettingsReload')}
                 </button>
               </div>
@@ -303,45 +325,54 @@ export default function AdminSettingsPage() {
         ) : (
           <p style={{ ...muted, marginBottom: 10 }}>{tr('adminSettingsNoRelease')}</p>
         )}
+        {appRes.status === 'error' && (
+          <ResourceMessage status={appRes.status} error={appRes.error} retry={appRes.retry} />
+        )}
         {!app ? (
           <>
             <AdminLoading status={appRes.status} />
-            <ResourceMessage status={appRes.status} error={appRes.error} retry={appRes.retry} />
+            {appRes.status !== 'error' && <ResourceMessage status={appRes.status} error={appRes.error} retry={appRes.retry} />}
           </>
         ) : (
           <form onSubmit={saveApp} onChange={() => { dirtyRef.current.app = true; }} style={{ display: 'grid', gap: 12 }}>
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
               <div style={field}>
                 <span style={label}>{tr('adminVersionName')}</span>
-                <input style={{ ...inputBox, direction: 'ltr' }} dir="ltr" aria-label={tr('adminVersionName')} value={app.versionName} disabled={!writable}
+                <input name="versionName" style={{ ...inputBox, direction: 'ltr' }} dir="ltr" aria-label={tr('adminVersionName')} value={app.versionName} disabled={!writable}
                   onChange={(e) => setApp({ ...app, versionName: e.target.value })} />
               </div>
               <div style={field}>
                 <span style={label}>{tr('adminVersionCode')}</span>
-                <input style={inputBox} type="number" min={1} aria-label={tr('adminVersionCode')} value={app.versionCode} disabled={!writable}
+                <input name="versionCode" style={inputBox} type="number" min={1} aria-label={tr('adminVersionCode')} value={app.versionCode} disabled={!writable}
                   onChange={(e) => setApp({ ...app, versionCode: Number(e.target.value) })} />
               </div>
               <div style={field}>
                 <span style={label}>{tr('adminSettingsMinVersion')}</span>
-                <input style={inputBox} type="number" min={1} aria-label={tr('adminSettingsMinVersion')} value={app.minSupportedVersionCode ?? 1} disabled={!writable}
+                <input name="minSupportedVersionCode" style={inputBox} type="number" min={1} aria-label={tr('adminSettingsMinVersion')} value={app.minSupportedVersionCode ?? 1} disabled={!writable}
                   onChange={(e) => setApp({ ...app, minSupportedVersionCode: Number(e.target.value) })} />
               </div>
               <div style={field}>
                 <span style={label}>{tr('adminSettingsDownloadUrl')}</span>
-                <input style={inputBox} dir="ltr" aria-label={tr('adminSettingsDownloadUrl')} value={app.downloadUrl} disabled={!writable}
+                <input name="downloadUrl" style={inputBox} dir="ltr" aria-label={tr('adminSettingsDownloadUrl')} value={app.downloadUrl} disabled={!writable}
                   onChange={(e) => setApp({ ...app, downloadUrl: e.target.value })} />
               </div>
             </div>
             <div style={field}>
               <span style={label}>{tr('adminSettingsChangelog')}</span>
-              <textarea style={{ ...inputBox, minHeight: 74 }} aria-label={tr('adminSettingsChangelog')} value={app.releaseNotes} disabled={!writable}
+              <textarea name="releaseNotes" style={{ ...inputBox, minHeight: 74 }} aria-label={tr('adminSettingsChangelog')} value={app.releaseNotes} disabled={!writable}
                 onChange={(e) => setApp({ ...app, releaseNotes: e.target.value })} />
             </div>
             {writable && (
               <div>
-                <button type="submit" style={btn} disabled={busy === 'app'}>
-                  <IconSave size={16} /> {busy === 'app' ? tr('savingAction') : tr('adminSettingsSaveApp')}
-                </button>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <button type="submit" style={btn} disabled={busy === 'app'}>
+                    <IconSave size={16} /> {busy === 'app' ? tr('savingAction') : tr('adminSettingsSaveApp')}
+                  </button>
+                  <button type="button" style={btnGhost} disabled={appRes.status === 'loading'}
+                    onClick={() => { dirtyRef.current.app = false; appRes.retry(); }}>
+                    <IconRefresh size={16} /> {tr('adminSettingsReload')}
+                  </button>
+                </div>
               </div>
             )}
           </form>
@@ -355,13 +386,13 @@ export default function AdminSettingsPage() {
           <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
             <div style={field}>
               <span style={label}>{tr('adminSettingsText')}</span>
-              <input style={inputBox} aria-label={tr('adminSettingsText')} value={announcement.text} disabled={!writable}
+              <input name="announcementText" style={inputBox} aria-label={tr('adminSettingsText')} value={announcement.text} disabled={!writable}
                 placeholder={tr('adminSettingsAnnouncementPlaceholder')}
                 onChange={(e) => setAnnouncement({ ...announcement, text: e.target.value })} />
             </div>
             <div style={field}>
               <span style={label}>{tr('adminSettingsType')}</span>
-              <select style={inputBox} aria-label={tr('adminSettingsType')} value={announcement.level} disabled={!writable}
+              <select name="announcementLevel" style={inputBox} aria-label={tr('adminSettingsType')} value={announcement.level} disabled={!writable}
                 onChange={(e) => setAnnouncement({ ...announcement, level: e.target.value === 'warning' ? 'warning' : 'info' })}>
                 <option value="info">{tr('adminSettingsInfo')}</option>
                 <option value="warning">{tr('adminSettingsWarning')}</option>
@@ -379,7 +410,12 @@ export default function AdminSettingsPage() {
                   setBusy('announce');
                   void adminRequest('/admin/config/announcement', { method: 'PATCH', body: { text: '', level: 'info' } }).then((out) => {
                     setBusy(null);
-                    if (out.ok) { setAnnouncement({ text: '', level: 'info' }); setMsg(tr('adminSettingsAnnouncementCleared')); cfgRes.retry(); } else setMsg(out.error ?? tr('error'));
+                    if (out.ok) {
+                      dirtyRef.current.announcement = false;
+                      setAnnouncement({ text: '', level: 'info' });
+                      setMsg(tr('adminSettingsAnnouncementCleared'), 'ok');
+                      cfgRes.retry();
+                    } else setMsg(out.error ?? tr('error'), 'error');
                   });
                 }}>
                 {tr('adminSettingsClear')}
@@ -399,12 +435,12 @@ export default function AdminSettingsPage() {
           <fieldset disabled={!writable || !configReady || busy !== null} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, display: 'grid', gap: 12 }}>
           <div style={field}>
             <span style={label}>{tr('adminSettingsHosts')}</span>
-            <textarea style={{ ...inputBox, minHeight: 84 }} dir="ltr" aria-label={tr('adminSettingsHosts')} value={hosts} disabled={!writable}
+            <textarea name="mediaHosts" style={{ ...inputBox, minHeight: 84 }} dir="ltr" aria-label={tr('adminSettingsHosts')} value={hosts} disabled={!writable}
               onChange={(e) => setHosts(e.target.value)} />
           </div>
           <div style={field}>
             <span style={label}>{tr('adminSettingsMode')}</span>
-            <select style={inputBox} aria-label={tr('adminSettingsMode')} value={mode} disabled={!writable}
+            <select name="mediaRoutingMode" style={inputBox} aria-label={tr('adminSettingsMode')} value={mode} disabled={!writable}
               onChange={(e) => setMode(e.target.value === 'direct' ? 'direct' : 'proxy')}>
               <option value="proxy">{tr('adminSettingsProxyOption')}</option>
               <option value="direct">{tr('adminSettingsDirectOption')}</option>
@@ -421,6 +457,8 @@ export default function AdminSettingsPage() {
         </form>
       </AdminSection>
 
+      <MaintenanceCacheSections />
+
       <AdminSection title={tr('adminSettingsOtherTitle')}>
         <div style={row}>
           <span>{tr('adminSettingsFlagsAndRetention')}</span>
@@ -432,7 +470,7 @@ export default function AdminSettingsPage() {
         </div>
         <div style={row}>
           <span>{tr('adminSettingsServicesHealth')}</span>
-          <Link href="/admin/health" style={{ ...btnGhost, textDecoration: 'none' }}>{tr('adminSettingsOpen')}</Link>
+          <Link href="/admin/metrics" style={{ ...btnGhost, textDecoration: 'none' }}>{tr('adminSettingsOpen')}</Link>
         </div>
         <div style={row}>
           <span>{tr('adminSettingsAuditReport')}</span>

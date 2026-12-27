@@ -41,7 +41,7 @@ function uptimeText(seconds: number): string {
   return d > 0 ? `${faNum(d)} روز و ${faNum(h)} ساعت` : h > 0 ? `${faNum(h)} ساعت و ${faNum(m)} دقیقه` : `${faNum(m)} دقیقه`;
 }
 
-export async function statusReport(now = new Date()): Promise<string> {
+export async function statusReport(_now = new Date()): Promise<string> {
   let dbOk = false;
   try {
     await prisma.$queryRaw`SELECT 1`;

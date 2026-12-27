@@ -1,5 +1,5 @@
 import { parseLrc } from '@kanzhe/core';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { fetchLyrics } from './metadata-enrichment';
 import type { FastifyInstance } from 'fastify';
 import fs from 'node:fs';
@@ -14,9 +14,10 @@ import { streamLocalFile } from './lib/media-file';
 import { fetchDeezerChart, searchItunesPodcasts, type DiscoveredItem } from './discover';
 import { backoffFor } from './downloads';
 import { auditFromReq, paginationLimit, paginationOffset } from './audit';
-import { requirePermission } from './acl';
+import { adminStepUp, requirePermission, STEP_UP_REQUIRED } from './acl';
 import { isAssignableRole, roleChangeError, type AssignableRole } from './user-admin';
-import { revokeApiKeys } from './auth';
+import { createSession, revokeApiKeys } from './auth';
+import { generateResetCode, hashResetCode, RESET_CODE_TTL_MS } from './password-reset';
 import { buildDeletionPlan } from './account-delete';
 import { normalizeIranPhone } from './sms';
 import { IMPORT_ROOT, resolveMeasurableInput } from './lib/media-input';
@@ -266,7 +267,7 @@ const USERS_RESPONSE = {
       type: 'array',
       items: {
         type: 'object',
-        required: ['id', 'email', 'displayName', 'role', 'createdAt', 'followers', 'following', 'username', 'phone', 'showActivity', 'phoneVerified', 'googleLinked', 'githubLinked', 'totpEnabled'],
+        required: ['id', 'email', 'displayName', 'role', 'createdAt', 'followers', 'following', 'username', 'phone', 'showActivity', 'phoneVerified', 'googleLinked', 'githubLinked', 'totpEnabled', 'banned', 'muted'],
         properties: {
           id: { type: 'string' },
           email: { type: 'string' },
@@ -282,6 +283,11 @@ const USERS_RESPONSE = {
           googleLinked: { type: 'boolean' },
           githubLinked: { type: 'boolean' },
           totpEnabled: { type: 'boolean' },
+          banned: { type: 'boolean' },
+          banExpiresAt: { type: ['string', 'null'] },
+          banReason: { type: ['string', 'null'] },
+          muted: { type: 'boolean' },
+          mutedUntil: { type: ['string', 'null'] },
         },
       },
     },
@@ -378,14 +384,40 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     // The list ignored limit/offset and returned the whole user table on every
     // panel load; the panel now pages it.
-    const { limit, offset } = (req.query ?? {}) as { limit?: string; offset?: string };
-    const take = paginationLimit(limit, 50, 200);
-    const skip = paginationOffset(offset);
+    const query = (req.query ?? {}) as { limit?: string; offset?: string; q?: string; role?: string; status?: string };
+    const take = paginationLimit(query.limit, 50, 200);
+    const skip = paginationOffset(query.offset);
+    // Server-side search/filter: the panel used to filter only the 50 rows it
+    // had already loaded, so an account past page one could not be found at all.
+    const now = new Date();
+    const search = typeof query.q === 'string' ? query.q.trim().slice(0, 120) : '';
+    const roleFilter = typeof query.role === 'string' && ['user', 'moderator', 'editor', 'superadmin'].includes(query.role)
+      ? query.role : null;
+    const and: Prisma.UserWhereInput[] = [];
+    if (search) {
+      and.push({
+        OR: [
+          { displayName: { contains: search, mode: 'insensitive' } },
+          { email: { contains: search, mode: 'insensitive' } },
+          { username: { contains: search, mode: 'insensitive' } },
+          { phone: { contains: search } },
+        ],
+      });
+    }
+    if (roleFilter) and.push({ role: roleFilter });
+    if (query.status === 'banned') {
+      and.push({ bannedAt: { not: null } }, { OR: [{ banExpiresAt: null }, { banExpiresAt: { gt: now } }] });
+    } else if (query.status === 'muted') {
+      and.push({ mutedUntil: { gt: now } });
+    }
+    const where: Prisma.UserWhereInput = and.length ? { AND: and } : {};
     const users = await prisma.user.findMany({
+      where,
       select: {
         id: true, email: true, displayName: true, role: true, createdAt: true,
         username: true, phone: true, phoneVerifiedAt: true, googleId: true,
         githubId: true, totpEnabled: true, showActivity: true,
+        bannedAt: true, banExpiresAt: true, banReason: true, mutedUntil: true,
       },
       orderBy: { createdAt: 'desc' },
       take,
@@ -395,7 +427,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const [followersByUser, followingByUser, total] = await Promise.all([
       prisma.userFollow.groupBy({ by: ['followingId'], _count: true, where: { followingId: { in: ids } } }),
       prisma.userFollow.groupBy({ by: ['followerId'], _count: true, where: { followerId: { in: ids } } }),
-      prisma.user.count(),
+      prisma.user.count({ where }),
     ]);
     const followersMap = new Map(followersByUser.map((r) => [r.followingId, r._count]));
     const followingMap = new Map(followingByUser.map((r) => [r.followerId, r._count]));
@@ -414,6 +446,11 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       totpEnabled: u.totpEnabled,
       followers: followersMap.get(u.id) ?? 0,
       following: followingMap.get(u.id) ?? 0,
+      banned: Boolean(u.bannedAt && (!u.banExpiresAt || u.banExpiresAt > now)),
+      banExpiresAt: u.banExpiresAt ? u.banExpiresAt.toISOString() : null,
+      banReason: u.banReason,
+      muted: Boolean(u.mutedUntil && u.mutedUntil > now),
+      mutedUntil: u.mutedUntil ? u.mutedUntil.toISOString() : null,
     }));
     return { users: withSocial, total, limit: take, offset: skip };
   });
@@ -429,6 +466,7 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         id: true, email: true, displayName: true, username: true, phone: true,
         phoneVerifiedAt: true, emailVerifiedAt: true, role: true, showActivity: true,
         totpEnabled: true, createdAt: true, googleId: true, githubId: true, telegramId: true,
+        bannedAt: true, banExpiresAt: true, banReason: true, mutedUntil: true, muteReason: true,
         _count: {
           select: {
             followers: true, following: true, playlists: true, sessions: true,
@@ -453,6 +491,13 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         showActivity: u.showActivity,
         totpEnabled: u.totpEnabled,
         createdAt: u.createdAt,
+        banned: Boolean(u.bannedAt && (!u.banExpiresAt || u.banExpiresAt > new Date())),
+        bannedAt: u.bannedAt,
+        banExpiresAt: u.banExpiresAt,
+        banReason: u.banReason,
+        muted: Boolean(u.mutedUntil && u.mutedUntil > new Date()),
+        mutedUntil: u.mutedUntil,
+        muteReason: u.muteReason,
         googleLinked: Boolean(u.googleId),
         githubLinked: Boolean(u.githubId),
         telegramLinked: Boolean(u.telegramId),
@@ -481,6 +526,10 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const body = (req.body ?? {}) as Record<string, unknown>;
+    // Changing a role grants or removes admin permissions: require a fresh factor.
+    if (body.role !== undefined && !(await adminStepUp(admin, body))) {
+      return reply.code(403).send({ ...STEP_UP_REQUIRED });
+    }
     const target = await prisma.user.findUnique({
       where: { id },
       select: { id: true, role: true },
@@ -657,6 +706,9 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (id === admin.id) {
       return reply.code(400).send({ error: 'حساب خودت را نمی‌توانی از پنل حذف کنی.' });
     }
+    if (!(await adminStepUp(admin, req.body))) {
+      return reply.code(403).send({ ...STEP_UP_REQUIRED });
+    }
     const target = await prisma.user.findUnique({
       where: { id },
       select: { id: true, email: true, displayName: true, role: true },
@@ -741,6 +793,208 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     const revokedKeys = await revokeApiKeys(id);
     await auditFromReq(req, 'user.force-logout', { type: 'user', id }, undefined, { revoked: revoked.count, revokedKeys });
     return { ok: true, revoked: revoked.count, revokedKeys };
+  });
+
+  /** Ban an account (temporary or open-ended). Step-up + audit; sessions are revoked. */
+  app.post('/api/v1/admin/users/:id/ban', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    if (id === admin.id) return reply.code(400).send({ error: 'حساب خودت را نمی‌توانی مسدود کنی.' });
+    const body = (req.body ?? {}) as { reason?: unknown; days?: unknown; until?: unknown };
+    if (!(await adminStepUp(admin, body))) return reply.code(403).send({ ...STEP_UP_REQUIRED });
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    if (target.role === 'superadmin') return reply.code(400).send({ error: 'حساب سوپرادمین را نمی‌توان مسدود کرد.' });
+    let banExpiresAt: Date | null = null;
+    if (body.until !== undefined && body.until !== null && body.until !== '') {
+      const parsed = typeof body.until === 'string' || typeof body.until === 'number' ? new Date(body.until) : null;
+      if (!parsed || Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
+        return reply.code(400).send({ error: 'زمان پایان مسدودسازی باید در آینده باشد.' });
+      }
+      banExpiresAt = parsed;
+    } else if (body.days !== undefined && body.days !== null && body.days !== '') {
+      const days = Number(body.days);
+      if (!Number.isFinite(days) || days < 1 || days > 3650) {
+        return reply.code(400).send({ error: 'مدت مسدودسازی باید بین ۱ تا ۳۶۵۰ روز باشد.' });
+      }
+      banExpiresAt = new Date(Date.now() + days * 86_400_000);
+    }
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id },
+        data: { bannedAt: new Date(), banExpiresAt, banReason: reason || null },
+      }),
+      prisma.session.deleteMany({ where: { userId: id } }),
+    ]);
+    const revokedKeys = await revokeApiKeys(id);
+    await auditFromReq(req, 'user.ban', { type: 'user', id }, undefined, {
+      reason: reason || null, banExpiresAt: banExpiresAt?.toISOString() ?? null, revokedKeys,
+    });
+    return { ok: true, banned: true, banExpiresAt: banExpiresAt?.toISOString() ?? null, reason: reason || null };
+  });
+
+  /** Lift a ban (step-up required). */
+  app.post('/api/v1/admin/users/:id/unban', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    if (!(await adminStepUp(admin, req.body))) return reply.code(403).send({ ...STEP_UP_REQUIRED });
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true, bannedAt: true } });
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    await prisma.user.update({ where: { id }, data: { bannedAt: null, banExpiresAt: null, banReason: null } });
+    await auditFromReq(req, 'user.unban', { type: 'user', id }, { bannedAt: target.bannedAt }, undefined);
+    return { ok: true, banned: false };
+  });
+
+  /** Mute an account for a number of hours: comments are refused, login still works. */
+  app.post('/api/v1/admin/users/:id/mute', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { hours?: unknown; reason?: unknown };
+    const hours = body.hours === undefined || body.hours === null || body.hours === '' ? 24 : Number(body.hours);
+    if (!Number.isFinite(hours) || hours < 1 || hours > 8760) {
+      return reply.code(400).send({ error: 'مدت سکوت باید بین ۱ تا ۸۷۶۰ ساعت باشد.' });
+    }
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true, mutedUntil: true } });
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    const mutedUntil = new Date(Date.now() + hours * 3_600_000);
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
+    await prisma.user.update({ where: { id }, data: { mutedUntil, muteReason: reason || null } });
+    await auditFromReq(req, 'user.mute', { type: 'user', id }, { mutedUntil: target.mutedUntil }, {
+      mutedUntil: mutedUntil.toISOString(), reason: reason || null,
+    });
+    return { ok: true, mutedUntil: mutedUntil.toISOString(), reason: reason || null };
+  });
+
+  app.post('/api/v1/admin/users/:id/unmute', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true } });
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    await prisma.user.update({ where: { id }, data: { mutedUntil: null, muteReason: null } });
+    await auditFromReq(req, 'user.unmute', { type: 'user', id });
+    return { ok: true };
+  });
+
+  /** Active sessions for one account (support / stolen-device investigation). */
+  app.get('/api/v1/admin/users/:id/sessions', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'read');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    const sessions = await prisma.session.findMany({
+      where: { userId: id },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: { id: true, createdAt: true, expiresAt: true, userAgent: true, ip: true, impersonatedBy: true },
+    });
+    const now = Date.now();
+    return {
+      sessions: sessions.map((s) => ({
+        id: s.id,
+        createdAt: s.createdAt.toISOString(),
+        expiresAt: s.expiresAt.toISOString(),
+        userAgent: s.userAgent,
+        ip: s.ip,
+        impersonatedBy: s.impersonatedBy,
+        active: s.expiresAt.getTime() > now,
+      })),
+    };
+  });
+
+  /** Revoke one session of an account. */
+  app.delete('/api/v1/admin/users/:id/sessions/:sid', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id, sid } = req.params as { id: string; sid: string };
+    const removed = await prisma.session.deleteMany({ where: { id: sid, userId: id } });
+    if (removed.count === 0) return reply.code(404).send({ error: 'نشست پیدا نشد.' });
+    await auditFromReq(req, 'user.session.revoke', { type: 'user', id }, undefined, { sessionId: sid });
+    return { ok: true, revoked: removed.count };
+  });
+
+  /**
+   * Issue a one-time password-reset code for an account. Sessions and API keys
+   * are revoked, and the code is returned once to the step-up-verified admin.
+   */
+  app.post('/api/v1/admin/users/:id/reset-password', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    if (!(await adminStepUp(admin, req.body))) return reply.code(403).send({ ...STEP_UP_REQUIRED });
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    if (target.role === 'superadmin' && id !== admin.id) {
+      return reply.code(400).send({ error: 'برای حساب سوپرادمین دیگر، از بازیابی رمز استفاده کن.' });
+    }
+    const code = generateResetCode();
+    const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS);
+    await prisma.$transaction([
+      prisma.passwordResetToken.deleteMany({ where: { userId: id } }),
+      prisma.passwordResetToken.create({ data: { userId: id, tokenHash: hashResetCode(code), expiresAt } }),
+      prisma.session.deleteMany({ where: { userId: id } }),
+    ]);
+    const revokedKeys = await revokeApiKeys(id);
+    await auditFromReq(req, 'user.password.reset', { type: 'user', id }, undefined, {
+      expiresAt: expiresAt.toISOString(), revokedKeys,
+    });
+    return { ok: true, code, expiresAt: expiresAt.toISOString() };
+  });
+
+  /** Clear an account's TOTP enrolment (lost device). Step-up required. */
+  app.post('/api/v1/admin/users/:id/reset-2fa', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    const { id } = req.params as { id: string };
+    if (!(await adminStepUp(admin, req.body))) return reply.code(403).send({ ...STEP_UP_REQUIRED });
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, totpEnabled: true } });
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    if (target.role === 'superadmin' && admin.role !== 'superadmin') {
+      return reply.code(403).send({ error: 'بازنشانی ۲FA سوپرادمین فقط با سوپرادمین است.' });
+    }
+    await prisma.user.update({
+      where: { id },
+      data: { totpSecret: null, totpPendingSecret: null, totpPendingExpiresAt: null, totpEnabled: false, totpLastStep: null },
+    });
+    await auditFromReq(req, 'user.2fa.reset', { type: 'user', id }, { totpEnabled: target.totpEnabled }, { totpEnabled: false });
+    return { ok: true, totpEnabled: false };
+  });
+
+  /**
+   * Support impersonation: a superadmin opens a short-lived session as the
+   * target account. Forbidden against superadmins; marked on the session and
+   * recorded in the audit log.
+   */
+  app.post('/api/v1/admin/users/:id/impersonate', async (req, reply) => {
+    const admin = await requirePermission(req, 'users', 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
+    if (admin.role !== 'superadmin') return reply.code(403).send({ error: 'ایمپرسونیت فقط برای سوپرادمین است.' });
+    const { id } = req.params as { id: string };
+    if (id === admin.id) return reply.code(400).send({ error: 'روی حساب خودت ایمپرسونیت لازم نیست.' });
+    if (!(await adminStepUp(admin, req.body))) return reply.code(403).send({ ...STEP_UP_REQUIRED });
+    const target = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true, displayName: true, email: true } });
+    if (!target) return reply.code(404).send({ error: 'کاربر پیدا نشد.' });
+    if (target.role === 'superadmin') return reply.code(400).send({ error: 'ایمپرسونیت روی سوپرادمین مجاز نیست.' });
+    const ua = req.headers['user-agent'];
+    // Short-lived (1 hour) and tagged so operators remember it is not their own login.
+    const session = await createSession(id, {
+      impersonatedBy: admin.id,
+      userAgent: typeof ua === 'string' ? ua : null,
+      ip: req.ip,
+      ttlMs: 60 * 60 * 1000,
+    });
+    await auditFromReq(req, 'user.impersonate', { type: 'user', id }, undefined, {
+      expiresAt: session.expiresAt.toISOString(),
+    });
+    return {
+      ok: true,
+      token: session.token,
+      expiresAt: session.expiresAt.toISOString(),
+      user: { id: target.id, displayName: target.displayName, email: target.email, role: target.role },
+    };
   });
 
   /** Local folder import — reads real ID3 tags via music-metadata, streams via /media. */
@@ -1022,11 +1276,22 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       albumTitle,
       genre,
       releaseYear,
+      isrc,
       syncedLyrics,
+      hiddenFromPublic,
+      hiddenReason,
     } = (req.body ?? {}) as Record<string, unknown>;
     const data: Record<string, unknown> = {};
-    if (typeof title === 'string' && title.trim()) data.title = title.trim();
-    if (typeof artistName === 'string' && artistName.trim()) {
+    if (title !== undefined) {
+      if (typeof title !== 'string' || !title.trim()) {
+        return reply.code(400).send({ error: 'عنوان ترک نمی‌تواند خالی باشد.' });
+      }
+      data.title = title.trim();
+    }
+    if (artistName !== undefined) {
+      if (typeof artistName !== 'string' || !artistName.trim()) {
+        return reply.code(400).send({ error: 'نام هنرمند نمی‌تواند خالی باشد.' });
+      }
       const cleanArtist = artistName.trim();
       data.artistName = cleanArtist;
       if (cleanArtist !== existing.artistName) {
@@ -1051,28 +1316,53 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     } else if (genre === null) {
       data.genre = null;
     }
-    if (typeof releaseYear === 'number' && Number.isFinite(releaseYear)) {
-      data.releaseYear = Math.round(releaseYear);
-    } else if (typeof releaseYear === 'string' && releaseYear.trim() && !isNaN(Number(releaseYear))) {
-      data.releaseYear = Math.round(Number(releaseYear));
-    } else if (releaseYear === null || releaseYear === '') {
+    if (releaseYear === null || releaseYear === '') {
       data.releaseYear = null;
+    } else if (releaseYear !== undefined) {
+      const yearText = typeof releaseYear === 'string' ? releaseYear.trim() : '';
+      const parsed = typeof releaseYear === 'number'
+        ? releaseYear
+        : /^\d{4}$/.test(yearText) ? Number(yearText) : NaN;
+      if (!Number.isInteger(parsed) || parsed < 1900 || parsed > 2100) {
+        return reply.code(400).send({ error: 'سال انتشار باید بین ۱۹۰۰ تا ۲۱۰۰ باشد.' });
+      }
+      data.releaseYear = parsed;
+    }
+    if (isrc !== undefined) {
+      if (isrc === null) {
+        data.isrc = null;
+      } else if (typeof isrc !== 'string') {
+        return reply.code(400).send({ error: 'کد ISRC معتبر نیست.' });
+      } else {
+        const cleanIsrc = isrc.trim();
+        if (!cleanIsrc) data.isrc = null;
+        else if (!/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(cleanIsrc)) {
+          return reply.code(400).send({ error: 'کد ISRC باید قالب استاندارد داشته باشد (مثلاً IRXYZ2600001).' });
+        } else {
+          data.isrc = cleanIsrc.toUpperCase();
+        }
+      }
     }
     if (typeof syncedLyrics === 'string') {
       data.syncedLyrics = syncedLyrics.trim() || null;
     } else if (syncedLyrics === null) {
       data.syncedLyrics = null;
     }
-    // Accept only a well-formed http(s) cover URL. `startsWith('http')` alone
-    // would take `httpx://…` and schemeless junk; parse so the stored value is a
-    // real image origin the browser can load over the page's own scheme.
-    if (typeof coverUrl === 'string') {
-      try {
-        const u = new URL(coverUrl);
-        if (u.protocol === 'http:' || u.protocol === 'https:') data.coverUrl = coverUrl;
-      } catch { /* not a URL — leave the existing cover untouched */ }
-    } else if (coverUrl === null) {
+    // Accept only a well-formed http(s) cover URL. An invalid value is a 400,
+    // never a silent no-op that still answers 200 to the editor.
+    if (coverUrl === null || coverUrl === '') {
       data.coverUrl = null;
+    } else if (coverUrl !== undefined) {
+      if (typeof coverUrl !== 'string') {
+        return reply.code(400).send({ error: 'نشانی کاور معتبر نیست.' });
+      }
+      try {
+        const u = new URL(coverUrl.trim());
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('bad protocol');
+        data.coverUrl = coverUrl.trim();
+      } catch {
+        return reply.code(400).send({ error: 'نشانی کاور معتبر نیست.' });
+      }
     }
     if (typeof streamUrl === 'string') {
       if (!streamUrl.startsWith('/api/v1/media/') && !(await probeStream(streamUrl))) {
@@ -1081,6 +1371,29 @@ export async function registerAdminRoutes(app: FastifyInstance) {
       data.streamUrl = streamUrl;
     }
     if (typeof isFeatured === 'boolean') data.isFeatured = isFeatured;
+    if (hiddenFromPublic !== undefined) {
+      if (typeof hiddenFromPublic !== 'boolean') {
+        return reply.code(400).send({ error: 'وضعیت پنهان‌سازی معتبر نیست.' });
+      }
+      data.hiddenFromPublic = hiddenFromPublic;
+      if (!hiddenFromPublic) {
+        data.hiddenReason = null;
+      }
+    }
+    if (hiddenReason !== undefined) {
+      if (hiddenReason === null) {
+        data.hiddenReason = null;
+      } else if (typeof hiddenReason !== 'string') {
+        return reply.code(400).send({ error: 'دلیل پنهان‌سازی معتبر نیست.' });
+      } else {
+        const cleanReason = hiddenReason.trim();
+        if (cleanReason.length > 500) {
+          return reply.code(400).send({ error: 'دلیل پنهان‌سازی حداکثر ۵۰۰ نویسه است.' });
+        }
+        const willBeHidden = typeof hiddenFromPublic === 'boolean' ? hiddenFromPublic : existing.hiddenFromPublic;
+        data.hiddenReason = willBeHidden ? (cleanReason || null) : null;
+      }
+    }
     // Keep the search corpus in step when the identity fields change.
     if (data.title !== undefined || data.artistName !== undefined) {
       Object.assign(
@@ -1104,49 +1417,68 @@ export async function registerAdminRoutes(app: FastifyInstance) {
     if (!existing) return reply.code(404).send({ error: 'not found' });
 
     const { name, avatarUrl, bio, bannerUrl, verified } = (req.body ?? {}) as {
-      name?: string;
-      avatarUrl?: string | null;
-      bio?: string | null;
-      bannerUrl?: string | null;
-      verified?: boolean;
+      name?: unknown;
+      avatarUrl?: unknown;
+      bio?: unknown;
+      bannerUrl?: unknown;
+      verified?: unknown;
     };
     const data: Record<string, unknown> = {};
 
-    if (typeof name === 'string' && name.trim() && name.trim() !== existing.name) {
+    if (name !== undefined) {
+      if (typeof name !== 'string' || !name.trim()) {
+        return reply.code(400).send({ error: 'نام هنرمند نمی‌تواند خالی باشد.' });
+      }
       const cleanName = name.trim();
-      data.name = cleanName;
-      data.slug = slugify(cleanName, 'artist');
+      if (cleanName !== existing.name) {
+        data.name = cleanName;
+        data.slug = slugify(cleanName, 'artist');
+      }
     }
 
-    if (typeof avatarUrl === 'string') {
+    const cleanHttpUrl = (value: unknown, error: string): string | null | undefined => {
+      if (value === undefined) return undefined;
+      if (value === null || value === '') return null;
+      if (typeof value !== 'string') throw new Error(error);
+      const trimmed = value.trim();
       try {
-        const u = new URL(avatarUrl);
-        if (u.protocol === 'http:' || u.protocol === 'https:') data.avatarUrl = avatarUrl;
-      } catch { /* ignore */ }
-    } else if (avatarUrl === null) {
-      data.avatarUrl = null;
+        const u = new URL(trimmed);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(error);
+        return trimmed;
+      } catch {
+        throw new Error(error);
+      }
+    };
+    try {
+      const avatar = cleanHttpUrl(avatarUrl, 'نشانی تصویر هنرمند معتبر نیست.');
+      if (avatar !== undefined) data.avatarUrl = avatar;
+      const banner = cleanHttpUrl(bannerUrl, 'نشانی بنر هنرمند معتبر نیست.');
+      if (banner !== undefined) data.bannerUrl = banner;
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
     }
 
-    if (typeof bannerUrl === 'string') {
-      try {
-        const u = new URL(bannerUrl);
-        if (u.protocol === 'http:' || u.protocol === 'https:') data.bannerUrl = bannerUrl;
-      } catch { /* ignore */ }
-    } else if (bannerUrl === null) {
-      data.bannerUrl = null;
-    }
-
-    if (typeof bio === 'string') {
-      data.bio = bio.trim().slice(0, 1000) || null;
-    } else if (bio === null) {
+    if (bio === null) {
       data.bio = null;
+    } else if (bio !== undefined) {
+      if (typeof bio !== 'string') return reply.code(400).send({ error: 'متن بیوگرافی معتبر نیست.' });
+      data.bio = bio.trim().slice(0, 1000) || null;
     }
 
-    if (typeof verified === 'boolean') {
+    if (verified !== undefined) {
+      if (typeof verified !== 'boolean') return reply.code(400).send({ error: 'وضعیت تیک تأیید معتبر نیست.' });
       data.verified = verified;
     }
 
-    const artist = await prisma.artist.update({ where: { id }, data });
+    let artist;
+    try {
+      artist = await prisma.artist.update({ where: { id }, data });
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'P2002') {
+        return reply.code(409).send({ error: 'این نام یا نامک قبلاً برای هنرمند دیگری ثبت شده است.' });
+      }
+      throw err;
+    }
     if (data.name) {
       const newName = data.name as string;
       const rows = await prisma.track.findMany({
@@ -1182,15 +1514,59 @@ export async function registerAdminRoutes(app: FastifyInstance) {
         where: { artistId: sourceArtistId },
         select: { id: true, title: true },
       });
-      for (const row of sourceTracks) {
-        await tx.track.update({
-          where: { id: row.id },
-          data: {
-            artistId: targetArtistId,
-            artistName: target.name,
-            ...trackSearchData(row.title, target.name),
-          },
-        });
+      if (sourceTracks.length > 0) {
+        // Set-based update in chunks instead of one round-trip per track: a
+        // prolific artist can carry thousands of rows and the per-row loop
+        // held the interactive transaction open until it timed out.
+        const rows = sourceTracks.map((row) => ({
+          id: row.id,
+          ...trackSearchData(row.title, target.name),
+        }));
+        const CHUNK = 500;
+        for (let start = 0; start < rows.length; start += CHUNK) {
+          const chunk = rows.slice(start, start + CHUNK);
+          await tx.$executeRaw`
+            UPDATE "Track" AS t
+            SET "artistId" = ${targetArtistId},
+                "artistName" = ${target.name},
+                "searchText" = v.search_text,
+                "searchFold" = v.search_fold
+            FROM (VALUES ${Prisma.join(
+              chunk.map((row) => Prisma.sql`(${row.id}, ${row.searchText}, ${row.searchFold})`),
+            )}) AS v(id, search_text, search_fold)
+            WHERE t."id" = v.id
+          `;
+        }
+      }
+
+      // Aliases cascade-delete with the source artist, so move them first.
+      // Duplicate (target, alias) pairs are skipped; normalized keys are unique
+      // per artist via the lookup key, not a DB constraint, so check against
+      // the target's existing normalized set.
+      const [sourceAliases, targetAliases] = await Promise.all([
+        tx.artistAlias.findMany({
+          where: { artistId: sourceArtistId },
+          select: { alias: true, normalized: true },
+        }),
+        tx.artistAlias.findMany({
+          where: { artistId: targetArtistId },
+          select: { normalized: true },
+        }),
+      ]);
+      if (sourceAliases.length > 0) {
+        const taken = new Set(targetAliases.map((alias) => alias.normalized));
+        const movable = sourceAliases.filter((alias) => !taken.has(alias.normalized));
+        if (movable.length > 0) {
+          await tx.artistAlias.createMany({
+            data: movable.map((alias) => ({
+              artistId: targetArtistId,
+              alias: alias.alias,
+              normalized: alias.normalized,
+            })),
+            skipDuplicates: true,
+          });
+        }
+        await tx.artistAlias.deleteMany({ where: { artistId: sourceArtistId } });
       }
 
       const sourceCredits = await tx.trackArtist.findMany({ where: { artistId: sourceArtistId } });
@@ -1423,8 +1799,16 @@ export async function registerAdminRoutes(app: FastifyInstance) {
   // ── Download pipeline: discovery → real file ─────────────────────────────
   app.get('/api/v1/admin/downloads', async (req, reply) => {
     if (!(await requirePermission(req, 'downloads', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
-    const tasks = await prisma.downloadTask.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
-    return { tasks };
+    // The page shows the newest 100 tasks, but the dashboard needs exact totals
+    // (a failure older than the 100 newest used to read as "all clear").
+    const [tasks, total, groups] = await Promise.all([
+      prisma.downloadTask.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
+      prisma.downloadTask.count(),
+      prisma.downloadTask.groupBy({ by: ['status'], _count: { _all: true } }),
+    ]);
+    const counts: Record<string, number> = {};
+    for (const g of groups) counts[g.status] = g._count._all;
+    return { tasks, total, counts };
   });
 
   /** Pull discovery items (Deezer charts or iTunes podcasts) into the task queue. */

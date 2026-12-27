@@ -60,6 +60,7 @@ export interface ArtistRow {
   _count?: {
     tracks: number;
     follows: number;
+    aliases?: number;
   };
 }
 
@@ -113,6 +114,9 @@ export interface AuditRow {
   action: string;
   targetType: string | null;
   targetId: string | null;
+  before?: unknown;
+  after?: unknown;
+  meta?: unknown;
   createdAt: string;
 }
 
@@ -186,10 +190,15 @@ export interface EditTrackRow {
   genre?: string | null;
   releaseYear?: number | null;
   syncedLyrics?: string | null;
-  /** Present on `GET /tracks?q=` rows (part of TRACK_PUBLIC_SELECT). */
+  /** Present on admin search rows (ADMIN_TRACK_SELECT). */
   isrc?: string | null;
   gainDb?: number | null;
   peak?: number | null;
+  streamUrl?: string | null;
+  source?: string | null;
+  duration?: number | null;
+  hiddenFromPublic?: boolean;
+  hiddenReason?: string | null;
 }
 
 /**

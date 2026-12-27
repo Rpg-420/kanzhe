@@ -223,7 +223,7 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
 
   /** Comments Moderation Queue: list recent comments across all tracks. */
   app.get('/api/v1/admin/comments', async (req, reply) => {
-    if (!(await requirePermission(req, 'tracks', 'read'))) {
+    if (!(await requirePermission(req, 'moderation', 'read'))) {
       return reply.code(403).send({ error: 'unauthorized' });
     }
     const q = (req.query ?? {}) as { limit?: string; offset?: string };
@@ -252,7 +252,7 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
 
   /** Delete any comment from the moderation queue (audited). */
   app.delete('/api/v1/admin/comments/:id', async (req, reply) => {
-    if (!(await requirePermission(req, 'tracks', 'write'))) {
+    if (!(await requirePermission(req, 'moderation', 'write'))) {
       return reply.code(403).send({ error: 'unauthorized' });
     }
     const { id } = req.params as { id: string };
@@ -269,20 +269,25 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
 
   /** Live Listening Rooms Monitor: list active rooms with member & queue counts. */
   app.get('/api/v1/admin/rooms', async (req, reply) => {
-    if (!(await requirePermission(req, 'users', 'read'))) {
+    if (!(await requirePermission(req, 'moderation', 'read'))) {
       return reply.code(403).send({ error: 'unauthorized' });
     }
-    const rooms = await prisma.room.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-      include: {
-        host: { select: { id: true, displayName: true } },
-        members: { select: { userId: true } },
-        _count: { select: { queue: true, messages: true } },
-      },
-    });
+    const [rooms, total] = await Promise.all([
+      prisma.room.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: {
+          host: { select: { id: true, displayName: true } },
+          members: { select: { userId: true } },
+          _count: { select: { queue: true, messages: true } },
+        },
+      }),
+      prisma.room.count(),
+    ]);
 
     return {
+      total,
+      limit: 100,
       rooms: rooms.map((r) => ({
         id: r.id,
         code: r.code,
@@ -299,7 +304,7 @@ export async function registerAdminOpsRoutes(app: FastifyInstance) {
 
   /** Force-close an active listening room (audited). */
   app.delete('/api/v1/admin/rooms/:id', async (req, reply) => {
-    if (!(await requirePermission(req, 'users', 'write'))) {
+    if (!(await requirePermission(req, 'moderation', 'write'))) {
       return reply.code(403).send({ error: 'unauthorized' });
     }
     const { id } = req.params as { id: string };

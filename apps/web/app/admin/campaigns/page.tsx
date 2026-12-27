@@ -17,8 +17,8 @@ import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
 import { useConfirm } from '../../components/confirm-dialog';
 import {
-  AdminGate, AdminLoading, AdminSection, Badge, PageHeader,
-  btn, btnGhost, input, muted, statCard, statGrid, statValue, table, td, th,
+  AdminGate, AdminLoading, AdminSection, Badge,
+  btn, btnGhost, input, muted, srOnly, statCard, statGrid, statValue, table, td, th,
 } from '../admin-ui';
 
 type Tab = 'sms' | 'email' | 'telegram' | 'bale';
@@ -59,23 +59,27 @@ const AUDIENCE_KEYS: Record<string, 'campaignsAudienceVerifiedPhone' | 'campaign
   active30: 'campaignsAudienceActive30',
 };
 
-const STATUS_KEYS: Record<string, { key: 'campaignsStatusDraft' | 'campaignsStatusSending' | 'campaignsStatusSent' | 'campaignsStatusCancelled'; tone?: Tone }> = {
+const STATUS_KEYS: Record<string, {
+  key: 'campaignsStatusDraft' | 'campaignsStatusScheduled' | 'campaignsStatusActive' | 'campaignsStatusSending' | 'campaignsStatusSent' | 'campaignsStatusCancelled';
+  tone?: Tone;
+}> = {
   draft: { key: 'campaignsStatusDraft' },
+  scheduled: { key: 'campaignsStatusScheduled', tone: 'warn' },
+  active: { key: 'campaignsStatusActive', tone: 'warn' },
   sending: { key: 'campaignsStatusSending', tone: 'warn' },
   sent: { key: 'campaignsStatusSent', tone: 'ok' },
   cancelled: { key: 'campaignsStatusCancelled', tone: 'bad' },
 };
 
-function firstAudience(tab: Tab): string {
-  return tab === 'email' ? 'verified' : BROADCAST_AUDIENCES[tab][0].value;
+/** datetime-local is read as Tehran wall clock (UTC+03:30, no DST since 2022). */
+function tehranInputToIso(value: string): string | undefined {
+  if (!value) return undefined;
+  const d = new Date((value.length === 16 ? value + ':00' : value) + '+03:30');
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
 }
 
-function fmtDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleDateString('fa-IR');
-  } catch {
-    return iso;
-  }
+function firstAudience(tab: Tab): string {
+  return tab === 'email' ? 'verified' : BROADCAST_AUDIENCES[tab][0].value;
 }
 
 interface BroadcastOverview {
@@ -130,7 +134,7 @@ interface OptOut {
 }
 
 export default function CampaignsPage() {
-  const { t: tr, num } = useLocale();
+  const { t: tr, num, date } = useLocale();
   const { canRead, canWrite } = useAdmin();
   const { confirm, dialog } = useConfirm();
   const allowed = canRead('config');
@@ -188,18 +192,19 @@ export default function CampaignsPage() {
     setTestTarget('');
   }, [tab]);
 
-  // While a campaign is sending, keep its counters live.
-  const sending = detail.data?.campaign.status === 'sending';
+  // While a campaign is sending/scheduled, keep its counters live.
+  const detailStatus = detail.data?.campaign.status;
+  const live = detailStatus === 'sending' || detailStatus === 'scheduled';
   const retryDetail = detail.retry;
   const retryList = campaigns.retry;
   useEffect(() => {
-    if (!sending) return;
+    if (!live) return;
     const timer = setInterval(() => {
       retryDetail();
       retryList();
     }, 5000);
     return () => clearInterval(timer);
-  }, [sending, retryDetail, retryList]);
+  }, [live, retryDetail, retryList]);
 
   function say(text: string, bad = false) {
     setFeedback(text);
@@ -228,7 +233,7 @@ export default function CampaignsPage() {
             audience,
             kind,
             delayDays: kind === 'welcome' ? Number(delayDays) || 0 : 0,
-            scheduledAt: kind === 'broadcast' && scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
+            scheduledAt: kind === 'broadcast' ? tehranInputToIso(scheduledAt) : undefined,
             subjectB: subjectB.trim() || undefined,
           },
         })
@@ -266,8 +271,13 @@ export default function CampaignsPage() {
         ? `/admin/mail/audience?audience=${encodeURIComponent(c.audience)}`
         : `/admin/broadcasts/audience?channel=${tab}&audience=${encodeURIComponent(c.audience)}`;
       const preview = await adminRequest<{ count?: number }>(previewPath);
-      const count = preview.ok ? (preview.data?.count ?? 0) : c.totalCount;
-      if (preview.ok && count === 0) {
+      // Never send blind: if the audience count failed, stop and show why.
+      if (!preview.ok) {
+        say(preview.error ?? tr('campaignsPreviewFailed'), true);
+        return;
+      }
+      const count = preview.data?.count ?? 0;
+      if (count === 0) {
         say(tr('campaignsNoAudience'), true);
         return;
       }
@@ -331,6 +341,7 @@ export default function CampaignsPage() {
 
   async function removeOptOut(phone: string) {
     if (busy) return;
+    if (!(await confirm(tr('campaignsOptoutRemoveConfirm', { phone })))) return;
     setBusy(`optout-${phone}`);
     say('');
     const out = await adminRequest(`/admin/broadcasts/sms/opt-outs/${encodeURIComponent(phone)}`, { method: 'DELETE' });
@@ -354,8 +365,6 @@ export default function CampaignsPage() {
 
   return (
     <AdminGate allow={allowed}>
-      <PageHeader title={tr('campaignsTitle')} description={tr('campaignsDesc')} />
-
       <div className="adm-inline" style={{ marginBottom: 16 }}>
         {TABS.map((t) => (
           <button
@@ -377,7 +386,7 @@ export default function CampaignsPage() {
       <ResourceMessage status={overview.status} error={overview.error} retry={overview.retry} />
 
       {feedback && (
-        <p role="status" style={{ ...muted, color: feedbackBad ? 'var(--danger-fg, var(--danger))' : 'var(--accent)', marginBottom: 12 }}>
+        <p role={feedbackBad ? 'alert' : 'status'} style={{ ...muted, color: feedbackBad ? 'var(--danger-fg)' : 'var(--accent-text)', marginBottom: 12 }}>
           {feedback}
         </p>
       )}
@@ -427,18 +436,24 @@ export default function CampaignsPage() {
       {ov && tab === 'bale' && (
         <div style={{ ...statGrid, marginBottom: 16 }}>
           <div style={statCard}>
-            <div style={muted}>وضعیت ربات بله</div>
+            <div style={muted}>{tr('campaignsBaleBotStatus')}</div>
             <div style={{ marginTop: 6 }}>
-              <Badge tone={ov.bale.configured ? 'ok' : 'warn'}>{ov.bale.configured ? 'آماده' : 'تنظیم نشده'}</Badge>
+              <Badge tone={ov.bale.configured ? 'ok' : 'warn'}>{ov.bale.configured ? tr('campaignsBaleReady') : tr('campaignsBaleNotReady')}</Badge>
             </div>
           </div>
           <div style={statCard}>
-            <div style={muted}>کاربران متصل به بله</div>
+            <div style={muted}>{tr('campaignsBaleUsers')}</div>
             <div style={statValue}>{num(ov.bale.linkedChats)}</div>
           </div>
         </div>
       )}
 
+      {tab === 'email' && (
+        <>
+          <AdminLoading status={mailOverview.status} hasData={mailOverview.data !== null} />
+          <ResourceMessage status={mailOverview.status} error={mailOverview.error} retry={mailOverview.retry} />
+        </>
+      )}
       {tab === 'email' && mailOverview.data && (
         <div style={{ ...statGrid, marginBottom: 16 }}>
           <div style={statCard}>
@@ -471,11 +486,11 @@ export default function CampaignsPage() {
           <div className="adm-form-row">
             <label className="adm-field">
               <span style={muted}>{tr('campaignsName')}</span>
-              <input style={input} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} disabled={!writable} />
+              <input name="campaignName" style={input} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} disabled={!writable} />
             </label>
             <label className="adm-field">
               <span style={muted}>{tr('campaignsAudience')}</span>
-              <select style={input} value={audience} onChange={(e) => setAudience(e.target.value)} disabled={!writable}>
+              <select name="campaignAudience" style={input} value={audience} onChange={(e) => setAudience(e.target.value)} disabled={!writable}>
                 {(tab === 'email' ? EMAIL_AUDIENCES : BROADCAST_AUDIENCES[tab]).map((a) => (
                   <option key={a.value} value={a.value}>{tr(a.key)}</option>
                 ))}
@@ -486,7 +501,7 @@ export default function CampaignsPage() {
           {tab === 'email' && (
             <label className="adm-field">
               <span style={muted}>{tr('campaignsSubject')}</span>
-              <input style={input} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={300} disabled={!writable} />
+              <input name="campaignSubject" style={input} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={300} disabled={!writable} />
             </label>
           )}
 
@@ -494,6 +509,7 @@ export default function CampaignsPage() {
             <label className="adm-field">
               <span style={muted}>{tr('campaignsBodyHtml')}</span>
               <textarea
+                name="campaignBodyHtml"
                 dir="ltr"
                 style={{ ...input, minHeight: 170, fontFamily: 'monospace', fontSize: 12.5 }}
                 value={bodyHtml}
@@ -505,6 +521,7 @@ export default function CampaignsPage() {
             <label className="adm-field">
               <span style={muted}>{tr('campaignsBody')}</span>
               <textarea
+                name="campaignBody"
                 style={{ ...input, minHeight: 130, fontFamily: 'inherit', lineHeight: 1.9 }}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
@@ -521,27 +538,28 @@ export default function CampaignsPage() {
             <>
               <div className="adm-form-row">
                 <label className="adm-field">
-                  <span style={muted}>نوع ارسال</span>
-                  <select style={input} value={kind} onChange={(e) => setKind(e.target.value === 'welcome' ? 'welcome' : 'broadcast')} disabled={!writable}>
-                    <option value="broadcast">گروهی — فوری یا زمان‌بندی‌شده</option>
-                    <option value="welcome">خوش‌آمد خودکار پس از ثبت‌نام</option>
+                  <span style={muted}>{tr('campaignsKind')}</span>
+                  <select name="campaignKind" style={input} value={kind} onChange={(e) => setKind(e.target.value === 'welcome' ? 'welcome' : 'broadcast')} disabled={!writable}>
+                    <option value="broadcast">{tr('campaignsKindBroadcast')}</option>
+                    <option value="welcome">{tr('campaignsKindWelcome')}</option>
                   </select>
                 </label>
                 {kind === 'welcome' ? (
                   <label className="adm-field">
-                    <span style={muted}>تاخیر پس از ثبت‌نام (روز)</span>
-                    <input dir="ltr" type="number" min={0} max={365} style={input} value={delayDays} onChange={(e) => setDelayDays(e.target.value)} disabled={!writable} />
+                    <span style={muted}>{tr('campaignsDelayDays')}</span>
+                    <input name="campaignDelayDays" dir="ltr" type="number" min={0} max={365} style={input} value={delayDays} onChange={(e) => setDelayDays(e.target.value)} disabled={!writable} />
                   </label>
                 ) : (
                   <label className="adm-field">
-                    <span style={muted}>زمان ارسال (خالی = فوری)</span>
-                    <input dir="ltr" type="datetime-local" style={input} value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} disabled={!writable} />
+                    <span style={muted}>{tr('campaignsScheduleAt')}</span>
+                    <input name="campaignScheduledAt" dir="ltr" type="datetime-local" style={input} value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} disabled={!writable} aria-describedby="campaign-schedule-hint" />
+                    <span id="campaign-schedule-hint" style={{ ...muted, fontSize: 12 }}>{tr('campaignsScheduleTehranHint')}</span>
                   </label>
                 )}
               </div>
               <label className="adm-field">
-                <span style={muted}>موضوع جایگزین برای تست A/B (اختیاری — نیمی از گیرندگان این را می‌بینند)</span>
-                <input style={input} value={subjectB} onChange={(e) => setSubjectB(e.target.value)} maxLength={300} disabled={!writable} />
+                <span style={muted}>{tr('campaignsSubjectB')}</span>
+                <input name="campaignSubjectB" style={input} value={subjectB} onChange={(e) => setSubjectB(e.target.value)} maxLength={300} disabled={!writable} />
               </label>
             </>
           )}
@@ -568,24 +586,28 @@ export default function CampaignsPage() {
               </button>
             )}
           </div>
+          {audiencePreview.status !== 'ok' && audiencePreview.status !== 'loading' && audiencePreview.status !== 'idle' && (
+            <ResourceMessage status={audiencePreview.status} error={audiencePreview.error} retry={audiencePreview.retry} />
+          )}
         </div>
       </AdminSection>
 
-      <AdminSection title={`${channelLabel} — ${tr('campaignsTitle')}`}>
+      <AdminSection title={`${channelLabel} · ${tr('campaignsTitle')}`}>
         <ResourceMessage status={campaigns.status} error={campaigns.error} retry={campaigns.retry} />
         {campaigns.data && campaignsData.length === 0 && <p style={muted}>{tr('campaignsEmpty')}</p>}
         {campaignsData.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
             <table style={table}>
+              <caption style={srOnly}>{tr('campaignsTitle')}</caption>
               <thead>
                 <tr>
-                  <th style={th}>{tr('campaignsName')}</th>
-                  {tab === 'email' && <th style={th}>{tr('campaignsSubject')}</th>}
-                  <th style={th}>{tr('campaignsAudience')}</th>
-                  <th style={th}>{tr('colStatus')}</th>
-                  <th style={th}>{tr('campaignsColSent')}</th>
-                  <th style={th}>{tr('campaignsColDate')}</th>
-                  <th style={th} />
+                  <th scope="col" style={th}>{tr('campaignsName')}</th>
+                  {tab === 'email' && <th scope="col" style={th}>{tr('campaignsSubject')}</th>}
+                  <th scope="col" style={th}>{tr('campaignsAudience')}</th>
+                  <th scope="col" style={th}>{tr('colStatus')}</th>
+                  <th scope="col" style={th}>{tr('campaignsColSent')}</th>
+                  <th scope="col" style={th}>{tr('campaignsColDate')}</th>
+                  <th scope="col" style={th} />
                 </tr>
               </thead>
               <tbody>
@@ -603,7 +625,7 @@ export default function CampaignsPage() {
                         {tr('campaignsSentOf', { sent: num(c.sentCount), total: num(c.totalCount) })}
                         {c.failCount > 0 ? ` · ${tr('campaignsFailed')}: ${num(c.failCount)}` : ''}
                       </td>
-                      <td style={td} dir="ltr">{fmtDate(c.createdAt)}</td>
+                      <td style={td} dir="ltr">{date(c.createdAt)}</td>
                       <td style={td}>
                         <button type="button" className="adm-btn" data-size="sm" data-variant="ghost" onClick={() => { setSelectedId(c.id); setFeedback(''); setTestTarget(''); }}>
                           {tr('campaignsSelect')}
@@ -633,14 +655,14 @@ export default function CampaignsPage() {
                   {' · '}
                   {tr('campaignsFailed')}: {num(d.campaign.failCount)}
                   {typeof d.recipients.skipped === 'number' ? ` · ${tr('campaignsSkipped')}: ${num(d.recipients.skipped)}` : ''}
-                  {typeof d.recipients.opens === 'number' ? ` · بازشده: ${num(d.recipients.opens)}` : ''}
-                  {typeof d.recipients.clicks === 'number' ? ` · کلیک: ${num(d.recipients.clicks)}` : ''}
+                  {typeof d.recipients.opens === 'number' ? ` · ${tr('campaignsOpened')}: ${num(d.recipients.opens)}` : ''}
+                  {typeof d.recipients.clicks === 'number' ? ` · ${tr('campaignsClicked')}: ${num(d.recipients.clicks)}` : ''}
                 </p>
                 {d.recipients.ab && d.recipients.ab.some((v) => v.total > 0) && (
                   <p style={muted}>
-                    تست A/B — نسخه A: {num(d.recipients.ab[0]?.opened ?? 0)}/{num(d.recipients.ab[0]?.total ?? 0)} بازشده
+                    {tr('campaignsAbTitle')} · {tr('campaignsAbVersionA')}: {tr('campaignsAbOpened', { n: num(d.recipients.ab[0]?.opened ?? 0), total: num(d.recipients.ab[0]?.total ?? 0) })}
                     {' · '}
-                    نسخه B: {num(d.recipients.ab[1]?.opened ?? 0)}/{num(d.recipients.ab[1]?.total ?? 0)} بازشده
+                    {tr('campaignsAbVersionB')}: {tr('campaignsAbOpened', { n: num(d.recipients.ab[1]?.opened ?? 0), total: num(d.recipients.ab[1]?.total ?? 0) })}
                   </p>
                 )}
                 {d.campaign.body && (
@@ -655,31 +677,32 @@ export default function CampaignsPage() {
                       <label className="adm-field" style={{ flex: '1 1 220px' }}>
                         <span style={muted}>{tr('campaignsTestTarget')}</span>
                         <input
+                          name="campaignTestTarget"
                           dir="ltr"
                           style={input}
                           value={testTarget}
                           onChange={(e) => setTestTarget(e.target.value)}
-                          placeholder={tab === 'email' ? 'name@example.com' : tab === 'sms' ? '09xxxxxxxxx' : 'chat id'}
+                          placeholder={tab === 'email' ? tr('campaignsTestPhEmail') : tab === 'sms' ? tr('campaignsTestPhSms') : tr('campaignsTestPhChat')}
                         />
                       </label>
                     </div>
                     <p style={{ ...muted, marginTop: 0 }}>{tr('campaignsTestTargetHint')}</p>
                     <div className="adm-inline" style={{ margin: '10px 0' }}>
-                      <button type="button" style={btnGhost} disabled={busy === 'test'} onClick={() => void action('test')}>
-                        {tr('campaignsTest')}
+                      <button type="button" style={btnGhost} disabled={Boolean(busy)} onClick={() => void action('test')}>
+                        {busy === 'test' ? '…' : tr('campaignsTest')}
                       </button>
                       {(d.campaign.status === 'draft' || d.campaign.status === 'cancelled') && (
-                        <button type="button" style={btn} disabled={busy === 'start'} onClick={() => void action('start')}>
-                          {tr('campaignsStart')}
+                        <button type="button" style={btn} disabled={Boolean(busy)} onClick={() => void action('start')}>
+                          {busy === 'start' ? '…' : tr('campaignsStart')}
                         </button>
                       )}
-                      {d.campaign.status === 'sending' && (
-                        <button type="button" style={btnGhost} disabled={busy === 'cancel'} onClick={() => void action('cancel')}>
+                      {(d.campaign.status === 'sending' || d.campaign.status === 'scheduled' || d.campaign.status === 'active') && (
+                        <button type="button" style={btnGhost} disabled={Boolean(busy)} onClick={() => void action('cancel')}>
                           {tr('campaignsCancel')}
                         </button>
                       )}
-                      {d.campaign.status !== 'sending' && (
-                        <button type="button" className="adm-btn" data-size="sm" data-variant="danger" disabled={busy === 'delete'} onClick={() => void action('delete')}>
+                      {d.campaign.status !== 'sending' && d.campaign.status !== 'scheduled' && (
+                        <button type="button" className="adm-btn" data-size="sm" data-variant="danger" disabled={Boolean(busy)} onClick={() => void action('delete')}>
                           {tr('campaignsDelete')}
                         </button>
                       )}
@@ -692,7 +715,7 @@ export default function CampaignsPage() {
                     <h4 style={{ ...muted, marginBottom: 4 }}>{tr('campaignsRecentErrors')}</h4>
                     {failed.map((f, i) => (
                       <div key={i} dir="ltr" style={{ ...muted, textAlign: 'left' }}>
-                        {f.target || f.email || ''}: {f.error ?? ''} · {fmtDate(f.createdAt)}
+                        {f.target || f.email || ''}: {f.error ?? ''} · {date(f.createdAt)}
                       </div>
                     ))}
                   </div>
@@ -710,17 +733,15 @@ export default function CampaignsPage() {
             <div className="adm-form-row" style={{ marginBottom: 12 }}>
               <label className="adm-field">
                 <span style={muted}>{tr('campaignsOptoutPhone')}</span>
-                <input dir="ltr" style={input} value={optPhone} onChange={(e) => setOptPhone(e.target.value)} placeholder="09xxxxxxxxx" />
+                <input name="optOutPhone" dir="ltr" style={input} value={optPhone} onChange={(e) => setOptPhone(e.target.value)} placeholder={tr('campaignsTestPhSms')} />
               </label>
               <label className="adm-field">
                 <span style={muted}>{tr('campaignsOptoutReason')}</span>
-                <input style={input} value={optReason} onChange={(e) => setOptReason(e.target.value)} maxLength={200} />
+                <input name="optOutReason" style={input} value={optReason} onChange={(e) => setOptReason(e.target.value)} maxLength={200} />
               </label>
               <button
                 type="button"
-                className="adm-btn"
-                data-size="sm"
-                style={{ alignSelf: 'end' }}
+                style={{ ...btn, alignSelf: 'end' }}
                 disabled={busy === 'optout-add' || !optPhone.trim()}
                 onClick={() => void addOptOut()}
               >
@@ -732,20 +753,21 @@ export default function CampaignsPage() {
           {optOuts.data && optOuts.data.optOuts.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
               <table style={table}>
+                <caption style={srOnly}>{tr('campaignsOptoutsTitle')}</caption>
                 <thead>
                   <tr>
-                    <th style={th}>{tr('campaignsOptoutPhone')}</th>
-                    <th style={th}>{tr('campaignsOptoutReason')}</th>
-                    <th style={th}>{tr('campaignsColDate')}</th>
-                    <th style={th} />
+                    <th scope="col" style={th}>{tr('campaignsOptoutPhone')}</th>
+                    <th scope="col" style={th}>{tr('campaignsOptoutReason')}</th>
+                    <th scope="col" style={th}>{tr('campaignsColDate')}</th>
+                    <th scope="col" style={th} />
                   </tr>
                 </thead>
                 <tbody>
                   {optOuts.data.optOuts.map((o) => (
                     <tr key={o.phone}>
                       <td style={td} dir="ltr">{o.phone}</td>
-                      <td style={td}>{o.reason ?? '—'}</td>
-                      <td style={td} dir="ltr">{fmtDate(o.createdAt)}</td>
+                      <td style={td}>{o.reason ?? tr('dash')}</td>
+                      <td style={td} dir="ltr">{date(o.createdAt)}</td>
                       <td style={td}>
                         {writable && (
                           <button

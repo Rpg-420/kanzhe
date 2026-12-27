@@ -321,13 +321,32 @@ export async function registerScheduleRoutes(app: FastifyInstance) {
     };
     if (!name?.trim()) return reply.code(400).send({ error: 'name لازم است' });
     if (!type || !JOB_TYPES.includes(type as JobType)) return reply.code(400).send({ error: `type باید یکی از ${JOB_TYPES.join(', ')} باشد` });
-    if (type === 'backup' && user.role !== 'superadmin') return reply.code(403).send({ error: 'نقش backup را فقط سوپرادمین میسازد' });
+    if (type === 'backup' && user.role !== 'superadmin') return reply.code(403).send({ error: 'نقش backup را فقط سوپرادمین می‌سازد' });
+    if (payload !== undefined && (typeof payload !== 'object' || payload === null || Array.isArray(payload))) {
+      return reply.code(400).send({ error: 'payload باید یک شیء باشد' });
+    }
+    const payloadObj = (payload ?? {}) as Record<string, unknown>;
+    // source.run without a key used to be accepted and then failed on every tick.
+    if (type === 'source.run') {
+      if (typeof payloadObj.key !== 'string' || !payloadObj.key.trim()) {
+        return reply.code(400).send({ error: 'برای اجرای منبع، کلید منبع (payload.key) لازم است' });
+      }
+      payloadObj.key = payloadObj.key.trim().slice(0, 80);
+      if (payloadObj.limit !== undefined) {
+        const limit = Number(payloadObj.limit);
+        if (!Number.isFinite(limit) || limit < 1) return reply.code(400).send({ error: 'payload.limit باید عدد مثبت باشد' });
+        payloadObj.limit = Math.min(100, Math.trunc(limit));
+      }
+    }
+    if (intervalMinutes !== undefined && !Number.isInteger(Number(intervalMinutes))) {
+      return reply.code(400).send({ error: 'intervalMinutes باید عدد صحیح باشد' });
+    }
     const minutes = Math.max(5, Math.min(Number(intervalMinutes) || 360, 60 * 24 * 30));
     const job = await prisma.scheduledJob.create({
       data: {
         name: name.trim(),
         type,
-        payload: (payload ?? undefined) as never,
+        payload: (Object.keys(payloadObj).length > 0 ? payloadObj : undefined) as never,
         intervalMinutes: minutes,
         enabled: enabled ?? true,
         nextRunAt: new Date(Date.now() + minutes * 60_000),

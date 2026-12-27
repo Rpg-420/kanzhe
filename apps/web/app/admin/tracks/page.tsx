@@ -13,6 +13,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { LatestRequest, selectedResultIds } from '../request-state';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
@@ -26,7 +27,7 @@ import type { EditTrackRow, QuarantineRow } from '../types';
 /** `/tracks` returns source/artistId/albumTitle/genre too. */
 interface BulkTrackRow extends EditTrackRow {
   source?: string;
-  genre?: string;
+  genre?: string | null;
   artistId?: string | null;
   albumTitle?: string | null;
 }
@@ -35,12 +36,17 @@ interface SavedFilters {
   source: string;
   genre: string;
   featured: 'all' | 'yes' | 'no';
+  hidden: 'all' | 'only' | 'visible';
 }
 
 const FILTER_KEY = 'jm_admin_track_filters';
-const DEFAULT_FILTERS: SavedFilters = { source: '', genre: '', featured: 'all' };
-const SEARCH_LIMIT = 200;
+const DEFAULT_FILTERS: SavedFilters = { source: '', genre: '', featured: 'all', hidden: 'all' };
 const VISIBLE_PAGE_SIZE = 25;
+
+interface AdminTrackResult {
+  tracks?: BulkTrackRow[];
+  total?: number;
+}
 
 interface BulkDeleteResult {
   requiresApproval?: boolean;
@@ -103,14 +109,19 @@ function EnrichPanel() {
 export default function TracksPage() {
   const { t: tr, num } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const canEdit = canWrite('tracks');
   const canIngest = canWrite('ingest');
   const allowed = canRead('tracks') || canEdit || canIngest;
   const quarantine = useResource<{ items?: QuarantineRow[] }>(canRead('tracks') ? '/admin/quarantine' : null);
   const quarantined = quarantine.data?.items ?? [];
   const [editList, setEditList] = useState<BulkTrackRow[]>([]);
+  const [resultTotal, setResultTotal] = useState(0);
+  const [facets, setFacets] = useState<{ sources: string[]; genres: string[] }>({ sources: [], genres: [] });
+  const [loadingList, setLoadingList] = useState(false);
   const [searched, setSearched] = useState(false);
   const [lastQuery, setLastQuery] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmToken, setConfirmToken] = useState('');
   const [approvalId, setApprovalId] = useState('');
@@ -137,6 +148,40 @@ export default function TracksPage() {
   }
 
   useEffect(() => {
+    let q = '';
+    let loaded: SavedFilters = DEFAULT_FILTERS;
+    try {
+      q = new URLSearchParams(window.location.search).get('q') ?? '';
+      const raw = localStorage.getItem(FILTER_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<SavedFilters>;
+        loaded = {
+          source: typeof parsed.source === 'string' ? parsed.source : '',
+          genre: typeof parsed.genre === 'string' ? parsed.genre : '',
+          featured: parsed.featured === 'yes' || parsed.featured === 'no' ? parsed.featured : 'all',
+          hidden: parsed.hidden === 'only' || parsed.hidden === 'visible' ? parsed.hidden : 'all',
+        };
+      }
+    } catch {
+      /* blocked storage: defaults still work */
+    }
+    if (q) setSearchInput(q);
+    setFilters(loaded);
+    void fetchTracks(q, 0, loaded);
+    if (canEdit) {
+      void adminRequest<{ sources?: string[]; genres?: string[] }>('/admin/tracks/facets').then((out) => {
+        if (!out.ok || !out.data) return;
+        setFacets({
+          sources: Array.isArray(out.data.sources) ? out.data.sources : [],
+          genres: Array.isArray(out.data.genres) ? out.data.genres : [],
+        });
+      });
+    }
+    // Only once on mount: the query string is the entry point from /admin/archive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     try {
       if (approvalId) return;
       const saved = new URLSearchParams(window.location.search).get('approval') ?? sessionStorage.getItem('jm_admin_track_approval') ?? '';
@@ -146,55 +191,44 @@ export default function TracksPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Read the saved preferences once. A corrupt or blocked localStorage never
-  // breaks the page - the in-memory defaults simply win.
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(FILTER_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<SavedFilters>;
-      setFilters({
-        source: typeof parsed.source === 'string' ? parsed.source : '',
-        genre: typeof parsed.genre === 'string' ? parsed.genre : '',
-        featured: parsed.featured === 'yes' || parsed.featured === 'no' ? parsed.featured : 'all',
-      });
-    } catch {
-      /* blocked storage or bad JSON - keep the defaults */
-    }
-  }, []);
-
   function updateFilter<K extends keyof SavedFilters>(key: K, value: SavedFilters[K]) {
-    setVisiblePage(0);
-    setFilters((prev) => {
-      const next = { ...prev, [key]: value };
-      try {
-        localStorage.setItem(FILTER_KEY, JSON.stringify(next));
-      } catch {
-        /* private mode: the filter still works for this session */
-      }
-      return next;
-    });
+    const next: SavedFilters = { ...filters, [key]: value };
+    setFilters(next);
+    try {
+      localStorage.setItem(FILTER_KEY, JSON.stringify(next));
+    } catch {
+      /* private mode: the filter still works for this session */
+    }
+    void fetchTracks(lastQuery, 0, next);
   }
 
   function clearFilters() {
-    setVisiblePage(0);
+    setSearchInput('');
     setFilters(DEFAULT_FILTERS);
     try {
       localStorage.removeItem(FILTER_KEY);
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('q')) {
+        url.searchParams.delete('q');
+        window.history.replaceState(null, '', url.toString());
+      }
     } catch {
       /* nothing to clean up */
     }
+    void fetchTracks('', 0, DEFAULT_FILTERS);
   }
 
-  const sources = [...new Set(editList.map((t) => t.source).filter((s): s is string => typeof s === 'string' && s.length > 0))].sort();
-  const genres = [...new Set(editList.map((t) => t.genre).filter((g): g is string => typeof g === 'string' && g.length > 0))].sort();
-  const visible = editList.filter((t) =>
-    (!filters.source || t.source === filters.source)
-    && (!filters.genre || t.genre === filters.genre)
-    && (filters.featured === 'all' || (filters.featured === 'yes') === Boolean(t.isFeatured)));
-  const visiblePageCount = Math.max(1, Math.ceil(visible.length / VISIBLE_PAGE_SIZE));
+  const sources = facets.sources.length > 0
+    ? facets.sources
+    : [...new Set(editList.map((t) => t.source).filter((s): s is string => typeof s === 'string' && s.length > 0))].sort();
+  const genres = facets.genres.length > 0
+    ? facets.genres
+    : [...new Set(editList.map((t) => t.genre).filter((g): g is string => typeof g === 'string' && g.length > 0))].sort();
+  // Filtering and pagination happen in Postgres; this list is the current page.
+  const visible = editList;
+  const visiblePageCount = Math.max(1, Math.ceil(resultTotal / VISIBLE_PAGE_SIZE));
   const currentVisiblePage = Math.min(visiblePage, visiblePageCount - 1);
-  const pageRows = visible.slice(currentVisiblePage * VISIBLE_PAGE_SIZE, (currentVisiblePage + 1) * VISIBLE_PAGE_SIZE);
+  const pageRows = editList;
   const selectedIds = selectedResultIds(selected, visible);
   const selectedCount = selectedIds.length;
   const allVisibleSelected = visible.length > 0 && visible.every((t) => selected.has(t.id));
@@ -229,27 +263,36 @@ export default function TracksPage() {
   }
 
   const searches = useRef(new LatestRequest());
-  async function findTracks(q: string) {
+  async function fetchTracks(q: string, page: number, active: SavedFilters = filters) {
     const requestId = searches.current.begin();
-    setEditList([]);
-    setMsg('');
+    setLoadingList(true);
     setSearched(true);
     setLastQuery(q);
-    setVisiblePage(0);
+    setVisiblePage(page);
     resetSelection();
-    const out = await adminRequest<{ tracks?: EditTrackRow[] }>(`/tracks?q=${encodeURIComponent(q)}&limit=${SEARCH_LIMIT}`);
+    const params = new URLSearchParams({
+      limit: String(VISIBLE_PAGE_SIZE),
+      offset: String(Math.max(page, 0) * VISIBLE_PAGE_SIZE),
+    });
+    if (q.trim()) params.set('q', q.trim());
+    if (active.source) params.set('source', active.source);
+    if (active.genre) params.set('genre', active.genre);
+    if (active.featured !== 'all') params.set('featured', active.featured);
+    if (active.hidden !== 'all') params.set('hidden', active.hidden);
+    const out = await adminRequest<AdminTrackResult>(`/admin/tracks?${params.toString()}`);
     if (!searches.current.isCurrent(requestId)) return;
-    resetSelection();
+    setLoadingList(false);
     if (!out.ok) {
       setMsg(out.error ?? tr('error'));
       return;
     }
-    setEditList((out.data?.tracks ?? []) as BulkTrackRow[]);
+    setEditList(out.data?.tracks ?? []);
+    setResultTotal(typeof out.data?.total === 'number' ? out.data.total : 0);
     setEditVersion((v) => v + 1);
   }
 
   async function restoreTrack(id: string) {
-    if (!window.confirm(tr('quarantineRestoreWarning'))) return;
+    if (!(await confirm(tr('quarantineRestoreWarning')))) return;
     setBusy(id);
     setMsg('');
     const out = await adminRequest(`/admin/quarantine/${id}/restore`, { method: 'POST' });
@@ -287,7 +330,7 @@ export default function TracksPage() {
     }
     const ignored = out.data?.ignored ?? [];
     const successMsg = `${success} (${num(out.data?.updated ?? ids.length)})${ignored.length ? ` · ${ignored.join(', ')}` : ''}`;
-    await findTracks(lastQuery);
+    await fetchTracks(lastQuery, visiblePage);
     setMsg(successMsg);
   }
 
@@ -332,7 +375,7 @@ export default function TracksPage() {
     const successMessage = typeof out.data?.deleted === 'number'
       ? tr('trackDeletedQuarantined', { n: num(out.data.deleted) })
       : tr('msgFormOk', { label: tr('deleteAction') });
-    await findTracks(lastQuery);
+    await fetchTracks(lastQuery, visiblePage);
     setMsg(successMessage);
   }
 
@@ -350,6 +393,7 @@ export default function TracksPage() {
 
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       {(canIngest || canEdit) && (
         <AdminSection title={tr('ingestTitle')}>
           <div className="jm-cols-2" style={{ marginBottom: 14 }}>
@@ -378,50 +422,57 @@ export default function TracksPage() {
         <AdminSection title={tr('editTracks')}>
           <form onSubmit={(e) => {
             e.preventDefault();
-            const q = new FormData(e.currentTarget).get('q') as string;
-            void findTracks(q);
+            void fetchTracks(searchInput, 0, filters);
           }} style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-            <input name="q" aria-label={tr('searchToEdit')} placeholder={tr('searchToEdit')} style={input} />
-            <button style={btn}>{tr('findAction')}</button>
+            <input name="q" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} aria-label={tr('searchToEdit')} placeholder={tr('searchToEdit')} style={input} />
+            <button style={btn} disabled={loadingList}>{loadingList ? tr('loading') : tr('findAction')}</button>
           </form>
 
           {/* Saved filters: localStorage only, applied to the current result set. */}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
             <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6 }}>
               {tr('colSource')}
-              <select value={filters.source} onChange={(e) => updateFilter('source', e.target.value)} style={{ ...input, width: 'auto' }}>
+              <select name="source" value={filters.source} onChange={(e) => updateFilter('source', e.target.value)} style={{ ...input, width: 'auto' }}>
                 <option value="">{tr('all')}</option>
                 {sources.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             </label>
             <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6 }}>
               {tr('fieldGenre')}
-              <select value={filters.genre} onChange={(e) => updateFilter('genre', e.target.value)} style={{ ...input, width: 'auto' }}>
+              <select name="genre" value={filters.genre} onChange={(e) => updateFilter('genre', e.target.value)} style={{ ...input, width: 'auto' }}>
                 <option value="">{tr('all')}</option>
                 {genres.map((g) => <option key={g} value={g}>{g}</option>)}
               </select>
             </label>
             <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6 }}>
               {tr('featureAction')}
-              <select value={filters.featured} onChange={(e) => updateFilter('featured', e.target.value as SavedFilters['featured'])} style={{ ...input, width: 'auto' }}>
+              <select name="featured" value={filters.featured} onChange={(e) => updateFilter('featured', e.target.value as SavedFilters['featured'])} style={{ ...input, width: 'auto' }}>
                 <option value="all">{tr('all')}</option>
                 <option value="yes">{tr('adminYes')}</option>
                 <option value="no">{tr('adminNo')}</option>
               </select>
             </label>
+            <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6 }}>
+              {tr('adminHiddenFilter')}
+              <select name="hidden" value={filters.hidden} onChange={(e) => updateFilter('hidden', e.target.value as SavedFilters['hidden'])} style={{ ...input, width: 'auto' }}>
+                <option value="all">{tr('all')}</option>
+                <option value="only">{tr('adminHiddenOnly')}</option>
+                <option value="visible">{tr('adminHiddenVisible')}</option>
+              </select>
+            </label>
             <button style={btnGhost} onClick={clearFilters}>{tr('clearSearch')}</button>
           </div>
           <p style={{ ...muted, margin: '0 0 10px' }}>
-            {tr('trackFiltersScope')}
+            {tr('adminTracksSearchScope')}
           </p>
 
           <p style={{ ...muted, margin: '0 0 10px' }}>
-            {`${tr('colItems')}: ${num(visible.length)} / ${num(editList.length)} · ${tr('resultLimit')}: ${num(SEARCH_LIMIT)}`}
+            {`${tr('colItems')}: ${num(visible.length)} · ${tr('adminTracksTotal', { n: num(resultTotal) })}`}
           </p>
 
           {editList.length > 0 && (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', padding: 8, border: '1px solid var(--border)', borderRadius: 8, marginBottom: 10 }}>
-              <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <label style={{ ...muted, display: 'flex', alignItems: 'center', gap: 6, minHeight: 44 }}>
                 <input type="checkbox" checked={allVisibleSelected} onChange={toggleAllVisible} disabled={visible.length === 0} aria-label={tr('all')} />
                 {tr('all')}
               </label>
@@ -468,21 +519,39 @@ export default function TracksPage() {
           <div style={{ display: 'grid', gap: 8 }}>
             {pageRows.map((track) => (
               <div key={track.id} style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 8, alignItems: 'start' }}>
-                <label style={{ display: 'flex', alignItems: 'center', paddingTop: 14 }}>
+                <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 44, height: 44, marginTop: 4 }}>
                   <input type="checkbox" checked={selected.has(track.id)} onChange={() => toggleRow(track.id)} aria-label={`${tr('edit')}: ${track.title}`} />
                 </label>
-                <TrackEditor key={`${track.id}:${editVersion}`} t={track} />
+                <TrackEditor
+                  key={`${track.id}:${editVersion}`}
+                  t={track}
+                  onSaved={(patchValues) => setEditList((prev) =>
+                    prev.map((r) => (r.id === track.id ? { ...r, ...patchValues } : r)))}
+                  onRemoved={() => {
+                    setEditList((prev) => prev.filter((r) => r.id !== track.id));
+                    setSelected((prev) => {
+                      const next = new Set(prev);
+                      next.delete(track.id);
+                      return next;
+                    });
+                  }}
+                />
               </div>
             ))}
-            {searched && visible.length === 0 && (
+            {loadingList && (
+              <p style={{ ...muted, margin: 0 }}>{tr('loading')}</p>
+            )}
+            {!loadingList && searched && visible.length === 0 && (
               <p style={{ ...muted, margin: 0 }}>{tr('noResults')}</p>
             )}
           </div>
           {visiblePageCount > 1 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
-              <button style={btnGhost} disabled={currentVisiblePage === 0} onClick={() => setVisiblePage(currentVisiblePage - 1)}>{tr('previous')}</button>
+              <button style={btnGhost} disabled={loadingList || currentVisiblePage === 0}
+                onClick={() => void fetchTracks(lastQuery, currentVisiblePage - 1)}>{tr('previous')}</button>
               <span style={muted}>{`${num(currentVisiblePage + 1)} / ${num(visiblePageCount)}`}</span>
-              <button style={btnGhost} disabled={currentVisiblePage >= visiblePageCount - 1} onClick={() => setVisiblePage(currentVisiblePage + 1)}>{tr('next')}</button>
+              <button style={btnGhost} disabled={loadingList || currentVisiblePage >= visiblePageCount - 1}
+                onClick={() => void fetchTracks(lastQuery, currentVisiblePage + 1)}>{tr('next')}</button>
             </div>
           )}
         </AdminSection>

@@ -80,8 +80,16 @@ export async function registerArchiveCompletenessRoutes(app: FastifyInstance): P
     return { request: requestDto(task) };
   });
 
+  /**
+   * The archive screens are open to anyone who can read config, downloads or
+   * tracks (see /admin/archive), so the API accepts the same three grants
+   * instead of locking out track/downloads-only roles.
+   */
   async function requireAdmin(req: FastifyRequest) {
-    return requirePermission(req, 'config', 'read');
+    for (const module of ['config', 'downloads', 'tracks'] as const) {
+      if (await requirePermission(req, module, 'read')) return true;
+    }
+    return false;
   }
 
   /** Admin: archive gap report. */
@@ -139,10 +147,11 @@ export async function registerArchiveCompletenessRoutes(app: FastifyInstance): P
     const q = req.query as Record<string, string | undefined>;
     const limit = Math.max(1, Math.min(Number(q.limit) || 100, 500));
     const status = (q.status || '').toUpperCase();
-    const rows = await prisma.downloadTask.findMany({
-      where: { source: 'REQUEST', ...(status ? { status } : {}) },
-      orderBy: { createdAt: 'desc' }, take: limit,
-    });
-    return { requests: rows.map(requestDto) };
+    const where = { source: 'REQUEST', ...(status ? { status } : {}) } as const;
+    const [rows, total] = await Promise.all([
+      prisma.downloadTask.findMany({ where, orderBy: { createdAt: 'desc' }, take: limit }),
+      prisma.downloadTask.count({ where }),
+    ]);
+    return { requests: rows.map(requestDto), total };
   });
 }

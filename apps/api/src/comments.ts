@@ -165,6 +165,10 @@ export async function registerCommentRoutes(app: FastifyInstance) {
     const user = cached !== undefined ? cached : await userFromRequest(req);
     if (!user) return reply.code(401).send({ error: 'وارد حساب نشده‌ای.' });
     if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'این کلید به دسترسی personal:write نیاز دارد.' });
+    if (user.mutedUntil && user.mutedUntil.getTime() > Date.now()) {
+      const until = user.mutedUntil.toISOString().slice(0, 10);
+      return reply.code(403).send({ error: `ارسال نظر برای تو تا ${until} غیرفعال است.`, muted: true });
+    }
     const { id } = req.params as { id: string };
     const track = await prisma.track.findUnique({ where: { id }, select: { id: true, duration: true } });
     if (!track) return reply.code(404).send({ error: 'ترک پیدا نشد.' });
@@ -195,7 +199,7 @@ export async function registerCommentRoutes(app: FastifyInstance) {
     if (comment.userId === user.id) {
       if (!hasPersonalWrite(user)) return reply.code(403).send({ error: 'این کلید به دسترسی personal:write نیاز دارد.' });
     } else {
-      const moderator = await requirePermission(req, 'tracks', 'write');
+      const moderator = await requirePermission(req, 'moderation', 'write');
       if (!moderator) return reply.code(403).send({ error: 'فقط کامنت خودت را می‌توانی حذف کنی.' });
     }
     await prisma.trackComment.delete({ where: { id: commentId } });

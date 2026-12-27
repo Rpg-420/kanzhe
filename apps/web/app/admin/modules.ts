@@ -63,7 +63,8 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       // the API gates the whole module with `tracks:write`.
       { id: 'rules', labelKey: 'rulePlaylistsTitle', href: '/admin/rules', module: 'tracks', write: true },
       { id: 'podcasts', labelKey: 'adminNavPodcasts', href: '/admin/podcasts', module: 'ingest' },
-      { id: 'comments', labelKey: 'adminNavComments', href: '/admin/comments', module: 'tracks' },
+      { id: 'playlists', labelKey: 'adminNavPlaylists', href: '/admin/playlists', module: 'tracks' },
+      { id: 'comments', labelKey: 'adminNavComments', href: '/admin/comments', module: 'moderation' },
       // Persian/Latin artist alias pairs (routes.ts artist search uses them).
       { id: 'aliases', labelKey: 'adminNavAliases', href: '/admin/aliases', module: 'tracks' },
     ],
@@ -82,7 +83,8 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     titleKey: 'adminNavCommunity',
     items: [
       { id: 'users', labelKey: 'adminNavUsers', href: '/admin/users', module: 'users' },
-      { id: 'rooms', labelKey: 'adminNavRooms', href: '/admin/rooms', module: 'users' },
+      { id: 'reports', labelKey: 'adminNavReports', href: '/admin/reports', module: 'moderation' },
+      { id: 'rooms', labelKey: 'adminNavRooms', href: '/admin/rooms', module: 'moderation' },
     ],
   },
   {

@@ -4,12 +4,13 @@
  * /admin/sources — the ingest sources and the recent-run ledger they report.
  * One read (`/admin/sources`) carries both halves, so it is the only fetch.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { crawlerRequest, LatestRequest } from '../request-state';
 import { useLocale } from '../../i18n';
 import { IconDisc, IconMegaphone, IconUsers } from '../../components/Icons';
 import { relativeTime } from '../../relative-time';
 import { useResource } from '../../use-resource';
+import { useConfirm } from '../../components/confirm-dialog';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
@@ -51,9 +52,17 @@ interface ExternalResultItem {
   source: 'JIOSAAVN' | 'DEEZER' | 'AUDIUS' | 'SPOTIFY' | 'ITUNES' | 'YOUTUBE' | 'YOUTUBE_MUSIC' | 'PERSIAN_SITES' | 'SOUNDCLOUD' | 'TELEGRAM';
 }
 
+function formatDuration(totalSeconds: number, num: (value: number) => string): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  const mm = Math.floor(seconds / 60);
+  const ss = seconds % 60;
+  return `${num(mm)}:${num(ss).padStart(2, '0')}`;
+}
+
 export default function SourcesPage() {
   const { t: tr, num, dateTime, locale, dir } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const allowed = canRead('sources');
   const res = useResource<{ sources?: SourceRow[]; recentJobs?: JobRow[] }>(allowed ? '/admin/sources' : null);
   /**
@@ -76,6 +85,9 @@ export default function SourcesPage() {
   const telegramSources = useResource<{
     sources?: Array<{ username: string; url: string; label: string; kind: 'channel' | 'group'; genre: string }>;
   }>(allowed ? '/discover/telegram-sources' : null);
+  const genresRes = useResource<{
+    genres?: Array<{ id: string; fa: string; en: string; pages: number; catalogCount: number; labels?: { fa: string; en: string; finglish: string } }>;
+  }>(allowed ? '/discover/genres' : null);
 
   const [externalQuery, setExternalQuery] = useState('');
   const [externalSource, setExternalSource] = useState<'JIOSAAVN' | 'DEEZER' | 'YOUTUBE_MUSIC' | 'SPOTIFY'>('YOUTUBE_MUSIC');
@@ -89,7 +101,7 @@ export default function SourcesPage() {
   const [crawlLang, setCrawlLang] = useState<'fa' | 'en' | 'finglish'>('fa');
   /** Which genre chip is selected — chips are labelled per language, so the id is the stable key. */
   const [selectedGenreId, setSelectedGenreId] = useState<string | null>(null);
-  const [genreCatalog, setGenreCatalog] = useState<Array<{ id: string; fa: string; en: string; pages: number; catalogCount: number; labels?: { fa: string; en: string; finglish: string } }>>([]);
+  const genreCatalog = genresRes.data?.genres ?? [];
   const [genrePlaylists, setGenrePlaylists] = useState<Array<{ id: string; title: string; owner: string; coverUrl?: string; trackCount?: number; source: string; importQuery: string; deepLink?: string }>>([]);
   const [playlistsBusy, setPlaylistsBusy] = useState(false);
   const [pagesInfo, setPagesInfo] = useState<{ page: number; totalPages: number } | null>(null);
@@ -104,13 +116,6 @@ export default function SourcesPage() {
   const [albumQuery, setAlbumQuery] = useState('');
   const [albumResults, setAlbumResults] = useState<Array<{ id: string; title: string; artist: string; trackCount?: number; source: string; coverUrl?: string }>>([]);
 
-  useEffect(() => {
-    if (!allowed) return;
-    void adminRequest<{ genres?: Array<{ id: string; fa: string; en: string; pages: number; catalogCount: number }> }>(
-      '/discover/genres',
-    ).then((out) => { if (out.ok && out.data?.genres) setGenreCatalog(out.data.genres); });
-  }, [allowed]);
-
   const sources = res.data?.sources ?? [];
   const jobs = res.data?.recentJobs ?? [];
   const healthRows = health.data?.sources ?? [];
@@ -118,12 +123,24 @@ export default function SourcesPage() {
   const healthData = streamHealth.data;
   const now = Date.now();
 
-  async function scanStreamHealth() {
+  function jobStatusLabel(status: string): string {
+    switch (status) {
+      case 'COMPLETED': return tr('adminJobStatusCompleted');
+      case 'FAILED': return tr('adminJobStatusFailed');
+      case 'RUNNING': return tr('adminJobStatusRunning');
+      case 'PENDING': return tr('adminJobStatusPending');
+      case 'QUEUED': return tr('adminJobStatusQueued');
+      default: return status;
+    }
+  }
+
+  async function scanStreamHealth(repair: boolean) {
+    if (repair && !(await confirm(tr('adminStreamScanRepairConfirm')))) return;
     setBusy('scan-health');
     setMsg('');
     const out = await adminRequest<{ scanned?: number; healthy?: number; dead?: number; repaired?: number }>(
       '/admin/stream-health/scan',
-      { method: 'POST', body: { limit: 30, autoRepair: true } },
+      { method: 'POST', body: { limit: 30, autoRepair: repair } },
     );
     setBusy('');
     if (out.ok && out.data) {
@@ -135,7 +152,7 @@ export default function SourcesPage() {
       streamHealth.retry();
       res.retry();
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
@@ -151,7 +168,7 @@ export default function SourcesPage() {
     if (out.ok && out.data?.items) {
       setExternalResults(out.data.items);
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
@@ -164,7 +181,7 @@ export default function SourcesPage() {
     );
     setPlaylistsBusy(false);
     if (out.ok && out.data?.playlists) setGenrePlaylists(out.data.playlists);
-    else setMsg(out.error ?? tr('error'));
+    else setMsg(out.error ?? tr('error'), 'error');
   }
 
   function toggleSourceFilter(key: string) {
@@ -212,7 +229,7 @@ export default function SourcesPage() {
       );
     } else {
       const errText = out.error ?? tr('error');
-      setMsg(errText);
+      setMsg(errText, 'error');
       setCrawlerNotice(tr('adminScanError', { error: errText }));
     }
   }
@@ -242,7 +259,7 @@ export default function SourcesPage() {
       res.retry();
     } else {
       const errText = out.error ?? tr('error');
-      setMsg(errText);
+      setMsg(errText, 'error');
       setCrawlerNotice(tr('adminErrorPrefix', { error: errText }));
     }
   }
@@ -257,7 +274,7 @@ export default function SourcesPage() {
     );
     setBusy('');
     if (out.ok && out.data?.albums) setAlbumResults(out.data.albums);
-    else setMsg(out.error ?? tr('error'));
+    else setMsg(out.error ?? tr('error'), 'error');
   }
 
   async function importAlbumOnline(id: string, source: string) {
@@ -269,7 +286,7 @@ export default function SourcesPage() {
     );
     setBusy('');
     if (out.ok && out.data) setMsg(tr('adminAlbumImported', { album: out.data.albumTitle ?? '', n: num(out.data.imported ?? 0) }));
-    else setMsg(out.error ?? tr('error'));
+    else setMsg(out.error ?? tr('error'), 'error');
   }
 
   async function refreshSmartPlaylistsWeb() {
@@ -277,7 +294,7 @@ export default function SourcesPage() {
     setMsg('');
     const out = await adminRequest<{ generated?: number }>('/admin/playlists/auto-smart', { method: 'POST' });
     setBusy('');
-    setMsg(out.ok ? tr('adminAutoPlaylistsUpdated', { n: num(out.data?.generated ?? 0) }) : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('adminAutoPlaylistsUpdated', { n: num(out.data?.generated ?? 0) }) : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
   }
 
   async function backfillLyricsWeb() {
@@ -285,7 +302,7 @@ export default function SourcesPage() {
     setMsg('');
     const out = await adminRequest<{ scanned?: number; updated?: number }>('/admin/lyrics/backfill', { method: 'POST', body: { limit: 25 } });
     setBusy('');
-    setMsg(out.ok ? tr('adminLyricsBackfilled', { updated: num(out.data?.updated ?? 0), scanned: num(out.data?.scanned ?? 0) }) : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('adminLyricsBackfilled', { updated: num(out.data?.updated ?? 0), scanned: num(out.data?.scanned ?? 0) }) : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
   }
 
   async function importTrack(item: ExternalResultItem) {
@@ -306,7 +323,7 @@ export default function SourcesPage() {
       streamHealth.retry();
       res.retry();
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
@@ -317,7 +334,7 @@ export default function SourcesPage() {
     setBusy('');
     setMsg(out.ok
       ? tr('msgSourceRun', { key, saved: num(out.data?.saved ?? 0), seen: num(out.data?.seen ?? 0) })
-      : (out.error ?? tr('error')));
+      : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
@@ -357,6 +374,7 @@ export default function SourcesPage() {
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       <ResourceMessage status={breakers.status} error={breakers.error} retry={breakers.retry} />
+      {dialog}
       {res.data !== null && (
         <>
           <AdminSection title={tr('sourcesTitle')}>
@@ -442,7 +460,7 @@ export default function SourcesPage() {
                 {jobs.map((j) => (
                   <tr key={j.id}>
                     <td style={{ ...td, direction: 'ltr' }}>{j.source}</td>
-                    <td style={{ ...td, color: j.status === 'COMPLETED' ? 'var(--accent)' : j.status === 'FAILED' ? 'var(--danger-fg)' : 'inherit' }}>{j.status}</td>
+                    <td style={{ ...td, color: j.status === 'COMPLETED' ? 'var(--accent)' : j.status === 'FAILED' ? 'var(--danger-fg)' : 'inherit' }}>{jobStatusLabel(j.status)}</td>
                     <td style={td}>{num(j.itemsCount)}</td>
                     <td style={td}>{j.message ?? tr('dash')}</td>
                     <td style={td}>{dateTime(j.createdAt)}</td>
@@ -486,7 +504,7 @@ export default function SourcesPage() {
                               fontSize: 11,
                               color: s.lastStatus === 'FAILED' ? 'var(--danger-fg)' : 'var(--accent)',
                             }}>
-                              · {s.lastStatus}
+                              · {jobStatusLabel(s.lastStatus)}
                             </span>
                           )}
                         </td>
@@ -527,13 +545,22 @@ export default function SourcesPage() {
                     </div>
                   </div>
                   {canWrite('sources') && (
-                    <button
-                      style={btn}
-                      disabled={busy === 'scan-health'}
-                      onClick={() => void scanStreamHealth()}
-                    >
-                      {busy === 'scan-health' ? tr('loading') : tr('streamHealthScan')}
-                    </button>
+                    <div className="adm-inline" style={{ gap: 8 }}>
+                      <button
+                        style={btnGhost}
+                        disabled={busy === 'scan-health'}
+                        onClick={() => void scanStreamHealth(false)}
+                      >
+                        {busy === 'scan-health' ? tr('loading') : tr('adminStreamScanOnly')}
+                      </button>
+                      <button
+                        style={btn}
+                        disabled={busy === 'scan-health'}
+                        onClick={() => void scanStreamHealth(true)}
+                      >
+                        {busy === 'scan-health' ? tr('loading') : tr('adminStreamScanRepair')}
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -615,6 +642,7 @@ export default function SourcesPage() {
               <input
                 style={input}
                 type="text"
+                name="externalQuery"
                 aria-label={tr('externalSearchPlaceholder')}
                 placeholder={tr('externalSearchPlaceholder')}
                 value={externalQuery}
@@ -622,13 +650,14 @@ export default function SourcesPage() {
               />
               <select
                 className="adm-select"
+                name="externalSource"
                 aria-label={tr('colSource')}
                 value={externalSource}
                 onChange={(e) => setExternalSource(e.target.value as 'JIOSAAVN' | 'DEEZER' | 'YOUTUBE_MUSIC' | 'SPOTIFY')}
                 style={{ ...input, flex: '0 1 220px' }}
               >
                 <option value="YOUTUBE_MUSIC">YouTube Music</option>
-                <option value="SPOTIFY">Spotify (Metadata + Full Audio)</option>
+                <option value="SPOTIFY">{tr('adminCrawlSourceSpotifyFull')}</option>
                 <option value="JIOSAAVN">JioSaavn (320kbps)</option>
                 <option value="DEEZER">Deezer</option>
               </select>
@@ -657,7 +686,7 @@ export default function SourcesPage() {
                       <div style={{ ...muted, fontSize: 13 }}>
                         {item.artist}
                         <span className="adm-mono" dir="ltr" style={{ marginInlineStart: 6 }}>
-                          {item.bitrate ? `${item.bitrate}kbps · ` : ''}{item.source}
+                          {item.bitrate ? `${num(item.bitrate)}kbps · ` : ''}{item.source}
                         </span>
                       </div>
                     </div>
@@ -690,7 +719,7 @@ export default function SourcesPage() {
                   [
                     { key: 'artist', label: tr('adminCrawlModeArtist') },
                     { key: 'genre', label: tr('adminCrawlModeGenre') },
-                    { key: 'channel', label: 'YouTube / YouTube Music' },
+                    { key: 'channel', label: tr('adminCrawlModeChannel') },
                     { key: 'spotify', label: tr('adminCrawlModeSpotify') },
                     { key: 'telegram', label: tr('adminCrawlModeTelegram') },
                   ] as const
@@ -714,10 +743,10 @@ export default function SourcesPage() {
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
                   <span style={muted}>{tr('adminScanSources')}</span>
                   {[
-                    { key: 'youtube_music', label: 'YouTube Music' },
-                    { key: 'spotify', label: 'Spotify' },
-                    { key: 'audius', label: 'Audius' },
-                    { key: 'jiosaavn', label: 'JioSaavn' },
+                    { key: 'youtube_music', label: tr('adminCrawlSourceYoutube') },
+                    { key: 'spotify', label: tr('adminCrawlSourceSpotify') },
+                    { key: 'audius', label: tr('adminCrawlSourceAudius') },
+                    { key: 'jiosaavn', label: tr('adminCrawlSourceJiosaavn') },
                     { key: 'persian', label: tr('adminCrawlSourcePersian') },
                     { key: 'telegram', label: tr('adminCrawlSourceTelegram') },
                   ].map((s) => (
@@ -743,8 +772,8 @@ export default function SourcesPage() {
                   <div role="tablist" aria-label={tr('adminSearchLangA11y')} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {([
                       { id: 'fa' as const, label: tr('adminLangFa'), hint: tr('adminLangFaHint') },
-                      { id: 'en' as const, label: 'English', hint: 'English titles' },
-                      { id: 'finglish' as const, label: tr('adminLangFinglish'), hint: 'pop farsi, ahang shad…' },
+                      { id: 'en' as const, label: tr('adminLangEn'), hint: tr('adminLangEnHint') },
+                      { id: 'finglish' as const, label: tr('adminLangFinglish'), hint: tr('adminLangFinglishHint') },
                     ]).map((l) => (
                       <button
                         key={l.id}
@@ -779,6 +808,7 @@ export default function SourcesPage() {
                       </button>
                     ))}
                   </div>
+                  <ResourceMessage status={genresRes.status} error={genresRes.error} retry={genresRes.retry} />
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {(genreCatalog.length > 0
                       ? genreCatalog
@@ -896,6 +926,13 @@ export default function SourcesPage() {
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                     {tr('adminTelegramReadyHint')}
                   </div>
+                  <ResourceMessage status={telegramSources.status} error={telegramSources.error} retry={telegramSources.retry} />
+                  {telegramSources.status === 'loading' && telegramSources.data === null && (
+                    <div className="adm-skeleton" style={{ height: 40, borderRadius: 10 }} />
+                  )}
+                  {telegramSources.data !== null && (telegramSources.data.sources ?? []).length === 0 && (
+                    <p style={{ ...muted, margin: 0 }}>{tr('adminTelegramSourcesEmpty')}</p>
+                  )}
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {(telegramSources.data?.sources ?? []).map((tg) => (
                       <button
@@ -920,6 +957,8 @@ export default function SourcesPage() {
               {/* Main Scan & Preview Form */}
               <form onSubmit={(e) => void runPreviewCrawler(e)} style={{ display: 'flex', gap: 8 }}>
                 <input
+                  name="crawlQuery"
+                  aria-label={tr('adminCrawlerConsoleTitle')}
                   style={input}
                   type="text"
                   placeholder={
@@ -1043,7 +1082,7 @@ export default function SourcesPage() {
                               <div style={{ ...muted, fontSize: 12 }}>
                                 {alb.artist}
                                 {alb.trackCount ? ` · ${tr('albumsTrackCount', { n: num(alb.trackCount) })}` : ''}
-                                {alb.year ? ` · ${alb.year}` : ''}
+                                {alb.year ? ` · ${Number.isFinite(Number(alb.year)) ? num(Number(alb.year)) : alb.year}` : ''}
                                 {` · ${alb.source}`}
                               </div>
                             </div>
@@ -1094,7 +1133,7 @@ export default function SourcesPage() {
                               <div style={{ ...muted, fontSize: 12 }}>
                                 {trk.artist}
                                 {trk.album ? ` · ${trk.album}` : ''}
-                                {trk.duration ? ` · ${Math.floor(trk.duration / 60)}:${String(trk.duration % 60).padStart(2, '0')}` : ''}
+                                {Number(trk.duration) > 0 ? ` · ${formatDuration(Number(trk.duration), num)}` : ''}
                                 {` · ${trk.source}`}
                               </div>
                             </div>
@@ -1111,6 +1150,8 @@ export default function SourcesPage() {
 
               <form onSubmit={(e) => void searchAlbumsOnline(e)} style={{ display: 'flex', gap: 8 }}>
                 <input
+                  name="albumQuery"
+                  aria-label={tr('adminSearchAlbumsPlaceholder')}
                   style={input}
                   type="text"
                   placeholder={tr('adminSearchAlbumsPlaceholder')}

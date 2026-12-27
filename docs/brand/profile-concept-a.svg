@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  
+  <defs>
+    <linearGradient id="t" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f0335a"/>
+      <stop offset="0.55" stop-color="#e11d48"/>
+      <stop offset="1" stop-color="#7c1028"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.44" r="0.62">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#t)"/>
+  <rect width="1024" height="1024" fill="url(#glow)"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round">
+    <path d="M700 190a150 150 0 0 1 120 60" stroke-opacity="0.55" stroke-width="16"/>
+    <path d="M760 120a235 235 0 0 1 170 90" stroke-opacity="0.35" stroke-width="16"/>
+    <path d="M820 55a325 325 0 0 1 215 120" stroke-opacity="0.18" stroke-width="16"/>
+    <path d="M330 640a150 150 0 0 0-90-115" stroke-opacity="0.4" stroke-width="16"/>
+    <path d="M270 705a240 240 0 0 0-130-160" stroke-opacity="0.2" stroke-width="16"/>
+  </g>
+  <path d="M210 224 L217.28 242.72 L236 250 L217.28 257.28 L210 276 L202.72 257.28 L184 250 L202.72 242.72 Z" fill="#ffffff" opacity="0.85"/><path d="M820 740 L825.6 754.4 L840 760 L825.6 765.6 L820 780 L814.4 765.6 L800 760 L814.4 754.4 Z" fill="#ffffff" opacity="0.7"/><path d="M735 286 L738.92 296.08 L749 300 L738.92 303.92 L735 314 L731.08 303.92 L721 300 L731.08 296.08 Z" fill="#ffffff" opacity="0.6"/><path d="M300 804 L304.48 815.52 L316 820 L304.48 824.48 L300 836 L295.52 824.48 L284 820 L295.52 815.52 Z" fill="#ffffff" opacity="0.55"/>
+  
+  <g transform="translate(512 470) scale(30) translate(-12 -12)" fill="none" stroke="#ffffff" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" color="#ffffff">
+    <path d="M5 17.5a8.5 8.5 0 1 1 14 0" />
+    <path d="M8.5 14.5v-5M12 17V7M15.5 14.5v-4" />
+    <circle cx="12" cy="19.5" r="1.2" fill="currentColor" stroke="none" />
+  </g>
+  <rect x="201" y="897" width="34" height="70" rx="17" fill="#ffffff" opacity="0.22"/><rect x="285" y="872" width="34" height="120" rx="17" fill="#ffffff" opacity="0.28"/><rect x="369" y="842" width="34" height="180" rx="17" fill="#ffffff" opacity="0.33999999999999997"/><rect x="453" y="887" width="34" height="90" rx="17" fill="#ffffff" opacity="0.4"/><rect x="537" y="857" width="34" height="150" rx="17" fill="#ffffff" opacity="0.45999999999999996"/><rect x="621" y="827" width="34" height="210" rx="17" fill="#ffffff" opacity="0.52"/><rect x="705" y="867" width="34" height="130" rx="17" fill="#ffffff" opacity="0.58"/><rect x="789" y="892" width="34" height="80" rx="17" fill="#ffffff" opacity="0.64"/>
+</svg>

@@ -17,6 +17,7 @@ import { useLocale } from '../../i18n';
 import { usePlayer, usePlayerPosition, type PlayerTrack } from '../../player';
 import { relativeTime } from '../../relative-time';
 import { ResourceMessage } from '../../resource-state';
+import { ReportButton } from '../../components/ReportButton';
 import { useResource } from '../../use-resource';
 import { storageGet } from '../../storage';
 import { IconClose } from '../../components/Icons';
@@ -308,18 +309,21 @@ export function TrackComments({ track }: { track: PlayerTrack }) {
                     {when ? <>{' · '}<span title={dateTime(comment.createdAt)}>{when}</span></> : null}
                   </p>
                 </div>
-                {canDelete(comment) && (
-                  <button
-                    type="button"
-                    style={deleteBtn}
-                    aria-label={tr('commentsDelete')}
-                    title={tr('commentsDelete')}
-                    disabled={deleting === comment.id}
-                    onClick={() => void remove(comment)}
-                  >
-                    <IconClose size={14} />
-                  </button>
-                )}
+                <span style={{ display: 'flex', alignItems: 'flex-start', gap: 6, flex: 'none' }}>
+                  <ReportButton targetType="comment" targetId={comment.id} />
+                  {canDelete(comment) && (
+                    <button
+                      type="button"
+                      style={deleteBtn}
+                      aria-label={tr('commentsDelete')}
+                      title={tr('commentsDelete')}
+                      disabled={deleting === comment.id}
+                      onClick={() => void remove(comment)}
+                    >
+                      <IconClose size={14} />
+                    </button>
+                  )}
+                </span>
               </li>
             );
           })}

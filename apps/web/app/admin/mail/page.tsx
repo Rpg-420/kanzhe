@@ -11,12 +11,14 @@
  */
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useConfirm } from '../../components/confirm-dialog';
+import { IconCheck, IconClose, IconStar } from '../../components/Icons';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
-import { AdminGate, AdminSection, btn, btnGhost, input, muted, statCard, statValue, statGrid } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, btn, btnGhost, input, muted, statCard, statValue, statGrid } from '../admin-ui';
 
 interface Overview {
   mailbox: { address: string; total: number; unseen: number; configured: boolean; error: string | null };
@@ -72,6 +74,7 @@ interface TemplateRow {
   bodyText: string;
   bodyHtml: string;
   defaultSubject: string;
+  sampleVars?: string[];
 }
 
 interface HealthCheck {
@@ -87,31 +90,10 @@ interface HealthData {
   smtp: { host: string; port: number; user: string; configured: boolean };
 }
 
-const STATUS_FA: Record<string, string> = {
-  open: 'باز',
-  pending: 'در جریان',
-  closed: 'بسته',
-  spam: 'اسپم',
-};
-
-const FOLDERS = [
-  { path: 'INBOX', label: 'صندوق ورودی' },
-  { path: 'Sent', label: 'ارسال‌شده' },
-  { path: 'Trash', label: 'سطل زباله' },
-];
-
-function fmtDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
-  } catch {
-    return iso;
-  }
-}
-
-function fmtSize(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+interface FolderRow {
+  path: string;
+  name: string;
+  specialUse: string | null;
 }
 
 function readFileBase64(file: File): Promise<string> {
@@ -124,10 +106,12 @@ function readFileBase64(file: File): Promise<string> {
 }
 
 type Tab = 'inbox' | 'compose' | 'templates' | 'health';
+type Tone = 'ok' | 'error';
 
 export default function AdminMailPage() {
-  const { t: tr } = useLocale();
+  const { t: tr, num, dateTime } = useLocale();
   const { canRead, canWrite } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const allowed = canRead('config');
   const writable = canWrite('config');
   const [tab, setTab] = useState<Tab>('inbox');
@@ -141,11 +125,63 @@ export default function AdminMailPage() {
   const [uid, setUid] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [feedbackTone, setFeedbackTone] = useState<Tone>('ok');
+
+  function notify(text: string, tone: Tone = 'ok') {
+    setFeedback(text);
+    setFeedbackTone(tone);
+  }
+
+  const foldersRes = useResource<{ folders?: FolderRow[] }>(allowed && tab === 'inbox' ? '/admin/mail/folders' : null);
+  const folderOptions = (() => {
+    const apiFolders = foldersRes.data?.folders ?? [];
+    if (apiFolders.length > 0) {
+      return apiFolders.map((f) => {
+        const su = (f.specialUse ?? '').toLowerCase();
+        const label = su === '\\inbox' || f.path.toUpperCase() === 'INBOX' ? tr('mailFolderInbox')
+          : su === '\\sent' ? tr('mailFolderSent')
+          : su === '\\trash' ? tr('mailFolderTrash')
+          : su === '\\drafts' ? tr('mailFolderDrafts')
+          : su === '\\junk' ? tr('mailFolderSpam')
+          : su === '\\archive' ? tr('mailFolderArchive')
+          : f.name || f.path;
+        return { path: f.path, label };
+      });
+    }
+    return [
+      { path: 'INBOX', label: tr('mailFolderInbox') },
+      { path: 'Sent', label: tr('mailFolderSent') },
+      { path: 'Trash', label: tr('mailFolderTrash') },
+    ];
+  })();
+
+  function statusLabel(status: string): string {
+    switch (status) {
+      case 'open': return tr('mailTicketOpen');
+      case 'pending': return tr('mailTicketPending');
+      case 'closed': return tr('mailTicketClosed');
+      case 'spam': return tr('mailTicketSpam');
+      default: return status;
+    }
+  }
+
+  function fmtSize(n: number): string {
+    if (n < 1024) return `${num(n)} B`;
+    if (n < 1024 * 1024) return `${num(Math.round(n / 1024))} KB`;
+    return `${num(Number((n / 1024 / 1024).toFixed(1)))} MB`;
+  }
 
   const list = useResource<{ folder: string; total: number; page: number; limit: number; items: MailItem[] }>(
     allowed && tab === 'inbox' ? `/admin/mail/messages?folder=${encodeURIComponent(folder)}&page=${page}&search=${encodeURIComponent(searchApplied)}` : null
   );
   const detail = useResource<MessageDetail>(allowed && tab === 'inbox' && uid !== null ? `/admin/mail/message?folder=${encodeURIComponent(folder)}&uid=${uid}` : null);
+  // A delete or a narrowed search can leave `page` past the last page: clamp it
+  // so the list never sits empty with the pagination controls gone.
+  useEffect(() => {
+    if (!list.data || list.data.limit <= 0) return;
+    const maxPage = Math.max(0, Math.ceil(list.data.total / list.data.limit) - 1);
+    if (page > maxPage) setPage(maxPage);
+  }, [list.data, page]);
   const ticketKey = detail.data?.messageId ?? null;
   const ticketRes = useResource<{ ticket: Ticket | null }>(
     allowed && tab === 'inbox' && ticketKey ? `/admin/mail/ticket?messageId=${encodeURIComponent(ticketKey)}` : null
@@ -169,11 +205,15 @@ export default function AdminMailPage() {
 
   async function doAction(action: 'seen' | 'unseen' | 'flag' | 'unflag' | 'delete') {
     if (uid === null) return;
+    if (action === 'delete') {
+      const subject = detail.data?.subject ?? '';
+      if (!(await confirm(tr('mailDeleteConfirm', { subject })))) return;
+    }
     setBusy(true);
     const out = await adminRequest('/admin/mail/action', { method: 'POST', body: { folder, uid, action } });
     setBusy(false);
     if (!out.ok) {
-      setFeedback(out.error ?? tr('error'));
+      notify(out.error ?? tr('error'), 'error');
       return;
     }
     if (action === 'delete') setUid(null);
@@ -197,10 +237,10 @@ export default function AdminMailPage() {
     });
     setBusy(false);
     if (!out.ok) {
-      setFeedback(out.error ?? tr('error'));
+      notify(out.error ?? tr('error'), 'error');
       return;
     }
-    setFeedback('وضعیت تیکت ذخیره شد.');
+    notify(tr('mailTicketSaved'), 'ok');
     ticketRes.retry();
     list.retry();
   }
@@ -220,7 +260,7 @@ export default function AdminMailPage() {
     });
     setNoteBusy(false);
     if (!out.ok) {
-      setFeedback(out.error ?? tr('error'));
+      notify(out.error ?? tr('error'), 'error');
       return;
     }
     setTNote('');
@@ -231,7 +271,7 @@ export default function AdminMailPage() {
     if (!newCannedTitle.trim() || !newCannedBody.trim()) return;
     const out = await adminRequest('/admin/mail/canned', { method: 'POST', body: { title: newCannedTitle.trim(), body: newCannedBody } });
     if (!out.ok) {
-      setFeedback(out.error ?? tr('error'));
+      notify(out.error ?? tr('error'), 'error');
       return;
     }
     setNewCannedTitle('');
@@ -239,8 +279,13 @@ export default function AdminMailPage() {
     canned.retry();
   }
 
-  async function removeCanned(id: string) {
-    await adminRequest(`/admin/mail/canned/${id}`, { method: 'DELETE' });
+  async function removeCanned(id: string, title: string) {
+    if (!(await confirm(tr('mailCannedRemoveConfirm', { title })))) return;
+    const out = await adminRequest(`/admin/mail/canned/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!out.ok) {
+      notify(out.error ?? tr('error'), 'error');
+      return;
+    }
     canned.retry();
   }
 
@@ -258,10 +303,12 @@ export default function AdminMailPage() {
   function startReply() {
     if (!detail.data) return;
     const d = detail.data;
-    setCFrom('support@kanzhe.ir');
+    // Reply from whichever allowed sender actually received the message.
+    const recipient = senders.find((s) => (d.to ?? '').toLowerCase().includes(s.toLowerCase()));
+    setCFrom(recipient ?? senders[0] ?? 'support@kanzhe.ir');
     setCTo(d.from.address);
     setCSubject(d.subject.toLowerCase().startsWith('re:') ? d.subject : `Re: ${d.subject}`);
-    setCText(d.text ? `\n\n--- پیام اصلی ---\n${d.text.slice(0, 800)}` : '');
+    setCText(d.text ? `\n\n--- ${tr('mailOriginalMessage')} ---\n${d.text.slice(0, 800)}` : '');
     setCInReplyTo(d.messageId ?? '');
     setCReferences([d.references, d.messageId].filter(Boolean).join(' ').trim());
     setAttachments([]);
@@ -273,7 +320,7 @@ export default function AdminMailPage() {
     const next = [...attachments];
     for (const f of Array.from(files).slice(0, 5)) {
       if (next.reduce((s, a) => s + a.size, 0) + f.size > 10 * 1024 * 1024) {
-        setFeedback('حجم پیوست‌ها بیش از ۱۰ مگابایت می‌شود.');
+        notify(tr('mailPickSizeError'), 'error');
         break;
       }
       const b64 = await readFileBase64(f);
@@ -284,7 +331,7 @@ export default function AdminMailPage() {
 
   async function sendCompose() {
     if (!cTo.trim() || !cSubject.trim() || !cText.trim()) {
-      setFeedback('گیرنده، موضوع و متن لازم است.');
+      notify(tr('mailRequiredError'), 'error');
       return;
     }
     setSending(true);
@@ -303,7 +350,7 @@ export default function AdminMailPage() {
     });
     setSending(false);
     if (out.ok) {
-      setFeedback(`ایمیل ارسال شد. (${out.data?.messageId ?? ''})`);
+      notify(tr('mailSent', { id: out.data?.messageId ?? '' }), 'ok');
       setCTo('');
       setCSubject('');
       setCText('');
@@ -311,7 +358,7 @@ export default function AdminMailPage() {
       setCReferences('');
       setAttachments([]);
     } else {
-      setFeedback(out.error ?? tr('error'));
+      notify(out.error ?? tr('error'), 'error');
     }
   }
 
@@ -323,7 +370,13 @@ export default function AdminMailPage() {
   const [tplHtml, setTplHtml] = useState('');
   const [tplLoadedKey, setTplLoadedKey] = useState('');
   const [tplFeedback, setTplFeedback] = useState('');
+  const [tplTone, setTplTone] = useState<Tone>('ok');
   const [tplTestTo, setTplTestTo] = useState('');
+
+  function tplNotify(text: string, tone: Tone) {
+    setTplFeedback(text);
+    setTplTone(tone);
+  }
 
   useEffect(() => {
     const row = templates.data?.templates.find((t) => t.key === tKey);
@@ -337,28 +390,29 @@ export default function AdminMailPage() {
 
   async function saveTemplate() {
     setTplFeedback('');
-    const out = await adminRequest(`/admin/mail/templates/${tKey}`, { method: 'PUT', body: { subject: tplSubject, bodyText: tplText, bodyHtml: tplHtml } });
+    const out = await adminRequest(`/admin/mail/templates/${encodeURIComponent(tKey)}`, { method: 'PUT', body: { subject: tplSubject, bodyText: tplText, bodyHtml: tplHtml } });
     if (out.ok) {
-      setTplFeedback('قالب ذخیره شد.');
+      tplNotify(tr('mailTemplateSaved'), 'ok');
       templates.retry();
-    } else setTplFeedback(out.error ?? tr('error'));
+    } else tplNotify(out.error ?? tr('error'), 'error');
   }
 
   async function resetTemplate() {
+    if (!(await confirm(tr('mailTemplateResetConfirm', { key: tKey })))) return;
     setTplFeedback('');
-    const out = await adminRequest(`/admin/mail/templates/${tKey}`, { method: 'DELETE' });
+    const out = await adminRequest(`/admin/mail/templates/${encodeURIComponent(tKey)}`, { method: 'DELETE' });
     if (out.ok) {
       setTplLoadedKey('');
-      setTplFeedback('قالب به حالت پیش‌فرض برگشت؛ برای دیدن متن دوباره بارگذاری کنید.');
+      tplNotify(tr('mailTemplateResetDone'), 'ok');
       templates.retry();
-    } else setTplFeedback(out.error ?? tr('error'));
+    } else tplNotify(out.error ?? tr('error'), 'error');
   }
 
   async function testTemplate() {
     setTplFeedback('');
-    const out = await adminRequest<{ ok?: boolean; to?: string }>(`/admin/mail/templates/${tKey}/test`, { method: 'POST', body: { to: tplTestTo.trim() || undefined } });
-    if (out.ok) setTplFeedback(`ایمیل تست به ${out.data?.to ?? tplTestTo} ارسال شد.`);
-    else setTplFeedback(out.error ?? tr('error'));
+    const out = await adminRequest<{ ok?: boolean; to?: string }>(`/admin/mail/templates/${encodeURIComponent(tKey)}/test`, { method: 'POST', body: { to: tplTestTo.trim() || undefined } });
+    if (out.ok) tplNotify(tr('mailTemplateTestSent', { to: out.data?.to ?? tplTestTo }), 'ok');
+    else tplNotify(out.error ?? tr('error'), 'error');
   }
 
   // ---- health --------------------------------------------------------------
@@ -368,6 +422,12 @@ export default function AdminMailPage() {
   );
   const [healthBusy, setHealthBusy] = useState('');
   const [healthFeedback, setHealthFeedback] = useState('');
+  const [healthTone, setHealthTone] = useState<Tone>('ok');
+
+  function healthNotify(text: string, tone: Tone) {
+    setHealthFeedback(text);
+    setHealthTone(tone);
+  }
 
   async function scanBounces() {
     setHealthBusy('scan');
@@ -376,35 +436,41 @@ export default function AdminMailPage() {
     setHealthBusy('');
     if (out.ok) {
       const n = out.data?.suppressed?.length ?? 0;
-      setHealthFeedback(`بررسی شد: ${out.data?.scanned ?? 0} نامه‌ی برگشتی، ${n} آدرس در فهرست مسدود/لغوشده ثبت شد.`);
+      healthNotify(tr('mailBounceDone', { scanned: num(out.data?.scanned ?? 0), suppressed: num(n) }), 'ok');
       health.retry();
       suppression.retry();
-    } else setHealthFeedback(out.error ?? tr('error'));
+    } else healthNotify(out.error ?? tr('error'), 'error');
   }
 
   async function removeSuppression(email: string) {
-    await adminRequest('/admin/mail/suppression', { method: 'DELETE', body: { email } });
+    if (!(await confirm(tr('mailSuppressionRemoveConfirm', { email })))) return;
+    const out = await adminRequest('/admin/mail/suppression', { method: 'DELETE', body: { email } });
+    if (!out.ok) {
+      healthNotify(out.error ?? tr('error'), 'error');
+      return;
+    }
     suppression.retry();
     health.retry();
   }
 
+  const tabs: Array<[Tab, string]> = [
+    ['inbox', tr('mailTabInbox')],
+    ['compose', tr('mailTabCompose')],
+    ['templates', tr('mailTabTemplates')],
+    ['health', tr('mailTabHealth')],
+  ];
+
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-        {(
-          [
-            ['inbox', 'صندوق ورودی'],
-            ['compose', 'نوشتن ایمیل'],
-            ['templates', 'قالب‌های ایمیل'],
-            ['health', 'سلامت ایمیل'],
-          ] as Array<[Tab, string]>
-        ).map(([id, label]) => (
+        {tabs.map(([id, label]) => (
           <button key={id} type="button" onClick={() => { setTab(id); setFeedback(''); }} style={tab === id ? btn : btnGhost}>
             {label}
           </button>
         ))}
         <Link href="/admin/campaigns" style={{ ...btnGhost, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
-          کمپین‌های گروهی ←
+          {tr('mailCampaignsLink')} ←
         </Link>
       </div>
 
@@ -412,90 +478,99 @@ export default function AdminMailPage() {
       {overview.data && (
         <div style={{ ...statGrid, marginBottom: 16 }}>
           <div style={statCard}>
-            <div style={muted}>صندوق {overview.data.mailbox.address}</div>
-            <div style={statValue}>{overview.data.mailbox.unseen}</div>
-            <div style={muted}>خوانده‌نشده از {overview.data.mailbox.total}</div>
+            <div style={muted}>{tr('mailStatMailbox', { address: overview.data.mailbox.address })}</div>
+            <div style={statValue}>{num(overview.data.mailbox.unseen)}</div>
+            <div style={muted}>{tr('mailStatUnseenOf', { total: num(overview.data.mailbox.total) })}</div>
           </div>
           <div style={statCard}>
-            <div style={muted}>کاربران با ایمیل</div>
-            <div style={statValue}>{overview.data.audience.users}</div>
-            <div style={muted}>{overview.data.audience.verified} تاییدشده</div>
+            <div style={muted}>{tr('mailStatAudience')}</div>
+            <div style={statValue}>{num(overview.data.audience.users)}</div>
+            <div style={muted}>{tr('mailStatVerified', { n: num(overview.data.audience.verified) })}</div>
           </div>
           <div style={statCard}>
-            <div style={muted}>لغو عضویت / مسدود</div>
-            <div style={statValue}>{overview.data.audience.optOut}</div>
+            <div style={muted}>{tr('mailStatOptOut')}</div>
+            <div style={statValue}>{num(overview.data.audience.optOut)}</div>
           </div>
           <div style={statCard}>
-            <div style={muted}>کمپین‌ها</div>
-            <div style={statValue}>{overview.data.campaigns.total}</div>
-            <div style={muted}>{(overview.data.campaigns.byStatus.sending ?? 0) > 0 ? 'یکی در حال ارسال' : 'همه بی‌کار'}</div>
+            <div style={muted}>{tr('mailStatCampaigns')}</div>
+            <div style={statValue}>{num(overview.data.campaigns.total)}</div>
+            <div style={muted}>{(overview.data.campaigns.byStatus.sending ?? 0) > 0 ? tr('mailStatSending') : tr('mailStatIdle')}</div>
           </div>
         </div>
       )}
-      {overview.data?.mailbox.error && <p style={{ ...muted, color: 'var(--danger-fg, #9b2c1c)' }}>IMAP: {overview.data.mailbox.error}</p>}
+      {overview.data?.mailbox.error && (
+        <p role="alert" style={{ ...muted, color: 'var(--danger-fg)' }}>{tr('mailImapError', { error: overview.data.mailbox.error })}</p>
+      )}
 
       {tab === 'inbox' && (
-        <AdminSection title="صندوق نامه">
+        <AdminSection title={tr('mailInboxTitle')}>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
-            {FOLDERS.map((f) => (
+            {folderOptions.map((f) => (
               <button key={f.path} type="button" style={folder === f.path ? btn : btnGhost} onClick={() => { setFolder(f.path); setUid(null); setPage(0); }}>
                 {f.label}
               </button>
             ))}
             <input
               type="search"
+              name="mailSearch"
               style={{ ...input, maxWidth: 220 }}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') { setSearchApplied(search.trim()); setPage(0); setUid(null); } }}
-              placeholder="جستجو در نامه‌ها…"
-              aria-label="جستجوی ایمیل"
+              placeholder={tr('mailSearchPlaceholder')}
+              aria-label={tr('mailSearchLabel')}
             />
-            <button type="button" style={btnGhost} onClick={() => { setSearchApplied(search.trim()); setPage(0); list.retry(); }}>جستجو</button>
-            <button type="button" style={btnGhost} onClick={() => list.retry()}>به‌روزرسانی</button>
+            <button type="button" style={btnGhost} onClick={() => { setSearchApplied(search.trim()); setPage(0); list.retry(); }}>{tr('mailSearchAction')}</button>
+            <button type="button" style={btnGhost} onClick={() => list.retry()}>{tr('mailRefreshAction')}</button>
             <button type="button" style={btnGhost} onClick={() => { setShowCannedMgr((v) => !v); canned.retry(); }}>
-              پاسخ‌های آماده
+              {tr('mailCannedToggle')}
             </button>
           </div>
           {showCannedMgr && (
             <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 12, marginBottom: 12 }}>
-              <div style={{ ...muted, marginBottom: 6 }}>پاسخ‌های آماده (در تب «نوشتن ایمیل» قابل انتخاب‌اند)</div>
+              <div style={{ ...muted, marginBottom: 6 }}>{tr('mailCannedHint')}</div>
               <ResourceMessage status={canned.status} error={canned.error} retry={canned.retry} />
               {(canned.data?.replies ?? []).map((r) => (
                 <div key={r.id} style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', padding: '4px 0' }}>
                   <span style={{ fontSize: 13 }}>{r.title}</span>
-                  {writable && <button type="button" style={btnGhost} onClick={() => void removeCanned(r.id)}>حذف</button>}
+                  {writable && <button type="button" style={btnGhost} onClick={() => void removeCanned(r.id, r.title)}>{tr('deleteAction')}</button>}
                 </div>
               ))}
               {writable && (
                 <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
-                  <input style={input} placeholder="عنوان" value={newCannedTitle} onChange={(e) => setNewCannedTitle(e.target.value)} />
-                  <textarea style={{ ...input, minHeight: 70 }} placeholder="متن پاسخ" value={newCannedBody} onChange={(e) => setNewCannedBody(e.target.value)} />
-                  <button type="button" style={btn} onClick={() => void addCanned()}>افزودن پاسخ آماده</button>
+                  <input style={input} placeholder={tr('mailCannedTitlePlaceholder')} aria-label={tr('mailCannedTitlePlaceholder')} value={newCannedTitle} onChange={(e) => setNewCannedTitle(e.target.value)} />
+                  <textarea style={{ ...input, minHeight: 70 }} placeholder={tr('mailCannedBodyPlaceholder')} aria-label={tr('mailCannedBodyPlaceholder')} value={newCannedBody} onChange={(e) => setNewCannedBody(e.target.value)} />
+                  <button type="button" style={btn} onClick={() => void addCanned()}>{tr('mailCannedAdd')}</button>
                 </div>
               )}
             </div>
           )}
-          {feedback && <p style={{ ...muted, color: 'var(--accent)' }}>{feedback}</p>}
+          {feedback && (
+            <p role={feedbackTone === 'error' ? 'alert' : 'status'} style={{ ...muted, color: feedbackTone === 'error' ? 'var(--danger-fg)' : 'var(--accent-text)' }}>{feedback}</p>
+          )}
+          {foldersRes.status === 'error' && (
+            <ResourceMessage status={foldersRes.status} error={foldersRes.error} retry={foldersRes.retry} />
+          )}
+          <AdminLoading status={list.status} hasData={list.data !== null} />
           <ResourceMessage status={list.status} error={list.error} retry={list.retry} />
           {list.data && list.data.total > list.data.limit && (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-              <button type="button" style={btnGhost} disabled={page === 0} onClick={() => { setPage((v) => Math.max(0, v - 1)); setUid(null); }}>صفحه قبل</button>
-              <span style={muted}>صفحه {page + 1} از {Math.max(1, Math.ceil(list.data.total / list.data.limit))}</span>
-              <button type="button" style={btnGhost} disabled={(page + 1) * list.data.limit >= list.data.total} onClick={() => { setPage((v) => v + 1); setUid(null); }}>صفحه بعد</button>
+              <button type="button" style={btnGhost} disabled={page === 0} onClick={() => { setPage((v) => Math.max(0, v - 1)); setUid(null); }}>{tr('mailPagePrev')}</button>
+              <span style={muted}>{tr('mailPageOf', { page: num(page + 1), total: num(Math.max(1, Math.ceil(list.data.total / list.data.limit))) })}</span>
+              <button type="button" style={btnGhost} disabled={(page + 1) * list.data.limit >= list.data.total} onClick={() => { setPage((v) => v + 1); setUid(null); }}>{tr('mailPageNext')}</button>
             </div>
           )}
           {list.data && (
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.4fr)', gap: 14 }}>
               <div style={{ maxHeight: 600, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 10 }}>
-                {list.data.items.length === 0 && <p style={{ ...muted, padding: 14 }}>پیامی در این پوشه نیست.</p>}
+                {list.data.items.length === 0 && <p style={{ ...muted, padding: 14 }}>{tr('mailEmptyFolder')}</p>}
                 {list.data.items.map((m) => (
                   <button
                     key={m.uid}
                     type="button"
                     onClick={() => setUid(m.uid)}
                     style={{
-                      display: 'block', width: '100%', textAlign: 'right', padding: '10px 12px',
+                      display: 'block', width: '100%', textAlign: 'start', padding: '10px 12px',
                       border: 'none', borderBottom: '1px solid var(--border)',
                       background: uid === m.uid ? 'var(--accent-soft)' : 'transparent',
                       color: 'inherit', cursor: 'pointer', fontFamily: 'inherit',
@@ -503,16 +578,16 @@ export default function AdminMailPage() {
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                       <strong style={{ fontSize: 13, fontWeight: m.seen ? 500 : 700 }}>{m.from.name || m.from.address}</strong>
-                      <span style={muted}>{fmtDate(m.date)}</span>
+                      <span style={muted}>{dateTime(m.date)}</span>
                     </div>
                     <div style={{ fontSize: 13, fontWeight: m.seen ? 400 : 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {m.flagged ? '★ ' : ''}{m.subject}
+                      {m.flagged && <IconStar size={12} />} {m.subject}
                     </div>
                     <div style={{ ...muted, display: 'flex', gap: 8 }}>
                       <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.to}</span>
                       {m.ticket && (
                         <span style={{ color: m.ticket.status === 'closed' ? 'var(--muted)' : 'var(--accent)', whiteSpace: 'nowrap' }}>
-                          {STATUS_FA[m.ticket.status] ?? m.ticket.status}
+                          {statusLabel(m.ticket.status)}
                         </span>
                       )}
                     </div>
@@ -520,50 +595,54 @@ export default function AdminMailPage() {
                 ))}
               </div>
               <div>
-                {uid === null && <p style={muted}>برای خواندن، یک پیام را انتخاب کنید.</p>}
+                {uid === null && <p style={muted}>{tr('mailSelectPrompt')}</p>}
+                {uid !== null && <AdminLoading status={detail.status} hasData={detail.data !== null} />}
                 {uid !== null && <ResourceMessage status={detail.status} error={detail.error} retry={detail.retry} />}
                 {uid !== null && detail.data && (
                   <div style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 14 }}>
                     <h3 style={{ fontSize: 15, margin: '0 0 6px' }}>{detail.data.subject}</h3>
                     <div style={{ ...muted, marginBottom: 8 }}>
-                      از {detail.data.from.name ? `${detail.data.from.name} <${detail.data.from.address}>` : detail.data.from.address} • {fmtDate(detail.data.date)}
+                      {tr('mailFromLabel', { from: detail.data.from.name ? `${detail.data.from.name} <${detail.data.from.address}>` : detail.data.from.address })} · {dateTime(detail.data.date)}
                     </div>
-                    <div style={{ ...muted, marginBottom: 10 }}>به {detail.data.to}</div>
+                    <div style={{ ...muted, marginBottom: 10 }}>{tr('mailToLabel', { to: detail.data.to })}</div>
                     {writable && (
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                        <button type="button" style={btn} disabled={busy} onClick={startReply}>پاسخ</button>
-                        <button type="button" style={btnGhost} disabled={busy} onClick={() => void doAction(detail.data?.flagged ? 'flag' : 'unflag')}>
-                          {detail.data.flagged ? 'برداشتن ستاره' : 'ستاره'}
+                        <button type="button" style={btn} disabled={busy} onClick={startReply}>{tr('mailReply')}</button>
+                        <button type="button" style={btnGhost} disabled={busy} onClick={() => void doAction(detail.data?.flagged ? 'unflag' : 'flag')}>
+                          {detail.data.flagged ? tr('mailUnstar') : tr('mailStar')}
                         </button>
-                        <button type="button" style={btnGhost} disabled={busy} onClick={() => void doAction('unseen')}>خوانده‌نشده</button>
-                        <button type="button" style={btnGhost} disabled={busy} onClick={() => void doAction('delete')}>حذف (سطل زباله)</button>
+                        <button type="button" style={btnGhost} disabled={busy} onClick={() => void doAction('unseen')}>{tr('mailMarkUnseen')}</button>
+                        <button type="button" style={btnGhost} disabled={busy} onClick={() => void doAction('delete')}>{tr('mailDeleteTrash')}</button>
                       </div>
                     )}
 
                     {detail.data.messageId && (
                       <div style={{ border: '1px dashed var(--border)', borderRadius: 10, padding: 12, marginBottom: 12 }}>
+                        <ResourceMessage status={ticketRes.status} error={ticketRes.error} retry={ticketRes.retry} />
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                          <span style={muted}>وضعیت تیکت:</span>
-                          <select style={{ ...input, maxWidth: 140 }} value={tStatus} onChange={(e) => setTStatus(e.target.value)} disabled={!writable}>
-                            {Object.entries(STATUS_FA).map(([k, v]) => (
-                              <option key={k} value={k}>{v}</option>
+                          <span style={muted}>{tr('mailTicketStatus')}</span>
+                          <select name="ticketStatus" style={{ ...input, maxWidth: 140 }} aria-label={tr('mailTicketStatus')} value={tStatus} onChange={(e) => setTStatus(e.target.value)} disabled={!writable}>
+                            {['open', 'pending', 'closed', 'spam'].map((k) => (
+                              <option key={k} value={k}>{statusLabel(k)}</option>
                             ))}
                           </select>
                           <input
+                            name="ticketLabels"
                             style={{ ...input, maxWidth: 220 }}
-                            placeholder="برچسب‌ها (با کاما)"
+                            placeholder={tr('mailTicketLabelsPlaceholder')}
+                            aria-label={tr('mailTicketLabelsPlaceholder')}
                             value={tLabels}
                             onChange={(e) => setTLabels(e.target.value)}
                             disabled={!writable}
                           />
-                          {writable && <button type="button" style={btn} disabled={busy} onClick={() => void saveTicket()}>ذخیره تیکت</button>}
+                          {writable && <button type="button" style={btn} disabled={busy} onClick={() => void saveTicket()}>{tr('mailTicketSave')}</button>}
                         </div>
                         {(ticketRes.data?.ticket?.notes?.length ?? 0) > 0 && (
                           <div style={{ marginTop: 10 }}>
-                            <div style={{ ...muted, marginBottom: 4 }}>یادداشت‌های داخلی:</div>
+                            <div style={{ ...muted, marginBottom: 4 }}>{tr('mailTicketNotes')}</div>
                             {ticketRes.data!.ticket!.notes!.map((n) => (
-                              <div key={n.id} style={{ fontSize: 12.5, borderRight: '2px solid var(--border)', padding: '2px 8px', marginBottom: 4 }}>
-                                <span>{n.body}</span> <span style={muted}>— {fmtDate(n.createdAt)}</span>
+                              <div key={n.id} style={{ fontSize: 12.5, borderInlineStart: '2px solid var(--border)', paddingBlock: 2, paddingInline: 8, marginBottom: 4 }}>
+                                <span>{n.body}</span> <span style={muted}>· {dateTime(n.createdAt)}</span>
                               </div>
                             ))}
                           </div>
@@ -571,12 +650,14 @@ export default function AdminMailPage() {
                         {writable && (
                           <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                             <input
+                              name="ticketNote"
                               style={input}
-                              placeholder="یادداشت داخلی (به کاربر ارسال نمی‌شود)"
+                              placeholder={tr('mailTicketNotePlaceholder')}
+                              aria-label={tr('mailTicketNotePlaceholder')}
                               value={tNote}
                               onChange={(e) => setTNote(e.target.value)}
                             />
-                            <button type="button" style={btnGhost} disabled={noteBusy || !tNote.trim()} onClick={() => void addNote()}>افزودن یادداشت</button>
+                            <button type="button" style={btnGhost} disabled={noteBusy || !tNote.trim()} onClick={() => void addNote()}>{tr('mailTicketNoteAdd')}</button>
                           </div>
                         )}
                       </div>
@@ -584,15 +665,15 @@ export default function AdminMailPage() {
 
                     {detail.data.attachments.length > 0 && (
                       <div style={{ ...muted, marginBottom: 10 }}>
-                        پیوست‌ها: {detail.data.attachments.map((a) => `${a.filename} (${fmtSize(a.size)})`).join(' • ')}
+                        {tr('mailAttachments', { list: detail.data.attachments.map((a) => `${a.filename} (${fmtSize(a.size)})`).join(' • ') })}
                       </div>
                     )}
                     {detail.data.html ? (
                       <iframe
-                        title="محتوای ایمیل"
+                        title={tr('mailEmailFrameTitle')}
                         sandbox=""
                         srcDoc={detail.data.html}
-                        style={{ width: '100%', height: 420, border: '1px solid var(--border)', borderRadius: 8, background: '#fff' }}
+                        style={{ width: '100%', height: 420, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg)' }}
                       />
                     ) : (
                       <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13, lineHeight: 1.9, margin: 0 }}>{detail.data.text}</pre>
@@ -606,18 +687,18 @@ export default function AdminMailPage() {
       )}
 
       {tab === 'compose' && (
-        <AdminSection title="نوشتن ایمیل">
+        <AdminSection title={tr('mailComposeTitle')}>
           <div style={{ display: 'grid', gap: 10, maxWidth: 720 }}>
             <label style={muted}>
-              فرستنده
-              <select style={{ ...input, marginTop: 4 }} value={cFrom} onChange={(e) => setCFrom(e.target.value)}>
+              {tr('mailSender')}
+              <select name="mailFrom" style={{ ...input, marginTop: 4 }} value={cFrom} onChange={(e) => setCFrom(e.target.value)}>
                 {senders.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
             </label>
-            <input dir="ltr" style={input} type="email" placeholder="گیرنده — name@example.com" value={cTo} onChange={(e) => setCTo(e.target.value)} aria-label="گیرنده" />
-            <input style={input} type="text" placeholder="موضوع" value={cSubject} onChange={(e) => setCSubject(e.target.value)} aria-label="موضوع" />
+            <input name="mailTo" dir="ltr" style={input} type="email" placeholder={tr('mailToPlaceholder')} value={cTo} onChange={(e) => setCTo(e.target.value)} aria-label={tr('mailToLabelShort')} />
+            <input name="mailSubject" style={input} type="text" placeholder={tr('mailSubjectPlaceholder')} value={cSubject} onChange={(e) => setCSubject(e.target.value)} aria-label={tr('mailSubjectLabel')} />
             {(canned.data?.replies?.length ?? 0) > 0 && (
               <select
                 style={input}
@@ -626,9 +707,9 @@ export default function AdminMailPage() {
                   const r = canned.data?.replies.find((x) => x.id === e.target.value);
                   if (r) setCText((prev) => (prev.trim() ? `${prev}\n\n${r.body}` : r.body));
                 }}
-                aria-label="درج پاسخ آماده"
+                aria-label={tr('mailCannedInsert')}
               >
-                <option value="">— درج پاسخ آماده —</option>
+                <option value="">{tr('mailCannedInsertOption')}</option>
                 {canned.data!.replies.map((r) => (
                   <option key={r.id} value={r.id}>{r.title}</option>
                 ))}
@@ -636,21 +717,23 @@ export default function AdminMailPage() {
             )}
             <textarea
               style={{ ...input, minHeight: 220, fontFamily: 'inherit', lineHeight: 1.8 }}
-              placeholder="متن ایمیل (متن ساده)"
+              placeholder={tr('mailTextPlaceholder')}
               value={cText}
               onChange={(e) => setCText(e.target.value)}
-              aria-label="متن ایمیل"
+              aria-label={tr('mailTextLabel')}
             />
             <label style={muted}>
-              پیوست‌ها (حداکثر ۵ فایل / ۱۰ مگابایت)
+              {tr('mailAttachLabel')}
               <input type="file" multiple onChange={(e) => void onPickFiles(e.target.files)} style={{ display: 'block', marginTop: 4 }} disabled={!writable} />
             </label>
             {attachments.length > 0 && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {attachments.map((a, i) => (
-                  <span key={i} style={{ ...muted, border: '1px solid var(--border)', borderRadius: 8, padding: '2px 8px', display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                  <span key={i} style={{ ...muted, border: '1px solid var(--border)', borderRadius: 8, paddingInline: 8, paddingBlock: 2, display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                     {a.filename} ({fmtSize(a.size)})
-                    <button type="button" style={{ ...btnGhost, padding: '0 6px' }} onClick={() => setAttachments(attachments.filter((_, j) => j !== i))}>×</button>
+                    <button type="button" style={{ ...btnGhost, padding: 0, width: 44, height: 44, minHeight: 44, display: 'inline-grid', placeItems: 'center' }} aria-label={tr('deleteAction')} onClick={() => setAttachments(attachments.filter((_, j) => j !== i))}>
+                      <IconClose size={14} />
+                    </button>
                   </span>
                 ))}
               </div>
@@ -658,20 +741,24 @@ export default function AdminMailPage() {
             {writable ? (
               <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                 <button type="button" style={btn} disabled={sending} onClick={() => void sendCompose()}>
-                  {sending ? tr('loading') : 'ارسال ایمیل'}
+                  {sending ? tr('loading') : tr('mailSend')}
                 </button>
-                {feedback && <span role="status" style={{ color: 'var(--accent)', fontSize: 13 }}>{feedback}</span>}
+                {feedback && (
+                  <span role={feedbackTone === 'error' ? 'alert' : 'status'} style={{ color: feedbackTone === 'error' ? 'var(--danger-fg)' : 'var(--accent-text)', fontSize: 13 }}>
+                    {feedback}
+                  </span>
+                )}
               </div>
             ) : (
-              <p style={muted}>فقط مشاهده (دسترسی نوشتن ندارید).</p>
+              <p style={muted}>{tr('mailReadOnly')}</p>
             )}
-            {cInReplyTo && <p style={muted}>در پاسخ به پیام: <span dir="ltr">{cInReplyTo}</span></p>}
+            {cInReplyTo && <p style={muted}>{tr('mailInReplyTo')} <span dir="ltr">{cInReplyTo}</span></p>}
           </div>
         </AdminSection>
       )}
 
       {tab === 'templates' && (
-        <AdminSection title="قالب‌های ایمیل تراکنشی">
+        <AdminSection title={tr('mailTemplatesTitle')}>
           <ResourceMessage status={templates.status} error={templates.error} retry={templates.retry} />
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
             {(templates.data?.templates ?? []).map((t) => (
@@ -682,27 +769,34 @@ export default function AdminMailPage() {
           </div>
           <div style={{ display: 'grid', gap: 10, maxWidth: 760 }}>
             <p style={{ ...muted, margin: 0 }}>
-              متغیرهای قابل استفاده: <span dir="ltr">{tKey === 'verify_email' ? '{{link}} {{email}}' : '{{code}} {{minutes}} {{email}}'}</span> — نقطه (•) یعنی قالب ویرایش‌شده است.
+              {tr('mailTemplatesVars', {
+                vars: templates.data?.templates.find((t) => t.key === tKey)?.sampleVars?.join(' ')
+                  ?? (tKey === 'verify_email' ? '{{link}} {{email}}' : '{{code}} {{minutes}} {{email}}'),
+              })}
             </p>
             <label style={muted}>
-              موضوع
+              {tr('mailTemplateSubject')}
               <input style={{ ...input, marginTop: 4 }} value={tplSubject} onChange={(e) => setTplSubject(e.target.value)} disabled={!writable} />
             </label>
             <label style={muted}>
-              متن ساده
+              {tr('mailTemplateText')}
               <textarea style={{ ...input, marginTop: 4, minHeight: 120, fontFamily: 'inherit' }} value={tplText} onChange={(e) => setTplText(e.target.value)} disabled={!writable} />
             </label>
             <label style={muted}>
-              متن HTML
+              {tr('mailTemplateHtml')}
               <textarea dir="ltr" style={{ ...input, marginTop: 4, minHeight: 180, fontFamily: 'monospace', fontSize: 12.5 }} value={tplHtml} onChange={(e) => setTplHtml(e.target.value)} disabled={!writable} />
             </label>
             {writable && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button type="button" style={btn} onClick={() => void saveTemplate()}>ذخیره قالب</button>
-                <button type="button" style={btnGhost} onClick={() => void resetTemplate()}>بازگشت به پیش‌فرض</button>
-                <input dir="ltr" type="email" style={{ ...input, maxWidth: 220 }} placeholder="ایمیل تست (پیش‌فرض: شما)" value={tplTestTo} onChange={(e) => setTplTestTo(e.target.value)} />
-                <button type="button" style={btnGhost} onClick={() => void testTemplate()}>ارسال تست</button>
-                {tplFeedback && <span role="status" style={{ color: 'var(--accent)', fontSize: 13 }}>{tplFeedback}</span>}
+                <button type="button" style={btn} onClick={() => void saveTemplate()}>{tr('mailTemplateSave')}</button>
+                <button type="button" style={btnGhost} onClick={() => void resetTemplate()}>{tr('mailTemplateReset')}</button>
+                <input dir="ltr" type="email" style={{ ...input, maxWidth: 220 }} placeholder={tr('mailTemplateTestTo')} aria-label={tr('mailTemplateTestTo')} value={tplTestTo} onChange={(e) => setTplTestTo(e.target.value)} />
+                <button type="button" style={btnGhost} onClick={() => void testTemplate()}>{tr('mailTemplateTest')}</button>
+                {tplFeedback && (
+                  <span role={tplTone === 'error' ? 'alert' : 'status'} style={{ color: tplTone === 'error' ? 'var(--danger-fg)' : 'var(--accent-text)', fontSize: 13 }}>
+                    {tplFeedback}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -711,45 +805,49 @@ export default function AdminMailPage() {
 
       {tab === 'health' && (
         <>
-          <AdminSection title="سلامت ایمیل (DNS و تحویل)">
+          <AdminSection title={tr('mailHealthTitle')}>
             <ResourceMessage status={health.status} error={health.error} retry={health.retry} />
             {health.data && (
               <>
                 <p style={muted}>
-                  SMTP: <span dir="ltr">{health.data.smtp.user} @ {health.data.smtp.host}:{health.data.smtp.port}</span> —{' '}
-                  {health.data.smtp.configured ? 'تنظیم‌شده' : 'تنظیم نشده'}
+                  SMTP: <span dir="ltr">{health.data.smtp.user} @ {health.data.smtp.host}:{health.data.smtp.port}</span> ·{' '}
+                  {health.data.smtp.configured ? tr('mailHealthSmtpConfigured') : tr('mailHealthSmtpNotConfigured')}
                 </p>
                 {health.data.checks.map((c) => (
                   <div key={c.key} style={{ display: 'flex', gap: 10, alignItems: 'baseline', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
-                    <span style={{ color: c.ok ? 'var(--success, #1f7a3d)' : 'var(--danger-fg, #9b2c1c)', fontWeight: 700, minWidth: 34 }}>{c.ok ? '✓' : '✗'}</span>
+                    <span style={{ color: c.ok ? 'var(--accent-text)' : 'var(--danger-fg)', minWidth: 34, display: 'inline-flex' }}>
+                      {c.ok ? <IconCheck size={15} /> : <IconClose size={15} />}
+                    </span>
                     <span style={{ minWidth: 200, fontSize: 13 }}>{c.label}</span>
-                    <span dir="ltr" style={{ ...muted, wordBreak: 'break-word', textAlign: 'left', flex: 1 }}>{c.detail}</span>
+                    <span dir="ltr" style={{ ...muted, wordBreak: 'break-word', textAlign: 'end', flex: 1 }}>{c.detail}</span>
                   </div>
                 ))}
                 <p style={{ ...muted, marginTop: 10 }}>
-                  فهرست لغو/مسدود: {health.data.suppression.total} (از جمله bounce: {health.data.suppression.bounces})
+                  {tr('mailSuppressionSummary', { total: num(health.data.suppression.total), bounces: num(health.data.suppression.bounces) })}
                 </p>
                 {writable && (
                   <button type="button" style={btnGhost} disabled={healthBusy === 'scan'} onClick={() => void scanBounces()}>
-                    {healthBusy === 'scan' ? tr('loading') : 'اسکن نامه‌های برگشتی (bounce) و مسدودسازی'}
+                    {healthBusy === 'scan' ? tr('loading') : tr('mailBounceScan')}
                   </button>
                 )}
-                {healthFeedback && <p role="status" style={{ ...muted, color: 'var(--accent)' }}>{healthFeedback}</p>}
+                {healthFeedback && (
+                  <p role={healthTone === 'error' ? 'alert' : 'status'} style={{ ...muted, color: healthTone === 'error' ? 'var(--danger-fg)' : 'var(--accent-text)' }}>{healthFeedback}</p>
+                )}
               </>
             )}
           </AdminSection>
 
-          <AdminSection title="فهرست لغو عضویت / مسدود">
+          <AdminSection title={tr('mailSuppressionTitle')}>
             <ResourceMessage status={suppression.status} error={suppression.error} retry={suppression.retry} />
-            {suppression.data && suppression.data.rows.length === 0 && <p style={muted}>خالی است.</p>}
+            {suppression.data && suppression.data.rows.length === 0 && <p style={muted}>{tr('mailSuppressionEmpty')}</p>}
             {suppression.data && suppression.data.rows.length > 0 && (
               <div style={{ maxHeight: 360, overflow: 'auto' }}>
                 {suppression.data.rows.map((r) => (
                   <div key={r.email} style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
                     <span dir="ltr" style={{ fontSize: 12.5 }}>{r.email}</span>
-                    <span style={muted}>{r.reason ?? ''} • {fmtDate(r.createdAt)}</span>
+                    <span style={muted}>{r.reason ?? ''} • {dateTime(r.createdAt)}</span>
                     {writable && (
-                      <button type="button" style={btnGhost} onClick={() => void removeSuppression(r.email)}>حذف</button>
+                      <button type="button" style={btnGhost} onClick={() => void removeSuppression(r.email)}>{tr('deleteAction')}</button>
                     )}
                   </div>
                 ))}

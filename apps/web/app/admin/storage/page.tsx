@@ -67,6 +67,7 @@ export default function StoragePage() {
   const usage = usageRes.data;
   const [busy, setBusy] = useState<'' | 'doctor' | 'sync' | 'flush'>('');
   const [msg, setMsg] = useState('');
+  const [msgTone, setMsgTone] = useState<'ok' | 'error'>('ok');
   const [flushMsg, setFlushMsg] = useState('');
   const [flushError, setFlushError] = useState('');
   const canSync = canWrite('jobs');
@@ -83,20 +84,30 @@ export default function StoragePage() {
   };
 
   async function run(kind: 'doctor' | 'sync') {
+    if (busy !== '') return;
     setBusy(kind);
     setMsg('');
+    setMsgTone('ok');
     const path = kind === 'doctor' ? '/admin/storage/doctor' : '/admin/storage/sync';
     const out = await adminRequest<{ ok?: boolean }>(path, {
       method: 'POST',
       body: kind === 'sync' ? { limit: 5 } : undefined,
     });
     setBusy('');
-    if (!out.ok) { setMsg(out.error ?? tr('error')); return; }
+    if (!out.ok) {
+      setMsg(out.error ?? tr('error'));
+      setMsgTone('error');
+      return;
+    }
     if (kind === 'doctor') {
       setMsg(tr('storageDoctorDone', { state: out.data?.ok ? tr('storageHealthOk') : tr('storageHealthBad') }));
     } else {
       const r = (out.data ?? {}) as Record<string, unknown>;
-      const detail = ['claimed', 'ready', 'failed'].map((k) => `${k}=${String(r[k] ?? 0)}`).join(' · ');
+      const detail = [
+        `${tr('storageSyncClaimed')}=${num(Number(r.claimed ?? 0))}`,
+        `${tr('storageSyncReady')}=${num(Number(r.ready ?? 0))}`,
+        `${tr('storageSyncFailed')}=${num(Number(r.failed ?? 0))}`,
+      ].join(' · ');
       setMsg(tr('storageSyncDone', { detail }));
     }
     res.retry();
@@ -159,7 +170,14 @@ export default function StoragePage() {
             </>}
           >
             <p style={{ ...muted, marginTop: 0 }}>{tr('storageDesc')}</p>
-            {msg && <p role="status" style={{ marginBottom: 12 }}>{msg}</p>}
+            {msg && (
+              <p
+                role={msgTone === 'error' ? 'alert' : 'status'}
+                style={{ marginBottom: 12, color: msgTone === 'error' ? 'var(--danger-fg)' : 'var(--accent-text)' }}
+              >
+                {msg}
+              </p>
+            )}
             <div style={statGrid}>
               {cards.map(([label, value]) => (
                 <div key={label} style={statCard}>
@@ -172,6 +190,7 @@ export default function StoragePage() {
 
           {usageAllowed && (
             <>
+              <AdminLoading status={usageRes.status} hasData={usageRes.data !== null} />
               <ResourceMessage status={usageRes.status} error={usageRes.error} retry={usageRes.retry} />
               {usage && (
                 <AdminSection
@@ -262,13 +281,15 @@ export default function StoragePage() {
           )}
 
           <AdminSection title={tr('storageRouting')}>
+            <AdminLoading status={statusRes.status} hasData={statusRes.data !== null} />
+            <ResourceMessage status={statusRes.status} error={statusRes.error} retry={statusRes.retry} />
             <div className="adm-table-wrap">
               <table style={table} aria-labelledby="storage-routing-caption">
                 <caption id="storage-routing-caption" style={srOnly}>{tr('storageRouting')}</caption>
                 <tbody>
                   <tr><th scope="row" style={th}>{tr('storageRoutingMode')}</th><td style={td} dir="ltr"><code>{data.routing?.mode ?? data.mode}</code></td></tr>
-                  <tr><th scope="row" style={th}>{tr('storageHotBase')}</th><td style={{ ...td, direction: 'ltr' }} dir="ltr">{data.routing?.hotBase ?? data.hotPublicBase ?? tr('dash')}</td></tr>
-                  <tr><th scope="row" style={th}>{tr('storageCoverBase')}</th><td style={{ ...td, direction: 'ltr' }} dir="ltr">{data.routing?.coverBase ?? data.coverBase ?? tr('dash')}</td></tr>
+                  <tr><th scope="row" style={th}>{tr('storageHotBase')}</th><td style={td}><span dir="ltr">{data.routing?.hotBase ?? data.hotPublicBase ?? tr('dash')}</span></td></tr>
+                  <tr><th scope="row" style={th}>{tr('storageCoverBase')}</th><td style={td}><span dir="ltr">{data.routing?.coverBase ?? data.coverBase ?? tr('dash')}</span></td></tr>
                   <tr><th scope="row" style={th}>{tr('storageLastVerified')}</th><td style={td}>{data.lastVerifiedAt ? dateTime(data.lastVerifiedAt) : tr('dash')}</td></tr>
                   {status && (
                     <>
@@ -301,7 +322,13 @@ export default function StoragePage() {
                   <th scope="col" style={th}>{tr('storageColCount')}</th>
                 </tr></thead>
                 <tbody>
-                  {data.replicas.map((r) => (
+                  {data.replicas.length === 0 ? (
+                    <tr>
+                      <td style={td} colSpan={3}>
+                        <span style={{ color: 'var(--muted)' }}>{tr('storageNoReplicas')}</span>
+                      </td>
+                    </tr>
+                  ) : data.replicas.map((r) => (
                     <tr key={`${r.backend}-${r.status}`}>
                       <td style={td} dir="ltr"><code>{r.backend}</code></td><td style={td} dir="ltr"><code>{r.status}</code></td><td style={td}>{num(r.count)}</td>
                     </tr>
@@ -348,7 +375,7 @@ export default function StoragePage() {
                       {data.failedReplicas.map((r) => (
                         <tr key={r.id}>
                           <td style={td} dir="ltr"><code>{r.backend}</code></td>
-                          <td style={{ ...td, direction: 'ltr' }} dir="ltr">{r.lastError ?? tr('dash')}</td>
+                          <td style={td}><span dir="ltr">{r.lastError ?? tr('dash')}</span></td>
                           <td style={td}>{dateTime(r.updatedAt)}</td>
                         </tr>
                       ))}

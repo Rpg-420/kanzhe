@@ -69,7 +69,7 @@ import { registerAccountRoutes } from './account';
 import { registerApprovalRoutes } from './approvals';
 import { registerRetentionRoutes } from './retention';
 import { registerBulkRoutes } from './bulk';
-import { maintenanceBlocksRequest, maintenanceState } from './maintenance-mode';
+import { currentMaintenanceState, maintenanceBlocksRequest } from './maintenance-mode';
 import { registerRecapRoutes } from './recap-routes';
 import { registerPodcastRoutes } from './podcasts';
 import { registerAccountDeleteRoutes } from './account-delete';
@@ -85,6 +85,8 @@ import { registerKaraokeRoutes } from './karaoke';
 import { registerBlendRoutes } from './playlists-blend';
 import { registerAiRoutes } from './ai-engine';
 import { registerAdminOpsRoutes } from './admin-ops';
+import { registerAdminToolkitRoutes } from './admin-toolkit';
+import { registerAdminEditingRoutes } from './admin-editing';
 import { registerArchiveRoutes } from './archive';
 import { registerSubsonicRoutes } from './subsonic';
 import { registerArchiveWorkerRoutes } from './archive-worker-routes';
@@ -240,7 +242,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   // Scheduled maintenance window: rejects writes atomically at the request
   // boundary with Retry-After while keeping health, auth and admin reachable.
   app.addHook('onRequest', async (req, reply) => {
-    const state = maintenanceState();
+    const state = await currentMaintenanceState();
     const path = (req.url ?? '').split('?')[0] ?? '';
     if (!maintenanceBlocksRequest(req.method, path, state)) return;
     reply.header('retry-after', String(state.retryAfterSeconds));
@@ -458,6 +460,8 @@ await registerLiveRadioRoutes(app);
   await registerBlendRoutes(app);
   await registerAiRoutes(app);
   await registerAdminOpsRoutes(app);
+  await registerAdminToolkitRoutes(app);
+  await registerAdminEditingRoutes(app);
   await registerArchiveRoutes(app);
   await registerSubsonicRoutes(app);
   await registerArchiveWorkerRoutes(app);

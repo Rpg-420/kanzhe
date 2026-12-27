@@ -22,7 +22,7 @@ import nodemailer from 'nodemailer';
 import { prisma } from './db';
 import { requirePermission } from './acl';
 import { recordAudit } from './audit';
-import { getMailSettings, mailConfigured, renderMailTemplate, sendMail, TEMPLATE_DEFAULTS } from './mail';
+import { getMailSettings, mailConfigured, sendMail, TEMPLATE_DEFAULTS } from './mail';
 
 const WEB = () => (process.env.PUBLIC_ORIGIN || 'https://kanzhe.ir').replace(/\/+$/, '');
 const ALLOWED_SENDERS = ['noreply@kanzhe.ir', 'support@kanzhe.ir'] as const;
@@ -195,10 +195,16 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
         const exists = mb.exists;
         if (exists === 0) return { folder, total: 0, page, limit, items: [] };
         let seqs: number[] = [];
+        let byUid = false;
+        let total = exists;
         if (search) {
-          // IMAP search returns sequence numbers (no uid option) → newest first.
-          const res = (await c.search({ text: search }, { uid: false })) as number[];
-          seqs = res.sort((a, b) => b - a).slice(page * limit, page * limit + limit);
+          // Search returns UIDs (newest first); the page is a slice of matches,
+          // so the total must be the match count — not the whole mailbox.
+          const res = (await c.search({ text: search }, { uid: true })) as number[];
+          const matched = res.sort((a, b) => b - a);
+          total = matched.length;
+          seqs = matched.slice(page * limit, page * limit + limit);
+          byUid = true;
         } else {
           const end = Math.max(1, exists - page * limit);
           const start = Math.max(1, end - limit + 1);
@@ -206,7 +212,9 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
         }
         const items: Array<Record<string, unknown>> = [];
         if (seqs.length > 0) {
-          for await (const msg of c.fetch(seqs.join(','), { uid: true, envelope: true, flags: true, internalDate: true, size: true })) {
+          // Pass the identifier mode in the options argument: with UIDs we
+          // fetched by UID; plain listing is sequence numbers.
+          for await (const msg of c.fetch(seqs.join(','), { envelope: true, flags: true, internalDate: true, size: true }, { uid: byUid })) {
             const env = msg.envelope;
             const flags = msg.flags ?? new Set<string>();
             const from = addrList(env?.from);
@@ -236,7 +244,7 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
             it.ticket = t ? { status: t.status, labels: t.labels } : null;
           }
         }
-        return { folder, total: exists, page, limit, items };
+        return { folder, total, page, limit, items };
       });
       return out;
     } catch (err) {
@@ -470,7 +478,7 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const c = await prisma.mailCampaign.findUnique({ where: { id }, select: { status: true } });
     if (!c) return reply.code(404).send({ error: 'کمپین پیدا نشد' });
-    if (c.status === 'sending') return reply.code(400).send({ error: 'کمپین در حال ارسال است؛ اول لغوش کنید' });
+    if (c.status === 'sending' || c.status === 'scheduled') return reply.code(400).send({ error: 'کمپین در حال ارسال یا زمان‌بندی‌شده است؛ اول لغوش کنید' });
     await prisma.mailCampaign.delete({ where: { id } });
     return { ok: true };
   });
@@ -539,10 +547,17 @@ export function registerMailAdminRoutes(app: FastifyInstance): void {
   });
 
   app.post('/api/v1/admin/mail/campaigns/:id/cancel', async (req, reply) => {
-    if (!(await requireAdmin(req, 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const admin = await requireAdmin(req, 'write');
+    if (!admin) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
-    const res = await prisma.mailCampaign.updateMany({ where: { id, status: 'sending' }, data: { status: 'cancelled', finishedAt: new Date() } });
-    if (res.count === 0) return reply.code(400).send({ error: 'کمپین در حال ارسال نبود' });
+    // Scheduled and welcome-drip (active) campaigns have pending recipients too;
+    // cancelling them stops the worker from ever sending that snapshot.
+    const res = await prisma.mailCampaign.updateMany({
+      where: { id, status: { in: ['sending', 'scheduled', 'active'] } },
+      data: { status: 'cancelled', finishedAt: new Date() },
+    });
+    if (res.count === 0) return reply.code(400).send({ error: 'کمپین در حال ارسال یا زمان‌بندی نبود' });
+    await recordAudit({ actorId: admin.id, action: 'mail.campaign.cancel', targetType: 'mailCampaign', targetId: id }).catch(() => undefined);
     return { ok: true };
   });
 

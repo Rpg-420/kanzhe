@@ -21,7 +21,8 @@ import { prisma } from './db';
 import { requirePermission } from './acl';
 import { auditFromReq, recordAudits } from './audit';
 import { userFromRequest } from './auth';
-import { buildTrackSearchText } from './lib/search-core';
+import { buildTrackSearchText, foldConsonants } from './lib/search-core';
+import { slugify } from './lib';
 import {
   approvalRequiredNow,
   buildApprovalRequest,
@@ -137,7 +138,7 @@ const PATCH_VALIDATORS: Record<string, PatchValidator> = {
   releaseYear: (v) => {
     const n = typeof v === 'number' ? v : Number(v);
     if (v === null) return null;
-    if (!Number.isInteger(n) || n < 1900 || n > 2200) return INVALID;
+    if (!Number.isInteger(n) || n < 1900 || n > 2100) return INVALID;
     return n;
   },
   isrc: (v) => {
@@ -320,9 +321,24 @@ export async function registerBulkRoutes(app: FastifyInstance) {
     if (Object.prototype.hasOwnProperty.call(filter.data, 'artistId') && filter.data.artistId) {
       const artist = await prisma.artist.findUnique({
         where: { id: filter.data.artistId as string },
-        select: { id: true },
+        select: { id: true, name: true },
       });
       if (!artist) return reply.code(400).send({ error: 'هنرمند پیدا نشد.' });
+      // Keep the denormalised credit line in step with the chosen artist row.
+      if (filter.data.artistName === undefined) filter.data.artistName = artist.name;
+    } else if (typeof filter.data.artistName === 'string' && filter.data.artistId === undefined) {
+      // Same rule as single-track save: a new credit line resolves to an Artist
+      // row, creating it when it does not exist yet.
+      const cleanArtist = filter.data.artistName;
+      let artist = await prisma.artist.findFirst({ where: { name: { equals: cleanArtist, mode: 'insensitive' } }, select: { id: true } });
+      if (!artist) {
+        try {
+          artist = await prisma.artist.create({ data: { name: cleanArtist, slug: slugify(cleanArtist, 'artist') }, select: { id: true } });
+        } catch {
+          artist = await prisma.artist.findFirst({ where: { name: { equals: cleanArtist, mode: 'insensitive' } }, select: { id: true } });
+        }
+      }
+      if (artist) filter.data.artistId = artist.id;
     }
 
     const before = await prisma.track.findMany({
@@ -345,6 +361,7 @@ export async function registerBulkRoutes(app: FastifyInstance) {
                 (filter.data.title as string | undefined) ?? row.title,
                 (filter.data.artistName as string | undefined) ?? row.artistName,
               ),
+              searchFold: foldConsonants(`${(filter.data.title as string | undefined) ?? row.title} ${(filter.data.artistName as string | undefined) ?? row.artistName}`),
             }
           : {}),
       },

@@ -230,6 +230,30 @@ export async function retryDueDeliveries(limit = 25): Promise<number> {
 }
 
 /**
+ * Re-arm dead-letter rows (attempts exhausted) and retry them once. The plain
+ * due sweep deliberately skips exhausted rows, so a DLQ "retry all" button
+ * that called it retried nothing.
+ */
+export async function retryDeadDeliveries(limit = 50): Promise<number> {
+  try {
+    const dead = await prisma.webhookDelivery.findMany({
+      where: WEBHOOK_DLQ_WHERE,
+      select: { id: true },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
+    if (dead.length === 0) return 0;
+    await prisma.webhookDelivery.updateMany({
+      where: { id: { in: dead.map((d) => d.id) }, status: 'FAILED', attempts: { gte: MAX_DELIVERY_ATTEMPTS } },
+      data: { attempts: 0, nextAttemptAt: new Date() },
+    });
+  } catch {
+    return 0;
+  }
+  return retryDueDeliveries(limit);
+}
+
+/**
  * A process that dies between "row created" and "delivered" leaves the row
  * PENDING forever — nothing retried those, so the event was silently lost.
  * Flip anything stale to FAILED (with the normal backoff) so the retry sweep
@@ -299,7 +323,18 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
   });
 
   /** Edit a hook: events, URL and secret. Unknown fields were silently ignored before. */
-  app.patch('/api/v1/admin/webhooks/:id', async (req, reply) => {
+  app.patch('/api/v1/admin/webhooks/:id', {
+    schema: {
+      body: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', minLength: 8, maxLength: 2000 },
+          secret: { type: 'string', maxLength: 200, nullable: true },
+          events: { type: 'array', items: { type: 'string' }, maxItems: 10 },
+        },
+      },
+    },
+  }, async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { id } = req.params as { id: string };
     const { events, url, secret } = (req.body ?? {}) as { events?: string[]; url?: string; secret?: string | null };
@@ -333,13 +368,16 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
     const { limit } = (req.query ?? {}) as { limit?: string };
     const take = paginationLimit(limit, 50, 200);
     try {
-      const deliveries = await readDb.deliveryFindMany({
-        where: WEBHOOK_DLQ_WHERE,
-        include: { webhook: { select: { url: true } } },
-        orderBy: { createdAt: 'desc' },
-        take,
-      });
-      return { deliveries, maxAttempts: MAX_DELIVERY_ATTEMPTS };
+      const [deliveries, total] = await Promise.all([
+        readDb.deliveryFindMany({
+          where: WEBHOOK_DLQ_WHERE,
+          include: { webhook: { select: { url: true } } },
+          orderBy: { createdAt: 'desc' },
+          take,
+        }),
+        readDb.deliveryCount({ where: WEBHOOK_DLQ_WHERE }),
+      ]);
+      return { deliveries, total, maxAttempts: MAX_DELIVERY_ATTEMPTS };
     } catch {
       return reply.code(503).send({ error: DB_UNAVAILABLE_ERROR });
     }
@@ -350,6 +388,14 @@ export async function registerWebhookRoutes(app: FastifyInstance, options: Webho
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const retried = await retryDueDeliveries(50);
     await auditFromReq(req, 'webhook.retry-due', { type: 'webhook', id: 'bulk' }, undefined, { retried });
+    return { retried };
+  });
+
+  /** Re-arm the dead-letter queue and retry one round now. */
+  app.post('/api/v1/admin/webhooks/deliveries/retry-dead', async (req, reply) => {
+    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    const retried = await retryDeadDeliveries(50);
+    await auditFromReq(req, 'webhook.retry-dead', { type: 'webhook', id: 'dlq' }, undefined, { retried });
     return { retried };
   });
 

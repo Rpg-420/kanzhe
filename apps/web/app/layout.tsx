@@ -117,7 +117,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body className={vazirmatnVariable.variable}>
         {/* Brand beat for the first entry of a session. The script runs before the
             overlay is parsed, so returning visitors and framed embeds never see a flash. */}
-        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try{var seen=false;try{seen=sessionStorage.getItem('jm_boot_seen')==='1'}catch(e){}if(seen||window.top!==window.self){document.documentElement.setAttribute('data-boot','skip')}else{try{sessionStorage.setItem('jm_boot_seen','1')}catch(e){}}}catch(e){}` }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `try{var seen=false;try{seen=sessionStorage.getItem('jm_boot_seen')==='1'}catch(e){}if(seen||window.top!==window.self){document.documentElement.setAttribute('data-boot','skip')}else{try{sessionStorage.setItem('jm_boot_seen','1')}catch(e){}setTimeout(function(){if(document.querySelector('.jm-boot'))document.documentElement.setAttribute('data-boot','skip')},3000)}}catch(e){}` }} />
         <BootSplash label={t(locale, 'loading')} />
         {/* Restore the palette before the first paint. The choice lives in
             localStorage, which the server cannot read, so an effect alone

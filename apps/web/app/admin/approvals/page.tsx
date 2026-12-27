@@ -5,6 +5,7 @@
  * Pagination is server-side: `total` is exact and no 200-row cap is hidden.
  */
 import { useEffect, useState } from 'react';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
@@ -64,6 +65,7 @@ function shortId(id: string | null | undefined) {
 export default function ApprovalsPage() {
   const { t: tr, num, dateTime } = useLocale();
   const { canRead, canWrite, setMsg, busy, setBusy } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   // The list route only requires config:read (approvals.ts) — gate the page on
   // read and the approve/reject actions on write. Gating the page on write hid
   // the whole queue from read-only editors the nav item had just shown.
@@ -88,31 +90,38 @@ export default function ApprovalsPage() {
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
   const visible = approvals;
+  // Deciding the last pending item lowers the page count; pull back to a real page.
+  useEffect(() => {
+    if (res.data !== null && !focusId && page > pageCount - 1) setPage(pageCount - 1);
+  }, [res.data, focusId, page, pageCount]);
   function clearFocus() {
     setFocusId('');
     try { window.history.replaceState(null, '', window.location.pathname); } catch { /* ignore */ }
   }
 
   async function decide(id: string, action: 'approve' | 'reject') {
-    if (!window.confirm(tr(action === 'approve' ? 'approvalApproveConfirm' : 'approvalRejectConfirm', { id: shortId(id) }))) return;
+    if (busy) return;
+    if (!(await confirm(tr(action === 'approve' ? 'approvalApproveConfirm' : 'approvalRejectConfirm', { id: shortId(id) })))) return;
     setBusy(id);
     setMsg('');
     const out = await adminRequest<{ approval?: ApprovalRow }>(`/admin/approvals/${id}/${action}`, { method: 'POST' });
     setBusy('');
     setMsg(out.ok
-      ? tr('msgFormOk', { label: `${action}:${shortId(id)}` })
+      ? tr(action === 'approve' ? 'msgApprovalApproved' : 'msgApprovalRejected', { id: shortId(id) })
       : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       <AdminSection
         title={`${tr('adminNavApprovals')} · ${num(total)}`}
-        actions={(
+        actions={focusId ? undefined : (
           <select
+            name="status"
             className="adm-select"
             aria-label={tr('colStatus')}
             value={status}
@@ -152,20 +161,20 @@ export default function ApprovalsPage() {
             <tbody>
               {visible.map((a) => (
                 <tr key={a.id}>
-                  <td style={{ ...td, direction: 'ltr' }}><code>{a.id}</code></td>
-                  <td style={{ ...td, direction: 'ltr' }}>{a.kind}</td>
-                  <td style={{ ...td, direction: 'ltr' }}>{shortId(a.resourceId)}</td>
-                  <td style={{ ...td, direction: 'ltr', fontFamily: 'monospace', fontSize: 11, maxWidth: 200, overflowWrap: 'anywhere' }}>
-                    <details>
+                  <td style={td}><code dir="ltr">{a.id}</code></td>
+                  <td style={td}><span dir="ltr">{a.kind}</span></td>
+                  <td style={td}><span dir="ltr">{shortId(a.resourceId)}</span></td>
+                  <td style={{ ...td, fontFamily: 'monospace', fontSize: 11, maxWidth: 200, overflowWrap: 'anywhere' }}>
+                    <details dir="ltr">
                       <summary>{tr('colMessage')} · {a.payload.length > 90 ? `${a.payload.slice(0, 90)}…` : a.payload}</summary>
                       <pre style={{ whiteSpace: 'pre-wrap', margin: '8px 0', maxWidth: 480 }}>{a.payload}</pre>
                     </details>
                   </td>
-                  <td style={{ ...td, direction: 'ltr' }}>{shortId(a.requestedBy)}</td>
+                  <td style={td}><span dir="ltr">{shortId(a.requestedBy)}</span></td>
                   <td style={td}>{dateTime(a.createdAt)}</td>
                   <td style={td}>
                     {statusLabel(tr, a.status)}
-                    {a.approvedBy && <span style={{ ...muted, display: 'block', direction: 'ltr' }}>{shortId(a.approvedBy)}</span>}
+                    {a.approvedBy && <span dir="ltr" style={{ ...muted, display: 'block' }}>{shortId(a.approvedBy)}</span>}
                   </td>
                   <td style={td}>
                     {a.status === 'PENDING' && writable ? (
@@ -185,11 +194,11 @@ export default function ApprovalsPage() {
           </table>
           </div>
         )}
-        {pageCount > 1 && (
+        {!focusId && pageCount > 1 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
-            <button style={btnGhost} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{tr('previous')}</button>
+            <button type="button" style={btnGhost} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{tr('previous')}</button>
             <span style={muted}>{`${num(currentPage + 1)} / ${num(pageCount)}`}</span>
-            <button style={btnGhost} disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>{tr('next')}</button>
+            <button type="button" style={btnGhost} disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>{tr('next')}</button>
           </div>
         )}
       </AdminSection>

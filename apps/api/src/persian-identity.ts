@@ -5,6 +5,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { prisma } from './db';
 import { requirePermission } from './acl';
+import { auditFromReq } from './audit';
 
 /** Canonical comparison key for Persian/Latin names. */
 export function normalizePersianName(input: string): string {
@@ -141,6 +142,7 @@ export async function registerPersianIdentityRoutes(app: FastifyInstance): Promi
       update: { normalized },
       select: { id: true, alias: true, normalized: true, createdAt: true },
     });
+    await auditFromReq(req, 'artist.alias.add', { type: 'artist', id }, undefined, { aliasId: row.id, alias: row.alias });
     return reply.code(201).send({ alias: row });
   });
 
@@ -148,8 +150,13 @@ export async function registerPersianIdentityRoutes(app: FastifyInstance): Promi
   app.delete('/api/v1/admin/artists/:id/aliases/:aliasId', async (req, reply) => {
     if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
     const { id, aliasId } = req.params as { id: string; aliasId: string };
+    const existing = await prisma.artistAlias.findFirst({
+      where: { id: aliasId, artistId: id },
+      select: { alias: true },
+    });
     const r = await prisma.artistAlias.deleteMany({ where: { id: aliasId, artistId: id } });
     if (r.count === 0) return reply.code(404).send({ error: 'not found' });
+    await auditFromReq(req, 'artist.alias.remove', { type: 'artist', id }, { aliasId, alias: existing?.alias ?? null });
     return { ok: true };
   });
 }

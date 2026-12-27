@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { MessageKey } from '@kanzhe/core';
+import { useConfirm } from '../components/confirm-dialog';
 import { useLocale } from '../i18n';
 import { IconChevronDown, IconChevronUp, IconClose } from '../components/Icons';
 import { adminRequest } from './admin-fetch';
@@ -99,6 +100,7 @@ export default function TrackTools({
 }) {
   const { t: tr, num, dateTime } = useLocale();
   const { canWrite } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const writable = canWrite('tracks');
   const [open, setOpen] = useState(false);
 
@@ -366,7 +368,7 @@ export default function TrackTools({
 
   async function removeCredit(id: string) {
     if (creditBusy) return;
-    if (!window.confirm(tr('trackToolsCreditDeleteConfirm'))) return;
+    if (!(await confirm(tr('trackToolsCreditDeleteConfirm')))) return;
     setCreditBusy(true);
     setCreditError('');
     setCreditMsg('');
@@ -425,7 +427,7 @@ export default function TrackTools({
 
   async function removeVariant(id: string) {
     if (variantBusy) return;
-    if (!window.confirm(tr('trackToolsVariantDeleteConfirm'))) return;
+    if (!(await confirm(tr('trackToolsVariantDeleteConfirm')))) return;
     setVariantBusy(`delete:${id}`);
     setVariantError('');
     setVariantMsg('');
@@ -452,6 +454,7 @@ export default function TrackTools({
 
   return (
     <div style={{ display: 'grid', gap: 8 }}>
+      {dialog}
       <div>
         <button
           type="button"

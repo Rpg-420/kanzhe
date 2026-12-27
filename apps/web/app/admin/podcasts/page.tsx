@@ -106,6 +106,7 @@ export default function PodcastsPage() {
 
   async function addShow(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     const form = e.currentTarget;
     const body = textBody(new FormData(form), ['title', 'description', 'coverUrl', 'source', 'externalId']);
     setBusy('show');
@@ -121,9 +122,13 @@ export default function PodcastsPage() {
 
   async function importRss(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     const form = e.currentTarget;
     const feedUrl = fdValue(new FormData(form), 'feedUrl');
-    if (!feedUrl) return;
+    if (!/^https?:\/\/[^\s]+$/i.test(feedUrl)) {
+      setMsg(tr('podFeedUrlInvalid'), 'error');
+      return;
+    }
     setBusy('rss');
     setMsg('');
     const out = await adminRequest<{ show?: Show; importedEpisodes?: number }>('/admin/podcasts/import-rss', {
@@ -160,6 +165,7 @@ export default function PodcastsPage() {
 
   async function addEpisode(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     const form = e.currentTarget;
     const fd = new FormData(form);
     const chosenShow = fdValue(fd, 'showId');
@@ -169,9 +175,15 @@ export default function PodcastsPage() {
     }
     const body: Record<string, unknown> = textBody(fd, ['title', 'description', 'coverUrl', 'streamUrl', 'trackId', 'externalId']);
     const published = fdValue(fd, 'publishedAt');
-    if (published && !Number.isNaN(Date.parse(published))) body.publishedAt = published;
+    if (published) {
+      const ms = Date.parse(published);
+      if (!Number.isNaN(ms)) body.publishedAt = new Date(ms).toISOString();
+    }
     const duration = fdValue(fd, 'duration');
-    if (duration && Number.isFinite(Number(duration))) body.duration = Number(duration);
+    if (duration) {
+      const seconds = Number(duration);
+      if (Number.isInteger(seconds) && seconds >= 0) body.duration = seconds;
+    }
 
     setBusy('episode');
     setMsg('');
@@ -183,6 +195,7 @@ export default function PodcastsPage() {
     setMsg(out.ok ? tr('msgFormOk', { label: episodeLabel }) : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     if (out.ok) {
       form.reset();
+      setShowId('');
       setEpisodePage(0);
       res.retry();
     }
@@ -190,6 +203,7 @@ export default function PodcastsPage() {
 
   async function attach(episodeId: string, e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     const form = e.currentTarget;
     const trackId = fdValue(new FormData(form), 'trackId');
     if (!trackId) {
@@ -227,7 +241,7 @@ export default function PodcastsPage() {
                 <th scope="col" style={th}>{tr('colSource')}</th>
                 <th scope="col" style={th}>{tr('adminExternalId')}</th>
                 <th scope="col" style={th}>{tr('colItems')}</th>
-                <th scope="col" style={th}>{tr('colTime')}</th>
+                <th scope="col" style={th}>{tr('adminColCreated')}</th>
                 {writable && <th scope="col" style={th}>{tr('colActions')}</th>}
               </tr>
             </thead>
@@ -235,8 +249,8 @@ export default function PodcastsPage() {
               {shows.map((s) => (
                 <tr key={s.id}>
                   <td style={td}>{s.title}</td>
-                  <td style={{ ...td, direction: 'ltr' }} dir="ltr"><code>{s.source}</code></td>
-                  <td style={{ ...td, direction: 'ltr' }} dir="ltr">{shortId(s.externalId)}</td>
+                  <td style={td}><code dir="ltr">{s.source}</code></td>
+                  <td style={td}><span dir="ltr">{shortId(s.externalId)}</span></td>
                   <td style={td}>{num(s.episodeCount)}</td>
                   <td style={td}>{date(s.createdAt)}</td>
                   {writable && (
@@ -275,7 +289,7 @@ export default function PodcastsPage() {
                 style={{ ...input, flex: 1, minWidth: 260 }}
                 required
               />
-              <button type="submit" style={btn} disabled={busy === 'rss'}>
+              <button type="submit" style={btn} disabled={busy !== ''}>
                 {busy === 'rss' ? '…' : tr('importRssAction')}
               </button>
             </div>
@@ -295,7 +309,7 @@ export default function PodcastsPage() {
               <input name="coverUrl" aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} dir="ltr" style={input} />
               <input name="externalId" aria-label={tr('adminExternalId')} placeholder={tr('adminExternalId')} dir="ltr" style={input} />
             </div>
-            <button type="submit" style={btn} disabled={busy === 'show'}>{tr('add')}</button>
+            <button type="submit" style={btn} disabled={busy !== ''}>{tr('add')}</button>
           </form>
         </AdminSection>
       )}
@@ -318,7 +332,7 @@ export default function PodcastsPage() {
             <input name="description" aria-label={tr('playlistDescField')} placeholder={tr('playlistDescField')} style={input} />
             <div className="jm-cols-2">
               <input name="publishedAt" aria-label={tr('colTime')} placeholder={tr('colTime')} type="datetime-local" style={input} />
-              <input name="duration" aria-label={tr('adminDuration')} placeholder={tr('adminDuration')} type="number" min={0} dir="ltr" style={input} />
+              <input name="duration" aria-label={tr('adminDuration')} placeholder={tr('adminDuration')} type="number" min={0} step={1} dir="ltr" style={input} />
             </div>
             <div className="jm-cols-2">
               <input name="coverUrl" aria-label={tr('fieldCover')} placeholder={tr('fieldCover')} dir="ltr" style={input} />
@@ -328,7 +342,7 @@ export default function PodcastsPage() {
               <input name="trackId" aria-label={tr('adminTrackId')} placeholder={tr('adminTrackId')} dir="ltr" style={input} />
               <input name="externalId" aria-label={tr('adminExternalId')} placeholder={tr('adminExternalId')} dir="ltr" style={input} />
             </div>
-            <button type="submit" style={btn} disabled={busy === 'episode'}>{tr('add')}</button>
+            <button type="submit" style={btn} disabled={busy !== ''}>{tr('add')}</button>
           </form>
         </AdminSection>
       )}
@@ -355,13 +369,13 @@ export default function PodcastsPage() {
                   <td style={td}>{showTitle(ep.showId)}</td>
                   <td style={td}>{ep.title}</td>
                   <td style={td}>{ep.publishedAt ? date(ep.publishedAt) : tr('dash')}</td>
-                  <td style={{ ...td, direction: 'ltr' }}>{ep.duration === null ? tr('dash') : formatDuration(ep.duration, locale)}</td>
-                  <td style={{ ...td, direction: 'ltr' }}>{shortId(ep.trackId)}</td>
+                  <td style={td}><span dir="ltr">{ep.duration === null ? tr('dash') : formatDuration(ep.duration, locale)}</span></td>
+                  <td style={td}><span dir="ltr">{shortId(ep.trackId)}</span></td>
                   <td style={td}>
                     {writable ? (
                       <form onSubmit={(e) => void attach(ep.id, e)} style={{ ...formGrid, gap: 4 }}>
                         <input name="trackId" aria-label={`${tr('adminTrackId')}: ${ep.title}`} placeholder={tr('adminTrackId')} dir="ltr" style={{ ...input, fontSize: 12 }} />
-                        <button type="submit" style={btnGhost} disabled={busy === ep.id}>{tr('save')}</button>
+                        <button type="submit" style={btnGhost} disabled={busy !== ''}>{tr('save')}</button>
                       </form>
                     ) : (
                       <span style={muted}>{tr('dash')}</span>

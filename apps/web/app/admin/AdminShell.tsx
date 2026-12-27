@@ -20,13 +20,14 @@ import { ResourceMessage } from '../resource-state';
 import { useResource } from '../use-resource';
 import { ADMIN_NAV_GROUPS, type AdminNavGroup, type AdminNavItem } from './modules';
 import { useAdmin } from './admin-context';
+import { setStepUpHandler, type StepUpCredentials } from './admin-fetch';
 import { useDialog } from '../use-dialog';
 import type { DeliveryRow, DownloadRow, DupCluster, QuarantineRow, ScheduledJobRow } from './types';
 import {
-  IconArchive, IconChart, IconChat, IconCheck, IconClock, IconClose, IconDisc, IconDownload,
-  IconFile, IconGlobe, IconGrid, IconHeadphones, IconKey, IconLayers, IconMenu, IconMic,
+  IconArchive, IconBell, IconChart, IconChat, IconCheck, IconClock, IconClose, IconDisc, IconDownload,
+  IconFile, IconGlobe, IconGrid, IconHeadphones, IconKey, IconLayers, IconMegaphone, IconMenu, IconMic,
   IconMusic, IconPalette, IconRadio, IconSearch, IconSettings, IconShield, IconSliders, IconSparkles,
-  IconStethoscope, IconUser, IconWebhook,
+  IconStethoscope, IconUser, IconUsers, IconWebhook,
 } from '../components/Icons';
 
 /** One icon per module — the rail has to be scanable by shape, not by reading. */
@@ -55,6 +56,12 @@ const NAV_ICONS: Record<string, (p: { size?: number }) => React.ReactElement> = 
   storage: IconLayers,
   backups: IconArchive,
   audit: IconFile,
+  playlists: IconDisc,
+  reports: IconShield,
+  aliases: IconUsers,
+  mail: IconGlobe,
+  campaigns: IconMegaphone,
+  archive: IconArchive,
 };
 
 /**
@@ -86,7 +93,117 @@ const PAGE_DESCRIPTIONS: Record<string, MessageKey> = {
   '/admin/backups': 'adminPageDescBackups',
   '/admin/audit': 'adminPageDescAudit',
   '/admin/metrics': 'adminPageDescMetrics',
+  '/admin/playlists': 'adminPageDescPlaylists',
+  '/admin/reports': 'adminPageDescReports',
+  '/admin/aliases': 'adminPageDescAliases',
+  '/admin/mail': 'adminPageDescMail',
+  '/admin/campaigns': 'adminPageDescCampaigns',
+  '/admin/archive': 'adminPageDescArchive',
 };
+
+/** Titles for drill-down routes, matched by path prefix (longest prefix wins). */
+const PREFIX_TITLES: Array<[string, MessageKey]> = [
+  ['/admin/users/', 'adminUserEditTitle'],
+];
+
+/** A nav item stays active on its drill-down routes (e.g. /admin/users/:id). */
+function routeMatches(href: string, pathname: string): boolean {
+  if (pathname === href) return true;
+  return href !== '/admin' && pathname.startsWith(`${href}/`);
+}
+
+/** One label per alert id from `/admin/alerts`. */
+const ALERT_LABEL_KEYS: Record<string, MessageKey> = {
+  reports: 'adminAlertReports',
+  approvals: 'adminAlertApprovals',
+  maintenance: 'adminAlertMaintenance',
+  jobs: 'adminAlertJobs',
+  downloads: 'adminAlertDownloads',
+};
+
+interface AlertRow {
+  id: string;
+  tone: 'bad' | 'warn';
+  count: number;
+  href: string;
+}
+
+/**
+ * Sensitive admin writes answer 403 `step_up_required`; `adminRequest` routes
+ * that to this dialog once, retries with the credentials, and the page never
+ * has to know re-authentication happened.
+ */
+function StepUpDialog({ message, onCancel, onSubmit }: {
+  message: string;
+  onCancel: () => void;
+  onSubmit: (credentials: StepUpCredentials) => void;
+}) {
+  const { t: tr } = useLocale();
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const ref = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+  useDialog(ref, true, () => cancelRef.current());
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!password && !code.trim()) return;
+    onSubmit({
+      ...(password ? { password } : {}),
+      ...(code.trim() ? { code: code.trim() } : {}),
+    });
+  }
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="adm-stepup-title"
+      style={{ position: 'fixed', inset: 0, background: 'color-mix(in srgb, var(--bg) 70%, transparent)', display: 'grid', placeItems: 'center', zIndex: 60, padding: 16 }}
+    >
+      <div
+        ref={ref}
+        tabIndex={-1}
+        style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 14, padding: 20, width: '100%', maxWidth: 420 }}
+      >
+        <h2 id="adm-stepup-title" style={{ fontSize: 16, margin: '0 0 8px' }}>{tr('adminStepUpTitle')}</h2>
+        <p style={{ color: 'var(--muted)', fontSize: 12.5, marginTop: 0 }}>{tr('adminStepUpDesc')}</p>
+        {message && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12.5, marginTop: 0 }}>{message}</p>}
+        <form onSubmit={submit} style={{ display: 'grid', gap: 10 }}>
+          <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+            <span>{tr('adminStepUpPassword')}</span>
+            <input
+              autoFocus
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '9px 11px', fontFamily: 'inherit' }}
+            />
+          </label>
+          <label style={{ display: 'grid', gap: 4, fontSize: 12.5 }}>
+            <span>{tr('adminStepUpCode')}</span>
+            <input
+              inputMode="numeric"
+              dir="ltr"
+              maxLength={6}
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+              style={{ background: 'var(--bg)', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 8, padding: '9px 11px', fontFamily: 'inherit' }}
+            />
+          </label>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
+            <button type="button" className="adm-btn" data-variant="ghost" data-size="sm" onClick={onCancel}>
+              {tr('adminStepUpCancel')}
+            </button>
+            <button type="submit" className="adm-btn" data-size="sm" disabled={!password && !code.trim()}>
+              {tr('adminStepUpSubmit')}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
 
 /** Privileged roles are asked to enrol in 2FA; the banner never blocks a route. */
 const TWO_FA_ROLES = ['editor', 'moderator', 'superadmin'];
@@ -105,11 +222,38 @@ function NavIcon({ id, size = 16 }: { id: string; size?: number }) {
 }
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
-  const { t: tr, num } = useLocale();
+  const { t: tr, num, dateTime } = useLocale();
   const pathname = usePathname() ?? '/admin';
   const router = useRouter();
   const { canRead, canWrite, session, msg, msgTone, setMsg, role, totpEnabled, readableModules } = useAdmin();
   const needTwoFactor = TWO_FA_ROLES.includes(role) && totpEnabled !== true;
+
+  // Alerts: one small scoped feed for the top-bar bell and the rail badge.
+  const alertsRes = useResource<{ alerts?: AlertRow[] }>(session.ready ? '/admin/alerts' : null);
+  const alerts = useMemo(() => alertsRes.data?.alerts ?? [], [alertsRes.data]);
+  // An active maintenance window changes what every screen means to visitors;
+  // surface it on every admin page (not only on /admin/settings).
+  const maintenanceRes = useResource<{ state?: { active?: boolean; mode?: 'readonly' | 'full'; until?: string | null; message?: string } }>(
+    session.ready && canRead('config') ? '/admin/maintenance' : null,
+  );
+  const maintenance = maintenanceRes.data?.state?.active ? maintenanceRes.data.state : null;
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const alertsRef = useRef<HTMLDivElement>(null);
+  useDialog(alertsRef, alertsOpen, () => setAlertsOpen(false));
+
+  // Step-up: a sensitive write hit 403 step_up_required; ask once and retry.
+  const [stepUp, setStepUp] = useState<{ message: string; resolve: (credentials: StepUpCredentials | null) => void } | null>(null);
+  const stepUpRef = useRef(stepUp);
+  stepUpRef.current = stepUp;
+  useEffect(() => {
+    setStepUpHandler((message) => new Promise<StepUpCredentials | null>((resolve) => {
+      setStepUp({ message: message ?? '', resolve });
+    }));
+    return () => {
+      setStepUpHandler(null);
+      stepUpRef.current?.resolve(null);
+    };
+  }, []);
 
   // Lightweight live attention counters for the sidebar rail.
   const jobsRes = useResource<{ jobs?: ScheduledJobRow[] }>(session.ready && canRead('jobs') ? '/admin/jobs' : null);
@@ -130,8 +274,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     if (quarantined > 0) counts.edits = { count: quarantined, tone: 'warn' };
     const dupClusters = (dupsRes.data?.clusters ?? []).filter((c) => c.tracks.length > 1).length;
     if (dupClusters > 0) counts.dups = { count: dupClusters, tone: 'warn' };
+    const openReports = alerts.find((a) => a.id === 'reports')?.count ?? 0;
+    if (openReports > 0) counts.reports = { count: openReports, tone: 'warn' };
     return counts;
-  }, [jobsRes.data, downloadsRes.data, deadRes.data, quarantineRes.data, dupsRes.data]);
+  }, [jobsRes.data, downloadsRes.data, deadRes.data, quarantineRes.data, dupsRes.data, alerts]);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
@@ -225,9 +371,18 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     });
   }, [allowed, paletteQuery, tr]);
 
-  const current = readable.find(({ item }) => item.href === pathname);
-  const currentTitle = current ? tr(current.item.labelKey, current.item.params) : tr('adminTitle');
+  // Longest matching href so a drill-down (/admin/users/:id) resolves to its
+  // parent module instead of falling back to the generic title.
+  const current = readable
+    .filter(({ item }) => routeMatches(item.href, pathname))
+    .sort((a, b) => b.item.href.length - a.item.href.length)[0];
+  const prefixTitle = PREFIX_TITLES.find(([prefix]) => pathname.startsWith(prefix))?.[1];
+  const currentTitle = prefixTitle
+    ? tr(prefixTitle)
+    : current ? tr(current.item.labelKey, current.item.params) : tr('adminTitle');
   const currentGroup = current ? tr(current.group.titleKey) : tr('adminNavOverview');
+  const descriptionKey = PAGE_DESCRIPTIONS[pathname]
+    ?? (current ? PAGE_DESCRIPTIONS[current.item.href] : undefined);
   const roleLabel = ROLE_LABEL_KEYS[role] ? tr(ROLE_LABEL_KEYS[role]) : (role || tr('dash'));
 
   // The player keeps rewriting the tab title with the track name; on the panel
@@ -273,7 +428,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 <p className="adm-group-label">{tr(group.titleKey)}</p>
                 <ul className="adm-nav">
                   {items.map((item) => {
-                    const active = pathname === item.href;
+                    const active = routeMatches(item.href, pathname);
                     const badge = navBadges[item.id];
                     return (
                       <li key={item.id}>
@@ -363,6 +518,77 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <kbd className="adm-kbd">Ctrl K</kbd>
             </button>
             <span className="adm-locale"><LocaleToggle /></span>
+            {session.ready && (
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="adm-btn"
+                  data-size="sm"
+                  data-variant="ghost"
+                  aria-label={tr('adminAlertsLabel')}
+                  aria-expanded={alertsOpen}
+                  title={tr('adminAlertsTitle')}
+                  onClick={() => setAlertsOpen((v) => !v)}
+                >
+                  <IconBell size={14} />
+                  {alerts.length > 0 && (
+                    <span className="adm-badge" data-tone={alerts.some((a) => a.tone === 'bad') ? 'bad' : 'warn'}>
+                      {num(alerts.length)}
+                    </span>
+                  )}
+                </button>
+                {alertsOpen && (
+                  <div
+                    ref={alertsRef}
+                    role="region"
+                    aria-label={tr('adminAlertsTitle')}
+                    tabIndex={-1}
+                    style={{ position: 'absolute', insetInlineEnd: 0, top: 'calc(100% + 6px)', zIndex: 30, minWidth: 240, maxWidth: 320, background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 12, padding: 8, display: 'grid', gap: 4 }}
+                  >
+                    <strong style={{ fontSize: 12, color: 'var(--muted)' }}>{tr('adminAlertsTitle')}</strong>
+                    {alertsRes.status === 'loading' || alertsRes.status === 'idle' ? (
+                      <div className="adm-skeleton" style={{ height: 44, borderRadius: 8 }} />
+                    ) : alertsRes.status !== 'ok' ? (
+                      <div role="alert" style={{ display: 'grid', gap: 6 }}>
+                        <span style={{ fontSize: 12.5, color: 'var(--danger-fg)' }}>
+                          {alertsRes.error || tr('adminAlertsLoadFailed')}
+                        </span>
+                        <button
+                          type="button"
+                          className="adm-btn"
+                          data-size="sm"
+                          data-variant="ghost"
+                          onClick={() => alertsRes.retry()}
+                        >
+                          {tr('retryAction')}
+                        </button>
+                      </div>
+                    ) : alerts.length === 0 ? (
+                      <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>{tr('adminAlertsNone')}</span>
+                    ) : alerts.map((a) => (
+                      <Link
+                        key={a.id}
+                        href={a.href}
+                        onClick={() => setAlertsOpen(false)}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          textDecoration: 'none',
+                          color: 'var(--fg)',
+                          fontSize: 12.5,
+                          background: a.tone === 'bad' ? 'color-mix(in srgb, var(--danger) 12%, transparent)' : 'var(--accent-soft)',
+                        }}
+                      >
+                        <span>{tr(ALERT_LABEL_KEYS[a.id] ?? 'adminAlertsLabel', { n: num(a.count) })}</span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {needTwoFactor && (
               <Link href="/profile/security" className="adm-btn" data-size="sm" data-variant="ghost" title={tr('adminTwoFaWarning')}>
                 <IconShield size={14} />
@@ -376,7 +602,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <header className="adm-page-head">
               <div style={{ minWidth: 0 }}>
                 <h1 className="adm-page-title">{currentTitle}</h1>
-                {PAGE_DESCRIPTIONS[pathname] && <p className="adm-page-desc">{tr(PAGE_DESCRIPTIONS[pathname])}</p>}
+                {descriptionKey && <p className="adm-page-desc">{tr(descriptionKey)}</p>}
               </div>
             </header>
           )}
@@ -392,6 +618,18 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <button type="button" className="adm-btn" data-size="sm" data-variant="ghost" onClick={() => setMsg('')} aria-label={tr('close')}>
                 <IconClose size={14} />
               </button>
+            </div>
+          )}
+          {maintenance && (
+            <div className="adm-alert" data-tone="bad" role="status">
+              <IconClock size={16} />
+              <span className="adm-alert-text">
+                {tr('adminMaintenanceActive')}
+                {' · '}
+                {maintenance.mode === 'full' ? tr('adminMaintenanceFull') : tr('adminMaintenanceReadonly')}
+                {maintenance.until ? ` · ${tr('adminMaintenanceUntil')}: ${dateTime(maintenance.until)}` : ''}
+              </span>
+              <Link href="/admin/settings" className="adm-btn" data-size="sm">{tr('adminMaintenanceBannerLink')}</Link>
             </div>
           )}
           {needTwoFactor && (
@@ -498,6 +736,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </div>
+      )}
+
+      {stepUp && (
+        <StepUpDialog
+          message={stepUp.message}
+          onCancel={() => { stepUp.resolve(null); setStepUp(null); }}
+          onSubmit={(credentials) => { stepUp.resolve(credentials); setStepUp(null); }}
+        />
       )}
     </div>
   );

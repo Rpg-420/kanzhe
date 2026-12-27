@@ -294,6 +294,11 @@ export interface GetApiV1AdminUsers200Response {
     googleLinked: boolean;
     githubLinked: boolean;
     totpEnabled: boolean;
+    banned: boolean;
+    banExpiresAt: string | null;
+    banReason: string | null;
+    muted: boolean;
+    mutedUntil: string | null;
   }>;
   total: number;
   limit: number;

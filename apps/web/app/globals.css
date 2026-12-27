@@ -4040,6 +4040,17 @@ html, body { overflow-x: clip; }
   place-items: center;
   background: var(--bg);
   transition: opacity 300ms ease;
+  /* Failsafe that does not depend on React: if hydration never runs (stale cached
+     chunks after a deploy, a blocked script, JS off), the overlay still fades out
+     and stops covering the page, so the app can never get stuck on the logo. */
+  animation: jm-boot-failsafe 300ms ease 2300ms forwards;
+}
+
+@keyframes jm-boot-failsafe {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
 }
 
 .jm-boot--out {
@@ -4067,5 +4078,7 @@ html[data-boot='skip'] .jm-boot {
 @media (prefers-reduced-motion: reduce) {
   .jm-boot {
     transition: none;
+    /* No fade under reduced motion; the failsafe still clears the overlay on time. */
+    animation-duration: 0ms;
   }
 }

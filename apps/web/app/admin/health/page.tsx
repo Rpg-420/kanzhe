@@ -59,6 +59,7 @@ export default function CatalogueHealthPage() {
 
   const [busy, setBusy] = useState<Action | ''>('');
   const [msg, setMsg] = useState('');
+  const [msgTone, setMsgTone] = useState<'ok' | 'error'>('ok');
 
   async function run(action: Action) {
     setBusy(action);
@@ -70,14 +71,22 @@ export default function CatalogueHealthPage() {
     setBusy('');
     if (!out.ok || !out.data) {
       setMsg(out.error ?? tr('adminHealthActionFailed'));
+      setMsgTone('error');
       return;
     }
     const r = out.data.result ?? {};
+    const fieldLabels: Record<string, Parameters<typeof tr>[0]> = {
+      filled: 'adminHealthFieldFilled',
+      missed: 'adminHealthFieldMissed',
+      scanned: 'adminHealthFieldScanned',
+      queued: 'adminHealthFieldQueued',
+    };
     const detail = Object.entries(r)
-      .filter(([k]) => ['filled', 'missed', 'scanned', 'queued'].includes(k))
-      .map(([k, v]) => `${k}=${v}`)
+      .filter(([k]) => k in fieldLabels)
+      .map(([k, v]) => `${tr(fieldLabels[k])}: ${num(Number(v))}`)
       .join(' · ');
     setMsg(tr('adminHealthDone', { detail: detail || tr('adminHealthNoDetails') }));
+    setMsgTone('ok');
     res.retry();
   }
 
@@ -149,7 +158,17 @@ export default function CatalogueHealthPage() {
                 {busy === 'warm' ? tr('adminHealthWarmBusy') : tr('adminHealthWarmAction')}
               </button>
             </div>
-            {msg && <div style={{ marginTop: 12, color: 'var(--accent)', fontSize: 13 }}>{msg}</div>}
+            {!writable && (
+              <p style={{ margin: '10px 0 0', fontSize: 12.5, color: 'var(--muted)' }}>{tr('adminHealthReadOnly')}</p>
+            )}
+            {msg && (
+              <div
+                role={msgTone === 'error' ? 'alert' : 'status'}
+                style={{ marginTop: 12, color: msgTone === 'error' ? 'var(--danger-fg)' : 'var(--accent-text)', fontSize: 13 }}
+              >
+                {msg}
+              </div>
+            )}
           </AdminSection>
 
           <AdminSection title={tr('adminHealthSourcesTitle')}>
@@ -165,7 +184,13 @@ export default function CatalogueHealthPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {health.topSources.map((row) => (
+                  {health.topSources.length === 0 ? (
+                    <tr>
+                      <td style={td} colSpan={2}>
+                        <span style={{ color: 'var(--muted)' }}>{tr('adminHealthSourcesEmpty')}</span>
+                      </td>
+                    </tr>
+                  ) : health.topSources.map((row) => (
                     <tr key={row.source}>
                       <td style={td} dir="ltr"><code>{row.source}</code></td>
                       <td style={td}>{num(row.count)}</td>

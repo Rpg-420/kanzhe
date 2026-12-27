@@ -8,6 +8,37 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 const GRID = 24;
 
+export interface BrandMarkGeometry {
+  /** One grid unit in px. */
+  u: number;
+  stroke: number;
+  /** Arc box: centre (12, 12.5) on the 24 grid; the open chord faces down. */
+  arc: { left: number; top: number; diameter: number };
+  /** Stems (x, topY, height) in grid units — M8.5 14.5v-5 · M12 17V7 · M15.5 14.5v-4. */
+  stems: ReadonlyArray<readonly [number, number, number]>;
+  dot: { cx: number; cy: number; diameter: number };
+}
+
+/**
+ * Single source for the mark's geometry. The cold-start splash draws an animated
+ * twin of the mark, so both must land on exactly the same pixels.
+ */
+export function brandMarkGeometry(size = 24): BrandMarkGeometry {
+  const u = size / GRID;
+  const stroke = Math.max(1.25, 1.9 * u);
+  return {
+    u,
+    stroke,
+    arc: { left: 3.5 * u, top: 4 * u, diameter: 17 * u },
+    stems: [
+      [8.5, 9.5, 5],
+      [12, 7, 10],
+      [15.5, 10.5, 4],
+    ],
+    dot: { cx: 12 * u, cy: 19.5 * u, diameter: 2.4 * u },
+  };
+}
+
 export function BrandMark({
   size = 24,
   color = '#ffffff',
@@ -17,19 +48,7 @@ export function BrandMark({
   color?: string;
   style?: StyleProp<ViewStyle>;
 }) {
-  const u = size / GRID;
-  const stroke = Math.max(1.25, 1.9 * u);
-  const arcDiameter = 17 * u;
-  // Arc box: centre (12, 12.5) on the 24 grid; the open chord faces down.
-  const arcLeft = 3.5 * u;
-  const arcTop = 4 * u;
-  // Stems (x, topY, height) mirroring M8.5 14.5v-5 · M12 17V7 · M15.5 14.5v-4.
-  const stems: Array<[number, number, number]> = [
-    [8.5, 9.5, 5],
-    [12, 7, 10],
-    [15.5, 10.5, 4],
-  ];
-  const dot = 2.4 * u;
+  const { u, stroke, arc, stems, dot } = brandMarkGeometry(size);
 
   return (
     <View
@@ -41,11 +60,11 @@ export function BrandMark({
       <View
         style={{
           position: 'absolute',
-          left: arcLeft,
-          top: arcTop,
-          width: arcDiameter,
-          height: arcDiameter,
-          borderRadius: arcDiameter / 2,
+          left: arc.left,
+          top: arc.top,
+          width: arc.diameter,
+          height: arc.diameter,
+          borderRadius: arc.diameter / 2,
           borderWidth: stroke,
           borderColor: color,
           // Open the bottom ~90° so the arc reads as a vinyl groove, not a ring.
@@ -69,11 +88,11 @@ export function BrandMark({
       <View
         style={{
           position: 'absolute',
-          left: 12 * u - dot / 2,
-          top: 19.5 * u - dot / 2,
-          width: dot,
-          height: dot,
-          borderRadius: dot / 2,
+          left: dot.cx - dot.diameter / 2,
+          top: dot.cy - dot.diameter / 2,
+          width: dot.diameter,
+          height: dot.diameter,
+          borderRadius: dot.diameter / 2,
           backgroundColor: color,
         }}
       />

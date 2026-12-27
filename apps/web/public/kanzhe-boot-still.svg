@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>کانژه — آواتار متحرک (اکولایزر)</title>
+  <defs>
+    <radialGradient id="bg" cx="38%" cy="22%" r="96%">
+      <stop offset="0" stop-color="#ff6a7e"/>
+      <stop offset="0.38" stop-color="#f0335a"/>
+      <stop offset="0.72" stop-color="#d4163f"/>
+      <stop offset="1" stop-color="#7c0c27"/>
+    </radialGradient>
+    <radialGradient id="gloss" cx="50%" cy="0%" r="72%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.46" stop-color="#ffffff" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="0" y1="110" x2="0" y2="880">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#ffe7ed"/>
+    </linearGradient>
+    <filter id="lift" x="-15%" y="-15%" width="130%" height="145%">
+      <feDropShadow dx="0" dy="14" stdDeviation="0" flood-color="#6f0a23" flood-opacity="0.50"/>
+      <feDropShadow dx="0" dy="26" stdDeviation="26" flood-color="#3a0310" flood-opacity="0.38"/>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="512" cy="512" r="476" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="5"/>
+  <circle cx="512" cy="512" r="452" fill="none" stroke="#7a0b26" stroke-opacity="0.30" stroke-width="3"/>
+  <rect width="1024" height="540" fill="url(#gloss)"/>
+
+  <g filter="url(#lift)">
+    <!-- BRAND MARK with equalizer bars -->
+    <g transform="translate(512 372) scale(26.8) translate(-12 -13.1)"
+       fill="none" stroke="url(#ink)" stroke-width="2.18" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 17.5a8.5 8.5 0 1 1 14 0"/>
+      <path d="M8.5 14.5v-5">
+      </path>
+      <path d="M12 17V7">
+      </path>
+      <path d="M15.5 14.5v-4">
+      </path>
+    </g>
+
+    <!-- SHARED DOT: brand mark dot + dot of «ن» — gentle pulse -->
+    <circle cx="512" cy="574" r="33" fill="url(#ink)">
+    </circle>
+
+    <!-- WORDMARK «کانژه» with pulsing ژ bars (bottom stays at y=382) -->
+    <g transform="translate(512 726) scale(1.56) translate(-298 -446)" fill="url(#ink)">
+      <path d="M 508 358 L 424 387 L 424 416 L 460 434 L 460 458 L 392 458 L 392 354 L 348 369 L 348 480 C 348 492 356 500 368 500 L 472 500 C 488 500 498 489 498 474 L 498 424 L 464 407 L 508 392 Z"/>
+      <path d="M 322 390 L 278 405 L 278 458 L 246 458 L 246 396 L 202 411 L 202 464 L 142 527 L 160 554 L 238 498 L 304 498 C 315 498 322 490 322 478 Z"/>
+      <path fill-rule="evenodd" d="M 122 396 C 154 396 176 418 176 450 C 176 482 154 502 122 502 C 90 502 68 482 68 450 C 68 418 90 396 122 396 Z M 122 430 C 109 430 101 438 101 450 C 101 462 109 470 122 470 C 135 470 143 462 143 450 C 143 438 135 430 122 430 Z"/>
+      <rect x="190" y="354" width="14" height="28" rx="4">
+      </rect>
+      <rect x="211" y="336" width="14" height="46" rx="4">
+      </rect>
+      <rect x="232" y="348" width="14" height="34" rx="4">
+      </rect>
+    </g>
+  </g>
+</svg>

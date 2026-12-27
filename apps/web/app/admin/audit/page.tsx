@@ -5,8 +5,8 @@
  * Reads only `/admin/audit` and `/admin/audit/retention`.
  */
 import { useEffect, useState } from 'react';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
-import { api } from '../../api';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
@@ -17,12 +17,31 @@ import type { AuditRow } from '../types';
 export default function AuditPage() {
   const { t: tr, num, dateTime } = useLocale();
   const { canRead, canWrite, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const allowed = canRead('audit');
   const PAGE = 50;
   const AUDIT_EXPORT_LIMIT = 1000;
   const [action, setAction] = useState('');
-  const auditPath = `/admin/audit?limit=${PAGE}${action ? `&action=${encodeURIComponent(action)}` : ''}`;
-  const audit = useResource<{ entries?: AuditRow[]; total?: number }>(allowed ? auditPath : null);
+  const [actorInput, setActorInput] = useState('');
+  const [fromInput, setFromInput] = useState('');
+  const [toInput, setToInput] = useState('');
+  const [applied, setApplied] = useState({ actor: '', from: '', to: '' });
+  const hasFilters = Boolean(action || actorInput || fromInput || toInput || applied.actor || applied.from || applied.to);
+  const [retentionBusy, setRetentionBusy] = useState('');
+
+  function auditQuery(limit: number, offset?: number): string {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (offset !== undefined) params.set('offset', String(offset));
+    if (action) params.set('action', action);
+    const actor = applied.actor.trim();
+    if (actor) params.set('actor', actor);
+    if (applied.from) params.set('from', applied.from);
+    if (applied.to) params.set('to', applied.to);
+    return params.toString();
+  }
+
+  const auditPath = `/admin/audit?${auditQuery(PAGE)}`;
+  const audit = useResource<{ entries?: AuditRow[]; total?: number; redacted?: boolean }>(allowed ? auditPath : null);
   const actionsRes = useResource<{ actions?: Array<{ action: string; count: number }> }>(allowed ? '/admin/audit/actions' : null);
   const retention = useResource<{ days?: number }>(allowed ? '/admin/audit/retention' : null);
   const actionOptions = actionsRes.data?.actions ?? [];
@@ -44,7 +63,7 @@ export default function AuditPage() {
   async function loadMore() {
     setLoadingMore(true);
     setMoreError('');
-    const res = await api.get<{ entries?: AuditRow[]; total?: number }>(`/admin/audit?limit=${PAGE}&offset=${entries.length}${action ? `&action=${encodeURIComponent(action)}` : ''}`);
+    const res = await adminRequest<{ entries?: AuditRow[]; total?: number }>(`/admin/audit?${auditQuery(PAGE, entries.length)}`);
     setLoadingMore(false);
     if (!res.ok || !res.data) {
       setMoreError(res.error ?? tr('error'));
@@ -73,10 +92,21 @@ export default function AuditPage() {
     retention.retry();
   }
 
+  function applyFilters() {
+    setApplied({ actor: actorInput.trim(), from: fromInput, to: toInput });
+  }
+
+  function clearFilters() {
+    setAction('');
+    setActorInput('');
+    setFromInput('');
+    setToInput('');
+    setApplied({ actor: '', from: '', to: '' });
+  }
+
   async function exportAudit() {
-    const suffix = action ? `&action=${encodeURIComponent(action)}` : '';
-    const ok = await adminDownload(`/admin/audit/export?limit=${AUDIT_EXPORT_LIMIT}${suffix}`, `kanzhe-audit-${new Date().toISOString().slice(0, 10)}.csv`);
-    if (!ok) setMsg(tr('msgExportFailed'));
+    const ok = await adminDownload(`/admin/audit/export?${auditQuery(AUDIT_EXPORT_LIMIT)}`, `kanzhe-audit-${new Date().toISOString().slice(0, 10)}.csv`);
+    if (!ok) setMsg(tr('msgExportFailed'), 'error');
   }
 
   async function saveRetention() {
@@ -84,30 +114,42 @@ export default function AuditPage() {
     // field silently switched the audit purge policy off. A blank/invalid entry
     // is now a no-op with a message instead of a destructive default.
     // Zero is the server's explicit keep-forever policy; blanks are invalid.
+    if (retentionBusy) return;
     if (auditDays === null || !Number.isInteger(auditDays) || auditDays < 0) {
-      setMsg(tr('retentionWholeDaysZero'));
+      setMsg(tr('retentionWholeDaysZero'), 'error');
       return;
     }
+    setRetentionBusy('save');
     setMsg('');
     const out = await adminRequest<{ days?: number }>('/admin/audit/retention', { method: 'POST', body: { days: auditDays } });
+    setRetentionBusy('');
     setMsg(out.ok
       ? tr('msgRetentionSaved', {
         days: out.data?.days ? tr('retentionDays', { n: num(out.data.days) }) : tr('retentionAlways'),
       })
-      : (out.error ?? tr('error')));
+      : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     reload();
   }
 
   async function purgeAuditNow() {
-    if (!window.confirm(tr('confirmPurgeAudit'))) return;
+    if (retentionBusy) return;
+    const storedDays = retention.data?.days ?? 0;
+    if (!(await confirm(tr(storedDays > 0 ? 'confirmPurgeAudit' : 'confirmPurgeAuditDisabled')))) return;
+    setRetentionBusy('purge');
     setMsg('');
-    const out = await adminRequest<{ purged?: number }>('/admin/audit/purge', { method: 'POST' });
-    setMsg(out.ok ? tr('msgPurged', { n: num(out.data?.purged ?? 0) }) : (out.error ?? tr('error')));
+    const out = await adminRequest<{ purged?: number; days?: number }>('/admin/audit/purge', { method: 'POST' });
+    setRetentionBusy('');
+    setMsg(out.ok
+      ? ((out.data?.days ?? 0) > 0
+        ? tr('msgPurged', { n: num(out.data?.purged ?? 0) })
+        : tr('auditPurgeKeptAll'))
+      : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     reload();
   }
 
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       <AdminLoading status={audit.status} hasData={audit.data !== null} />
       <ResourceMessage status={audit.status} error={audit.error} retry={audit.retry} />
       <ResourceMessage status={retention.status} error={retention.error} retry={retention.retry} />
@@ -122,10 +164,16 @@ export default function AuditPage() {
           )}
         >
           <p style={{ ...muted, marginTop: 0 }}>{tr('auditDesc')}</p>
+          {audit.data.redacted && (
+            <p role="status" style={{ margin: '0 0 10px', fontSize: 12.5, color: 'var(--warning)' }}>
+              {tr('auditRedactedNotice')}
+            </p>
+          )}
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
             <label htmlFor="audit-action-filter" style={{ fontSize: 13, color: 'var(--muted)' }}>{tr('auditFilterAction')}</label>
             <select
               id="audit-action-filter"
+              name="action"
               value={action}
               onChange={(e) => setAction(e.target.value)}
               style={{ ...input, width: 'auto', minWidth: 200, maxWidth: '100%' }}
@@ -137,6 +185,42 @@ export default function AuditPage() {
                 </option>
               ))}
             </select>
+            <label htmlFor="audit-actor-filter" style={{ fontSize: 13, color: 'var(--muted)' }}>{tr('auditFilterActor')}</label>
+            <input
+              id="audit-actor-filter"
+              name="actor"
+              type="text"
+              dir="ltr"
+              value={actorInput}
+              onChange={(e) => setActorInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') applyFilters(); }}
+              placeholder={tr('auditActorPlaceholder')}
+              style={{ ...input, width: 'auto', minWidth: 180, maxWidth: '100%' }}
+            />
+            <label htmlFor="audit-from-filter" style={{ fontSize: 13, color: 'var(--muted)' }}>{tr('auditFilterFrom')}</label>
+            <input
+              id="audit-from-filter"
+              name="from"
+              type="date"
+              dir="ltr"
+              value={fromInput}
+              onChange={(e) => setFromInput(e.target.value)}
+              style={{ ...input, width: 'auto' }}
+            />
+            <label htmlFor="audit-to-filter" style={{ fontSize: 13, color: 'var(--muted)' }}>{tr('auditFilterTo')}</label>
+            <input
+              id="audit-to-filter"
+              name="to"
+              type="date"
+              dir="ltr"
+              value={toInput}
+              onChange={(e) => setToInput(e.target.value)}
+              style={{ ...input, width: 'auto' }}
+            />
+            <button type="button" style={btnGhost} onClick={applyFilters}>{tr('auditApplyFilters')}</button>
+            {hasFilters && (
+              <button type="button" style={btnGhost} onClick={clearFilters}>{tr('auditClearFilters')}</button>
+            )}
           </div>
           <p style={{ ...muted, marginTop: 0 }}>{shownLabel}</p>
           {moreError && <p role="alert" style={{ color: 'var(--danger-fg)', fontSize: 12 }}>{moreError}</p>}
@@ -149,21 +233,38 @@ export default function AuditPage() {
               <th scope="col" style={th}>{tr('colActor')}</th>
               <th scope="col" style={th}>{tr('colAction')}</th>
               <th scope="col" style={th}>{tr('colTarget')}</th>
+              <th scope="col" style={th}>{tr('auditDetails')}</th>
             </tr></thead>
-            <tbody>{entries.map((a) => (
-              <tr key={a.id}>
-                <td style={td}>{dateTime(a.createdAt)}</td>
-                <td style={{ ...td, direction: 'ltr' }} dir="ltr">{a.actorEmail ?? tr('dash')}</td>
-                <td style={{ ...td, direction: 'ltr' }} dir="ltr">{a.action}</td>
-                <td style={{ ...td, direction: 'ltr' }} dir="ltr">{a.targetType ? `${a.targetType}:${(a.targetId ?? '').slice(0, 8)}` : tr('dash')}</td>
-              </tr>
-            ))}</tbody>
+            <tbody>{entries.map((a) => {
+              const payload = { before: a.before, after: a.after, meta: a.meta };
+              const hasPayload = a.before !== undefined && a.before !== null
+                || a.after !== undefined && a.after !== null
+                || a.meta !== undefined && a.meta !== null;
+              return (
+                <tr key={a.id}>
+                  <td style={td}>{dateTime(a.createdAt)}</td>
+                  <td style={td}><span dir="ltr">{a.actorEmail ?? tr('dash')}</span></td>
+                  <td style={td}><span dir="ltr">{a.action}</span></td>
+                  <td style={td}><span dir="ltr">{a.targetType ? `${a.targetType}:${(a.targetId ?? '').slice(0, 8)}` : tr('dash')}</span></td>
+                  <td style={{ ...td, maxWidth: 320 }}>
+                    {hasPayload ? (
+                      <details>
+                        <summary style={{ cursor: 'pointer', color: 'var(--accent)' }}>{tr('auditDetails')}</summary>
+                        <pre className="adm-mono" dir="ltr" style={{ margin: '6px 0 0', fontSize: 11, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                          {JSON.stringify(payload, null, 2)}
+                        </pre>
+                      </details>
+                    ) : <span style={muted}>{tr('dash')}</span>}
+                  </td>
+                </tr>
+              );
+            })}</tbody>
           </table>
           </div>
           )}
           {hasMore && (
             <div style={{ marginTop: 10 }}>
-              <button style={btnGhost} disabled={loadingMore} onClick={() => void loadMore()}>
+              <button type="button" style={btnGhost} disabled={loadingMore} onClick={() => void loadMore()}>
                 {loadingMore ? '…' : tr('next')}
               </button>
             </div>
@@ -173,14 +274,19 @@ export default function AuditPage() {
               <label htmlFor="audit-retention" style={{ fontSize: 13, color: 'var(--muted)' }}>{tr('retentionLabel')}</label>
               <input
                 id="audit-retention"
+                name="retentionDays"
                 type="number"
                 min={0}
                 value={auditDays ?? ''}
                 onChange={(e) => setAuditDays(e.target.value === '' ? null : Number(e.target.value))}
                 style={{ ...input, width: 90 }}
               />
-              <button style={btnGhost} onClick={() => void saveRetention()}>{tr('save')}</button>
-              <button style={btnGhost} onClick={() => void purgeAuditNow()}>{tr('purgeOld')}</button>
+              <button type="button" style={btnGhost} disabled={retentionBusy !== ''} onClick={() => void saveRetention()}>
+                {retentionBusy === 'save' ? '…' : tr('save')}
+              </button>
+              <button type="button" style={btnGhost} disabled={retentionBusy !== ''} onClick={() => void purgeAuditNow()}>
+                {retentionBusy === 'purge' ? '…' : tr('purgeOld')}
+              </button>
             </div>
           )}
         </AdminSection>

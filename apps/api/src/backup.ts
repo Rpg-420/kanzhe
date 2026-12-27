@@ -6,7 +6,8 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { prisma } from './db';
 import { auditFromReq } from './audit';
-import { requirePermission } from './acl';
+import { adminStepUp, requirePermission, STEP_UP_REQUIRED } from './acl';
+import { getConfigNumber, setConfigValue } from './config';
 import { openSecretSafe, sealSecret } from './lib/secrets';
 
 /**
@@ -42,6 +43,8 @@ export const BACKUP_VERSION = 3;
  */
 export const BACKUP_TABLES = [
   ['User', 'users'],
+  ['ContentReport', 'contentReports'],
+  ['AdminNote', 'adminNotes'],
   ['Artist', 'artists'],
   ['ArtistAlias', 'artistAliases'],
   // Credits live in their own table: without it a restore resurrects tracks whose
@@ -76,6 +79,18 @@ export const BACKUP_TABLES = [
   ['WebhookDelivery', 'webhookDeliveries'],
   ['AuditLog', 'auditLogs'],
   ['IngestJob', 'ingestJobs'],
+  // Mail panel + campaigns. Templates and canned replies first (no parents),
+  // then campaigns before their recipient rows, then ticket threads.
+  ['MailTemplate', 'mailTemplates'],
+  ['MailCannedReply', 'mailCannedReplies'],
+  ['EmailOptOut', 'emailOptOuts'],
+  ['MailCampaign', 'mailCampaigns'],
+  ['MailCampaignRecipient', 'mailCampaignRecipients'],
+  ['BroadcastCampaign', 'broadcastCampaigns'],
+  ['BroadcastRecipient', 'broadcastRecipients'],
+  ['SmsOptOut', 'smsOptOuts'],
+  ['MailTicket', 'mailTickets'],
+  ['MailTicketNote', 'mailTicketNotes'],
 ] as const;
 
 /**
@@ -95,6 +110,9 @@ export const BACKUP_EXCLUDED_MODELS = [
   // One-time link tokens are single-use and expire in minutes; a backup copy
   // would be a replayable credential. SearchQuery is disposable telemetry.
   'TelegramLinkToken', 'SearchQuery', 'Approval',
+  // Chat bindings and e-mail verification tokens: like TelegramLink and
+  // PasswordResetToken, a restored row would be a replayable credential.
+  'BaleLink', 'EmailVerificationToken',
   // A cache of resolved external stream URLs. Restoring it would resurrect
   // signed URLs that have long expired, so it is rebuilt on demand instead.
   'StreamResolution',
@@ -131,6 +149,8 @@ type DelegateSource = { [K in keyof typeof prisma]?: unknown };
 function tableDelegates(client: DelegateSource): Record<string, TableDelegate> {
   return {
     users: client.user as unknown as TableDelegate,
+    contentReports: client.contentReport as unknown as TableDelegate,
+    adminNotes: client.adminNote as unknown as TableDelegate,
     artists: client.artist as unknown as TableDelegate,
     artistAliases: client.artistAlias as unknown as TableDelegate,
     trackArtists: client.trackArtist as unknown as TableDelegate,
@@ -163,6 +183,16 @@ function tableDelegates(client: DelegateSource): Record<string, TableDelegate> {
     webhookDeliveries: client.webhookDelivery as unknown as TableDelegate,
     auditLogs: client.auditLog as unknown as TableDelegate,
     ingestJobs: client.ingestJob as unknown as TableDelegate,
+    mailTemplates: client.mailTemplate as unknown as TableDelegate,
+    mailCannedReplies: client.mailCannedReply as unknown as TableDelegate,
+    emailOptOuts: client.emailOptOut as unknown as TableDelegate,
+    mailCampaigns: client.mailCampaign as unknown as TableDelegate,
+    mailCampaignRecipients: client.mailCampaignRecipient as unknown as TableDelegate,
+    broadcastCampaigns: client.broadcastCampaign as unknown as TableDelegate,
+    broadcastRecipients: client.broadcastRecipient as unknown as TableDelegate,
+    smsOptOuts: client.smsOptOut as unknown as TableDelegate,
+    mailTickets: client.mailTicket as unknown as TableDelegate,
+    mailTicketNotes: client.mailTicketNote as unknown as TableDelegate,
   };
 }
 
@@ -193,8 +223,16 @@ export function decryptBackup(body: string, key: Buffer): string {
 
 /** Rows read per page. Big enough to keep the dump fast, small enough to stay flat. */
 const BACKUP_PAGE = 1_000;
-/** How many snapshots to keep; the oldest beyond this are deleted after a good write. */
-const BACKUP_KEEP = Math.max(1, Number(process.env.BACKUP_KEEP) || 7);
+/** Fallback snapshot count when `backupRetentionKeep` is not set in Config. */
+const DEFAULT_BACKUP_KEEP = Math.max(1, Number(process.env.BACKUP_KEEP) || 7);
+/** Config key holding how many snapshots to keep (1–100). */
+export const BACKUP_RETENTION_KEY = 'backupRetentionKeep';
+
+/** Effective retention count, clamped to a sane range. */
+export async function backupRetentionKeep(): Promise<number> {
+  const raw = await getConfigNumber(BACKUP_RETENTION_KEY, DEFAULT_BACKUP_KEEP);
+  return Math.min(100, Math.max(1, Math.floor(Number.isFinite(raw) ? raw : DEFAULT_BACKUP_KEEP)));
+}
 
 /** Largest snapshot the restore path will read into memory. */
 export const MAX_RESTORE_BYTES = 512 * 1024 * 1024;
@@ -412,7 +450,8 @@ export async function createBackup(): Promise<{ file: string; bytes: number; cou
   const bytes = fs.statSync(file).size;
 
   // ── retention: the disk must not fill with snapshots ─────────────────────
-  const old = listBackups().filter((b) => b.name !== name).slice(BACKUP_KEEP - 1);
+  const keep = await backupRetentionKeep();
+  const old = listBackups().filter((b) => b.name !== name).slice(keep - 1);
   for (const b of old) fs.rmSync(path.join(BACKUP_DIR, b.name), { force: true });
 
   return { file: name, bytes, counts, encrypted: Boolean(key), restorable };
@@ -607,7 +646,38 @@ export function sanitizeRestoredUsers(rows: Array<Record<string, unknown>>, need
 export async function registerBackupRoutes(app: FastifyInstance) {
   app.get('/api/v1/admin/backups', async (req, reply) => {
     if (!(await requirePermission(req, 'backup', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
-    return { backups: listBackups(), encryptionEnabled: Boolean(backupKey()) };
+    return {
+      backups: listBackups(),
+      encryptionEnabled: Boolean(backupKey()),
+      retentionKeep: await backupRetentionKeep(),
+    };
+  });
+
+  /** How many snapshots the retention sweep keeps (1–100). */
+  app.post('/api/v1/admin/backups/retention', async (req, reply) => {
+    if (!(await requirePermission(req, 'backup', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
+    const { keep } = (req.body ?? {}) as { keep?: unknown };
+    const value = Number(keep);
+    if (!Number.isInteger(value) || value < 1 || value > 100) {
+      return reply.code(400).send({ error: 'تعداد نسخه‌های نگهداری‌شده باید عددی صحیح بین ۱ تا ۱۰۰ باشد.' });
+    }
+    await setConfigValue(BACKUP_RETENTION_KEY, String(value));
+    await auditFromReq(req, 'backup.retention', { type: 'backup' }, undefined, { keep: value });
+    return { retentionKeep: value };
+  });
+
+  /** Delete one snapshot by name. Sensitive: requires step-up for a session. */
+  app.delete('/api/v1/admin/backups/:name', async (req, reply) => {
+    const actor = await requirePermission(req, 'backup', 'write');
+    if (!actor) return reply.code(403).send({ error: 'unauthorized' });
+    const { name } = req.params as { name: string };
+    if (!NAME_RE.test(name)) return reply.code(400).send({ error: 'bad name' });
+    if (!(await adminStepUp(actor, req.body))) return reply.code(403).send({ ...STEP_UP_REQUIRED });
+    const file = path.join(BACKUP_DIR, name);
+    if (!fs.existsSync(file)) return reply.code(404).send({ error: 'not found' });
+    fs.rmSync(file, { force: true });
+    await auditFromReq(req, 'backup.delete', { type: 'backup', id: name });
+    return { ok: true, deleted: name };
   });
 
   app.post('/api/v1/admin/backups', async (req, reply) => {
@@ -651,6 +721,11 @@ export async function registerBackupRoutes(app: FastifyInstance) {
     }
     if (!dryRun && mode === 'replace' && body.confirmReplace !== true) {
       return reply.code(400).send({ error: 'بازیابی حالت replace به تأیید اضافه نیاز دارد: confirmReplace را true بفرست.' });
+    }
+    // A real restore rewrites live rows: an interactive session must re-prove
+    // its password or a current TOTP code before the destructive step.
+    if (!dryRun && !(await adminStepUp(actor, body))) {
+      return reply.code(403).send({ ...STEP_UP_REQUIRED });
     }
     try {
       const report = await restoreBackup(name, { dryRun, mode, confirmReplace: body.confirmReplace === true });

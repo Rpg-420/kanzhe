@@ -43,6 +43,21 @@ export interface AuthedUser {
   scopes?: string[];
   /** Whether TOTP enrolment was completed — used by the admin UI gate. */
   totpEnabled?: boolean;
+  /** Moderation mute end time; comments are refused while in the future. */
+  mutedUntil?: Date | null;
+  /** Superadmin id when this session was opened through impersonation. */
+  impersonatedBy?: string | null;
+}
+
+/**
+ * A ban is active from `bannedAt` until `banExpiresAt` (inclusive of an open
+ * ended ban when the expiry is null). Expired bans stop blocking without
+ * needing a cleanup job.
+ */
+export function banActive(user: { bannedAt?: Date | null; banExpiresAt?: Date | null }, now = Date.now()): boolean {
+  if (!user.bannedAt) return false;
+  if (user.banExpiresAt && user.banExpiresAt.getTime() <= now) return false;
+  return true;
 }
 
 /**
@@ -78,8 +93,12 @@ export async function userFromRequest(req: { headers: Record<string, string | st
       where: { tokenHash: sha256(token) },
       include: { user: true },
     });
-    if (session && session.expiresAt >= new Date()) {
-      return { id: session.user.id, email: session.user.email, displayName: session.user.displayName, role: session.user.role, kind: 'session', totpEnabled: session.user.totpEnabled };
+    if (session && session.expiresAt >= new Date() && !banActive(session.user)) {
+      return {
+        id: session.user.id, email: session.user.email, displayName: session.user.displayName, role: session.user.role,
+        kind: 'session', totpEnabled: session.user.totpEnabled, mutedUntil: session.user.mutedUntil,
+        impersonatedBy: session.impersonatedBy,
+      };
     }
   }
 
@@ -88,7 +107,7 @@ export async function userFromRequest(req: { headers: Record<string, string | st
   if (apiRaw) {
     const key = await prisma.apiKey.findUnique({ where: { keyHash: hashApiKey(apiRaw) }, include: { user: true } });
     const expired = key?.expiresAt ? key.expiresAt.getTime() <= Date.now() : false;
-    if (key && !key.revokedAt && !expired) {
+    if (key && !key.revokedAt && !expired && !banActive(key.user)) {
       // Best-effort telemetry only — never blocks the request.
       prisma.apiKey.update({ where: { id: key.id }, data: { lastUsedAt: new Date() } }).catch(() => {});
       return { id: key.user.id, email: key.user.email, displayName: key.user.displayName, role: 'bot', kind: 'apiKey', scopes: key.scopes };
@@ -97,10 +116,28 @@ export async function userFromRequest(req: { headers: Record<string, string | st
   return null;
 }
 
-export async function createSession(userId: string): Promise<{ token: string; expiresAt: Date }> {
+export interface SessionMeta {
+  userAgent?: string | null;
+  ip?: string | null;
+  /** Admin id when a superadmin opened this session as the user. */
+  impersonatedBy?: string | null;
+  /** Override the default 30-day lifetime (impersonation uses a short one). */
+  ttlMs?: number;
+}
+
+export async function createSession(userId: string, meta: SessionMeta = {}): Promise<{ token: string; expiresAt: Date }> {
   const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000);
-  await prisma.session.create({ data: { tokenHash: sha256(token), userId, expiresAt } });
+  const expiresAt = new Date(Date.now() + (meta.ttlMs ?? 30 * 24 * 3600 * 1000));
+  await prisma.session.create({
+    data: {
+      tokenHash: sha256(token),
+      userId,
+      expiresAt,
+      userAgent: meta.userAgent?.slice(0, 300) ?? null,
+      ip: meta.ip?.slice(0, 64) ?? null,
+      impersonatedBy: meta.impersonatedBy ?? null,
+    },
+  });
   return { token, expiresAt };
 }
 

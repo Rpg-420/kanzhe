@@ -94,6 +94,9 @@ export async function registerApiKeyRoutes(app: FastifyInstance) {
     if (key.userId !== caller.id && caller.role !== 'superadmin') {
       return reply.code(403).send({ error: 'forbidden' });
     }
+    // Revocation is idempotent: a second DELETE must not move revokedAt or add a
+    // duplicate audit entry (e.g. after a retried request).
+    if (key.revokedAt) return { ok: true, alreadyRevoked: true };
     await prisma.apiKey.update({ where: { id }, data: { revokedAt: new Date() } });
     await auditFromReq(req, 'apikey.revoke', { type: 'apikey', id }, undefined, { name: key.name });
     return { ok: true };

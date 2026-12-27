@@ -5,6 +5,7 @@
  * Reads only `/admin/downloads`.
  */
 import { useState } from 'react';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
@@ -39,6 +40,7 @@ const downloadStatusLabel = (tr: ReturnType<typeof useLocale>['t'], s: string) =
 export default function DownloadsPage() {
   const { t: tr, num, dateTime } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const allowed = canRead('downloads');
   const res = useResource<{ tasks?: DownloadRow[] }>(allowed ? '/admin/downloads' : null);
   const downloads = res.data?.tasks ?? [];
@@ -52,7 +54,7 @@ export default function DownloadsPage() {
 
   async function resolveMediaUrl(e: React.FormEvent) {
     e.preventDefault();
-    if (!mediaUrl.trim()) return;
+    if (resolvingUrl || !mediaUrl.trim()) return;
     setResolvingUrl(true);
     setMsg('');
     const out = await adminRequest<{ ok?: boolean; resolved?: { title: string; artist: string } }>('/admin/downloads/resolve-url', {
@@ -65,13 +67,13 @@ export default function DownloadsPage() {
       setMediaUrl('');
       res.retry();
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
   async function searchExternal(e: React.FormEvent) {
     e.preventDefault();
-    if (!extQuery.trim()) return;
+    if (extSearching || !extQuery.trim()) return;
     setExtSearching(true);
     setMsg('');
     const out = await adminRequest<{ items?: ExternalResultItem[] }>(`/discover/search?q=${encodeURIComponent(extQuery.trim())}`);
@@ -79,11 +81,12 @@ export default function DownloadsPage() {
     if (out.ok && out.data?.items) {
       setExtItems(out.data.items);
     } else {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
     }
   }
 
   async function importExternal(item: ExternalResultItem) {
+    if (busy) return;
     setBusy(`import-${item.id}`);
     setMsg('');
     const out = await adminRequest('/discover/import', {
@@ -100,67 +103,77 @@ export default function DownloadsPage() {
       },
     });
     setBusy('');
-    setMsg(out.ok ? tr('adminAddedToArchive') : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('adminAddedToArchive') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
   async function discover(kind: 'chart' | 'podcasts', q: string, limit: number) {
+    if (busy) return;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      setMsg(tr('adminChartsLimitInvalid'), 'error');
+      return;
+    }
     setBusy('discover');
     setMsg('');
     const out = await adminRequest<{ discovered?: number; created?: number }>('/admin/downloads/discover', { method: 'POST', body: { kind, q, limit } });
     setBusy('');
     setMsg(out.ok
       ? tr('msgDiscovered', { n: num(out.data?.discovered ?? 0), created: num(out.data?.created ?? 0) })
-      : (out.error ?? tr('error')));
+      : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
   async function attachStream(id: string, streamUrl: string) {
+    if (busy) return;
     setBusy(id);
     setMsg('');
     const out = await adminRequest(`/admin/downloads/${id}/attach`, { method: 'POST', body: { streamUrl } });
     setBusy('');
-    setMsg(out.ok ? tr('msgStreamAttached') : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('msgStreamAttached') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
   async function deleteDownload(task: DownloadRow) {
-    if (!window.confirm(tr('confirmDeleteDownload', { title: task.title }))) return;
+    if (busy) return;
+    if (!(await confirm(tr('confirmDeleteDownload', { title: task.title })))) return;
     setBusy(task.id);
     setMsg('');
     const out = await adminRequest(`/admin/downloads/${task.id}`, { method: 'DELETE' });
     setBusy('');
-    setMsg(out.ok ? tr('msgDownloadDeleted') : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('msgDownloadDeleted') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
   async function retryDownload(id: string) {
+    if (busy) return;
     setBusy(id);
     setMsg('');
     const out = await adminRequest<{ task?: { attempts?: number } }>(`/admin/downloads/${id}/retry`, { method: 'POST' });
     setBusy('');
-    setMsg(out.ok ? tr('msgRetryRecorded', { n: num(out.data?.task?.attempts ?? 0) }) : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('msgRetryRecorded', { n: num(out.data?.task?.attempts ?? 0) }) : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
   async function fulfilDownloads() {
+    if (busy) return;
     setBusy('fulfil');
     setMsg('');
     const out = await adminRequest<{ fulfilled?: number }>('/admin/downloads/fulfil', { method: 'POST' });
     setBusy('');
-    setMsg(out.ok ? tr('msgFulfilled', { n: num(out.data?.fulfilled ?? 0) }) : (out.error ?? tr('error')));
+    setMsg(out.ok ? tr('msgFulfilled', { n: num(out.data?.fulfilled ?? 0) }) : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {res.data !== null && (
         <AdminSection
           title={tr('downloadsTitle')}
           actions={writable && (
-            <button style={btnGhost} onClick={() => void fulfilDownloads()} disabled={busy === 'fulfil'}>
+            <button type="button" style={btnGhost} onClick={() => void fulfilDownloads()} disabled={busy !== ''}>
               {busy === 'fulfil' ? '…' : tr('autoFulfil')}
             </button>
           )}
@@ -171,6 +184,7 @@ export default function DownloadsPage() {
               <h3 style={{ ...h3, marginTop: 0 }}>{tr('adminDiscoverHeading')}</h3>
               <form onSubmit={searchExternal} className="adm-form-row">
                 <input
+                  name="extQuery"
                   value={extQuery}
                   onChange={(e) => setExtQuery(e.target.value)}
                   placeholder={tr('adminDiscoverPlaceholder')}
@@ -183,6 +197,7 @@ export default function DownloadsPage() {
               </form>
               <form onSubmit={resolveMediaUrl} className="adm-form-row">
                 <input
+                  name="mediaUrl"
                   value={mediaUrl}
                   onChange={(e) => setMediaUrl(e.target.value)}
                   placeholder={tr('adminResolvePlaceholder')}
@@ -213,7 +228,7 @@ export default function DownloadsPage() {
                       <button
                         type="button"
                         style={{ ...btn, flex: 'none' }}
-                        disabled={busy === `import-${item.id}`}
+                        disabled={busy !== ''}
                         onClick={() => void importExternal(item)}
                       >
                         {busy === `import-${item.id}` ? '…' : tr('adminAddToArchive')}
@@ -236,7 +251,7 @@ export default function DownloadsPage() {
               </select>
               <input name="q" aria-label={tr('searchTermPlaceholder')} placeholder={tr('searchTermPlaceholder')} style={input} />
               <input name="limit" type="number" aria-label={tr('resultLimit')} defaultValue={20} min={1} max={100} style={{ ...input, flex: '0 1 100px' }} />
-              <button style={btn} disabled={busy === 'discover'}>{busy === 'discover' ? '…' : tr('discoverAction')}</button>
+              <button type="submit" style={btn} disabled={busy !== ''}>{busy === 'discover' ? '…' : tr('discoverAction')}</button>
             </form>
           )}
           <div style={{ display: 'grid', gap: 8 }}>
@@ -261,9 +276,9 @@ export default function DownloadsPage() {
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {writable && d.status !== 'DONE' && (
-                      <button style={btnGhost} disabled={busy === d.id} onClick={() => void retryDownload(d.id)}>{tr('retryAction')}</button>
+                      <button type="button" style={btnGhost} disabled={busy !== ''} onClick={() => void retryDownload(d.id)}>{tr('retryAction')}</button>
                     )}
-                    {writable && <button style={btnGhost} disabled={busy === d.id} onClick={() => void deleteDownload(d)}>{tr('deleteAction')}</button>}
+                    {writable && <button type="button" style={btnGhost} disabled={busy !== ''} onClick={() => void deleteDownload(d)}>{tr('deleteAction')}</button>}
                   </div>
                 </div>
                 {writable && d.status !== 'DONE' && (
@@ -272,8 +287,8 @@ export default function DownloadsPage() {
                     const u = new FormData(e.currentTarget).get('streamUrl') as string;
                     if (u) void attachStream(d.id, u);
                   }} className="adm-form-row" style={{ marginTop: 8, marginBottom: 0 }}>
-                    <input name="streamUrl" aria-label={tr('realStreamPlaceholder')} placeholder={tr('realStreamPlaceholder')} dir="ltr" style={input} />
-                    <button style={btn} disabled={busy === d.id}>{busy === d.id ? '…' : tr('attachProbe')}</button>
+                    <input name="streamUrl" aria-label={tr('realStreamPlaceholder')} placeholder={tr('realStreamPlaceholder')} dir="ltr" required style={input} />
+                    <button type="submit" style={btn} disabled={busy !== ''}>{busy === d.id ? '…' : tr('attachProbe')}</button>
                   </form>
                 )}
               </div>

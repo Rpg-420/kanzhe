@@ -5,19 +5,44 @@
  * Reads only `/admin/jobs`.
  */
 import { useState } from 'react';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
 import { AdminGate, AdminLoading, AdminSection, Badge, EmptyState, btn, btnGhost, h3, input, muted, row, srOnly, table, td, th } from '../admin-ui';
+import type { MessageKey } from '@kanzhe/core';
 import type { ScheduledJobRow } from '../types';
 
-const JOB_TYPE_KEYS: Record<string, 'jobTypeSource' | 'jobTypeBackup' | 'jobTypePlaylist'> = {
+const JOB_TYPE_KEYS: Record<string, MessageKey> = {
   'source.run': 'jobTypeSource',
   backup: 'jobTypeBackup',
   'playlist.generate': 'jobTypePlaylist',
+  'chart.sync': 'jobTypeChartSync',
+  'stream.health': 'jobTypeStreamHealth',
+  'genre.refresh': 'jobTypeGenreRefresh',
+  'artist.refresh': 'jobTypeArtistRefresh',
+  'monitor.alert': 'jobTypeMonitorAlert',
+  'lyrics.backfill': 'jobTypeLyricsBackfill',
+  'storage.sync': 'jobTypeStorageSync',
+  'storage.cleanup': 'jobTypeStorageCleanup',
+  'bandwidth.flush': 'jobTypeBandwidthFlush',
 };
+
+/** Queue counters are API codes like PENDING/sending; translate the ones we know. */
+function queueStatusLabel(tr: (key: MessageKey) => string, status: string): string {
+  switch (status.toLowerCase()) {
+    case 'pending': case 'queued': case 'waiting': return status.toLowerCase() === 'waiting' ? tr('adminQueueStatusWaiting') : status.toLowerCase() === 'queued' ? tr('adminJobStatusQueued') : tr('adminJobStatusPending');
+    case 'running': case 'processing': case 'active': return status.toLowerCase() === 'active' ? tr('adminQueueStatusActive') : tr('adminJobStatusRunning');
+    case 'completed': case 'succeeded': case 'success': case 'done': return tr('adminJobStatusCompleted');
+    case 'failed': case 'error': return tr('adminJobStatusFailed');
+    case 'cancelled': case 'canceled': return tr('adminQueueStatusCancelled');
+    case 'skipped': return tr('adminQueueStatusSkipped');
+    case 'paused': return tr('adminQueueStatusPaused');
+    default: return status;
+  }
+}
 
 interface OperationRow {
   id: string;
@@ -49,15 +74,23 @@ function formatResult(result: unknown): string {
 export default function JobsPage() {
   const { t: tr, num, dateTime } = useLocale();
   const { role, canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const allowed = canRead('jobs');
-  const res = useResource<{ jobs?: ScheduledJobRow[] }>(allowed ? '/admin/jobs' : null);
+  const res = useResource<{ jobs?: ScheduledJobRow[]; types?: string[] }>(allowed ? '/admin/jobs' : null);
   const opsRes = useResource<{ operations?: OperationRow[] }>(allowed ? '/admin/operations' : null);
+  const queueStatsRes = useResource<{
+    jobs?: Array<{ status: string; count: number }>;
+    downloads?: Array<{ status: string; count: number }>;
+    operations?: Array<{ status: string; count: number }>;
+  }>(allowed ? '/admin/queue/stats' : null);
   const jobs = res.data?.jobs ?? [];
   const operations = opsRes.data?.operations ?? [];
   const writable = canWrite('jobs');
   const canRunCharts = canWrite('tracks');
   const failed = jobs.filter((j) => j.lastStatus === 'FAILED');
-  const typeLabel = (j: ScheduledJobRow) => (JOB_TYPE_KEYS[j.type] ? tr(JOB_TYPE_KEYS[j.type]) : j.type);
+  const jobTypes = (res.data?.types ?? Object.keys(JOB_TYPE_KEYS)).filter((t) => t !== 'backup' || role === 'superadmin');
+  const typeLabel = (type: string) => (JOB_TYPE_KEYS[type] ? tr(JOB_TYPE_KEYS[type]!) : type);
+  const [newJobType, setNewJobType] = useState('source.run');
 
   const [expandedOp, setExpandedOp] = useState<string | null>(null);
   const [opDetails, setOpDetails] = useState<Record<string, OperationRow>>({});
@@ -103,8 +136,8 @@ export default function JobsPage() {
   async function runCharts() {
     if (chartBusy) return;
     const limitNum = Number(chartLimit);
-    if (!Number.isFinite(limitNum) || limitNum < 1) {
-      setChartError(tr('error'));
+    if (!Number.isInteger(limitNum) || limitNum < 1 || limitNum > 50) {
+      setChartError(tr('adminChartsLimitInvalid'));
       setChartResults(null);
       return;
     }
@@ -141,7 +174,8 @@ export default function JobsPage() {
     if (status === 'RUNNING') return tr('adminOperationRunning');
     if (status === 'SUCCEEDED') return tr('adminOperationSucceeded');
     if (status === 'FAILED') return tr('adminOperationFailed');
-    return status;
+    if (status === 'PENDING' || status === 'QUEUED') return tr('adminJobStatusPending');
+    return queueStatusLabel(tr, status);
   };
   const opTone = (status: string): 'ok' | 'warn' | 'bad' | undefined => {
     if (status === 'SUCCEEDED') return 'ok';
@@ -151,10 +185,18 @@ export default function JobsPage() {
   };
 
   async function createJob(name: string, type: string, key: string, intervalMinutes: number) {
-    if (busy === 'create') return;
+    if (busy === 'create') return false;
+    setMsg('');
+    if (!Number.isInteger(intervalMinutes) || intervalMinutes < 5 || intervalMinutes > 43200) {
+      setMsg(tr('adminJobIntervalInvalid'), 'error');
+      return false;
+    }
+    if (type === 'source.run' && !key.trim()) {
+      setMsg(tr('adminJobKeyRequired'), 'error');
+      return false;
+    }
     setBusy('create');
     const payload = type === 'source.run' ? { key: key.trim(), limit: 15 } : undefined;
-    setMsg('');
     const out = await adminRequest('/admin/jobs', { method: 'POST', body: { name, type, payload, intervalMinutes } });
     setBusy('');
     setMsg(out.ok ? tr('msgJobCreated') : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
@@ -164,24 +206,31 @@ export default function JobsPage() {
 
   async function runJob(id: string) {
     setBusy(id);
+    setMsg('');
     const out = await adminRequest<{ outcome?: { message?: string } }>(`/admin/jobs/${id}/run`, { method: 'POST' });
     setBusy('');
     setMsg(out.ok ? tr('msgJobRan', { message: out.data?.outcome?.message ?? '' }) : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
+    // A manual run creates an operation and changes the job's lastStatus, so the
+    // operations ledger and queue counters must be re-read as well.
+    opsRes.retry();
+    queueStatsRes.retry();
   }
 
-  async function toggleJob(id: string, enabled: boolean) {
-    if (busy === id) return;
-    setBusy(id);
+  async function toggleJob(job: ScheduledJobRow, enabled: boolean) {
+    if (busy === job.id) return;
+    setBusy(job.id);
     setMsg('');
-    const out = await adminRequest(`/admin/jobs/${id}/toggle`, { method: 'POST', body: { enabled } });
+    const out = await adminRequest(`/admin/jobs/${job.id}/toggle`, { method: 'POST', body: { enabled } });
     setBusy('');
-    if (!out.ok) setMsg(out.error ?? tr('error'), 'error');
+    setMsg(out.ok
+      ? tr('msgJobToggled', { name: job.name, state: enabled ? tr('enabled') : tr('disabled') })
+      : (out.error ?? tr('error')), out.ok ? 'ok' : 'error');
     res.retry();
   }
 
   async function deleteJob(job: ScheduledJobRow) {
-    if (!window.confirm(tr('confirmDeleteJob', { name: job.name }))) return;
+    if (!(await confirm(tr('confirmDeleteJob', { name: job.name })))) return;
     setBusy(job.id);
     setMsg('');
     const out = await adminRequest(`/admin/jobs/${job.id}`, { method: 'DELETE' });
@@ -192,6 +241,7 @@ export default function JobsPage() {
 
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {res.data !== null && (
@@ -202,17 +252,30 @@ export default function JobsPage() {
               e.preventDefault();
               const form = e.currentTarget;
               const fd = new FormData(form);
-              void createJob(String(fd.get('name') ?? ''), String(fd.get('type') ?? 'source.run'), String(fd.get('key') ?? ''), Number(fd.get('interval') ?? 360)).then((ok) => { if (ok) form.reset(); });
+              void createJob(String(fd.get('name') ?? ''), String(fd.get('type') ?? 'source.run'), String(fd.get('key') ?? ''), Number(fd.get('interval') ?? 360)).then((ok) => { if (ok) { form.reset(); setNewJobType('source.run'); } });
             }} className="adm-form-row">
               <input name="name" aria-label={tr('jobNamePlaceholder')} placeholder={tr('jobNamePlaceholder')} style={input} required />
-              <select name="type" aria-label={tr('colType')} defaultValue="source.run" style={{ ...input, flex: '0 1 200px' }}>
-                <option value="source.run">{tr('jobTypeSource')}</option>
-                {/* The API rejects backup jobs from non-superadmins; don't offer what will 403. */}
-                {role === 'superadmin' && <option value="backup">{tr('jobTypeBackup')}</option>}
-                <option value="playlist.generate">{tr('jobTypePlaylist')}</option>
+              <select
+                name="type"
+                aria-label={tr('colType')}
+                value={newJobType}
+                onChange={(e) => setNewJobType(e.target.value)}
+                style={{ ...input, flex: '0 1 200px' }}
+              >
+                {jobTypes.map((t) => (
+                  <option key={t} value={t}>{typeLabel(t)}</option>
+                ))}
               </select>
-              <input name="key" aria-label={tr('sourceKeyPlaceholder')} placeholder={tr('sourceKeyPlaceholder')} dir="ltr" style={input} />
-              <input name="interval" type="number" aria-label={tr('colInterval')} min={5} defaultValue={360} style={{ ...input, flex: '0 1 120px' }} />
+              <input
+                name="key"
+                aria-label={tr('sourceKeyPlaceholder')}
+                placeholder={tr('sourceKeyPlaceholder')}
+                dir="ltr"
+                style={input}
+                required={newJobType === 'source.run'}
+                disabled={newJobType !== 'source.run'}
+              />
+              <input name="interval" type="number" aria-label={tr('colInterval')} min={5} max={43200} step={1} defaultValue={360} required style={{ ...input, flex: '0 1 120px' }} />
               <button style={btn} disabled={busy === 'create'}>{busy === 'create' ? '…' : tr('add')}</button>
             </form>
           )}
@@ -223,6 +286,7 @@ export default function JobsPage() {
               <th scope="col" style={th}>{tr('colName')}</th>
               <th scope="col" style={th}>{tr('colType')}</th>
               <th scope="col" style={th}>{tr('colInterval')}</th>
+              <th scope="col" style={th}>{tr('adminColNextRun')}</th>
               <th scope="col" style={th}>{tr('colLastRun')}</th>
               <th scope="col" style={th}>{tr('colStatus')}</th>
               <th scope="col" style={th}></th>
@@ -231,10 +295,11 @@ export default function JobsPage() {
               <tr key={j.id}>
                 <td style={td}>{j.name}</td>
                 <td style={td}>
-                  {typeLabel(j)}
+                  {typeLabel(j.type)}
                   {j.payload?.key && <span className="adm-mono" dir="ltr" style={{ marginInlineStart: 6, color: 'var(--muted)' }}>{j.payload.key}</span>}
                 </td>
                 <td style={td}>{tr('minutesShortAdmin', { n: num(j.intervalMinutes) })}</td>
+                <td style={td}>{j.enabled && j.nextRunAt ? dateTime(j.nextRunAt) : tr('dash')}</td>
                 <td style={td}>{j.lastRunAt ? dateTime(j.lastRunAt) : tr('dash')}</td>
                 <td style={td}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -255,7 +320,7 @@ export default function JobsPage() {
                   {writable && (
                     <>
                       <button style={btnGhost} disabled={busy === j.id} onClick={() => void runJob(j.id)}>{busy === j.id ? '…' : tr('runAction')}</button>{' '}
-                      <button style={btnGhost} disabled={busy === j.id} onClick={() => void toggleJob(j.id, !j.enabled)}>{j.enabled ? tr('disableSource') : tr('enableSource')}</button>{' '}
+                      <button style={btnGhost} disabled={busy === j.id} onClick={() => void toggleJob(j, !j.enabled)}>{j.enabled ? tr('disableSource') : tr('enableSource')}</button>{' '}
                       <button style={btnGhost} disabled={busy === j.id} onClick={() => void deleteJob(j)}>{tr('deleteAction')}</button>
                     </>
                   )}
@@ -275,7 +340,7 @@ export default function JobsPage() {
                       <div>
                         <b>{j.name}</b>{' '}
                         <span style={muted}>
-                          {typeLabel(j)}
+                          {typeLabel(j.type)}
                           {j.payload?.key && <span className="adm-mono" dir="ltr" style={{ marginInlineStart: 4 }}>{j.payload.key}</span>}
                         </span>
                         <div style={{ color: 'var(--danger-fg)', fontSize: 12, marginTop: 4 }}>{j.lastMessage}</div>
@@ -293,6 +358,7 @@ export default function JobsPage() {
       )}
       {allowed && (
         <>
+          <AdminLoading status={opsRes.status} hasData={opsRes.data !== null} />
           <ResourceMessage status={opsRes.status} error={opsRes.error} retry={opsRes.retry} />
           {opsRes.data !== null && (
             <AdminSection
@@ -375,6 +441,47 @@ export default function JobsPage() {
               )}
             </AdminSection>
           )}
+          {allowed && (
+            <AdminSection
+              title={tr('adminQueueStatsTitle')}
+              actions={(
+                <button type="button" style={btnGhost} onClick={() => queueStatsRes.retry()}>
+                  {tr('adminRefresh')}
+                </button>
+              )}
+            >
+              <AdminLoading status={queueStatsRes.status} hasData={queueStatsRes.data !== null} />
+              <ResourceMessage status={queueStatsRes.status} error={queueStatsRes.error} retry={queueStatsRes.retry} />
+              {queueStatsRes.data && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                  {([
+                    ['jobs', tr('adminQueueJobs')],
+                    ['downloads', tr('adminQueueDownloads')],
+                    ['operations', tr('adminQueueOperations')],
+                  ] as const).map(([key, label]) => {
+                    const rows = queueStatsRes.data?.[key] ?? [];
+                    return (
+                      <div key={key} style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px' }}>
+                        <div style={{ fontWeight: 700, marginBottom: 6 }}>{label}</div>
+                        {rows.length === 0 ? (
+                          <span style={muted}>{tr('analyticsNoData')}</span>
+                        ) : (
+                          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
+                            {rows.map((row) => (
+                              <li key={row.status} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                                <span style={{ color: 'var(--muted)' }}>{queueStatusLabel(tr, row.status)}</span>
+                                <b>{num(row.count)}</b>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </AdminSection>
+          )}
           {canRunCharts && (
             <AdminSection title={tr('adminChartsTitle')}>
               <p style={{ ...muted, marginTop: 0 }}>{tr('adminChartsDesc')}</p>
@@ -396,6 +503,8 @@ export default function JobsPage() {
                   id="chart-limit"
                   type="number"
                   min={1}
+                  max={50}
+                  step={1}
                   value={chartLimit}
                   onChange={(e) => setChartLimit(e.target.value)}
                   dir="ltr"

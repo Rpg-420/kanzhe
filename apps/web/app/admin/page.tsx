@@ -10,14 +10,14 @@
  */
 import { useState } from 'react';
 import Link from 'next/link';
-import { api } from '../api';
 import { useLocale } from '../i18n';
 import { IconImage, IconStethoscope } from '../components/Icons';
 import { useResource } from '../use-resource';
 import { ResourceMessage } from '../resource-state';
 import { useAdmin } from './admin-context';
-import { AdminSection, Badge, EmptyState, Kpi } from './admin-ui';
-import type { DeliveryRow, DownloadRow, DupCluster, QuarantineRow, ScheduledJobRow } from './types';
+import { adminRequest } from './admin-fetch';
+import { AdminSection, Badge, EmptyState, Kpi, muted } from './admin-ui';
+import type { AuditRow, DeliveryRow, DownloadRow, DupCluster, QuarantineRow, ScheduledJobRow } from './types';
 
 interface SystemHealth {
   db: { ok: boolean; latencyMs: number };
@@ -29,6 +29,18 @@ interface SystemHealth {
     imports: { exists: boolean; files: number; bytes: number };
     quarantine: { exists: boolean; files: number; bytes: number };
     karaoke: { exists: boolean; files: number; bytes: number };
+  };
+  storagePlan?: {
+    mode?: string;
+    objects?: number;
+    hotConfigured?: boolean;
+    masterConfigured?: boolean;
+    arvanConfigured?: boolean;
+    coldAccounts?: number;
+    replicas?: Array<{ backend: string; status: string; count: number }>;
+    lastVerifiedAt?: string | null;
+    lastBackup?: { name: string; at: string; bytes: number } | null;
+    envErrors?: string[];
   };
 }
 
@@ -48,45 +60,58 @@ const sizeWords = (n: number, tr: ReturnType<typeof useLocale>['t']): { value: n
 };
 
 export default function AdminOverviewPage() {
-  const { t: tr, num } = useLocale();
-  const { canRead, canWrite } = useAdmin();
+  const { t: tr, num, dateTime } = useLocale();
+  const { canRead, canWrite, readableModules } = useAdmin();
   const [healthMsg, setHealthMsg] = useState('');
+  const [healthTone, setHealthTone] = useState<'ok' | 'error'>('ok');
   const [healthBusy, setHealthBusy] = useState(false);
 
   const canTracks = canRead('tracks');
   const canJobs = canRead('jobs');
-  const canDownloads = canRead('downloads');
-  const canWebhooks = canRead('webhooks');
-  const canAnalytics = canRead('analytics');
   const canSourcesRead = canRead('sources');
   const canSourcesWrite = canWrite('sources');
-  const hasAnyAccess = canTracks || canJobs || canDownloads || canWebhooks || canAnalytics;
+  // Any readable admin module keeps the dashboard open — roles without
+  // tracks/jobs access (moderator, config-only) still land here from the rail.
+  const hasAnyAccess = readableModules.length > 0;
+
+  const alertsRes = useResource<{ alerts?: Array<{ id: string; tone: 'bad' | 'warn'; count: number; href: string }> }>('/admin/alerts');
 
   const jobs = useResource<{ jobs?: ScheduledJobRow[] }>(canRead('jobs') ? '/admin/jobs' : null);
-  const downloads = useResource<{ tasks?: DownloadRow[] }>(canRead('downloads') ? '/admin/downloads' : null);
-  const dead = useResource<{ deliveries?: DeliveryRow[] }>(canRead('webhooks') ? '/admin/webhooks/deliveries/dead?limit=20' : null);
+  const downloads = useResource<{ tasks?: DownloadRow[]; total?: number; counts?: Record<string, number> }>(canRead('downloads') ? '/admin/downloads' : null);
+  const dead = useResource<{ deliveries?: DeliveryRow[]; total?: number }>(canRead('webhooks') ? '/admin/webhooks/deliveries/dead?limit=20' : null);
   const quarantine = useResource<{ items?: QuarantineRow[] }>(canRead('tracks') ? '/admin/quarantine' : null);
   const dups = useResource<{ clusters?: DupCluster[] }>(canRead('tracks') ? '/admin/duplicates' : null);
   const sysHealth = useResource<SystemHealth>(canRead('analytics') ? '/admin/system-health' : null);
+  const recentAudit = useResource<{ entries?: AuditRow[] }>(canRead('audit') ? '/admin/audit?limit=8' : null);
 
-  const loads = [jobs, downloads, dead, quarantine, dups];
+  const loads = [jobs, downloads, dead, quarantine, dups, alertsRes];
+  // Each counter is only trusted when its own source answered; a failed request
+  // must read as "unknown" instead of a confident zero.
+  const ok = (r: { status: string }) => r.status === 'ok';
   const failedJobs = (jobs.data?.jobs ?? []).filter((j) => j.lastStatus === 'FAILED').length;
-  const failedDownloads = (downloads.data?.tasks ?? []).filter((d) => d.status === 'FAILED').length;
-  const failedDeliveries = (dead.data?.deliveries ?? []).filter((d) => d.status === 'FAILED').length;
+  const failedDownloads = downloads.data?.counts?.FAILED ?? (downloads.data?.tasks ?? []).filter((d) => d.status === 'FAILED').length;
+  // The DLQ endpoint returns a total; counting only the 20-row page under-reported.
+  const failedDeliveries = dead.data?.total ?? (dead.data?.deliveries ?? []).length;
   const quarantined = quarantine.data?.items?.length ?? 0;
   const duplicateClusters = (dups.data?.clusters ?? []).filter((c) => c.tracks.length > 1).length;
   const failing = loads.filter((r) => ['unauthorized', 'forbidden', 'offline', 'notfound', 'error'].includes(r.status));
+  const alertsOk = ok(alertsRes);
   const loading = loads.some((r) => r.status === 'loading');
 
   const health = sysHealth.data;
+  const alertCount = (id: string) => (alertsRes.data?.alerts ?? []).find((a) => a.id === id)?.count ?? 0;
   const attention = [
-    { show: canRead('jobs'), action: tr('adminAttentionJobAction'), count: failedJobs, href: '/admin/jobs' },
-    { show: canRead('downloads'), action: tr('adminAttentionDownloadAction'), count: failedDownloads, href: '/admin/downloads' },
-    { show: canRead('webhooks'), action: tr('adminAttentionDeliveryAction'), count: failedDeliveries, href: '/admin/webhooks' },
-    { show: canRead('tracks'), action: tr('adminAttentionQuarantineAction'), count: quarantined, href: '/admin/tracks' },
-    { show: canRead('tracks'), action: tr('adminAttentionDuplicateAction'), count: duplicateClusters, href: '/admin/duplicates' },
+    { show: canRead('moderation') && alertsOk, action: tr('adminAttentionReportAction'), count: alertCount('reports'), href: '/admin/reports' },
+    { show: canRead('config') && alertsOk, action: tr('adminAttentionApprovalAction'), count: alertCount('approvals'), href: '/admin/approvals' },
+    { show: canRead('config') && alertsOk, action: tr('adminAttentionMaintenanceAction'), count: alertCount('maintenance'), href: '/admin/settings' },
+    { show: canRead('jobs') && ok(jobs), action: tr('adminAttentionJobAction'), count: failedJobs, href: '/admin/jobs' },
+    { show: canRead('downloads') && ok(downloads), action: tr('adminAttentionDownloadAction'), count: failedDownloads, href: '/admin/downloads' },
+    { show: canRead('webhooks') && ok(dead), action: tr('adminAttentionDeliveryAction'), count: failedDeliveries, href: '/admin/webhooks' },
+    { show: canRead('tracks') && ok(quarantine), action: tr('adminAttentionQuarantineAction'), count: quarantined, href: '/admin/tracks' },
+    { show: canRead('tracks') && ok(dups), action: tr('adminAttentionDuplicateAction'), count: duplicateClusters, href: '/admin/duplicates' },
   ].filter((i) => i.show && i.count > 0);
   const attentionTotal = attention.reduce((n, i) => n + i.count, 0);
+  const attentionIncomplete = failing.length > 0 || !alertsOk;
 
   const runHealthAction = async (
     path: string,
@@ -94,11 +119,19 @@ export default function AdminOverviewPage() {
     ok: (data: { checked?: number; broken?: Array<unknown>; scanned?: number; updated?: number }) => string,
   ) => {
     setHealthBusy(true);
-    const res = method === 'GET'
-      ? await api.get<{ checked?: number; broken?: Array<unknown>; scanned?: number; updated?: number }>(path)
-      : await api.post<{ checked?: number; broken?: Array<unknown>; scanned?: number; updated?: number }>(path);
+    setHealthMsg('');
+    const res = await adminRequest<{ checked?: number; broken?: Array<unknown>; scanned?: number; updated?: number }>(
+      path,
+      { method },
+    );
     setHealthBusy(false);
-    setHealthMsg(res.ok && res.data ? ok(res.data) : res.error ?? tr('error'));
+    if (res.ok && res.data) {
+      setHealthMsg(ok(res.data));
+      setHealthTone('ok');
+    } else {
+      setHealthMsg(res.error ?? tr('error'));
+      setHealthTone('error');
+    }
   };
 
   return (
@@ -124,30 +157,32 @@ export default function AdminOverviewPage() {
         />
       )}
 
-      {hasAnyAccess && !loading && failing.length === 0 && (
+      {hasAnyAccess && !loading && (
         <>
           <div className="adm-kpis">
             <Kpi
               label={tr('adminAttentionLabel')}
-              value={num(attentionTotal)}
-              hint={attentionTotal === 0 ? tr('adminAttentionClear') : tr('adminOpenItems', { n: num(attentionTotal) })}
-              tone={attentionTotal === 0 ? 'ok' : 'warn'}
+              value={attentionIncomplete ? '—' : num(attentionTotal)}
+              hint={attentionIncomplete
+                ? tr('adminAttentionIncomplete')
+                : attentionTotal === 0 ? tr('adminAttentionClear') : tr('adminOpenItems', { n: num(attentionTotal) })}
+              tone={attentionIncomplete ? 'warn' : attentionTotal === 0 ? 'ok' : 'warn'}
             />
             {canTracks && (
               <>
-                <Kpi label={tr('adminKpiQuarantined')} value={num(quarantined)} href="/admin/tracks"
-                  hint={quarantined ? tr('adminKpiQuarantinedBroken') : tr('adminKpiQuarantinedAllPlayable')}
-                  tone={quarantined ? 'warn' : 'ok'} />
-                <Kpi label={tr('adminKpiDuplicateClusters')} value={num(duplicateClusters)} href="/admin/duplicates"
-                  hint={duplicateClusters ? tr('adminKpiDuplicateReady') : tr('adminKpiDuplicateNone')}
-                  tone={duplicateClusters ? 'warn' : 'ok'} />
+                <Kpi label={tr('adminKpiQuarantined')} value={ok(quarantine) ? num(quarantined) : '—'} href="/admin/tracks"
+                  hint={ok(quarantine) ? (quarantined ? tr('adminKpiQuarantinedBroken') : tr('adminKpiQuarantinedAllPlayable')) : undefined}
+                  tone={!ok(quarantine) ? 'warn' : quarantined ? 'warn' : 'ok'} />
+                <Kpi label={tr('adminKpiDuplicateClusters')} value={ok(dups) ? num(duplicateClusters) : '—'} href="/admin/duplicates"
+                  hint={ok(dups) ? (duplicateClusters ? tr('adminKpiDuplicateReady') : tr('adminKpiDuplicateNone')) : undefined}
+                  tone={!ok(dups) ? 'warn' : duplicateClusters ? 'warn' : 'ok'} />
               </>
             )}
             {canJobs && (
               <Kpi
                 label={tr('adminKpiFailedJobs')}
-                value={num(failedJobs)}
-                tone={failedJobs ? 'bad' : 'ok'}
+                value={ok(jobs) ? num(failedJobs) : '—'}
+                tone={!ok(jobs) ? 'warn' : failedJobs ? 'bad' : 'ok'}
                 href="/admin/jobs"
               />
             )}
@@ -155,10 +190,17 @@ export default function AdminOverviewPage() {
 
           <AdminSection
             title={tr('adminNextStepTitle')}
-            actions={<span className="adm-hint">{tr('adminNeedsAttention', { n: num(attentionTotal) })}</span>}
+            actions={<span className="adm-hint">{attentionIncomplete ? tr('adminAttentionIncomplete') : tr('adminNeedsAttention', { n: num(attentionTotal) })}</span>}
           >
-            {attention.length === 0 ? (
+            {!alertsOk && (
+              <p role="status" style={{ margin: '0 0 10px', fontSize: 12.5, color: 'var(--warning)' }}>
+                {tr('adminAlertsUnavailable')}
+              </p>
+            )}
+            {attention.length === 0 && alertsOk ? (
               <EmptyState title={tr('adminAttentionClear')} hint={tr('adminNoOpenLedgers')} />
+            ) : attention.length === 0 ? (
+              <p style={{ ...muted, margin: 0 }}>{tr('adminAttentionPartial')}</p>
             ) : (
               <ul className="adm-list">
                 {attention.map((item) => (
@@ -178,6 +220,43 @@ export default function AdminOverviewPage() {
         </>
       )}
 
+      {canRead('audit') && recentAudit.status !== 'ok' && recentAudit.status !== 'loading' && recentAudit.status !== 'idle' && (
+        <ResourceMessage status={recentAudit.status} error={recentAudit.error} retry={recentAudit.retry} />
+      )}
+
+      {canRead('audit') && recentAudit.data !== null && (
+        <AdminSection
+          title={tr('adminRecentActivityTitle')}
+          actions={(
+            <Link href="/admin/audit" style={{ color: 'var(--accent)', fontSize: 13 }}>
+              {tr('adminRecentActivityAll')}
+            </Link>
+          )}
+        >
+          {(recentAudit.data.entries ?? []).length === 0 ? (
+            <EmptyState title={tr('adminRecentActivityEmpty')} />
+          ) : (
+            <ul className="adm-list">
+              {(recentAudit.data.entries ?? []).map((entry) => (
+                <li key={entry.id} className="adm-list-item" style={{ cursor: 'default' }}>
+                  <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                    <span className="adm-mono" dir="ltr">{entry.action}</span>
+                    {entry.actorEmail && (
+                      <span style={{ ...muted, marginInlineStart: 8, fontSize: 12 }} dir="ltr">{entry.actorEmail}</span>
+                    )}
+                  </span>
+                  <span style={{ ...muted, fontSize: 12, whiteSpace: 'nowrap' }}>{dateTime(entry.createdAt)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </AdminSection>
+      )}
+
+      {canRead('analytics') && sysHealth.status !== 'ok' && sysHealth.status !== 'loading' && sysHealth.status !== 'idle' && (
+        <ResourceMessage status={sysHealth.status} error={sysHealth.error} retry={sysHealth.retry} />
+      )}
+
       {health && (
         <AdminSection
           title={tr('adminSystemStatusTitle')}
@@ -185,7 +264,7 @@ export default function AdminOverviewPage() {
         >
           <div className="adm-kpis" style={{ marginBottom: 14 }}>
             <div className="adm-kpi">
-              <span className="adm-kpi-label">PostgreSQL</span>
+              <span className="adm-kpi-label">{tr('adminDashDatabase')}</span>
               <span
                 className="adm-kpi-value"
                 style={{ fontSize: 18, color: health.db.ok ? 'var(--accent)' : 'var(--danger-fg)' }}
@@ -194,7 +273,7 @@ export default function AdminOverviewPage() {
               </span>
             </div>
             <div className="adm-kpi">
-              <span className="adm-kpi-label">ffmpeg / yt-dlp</span>
+              <span className="adm-kpi-label">{tr('adminDashMediaTools')}</span>
               <span className="adm-kpi-value" style={{ fontSize: 18, display: 'flex', gap: 8 }}>
                 <Badge tone={health.binaries.ffmpeg ? 'ok' : 'bad'} title={health.binaryIssues?.ffmpeg ?? undefined}>
                   ffmpeg
@@ -206,8 +285,8 @@ export default function AdminOverviewPage() {
             </div>
             <div className="adm-kpi">
               <span className="adm-kpi-label">{tr('adminApiMemory')}</span>
-              <span className="adm-kpi-value" dir="ltr" style={{ fontSize: 18, textAlign: 'start' }}>
-                {num(health.process.memoryRssMb)} MB
+              <span className="adm-kpi-value" style={{ fontSize: 18, textAlign: 'start' }}>
+                {tr('adminMemoryUsage', { size: `${num(health.process.memoryRssMb)} ${tr('adminSizeUnitMB')}` })}
               </span>
               <span className="adm-kpi-hint adm-mono" dir="ltr">{health.process.nodeVersion}</span>
             </div>
@@ -223,6 +302,33 @@ export default function AdminOverviewPage() {
                 {tr('adminDiskQuarantineKaraoke', { q: num(health.storage.quarantine.files), k: num(health.storage.karaoke.files) })}
               </span>
             </div>
+            {health.storagePlan && (() => {
+              const plan = health.storagePlan!;
+              const readyReplicas = (plan.replicas ?? []).filter((x) => x.status === 'READY').reduce((n, x) => n + x.count, 0);
+              const failedReplicas = (plan.replicas ?? []).filter((x) => x.status === 'FAILED').reduce((n, x) => n + x.count, 0);
+              return (
+                <div className="adm-kpi">
+                  <span className="adm-kpi-label">{tr('adminStoragePlanLabel')}</span>
+                  <span className="adm-kpi-value" style={{ fontSize: 15, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <Badge tone={plan.mode ? 'ok' : undefined}>
+                      {plan.mode === 'hot' ? tr('adminStorageModeHot') : plan.mode === 'mock' ? tr('adminStorageModeMock') : plan.mode === 'local' ? tr('adminStorageModeLocal') : plan.mode ?? tr('dash')}
+                    </Badge>
+                    {failedReplicas > 0 && <Badge tone="bad">{tr('adminStorageReplicaFailed', { n: num(failedReplicas) })}</Badge>}
+                  </span>
+                  <span className="adm-kpi-hint">
+                    {tr('adminStoragePlanSummary', { objects: num(plan.objects ?? 0), ready: num(readyReplicas), cold: num(plan.coldAccounts ?? 0) })}
+                  </span>
+                  {plan.lastBackup && (
+                    <span className="adm-kpi-hint">
+                      {tr('adminStorageLastBackup', { when: dateTime(plan.lastBackup.at) })}
+                    </span>
+                  )}
+                  {(plan.envErrors?.length ?? 0) > 0 && (
+                    <span className="adm-kpi-hint" style={{ color: 'var(--warning)' }}>{tr('adminStorageEnvErrors', { n: num(plan.envErrors!.length) })}</span>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           <div className="adm-inline">
@@ -250,7 +356,14 @@ export default function AdminOverviewPage() {
                 <IconImage size={15} /> {tr('adminFillHdCovers')}
               </button>
             )}
-            {healthMsg && <span className="adm-hint" role="status">{healthMsg}</span>}
+            {healthMsg && (
+              <span
+                role={healthTone === 'error' ? 'alert' : 'status'}
+                style={{ fontSize: 12.5, color: healthTone === 'error' ? 'var(--danger-fg)' : 'var(--accent)' }}
+              >
+                {healthMsg}
+              </span>
+            )}
           </div>
         </AdminSection>
       )}

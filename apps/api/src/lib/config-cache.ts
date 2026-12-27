@@ -31,3 +31,10 @@ export async function getConfigValueCached(
 export function invalidateConfigValue(key: string): void {
   cache.delete(key);
 }
+
+/** Drop every cached Config value (panel "purge cache" action). Returns the count cleared. */
+export function invalidateAllConfigValues(): number {
+  const count = cache.size;
+  cache.clear();
+  return count;
+}

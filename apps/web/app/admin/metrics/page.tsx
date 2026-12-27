@@ -82,7 +82,7 @@ export default function MetricsPage() {
     [tr('analyticsUsers'), data.counts.users],
     [tr('analyticsTracks'), data.counts.tracks],
     [tr('analyticsToday'), data.counts.playsToday],
-    [tr('webhooksTitle'), data.counts.webhookDlq],
+    [tr('adminMetricsWebhookDlq'), data.counts.webhookDlq],
     [tr('colFailures24h'), data.counts.sourceFailures24h],
   ] as const) : [];
 
@@ -96,18 +96,18 @@ export default function MetricsPage() {
           actions={(
             <button
               type="button"
-              onClick={res.retry}
+              onClick={() => { res.retry(); opsRes.retry(); }}
               style={btnGhost}
-              title={tr('retryAction')}
-              aria-label={tr('retryAction')}
+              title={tr('adminRefresh')}
+              aria-label={tr('adminRefresh')}
             >
-              <IconRefresh size={14} /> {tr('retryAction')}
+              <IconRefresh size={14} /> {tr('adminRefresh')}
             </button>
           )}
         >
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', marginBottom: 12 }}>
             <span style={muted}>
-              {tr('colLastUsed')}: {dateTime(data.generatedAt)}
+              {tr('adminMetricsGeneratedAt')}: {dateTime(data.generatedAt)}
               {res.status === 'loading' ? ` · ${tr('loading')}` : ''}
             </span>
             <span style={muted}>
@@ -139,7 +139,7 @@ export default function MetricsPage() {
           </div>
           {noPlays && <p style={muted}>{tr('analyticsNoData')}</p>}
 
-          <h3 style={h3}>{tr('colName')}</h3>
+          <h3 style={h3}>{tr('adminMetricsCounters')}</h3>
           {counters.length === 0 ? (
             <p style={muted}>{tr('analyticsNoData')}</p>
           ) : (
@@ -148,9 +148,9 @@ export default function MetricsPage() {
               <caption style={srOnly}>{tr('adminNavMetrics')}</caption>
               <thead>
                 <tr>
-                  <th scope="col" style={th}>{tr('colName')}</th>
-                  <th scope="col" style={th}>{tr('colItems')}</th>
-                  <th scope="col" style={th}>{tr('colMessage')}</th>
+                  <th scope="col" style={th}>{tr('adminMetricsCounter')}</th>
+                  <th scope="col" style={th}>{tr('adminMetricsTotal')}</th>
+                  <th scope="col" style={th}>{tr('adminMetricsLabels')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -198,9 +198,11 @@ export default function MetricsPage() {
           )}
         </AdminSection>
       )}
-      {ops && (
+      {allowed && (
         <AdminSection title={tr('adminOpsTitle')}>
-          <div style={statGrid}>
+          <AdminLoading status={opsRes.status} hasData={opsRes.data !== null} />
+          <ResourceMessage status={opsRes.status} error={opsRes.error} retry={opsRes.retry} />
+          {ops && (<div style={statGrid}>
             <div style={statCard}>
               <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminOpsBackupAge')}</div>
               <div style={statValue}>{ops.backup.ageSeconds === null ? tr('dash') : tr('minutesShortAdmin', { n: num(Math.round(ops.backup.ageSeconds / 60)) })}</div>
@@ -232,7 +234,7 @@ export default function MetricsPage() {
               <div style={{ color: 'var(--muted)', fontSize: 12 }}>{tr('adminOpsTemporaryCovers')}</div>
               <div style={statValue}>{num(ops.coverage.tileTracks)}</div>
             </div>
-          </div>
+          </div>)}
         </AdminSection>
       )}
     </AdminGate>

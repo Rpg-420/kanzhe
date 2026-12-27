@@ -6,17 +6,19 @@
  */
 import Link from 'next/link';
 import { useState } from 'react';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
-import { AdminGate, AdminLoading, AdminSection, btnGhost, srOnly, table, td, th } from '../admin-ui';
+import { AdminGate, AdminLoading, AdminSection, EmptyState, btnGhost, srOnly, table, td, th } from '../admin-ui';
 import type { DupCluster } from '../types';
 
 export default function DuplicatesPage() {
   const { t: tr, num } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const allowed = canRead('tracks');
   const res = useResource<{ clusters?: DupCluster[] }>(allowed ? '/admin/duplicates' : null);
   const dups = res.data?.clusters ?? [];
@@ -26,16 +28,39 @@ export default function DuplicatesPage() {
   const [approvalIds, setApprovalIds] = useState<Record<string, string>>({});
 
   async function undoMerge() {
+    if (busy) return;
+    setBusy('undo');
+    setMsg('');
+    // Restore one by one and remember what is left: a partial failure must not
+    // clear the whole list, or the remaining quarantine rows become unreachable.
+    let remaining = [...undoIds];
     for (const id of undoIds) {
-      const res = await adminRequest(`/admin/quarantine/${encodeURIComponent(id)}/restore`, { method: 'POST' });
-      if (!res.ok) { setMsg(res.error ?? tr('error')); return; }
+      const out = await adminRequest(`/admin/quarantine/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+      if (!out.ok) {
+        setBusy('');
+        setUndoIds(remaining);
+        setMsg(out.error ?? tr('error'), 'error');
+        res.retry();
+        return;
+      }
+      remaining = remaining.filter((item) => item !== id);
+      setUndoIds(remaining);
     }
-    setUndoIds([]);
-    setMsg(tr('deleteUndone'));
+    setBusy('');
+    setMsg(tr('deleteUndone'), 'ok');
     res.retry();
   }
 
+  const approvalStatusLabel = (status: string) => {
+    if (status === 'PENDING') return tr('adminStatusPending');
+    if (status === 'APPROVED') return tr('adminStatusApproved');
+    if (status === 'REJECTED') return tr('adminStatusRejected');
+    if (status === 'CONSUMED') return tr('adminStatusConsumed');
+    return status;
+  };
+
   async function mergeCluster(cluster: DupCluster, keepId: string) {
+    if (busy) return;
     const mergeIds = cluster.tracks.filter((track) => track.id !== keepId).map((track) => track.id);
     if (mergeIds.length === 0) return;
     const keep = cluster.tracks.find((track) => track.id === keepId);
@@ -50,11 +75,11 @@ export default function DuplicatesPage() {
     });
     setBusy('');
     if (!preview.ok) {
-      setMsg(preview.error ?? tr('error'));
+      setMsg(preview.error ?? tr('error'), 'error');
       return;
     }
     const moved = preview.data?.moved ?? {};
-    const confirmed = window.confirm(tr('mergeConfirm', {
+    const confirmed = await confirm(tr('mergeConfirm', {
       title: keep?.title ?? '',
       n: num(mergeIds.length),
       plays: num(moved.plays ?? 0),
@@ -75,7 +100,7 @@ export default function DuplicatesPage() {
     });
     setBusy('');
     if (!out.ok) {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
       return;
     }
     // HTTP 202 is only a proposal. Keep its id so a later click can execute the
@@ -83,12 +108,11 @@ export default function DuplicatesPage() {
     if (out.data?.requiresApproval) {
       const proposedId = out.data.approvalId ?? '';
       if (!proposedId) {
-        setMsg(out.error ?? tr('error'));
+        setMsg(out.error ?? tr('error'), 'error');
         return;
       }
       setApprovalIds((prev) => ({ ...prev, [approvalKey]: proposedId }));
-      const proposedStatus = (out.data.status ?? 'PENDING') === 'PENDING' ? tr('adminStatusPending') : (out.data.status ?? '');
-      setMsg(tr('approvalMergePending', { id: proposedId, status: proposedStatus }));
+      setMsg(tr('approvalMergePending', { id: proposedId, status: approvalStatusLabel(out.data.status ?? 'PENDING') }));
       return;
     }
     if (out.data?.quarantinedIds?.length) setUndoIds(out.data.quarantinedIds);
@@ -99,12 +123,13 @@ export default function DuplicatesPage() {
     });
     setMsg(typeof out.data?.merged === 'number'
       ? tr('msgMerged', { n: num(out.data.merged), title: out.data.keep?.title ?? keep?.title ?? '' })
-      : tr('msgFormOk', { label: out.data?.keep?.title ?? keep?.title ?? tr('keepMerge') }));
+      : tr('msgFormOk', { label: out.data?.keep?.title ?? keep?.title ?? tr('keepMerge') }), 'ok');
     res.retry();
   }
 
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {res.data !== null && (
@@ -112,12 +137,14 @@ export default function DuplicatesPage() {
           {undoIds.length > 0 && (
             <p style={{ display: 'flex', gap: 10, alignItems: 'center', color: 'var(--accent)', fontSize: 13 }}>
               <span>{tr('undoDeletePrompt')}</span>
-              <button style={btnGhost} onClick={() => void undoMerge()}>{tr('undo')}</button>
-              <button style={btnGhost} onClick={() => setUndoIds([])}>{tr('close')}</button>
+              <button type="button" style={btnGhost} disabled={busy === 'undo'} onClick={() => void undoMerge()}>
+                {busy === 'undo' ? '…' : tr('undo')}
+              </button>
+              <button type="button" style={btnGhost} disabled={busy === 'undo'} onClick={() => setUndoIds([])}>{tr('close')}</button>
             </p>
           )}
           <p style={{ color: 'var(--muted)', fontSize: 12, marginTop: 0 }}>{tr('duplicatesDesc')}</p>
-          {dups.length === 0 && <span style={{ color: 'var(--muted)' }}>{tr('noDuplicates')}</span>}
+          {dups.length === 0 && <EmptyState title={tr('noDuplicates')} />}
           {dups.map((c) => (
             <div key={c.key} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, marginBottom: 10 }}>
                             <div className="adm-table-wrap">
@@ -135,12 +162,12 @@ export default function DuplicatesPage() {
                   <tr key={track.id}>
                     <td style={td}>{track.title}</td>
                     <td style={td}>{track.artistName}</td>
-                    <td style={{ ...td, direction: 'ltr' }}>{track.source}</td>
+                    <td style={td}><span dir="ltr">{track.source}</span></td>
                     <td style={td}>{track.hasStream ? `${num(track.bitrate)}k` : tr('dash')}</td>
                     <td style={td}>{num(track.plays)}/{num(track.likes)}/{num(track.inPlaylists)}</td>
                     <td style={td}>
                       {writable && (
-                        <button style={btnGhost} disabled={busy === track.id} onClick={() => void mergeCluster(c, track.id)}>
+                        <button type="button" style={btnGhost} disabled={busy === track.id} onClick={() => void mergeCluster(c, track.id)}>
                           {busy === track.id ? '…' : tr('keepMerge')}
                         </button>
                       )}

@@ -5,6 +5,8 @@
  */
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
 import { IconSparkles } from '../../components/Icons';
 import { useResource } from '../../use-resource';
@@ -26,15 +28,20 @@ import {
 } from '../admin-ui';
 import type { ArtistRow } from '../types';
 
+const ARTIST_PAGE = 100;
+
 export default function AdminArtistsPage() {
   const { t: tr, num } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const allowed = canRead('tracks');
   const canEdit = canWrite('tracks');
 
   const [query, setQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
   const [rows, setRows] = useState<ArtistRow[]>([]);
   const [total, setTotal] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [editingArtist, setEditingArtist] = useState<ArtistRow | null>(null);
   const [editName, setEditName] = useState('');
   const [editAvatar, setEditAvatar] = useState('');
@@ -48,8 +55,13 @@ export default function AdminArtistsPage() {
   const [targetId, setTargetId] = useState('');
   const [mergeLoading, setMergeLoading] = useState(false);
 
+  useEffect(() => {
+    const timer = setTimeout(() => setAppliedQuery(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+
   const artists = useResource<{ artists?: ArtistRow[]; total?: number }>(
-    allowed ? `/artists?limit=50${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ''}` : null,
+    allowed ? `/admin/artists?limit=${ARTIST_PAGE}${appliedQuery ? `&q=${encodeURIComponent(appliedQuery)}` : ''}` : null,
   );
 
   useEffect(() => {
@@ -60,8 +72,25 @@ export default function AdminArtistsPage() {
 
   const handleSearch = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    artists.retry();
+    const next = query.trim();
+    if (next === appliedQuery) artists.retry();
+    else setAppliedQuery(next);
   };
+
+  async function loadMore() {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    const params = new URLSearchParams({ limit: String(ARTIST_PAGE), offset: String(rows.length) });
+    if (appliedQuery) params.set('q', appliedQuery);
+    const out = await adminRequest<{ artists?: ArtistRow[]; total?: number }>(`/admin/artists?${params.toString()}`);
+    setLoadingMore(false);
+    if (!out.ok || !out.data) {
+      setMsg(out.error ?? tr('error'), 'error');
+      return;
+    }
+    setRows((prev) => [...prev, ...(out.data?.artists ?? [])]);
+    if (typeof out.data.total === 'number') setTotal(out.data.total);
+  }
 
   const startEdit = (artist: ArtistRow) => {
     setEditingArtist(artist);
@@ -96,7 +125,7 @@ export default function AdminArtistsPage() {
     });
     setBusy('');
     if (res.ok) {
-      setMsg(tr('save'));
+      setMsg(tr('adminSavedChanges'));
       cancelEdit();
       artists.retry();
     } else {
@@ -113,7 +142,9 @@ export default function AdminArtistsPage() {
       return;
     }
 
-    if (!confirm(tr('mergeArtistConfirm', { source: cleanSource, target: cleanTarget }))) {
+    const sourceLabel = rows.find((r) => r.id === cleanSource)?.name ?? cleanSource;
+    const targetLabel = rows.find((r) => r.id === cleanTarget)?.name ?? cleanTarget;
+    if (!(await confirm(tr('mergeArtistConfirm', { source: sourceLabel, target: targetLabel })))) {
       return;
     }
 
@@ -148,6 +179,7 @@ export default function AdminArtistsPage() {
 
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       {/* Search & Listing */}
       <AdminSection
         title={tr('adminNavArtists')}
@@ -162,6 +194,7 @@ export default function AdminArtistsPage() {
           </span>
         }
       >
+        <p style={{ ...muted, marginTop: 0 }}>{tr('adminArtistsScopeNote')}</p>
         <form onSubmit={handleSearch} style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
           <input
             value={query}
@@ -197,6 +230,7 @@ export default function AdminArtistsPage() {
                 value={editBanner}
                 onChange={(e) => setEditBanner(e.target.value)}
                 placeholder={tr('adminArtistBannerPlaceholder')}
+                aria-label={tr('adminArtistBannerPlaceholder')}
                 dir="ltr"
                 style={input}
               />
@@ -205,6 +239,7 @@ export default function AdminArtistsPage() {
               value={editBio}
               onChange={(e) => setEditBio(e.target.value)}
               placeholder={tr('adminArtistBioPlaceholder')}
+              aria-label={tr('adminArtistBioPlaceholder')}
               rows={2}
               style={{ ...input, width: '100%', marginBottom: 10 }}
             />
@@ -240,6 +275,7 @@ export default function AdminArtistsPage() {
                   <th scope="col" style={th}>{tr('fieldArtist')}</th>
                   <th scope="col" style={th}>{tr('adminSlug')}</th>
                   <th scope="col" style={th}>{tr('colItems')}</th>
+                  <th scope="col" style={th}>{tr('adminArtistsAliasCount')}</th>
                   <th scope="col" style={th}>ID</th>
                   {canEdit && <th scope="col" style={th}>{tr('edit')}</th>}
                 </tr>
@@ -260,6 +296,7 @@ export default function AdminArtistsPage() {
                     <td style={{ ...td, fontWeight: 600 }}>{a.name}</td>
                     <td style={{ ...td, color: 'var(--muted)', fontSize: 13 }} dir="ltr">{a.slug}</td>
                     <td style={td}>{num(a._count?.tracks ?? 0)}</td>
+                    <td style={td}>{num(a._count?.aliases ?? 0)}</td>
                     <td style={{ ...td, fontSize: 12, fontFamily: 'monospace' }} dir="ltr">
                       <button
                         style={{ ...btnGhost, padding: '2px 6px', fontSize: 11 }}
@@ -274,9 +311,23 @@ export default function AdminArtistsPage() {
                     </td>
                     {canEdit && (
                       <td style={td}>
-                        <button style={btnGhost} onClick={() => startEdit(a)}>
-                          {tr('edit')}
-                        </button>
+                        <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button type="button" style={btnGhost} onClick={() => startEdit(a)}>
+                            {tr('edit')}
+                          </button>
+                          <button type="button" style={btnGhost} onClick={() => setSourceId(a.id)}>
+                            {tr('adminArtistMergeSourcePick')}
+                          </button>
+                          <button type="button" style={btnGhost} onClick={() => setTargetId(a.id)}>
+                            {tr('adminArtistMergeTargetPick')}
+                          </button>
+                          <Link
+                            href={`/admin/aliases?artist=${encodeURIComponent(a.slug)}`}
+                            style={{ ...btnGhost, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
+                          >
+                            {tr('adminArtistsAliasesAction')}
+                          </Link>
+                        </span>
                       </td>
                     )}
                   </tr>
@@ -289,11 +340,19 @@ export default function AdminArtistsPage() {
         {artists.status === 'ok' && rows.length === 0 && (
           <p style={muted}>{tr('noResults')}</p>
         )}
+        {rows.length > 0 && (total === null ? rows.length >= ARTIST_PAGE : rows.length < total) && (
+          <div style={{ marginTop: 10 }}>
+            <button type="button" style={btnGhost} disabled={loadingMore} onClick={() => void loadMore()}>
+              {loadingMore ? tr('loading') : tr('loadMore')}
+            </button>
+          </div>
+        )}
       </AdminSection>
 
       {/* Merge Artists Section */}
       {canEdit && (
         <AdminSection title={tr('mergeArtists')}>
+          <p style={{ ...muted, marginTop: 0 }}>{tr('adminArtistMergeAliasesNote')}</p>
           <form onSubmit={handleMerge} style={{ display: 'grid', gap: 10, maxWidth: 520 }}>
             <input
               value={sourceId}

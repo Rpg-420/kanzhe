@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  
+  <defs>
+    <linearGradient id="t" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f0335a"/>
+      <stop offset="0.55" stop-color="#e11d48"/>
+      <stop offset="1" stop-color="#7c1028"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.44" r="0.62">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#t)"/>
+  <rect width="1024" height="1024" fill="url(#glow)"/>
+  <path d="M362 760a150 150 0 0 1 300 0" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="15" stroke-linecap="round"/><path d="M287 760a225 225 0 0 1 450 0" fill="none" stroke="#ffffff" stroke-opacity="0.37" stroke-width="15" stroke-linecap="round"/><path d="M212 760a300 300 0 0 1 600 0" fill="none" stroke="#ffffff" stroke-opacity="0.24" stroke-width="15" stroke-linecap="round"/>
+  <path d="M512 120 L520.4 141.6 L542 150 L520.4 158.4 L512 180 L503.6 158.4 L482 150 L503.6 141.6 Z" fill="#ffffff" opacity="0.95"/><path d="M340 217 L345.04 229.96 L358 235 L345.04 240.04 L340 253 L334.96 240.04 L322 235 L334.96 229.96 Z" fill="#ffffff" opacity="0.7"/><path d="M684 217 L689.04 229.96 L702 235 L689.04 240.04 L684 253 L678.96 240.04 L666 235 L678.96 229.96 Z" fill="#ffffff" opacity="0.7"/><path d="M250 346 L253.92 356.08 L264 360 L253.92 363.92 L250 374 L246.08 363.92 L236 360 L246.08 356.08 Z" fill="#ffffff" opacity="0.55"/><path d="M774 346 L777.92 356.08 L788 360 L777.92 363.92 L774 374 L770.08 363.92 L760 360 L770.08 356.08 Z" fill="#ffffff" opacity="0.55"/>
+  <circle cx="512" cy="470" r="238" fill="#ffffff" fill-opacity="0.08"/>
+  
+  <g transform="translate(512 545) scale(24) translate(-12 -12)" fill="none" stroke="#ffffff" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" color="#ffffff">
+    <path d="M5 17.5a8.5 8.5 0 1 1 14 0" />
+    <path d="M8.5 14.5v-5M12 17V7M15.5 14.5v-4" />
+    <circle cx="12" cy="19.5" r="1.2" fill="currentColor" stroke="none" />
+  </g>
+  <path d="M0 880 Q256 800 512 880 T1024 880 V1024 H0 Z" fill="#ffffff" fill-opacity="0.10"/>
+  <path d="M0 930 Q256 855 512 930 T1024 930 V1024 H0 Z" fill="#ffffff" fill-opacity="0.12"/>
+</svg>

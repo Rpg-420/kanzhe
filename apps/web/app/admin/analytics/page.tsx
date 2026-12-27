@@ -6,12 +6,14 @@
  */
 import { useState } from 'react';
 import Link from 'next/link';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
 import { IconHeart, IconPlay } from '../../components/Icons';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
-import { AdminGate, AdminLoading, AdminSection, EmptyState, btn, bar, barCol, barLabel, chart, h3, input, muted, statCard, statGrid, statValue } from '../admin-ui';
+import { adminRequest } from '../admin-fetch';
+import { AdminGate, AdminLoading, AdminSection, EmptyState, btn, btnGhost, bar, barCol, barLabel, chart, h3, input, muted, statCard, statGrid, statValue } from '../admin-ui';
 import type { Analytics } from '../types';
 
 interface MonthlyRecap {
@@ -50,11 +52,14 @@ interface RetentionAnalytics {
 
 export default function AnalyticsPage() {
   const { t: tr, num, date } = useLocale();
-  const { canRead } = useAdmin();
+  const { canRead, canWrite, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   const allowed = canRead('analytics');
+  const canClearSearches = canWrite('analytics');
+  const [clearing, setClearing] = useState(false);
   const res = useResource<Analytics>(allowed ? '/admin/analytics' : null);
   const retention = useResource<RetentionAnalytics>(allowed ? '/admin/analytics/retention' : null);
-  const zero = useResource<{ queries: Array<{ query: string; count: number }> }>(allowed ? '/admin/search-queries' : null);
+  const zero = useResource<{ queries: Array<{ query: string; count: number }>; truncated?: boolean }>(allowed ? '/admin/search-queries' : null);
   const analytics = res.data;
   const retentionData = retention.data;
   const chartMax = analytics ? Math.max(...analytics.byDay.map((d) => d.plays), 1) : 1;
@@ -79,6 +84,19 @@ export default function AnalyticsPage() {
     else setRecapMonth(value);
   }
 
+  async function clearZeroHits() {
+    if (!(await confirm(tr('adminSearchClearConfirm')))) return;
+    setClearing(true);
+    setMsg('');
+    const out = await adminRequest<{ removed?: number }>('/admin/search-queries', { method: 'DELETE' });
+    setClearing(false);
+    setMsg(
+      out.ok ? tr('adminSearchCleared', { n: num(out.data?.removed ?? 0) }) : (out.error ?? tr('error')),
+      out.ok ? 'ok' : 'error',
+    );
+    if (out.ok) zero.retry();
+  }
+
   async function copyRecapMessage() {
     if (!recapData?.message) return;
     try {
@@ -91,6 +109,7 @@ export default function AnalyticsPage() {
 
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {res.data !== null && analytics && (
@@ -148,7 +167,7 @@ export default function AnalyticsPage() {
                     <li key={t.id} className="adm-rank-row">
                       <span className="adm-rank-index">{num(i + 1)}</span>
                       <span className="adm-rank-main">
-                        <Link href={`/track/${t.id}`} className="adm-rank-title">{t.title}</Link>
+                        <Link href={`/admin/tracks?q=${encodeURIComponent(t.title)}`} className="adm-rank-title">{t.title}</Link>
                         <span className="adm-rank-sub">{t.artistName}</span>
                       </span>
                       <span className="adm-rank-meta"><IconPlay size={12} /> {num(t.plays)}</span>
@@ -190,10 +209,13 @@ export default function AnalyticsPage() {
           )}
           </AdminSection>
         )}
-        {retentionData && (
+        {allowed && (
           <AdminSection title={tr('adminAnalyticsRetentionTitle')}>
+            <AdminLoading status={retention.status} hasData={retention.data !== null} />
+            <ResourceMessage status={retention.status} error={retention.error} retry={retention.retry} />
+            {retentionData && (<>
             <h3 style={{ ...h3, marginTop: 0 }}>{tr('adminAnalyticsHourlyTitle')}</h3>
-            <div style={chart} role="img" aria-label={tr('adminHourlyA11y')}>
+            <div style={chart} dir="ltr" role="img" aria-label={tr('adminHourlyA11y')}>
               {retentionData.byHour.map((h) => (
                 <div key={h.hour} style={barCol} title={tr('adminHourlyTooltip', { hour: num(h.hour), plays: num(h.plays) })}>
                   <div style={{ ...bar, height: `${Math.max((h.plays / hourMax) * 100, 2)}%` }} />
@@ -211,7 +233,7 @@ export default function AnalyticsPage() {
                       <li key={t.id} className="adm-rank-row">
                         <span className="adm-rank-index">{num(i + 1)}</span>
                         <span className="adm-rank-main">
-                          <Link href={`/track/${t.id}`} className="adm-rank-title">{t.title}</Link>
+                          <Link href={`/admin/tracks?q=${encodeURIComponent(t.title)}`} className="adm-rank-title">{t.title}</Link>
                           <span className="adm-rank-sub">{t.artistName} · {tr('adminPercent', { value: num(t.likeRatioPercent) })}</span>
                         </span>
                         <span className="adm-rank-meta">
@@ -241,22 +263,42 @@ export default function AnalyticsPage() {
                 )}
               </div>
             </div>
+            </>)}
           </AdminSection>
         )}
-      {zero.data && (
-        <AdminSection title={tr('zeroHitSearches')}>
-          {zero.data.queries.length === 0
-            ? <EmptyState title={tr('noZeroHits')} />
-            : (
-              <ul className="adm-rank-list">
-                {zero.data.queries.map((q) => (
-                  <li key={q.query} className="adm-rank-row">
-                    <span className="adm-rank-main"><span className="adm-rank-title" style={{ fontWeight: 500 }}>{q.query}</span></span>
-                    <span className="adm-rank-meta">{num(q.count)}×</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+      {allowed && (
+        <AdminSection
+          title={tr('zeroHitSearches')}
+          actions={canClearSearches ? (
+            <button
+              type="button"
+              style={btnGhost}
+              disabled={clearing || zero.data === null}
+              onClick={() => void clearZeroHits()}
+            >
+              {clearing ? '…' : tr('adminSearchClearAction')}
+            </button>
+          ) : undefined}
+        >
+          <AdminLoading status={zero.status} hasData={zero.data !== null} />
+          <ResourceMessage status={zero.status} error={zero.error} retry={zero.retry} />
+          {zero.data?.truncated && (
+            <p role="status" style={{ margin: '0 0 8px', fontSize: 12.5, color: 'var(--warning)' }}>{tr('adminSearchTruncated')}</p>
+          )}
+          {zero.data && (
+            zero.data.queries.length === 0
+              ? <EmptyState title={tr('noZeroHits')} />
+              : (
+                <ul className="adm-rank-list">
+                  {zero.data.queries.map((q) => (
+                    <li key={q.query} className="adm-rank-row">
+                      <span className="adm-rank-main"><span className="adm-rank-title" style={{ fontWeight: 500 }}>{q.query}</span></span>
+                      <span className="adm-rank-meta">{num(q.count)}×</span>
+                    </li>
+                  ))}
+                </ul>
+              )
+          )}
         </AdminSection>
       )}
       {allowed && (
@@ -314,7 +356,7 @@ export default function AnalyticsPage() {
                           <li key={t.trackId} className="adm-rank-row">
                             <span className="adm-rank-index">{num(i + 1)}</span>
                             <span className="adm-rank-main">
-                              <Link href={`/track/${t.trackId}`} className="adm-rank-title">{t.title}</Link>
+                              <Link href={`/admin/tracks?q=${encodeURIComponent(t.title)}`} className="adm-rank-title">{t.title}</Link>
                               <span className="adm-rank-sub">{t.artistName}</span>
                             </span>
                             <span className="adm-rank-meta"><IconPlay size={12} /> {num(t.plays)}</span>

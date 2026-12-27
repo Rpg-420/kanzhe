@@ -22,6 +22,13 @@ model User {
   displayName          String
   passwordHash         String
   role                 String                @default("user") // user | editor | moderator | superadmin
+  /** Moderation: a banned account cannot sign in or use existing sessions. */
+  bannedAt             DateTime?
+  banExpiresAt         DateTime?
+  banReason            String?
+  /** Moderation: a muted account cannot post comments until this time. */
+  mutedUntil           DateTime?
+  muteReason           String?
   /**
    * Opt-in: show likes/plays on the public profile and in followers' feeds.
    */
@@ -75,6 +82,52 @@ model User {
    * Approvals this admin decided, via Approval.approvedBy (SetNull).
    */
   approvalsDecided     Approval[]            @relation("ApprovalApprovedBy")
+  contentReports       ContentReport[]       @relation("ReportReporter")
+  reportsResolved      ContentReport[]       @relation("ReportResolver")
+  adminNotes           AdminNote[]           @relation("AdminNoteSubject")
+  adminNotesWritten    AdminNote[]           @relation("AdminNoteAuthor")
+}
+
+/**
+ * ContentReport — a listener's report about a track, comment, playlist or
+ * account. The target is polymorphic with a snapshot label so the moderation
+ * queue still reads well after the target is deleted.
+ */
+model ContentReport {
+  id             String    @id @default(uuid())
+  reporterId     String
+  reporter       User      @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  targetType     String // track | comment | playlist | user
+  targetId       String
+  targetLabel    String?
+  reason         String // spam | abuse | copyright | other
+  details        String?
+  status         String    @default("OPEN") // OPEN | RESOLVED | DISMISSED
+  resolutionNote String?
+  resolvedById   String?
+  resolvedBy     User?     @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+  @@index([reporterId])
+}
+
+/**
+ * AdminNote — an internal, never-public note pinned to an account for support
+ * context. Only admins with users:read/write can see or change it.
+ */
+model AdminNote {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation("AdminNoteSubject", fields: [userId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation("AdminNoteAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 /**
@@ -94,12 +147,17 @@ model UserFollow {
 }
 
 model Session {
-  id        String   @id @default(uuid())
-  tokenHash String   @unique
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+  id             String   @id @default(uuid())
+  tokenHash      String   @unique
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+  /** Device hints for the "active sessions" list (best-effort, never required). */
+  userAgent      String?
+  ip             String?
+  /** Set when a superadmin opened this session as the user (support only). */
+  impersonatedBy String?
 
   @@index([userId])
   @@index([expiresAt])

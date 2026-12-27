@@ -153,7 +153,10 @@ export function AdminPostForm({ path, fields, label }: {
   );
 }
 
-/** Page title block: one h1, one sentence of context, actions on the far side. */
+/**
+ * In-page sub-header (the shell renders the route's h1). Used for a drill-down
+ * whose subject is a row (e.g. one user) and needs its own title and actions.
+ */
 export function PageHeader({ title, description, actions }: {
   title: ReactNode;
   description?: ReactNode;
@@ -162,7 +165,7 @@ export function PageHeader({ title, description, actions }: {
   return (
     <div className="adm-page-head">
       <div style={{ minWidth: 0 }}>
-        <h1 className="adm-page-title">{title}</h1>
+        <h2 className="adm-page-title">{title}</h2>
         {description && <p className="adm-page-desc">{description}</p>}
       </div>
       {actions && <div className="adm-page-actions">{actions}</div>}

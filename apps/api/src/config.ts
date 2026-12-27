@@ -24,9 +24,10 @@ import {
 export const CONFIG_DEFAULTS: Record<string, boolean> = {
   registrationEnabled: true,
   releaseRadarEnabled: true,
-  // Opt-in: self-hosted installs keep working; turn this on once admins have
-  // enrolled in TOTP at /profile/security.
-  require2FAForAdmin: false,
+  // Admin console requires an enrolled TOTP factor by default. A fresh install
+  // keeps a bootstrap grace (see requirePermission) until the first superadmin
+  // confirms TOTP, so the panel can never lock itself out before enrolment.
+  require2FAForAdmin: true,
   monthlyRecapEnabled: true,
   requireApprovalForDestructive: false,
   // Guests (no account) can pin audio for offline listening by default;
@@ -536,7 +537,7 @@ export async function registerConfigRoutes(app: FastifyInstance) {
   });
 
   app.patch('/api/v1/admin/config/mobile-app', async (req, reply) => {
-    if (!(await requireAdmin(req))) return reply.code(403).send({ error: 'unauthorized' });
+    if (!(await requirePermission(req, 'config', 'write'))) return reply.code(403).send({ error: 'unauthorized' });
     const body = (req.body ?? {}) as {
       versionCode?: unknown;
       versionName?: unknown;
@@ -549,12 +550,19 @@ export async function registerConfigRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'versionCode باید عدد صحیح معتبر باشد.' });
     }
     const minCodeRaw = Number(body.minSupportedVersionCode ?? 1);
-    const minCode = Number.isInteger(minCodeRaw) && minCodeRaw >= 1 && minCodeRaw <= code ? minCodeRaw : 1;
+    if (!Number.isInteger(minCodeRaw) || minCodeRaw < 1 || minCodeRaw > code) {
+      return reply.code(400).send({ error: 'minSupportedVersionCode باید عدد صحیح بین ۱ و versionCode باشد.' });
+    }
+    const minCode = minCodeRaw;
     const name = typeof body.versionName === 'string' ? body.versionName.trim().slice(0, 40) : '';
     if (!name) return reply.code(400).send({ error: 'versionName الزامی است.' });
-    const url = typeof body.downloadUrl === 'string' && body.downloadUrl.trim().startsWith('http')
-      ? body.downloadUrl.trim().slice(0, 500)
-      : 'https://kanzhe.ir/downloads/kanzhe-mobile.apk';
+    const urlRaw = typeof body.downloadUrl === 'string' ? body.downloadUrl.trim() : '';
+    let parsedUrl: URL | null = null;
+    try { parsedUrl = new URL(urlRaw); } catch { parsedUrl = null; }
+    if (!parsedUrl || !['http:', 'https:'].includes(parsedUrl.protocol) || urlRaw.length > 500) {
+      return reply.code(400).send({ error: 'downloadUrl باید یک نشانی کامل http یا https باشد.' });
+    }
+    const url = urlRaw;
     const notes = typeof body.releaseNotes === 'string' ? body.releaseNotes.trim().slice(0, 400) : '';
     const before = await getMobileAppConfig();
     const after = await setMobileAppConfig({

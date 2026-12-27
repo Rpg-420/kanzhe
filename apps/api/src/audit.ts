@@ -37,6 +37,96 @@ export function paginationOffset(raw: unknown): number {
   return Number.isFinite(value) ? Math.floor(Math.max(value, 0)) : 0;
 }
 
+export interface AuditFilterQuery {
+  action?: string;
+  actor?: string;
+  from?: string;
+  to?: string;
+}
+
+/**
+ * A date-only input (`YYYY-MM-DD`) is a whole UTC day; from starts at 00:00
+ * and to ends at 23:59:59.999 so the chosen day is included. Invalid input is
+ * ignored rather than turning into an Invalid Date query that 500s.
+ */
+function auditBoundary(raw: string | undefined, endOfDay: boolean): Date | null {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) return null;
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(text)
+    ? new Date(endOfDay ? `${text}T23:59:59.999Z` : `${text}T00:00:00.000Z`)
+    : new Date(text);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Shared by the list and CSV export so both filter the log the same way. */
+export function buildAuditWhere(filters: AuditFilterQuery): Prisma.AuditLogWhereInput | undefined {
+  const where: Prisma.AuditLogWhereInput = {};
+  const action = filters.action?.trim();
+  if (action) where.action = action;
+  const actor = filters.actor?.trim();
+  if (actor) where.actorEmail = { contains: actor, mode: 'insensitive' };
+  const from = auditBoundary(filters.from, false);
+  const to = auditBoundary(filters.to, true);
+  if (from || to) {
+    const createdAt: Prisma.DateTimeFilter = {};
+    if (from) createdAt.gte = from;
+    if (to) createdAt.lte = to;
+    where.createdAt = createdAt;
+  }
+  return Object.keys(where).length > 0 ? where : undefined;
+}
+
+/** Keys whose values never leave the server in an audit row, even masked. */
+const AUDIT_SECRET_KEY = /(password|passhash|secret|token|totp|otp|api[_-]?key|invite[_-]?code|reset[_-]?code)/i;
+
+/** `ali@example.com` → `a***@example.com`; non-emails pass through untouched. */
+export function maskAuditEmail(value: unknown): unknown {
+  if (typeof value !== 'string' || !value.includes('@')) return value;
+  const [local, ...rest] = value.split('@');
+  return `${local.slice(0, 1)}***@${rest.join('@')}`;
+}
+
+/** `+989121234567` → `+989•••67`. Short values collapse to a mask. */
+export function maskAuditPhone(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const compact = value.replace(/\s+/g, '');
+  if (compact.length <= 4) return '•••';
+  return `${compact.slice(0, 4)}•••${compact.slice(-2)}`;
+}
+
+/**
+ * Recursively redact personal data and credentials in an audit payload for
+ * non-superadmin readers. Password hashes, tokens and TOTP seeds are replaced
+ * outright; emails and phone numbers are masked rather than hidden so the row
+ * still explains what changed.
+ */
+export function redactAuditValue(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (depth > 8) return '[redacted]';
+  if (Array.isArray(value)) return value.map((item) => redactAuditValue(item, depth + 1));
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (AUDIT_SECRET_KEY.test(key)) out[key] = '[redacted]';
+    else if (/email/i.test(key)) out[key] = maskAuditEmail(raw);
+    else if (/phone/i.test(key)) out[key] = maskAuditPhone(raw);
+    else out[key] = redactAuditValue(raw, depth + 1);
+  }
+  return out;
+}
+
+/** Redact one audit row (before/after/meta + actor email) for a non-superadmin. */
+export function redactAuditEntry<T extends { actorEmail?: string | null; before?: unknown; after?: unknown; meta?: unknown }>(entry: T): T {
+  return {
+    ...entry,
+    actorEmail: maskAuditEmail(entry.actorEmail) as string | null | undefined,
+    before: redactAuditValue(entry.before),
+    after: redactAuditValue(entry.after),
+    meta: redactAuditValue(entry.meta),
+  } as T;
+}
+
 export interface AuditListDb {
   findMany(args: Prisma.AuditLogFindManyArgs): Promise<AuditLog[]>;
   count(args: Prisma.AuditLogCountArgs): Promise<number>;
@@ -155,15 +245,22 @@ export async function purgeOldAudit(days: number): Promise<number> {
 
 export async function registerAuditRoutes(app: FastifyInstance, options: AuditRouteOptions = {}) {
   const db = options.db ?? prismaAuditListDb;
-  const allowedRead = async (req: FastifyRequest) =>
-    options.authorizeRead ? options.authorizeRead(req) : !!(await requirePermission(req, 'audit', 'read'));
+  /** Test seams are trusted as full readers; otherwise superadmin sees raw rows. */
+  const allowedRead = async (req: FastifyRequest): Promise<{ ok: boolean; full: boolean }> => {
+    if (options.authorizeRead) return { ok: await options.authorizeRead(req), full: true };
+    const actor = await requirePermission(req, 'audit', 'read');
+    return { ok: !!actor, full: actor?.role === 'superadmin' };
+  };
 
   app.get('/api/v1/admin/audit', async (req, reply) => {
-    if (!(await allowedRead(req))) return reply.code(403).send({ error: 'unauthorized' });
-    const { limit, offset, action } = (req.query ?? {}) as { limit?: string; offset?: string; action?: string };
+    const access = await allowedRead(req);
+    if (!access.ok) return reply.code(403).send({ error: 'unauthorized' });
+    const { limit, offset, action, actor, from, to } = (req.query ?? {}) as {
+      limit?: string; offset?: string; action?: string; actor?: string; from?: string; to?: string;
+    };
     const take = paginationLimit(limit, 50, 200);
     const skip = paginationOffset(offset);
-    const where: Prisma.AuditLogWhereInput | undefined = action ? { action } : undefined;
+    const where = buildAuditWhere({ action, actor, from, to });
     const [entries, total] = await Promise.all([
       db.findMany({
         where,
@@ -175,7 +272,9 @@ export async function registerAuditRoutes(app: FastifyInstance, options: AuditRo
       }),
       db.count({ where }),
     ]);
-    return { entries: [...new Map(entries.map((entry) => [entry.id, entry])).values()], total, limit: take, offset: skip };
+    const visible = [...new Map(entries.map((entry) => [entry.id, entry])).values()]
+      .map((entry) => (access.full ? entry : redactAuditEntry(entry as unknown as Record<string, unknown>)));
+    return { entries: visible, total, limit: take, offset: skip, redacted: !access.full };
   });
 
   /** Distinct action names seen so far — powers the filter dropdown. */
@@ -187,14 +286,21 @@ export async function registerAuditRoutes(app: FastifyInstance, options: AuditRo
 
   /** CSV export of the log (roadmap item in docs/ADMIN.md §1). */
   app.get('/api/v1/admin/audit/export', async (req, reply) => {
-    if (!(await requirePermission(req, 'audit', 'read'))) return reply.code(403).send({ error: 'unauthorized' });
-    const { limit, action } = (req.query ?? {}) as { limit?: string; action?: string };
+    const access = await allowedRead(req);
+    if (!access.ok) return reply.code(403).send({ error: 'unauthorized' });
+    const { limit, action, actor, from, to } = (req.query ?? {}) as {
+      limit?: string; action?: string; actor?: string; from?: string; to?: string;
+    };
     const take = paginationLimit(limit, 1000, 10_000);
-    const entries = await prisma.auditLog.findMany({
-      where: action ? { action } : undefined,
-      orderBy: { createdAt: 'desc' },
+    const raw = await prisma.auditLog.findMany({
+      where: buildAuditWhere({ action, actor, from, to }),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take,
     });
+    const entries = (access.full ? raw : raw.map((e) => redactAuditEntry(e as unknown as Record<string, unknown>))) as Array<{
+      createdAt: Date; actorEmail: string | null; action: string; targetType: string | null;
+      targetId: string | null; before: unknown; after: unknown; meta: unknown;
+    }>;
     const header = ['createdAt', 'actorEmail', 'action', 'targetType', 'targetId', 'before', 'after', 'meta'].map(csvCell).join(',');
     const rows = entries.map((e) =>
       [e.createdAt.toISOString(), e.actorEmail, e.action, e.targetType, e.targetId, e.before, e.after, e.meta].map(csvCell).join(','),

@@ -13,7 +13,32 @@
  * closes, so retrying after Retry-After resumes normally.
  */
 
+import { prisma } from './db';
+import { getConfigValueCached } from './lib/config-cache';
+
 export type MaintenanceMode = 'readonly' | 'full';
+
+/** Config keys that let an operator open/close a window from the panel. */
+export const MAINTENANCE_CONFIG_KEYS = {
+  mode: 'maintenanceMode',
+  from: 'maintenanceFrom',
+  until: 'maintenanceUntil',
+  message: 'maintenanceMessage',
+} as const;
+
+export interface MaintenanceConfig {
+  mode: 'off' | 'readonly' | 'full';
+  from: string | null;
+  until: string | null;
+  message: string;
+}
+
+export function normalizeMaintenanceMode(raw: unknown): 'off' | 'readonly' | 'full' {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (value === 'full') return 'full';
+  if (value === 'readonly') return 'readonly';
+  return 'off';
+}
 
 export interface MaintenanceState {
   active: boolean;
@@ -68,6 +93,54 @@ export function maintenanceState(
     message,
     reason: 'maintenance window active',
   };
+}
+
+/**
+ * Merge the panel-configured window over the env window. `mode: 'off'` falls
+ * back to the env variables, so a deployment that still schedules windows via
+ * MAINTENANCE_* keeps working with nothing stored in Config.
+ */
+export function maintenanceStateFromConfig(
+  config: Partial<MaintenanceConfig>,
+  now: number = Date.now(),
+  env: Record<string, string | undefined> = process.env,
+): MaintenanceState {
+  const mode = normalizeMaintenanceMode(config.mode);
+  if (mode === 'off') return maintenanceState(now, env);
+  const until = typeof config.until === 'string' ? config.until.trim() : '';
+  if (!until) return maintenanceState(now, { ...env, MAINTENANCE_FROM: undefined, MAINTENANCE_UNTIL: undefined });
+  return maintenanceState(now, {
+    ...env,
+    MAINTENANCE_MODE: mode,
+    MAINTENANCE_FROM: typeof config.from === 'string' && config.from.trim() ? config.from.trim() : undefined,
+    MAINTENANCE_UNTIL: until,
+    MAINTENANCE_MESSAGE: typeof config.message === 'string' && config.message.trim() ? config.message.trim() : undefined,
+  });
+}
+
+/**
+ * Live state used by the request hook and the panel: Config wins over env.
+ * Config values are read through the short-lived cache, so a save in the panel
+ * takes effect immediately and other replicas follow within a couple of seconds.
+ */
+export async function currentMaintenanceState(now: number = Date.now()): Promise<MaintenanceState> {
+  try {
+    const read = (key: string) => getConfigValueCached(key, async () =>
+      (await prisma.config.findUnique({ where: { key }, select: { value: true } }))?.value);
+    const [mode, from, until, message] = await Promise.all([
+      read(MAINTENANCE_CONFIG_KEYS.mode),
+      read(MAINTENANCE_CONFIG_KEYS.from),
+      read(MAINTENANCE_CONFIG_KEYS.until),
+      read(MAINTENANCE_CONFIG_KEYS.message),
+    ]);
+    return maintenanceStateFromConfig(
+      { mode: normalizeMaintenanceMode(mode), from: from ?? null, until: until ?? null, message: message ?? '' },
+      now,
+    );
+  } catch {
+    // Never let a Config read failure take the whole API down.
+    return maintenanceState(now, process.env);
+  }
 }
 
 /** Routes that stay available so operators can monitor or end the window. */

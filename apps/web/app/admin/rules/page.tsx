@@ -15,6 +15,7 @@
 import { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { localeTag } from '@kanzhe/core';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
 import { relativeTime } from '../../relative-time';
 import { useResource } from '../../use-resource';
@@ -25,6 +26,7 @@ import {
   AdminGate,
   AdminLoading,
   AdminSection,
+  EmptyState,
   btn,
   btnGhost,
   formGrid,
@@ -370,6 +372,7 @@ function RuleForm({ mode, ruleId, initial, onSaved, onCancel }: {
 export default function RulesPage() {
   const { t: tr, num, dateTime, locale } = useLocale();
   const { canWrite, busy, setBusy, setMsg } = useAdmin();
+  const { confirm, dialog } = useConfirm();
   // Every /admin/playlist-rules route is gated with tracks:write on the API.
   const allowed = canWrite('tracks');
   const writable = canWrite('tracks');
@@ -394,6 +397,7 @@ export default function RulesPage() {
   }, []);
 
   const run = async (rule: PlaylistRuleRow) => {
+    if (busy) return;
     setBusy(rule.id);
     setMsg('');
     const out = await adminRequest<{ playlistId?: string; tracks?: number }>(
@@ -402,7 +406,7 @@ export default function RulesPage() {
     );
     setBusy('');
     if (!out.ok) {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
       return;
     }
     const tracks = out.data?.tracks ?? 0;
@@ -416,17 +420,38 @@ export default function RulesPage() {
   };
 
   const remove = async (rule: PlaylistRuleRow) => {
-    if (!window.confirm(tr('ruleDeleteConfirm', { name: rule.name }))) return;
+    if (busy) return;
+    if (!(await confirm(tr('ruleDeleteConfirm', { name: rule.name })))) return;
     setBusy(rule.id);
     setMsg('');
     const out = await adminRequest(`/admin/playlist-rules/${rule.id}`, { method: 'DELETE' });
     setBusy('');
     if (!out.ok) {
-      setMsg(out.error ?? tr('error'));
+      setMsg(out.error ?? tr('error'), 'error');
       return;
     }
-    setMsg(tr('ruleDeleted', { name: rule.name }));
+    setMsg(tr('ruleDeleted', { name: rule.name }), 'ok');
     if (editing?.id === rule.id) startCreate();
+    res.retry();
+  };
+
+  const toggleEnabled = async (rule: PlaylistRuleRow) => {
+    if (busy) return;
+    setBusy(rule.id);
+    setMsg('');
+    const out = await adminRequest(`/admin/playlist-rules/${rule.id}`, {
+      method: 'PATCH',
+      body: { enabled: !rule.enabled },
+    });
+    setBusy('');
+    if (!out.ok) {
+      setMsg(out.error ?? tr('error'), 'error');
+      return;
+    }
+    setMsg(
+      rule.enabled ? tr('ruleDisabledMsg', { name: rule.name }) : tr('ruleEnabledMsg', { name: rule.name }),
+      'ok',
+    );
     res.retry();
   };
 
@@ -435,6 +460,7 @@ export default function RulesPage() {
 
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
 
@@ -478,11 +504,14 @@ export default function RulesPage() {
                     <td style={td}>
                       {writable && (
                         <span style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
-                          <button style={btnGhost} disabled={busy === rule.id} onClick={() => void run(rule)}>
+                          <button type="button" style={btnGhost} disabled={busy !== ''} onClick={() => void toggleEnabled(rule)}>
+                            {rule.enabled ? tr('disableSource') : tr('enableSource')}
+                          </button>
+                          <button type="button" style={btnGhost} disabled={busy !== ''} onClick={() => void run(rule)}>
                             {busy === rule.id ? tr('runningAction') : tr('ruleRunNow')}
                           </button>
-                          <button style={btnGhost} onClick={() => startEdit(rule)}>{tr('edit')}</button>
-                          <button style={btnGhost} disabled={busy === rule.id} onClick={() => void remove(rule)}>
+                          <button type="button" style={btnGhost} disabled={busy !== ''} onClick={() => startEdit(rule)}>{tr('edit')}</button>
+                          <button type="button" style={btnGhost} disabled={busy !== ''} onClick={() => void remove(rule)}>
                             {tr('deleteAction')}
                           </button>
                         </span>
@@ -494,7 +523,7 @@ export default function RulesPage() {
             </tbody>
           </table>
           </div>
-          {rules.length === 0 && <p style={{ ...muted, marginBottom: 0 }}>{tr('ruleNoRules')}</p>}
+          {rules.length === 0 && <EmptyState title={tr('ruleNoRules')} />}
 
           {/* The last run is kept on screen: an operator needs to see how many
               tracks a rule actually produced, and open the playlist it built. */}
@@ -519,7 +548,7 @@ export default function RulesPage() {
       {writable && res.data !== null && (
         <AdminSection
           title={editing ? tr('ruleEditTitle') : tr('ruleNewTitle')}
-          actions={editing ? <button style={btnGhost} onClick={startCreate}>{tr('cancel')}</button> : undefined}
+          actions={editing ? <button type="button" style={btnGhost} disabled={busy !== ''} onClick={startCreate}>{tr('cancel')}</button> : undefined}
         >
           <RuleForm
             key={`${editing?.id ?? 'new'}:${formKey}`}

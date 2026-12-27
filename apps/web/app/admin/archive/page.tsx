@@ -6,6 +6,7 @@
  */
 import { useState } from 'react';
 import Link from 'next/link';
+import { useConfirm } from '../../components/confirm-dialog';
 import { useLocale } from '../../i18n';
 import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
@@ -43,12 +44,15 @@ const REQUEST_STATUSES = ['PENDING', 'DONE', 'FAILED'] as const;
 export default function AdminArchivePage() {
   const { t: tr, num, dateTime } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
-  const allowed = canRead('config');
+  const { confirm, dialog } = useConfirm();
+  // The archive reads are open to any admin role on the API; editing requests
+  // still needs downloads:write.
+  const allowed = canRead('config') || canRead('downloads') || canRead('tracks');
   const writable = canWrite('downloads');
   const res = useResource<Gaps>(allowed ? '/admin/archive/gaps' : null);
   const [statusFilter, setStatusFilter] = useState('');
   const requestsPath = `/admin/archive/requests?limit=100${statusFilter ? `&status=${statusFilter}` : ''}`;
-  const reqRes = useResource<{ requests?: ArchiveRequestRow[] }>(allowed ? requestsPath : null);
+  const reqRes = useResource<{ requests?: ArchiveRequestRow[]; total?: number }>(allowed ? requestsPath : null);
   const d = res.data;
   const requests = reqRes.data?.requests ?? [];
 
@@ -80,7 +84,7 @@ export default function AdminArchivePage() {
 
   async function deleteRequest(r: ArchiveRequestRow) {
     if (busy) return;
-    if (!window.confirm(tr('archiveRequestDeleteConfirm', { title: r.title, artist: r.artist }))) return;
+    if (!(await confirm(tr('archiveRequestDeleteConfirm', { title: r.title, artist: r.artist })))) return;
     setBusy(`req-delete-${r.id}`);
     setMsg('');
     const out = await adminRequest(`/admin/downloads/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
@@ -94,6 +98,7 @@ export default function AdminArchivePage() {
 
   return (
     <AdminGate allow={allowed}>
+      {dialog}
       <AdminLoading status={res.status} hasData={res.data !== null} />
       <ResourceMessage status={res.status} error={res.error} retry={res.retry} />
       {d && (
@@ -158,6 +163,7 @@ export default function AdminArchivePage() {
               actions={(
                 <>
                   <select
+                    name="status"
                     aria-label={tr('archiveColStatus')}
                     value={statusFilter}
                     onChange={(e) => setStatusFilter(e.target.value)}
@@ -175,6 +181,11 @@ export default function AdminArchivePage() {
               )}
             >
               <p style={{ ...muted, marginTop: 0 }}>{tr('archiveRequestsDesc')}</p>
+              {typeof reqRes.data.total === 'number' && reqRes.data.total > requests.length && (
+                <p role="status" style={{ margin: '0 0 8px', fontSize: 12.5, color: 'var(--muted)' }}>
+                  {tr('adminShowingOf', { shown: num(requests.length), total: num(reqRes.data.total) })}
+                </p>
+              )}
               {requests.length === 0 ? <EmptyState title={tr('archiveRequestsEmpty')} /> : (
                 <div className="adm-table-wrap">
                   <table style={table} aria-labelledby="archive-requests-caption">
@@ -202,7 +213,7 @@ export default function AdminArchivePage() {
                           <td style={td}>{dateTime(r.createdAt)}</td>
                           <td style={td}>{dateTime(r.updatedAt)}</td>
                           <td style={td}>{r.fulfilledAt ? dateTime(r.fulfilledAt) : tr('dash')}</td>
-                          <td style={{ ...td, direction: 'ltr', maxWidth: 220 }} dir="ltr">{r.error ?? tr('dash')}</td>
+                          <td style={td}><span dir="ltr" style={{ display: 'inline-block', maxWidth: 220 }}>{r.error ?? tr('dash')}</span></td>
                           <td style={td}>
                             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                               {r.trackId && (
@@ -214,7 +225,7 @@ export default function AdminArchivePage() {
                                 <button
                                   type="button"
                                   style={btnGhost}
-                                  disabled={busy === `req-retry-${r.id}`}
+                                  disabled={busy !== ''}
                                   onClick={() => void retryRequest(r.id)}
                                 >
                                   {busy === `req-retry-${r.id}` ? '…' : tr('archiveRequestRetry')}
@@ -224,7 +235,7 @@ export default function AdminArchivePage() {
                                 <button
                                   type="button"
                                   style={{ ...btnGhost, color: 'var(--danger-fg)' }}
-                                  disabled={busy === `req-delete-${r.id}`}
+                                  disabled={busy !== ''}
                                   onClick={() => void deleteRequest(r)}
                                 >
                                   {tr('archiveRequestDelete')}

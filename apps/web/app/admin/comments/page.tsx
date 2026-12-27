@@ -3,7 +3,7 @@
 /**
  * /admin/comments — moderation queue for recent timed track comments.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { formatDuration } from '@kanzhe/core';
 import { useLocale } from '../../i18n';
@@ -11,6 +11,7 @@ import { useResource } from '../../use-resource';
 import { ResourceMessage } from '../../resource-state';
 import { useAdmin } from '../admin-context';
 import { adminRequest } from '../admin-fetch';
+import { useConfirm } from '../../components/confirm-dialog';
 import { AdminGate, AdminLoading, AdminSection, EmptyState, btnGhost, muted, row } from '../admin-ui';
 
 interface AdminCommentRow {
@@ -27,8 +28,9 @@ const PAGE_SIZE = 50;
 export default function AdminCommentsPage() {
   const { t: tr, num, dateTime, locale } = useLocale();
   const { canRead, canWrite, busy, setBusy, setMsg } = useAdmin();
-  const allowed = canRead('tracks');
-  const writable = canWrite('tracks');
+  const { confirm, dialog } = useConfirm();
+  const allowed = canRead('moderation');
+  const writable = canWrite('moderation');
   const [page, setPage] = useState(0);
 
   const res = useResource<{ comments?: AdminCommentRow[]; total?: number }>(
@@ -39,8 +41,15 @@ export default function AdminCommentsPage() {
   const pageCount = Math.max(1, Math.ceil(Math.max(total, comments.length) / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
 
+  // Deleting the last rows on a page lowers the page count; pull the offset back
+  // so the list never asks for a page that no longer exists.
+  useEffect(() => {
+    if (res.data !== null && page > pageCount - 1) setPage(pageCount - 1);
+  }, [res.data, page, pageCount]);
+
   async function deleteComment(id: string) {
-    if (!window.confirm(tr('confirmDeleteComment'))) return;
+    if (busy === id) return;
+    if (!(await confirm(tr('confirmDeleteComment')))) return;
     setBusy(id);
     setMsg('');
     const out = await adminRequest(`/admin/comments/${id}`, { method: 'DELETE' });
@@ -111,6 +120,7 @@ export default function AdminCommentsPage() {
           )}
         </AdminSection>
       )}
+      {dialog}
     </AdminGate>
   );
 }

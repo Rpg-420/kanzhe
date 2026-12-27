@@ -16,6 +16,7 @@ import { ResourceMessage } from '../../resource-state';
 import { useResource } from '../../use-resource';
 import { downloadUrl } from '../../api';
 import { TrackComments } from './comments';
+import { ReportButton } from '../../components/ReportButton';
 import { btnSolid, btnGhost as btnGhostToken, surface } from '@kanzhe/ui';
 import { EqualizerBars, IconDownload, IconList, IconPlay } from '../../components/Icons';
 
@@ -275,6 +276,10 @@ export default function TrackPage() {
       {/* The comment timeline is its own read: a broken list must not take the
           player above it down with it. */}
       <TrackComments track={track} />
+
+      <div style={{ marginTop: 10 }}>
+        <ReportButton targetType="track" targetId={track.id} />
+      </div>
     </main>
   );
 }
