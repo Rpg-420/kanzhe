@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '../ui/Icon';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Track } from '@kanzhe/core';
@@ -10,6 +10,7 @@ import { getAppSettings } from '../settings-store';
 import { verifyKidPin } from '../kid-lock';
 import { useAppLang } from '../i18n';
 import { normalizePersian } from '../persian';
+import { formatBirthDate } from '../profile-meta';
 import { loadRecentHistory, subscribeRecentHistory } from '../recent-history';
 import { RecapModal } from '../RecapModal';
 import { ListeningStatsModal } from './ListeningStatsModal';
@@ -35,7 +36,7 @@ import { authHeader } from '../api';
 import { listDirectDownloads } from '../direct-downloads';
 import { APP_VERSION_NAME } from '../version';
 import type { Me } from '../features/authentication/useAuthSession';
-import { AccountPanel, MetaChip, NotificationsPanel, SecurityPanel } from './ProfilePanels';
+import { AccountPanel, MetaChip, NotificationsPanel, ProDashboardPanel, SecurityPanel } from './ProfilePanels';
 
 /**
  * Horizontal rail that starts on the RTL end in Persian.
@@ -141,7 +142,7 @@ export interface SocialProfileScreenProps {
   onMeUpdated?: (user: Partial<Me>) => void;
 }
 
-type ProfilePanel = 'main' | 'account' | 'security' | 'notifications';
+type ProfilePanel = 'main' | 'account' | 'security' | 'notifications' | 'pro';
 
 export function SocialProfileScreen({
   token,
@@ -329,6 +330,19 @@ export function SocialProfileScreen({
       </View>
     );
   }
+  if (token && me && panel === 'pro') {
+    return (
+      <View style={styles.scroll}>
+        <ProDashboardPanel
+          token={token}
+          me={me}
+          onBack={() => setPanel('main')}
+          onOpenAccount={() => setPanel('account')}
+        />
+        {settingsModal}
+      </View>
+    );
+  }
   if (token && me && panel === 'notifications') {
     return (
       <View style={styles.scroll}>
@@ -393,7 +407,16 @@ export function SocialProfileScreen({
               />
               <View style={{ flexDirection: rowDir, alignItems: 'center', gap: 11 }}>
                 <View style={[styles.avatar, { backgroundColor: theme.accentSoft, borderWidth: 1, borderColor: theme.accent }]}>
-                  <Text style={[styles.avatarText, { color: theme.accentText }]}>{(me.displayName || '?').slice(0, 1).toUpperCase()}</Text>
+                  {me.avatarUrl ? (
+                    <Image
+                      source={{ uri: absoluteUrl(me.avatarUrl) }}
+                      style={{ width: '100%', height: '100%' }}
+                      resizeMode="cover"
+                      accessibilityLabel={t('عکس پروفایل', 'Profile photo')}
+                    />
+                  ) : (
+                    <Text style={[styles.avatarText, { color: theme.accentText }]}>{(me.displayName || '?').slice(0, 1).toUpperCase()}</Text>
+                  )}
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text numberOfLines={1} style={[protoText.h2, { color: theme.fg, fontSize: 16, fontFamily: FONT.black, textAlign: alignStart }]}>
@@ -402,6 +425,11 @@ export function SocialProfileScreen({
                   <Text numberOfLines={1} style={{ color: theme.muted, fontSize: 11, marginTop: 2, textAlign: alignStart }}>
                     {me.username ? `@${me.username}` : me.email ?? ''}
                   </Text>
+                  {me.bio ? (
+                    <Text numberOfLines={2} style={{ color: theme.muted, fontSize: 10.5, lineHeight: 16, marginTop: 3, textAlign: alignStart }}>
+                      {normalizePersian(me.bio)}
+                    </Text>
+                  ) : null}
                 </View>
                 <RoundBtn
                   name="create-outline"
@@ -412,6 +440,12 @@ export function SocialProfileScreen({
               <View style={{ flexDirection: rowDir, flexWrap: 'wrap', gap: 5 }}>
                 {memberSince ? (
                   <MetaChip icon="star-outline" label={`${t('عضو از', 'Member since')} ${memberSince}`} />
+                ) : null}
+                {me.birthDate && formatBirthDate(me.birthDate, lang === 'fa') ? (
+                  <MetaChip
+                    icon="calendar-outline"
+                    label={`${t('زادروز', 'Born')} ${formatBirthDate(me.birthDate, lang === 'fa')}`}
+                  />
                 ) : null}
                 {me.phoneVerifiedAt ? <MetaChip icon="phone-portrait-outline" label={t('تأیید‌شده', 'Verified')} on /> : null}
                 {me.googleLinked ? <MetaChip icon="globe-outline" label={t('گوگل متصل', 'Google linked')} /> : null}
@@ -429,6 +463,7 @@ export function SocialProfileScreen({
 
             {/* .act-grid */}
             <View style={styles.actGrid}>
+              <ActTile icon="stats-chart-outline" label={t('داشبورد حرفه‌ای', 'Pro dashboard')} onPress={() => setPanel('pro')} theme={theme} />
               <ActTile icon="person-outline" label={t('حساب کاربری', 'Account')} onPress={() => setPanel('account')} theme={theme} />
               <ActTile icon="shield-checkmark-outline" label={t('امنیت حساب', 'Security')} onPress={() => setPanel('security')} theme={theme} />
               <ActTile
@@ -1005,6 +1040,7 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
   avatarText: { fontSize: 24, fontFamily: FONT.black },
   actGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

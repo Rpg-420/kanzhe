@@ -14,6 +14,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   ScrollView,
   Share,
@@ -25,10 +26,12 @@ import { Ionicons } from '../ui/Icon';
 import { formatJalaliNumeric } from '@kanzhe/core';
 import type { Track } from '@kanzhe/core';
 import { authHeader } from '../api';
-import { apiUrl } from '../config';
+import { absoluteUrl, apiUrl } from '../config';
+import { birthDateToInput, formatBirthDate, parseBirthDateInput } from '../profile-meta';
 import { inputTextStyle, useAppLang } from '../i18n';
 import { normalizePersian } from '../persian';
 import { useAppTheme } from '../theme';
+import { Skeleton } from '../ui';
 import { FONT, GUTTER, SPACE, safeTopInset } from '../ui/tokens';
 import {
   ActionBtn,
@@ -144,6 +147,7 @@ function Field({
   keyboardType,
   secureTextEntry,
   maxLength,
+  multiline,
 }: {
   label: string;
   value: string;
@@ -154,6 +158,7 @@ function Field({
   keyboardType?: 'default' | 'email-address' | 'number-pad';
   secureTextEntry?: boolean;
   maxLength?: number;
+  multiline?: boolean;
 }) {
   const { theme } = useAppTheme();
   const { lang, alignStart } = useAppLang();
@@ -171,10 +176,12 @@ function Field({
         keyboardType={keyboardType}
         secureTextEntry={secureTextEntry}
         maxLength={maxLength}
+        multiline={multiline}
+        textAlignVertical={multiline ? 'top' : 'center'}
         autoCapitalize="none"
         autoCorrect={false}
         style={{
-          minHeight: 44,
+          minHeight: multiline ? 88 : 44,
           paddingHorizontal: 12,
           paddingVertical: 9,
           borderRadius: 10,
@@ -261,6 +268,9 @@ export function AccountPanel({
 
   const [displayName, setDisplayName] = useState(me.displayName ?? '');
   const [username, setUsername] = useState(me.username ?? '');
+  const [avatarUrl, setAvatarUrl] = useState(me.avatarUrl ?? '');
+  const [birthDateInput, setBirthDateInput] = useState(() => birthDateToInput(me.birthDate));
+  const [bio, setBio] = useState(me.bio ?? '');
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'error' } | null>(null);
   const [deleteHint, setDeleteHint] = useState(false);
@@ -268,7 +278,10 @@ export function AccountPanel({
   useEffect(() => {
     setDisplayName(me.displayName ?? '');
     setUsername(me.username ?? '');
-  }, [me.displayName, me.username]);
+    setAvatarUrl(me.avatarUrl ?? '');
+    setBirthDateInput(birthDateToInput(me.birthDate));
+    setBio(me.bio ?? '');
+  }, [me.displayName, me.username, me.avatarUrl, me.birthDate, me.bio]);
 
   const save = useCallback(async () => {
     const name = displayName.trim();
@@ -284,9 +297,33 @@ export function AccountPanel({
       });
       return;
     }
-    const body: { displayName?: string; username?: string } = {};
+    const body: {
+      displayName?: string;
+      username?: string;
+      avatarUrl?: string | null;
+      birthDate?: string | null;
+      bio?: string | null;
+    } = {};
     if (name !== (me.displayName ?? '')) body.displayName = name;
     if (user && user !== (me.username ?? '')) body.username = user;
+    const avatar = avatarUrl.trim();
+    if (avatar && !/^https?:\/\//i.test(avatar)) {
+      setNotice({ text: t('نشانی تصویر باید با http یا https شروع شود.', 'Image URL must start with http or https.'), tone: 'error' });
+      return;
+    }
+    if (avatar !== (me.avatarUrl ?? '')) body.avatarUrl = avatar || null;
+    const birthParsed = parseBirthDateInput(birthDateInput);
+    if (!birthParsed.ok) {
+      setNotice({ text: t('تاریخ تولد معتبر نیست؛ نمونهٔ درست: ۱۳۷۰/۰۶/۱۹', 'Invalid birth date; example: 1991/09/10 or 1370/06/19.'), tone: 'error' });
+      return;
+    }
+    if ((birthParsed.iso ?? null) !== (me.birthDate ?? null)) body.birthDate = birthParsed.iso;
+    const bioTrimmed = bio.trim();
+    if (bioTrimmed.length > 300) {
+      setNotice({ text: t('بیوگرافی حداکثر ۳۰۰ نویسه است.', 'Bio can be at most 300 characters.'), tone: 'error' });
+      return;
+    }
+    if (bioTrimmed !== (me.bio ?? '')) body.bio = bioTrimmed || null;
     if (Object.keys(body).length === 0) {
       setNotice({ text: t('تغییری برای ذخیره نیست.', 'Nothing to save.'), tone: 'ok' });
       return;
@@ -311,7 +348,7 @@ export function AccountPanel({
     } finally {
       setSaving(false);
     }
-  }, [displayName, username, me.displayName, me.username, token, onMeUpdated, t]);
+  }, [displayName, username, avatarUrl, birthDateInput, bio, me.displayName, me.username, me.avatarUrl, me.birthDate, me.bio, token, onMeUpdated, t]);
 
   const memberSince = me.createdAt ? formatJalaliNumeric(new Date(me.createdAt)) : null;
 
@@ -341,11 +378,21 @@ export function AccountPanel({
             backgroundColor: theme.accentSoft,
             borderWidth: 1,
             borderColor: theme.accent,
+            overflow: 'hidden',
           }}
         >
-          <Text style={{ fontFamily: FONT.black, fontSize: 20, color: theme.accentText }}>
-            {(me.displayName || '?').slice(0, 1).toUpperCase()}
-          </Text>
+          {me.avatarUrl ? (
+            <Image
+              source={{ uri: absoluteUrl(me.avatarUrl) }}
+              style={{ width: '100%', height: '100%' }}
+              resizeMode="cover"
+              accessibilityLabel={t('عکس پروفایل', 'Profile photo')}
+            />
+          ) : (
+            <Text style={{ fontFamily: FONT.black, fontSize: 20, color: theme.accentText }}>
+              {(me.displayName || '?').slice(0, 1).toUpperCase()}
+            </Text>
+          )}
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ fontFamily: FONT.black, fontSize: 14, color: theme.fg, textAlign: alignStart }}>
@@ -394,6 +441,37 @@ export function AccountPanel({
           placeholder="username"
           ltr
           maxLength={32}
+        />
+        <Field
+          label={t('نشانی عکس پروفایل', 'Profile photo URL')}
+          value={avatarUrl}
+          onChangeText={setAvatarUrl}
+          placeholder="https://…"
+          ltr
+          maxLength={2000}
+        />
+        <Text style={{ fontFamily: FONT.regular, fontSize: 10, color: theme.muted, textAlign: alignStart, marginTop: -4 }}>
+          {me.googleLinked
+            ? t('عکس حساب گوگل به‌طور خودکار گذاشته می‌شود؛ می‌توانی نشانی تصویر دیگری بدهی یا خالی کنی.', 'Your Google photo is filled automatically; you can replace it with another image URL or clear it.')
+            : t('نشانی یک تصویر با http یا https بده تا به‌جای حرف اول نامت نمایش داده شود.', 'Paste an http/https image URL to show it instead of your initial.')}
+        </Text>
+        <Field
+          label={t('تاریخ تولد (شمسی)', 'Birth date (Jalali)')}
+          value={birthDateInput}
+          onChangeText={setBirthDateInput}
+          placeholder={fa ? '۱۳۷۰/۰۶/۱۹' : '1370/06/19'}
+          maxLength={12}
+        />
+        <Text style={{ fontFamily: FONT.regular, fontSize: 10, color: theme.muted, textAlign: alignStart, marginTop: -4 }}>
+          {t('به شکل سال/ماه/روز شمسی؛ مثلاً ۱۳۷۰/۰۶/۱۹. برای حذف، خالی بگذار.', 'Year/month/day in Jalali, e.g. 1370/06/19. Leave empty to clear.')}
+        </Text>
+        <Field
+          label={t('بیوگرافی', 'Bio')}
+          value={bio}
+          onChangeText={setBio}
+          placeholder={t('چند جمله دربارهٔ سلیقهٔ موسیقی‌ات…', 'A few words about your music taste…')}
+          multiline
+          maxLength={300}
         />
         <Field label={t('ایمیل', 'Email')} value={me.email ?? '—'} editable={false} ltr />
         <View style={{ gap: 5 }}>
@@ -1122,3 +1200,299 @@ export function NotificationsPanel({
   );
 }
 
+
+/* ────────────────────────────── Pro dashboard ────────────────────────────── */
+
+interface ProStats {
+  windowDays: number;
+  plays: number;
+  minutes: number;
+  uniqueTracks: number;
+  uniqueArtists: number;
+  topArtists: Array<{ name: string; plays: number; minutes: number }>;
+  topTracks: Array<{ id: string; title: string; artistName: string; plays: number }>;
+  byHour: number[];
+  byDay: Array<{ date: string; plays: number }>;
+}
+
+interface ProSummary {
+  streakDays: number;
+  totalPlays: number;
+  likesCount: number;
+  playlistsCount: number;
+  followsCount: number;
+}
+
+function formatHourRange(hour: number, fa: boolean): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const range = `${pad(hour)}:00–${pad((hour + 1) % 24)}:00`;
+  if (!fa) return range;
+  const digits = '۰۱۲۳۴۵۶۷۸۹';
+  return range.replace(/[0-9]/g, (d) => digits[Number(d)] ?? d);
+}
+
+/**
+ * Professional dashboard: profile completeness plus the listener's real
+ * analytics from /api/v1/me/stats and /api/v1/me/dashboard.
+ */
+export function ProDashboardPanel({
+  token,
+  me,
+  onBack,
+  onOpenAccount,
+}: {
+  token: string;
+  me: Me;
+  onBack: () => void;
+  onOpenAccount: () => void;
+}) {
+  const { theme } = useAppTheme();
+  const { lang, alignStart, rowDir, num } = useAppLang();
+  const fa = lang === 'fa';
+  const t = useCallback((a: string, b: string) => (fa ? a : b), [fa]);
+  const [stats, setStats] = useState<ProStats | null>(null);
+  const [summary, setSummary] = useState<ProSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    const headers = { ...authHeader(token) };
+    void Promise.all([
+      fetch(apiUrl('/api/v1/me/stats?days=30'), { headers })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(apiUrl('/api/v1/me/dashboard'), { headers })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ])
+      .then(([statsData, summaryData]: [
+        Partial<ProStats> | null,
+        Partial<ProSummary> | null,
+      ]) => {
+        if (!active) return;
+        if (statsData && typeof statsData.plays === 'number') {
+          setStats({
+            windowDays: typeof statsData.windowDays === 'number' ? statsData.windowDays : 30,
+            plays: statsData.plays,
+            minutes: typeof statsData.minutes === 'number' ? statsData.minutes : 0,
+            uniqueTracks: typeof statsData.uniqueTracks === 'number' ? statsData.uniqueTracks : 0,
+            uniqueArtists: typeof statsData.uniqueArtists === 'number' ? statsData.uniqueArtists : 0,
+            topArtists: Array.isArray(statsData.topArtists) ? statsData.topArtists : [],
+            topTracks: Array.isArray(statsData.topTracks) ? statsData.topTracks : [],
+            byHour: Array.isArray(statsData.byHour) ? statsData.byHour : [],
+            byDay: Array.isArray(statsData.byDay) ? statsData.byDay : [],
+          });
+        }
+        if (summaryData && typeof summaryData.totalPlays === 'number') {
+          setSummary({
+            streakDays: boundingInt(summaryData.streakDays),
+            totalPlays: summaryData.totalPlays,
+            likesCount: boundingInt(summaryData.likesCount),
+            playlistsCount: boundingInt(summaryData.playlistsCount),
+            followsCount: boundingInt(summaryData.followsCount),
+          });
+        }
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [token]);
+
+  const checklist = useMemo(() => [
+    { ok: Boolean(me.displayName), label: t('نام نمایشی', 'Display name') },
+    { ok: Boolean(me.username), label: t('نام کاربری', 'Username') },
+    { ok: Boolean(me.avatarUrl), label: t('عکس پروفایل', 'Profile photo') },
+    { ok: Boolean(me.birthDate), label: t('تاریخ تولد', 'Birth date') },
+    { ok: Boolean(me.bio), label: t('بیوگرافی', 'Bio') },
+    { ok: Boolean(me.phone && me.phoneVerifiedAt), label: t('تأیید شماره موبایل', 'Verified phone') },
+    { ok: Boolean(me.totpEnabled), label: t('ورود دومرحله‌ای', 'Two-factor login') },
+  ], [me.displayName, me.username, me.avatarUrl, me.birthDate, me.bio, me.phone, me.phoneVerifiedAt, me.totpEnabled, t]);
+
+  const doneCount = checklist.filter((item) => item.ok).length;
+  const percent = Math.round((doneCount / checklist.length) * 100);
+  const peakHour = stats && stats.byHour.length > 0
+    ? stats.byHour.reduce((best, value, hour, all) => (value > all[best]! ? hour : best), 0)
+    : null;
+  const peakPlays = stats && peakHour !== null ? stats.byHour[peakHour] ?? 0 : 0;
+  const maxArtistPlays = stats && stats.topArtists.length > 0
+    ? Math.max(1, ...stats.topArtists.map((a) => a.plays))
+    : 1;
+
+  const card = { backgroundColor: theme.card, borderColor: theme.border, borderWidth: 1, borderRadius: 16, padding: 13, gap: 9 } as const;
+
+  return (
+    <PanelScroll>
+      <ScreenHead
+        title={t('داشبورد حرفه‌ای', 'Pro dashboard')}
+        sub={t('تکمیل پروفایل و آمار شنیدن تو', 'Profile completion and your listening stats')}
+        onBack={onBack}
+      />
+
+      <View style={card}>
+        <View style={{ flexDirection: rowDir, alignItems: 'center', justifyContent: 'space-between' }}>
+          <Text style={{ fontFamily: FONT.bold, fontSize: 13.5, color: theme.fg, textAlign: alignStart }}>
+            {t('تکمیل پروفایل', 'Profile completion')}
+          </Text>
+          <Text style={{ fontFamily: FONT.black, fontSize: 13.5, color: theme.accentText }}>
+            {num(percent)}٪
+          </Text>
+        </View>
+        <View style={{ height: 8, borderRadius: 999, backgroundColor: theme.surfaceElevated, overflow: 'hidden' }}>
+          <View style={{ width: `${Math.max(4, percent)}%`, height: '100%', backgroundColor: theme.accent, borderRadius: 999 }} />
+        </View>
+        <View style={{ gap: 6 }}>
+          {checklist.map((item) => (
+            <View key={item.label} style={{ flexDirection: rowDir, alignItems: 'center', gap: 7 }}>
+              <Ionicons
+                name={item.ok ? 'checkmark-circle' : 'ellipse-outline'}
+                size={15}
+                color={item.ok ? theme.accentText : theme.muted}
+              />
+              <Text style={{ fontFamily: FONT.regular, fontSize: 11.5, color: item.ok ? theme.fg : theme.muted, textAlign: alignStart }}>
+                {item.label}
+              </Text>
+            </View>
+          ))}
+        </View>
+        {percent < 100 ? (
+          <ActionBtn
+            variant="ghost"
+            icon="create-outline"
+            label={t('تکمیل در حساب کاربری', 'Complete in account')}
+            onPress={onOpenAccount}
+            style={{ alignSelf: 'flex-start' }}
+          />
+        ) : null}
+      </View>
+
+      {loading ? (
+        <View style={card}>
+          <Skeleton height={14} width="40%" />
+          <Skeleton height={58} width="100%" radius={12} />
+          <Skeleton height={14} width="55%" />
+          <Skeleton height={90} width="100%" radius={12} />
+        </View>
+      ) : (
+        <>
+          <View style={{ flexDirection: rowDir, flexWrap: 'wrap', gap: 7 }}>
+            {[
+              { label: t('پخش ۳۰ روز', 'Plays · 30d'), value: num(stats?.plays ?? 0) },
+              { label: t('دقیقه شنیدن', 'Minutes listened'), value: num(stats?.minutes ?? 0) },
+              { label: t('قطعهٔ یکتا', 'Unique tracks'), value: num(stats?.uniqueTracks ?? 0) },
+              { label: t('هنرمند یکتا', 'Unique artists'), value: num(stats?.uniqueArtists ?? 0) },
+              { label: t('روز همراه', 'Day streak'), value: num(summary?.streakDays ?? 0) },
+              { label: t('پسندیده', 'Liked'), value: num(summary?.likesCount ?? 0) },
+              { label: t('پلی‌لیست', 'Playlists'), value: num(summary?.playlistsCount ?? 0) },
+              { label: t('هنرمند دنبال‌شده', 'Following'), value: num(summary?.followsCount ?? 0) },
+            ].map((item) => (
+              <View
+                key={item.label}
+                style={{
+                  flexGrow: 1,
+                  flexBasis: '22%',
+                  minWidth: 78,
+                  padding: 10,
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                  backgroundColor: theme.card,
+                  gap: 2,
+                }}
+              >
+                <Text style={{ fontFamily: FONT.black, fontSize: 16, color: theme.fg, textAlign: alignStart }}>
+                  {item.value}
+                </Text>
+                <Text numberOfLines={2} style={{ fontFamily: FONT.regular, fontSize: 9.5, color: theme.muted, textAlign: alignStart }}>
+                  {item.label}
+                </Text>
+              </View>
+            ))}
+          </View>
+
+          {peakHour !== null && peakPlays > 0 ? (
+            <View style={[card, { flexDirection: rowDir, alignItems: 'center', gap: 9 }]}>
+              <Ionicons name="time-outline" size={18} color={theme.accentText} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ fontFamily: FONT.bold, fontSize: 12, color: theme.fg, textAlign: alignStart }}>
+                  {t('ساعت اوج گوش دادن', 'Peak listening hour')}
+                </Text>
+                <Text style={{ fontFamily: FONT.regular, fontSize: 10.5, color: theme.muted, textAlign: alignStart }}>
+                  {t('بین', 'Between')} {formatHourRange(peakHour, fa)} · {num(peakPlays)} {t('پخش در ۳۰ روز گذشته', 'plays in the last 30 days')}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {stats && stats.topArtists.length > 0 ? (
+            <View style={card}>
+              <Text style={{ fontFamily: FONT.bold, fontSize: 13, color: theme.fg, textAlign: alignStart }}>
+                {t('هنرمندان محبوب ۳۰ روز گذشته', 'Top artists · last 30 days')}
+              </Text>
+              {stats.topArtists.slice(0, 5).map((artist) => (
+                <View key={artist.name} style={{ gap: 4 }}>
+                  <View style={{ flexDirection: rowDir, justifyContent: 'space-between', gap: 8 }}>
+                    <Text numberOfLines={1} style={{ flex: 1, fontFamily: FONT.semi, fontSize: 11.5, color: theme.fg, textAlign: alignStart }}>
+                      {normalizePersian(artist.name)}
+                    </Text>
+                    <Text style={{ fontFamily: FONT.bold, fontSize: 10.5, color: theme.muted }}>
+                      {num(artist.plays)} {t('پخش', 'plays')}
+                    </Text>
+                  </View>
+                  <View style={{ height: 6, borderRadius: 999, backgroundColor: theme.surfaceElevated, overflow: 'hidden' }}>
+                    <View
+                      style={{
+                        width: `${Math.max(6, Math.round((artist.plays / maxArtistPlays) * 100))}%`,
+                        height: '100%',
+                        backgroundColor: theme.accent,
+                        borderRadius: 999,
+                      }}
+                    />
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {stats && stats.topTracks.length > 0 ? (
+            <View style={card}>
+              <Text style={{ fontFamily: FONT.bold, fontSize: 13, color: theme.fg, textAlign: alignStart }}>
+                {t('قطعه‌های پرتکرار', 'Most played tracks')}
+              </Text>
+              {stats.topTracks.slice(0, 5).map((track, index) => (
+                <View key={track.id} style={{ flexDirection: rowDir, alignItems: 'center', gap: 8 }}>
+                  <Text style={{ fontFamily: FONT.black, fontSize: 11, color: theme.accentText, width: 16 }}>
+                    {num(index + 1)}
+                  </Text>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.semi, fontSize: 11.5, color: theme.fg, textAlign: alignStart }}>
+                      {normalizePersian(track.title)}
+                    </Text>
+                    <Text numberOfLines={1} style={{ fontFamily: FONT.regular, fontSize: 10, color: theme.muted, textAlign: alignStart }}>
+                      {normalizePersian(track.artistName)}
+                    </Text>
+                  </View>
+                  <Text style={{ fontFamily: FONT.bold, fontSize: 10.5, color: theme.muted }}>
+                    {num(track.plays)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {stats && stats.plays === 0 ? (
+            <View style={[card, { alignItems: 'center', paddingVertical: 20 }]}>
+              <Ionicons name="stats-chart-outline" size={26} color={theme.muted} />
+              <Text style={{ fontFamily: FONT.regular, fontSize: 11.5, color: theme.muted, textAlign: 'center', lineHeight: 19 }}>
+                {t('هنوز آماری برای ۳۰ روز گذشته نیست؛ چند آهنگ بشنو تا داشبورد پر شود.', 'No stats for the last 30 days yet; listen to a few tracks to fill the dashboard.')}
+              </Text>
+            </View>
+          ) : null}
+        </>
+      )}
+    </PanelScroll>
+  );
+}
+
+function boundingInt(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}

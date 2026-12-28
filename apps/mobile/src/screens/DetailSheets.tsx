@@ -8,6 +8,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  FlatList,
   Modal,
   Pressable,
   ScrollView,
@@ -349,6 +350,7 @@ export function DetailSheetModal({
           textAlign: alignStart,
         },
         trackCard: { paddingHorizontal: 12, paddingVertical: 5 },
+        trackItem: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 10 },
         trackRow: {
           flexDirection: 'row',
           alignItems: 'center',
@@ -387,7 +389,62 @@ export function DetailSheetModal({
   return (
     <Modal visible={Boolean(target)} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
       <View style={[styles.root, directionStyle(isRTL)]}>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <FlatList
+          style={{ flex: 1 }}
+          contentContainerStyle={styles.body}
+          data={loading ? [] : list}
+          keyExtractor={(item, idx) => `${item.id}-${idx}`}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          removeClippedSubviews
+          renderItem={({ item, index: idx }) => {
+            const active = item.id === currentTrackId;
+            return (
+              <Pressable
+                onPress={() => onPlayTrack(item, list)}
+                style={({ pressed }) => [
+                  styles.trackRow,
+                  styles.trackItem,
+                  { backgroundColor: theme.card, borderColor: theme.border },
+                  active && { backgroundColor: theme.accentSoft, borderColor: theme.accent },
+                  pressed && !active && { backgroundColor: theme.surfaceElevated },
+                ]}
+              >
+                {active ? (
+                  <View style={{ width: 22, alignItems: 'center' }}>
+                    <Ionicons name="volume-medium" size={14} color={theme.accentText} />
+                  </View>
+                ) : (
+                  <Text style={styles.trackNum}>{num(idx + 1)}</Text>
+                )}
+                <CoverArt uri={absoluteUrl(item.coverUrl)} size={40} radius={8} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={[styles.trackTitle, active && { color: theme.accentText }]}>
+                    {normalizePersian(item.title)}
+                  </Text>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {splitCreditLine(item.artistName).map((name, creditIndex, all) => (
+                      <React.Fragment key={`${item.id}-credit-${creditIndex}`}>
+                        <Pressable hitSlop={8} onPress={() => onOpenTarget({ kind: 'artist', artistName: name })}>
+                          <Text numberOfLines={1} style={styles.trackSub}>
+                            {normalizePersian(name)}
+                          </Text>
+                        </Pressable>
+                        {creditIndex < all.length - 1 ? (
+                          <Text style={styles.trackSub}>{m.creditSeparator}</Text>
+                        ) : null}
+                      </React.Fragment>
+                    ))}
+                  </View>
+                </View>
+                <Text style={styles.trackDur}>{clock(item.duration, fa)}</Text>
+              </Pressable>
+            );
+          }}
+          ListHeaderComponent={
+            <>
           <ScreenHead
             title={kindLabel}
             onBack={onClose}
@@ -571,54 +628,11 @@ export function DetailSheetModal({
               <Ionicons name="disc-outline" size={30} color={theme.muted} />
               <Text style={styles.emptyText}>{m.noTracksFound}</Text>
             </View>
-          ) : (
-            <CardBox padded={false} style={styles.trackCard}>
-              {list.map((item, idx) => {
-                const active = item.id === currentTrackId;
-                return (
-                  <Pressable
-                    key={`${item.id}-${idx}`}
-                    onPress={() => onPlayTrack(item, list)}
-                    style={({ pressed }) => [
-                      styles.trackRow,
-                      active && { backgroundColor: theme.accentSoft },
-                      pressed && !active && { backgroundColor: theme.surfaceElevated },
-                    ]}
-                  >
-                    {active ? (
-                      <View style={{ width: 22, alignItems: 'center' }}>
-                        <Ionicons name="volume-medium" size={14} color={theme.accentText} />
-                      </View>
-                    ) : (
-                      <Text style={styles.trackNum}>{num(idx + 1)}</Text>
-                    )}
-                    <CoverArt uri={absoluteUrl(item.coverUrl)} size={40} radius={8} />
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text numberOfLines={1} style={[styles.trackTitle, active && { color: theme.accentText }]}>
-                        {normalizePersian(item.title)}
-                      </Text>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
-                        {splitCreditLine(item.artistName).map((name, creditIndex, all) => (
-                          <React.Fragment key={`${item.id}-credit-${creditIndex}`}>
-                            <Pressable hitSlop={8} onPress={() => onOpenTarget({ kind: 'artist', artistName: name })}>
-                              <Text numberOfLines={1} style={styles.trackSub}>
-                                {normalizePersian(name)}
-                              </Text>
-                            </Pressable>
-                            {creditIndex < all.length - 1 ? (
-                              <Text style={styles.trackSub}>{m.creditSeparator}</Text>
-                            ) : null}
-                          </React.Fragment>
-                        ))}
-                      </View>
-                    </View>
-                    <Text style={styles.trackDur}>{clock(item.duration, fa)}</Text>
-                  </Pressable>
-                );
-              })}
-            </CardBox>
-          )}
-
+          ) : null}
+            </>
+          }
+          ListFooterComponent={
+            <>
           {/* Similar artists */}
           {similarArtists.length > 0 ? (
             <View style={{ gap: 6 }}>
@@ -641,7 +655,9 @@ export function DetailSheetModal({
               </ScrollView>
             </View>
           ) : null}
-        </ScrollView>
+            </>
+          }
+        />
       </View>
     </Modal>
   );

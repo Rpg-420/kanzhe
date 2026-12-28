@@ -360,6 +360,7 @@ export async function registerRoutes(app: FastifyInstance) {
       select: {
         username: true, phone: true, phoneVerifiedAt: true, googleId: true,
         githubId: true, telegramId: true, showActivity: true, createdAt: true,
+        avatarUrl: true, birthDate: true, bio: true,
       },
     });
     if (!row) return reply.code(401).send({ error: 'unauthenticated' });
@@ -374,6 +375,9 @@ export async function registerRoutes(app: FastifyInstance) {
         telegramLinked: Boolean(row.telegramId),
         showActivity: row.showActivity,
         createdAt: row.createdAt.toISOString(),
+        avatarUrl: row.avatarUrl,
+        birthDate: row.birthDate,
+        bio: row.bio,
       },
     };
   });
@@ -383,8 +387,14 @@ export async function registerRoutes(app: FastifyInstance) {
     const principal = await userFromRequest(req);
     if (!principal) return reply.code(401).send({ error: 'unauthenticated' });
     if (!hasPersonalWrite(principal)) return reply.code(403).send({ error: 'personal:write scope required for API keys' });
-    const body = (req.body ?? {}) as { displayName?: unknown; username?: unknown; showActivity?: unknown };
-    const data: { displayName?: string; username?: string; showActivity?: boolean } = {};
+    const body = (req.body ?? {}) as {
+      displayName?: unknown; username?: unknown; showActivity?: unknown;
+      avatarUrl?: unknown; birthDate?: unknown; bio?: unknown;
+    };
+    const data: {
+      displayName?: string; username?: string; showActivity?: boolean;
+      avatarUrl?: string | null; birthDate?: string | null; bio?: string | null;
+    } = {};
     if (body.displayName !== undefined) {
       if (typeof body.displayName !== 'string') return reply.code(400).send({ error: 'نام نمایشی معتبر نیست.' });
       const name = body.displayName.trim().replace(/\s+/g, ' ');
@@ -405,6 +415,58 @@ export async function registerRoutes(app: FastifyInstance) {
       if (typeof body.showActivity !== 'boolean') return reply.code(400).send({ error: 'مقدار نمایش فعالیت معتبر نیست.' });
       data.showActivity = body.showActivity;
     }
+    if (body.avatarUrl !== undefined) {
+      if (body.avatarUrl === null || body.avatarUrl === '') {
+        data.avatarUrl = null;
+      } else if (typeof body.avatarUrl === 'string') {
+        const raw = body.avatarUrl.trim();
+        if (raw.length === 0) {
+          data.avatarUrl = null;
+        } else {
+          let parsed: URL | null = null;
+          try { parsed = new URL(raw); } catch { parsed = null; }
+          if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || raw.length > 2000) {
+            return reply.code(400).send({ error: 'نشانی تصویر پروفایل معتبر نیست.' });
+          }
+          data.avatarUrl = raw;
+        }
+      } else {
+        return reply.code(400).send({ error: 'نشانی تصویر پروفایل معتبر نیست.' });
+      }
+    }
+    if (body.birthDate !== undefined) {
+      if (body.birthDate === null || body.birthDate === '') {
+        data.birthDate = null;
+      } else if (typeof body.birthDate === 'string') {
+        const raw = body.birthDate.trim();
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+        if (!match) return reply.code(400).send({ error: 'تاریخ تولد معتبر نیست.' });
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const day = Number(match[3]);
+        const probe = new Date(Date.UTC(year, month - 1, day));
+        const valid = probe.getUTCFullYear() === year && probe.getUTCMonth() === month - 1 && probe.getUTCDate() === day;
+        const now = new Date();
+        const todayIso = now.toISOString().slice(0, 10);
+        if (!valid || year < 1900 || raw > todayIso) {
+          return reply.code(400).send({ error: 'تاریخ تولد معتبر نیست.' });
+        }
+        data.birthDate = raw;
+      } else {
+        return reply.code(400).send({ error: 'تاریخ تولد معتبر نیست.' });
+      }
+    }
+    if (body.bio !== undefined) {
+      if (body.bio === null || body.bio === '') {
+        data.bio = null;
+      } else if (typeof body.bio === 'string') {
+        const bio = body.bio.trim();
+        if (bio.length > 300) return reply.code(400).send({ error: 'بیوگرافی حداکثر ۳۰۰ نویسه است.' });
+        data.bio = bio.length > 0 ? bio : null;
+      } else {
+        return reply.code(400).send({ error: 'بیوگرافی معتبر نیست.' });
+      }
+    }
     if (Object.keys(data).length === 0) return reply.code(400).send({ error: 'هیچ تغییری ارسال نشده است.' });
     try {
       const updated = await prisma.user.update({
@@ -414,6 +476,7 @@ export async function registerRoutes(app: FastifyInstance) {
           id: true, email: true, displayName: true, role: true, username: true, phone: true,
           phoneVerifiedAt: true, googleId: true, githubId: true, telegramId: true,
           showActivity: true, totpEnabled: true, createdAt: true,
+          avatarUrl: true, birthDate: true, bio: true,
         },
       });
       await auditFromReq(req, 'user.profile.update', { type: 'user', id: principal.id }, undefined, undefined, {
@@ -435,6 +498,9 @@ export async function registerRoutes(app: FastifyInstance) {
           showActivity: updated.showActivity,
           totpEnabled: updated.totpEnabled,
           createdAt: updated.createdAt.toISOString(),
+          avatarUrl: updated.avatarUrl,
+          birthDate: updated.birthDate,
+          bio: updated.bio,
         },
       };
     } catch (err) {

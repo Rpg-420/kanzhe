@@ -68,7 +68,7 @@ export function RecapModal({
         `• ${m.topArtist}: ${text(stats.topArtist)}\n` +
         `• ${m.topGenre}: ${text(stats.topGenre)}\n` +
         `• ${m.likedStat}: ${num(stats.likedCount)}\n` +
-        `• ${m.playlistStat}: ${num(playlistCount)}`;
+        `• ${m.playlistStat}: ${num(playlistCount)}\n\nhttps://kanzhe.ir`;
     await Share.share({ message: msg }).catch(() => {});
   }
 

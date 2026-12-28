@@ -295,6 +295,83 @@ export async function fetchGithubIdentity(
   }
 }
 
+// ── Google profile enrichment ─────────────────────────────────────────────
+
+/**
+ * Public profile + birth date. Google's basic profile has no birthday; the
+ * People API exposes it only with the (sensitive) birthDay scope, and the
+ * birthday may be hidden or yearless. Every failure is non-fatal: sign-in must
+ * keep working when the scope is denied or the API is disabled.
+ */
+export const GOOGLE_OAUTH_SCOPE =
+  'openid email profile https://www.googleapis.com/auth/user.birthDay.read';
+/** Basic sign-in scope; set GOOGLE_OAUTH_BIRTHDAY_SCOPE=0 to skip the birthday scope. */
+export const GOOGLE_BASIC_SCOPE = 'openid email profile';
+function googleScope(): string {
+  return process.env.GOOGLE_OAUTH_BIRTHDAY_SCOPE === '0' ? GOOGLE_BASIC_SCOPE : GOOGLE_OAUTH_SCOPE;
+}
+
+/** Sanitize Google's profile photo URL; only https URLs are kept. */
+export function googleAvatarUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value || value.length > 2000) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+interface GoogleBirthdayDate {
+  year?: unknown;
+  month?: unknown;
+  day?: unknown;
+}
+
+/**
+ * Pick the first complete birthday (year/month/day) from a People API
+ * `birthdays` list and return it as ISO `YYYY-MM-DD`. Yearless birthdays are
+ * skipped: a date without a year cannot be shown or used meaningfully.
+ */
+export function parseGoogleBirthday(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const list = (payload as { birthdays?: unknown }).birthdays;
+  if (!Array.isArray(list)) return null;
+  const now = new Date();
+  const todayIso = now.toISOString().slice(0, 10);
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const date = (entry as { date?: GoogleBirthdayDate }).date;
+    if (!date || typeof date !== 'object') continue;
+    const year = Number(date.year);
+    const month = Number(date.month);
+    const day = Number(date.day);
+    if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) continue;
+    if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) continue;
+    const probe = new Date(Date.UTC(year, month - 1, day));
+    if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) continue;
+    const iso = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    if (iso > todayIso) continue;
+    return iso;
+  }
+  return null;
+}
+
+/** Read the birthday through the People API. Never throws; null on any failure. */
+export async function fetchGoogleBirthday(accessToken: string): Promise<string | null> {
+  try {
+    const res = await undiciFetch('https://people.googleapis.com/v1/people/me?personFields=birthdays', {
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return null;
+    return parseGoogleBirthday(await res.json());
+  } catch {
+    return null;
+  }
+}
+
 // ── routes ─────────────────────────────────────────────────────────────────
 
 const CLIENT_SCHEME_RE = /^(?:kanzhe|kanzhe):\/\/[a-z0-9._-]+$/i;
@@ -782,7 +859,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       client_id: s.googleClientId,
       redirect_uri: redirectUri,
       response_type: 'code',
-      scope: 'openid email profile',
+      scope: googleScope(),
       state,
       access_type: 'online',
       prompt: 'select_account',
@@ -839,7 +916,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       client_id: s.googleClientId,
       redirect_uri: redirectUri,
       response_type: 'code',
-      scope: 'openid email profile',
+      scope: googleScope(),
       state,
       access_type: 'online',
       prompt: 'select_account',
@@ -884,11 +961,17 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       headers: { authorization: `Bearer ${tokenJson.access_token}` },
     });
     if (!userRes.ok) return reply.code(502).send({ error: 'دریافت پروفایل گوگل ناموفق بود.' });
-    const profile = (await userRes.json()) as { id?: string; email?: string; name?: string; verified_email?: boolean };
+    const profile = (await userRes.json()) as {
+      id?: string; email?: string; name?: string; picture?: string; verified_email?: boolean;
+    };
     if (!profile.email || !profile.id) return reply.code(400).send({ error: 'ایمیل گوگل در دسترس نیست.' });
     if (profile.verified_email !== true) {
       return reply.code(400).send({ error: 'ایمیل حساب گوگل تأیید شده نیست.' });
     }
+    // Public profile photo (always present with the `profile` scope) and, when
+    // the listener granted the birthDay scope, the birthday from the People API.
+    const googleAvatar = googleAvatarUrl(profile.picture);
+    const googleBirthDate = await fetchGoogleBirthday(tokenJson.access_token);
 
     const email = profile.email.toLowerCase();
     // Linking flow: a signed-in user proved ownership of this Google account in
@@ -897,7 +980,7 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     if (verified.payload.link) {
       const target = await prisma.user.findUnique({
         where: { id: verified.payload.link },
-        select: { id: true, email: true, googleId: true },
+        select: { id: true, email: true, googleId: true, avatarUrl: true, birthDate: true },
       });
       if (!target) return reply.code(404).send({ error: 'حساب کاربری برای اتصال پیدا نشد.' });
       if (target.googleId && target.googleId !== profile.id) {
@@ -907,8 +990,12 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
       if (owner && owner.id !== target.id) {
         return reply.code(409).send({ error: 'این حساب گوگل به حساب دیگری وصل است.' });
       }
-      if (target.googleId !== profile.id) {
-        await prisma.user.update({ where: { id: target.id }, data: { googleId: profile.id } });
+      const linkData: { googleId?: string; avatarUrl?: string; birthDate?: string } = {};
+      if (target.googleId !== profile.id) linkData.googleId = profile.id;
+      if (!target.avatarUrl && googleAvatar) linkData.avatarUrl = googleAvatar;
+      if (!target.birthDate && googleBirthDate) linkData.birthDate = googleBirthDate;
+      if (Object.keys(linkData).length > 0) {
+        await prisma.user.update({ where: { id: target.id }, data: linkData });
       }
       await auditFromReq(req, 'user.oauth_link', { type: 'user', id: target.id }, undefined, undefined, { provider: 'google' });
       const back = safeClientRedirect(verified.payload.redirect) ?? '/profile?tab=account&oauth=google&linked=1';
@@ -921,12 +1008,18 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     // attacker's account (pre-hijack). Linking by email is therefore refused.
     let user = await prisma.user.findFirst({
       where: { googleId: profile.id },
-      select: { id: true, email: true, username: true, displayName: true, role: true, googleId: true },
+      select: {
+        id: true, email: true, username: true, displayName: true, role: true, googleId: true,
+        avatarUrl: true, birthDate: true, bio: true,
+      },
     });
     if (!user) {
       const byEmail = await prisma.user.findUnique({
         where: { email },
-        select: { id: true, googleId: true, email: true, username: true, displayName: true, role: true },
+        select: {
+          id: true, googleId: true, email: true, username: true, displayName: true, role: true,
+          avatarUrl: true, birthDate: true, bio: true,
+        },
       });
       if (byEmail && !byEmail.googleId) {
         return reply.code(409).send({
@@ -953,16 +1046,24 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
             username: candidateUsername,
             googleId: profile.id,
             displayName: (profile.name ?? baseUsername).slice(0, 80),
+            ...(googleAvatar ? { avatarUrl: googleAvatar } : {}),
+            ...(googleBirthDate ? { birthDate: googleBirthDate } : {}),
             passwordHash: await hashPassword(randomUnusablePassword()),
             role: 'user',
           },
-          select: { id: true, email: true, username: true, displayName: true, role: true, googleId: true },
+          select: {
+            id: true, email: true, username: true, displayName: true, role: true, googleId: true,
+            avatarUrl: true, birthDate: true, bio: true,
+          },
         });
       } catch (err) {
         if ((err as { code?: string }).code !== 'P2002') throw err;
         user = await prisma.user.findFirst({
           where: { googleId: profile.id },
-          select: { id: true, email: true, username: true, displayName: true, role: true, googleId: true },
+          select: {
+            id: true, email: true, username: true, displayName: true, role: true, googleId: true,
+            avatarUrl: true, birthDate: true, bio: true,
+          },
         });
         if (!user) throw err;
       }
@@ -973,6 +1074,15 @@ export async function registerOAuthRoutes(app: FastifyInstance) {
     }
 
     if (!user) return reply.code(500).send({ error: 'ورود گوگل ناتمام ماند.' });
+    // Refresh empty profile fields from Google on sign-in; never overwrite a
+    // value the listener already set (custom avatar, manually entered birthday).
+    const fill: { avatarUrl?: string; birthDate?: string } = {};
+    if (!user.avatarUrl && googleAvatar) fill.avatarUrl = googleAvatar;
+    if (!user.birthDate && googleBirthDate) fill.birthDate = googleBirthDate;
+    if (Object.keys(fill).length > 0) {
+      await prisma.user.update({ where: { id: user.id }, data: fill }).catch(() => undefined);
+      user = { ...user, ...fill };
+    }
     const redirect = verified.payload.redirect ?? safeClientRedirect((req.query as { redirect?: unknown })?.redirect);
     const challenge = await factorChallenge(user.id, redirect, verified.payload.challenge);
     if (challenge) return reply.redirect(challenge, 302);

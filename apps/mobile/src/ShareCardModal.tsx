@@ -6,7 +6,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
-  Share,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -21,7 +20,15 @@ import { directionStyle, useAppLang } from './i18n';
 import { normalizePersian } from './persian';
 import { COLOR_PALETTES, useAppTheme, type Theme } from './theme';
 import { FONT } from './ui/tokens';
-import { ActionBtn } from './ui/proto';
+import {
+  copyText,
+  openShareTarget,
+  shareTrack,
+  telegramShareUrl,
+  trackShareMessage,
+  trackWebUrl,
+  whatsappShareUrl,
+} from './share';
 
 const CARD_THEME_LABELS = ['زمردی', 'غروب', 'نیلی', 'طلایی'] as const;
 
@@ -60,10 +67,31 @@ export function ShareCardModal({
   const artHeight = Math.round(artSize * 0.82);
   const brand = fa ? 'رادیو کانژه' : 'Kanzhe Radio';
 
+  const [copied, setCopied] = useState(false);
+
+  function shareMessage(): string {
+    return trackShareMessage(track, { lyric: lyricLine, fa });
+  }
+
   async function handleShare() {
-    const quote = lyricLine ? `\n«${normalizePersian(lyricLine)}»\n` : '\n';
-    const message = `${normalizePersian(track.title)} — ${normalizePersian(track.artistName)}${quote}در ${brand} بشنو:\nkanzhe://track/${track.id}`;
-    await Share.share({ message }).catch(() => {});
+    await shareTrack(track, { lyric: lyricLine, fa });
+  }
+
+  async function handleCopy() {
+    const ok = await copyText(trackWebUrl(track));
+    if (!ok) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  }
+
+  async function handleWhatsApp() {
+    const ok = await openShareTarget(whatsappShareUrl(shareMessage()));
+    if (!ok) await handleShare();
+  }
+
+  async function handleTelegram() {
+    const ok = await openShareTarget(telegramShareUrl(trackWebUrl(track), shareMessage()));
+    if (!ok) await handleShare();
   }
 
   return (
@@ -128,13 +156,47 @@ export function ShareCardModal({
             })}
           </View>
 
-          <ActionBtn
-            variant="accent"
-            block
-            icon="share-social-outline"
-            label={fa ? 'اشتراک‌گذاری لینک و متن' : 'Share track & lyric'}
+          <Pressable
             onPress={() => void handleShare()}
-          />
+            accessibilityRole="button"
+            accessibilityLabel={fa ? 'اشتراک‌گذاری لینک و متن' : 'Share track & lyric'}
+            style={({ pressed }) => [styles.primaryBtn, pressed && { opacity: 0.88 }]}
+          >
+            <Ionicons name="share-social-outline" size={18} color={theme.bg} />
+            <Text style={styles.primaryBtnText}>{fa ? 'اشتراک‌گذاری لینک و متن' : 'Share track & lyric'}</Text>
+          </Pressable>
+
+          <View style={styles.shareRow}>
+            <Pressable
+              onPress={() => void handleCopy()}
+              accessibilityRole="button"
+              accessibilityLabel={copied ? m.linkCopied : m.copyLink}
+              style={({ pressed }) => [styles.shareChip, copied && { borderColor: theme.accent }, pressed && { opacity: 0.85 }]}
+            >
+              <Ionicons name={copied ? 'checkmark-outline' : 'link-outline'} size={17} color={copied ? theme.accentText : theme.fg} />
+              <Text style={[styles.shareChipText, copied && { color: theme.accentText }]} numberOfLines={1}>
+                {copied ? m.linkCopied : m.copyLink}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handleWhatsApp()}
+              accessibilityRole="button"
+              accessibilityLabel={m.shareViaWhatsApp}
+              style={({ pressed }) => [styles.shareChip, pressed && { opacity: 0.85 }]}
+            >
+              <Ionicons name="logo-whatsapp" size={17} color={theme.fg} />
+              <Text style={styles.shareChipText} numberOfLines={1}>{m.shareViaWhatsApp}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handleTelegram()}
+              accessibilityRole="button"
+              accessibilityLabel={m.shareViaTelegram}
+              style={({ pressed }) => [styles.shareChip, pressed && { opacity: 0.85 }]}
+            >
+              <Ionicons name="paper-plane-outline" size={17} color={theme.fg} />
+              <Text style={styles.shareChipText} numberOfLines={1}>{m.shareViaTelegram}</Text>
+            </Pressable>
+          </View>
         </View>
       </View>
     </Modal>
@@ -187,6 +249,32 @@ const createStyles = (theme: Theme, alignStart: 'left' | 'right') => StyleSheet.
     borderStyle: 'dashed',
     borderTopColor: theme.border,
   },
+  primaryBtn: {
+    minHeight: 46,
+    borderRadius: 999,
+    backgroundColor: theme.accent,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  primaryBtnText: { color: theme.bg, fontSize: 13, fontFamily: FONT.bold },
+  shareRow: { flexDirection: 'row', gap: 8 },
+  shareChip: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: theme.border,
+    backgroundColor: theme.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+  },
+  shareChipText: { color: theme.fg, fontSize: 11, fontFamily: FONT.bold, textAlign: 'center' },
   optRow: { flexDirection: 'row', gap: 6 },
   opt: {
     flex: 1,

@@ -17,7 +17,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StatusBar,
   StyleSheet,
   Text,
@@ -55,6 +54,7 @@ import { splitCreditLine } from './credits';
 import { QueueSheetModal } from './QueueSheetModal';
 import { getAppSettings, subscribeAppSettings } from './settings-store';
 import { ShareCardModal } from './ShareCardModal';
+import { copyText, shareTrack, trackWebUrl } from './share';
 import { ambientForTrack, TOUCH_TARGET, useAppTheme, type Theme } from './theme';
 import { useReducedMotion } from './ui/reduced-motion';
 import { FONT, RADIUS, SPACE, TYPE, typeStyle } from './ui/tokens';
@@ -1199,13 +1199,26 @@ function NowPlayingModalComponent({
                           await shareDirectDownload(local.uri, title);
                           return;
                         }
-                        await Share.share({ message: `${title}\nkanzhe://track/${track.id}` }).catch(() => {});
+                        await shareTrack(track, { fa: lang === 'fa' });
                       })();
                     }}
                     style={styles.toolTile}
                   >
-                    <Ionicons name="link-outline" size={20} color={theme.accentText} />
+                    <Ionicons name="share-social-outline" size={20} color={theme.accentText} />
                     <Text style={styles.toolText}>{m.shareLink}</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setShowToolsSheet(false);
+                      void copyText(trackWebUrl(track)).then((ok) => {
+                        onAnnounce?.(ok ? m.linkCopied : m.networkErrorShort);
+                      });
+                    }}
+                    style={styles.toolTile}
+                    accessibilityLabel={m.copyLink}
+                  >
+                    <Ionicons name="link-outline" size={20} color={theme.fg} />
+                    <Text style={styles.toolText}>{m.copyLink}</Text>
                   </Pressable>
                   {canDirectDownload && (
                     <Pressable

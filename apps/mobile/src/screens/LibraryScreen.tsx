@@ -972,6 +972,10 @@ export function LibraryScreen({
       data={rows}
       keyExtractor={(item) => item.key}
       renderItem={renderItem}
+      initialNumToRender={12}
+      maxToRenderPerBatch={12}
+      windowSize={9}
+      removeClippedSubviews
       ListHeaderComponent={listHeader}
       ListEmptyComponent={listEmpty}
       ListFooterComponent={listFooter}

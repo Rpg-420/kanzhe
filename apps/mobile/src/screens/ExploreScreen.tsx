@@ -115,6 +115,9 @@ export function ExploreScreen({
   const [archiveTotal, setArchiveTotal] = useState(0);
   const [archiveLoadingMore, setArchiveLoadingMore] = useState(false);
   const [archiveSearching, setArchiveSearching] = useState(false);
+  // Rendering hundreds of rows inside one ScrollView froze low-end phones;
+  // reveal archive matches in pages while still fetching more in the background.
+  const [visibleArchive, setVisibleArchive] = useState(60);
   const [statusMsg, setStatusMsg] = useState('');
   const [importingId, setImportingId] = useState<string | null>(null);
 
@@ -292,6 +295,7 @@ export function ExploreScreen({
           if (active) {
             setArchiveResults(Array.isArray(d?.tracks) ? d.tracks : []);
             setArchiveTotal(typeof d?.total === 'number' ? d.total : 0);
+            setVisibleArchive(60);
           }
         })
         .catch(() => { if (active) setArchiveResults(null); })
@@ -314,6 +318,7 @@ export function ExploreScreen({
         return [...(prev ?? []), ...incoming.filter((t) => !seen.has(t.id))];
       });
       if (typeof d.total === 'number') setArchiveTotal(d.total);
+      setVisibleArchive((n) => n + 60);
     } catch { /* keep loaded rows */ } finally {
       setArchiveLoadingMore(false);
     }
@@ -735,7 +740,7 @@ export function ExploreScreen({
                     : m.allTracks
               }
             />
-            {displayed.slice(0, selectedGenre ? 40 : archiveResults ? displayed.length : 40).map((item) => (
+            {displayed.slice(0, selectedGenre ? 40 : archiveResults ? Math.min(displayed.length, visibleArchive) : 40).map((item) => (
               <TrackRow
                 key={item.id}
                 item={item}
@@ -747,16 +752,19 @@ export function ExploreScreen({
               />
             ))}
 
-            {!selectedGenre && archiveResults && archiveResults.length < archiveTotal ? (
+            {!selectedGenre && archiveResults && (visibleArchive < displayed.length || archiveResults.length < archiveTotal) ? (
               <ActionBtn
                 variant="ghost"
                 label={
                   archiveLoadingMore
                     ? (lang === 'fa' ? 'در حال بارگذاری…' : 'Loading…')
-                    : `${lang === 'fa' ? 'نتایج بیشتر' : 'Load more results'} (${num(archiveTotal - archiveResults.length)})`
+                    : `${lang === 'fa' ? 'نتایج بیشتر' : 'Load more results'} (${num(archiveTotal - Math.min(displayed.length, visibleArchive))})`
                 }
                 disabled={archiveLoadingMore}
-                onPress={() => void loadMoreArchiveResults()}
+                onPress={() => {
+                  if (visibleArchive < displayed.length) setVisibleArchive((n) => n + 60);
+                  else void loadMoreArchiveResults();
+                }}
                 style={{ alignSelf: 'center', marginTop: SPACE.sm }}
               />
             ) : null}

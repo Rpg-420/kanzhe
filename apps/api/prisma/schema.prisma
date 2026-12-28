@@ -20,6 +20,12 @@ model User {
   githubId             String?               @unique
   telegramId           String?               @unique
   displayName          String
+  /** Public avatar URL (filled from Google's profile photo on sign-in, editable). */
+  avatarUrl            String?
+  /** Calendar birth date in ISO `YYYY-MM-DD` (no time zone; the UI renders it Jalali). */
+  birthDate            String?
+  /** Short public bio shown on the profile. */
+  bio                  String?
   passwordHash         String
   role                 String                @default("user") // user | editor | moderator | superadmin
   /** Moderation: a banned account cannot sign in or use existing sessions. */

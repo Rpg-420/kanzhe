@@ -85,6 +85,10 @@ export function QueueSheetModal({
             data={queue}
             keyExtractor={(item, i) => `${item.id}-${i}`}
             contentContainerStyle={{ paddingBottom: 8 }}
+            initialNumToRender={12}
+            maxToRenderPerBatch={12}
+            windowSize={9}
+            removeClippedSubviews
             ListEmptyComponent={<Text style={styles.empty}>{m.emptyQueue}</Text>}
             renderItem={({ item, index }) => {
               const active = index === currentIdx;

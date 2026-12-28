@@ -8,6 +8,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.bluetooth.BluetoothA2dp
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -356,6 +358,18 @@ class KanzheMediaModule(private val reactCtx: ReactApplicationContext) :
       Bitmap.createScaledBitmap(raw, (w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1), true)
     } else {
       raw
+    }
+  }
+
+  /** Copy plain text to the system clipboard (share links). */
+  @ReactMethod
+  fun copyToClipboard(text: String, promise: Promise) {
+    try {
+      val manager = reactCtx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+      manager.setPrimaryClip(ClipData.newPlainText("Kanzhe", text))
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.reject("clipboard_failed", e)
     }
   }
 

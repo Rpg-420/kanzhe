@@ -33,6 +33,9 @@ async function readCachedMe(): Promise<Me | null> {
       id: parsed.id,
       displayName: typeof parsed.displayName === 'string' ? parsed.displayName : '',
       ...(typeof parsed.email === 'string' ? { email: parsed.email } : {}),
+      ...(typeof parsed.avatarUrl === 'string' ? { avatarUrl: parsed.avatarUrl } : {}),
+      ...(typeof parsed.birthDate === 'string' ? { birthDate: parsed.birthDate } : {}),
+      ...(typeof parsed.bio === 'string' ? { bio: parsed.bio } : {}),
     };
   } catch {
     return null;
@@ -70,6 +73,11 @@ export type Me = {
   showActivity?: boolean;
   totpEnabled?: boolean;
   createdAt?: string;
+  /** Public avatar URL (Google photo or a custom URL). */
+  avatarUrl?: string | null;
+  /** Calendar birth date as ISO `YYYY-MM-DD`; rendered Jalali in the UI. */
+  birthDate?: string | null;
+  bio?: string | null;
 };
 
 export interface AuthSessionOptions {
