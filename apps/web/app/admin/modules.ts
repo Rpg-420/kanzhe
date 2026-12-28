@@ -71,6 +71,8 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { id: 'dups', labelKey: 'adminNavDuplicates', href: '/admin/duplicates', module: 'tracks' },
       // What the catalogue is missing, with a one-click repair for each gap.
       { id: 'health', labelKey: 'adminNavHealth', href: '/admin/health', module: 'tracks' },
+      // Ops health: archive queues, worker freshness, stream-link health (API snapshot /admin/infra).
+      { id: 'infra', labelKey: 'adminNavInfra', href: '/admin/infra', module: 'tracks' },
       // Auto-playlist rules live under the same permission as the track editor:
       // the API gates the whole module with `tracks:write`.
       { id: 'rules', labelKey: 'rulePlaylistsTitle', href: '/admin/rules', module: 'tracks', write: true },

@@ -12,6 +12,7 @@ import { generateSmartCatalogPlaylists } from './playlists-auto';
 import { why } from './lib';
 import { pushMonthlyRecaps } from './recap-push';
 import { runRetentionSweep, runSearchDigest } from './maintenance';
+import { runInfraDigest } from './infra-report';
 import { postNextChannelTrack } from './channel-post';
 import { pruneOldKaraokeTakes } from './karaoke';
 
@@ -80,6 +81,7 @@ export function startScheduler(): () => void {
   const onRecapFail = makeReporter('[scheduler] monthly recap failed:');
   const onRetentionFail = makeReporter('[scheduler] retention sweep failed:');
   const onDigestFail = makeReporter('[scheduler] search digest failed:');
+  const onInfraDigestFail = makeReporter('[scheduler] infra digest failed:');
   const onLockFail = makeReporter('[scheduler] lock failed:');
   let running = false;
   /** The in-flight job sweep, so a long source run never blocks other sweeps. */
@@ -180,6 +182,13 @@ export function startScheduler(): () => void {
       if (digest.sent > 0) console.log(`[scheduler] sent ${digest.sent} weekly search digest(s)`);
     } catch (err) {
       onDigestFail.fail(err);
+    }
+    try {
+      const infra = await runInfraDigest();
+      onInfraDigestFail.ok();
+      if (infra.sent > 0) console.log(`[scheduler] sent ${infra.sent} infra digest(s)`);
+    } catch (err) {
+      onInfraDigestFail.fail(err);
     }
     try {
       const posted = await postNextChannelTrack();

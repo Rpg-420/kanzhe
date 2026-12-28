@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type { Track } from '@prisma/client';
+import type { Prisma, Track } from '@prisma/client';
 import crypto from 'node:crypto';
 import { prisma } from './db';
 import { hotUrlForObject } from './storage/serve';
@@ -67,6 +67,50 @@ const HANDOFF_TTL_MS = 24 * 3600 * 1000;
  */
 const zeroHitSeenAt = new Map<string, number>();
 const ZERO_HIT_TTL_MS = 5 * 60_000;
+
+/**
+ * Whole-catalogue ranked search for the strict tier, evaluated in Postgres.
+ * Matching still uses the trigram-indexed `searchText` column (same arms as
+ * trackSearchArms('strict')), but the relevance score and ordering now happen
+ * over EVERY matching row instead of only the page-sized candidate pool the
+ * TypeScript ranking used to receive. Returns the requested page of ids plus
+ * the true total (COUNT(*) OVER()). Null means "no strict hits": callers then
+ * fall through to the phonetic/word-fold tiers below.
+ */
+async function rankedSearchStrict(raw: string, take: number, skip: number): Promise<{ ids: string[]; total: number } | null> {
+  const qNorm = normalizeFa(raw);
+  // LIKE metacharacters in the user's query must not act as wildcards.
+  const esc = (v: string): string => v.replace(/[\\%_]/g, (m) => `\\${m}`);
+  const qLike = esc(raw);
+  const nLike = esc(qNorm);
+  const rows = await prisma.$queryRaw<Array<{ id: string; total: bigint }>>`
+    WITH p AS (SELECT ${raw}::text AS qn, ${qLike}::text AS ql, ${nLike}::text AS nl)
+    SELECT t.id, COUNT(*) OVER() AS total
+    FROM "Track" t, p
+    WHERE t."hiddenFromPublic" = false
+      AND (
+        t."searchText" ILIKE '%' || p.nl || '%' ESCAPE '\\'
+        OR lower(t.title) LIKE '%' || lower(p.ql) || '%' ESCAPE '\\'
+        OR lower(t."artistName") LIKE '%' || lower(p.ql) || '%' ESCAPE '\\'
+      )
+    ORDER BY
+      (CASE
+         WHEN lower(t.title) = lower(p.qn) THEN 100
+         WHEN lower(t."artistName") = lower(p.qn) THEN 95
+         WHEN lower(t.title) LIKE lower(p.ql) || '%' ESCAPE '\\' THEN 85
+         WHEN lower(t."artistName") LIKE lower(p.ql) || '%' ESCAPE '\\' THEN 80
+         WHEN lower(t.title) LIKE '%' || lower(p.ql) || '%' ESCAPE '\\' THEN 70
+         WHEN lower(t."artistName") LIKE '%' || lower(p.ql) || '%' ESCAPE '\\' THEN 60
+         WHEN t."searchText" ILIKE '%' || p.nl || '%' ESCAPE '\\' THEN 55
+         ELSE 0
+       END
+       + GREATEST(similarity(lower(t.title), lower(p.qn)), similarity(lower(t."artistName"), lower(p.qn))) * 30) DESC,
+      t."isFeatured" DESC,
+      t."createdAt" DESC
+    LIMIT ${take} OFFSET ${skip}`;
+  if (rows.length === 0) return null;
+  return { ids: rows.map((r) => r.id), total: Number(rows[0].total) };
+}
 let suggestionTitles: { at: number; titles: string[] } = { at: 0, titles: [] };
 
 function computeWaveformOnce(trackId: string, input: string): Promise<number[]> {
@@ -581,13 +625,11 @@ export async function registerRoutes(app: FastifyInstance) {
     // Postgres decides *whether* a row matches; it cannot say how well, and the
     // skeleton arm matches loosely ("Jack Beats" answers a BTS query). Ranking the
     // bounded page puts an exact artist/title hit first instead of insertion order.
-    const strictArms = trackSearchArms(raw, 'strict');
     const pageSize = Math.min(take, 200);
     const orderBy = [{ isFeatured: 'desc' as const }, { createdAt: 'desc' as const }];
     // Pick ONE arm set for the whole query, not just the first page: using the
     // strict arms only when page 1 was empty meant a phonetic (loose) match set
     // vanished from page 2 onward because every later offset stayed strict.
-    const strictWhere = { hiddenFromPublic: false, OR: strictArms };
     // Relevance ranking only reorders rows we actually fetched, so the page must
     // be a wider candidate pool than the requested page: DB order (featured /
     // createdAt) says nothing about how well a row matches. First 200 results
@@ -595,21 +637,21 @@ export async function registerRoutes(app: FastifyInstance) {
     const rankedWindow = skip + pageSize <= 200;
     const poolTake = rankedWindow ? Math.min(200, skip + Math.max(pageSize * 5, 60)) : pageSize;
     const poolSkip = rankedWindow ? 0 : skip;
-    // Count and page fetch are independent: run them together so a hit query
-    // pays one round trip instead of two. If the count turns out to be zero the
-    // page is discarded and the looser arms are tried below.
-    const [strictTotal, strictRows] = await Promise.all([
-      prisma.track.count({ where: strictWhere }),
-      prisma.track.findMany({
-        where: strictWhere,
-        select,
-        orderBy,
-        take: poolTake,
-        skip: poolSkip,
-      }),
-    ]);
-    let total = strictTotal;
-    let rows = strictRows;
+    // Strict tier: rank the whole catalogue in Postgres (trigram index on
+    // searchText + exact/prefix/contains/similarity score) and return the page
+    // straight away. Only when that finds nothing do we fall through to the
+    // phonetic/word-fold tiers, which still use the padded candidate pool.
+    const strictRanked = await rankedSearchStrict(raw, pageSize, skip).catch(() => null);
+    if (strictRanked && strictRanked.total > 0) {
+      const found = strictRanked.ids.length > 0
+        ? await prisma.track.findMany({ where: { id: { in: strictRanked.ids }, hiddenFromPublic: false }, select })
+        : [];
+      const byId = new Map(found.map((row) => [row.id, row]));
+      const ordered = strictRanked.ids.map((id) => byId.get(id)).filter((row): row is NonNullable<typeof row> => row !== undefined);
+      return { tracks: publicTracks(ordered), total: strictRanked.total, limit: pageSize, offset: skip };
+    }
+    let total = 0;
+    let rows: Prisma.TrackGetPayload<{ select: typeof TRACK_PUBLIC_SELECT }>[] = [];
     // Only when the literal arms have no hits anywhere do we widen to the
     // phonetic arms. Wide-first was the bug: one skeleton hit dragged in rows
     // that merely rhymed in consonants and pushed real matches down the page.

@@ -1,7 +1,7 @@
 /**
  * Internal endpoints for the off-Iran archive worker.
  *
- * The worker runs outside Iran (EU VPS / any host with bandwidth), downloads
+ * The worker runs outside Iran (Altare sandbox / any host with bandwidth), downloads
  * source audio directly, uploads the bytes to the Hot FTP host and sends only
  * this tiny JSON registration to the Iran API. No audio bytes cross the Iran
  * server. Authenticated with a shared ARCHIVE_WORKER_KEY header.
@@ -123,6 +123,40 @@ export async function registerArchiveWorkerRoutes(app: FastifyInstance): Promise
     if (!trackId) return reply.code(400).send({ error: 'trackId required' });
     const r = await prisma.track.updateMany({ where: { id: trackId, mediaObjectId: null }, data: { archiveSkippedAt: new Date() } });
     return { ok: r.count > 0 };
+  });
+
+
+  /** Link-health: a random sample of unarchived hotlink-dependent public tracks. */
+  app.get('/api/v1/internal/archive/link-sample', async (req, reply) => {
+    if (!workerKeyOk(req)) return deny(reply);
+    const q = req.query as Record<string, string | undefined>;
+    const source = (q.source || '').trim();
+    const limit = Math.max(1, Math.min(Number(q.limit) || 100, 500));
+    const rows = source && source !== 'ALL'
+      ? await prisma.$queryRaw<Array<{ id: string; title: string; artistName: string; source: string; streamUrl: string }>>`
+          SELECT id, title, "artistName", source, "streamUrl" FROM "Track"
+          WHERE "hiddenFromPublic" = false AND "mediaObjectId" IS NULL AND "streamUrl" LIKE 'http%' AND source = ${source}
+          ORDER BY random() LIMIT ${limit}`
+      : await prisma.$queryRaw<Array<{ id: string; title: string; artistName: string; source: string; streamUrl: string }>>`
+          SELECT id, title, "artistName", source, "streamUrl" FROM "Track"
+          WHERE "hiddenFromPublic" = false AND "mediaObjectId" IS NULL AND "streamUrl" LIKE 'http%'
+          ORDER BY random() LIMIT ${limit}`;
+    return { tracks: rows };
+  });
+
+  /** Link-health report: stored in Config so /admin/infra and the daily digest show it. */
+  app.post('/api/v1/internal/archive/link-report', async (req, reply) => {
+    if (!workerKeyOk(req)) return deny(reply);
+    const b = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const payload = {
+      at: new Date().toISOString(),
+      checked: Math.max(0, Math.trunc(Number(b.checked) || 0)),
+      broken: Math.max(0, Math.trunc(Number(b.broken) || 0)),
+      samples: Array.isArray(b.samples) ? b.samples.slice(0, 15) : [],
+    };
+    const value = JSON.stringify(payload);
+    await prisma.config.upsert({ where: { key: 'linkHealth.last' }, update: { value }, create: { key: 'linkHealth.last', value } });
+    return { ok: true, stored: payload.checked };
   });
 
 }

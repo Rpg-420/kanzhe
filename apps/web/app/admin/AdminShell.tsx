@@ -89,6 +89,7 @@ const PAGE_DESCRIPTIONS: Record<string, MessageKey> = {
   '/admin/artists': 'adminPageDescArtists',
   '/admin/duplicates': 'adminPageDescDuplicates',
   '/admin/health': 'adminPageDescHealth',
+  '/admin/infra': 'adminPageDescInfra',
   '/admin/rules': 'adminPageDescRules',
   '/admin/podcasts': 'adminPageDescPodcasts',
   '/admin/comments': 'adminPageDescComments',
