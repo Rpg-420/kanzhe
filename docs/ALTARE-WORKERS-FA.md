@@ -109,3 +109,12 @@ s3.delete_object(Bucket="kanzhe-app", Key="_probe.txt")
 - **MusicBrainz** گاهی `HTTP 503` می‌دهد (عادی است؛ اجرای بعدی دوباره امتحان می‌کند).
 - **U3** تا وقتی `PutObject` مجاز نشود قابل استفاده نیست.
 - بعد از ری‌استارت کانتینر Altare: `service cron start` (بالا).
+
+## ۸) تازگی کاتالوگ (جوب هفتگی)
+
+`scripts/freshness.py` (اجرا از `tools/music-catalog/freshness.py`):
+1. سه فایل کمکی دی‌دوپ (`main_tracks.json`، `main_artists.csv`، `main_aparat_ids.txt`) را از DB پروداکشن دوباره می‌سازد،
+2. `apm_scan.py home` را اجرا می‌کند (شلف‌های featured/recommended اپارات = انتشارات جدید)،
+3. `import_loop.py 3` را می‌زند تا ترک‌های تازه وارد DB شوند.
+
+زمان‌بندی: کرون‌جاب Hermes با شناسه `d564ad04dd0e` («kanzhe-aparat-freshness»، یکشنبه‌ها ۰۴:۰۰) که اسکریپت واسط `hermes/scripts/kanzhe_aparat_freshness.py` را اجرا می‌کند (خروجی به‌صورت local ذخیره می‌شود). اگر خواستی دستی هم بزنی: `python tools/music-catalog/freshness.py`.
