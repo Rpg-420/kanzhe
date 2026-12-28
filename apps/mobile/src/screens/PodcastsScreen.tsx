@@ -491,7 +491,7 @@ export function PodcastsScreen({
               {restShows.length > 0 ? (
                 <View style={{ gap: 8 }}>
                   <SecRow
-                    title={lang === 'fa' ? 'پادکست‌های دنبال‌شده' : 'Podcasts for you'}
+                    title={lang === 'fa' ? 'پادکست‌های پیشنهادی' : 'Podcasts for you'}
                     trailing={num(categoryShows.length)}
                   />
                   <View style={styles.plList}>

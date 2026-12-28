@@ -63,7 +63,7 @@ import { audioSleepTimer, eqInfo } from './nativeAudio';
 
 const PLAYBACK_RATES = [1, 1.25, 1.5, 2] as const;
 const SKIP_SECONDS = 15;
-const EQ_BAND_LABELS = ['60Hz', '230Hz', '910Hz', '3.6k', '14k'] as const;
+const EQ_BAND_LABELS = ['۶۰', '۲۳۰', '۹۱۰', '۳٫۶k', '۱۴k'] as const;
 const EQ_PRESET_BANDS: Record<'flat' | 'bass' | 'pop' | 'vocal' | 'classic', number[]> = {
   flat: [0, 0, 0, 0, 0],
   bass: [0.85, 0.55, 0, -0.15, 0.1],
@@ -294,8 +294,8 @@ function NowPlayingModalComponent({
   const eqBandCount = Math.max(eqBands.length, eqFreqs.length, 1);
   const eqBandLabels = Array.from({ length: eqBandCount }, (_, i) => {
     const f = eqFreqs[i];
-    if (!f) return EQ_BAND_LABELS[i] ?? `#${i + 1}`;
-    return f >= 1000 ? `${Number((f / 1000).toFixed(1))}k` : `${Math.round(f)}`;
+    if (!f) return EQ_BAND_LABELS[i] ?? `#${num(i + 1)}`;
+    return f >= 1000 ? `${num(Math.round(f / 100) / 10)}k` : num(Math.round(f));
   });
   const [bassBoost, setBassBoost] = useState(false);
   const [reverbPreset, setReverbPreset] = useState<'none' | 'smallroom' | 'mediumhall' | 'largehall'>('none');

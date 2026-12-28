@@ -51,7 +51,9 @@ interface RadioStationCard {
   color: string;
   currentTrack: Track | null;
   elapsedSeconds: number;
-  queue: Track[];
+  /** The list endpoint returns only the next few tracks; the full playable
+   *  queue comes from /api/v1/radio/stations/:slug when the card is pressed. */
+  upNext?: Track[];
 }
 
 type HomeFilter = 'all' | 'music' | 'albums' | 'playlists';
@@ -316,6 +318,33 @@ export function HomeScreen({
   const shelfTracks = trending.length > 0 ? trending : tracks.slice(0, 10);
   const forYouTracks = forYou.length > 0 ? forYou : shelfTracks;
   const heroStation = radioStations[0];
+  const [heroLoading, setHeroLoading] = useState(false);
+
+  // The station list is deliberately lightweight (current track + 3 upcoming,
+  // no `queue`), so pressing the hero card resolves the rotated playable queue
+  // from the station endpoint first. Reading .queue straight off the list item
+  // threw "Cannot read property 'length' of undefined" on every radio tap.
+  const playHeroStation = async () => {
+    if (!heroStation || heroLoading) return;
+    const upNext = Array.isArray(heroStation.upNext) ? heroStation.upNext : [];
+    const fallback: Track[] = [
+      ...(heroStation.currentTrack ? [heroStation.currentTrack] : []),
+      ...upNext,
+    ].filter((t): t is Track => Boolean(t && t.streamUrl));
+    setHeroLoading(true);
+    try {
+      const res = await fetch(apiUrl(`/api/v1/radio/stations/${encodeURIComponent(heroStation.slug)}`));
+      const data: { station?: { queue?: Track[] }; queue?: Track[] } | null = res.ok ? await res.json() : null;
+      const raw = data?.station?.queue ?? data?.queue;
+      const queue = Array.isArray(raw) ? raw.filter((t) => t && t.streamUrl) : [];
+      const list = queue.length > 0 ? queue : fallback;
+      if (list.length > 0) onPlayTrack(list[0], list);
+    } catch {
+      if (fallback.length > 0) onPlayTrack(fallback[0], fallback);
+    } finally {
+      setHeroLoading(false);
+    }
+  };
   const likedList = likedTracks ?? [];
 
   const showMusic = filter === 'all' || filter === 'music';
@@ -496,13 +525,7 @@ export function HomeScreen({
         {/* Live radio hero */}
         {heroStation ? (
           <PressableScale
-            onPress={() => {
-              if (heroStation.currentTrack && heroStation.queue.length > 0) {
-                onPlayTrack(heroStation.currentTrack, heroStation.queue);
-              } else if (heroStation.queue.length > 0) {
-                onPlayQueue(heroStation.queue);
-              }
-            }}
+            onPress={() => { void playHeroStation(); }}
             style={[stylesT.heroCard, { backgroundColor: theme.card, borderColor: theme.border }]}
             accessibilityRole="button"
             accessibilityLabel={lang === 'fa' ? heroStation.nameFa : heroStation.nameEn}
@@ -532,7 +555,11 @@ export function HomeScreen({
               </Text>
             </View>
             <View style={[stylesT.heroPlay, { backgroundColor: theme.accent }]}>
-              <Ionicons name="play" size={16} color={theme.onAccent} />
+              {heroLoading ? (
+                <ActivityIndicator size="small" color={theme.onAccent} />
+              ) : (
+                <Ionicons name="play" size={16} color={theme.onAccent} />
+              )}
             </View>
           </PressableScale>
         ) : null}
