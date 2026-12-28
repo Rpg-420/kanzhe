@@ -48,7 +48,11 @@
 5 * * * *   flock -n /tmp/kanzhe-archive.lock python3 /opt/kanzhe-archive/archive-worker-eu.py --source AUDIUS --limit 600 --concurrency 4 --env /opt/kanzhe-archive/.env >> /var/log/kanzhe-archive.log 2>&1
 20 * * * *  flock -n /tmp/kanzhe-archive-aparat.lock python3 /opt/kanzhe-archive/archive-worker-eu.py --source APARAT --min-plays 3 --limit 100 --env /opt/kanzhe-archive/.env >> /var/log/kanzhe-archive-aparat.log 2>&1
 */10 * * * * flock -n /tmp/kanzhe-aparat-archiver.lock python3 /opt/kanzhe-archive/aparat-archiver.py --concurrency 2 --batch 20 --played 1 --poll 0 >> /var/log/kanzhe-aparat.log 2>&1
+40 5 * * *  flock -n /tmp/kanzhe-archive-aparat-pop.lock python3 /opt/kanzhe-archive/archive-worker-eu.py --source APARAT --min-plays 1 --limit 80 --concurrency 2 --env /opt/kanzhe-archive/.env >> /var/log/kanzhe-archive-aparat.log 2>&1
+0 6 * * 0   flock -n /tmp/kanzhe-link-health.lock python3 /opt/kanzhe-archive/link-health.py --limit 150 --env /opt/kanzhe-archive/.env >> /var/log/kanzhe-link-health.log 2>&1
 ```
+- `link-health.py` (مرجع: `scripts/link-health.py` / `tools/music-catalog/relay/link-health.py`): هفتگی نمونه‌ای از لینک‌های استریمِ بدون‌آرشیو را HEAD می‌کند و گزارش را با `POST /api/v1/internal/archive/link-report` در Config (`linkHealth.last`) ثبت می‌کند؛ در `/admin/infra` و گزارش روزانه دیده می‌شود.
+- پنل ادمین `/api/v1/admin/infra` + صفحه‌ی `/admin/infra` و گزارش روزانه‌ی زیرساخت (`runInfraDigest` در `apps/api/src/infra-report.ts`) به چت‌های ادمین تلگرام/بله.
 
 آخری هر ۱۰ دقیقه **یک دسته** (حداکثر ۲۰ ترک پخش‌شده‌ی اپارات) را آرشیو می‌کند و خارج می‌شود (`--poll 0`) تا پروسه‌ی دائمی لازم نباشد. برای آرشیو کل آرشیو اپارات (نه فقط پخش‌شده‌ها) دستی این را بزنید (با احتیاط سهمیه‌ی ۱۵۰ گیگ ورودی سرور ایران):
 
