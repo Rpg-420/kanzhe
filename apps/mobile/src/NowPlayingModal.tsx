@@ -216,6 +216,8 @@ function NowPlayingModalComponent({
   const [shareLyricOverride, setShareLyricOverride] = useState<string | undefined>(undefined);
   const [volume, setVolume] = useState(0.8);
   const [showShareCard, setShowShareCard] = useState(false);
+  const [copyNotice, setCopyNotice] = useState(false);
+  const copyNoticeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spin = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (playerMode !== 'vinyl' || reduceMotion || !visible || !playing || carMode) {
@@ -279,6 +281,7 @@ function NowPlayingModalComponent({
   );
   useEffect(() => () => {
     if (playlistTimerRef.current) clearTimeout(playlistTimerRef.current);
+    if (copyNoticeRef.current) clearTimeout(copyNoticeRef.current);
   }, []);
   const isCatalogTrack = !track.id.startsWith('pod-') && !track.id.startsWith('dl-') && !track.id.startsWith('preview-');
   const canDirectDownload = !track.id.startsWith('dl-') && !track.streamUrl.startsWith('file://');
@@ -638,6 +641,16 @@ function NowPlayingModalComponent({
           style={[styles.ambientBlob, { backgroundColor: stageAmbient, opacity: theme.mode === 'light' ? 0.1 : 0.16 }]}
         />
 
+        {copyNotice ? (
+          <View
+            pointerEvents="none"
+            accessibilityLiveRegion="polite"
+            style={[styles.copyToast, { flexDirection: rowDir, backgroundColor: theme.card, borderColor: theme.border }]}
+          >
+            <Ionicons name="checkmark-circle" size={16} color={theme.accent} />
+            <Text style={[styles.copyToastText, { color: theme.fg }]}>{m.linkCopied}</Text>
+          </View>
+        ) : null}
         <View style={styles.content}>
           {carMode ? (
             <>
@@ -1212,6 +1225,10 @@ function NowPlayingModalComponent({
                       setShowToolsSheet(false);
                       void copyText(trackWebUrl(track)).then((ok) => {
                         onAnnounce?.(ok ? m.linkCopied : m.networkErrorShort);
+                        if (!ok) return;
+                        setCopyNotice(true);
+                        if (copyNoticeRef.current) clearTimeout(copyNoticeRef.current);
+                        copyNoticeRef.current = setTimeout(() => setCopyNotice(false), 2200);
                       });
                     }}
                     style={styles.toolTile}
@@ -2229,6 +2246,20 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   coverLyricText: { ...typeStyle(TYPE.bodyStrong), color: theme.onOverlay, textAlign: 'center' },
   toolsTitle: { ...typeStyle(TYPE.heading), color: theme.fg, textAlign: 'center' },
   toolsGrid: { flexDirection: rowDir, flexWrap: 'wrap', gap: SPACE.sm },
+  copyToast: {
+    position: 'absolute',
+    top: 68,
+    alignSelf: 'center',
+    zIndex: 30,
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 999,
+    borderWidth: 1,
+    elevation: 6,
+  },
+  copyToastText: { fontSize: 13, fontWeight: '600' },
   toolTile: {
     width: '31%',
     backgroundColor: theme.surfaceElevated,
