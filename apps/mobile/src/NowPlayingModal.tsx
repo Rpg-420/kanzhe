@@ -200,6 +200,7 @@ function NowPlayingModalComponent({
   }, [buffering, visible]);
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const artSize = Math.min(308, Math.max(186, Math.min(winWidth - 52, Math.round(winHeight * 0.36))));
+  const armLength = Math.round(artSize * 0.5);
   const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) + 8 : 52;
 
   const reduceMotion = useReducedMotion();
@@ -233,6 +234,21 @@ function NowPlayingModalComponent({
     return () => loop.stop();
   }, [playerMode, reduceMotion, visible, playing, carMode, spin]);
   const spinDeg = spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  // Tonearm: rests just outside the disc while paused, swings onto the record while playing.
+  const armSwing = useRef(new Animated.Value(playing ? 1 : 0)).current;
+  useEffect(() => {
+    if (reduceMotion) {
+      armSwing.setValue(playing ? 1 : 0);
+      return;
+    }
+    Animated.timing(armSwing, {
+      toValue: playing ? 1 : 0,
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [playing, reduceMotion, armSwing]);
+  const armRotate = armSwing.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '22deg'] });
   const stageAmbient = ambientFor(`${track.id}:${track.artistName}`, theme);
   const labelText = track.albumTitle
     ? formatAppString(m.playingFrom, { name: normalizePersian(track.albumTitle) })
@@ -882,19 +898,18 @@ function NowPlayingModalComponent({
                               </View>
                               <View style={[styles.spindle, { backgroundColor: theme.bg }]} />
                             </Animated.View>
-                            {/* Tonearm: rests off the disc when paused, leans onto it while playing. */}
-                            <View
-                              pointerEvents="none"
-                              style={[
-                                styles.tonearm,
-                                {
-                                  backgroundColor: theme.muted,
-                                  height: artSize * 0.52,
-                                  transform: [{ rotate: playing ? '24deg' : '4deg' }],
-                                },
-                              ]}
-                            >
-                              <View style={[styles.tonearmPivot, { backgroundColor: theme.muted }]} />
+                            {/* Tonearm pivots from the physical top-right corner. RN swaps
+                                plain left/right under RTL, so pick the logical edge that
+                                resolves to the right side in either language. */}
+                            <View pointerEvents="none" style={[styles.tonearmMount, isRTL ? { start: 4 } : { end: 4 }]}>
+                              <View style={[styles.tonearmPlate, { backgroundColor: theme.card, borderColor: theme.border }]} />
+                              <Animated.View style={[styles.tonearmArm, { transform: [{ rotate: armRotate }] }]}>
+                                <View style={[styles.tonearmRod, { height: armLength, backgroundColor: theme.muted }]}>
+                                  <View style={[styles.tonearmHead, { backgroundColor: theme.muted }]} />
+                                  <View style={[styles.tonearmTip, { backgroundColor: theme.accent }]} />
+                                </View>
+                                <View style={[styles.tonearmPivot, { backgroundColor: theme.fg, borderColor: theme.card }]} />
+                              </Animated.View>
                             </View>
                           </View>
                         )}
@@ -933,7 +948,21 @@ function NowPlayingModalComponent({
                               </React.Fragment>
                             ))}
                             {track.albumTitle ? (
-                              <Text style={styles.trackSub} numberOfLines={1}> · {normalizePersian(track.albumTitle)}</Text>
+                              <>
+                                <Text style={styles.creditDot}>·</Text>
+                                <Pressable
+                                  hitSlop={8}
+                                  disabled={!onOpenAlbum}
+                                  onPress={() => {
+                                    onOpenAlbum?.(track.artistName, track.albumTitle!);
+                                    onClose();
+                                  }}
+                                >
+                                  <Text style={[styles.trackSub, { textAlign: dynAlign }]} numberOfLines={1}>
+                                    {normalizePersian(track.albumTitle)}
+                                  </Text>
+                                </Pressable>
+                              </>
                             ) : null}
                           </View>
                         </View>
@@ -1722,15 +1751,15 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   },
   vinylLabel: { overflow: 'hidden', borderWidth: 2, borderColor: theme.border },
   spindle: { position: 'absolute', width: 8, height: 8, borderRadius: 4 },
-  tonearm: {
-    position: 'absolute',
-    top: 4,
-    right: 2,
-    width: 4,
-    borderRadius: 2,
-    transformOrigin: 'top right',
-  },
-  tonearmPivot: { position: 'absolute', top: -6, right: -5, width: 14, height: 14, borderRadius: 7 },
+  // Zero-size mount at the pivot: rotating it rotates the rod around the pivot itself,
+  // with no transformOrigin keyword to be mirrored by the layout direction.
+  tonearmMount: { position: 'absolute', top: 10, width: 0, height: 0 },
+  tonearmPlate: { position: 'absolute', top: -13, left: -13, width: 26, height: 26, borderRadius: 13, borderWidth: 1 },
+  tonearmArm: { position: 'absolute', top: 0, left: 0, width: 0, height: 0 },
+  tonearmRod: { position: 'absolute', top: -2, left: -2, width: 4, borderRadius: 2 },
+  tonearmHead: { position: 'absolute', bottom: -3, left: -7, width: 14, height: 22, borderRadius: 4 },
+  tonearmTip: { position: 'absolute', bottom: 2, left: -5, width: 10, height: 3, borderRadius: 1.5 },
+  tonearmPivot: { position: 'absolute', top: -8, left: -8, width: 16, height: 16, borderRadius: 8, borderWidth: 2 },
   statusPillsRow: { flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: SPACE.sm },
   statusChip: {
     flexDirection: 'row',
@@ -1748,8 +1777,9 @@ const createStyles = (theme: Theme, rowDir: 'row' | 'row-reverse', alignStart: '
   titleRow: { alignItems: 'center', gap: SPACE.sm, width: '100%' },
   titleMain: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
   trackTitle: { fontSize: 21, lineHeight: 28, fontWeight: '800', color: theme.fg, fontFamily: FONT.black },
-  creditRow: { flexWrap: 'wrap', alignItems: 'center', marginTop: 2 },
+  creditRow: { flexWrap: 'wrap', alignItems: 'center', marginTop: 3, columnGap: 2, rowGap: 2 },
   artistName: { fontSize: 12.5, fontWeight: '600', color: theme.accentText, fontFamily: FONT.semi, marginTop: 0 },
+  creditDot: { fontSize: 12.5, color: theme.muted, fontFamily: FONT.semi, marginHorizontal: 6 },
   trackSub: { fontSize: 12, color: theme.muted, fontFamily: FONT.regular },
   heartBtn: {
     width: 44,

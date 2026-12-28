@@ -179,7 +179,6 @@ function FullSeek({ duration, onSeek }: { duration: number; onSeek: (seconds: nu
 }
 
 const npBtn: React.CSSProperties = {
-  background: 'transparent',
   border: 0,
   color: 'var(--fg)',
   width: 46,
@@ -949,6 +948,7 @@ export function PlayerDock() {
           role="dialog"
           aria-modal="true"
           aria-label="پخش‌کننده تمام‌صفحه"
+          className="np-sheet"
           style={{
             position: 'fixed',
             inset: 0,
@@ -991,15 +991,18 @@ export function PlayerDock() {
             <div style={{ color: 'var(--muted)', fontSize: 14, marginTop: 2 }}>{current.artistName}</div>
           </div>
           <FullSeek duration={current.duration ?? 0} onSeek={(s) => seek(s)} />
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 18 }}>
+          {/* Physical LTR like the dock and the native app: prev on the left pointing
+              out, next on the right pointing out. In RTL DOM order the arrows used to
+              face each other and read as swapped. */}
+          <div dir="ltr" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14, direction: 'ltr' }}>
             <button type="button" className={`p-btn${state.shuffle ? ' toggle-on' : ''}`} onClick={() => setShuffle(!state.shuffle)} aria-label="پخش به‌هم‌ریخته" style={npBtn}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" /></svg>
             </button>
-            <button type="button" onClick={() => prev()} aria-label="آهنگ قبلی" style={npBtn}><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2.2v12H6zm3.8 6L19 6v12z" /></svg></button>
-            <button type="button" onClick={() => toggle()} aria-label={playing ? 'توقف' : 'پخش'} style={{ ...npBtn, width: 62, height: 62, borderRadius: '50%', background: 'var(--accent, #e11d48)', color: 'var(--on-accent, #fff)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-              {playing ? <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" /></svg> : <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z" /></svg>}
+            <button type="button" className="p-btn" onClick={() => prev()} aria-label="آهنگ قبلی" style={npBtn}><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2.2v12H6zm3.8 6L19 6v12z" /></svg></button>
+            <button type="button" className="np-play" onClick={() => toggle()} aria-label={playing ? 'توقف' : 'پخش'} style={{ ...npBtn, width: 62, height: 62, borderRadius: '50%', background: 'var(--accent, #e11d48)', color: 'var(--on-accent, #fff)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              {playing ? <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" /></svg> : <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z" /></svg>}
             </button>
-            <button type="button" onClick={() => next()} aria-label="آهنگ بعدی" style={npBtn}><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M15.8 6H18v12h-2.2zM5 6l9.2 6L5 18z" /></svg></button>
+            <button type="button" className="p-btn" onClick={() => next()} aria-label="آهنگ بعدی" style={npBtn}><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.8 6H18v12h-2.2zM5 6l9.2 6L5 18z" /></svg></button>
             <button type="button" className={`p-btn${state.repeat !== 'off' ? ' toggle-on' : ''}`} onClick={() => setRepeat(state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off')} aria-label="تکرار پخش" style={npBtn}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"><path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3" /></svg>
             </button>

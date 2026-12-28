@@ -3480,3 +3480,25 @@ html[data-theme="light"] .ccard-prog{background:rgba(23,23,21,.12)}
   max-width: 100%;
   justify-self: start;
 }
+
+/* ── Full-screen mobile player sheet ── */
+.np-sheet {
+  animation: npSheetIn .22s ease-out both;
+}
+@keyframes npSheetIn {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+.np-sheet .p-btn,
+.np-sheet .np-play {
+  transition: background-color .15s ease, color .15s ease, transform .12s ease, filter .15s ease;
+}
+.np-sheet .p-btn:active,
+.np-sheet .np-play:active { transform: scale(.92); }
+.np-sheet .np-play:hover { filter: brightness(1.07); transform: scale(1.06); }
+.np-sheet .np-play:active { transform: scale(.95); }
+@media (prefers-reduced-motion: reduce) {
+  .np-sheet { animation: none; }
+  .np-sheet .p-btn,
+  .np-sheet .np-play { transition: none; }
+}
