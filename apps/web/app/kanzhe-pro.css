@@ -2289,13 +2289,17 @@ html[data-theme="light"] .ccard-prog{background:rgba(23,23,21,.12)}
   .p-actions,.p-seek,.p-end{display:none!important}
   .p-center{display:flex;flex-direction:row;align-items:center;justify-content:flex-end;gap:2px}
   .p-transport{gap:2px;direction:ltr}
-  .p-transport .p-btn{width:38px;height:38px}
-  .p-btn#pPrev,.p-btn#pShuffle,.p-btn#pRepeat{display:none!important}
-  .p-play{width:40px;height:40px}
+  .p-transport .p-btn{width:44px;height:44px}
+  .p-transport [data-jm-action="shuffle"],
+  .p-transport [data-jm-action="prev"],
+  .p-transport [data-jm-action="repeat"],
+  .p-transport .p-rate-btn{display:none!important}
+  .p-play{width:44px;height:44px}
   .p-mobile-prog{
-    display:block;position:absolute;inset-inline:0;bottom:0;height:2.5px;background:var(--border);
+    display:block;position:absolute;inset-inline:0;bottom:0;height:3px;min-height:0;
+    padding:0;background:var(--border);pointer-events:none;overflow:hidden;
   }
-  .p-mobile-prog i{display:block;height:100%;background:var(--accent);width:36%}
+  .p-mobile-prog i{display:block;height:100%;min-height:0;background:var(--accent)}
 }
 
 /* ── Player-Anchored Lyrics/Queue Popover + Spacious Laptop Library Sidebar ── */

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Radio Kanzhe",
     "slug": "kanzhe",
-    "version": "0.9.42",
+    "version": "0.9.43",
     "orientation": "portrait",
     "scheme": [
       "kanzhe",
@@ -27,7 +27,7 @@
     ],
     "android": {
       "package": "ir.kanzhe.app",
-      "versionCode": 115,
+      "versionCode": 116,
       "permissions": [
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_MEDIA_PLAYBACK",

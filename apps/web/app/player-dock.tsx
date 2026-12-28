@@ -123,20 +123,15 @@ function SeekRow({ duration, onSeek }: { duration: number; onSeek: (seconds: num
 }
 
 /* ── Mobile hairline progress ───────────────────────────────────────────── */
-function MobileProgress({ duration, onOpen }: { duration: number; onOpen: () => void }) {
+function MobileProgress({ duration }: { duration: number }) {
   const position = usePlayerPosition();
   const pct = duration > 0 ? Math.max(0, Math.min(100, (position / duration) * 100)) : 0;
-  // Tapping the mobile hairline opens the full-screen Now Playing sheet.
+  // Decorative hairline only: the cover and title buttons open the full-screen
+  // sheet, so this strip never swallows taps meant for the transport controls.
   return (
-    <button
-      type="button"
-      className="p-mobile-prog"
-      onClick={onOpen}
-      aria-label="باز کردن پخش‌کننده تمام‌صفحه"
-      style={{ border: 0, padding: 0, background: 'transparent', width: '100%', cursor: 'pointer' }}
-    >
+    <div className="p-mobile-prog" aria-hidden="true">
       <i style={{ width: `${pct}%` }} />
-    </button>
+    </div>
   );
 }
 
@@ -173,11 +168,11 @@ function FullSeek({ duration, onSeek }: { duration: number; onSeek: (seconds: nu
           }
         }}
         aria-label="جابه‌جایی زمان پخش"
-        style={{ width: '100%', accentColor: 'var(--accent, #e11d48)', height: 28 }}
+        style={{ width: '100%', accentColor: 'var(--accent)', height: 28, colorScheme: 'dark' }}
       />
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--muted)' }}>
-        <span className="tnum">{fmtTime(duration)}</span>
         <span className="tnum">{fmtTime(value)}</span>
+        <span className="tnum">{fmtTime(duration)}</span>
       </div>
     </div>
   );
@@ -308,8 +303,15 @@ export function PlayerDock() {
   const speedPopRef = useRef<HTMLDivElement | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  /** Full-screen mobile Now Playing sheet (opened from the hairline bar). */
+  /** Full-screen mobile Now Playing sheet (opened by tapping the cover/title). */
   const [npOpen, setNpOpen] = useState(false);
+  const [npLyrics, setNpLyrics] = useState(false);
+  const isMobileViewport = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches;
+  /** On mobile the side drawer is hidden, so the same tap opens the full-screen sheet. */
+  const openNow = (tab: 'lyrics' | 'queue' = 'lyrics') => {
+    if (isMobileViewport()) { setNpLyrics(false); setNpOpen(true); }
+    else openDrawer(tab);
+  };
   const [drawerTab, setDrawerTab] = useState<'lyrics' | 'queue'>('lyrics');
   const [dismissed, setDismissed] = useState(false);
   const [pmode, setPmode] = useState<'pinned' | 'auto'>('pinned');
@@ -638,11 +640,11 @@ export function PlayerDock() {
       {/* ── Bottom player ── */}
       <footer className={`player${playing ? ' is-playing' : ''}`} aria-label="پخش‌کننده">
         <div className={`p-now${playing ? ' active' : ''}`}>
-          <button type="button" className="p-cover-btn" onClick={() => openDrawer('lyrics')} title="متن آهنگ" aria-label="متن آهنگ">
+          <button type="button" className="p-cover-btn" onClick={() => openNow('lyrics')} title="متن آهنگ" aria-label="متن آهنگ">
             <Cover src={current?.coverUrl} alt="" seed={current?.title ?? 'کانژه'} />
           </button>
           <div className="p-meta-wrap">
-            <button type="button" className="p-meta-btn" onClick={() => openDrawer('lyrics')} title="نمایش متن آهنگ">
+            <button type="button" className="p-meta-btn" onClick={() => openNow('lyrics')} title="نمایش متن آهنگ">
               <b>{current?.title || 'ترکی برای پخش انتخاب نشده'}</b>
               <small>
                 {current
@@ -703,6 +705,7 @@ export function PlayerDock() {
             <button
               type="button"
               className={`p-btn${state.shuffle ? ' toggle-on' : ''}`}
+              data-jm-action="shuffle"
               onClick={() => setShuffle(!state.shuffle)}
               title="پخش به‌هم‌ریخته"
               aria-label="پخش به‌هم‌ریخته"
@@ -736,6 +739,7 @@ export function PlayerDock() {
             <button
               type="button"
               className={`p-btn${state.repeat !== 'off' ? ' toggle-on' : ''}`}
+              data-jm-action="repeat"
               onClick={() => setRepeat(state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off')}
               title="تکرار پخش"
               aria-label="تکرار پخش"
@@ -937,7 +941,7 @@ export function PlayerDock() {
           </div>
         )}
 
-        <MobileProgress duration={current?.duration ?? 0} onOpen={() => { if (current) setNpOpen(true); }} />
+        <MobileProgress duration={current?.duration ?? 0} />
       </footer>
 
       {npOpen && current && (
@@ -959,15 +963,29 @@ export function PlayerDock() {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <button type="button" onClick={() => setNpOpen(false)} aria-label="بستن پخش‌کننده" style={{ background: 'transparent', border: 0, color: 'var(--fg)', fontSize: 28, lineHeight: 1, padding: 6 }}>⌄</button>
+            <button type="button" onClick={() => setNpOpen(false)} aria-label="بستن پخش‌کننده" style={{ background: 'transparent', border: 0, color: 'var(--fg)', width: 44, height: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
             <span style={{ fontSize: 12, color: 'var(--muted)' }}>در حال پخش</span>
-            <button type="button" onClick={() => { setNpOpen(false); openDrawer('lyrics'); }} aria-label="متن آهنگ" style={{ background: 'transparent', border: '1px solid var(--border)', color: 'var(--fg)', borderRadius: 10, padding: '6px 12px', fontSize: 12 }}>متن</button>
+            <button type="button" onClick={() => setNpLyrics((v) => !v)} aria-pressed={npLyrics} aria-label="متن آهنگ" style={{ background: npLyrics ? 'var(--accent-soft)' : 'transparent', border: '1px solid var(--border)', color: npLyrics ? 'var(--accent-text)' : 'var(--fg)', borderRadius: 10, minHeight: 44, padding: '6px 14px', fontSize: 12, minWidth: 64 }}>متن</button>
           </div>
-          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}>
-            <div style={{ width: 'min(74vw, 320px)', aspectRatio: '1 / 1', borderRadius: 22, overflow: 'hidden', boxShadow: '0 18px 50px rgba(0,0,0,.45)' }}>
-              <Cover src={current.coverUrl} alt="" seed={current.title ?? 'کانژه'} />
+          {npLyrics ? (
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, minHeight: 0, overflow: 'auto', textAlign: 'center', padding: '8px 4px' }}>
+              {parsedLyrics.length > 0 ? parsedLyrics.map((line, i) => (
+                <div key={`${i}-${line.at}`} style={{ fontSize: 15, lineHeight: 1.9, color: 'var(--fg)' }}>{line.text || '…'}</div>
+              )) : lyrics ? (
+                <div style={{ whiteSpace: 'pre-wrap', fontSize: 15, lineHeight: 1.9, color: 'var(--fg)' }}>{lyrics}</div>
+              ) : (
+                <div style={{ color: 'var(--muted)', fontSize: 13, padding: '24px 0' }}>متنی برای این آهنگ ثبت نشده است.</div>
+              )}
             </div>
-          </div>
+          ) : (
+            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}>
+              <div style={{ width: 'min(74vw, 320px)', aspectRatio: '1 / 1', borderRadius: 22, overflow: 'hidden', boxShadow: '0 18px 50px rgba(0,0,0,.45)' }}>
+                <Cover src={current.coverUrl} alt="" seed={current.title ?? 'کانژه'} />
+              </div>
+            </div>
+          )}
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: 19, fontWeight: 800, lineHeight: 1.6 }}>{current.title}</div>
             <div style={{ color: 'var(--muted)', fontSize: 14, marginTop: 2 }}>{current.artistName}</div>
