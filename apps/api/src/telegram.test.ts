@@ -40,9 +40,14 @@ test('parseCommand returns empty args for commands that take none', () => {
 });
 
 test('parseCommand ignores anything that is not one of our commands', () => {
-  for (const text of ['', '   ', 'سلام', '/', '/help', '/unknown foo', 'search tantei', '/startt', null, undefined]) {
+  for (const text of ['', '   ', 'سلام', '/', '/unknown foo', 'search tantei', '/startt', null, undefined]) {
     assert.equal(parseCommand(text), null, `expected null for ${JSON.stringify(text)}`);
   }
+});
+
+test('parseCommand accepts every command in TELEGRAM_COMMANDS, including /help', () => {
+  assert.deepEqual(parseCommand('/help'), { command: 'help', args: '' });
+  assert.deepEqual(parseCommand('/Help@kanzhe_bot'), { command: 'help', args: '' });
 });
 
 test('parseCommand only strips a suffix, never a mid-word @', () => {

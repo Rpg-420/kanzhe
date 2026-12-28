@@ -10,25 +10,25 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 9     |
-| Test files         | 174   |
-| API routes         | 355   |
-| Route source files | 71    |
-| Migrations         | 43    |
-| Env var names      | 95    |
-| i18n keys (fa)     | 1493  |
-| i18n keys (en)     | 1493  |
+| Test files         | 190   |
+| API routes         | 485   |
+| Route source files | 86    |
+| Migrations         | 52    |
+| Env var names      | 118   |
+| i18n keys (fa)     | 2777  |
+| i18n keys (en)     | 2777  |
 | i18n drift         | 0     |
 
 ## Workspaces
 
 From the root `package.json` `workspaces` globs.
 
-| Path                     | Package                     | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                                     |
-| ------------------------ | --------------------------- | ------- | ---- | ------ | ---------- | ---------- | ------------------------------------------------------------------------------------------- |
-| `apps/api`               | `@kanzhe/api`           | 0.1.0   | yes  | yes    | yes        | 119        | `build`, `dev`, `restore`, `secrets:seal`, `start`, `test`, `test:integration`, `typecheck` |
+| Path                     | Package                 | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                                     |
+| ------------------------ | ----------------------- | ------- | ---- | ------ | ---------- | ---------- | ------------------------------------------------------------------------------------------- |
+| `apps/api`               | `@kanzhe/api`           | 0.1.0   | yes  | yes    | yes        | 133        | `build`, `dev`, `restore`, `secrets:seal`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`           | `@kanzhe/desktop`       | 0.1.0   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                                 |
 | `apps/mobile`            | `@kanzhe/mobile`        | 0.1.0   | yes  | yes    | no         | 5          | `android`, `ios`, `setup`, `start`, `test`, `typecheck`                                     |
-| `apps/web`               | `@kanzhe/web`           | 0.1.0   | no   | yes    | yes        | 5          | `build`, `dev`, `start`, `test`, `typecheck`                                                |
+| `apps/web`               | `@kanzhe/web`           | 0.1.0   | no   | yes    | yes        | 7          | `build`, `dev`, `start`, `test`, `typecheck`                                                |
 | `packages/api-types`     | `@kanzhe/api-types`     | 0.1.0   | yes  | no     | no         | 0          | `build`, `generate`, `typecheck`                                                            |
 | `packages/core`          | `@kanzhe/core`          | 0.1.0   | yes  | yes    | no         | 19         | `build`, `test`, `typecheck`                                                                |
 | `packages/design-tokens` | `@kanzhe/design-tokens` | 0.1.0   | yes  | no     | no         | 0          | `build`, `typecheck`                                                                        |
@@ -38,14 +38,14 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx`, `*.test.mjs` or `*.spec.ts` outside dependency, build and
-test-output directories. Listed, not executed — `174` file(s) in total, including Playwright E2E specs.
+test-output directories. Listed, not executed — `190` file(s) in total, including Playwright E2E specs.
 
 | Workspace                | Test files |
 | ------------------------ | ---------- |
-| `apps/api`               | 119        |
+| `apps/api`               | 133        |
 | `apps/desktop`           | 3          |
 | `apps/mobile`            | 5          |
-| `apps/web`               | 5          |
+| `apps/web`               | 7          |
 | `packages/api-types`     | 0          |
 | `packages/core`          | 19         |
 | `packages/design-tokens` | 0          |
@@ -53,14 +53,23 @@ test-output directories. Listed, not executed — `174` file(s) in total, includ
 | `packages/ui`            | 1          |
 | _repo root / other_      | 21         |
 
-<details><summary><code>apps/api</code> — 119 file(s)</summary>
+<details><summary><code>apps/api</code> — 133 file(s)</summary>
 
 - apps/api/src/account-delete.test.ts
 - apps/api/src/account.test.ts
 - apps/api/src/acl.test.ts
+- apps/api/src/admin-assistant.test.ts
+- apps/api/src/admin-command.test.ts
+- apps/api/src/admin-errors.test.ts
+- apps/api/src/admin-inbox.test.ts
+- apps/api/src/admin-notices.test.ts
 - apps/api/src/admin-ops.test.ts
 - apps/api/src/admin-route-guard.test.ts
+- apps/api/src/admin-toolkit.test.ts
+- apps/api/src/admin-work.test.ts
 - apps/api/src/ai-engine.test.ts
+- apps/api/src/analytics-growth.test.ts
+- apps/api/src/analytics-range.test.ts
 - apps/api/src/approval-gate.test.ts
 - apps/api/src/approvals.test.ts
 - apps/api/src/archive-transparency.test.ts
@@ -72,6 +81,7 @@ test-output directories. Listed, not executed — `174` file(s) in total, includ
 - apps/api/src/backup.integration.test.ts
 - apps/api/src/backup.test.ts
 - apps/api/src/branding.test.ts
+- apps/api/src/broadcast-admin.test.ts
 - apps/api/src/bulk.test.ts
 - apps/api/src/catalog-live.test.ts
 - apps/api/src/charts.test.ts
@@ -85,6 +95,7 @@ test-output directories. Listed, not executed — `174` file(s) in total, includ
 - apps/api/src/duplicates.test.ts
 - apps/api/src/fingerprint.test.ts
 - apps/api/src/http.test.ts
+- apps/api/src/job-input.test.ts
 - apps/api/src/karaoke.test.ts
 - apps/api/src/lastfm.test.ts
 - apps/api/src/lib.test.ts
@@ -102,6 +113,7 @@ test-output directories. Listed, not executed — `174` file(s) in total, includ
 - apps/api/src/lib/safe-fetch.test.ts
 - apps/api/src/lib/search-core.test.ts
 - apps/api/src/lib/secrets.test.ts
+- apps/api/src/lib/ttl-cache.test.ts
 - apps/api/src/lib/url-guard.test.ts
 - apps/api/src/lib/waveform.test.ts
 - apps/api/src/library-export.test.ts
@@ -112,6 +124,7 @@ test-output directories. Listed, not executed — `174` file(s) in total, includ
 - apps/api/src/media-routing-route.test.ts
 - apps/api/src/metadata-enrichment.test.ts
 - apps/api/src/metrics-detail.test.ts
+- apps/api/src/mobile-update.test.ts
 - apps/api/src/oauth.test.ts
 - apps/api/src/observability.test.ts
 - apps/api/src/ops-metrics.test.ts
@@ -144,6 +157,7 @@ test-output directories. Listed, not executed — `174` file(s) in total, includ
 - apps/api/src/search-insights.test.ts
 - apps/api/src/search-suggest.test.ts
 - apps/api/src/secrets-at-rest.test.ts
+- apps/api/src/sitemap-data.test.ts
 - apps/api/src/source-health.test.ts
 - apps/api/src/sourcer/fetch-html.test.ts
 - apps/api/src/sourcer/index.test.ts
@@ -195,12 +209,14 @@ test-output directories. Listed, not executed — `174` file(s) in total, includ
 
 </details>
 
-<details><summary><code>apps/web</code> — 5 file(s)</summary>
+<details><summary><code>apps/web</code> — 7 file(s)</summary>
 
 - apps/web/app/admin/request-state.test.ts
 - apps/web/app/admin/track-edit-patch.test.ts
 - apps/web/app/karaoke/recorder.test.ts
+- apps/web/app/offline-audio.test.ts
 - apps/web/app/server-api-base.test.ts
+- apps/web/app/sitemap-utils.test.ts
 - apps/web/app/sleep-timer.test.ts
 
 </details>
@@ -267,8 +283,8 @@ Tests outside any workspace:
 
 ## API routes
 
-Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 355 route(s)
-across 71 file(s).
+Declarations of the form `app.<method>('<path>'` under `apps/api/src` — 485 route(s)
+across 86 file(s).
 
 | Source file                              | Method | Path                                              |
 | ---------------------------------------- | ------ | ------------------------------------------------- |
@@ -280,7 +296,26 @@ across 71 file(s).
 | `apps/api/src/account.ts`                | DELETE | `/api/v1/me/totp`                                 |
 | `apps/api/src/account.ts`                | POST   | `/api/v1/me/totp/confirm`                         |
 | `apps/api/src/account.ts`                | POST   | `/api/v1/me/totp/setup`                           |
+| `apps/api/src/acl.ts`                    | GET    | `/api/v1/admin/access`                            |
 | `apps/api/src/acl.ts`                    | GET    | `/api/v1/admin/acl`                               |
+| `apps/api/src/admin-assistant-routes.ts` | GET    | `/api/v1/admin/assistant`                         |
+| `apps/api/src/admin-command.ts`          | GET    | `/api/v1/admin/ops/overview`                      |
+| `apps/api/src/admin-command.ts`          | GET    | `/api/v1/admin/search`                            |
+| `apps/api/src/admin-editing.ts`          | GET    | `/api/v1/admin/artists`                           |
+| `apps/api/src/admin-editing.ts`          | GET    | `/api/v1/admin/playlists/:id/items`               |
+| `apps/api/src/admin-editing.ts`          | POST   | `/api/v1/admin/playlists/:id/items`               |
+| `apps/api/src/admin-editing.ts`          | DELETE | `/api/v1/admin/playlists/:id/items/:itemId`       |
+| `apps/api/src/admin-editing.ts`          | POST   | `/api/v1/admin/playlists/:id/items/reorder`       |
+| `apps/api/src/admin-editing.ts`          | GET    | `/api/v1/admin/taxonomy`                          |
+| `apps/api/src/admin-editing.ts`          | GET    | `/api/v1/admin/tracks`                            |
+| `apps/api/src/admin-editing.ts`          | GET    | `/api/v1/admin/tracks/facets`                     |
+| `apps/api/src/admin-errors.ts`           | GET    | `/api/v1/admin/errors`                            |
+| `apps/api/src/admin-export.ts`           | GET    | `/api/v1/admin/artists/export`                    |
+| `apps/api/src/admin-export.ts`           | GET    | `/api/v1/admin/users/export`                      |
+| `apps/api/src/admin-notices.ts`          | GET    | `/api/v1/admin/notices`                           |
+| `apps/api/src/admin-notices.ts`          | POST   | `/api/v1/admin/notices`                           |
+| `apps/api/src/admin-notices.ts`          | DELETE | `/api/v1/admin/notices/:id`                       |
+| `apps/api/src/admin-notices.ts`          | PATCH  | `/api/v1/admin/notices/:id`                       |
 | `apps/api/src/admin-ops.ts`              | GET    | `/api/v1/admin/comments`                          |
 | `apps/api/src/admin-ops.ts`              | DELETE | `/api/v1/admin/comments/:id`                      |
 | `apps/api/src/admin-ops.ts`              | POST   | `/api/v1/admin/metadata/enrich-batch`             |
@@ -288,6 +323,31 @@ across 71 file(s).
 | `apps/api/src/admin-ops.ts`              | DELETE | `/api/v1/admin/rooms/:id`                         |
 | `apps/api/src/admin-ops.ts`              | POST   | `/api/v1/admin/streams/warm`                      |
 | `apps/api/src/admin-ops.ts`              | GET    | `/api/v1/admin/system-health`                     |
+| `apps/api/src/admin-toolkit.ts`          | POST   | `/api/v1/admin/albums/rename`                     |
+| `apps/api/src/admin-toolkit.ts`          | GET    | `/api/v1/admin/alerts`                            |
+| `apps/api/src/admin-toolkit.ts`          | POST   | `/api/v1/admin/cache/purge`                       |
+| `apps/api/src/admin-toolkit.ts`          | POST   | `/api/v1/admin/genres/rename`                     |
+| `apps/api/src/admin-toolkit.ts`          | GET    | `/api/v1/admin/inbox`                             |
+| `apps/api/src/admin-toolkit.ts`          | POST   | `/api/v1/admin/inbox/read`                        |
+| `apps/api/src/admin-toolkit.ts`          | GET    | `/api/v1/admin/maintenance`                       |
+| `apps/api/src/admin-toolkit.ts`          | POST   | `/api/v1/admin/maintenance`                       |
+| `apps/api/src/admin-toolkit.ts`          | GET    | `/api/v1/admin/playlists`                         |
+| `apps/api/src/admin-toolkit.ts`          | DELETE | `/api/v1/admin/playlists/:id`                     |
+| `apps/api/src/admin-toolkit.ts`          | PATCH  | `/api/v1/admin/playlists/:id`                     |
+| `apps/api/src/admin-toolkit.ts`          | GET    | `/api/v1/admin/queue/stats`                       |
+| `apps/api/src/admin-toolkit.ts`          | GET    | `/api/v1/admin/reports`                           |
+| `apps/api/src/admin-toolkit.ts`          | PATCH  | `/api/v1/admin/reports/:id`                       |
+| `apps/api/src/admin-toolkit.ts`          | GET    | `/api/v1/admin/users/:id/notes`                   |
+| `apps/api/src/admin-toolkit.ts`          | POST   | `/api/v1/admin/users/:id/notes`                   |
+| `apps/api/src/admin-toolkit.ts`          | DELETE | `/api/v1/admin/users/:id/notes/:noteId`           |
+| `apps/api/src/admin-toolkit.ts`          | POST   | `/api/v1/reports`                                 |
+| `apps/api/src/admin-work.ts`             | GET    | `/api/v1/admin/notes`                             |
+| `apps/api/src/admin-work.ts`             | POST   | `/api/v1/admin/notes`                             |
+| `apps/api/src/admin-work.ts`             | DELETE | `/api/v1/admin/notes/:id`                         |
+| `apps/api/src/admin-work.ts`             | GET    | `/api/v1/admin/tasks`                             |
+| `apps/api/src/admin-work.ts`             | POST   | `/api/v1/admin/tasks`                             |
+| `apps/api/src/admin-work.ts`             | DELETE | `/api/v1/admin/tasks/:id`                         |
+| `apps/api/src/admin-work.ts`             | PATCH  | `/api/v1/admin/tasks/:id`                         |
 | `apps/api/src/admin.ts`                  | PATCH  | `/api/v1/admin/artists/:id`                       |
 | `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/artists/merge`                     |
 | `apps/api/src/admin.ts`                  | GET    | `/api/v1/admin/downloads`                         |
@@ -308,16 +368,30 @@ across 71 file(s).
 | `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/tracks/:id/delete`                 |
 | `apps/api/src/admin.ts`                  | PATCH  | `/api/v1/admin/tracks/:id/gain`                   |
 | `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/tracks/:id/measure-loudness`       |
+| `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/tracks/:id/reprobe`                |
 | `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/tracks/auto-fix-metadata`          |
 | `apps/api/src/admin.ts`                  | GET    | `/api/v1/admin/users`                             |
+| `apps/api/src/admin.ts`                  | DELETE | `/api/v1/admin/users/:id`                         |
+| `apps/api/src/admin.ts`                  | GET    | `/api/v1/admin/users/:id`                         |
 | `apps/api/src/admin.ts`                  | PATCH  | `/api/v1/admin/users/:id`                         |
+| `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/users/:id/ban`                     |
 | `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/users/:id/force-logout`            |
+| `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/users/:id/impersonate`             |
+| `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/users/:id/mute`                    |
+| `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/users/:id/reset-2fa`               |
+| `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/users/:id/reset-password`          |
+| `apps/api/src/admin.ts`                  | GET    | `/api/v1/admin/users/:id/sessions`                |
+| `apps/api/src/admin.ts`                  | DELETE | `/api/v1/admin/users/:id/sessions/:sid`           |
+| `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/users/:id/unban`                   |
+| `apps/api/src/admin.ts`                  | POST   | `/api/v1/admin/users/:id/unmute`                  |
 | `apps/api/src/admin.ts`                  | GET    | `/api/v1/media/:slug`                             |
 | `apps/api/src/admin.ts`                  | GET    | `/api/v1/tracks/:id/lyrics`                       |
 | `apps/api/src/admin.ts`                  | GET    | `/api/v1/tracks/:id/lyrics/translate`             |
 | `apps/api/src/ai-engine.ts`              | GET    | `/api/v1/ai/dj-intro`                             |
 | `apps/api/src/ai-engine.ts`              | POST   | `/api/v1/ai/prompt-playlist`                      |
 | `apps/api/src/analytics.ts`              | GET    | `/api/v1/admin/analytics`                         |
+| `apps/api/src/analytics.ts`              | GET    | `/api/v1/admin/analytics/export`                  |
+| `apps/api/src/analytics.ts`              | GET    | `/api/v1/admin/analytics/range`                   |
 | `apps/api/src/analytics.ts`              | GET    | `/api/v1/admin/analytics/retention`               |
 | `apps/api/src/api-keys.ts`               | GET    | `/api/v1/admin/api-keys`                          |
 | `apps/api/src/api-keys.ts`               | POST   | `/api/v1/admin/api-keys`                          |
@@ -335,6 +409,8 @@ across 71 file(s).
 | `apps/api/src/archive-transparency.ts`   | GET    | `/api/v1/archive/stats`                           |
 | `apps/api/src/archive-transparency.ts`   | GET    | `/api/v1/metadata/musicbrainz`                    |
 | `apps/api/src/archive-transparency.ts`   | GET    | `/api/v1/tracks/:id/provenance`                   |
+| `apps/api/src/archive-worker-routes.ts`  | POST   | `/api/v1/internal/archive/link-report`            |
+| `apps/api/src/archive-worker-routes.ts`  | GET    | `/api/v1/internal/archive/link-sample`            |
 | `apps/api/src/archive-worker-routes.ts`  | POST   | `/api/v1/internal/archive/mark-failed`            |
 | `apps/api/src/archive-worker-routes.ts`  | GET    | `/api/v1/internal/archive/pending`                |
 | `apps/api/src/archive-worker-routes.ts`  | POST   | `/api/v1/internal/archive/register`               |
@@ -351,8 +427,28 @@ across 71 file(s).
 | `apps/api/src/audit.ts`                  | POST   | `/api/v1/admin/audit/retention`                   |
 | `apps/api/src/backup.ts`                 | GET    | `/api/v1/admin/backups`                           |
 | `apps/api/src/backup.ts`                 | POST   | `/api/v1/admin/backups`                           |
+| `apps/api/src/backup.ts`                 | DELETE | `/api/v1/admin/backups/:name`                     |
 | `apps/api/src/backup.ts`                 | GET    | `/api/v1/admin/backups/:name`                     |
 | `apps/api/src/backup.ts`                 | POST   | `/api/v1/admin/backups/:name/restore`             |
+| `apps/api/src/backup.ts`                 | POST   | `/api/v1/admin/backups/retention`                 |
+| `apps/api/src/bale.ts`                   | POST   | `/api/v1/bale/admin-webhook`                      |
+| `apps/api/src/bale.ts`                   | POST   | `/api/v1/bale/webhook`                            |
+| `apps/api/src/bale.ts`                   | DELETE | `/api/v1/me/bale`                                 |
+| `apps/api/src/bale.ts`                   | GET    | `/api/v1/me/bale`                                 |
+| `apps/api/src/bale.ts`                   | POST   | `/api/v1/me/bale/linktoken`                       |
+| `apps/api/src/broadcast-admin.ts`        | GET    | `/api/v1/admin/broadcasts`                        |
+| `apps/api/src/broadcast-admin.ts`        | POST   | `/api/v1/admin/broadcasts`                        |
+| `apps/api/src/broadcast-admin.ts`        | DELETE | `/api/v1/admin/broadcasts/:id`                    |
+| `apps/api/src/broadcast-admin.ts`        | GET    | `/api/v1/admin/broadcasts/:id`                    |
+| `apps/api/src/broadcast-admin.ts`        | PUT    | `/api/v1/admin/broadcasts/:id`                    |
+| `apps/api/src/broadcast-admin.ts`        | POST   | `/api/v1/admin/broadcasts/:id/cancel`             |
+| `apps/api/src/broadcast-admin.ts`        | POST   | `/api/v1/admin/broadcasts/:id/start`              |
+| `apps/api/src/broadcast-admin.ts`        | POST   | `/api/v1/admin/broadcasts/:id/test`               |
+| `apps/api/src/broadcast-admin.ts`        | GET    | `/api/v1/admin/broadcasts/audience`               |
+| `apps/api/src/broadcast-admin.ts`        | GET    | `/api/v1/admin/broadcasts/overview`               |
+| `apps/api/src/broadcast-admin.ts`        | GET    | `/api/v1/admin/broadcasts/sms/opt-outs`           |
+| `apps/api/src/broadcast-admin.ts`        | POST   | `/api/v1/admin/broadcasts/sms/opt-outs`           |
+| `apps/api/src/broadcast-admin.ts`        | DELETE | `/api/v1/admin/broadcasts/sms/opt-outs/:phone`    |
 | `apps/api/src/bulk.ts`                   | POST   | `/api/v1/admin/tracks/bulk`                       |
 | `apps/api/src/bulk.ts`                   | POST   | `/api/v1/admin/tracks/bulk/delete`                |
 | `apps/api/src/bulk.ts`                   | GET    | `/api/v1/admin/tracks/export-csv`                 |
@@ -406,10 +502,13 @@ across 71 file(s).
 | `apps/api/src/enrichment-routes.ts`      | POST   | `/api/v1/admin/tracks/:id/enrich`                 |
 | `apps/api/src/fingerprint.ts`            | POST   | `/api/v1/admin/tracks/:id/fingerprint`            |
 | `apps/api/src/games.ts`                  | GET    | `/api/v1/games/lyric-quiz`                        |
+| `apps/api/src/hot-archive.ts`            | GET    | `/api/v1/hot`                                     |
+| `apps/api/src/infra-report.ts`           | GET    | `/api/v1/admin/infra`                             |
 | `apps/api/src/jobs.ts`                   | POST   | `/api/v1/admin/charts/:source/run`                |
 | `apps/api/src/jobs.ts`                   | GET    | `/api/v1/admin/jobs`                              |
 | `apps/api/src/jobs.ts`                   | POST   | `/api/v1/admin/jobs`                              |
 | `apps/api/src/jobs.ts`                   | DELETE | `/api/v1/admin/jobs/:id`                          |
+| `apps/api/src/jobs.ts`                   | PATCH  | `/api/v1/admin/jobs/:id`                          |
 | `apps/api/src/jobs.ts`                   | POST   | `/api/v1/admin/jobs/:id/run`                      |
 | `apps/api/src/jobs.ts`                   | POST   | `/api/v1/admin/jobs/:id/toggle`                   |
 | `apps/api/src/jobs.ts`                   | GET    | `/api/v1/admin/operations`                        |
@@ -429,6 +528,45 @@ across 71 file(s).
 | `apps/api/src/library-export.ts`         | GET    | `/api/v1/me/export/continuation`                  |
 | `apps/api/src/live-radio.ts`             | GET    | `/api/v1/me/dashboard`                            |
 | `apps/api/src/live-radio.ts`             | GET    | `/api/v1/radio/stations`                          |
+| `apps/api/src/live-radio.ts`             | GET    | `/api/v1/radio/stations/:slug`                    |
+| `apps/api/src/live-radio.ts`             | POST   | `/api/v1/radio/stations/:slug/listen`             |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/action`                       |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/audience`                     |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/campaigns`                    |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/campaigns`                    |
+| `apps/api/src/mail-admin.ts`             | DELETE | `/api/v1/admin/mail/campaigns/:id`                |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/campaigns/:id`                |
+| `apps/api/src/mail-admin.ts`             | PUT    | `/api/v1/admin/mail/campaigns/:id`                |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/campaigns/:id/cancel`         |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/campaigns/:id/start`          |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/campaigns/:id/test`           |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/canned`                       |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/canned`                       |
+| `apps/api/src/mail-admin.ts`             | DELETE | `/api/v1/admin/mail/canned/:id`                   |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/folders`                      |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/health`                       |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/health/bounce-scan`           |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/message`                      |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/messages`                     |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/overview`                     |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/send`                         |
+| `apps/api/src/mail-admin.ts`             | DELETE | `/api/v1/admin/mail/suppression`                  |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/suppression`                  |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/templates`                    |
+| `apps/api/src/mail-admin.ts`             | DELETE | `/api/v1/admin/mail/templates/:key`               |
+| `apps/api/src/mail-admin.ts`             | PUT    | `/api/v1/admin/mail/templates/:key`               |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/templates/:key/test`          |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/admin/mail/ticket`                       |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/ticket`                       |
+| `apps/api/src/mail-admin.ts`             | POST   | `/api/v1/admin/mail/ticket/note`                  |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/mail/click`                              |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/mail/open`                               |
+| `apps/api/src/mail-admin.ts`             | GET    | `/api/v1/mail/unsubscribe`                        |
+| `apps/api/src/mail.ts`                   | GET    | `/api/v1/admin/config/mail`                       |
+| `apps/api/src/mail.ts`                   | PUT    | `/api/v1/admin/config/mail`                       |
+| `apps/api/src/mail.ts`                   | POST   | `/api/v1/admin/config/mail/test`                  |
+| `apps/api/src/mail.ts`                   | POST   | `/api/v1/auth/verify-email`                       |
+| `apps/api/src/mail.ts`                   | POST   | `/api/v1/auth/verify-email/resend`                |
 | `apps/api/src/metadata-worker-routes.ts` | POST   | `/api/v1/internal/metadata/apply`                 |
 | `apps/api/src/metadata-worker-routes.ts` | POST   | `/api/v1/internal/metadata/credits`               |
 | `apps/api/src/metadata-worker-routes.ts` | GET    | `/api/v1/internal/metadata/pending`               |
@@ -447,6 +585,8 @@ across 71 file(s).
 | `apps/api/src/oauth.ts`                  | GET    | `/api/v1/auth/providers`                          |
 | `apps/api/src/oauth.ts`                  | POST   | `/api/v1/auth/telegram`                           |
 | `apps/api/src/oauth.ts`                  | GET    | `/api/v1/auth/telegram/widget`                    |
+| `apps/api/src/oauth.ts`                  | POST   | `/api/v1/me/oauth/google/link`                    |
+| `apps/api/src/oauth.ts`                  | POST   | `/api/v1/me/oauth/google/unlink`                  |
 | `apps/api/src/observability.ts`          | GET    | `/api/v1/admin/metrics`                           |
 | `apps/api/src/ops-metrics.ts`            | GET    | `/api/v1/admin/metrics/operations`                |
 | `apps/api/src/p5-extras.ts`              | GET    | `/api/v1/oembed`                                  |
@@ -481,6 +621,7 @@ across 71 file(s).
 | `apps/api/src/podcasts.ts`               | GET    | `/api/v1/admin/podcasts`                          |
 | `apps/api/src/podcasts.ts`               | POST   | `/api/v1/admin/podcasts`                          |
 | `apps/api/src/podcasts.ts`               | POST   | `/api/v1/admin/podcasts/:id/episodes`             |
+| `apps/api/src/podcasts.ts`               | POST   | `/api/v1/admin/podcasts/:id/refetch`              |
 | `apps/api/src/podcasts.ts`               | PATCH  | `/api/v1/admin/podcasts/episodes/:id/attach`      |
 | `apps/api/src/podcasts.ts`               | POST   | `/api/v1/admin/podcasts/import-rss`               |
 | `apps/api/src/podcasts.ts`               | GET    | `/api/v1/podcasts`                                |
@@ -535,6 +676,7 @@ across 71 file(s).
 | `apps/api/src/routes.ts`                 | PUT    | `/api/v1/handoff`                                 |
 | `apps/api/src/routes.ts`                 | GET    | `/api/v1/likes`                                   |
 | `apps/api/src/routes.ts`                 | GET    | `/api/v1/me/permissions`                          |
+| `apps/api/src/routes.ts`                 | PATCH  | `/api/v1/me/profile`                              |
 | `apps/api/src/routes.ts`                 | GET    | `/api/v1/me/rails`                                |
 | `apps/api/src/routes.ts`                 | GET    | `/api/v1/me/stats`                                |
 | `apps/api/src/routes.ts`                 | GET    | `/api/v1/me/wrapped`                              |
@@ -573,6 +715,7 @@ across 71 file(s).
 | `apps/api/src/server.ts`                 | GET    | `/api/v1/app/version`                             |
 | `apps/api/src/server.ts`                 | GET    | `/api/v1/health`                                  |
 | `apps/api/src/server.ts`                 | GET    | `/api/v1/readyz`                                  |
+| `apps/api/src/sitemap-data.ts`           | GET    | `/api/v1/sitemap-data`                            |
 | `apps/api/src/social-rails.ts`           | GET    | `/api/v1/rails/forgotten-gems`                    |
 | `apps/api/src/social-rails.ts`           | GET    | `/api/v1/rails/on-this-day`                       |
 | `apps/api/src/social-rails.ts`           | GET    | `/api/v1/share/clip/:id`                          |
@@ -593,11 +736,13 @@ across 71 file(s).
 | `apps/api/src/storage/admin-routes.ts`   | GET    | `/api/v1/admin/storage/usage`                     |
 | `apps/api/src/stream.ts`                 | GET    | `/api/v1/stream/:trackId`                         |
 | `apps/api/src/stream.ts`                 | GET    | `/api/v1/stream/:trackId/variant/:variantId`      |
+| `apps/api/src/telegram.ts`               | POST   | `/api/v1/auth/telegram-webapp`                    |
 | `apps/api/src/telegram.ts`               | DELETE | `/api/v1/me/telegram`                             |
 | `apps/api/src/telegram.ts`               | GET    | `/api/v1/me/telegram`                             |
 | `apps/api/src/telegram.ts`               | POST   | `/api/v1/me/telegram/link`                        |
 | `apps/api/src/telegram.ts`               | POST   | `/api/v1/me/telegram/linktoken`                   |
 | `apps/api/src/telegram.ts`               | POST   | `/api/v1/me/telegram/queue`                       |
+| `apps/api/src/telegram.ts`               | POST   | `/api/v1/telegram/admin-webhook`                  |
 | `apps/api/src/telegram.ts`               | POST   | `/api/v1/telegram/webhook`                        |
 | `apps/api/src/track-credits.ts`          | DELETE | `/api/v1/admin/credits/:id`                       |
 | `apps/api/src/track-credits.ts`          | POST   | `/api/v1/admin/tracks/:id/credits`                |
@@ -626,6 +771,7 @@ across 71 file(s).
 | `apps/api/src/webhooks.ts`               | POST   | `/api/v1/admin/webhooks/:id/test`                 |
 | `apps/api/src/webhooks.ts`               | POST   | `/api/v1/admin/webhooks/deliveries/:id/retry`     |
 | `apps/api/src/webhooks.ts`               | GET    | `/api/v1/admin/webhooks/deliveries/dead`          |
+| `apps/api/src/webhooks.ts`               | POST   | `/api/v1/admin/webhooks/deliveries/retry-dead`    |
 | `apps/api/src/webhooks.ts`               | POST   | `/api/v1/admin/webhooks/deliveries/retry-due`     |
 
 ## Migrations
@@ -677,6 +823,15 @@ across 71 file(s).
 | `20261223020000_audio_features`                   | 5     | (no leading comment)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `20261223030000_phone_otp`                        | 17    | Verified mobile number + SMS one-time codes (phone-otp.ts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `20261223040000_archive_skipped`                  | 2     | (no leading comment)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `20261226000000_admin_toolkit`                    | 48    | Admin toolkit: account moderation, session metadata, content reports, admin notes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `20261226000000_email_verification`               | 15    | Email verification (mail.ts): verified timestamp on the account + one-time links.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `20261226020000_mail_campaigns`                   | 44    | Mail campaigns (/admin/mail): stored campaigns, per-recipient delivery log and one-click unsubscribe list.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `20261226040000_mail_panel_extras`                | 60    | Mail panel extras: support tickets keyed by Message-ID, internal notes, canned replies, editable transactional templates, campaign scheduling / welcome drip / A-B subjects and per-recipient open & click tracking.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `20261226060000_bale_links`                       | 10    | Bale (بله) chat ↔ account links (bale.ts), mirroring "TelegramLink".                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `20261226120000_broadcasts`                       | 43    | Multi-channel broadcast campaigns (/admin/campaigns): SMS and Telegram campaigns with per-recipient delivery log, plus the SMS opt-out list.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `20261226140000_admin_workbench`                  | 38    | Admin workbench (/admin/tasks) and internal notes on tracks/artists. AdminTask: shared to-dos plus assistant suggestions promoted with a unique sourceKey. ContentNote: polymorphic notes (targetType + targetId).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `20261226160000_admin_notices`                    | 20    | In-panel admin announcements shown on the profile page (/admin/notices). Nothing is sent outside the app; displayed for a date window and audience.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `20261228000000_track_title_artist_trgm`          | 9     | The ranked /tracks search filters on lower(title) / lower(artistName) with LIKE '%…%' (contains). Only searchText had a trigram GIN index, so those two predicates were full sequential scans of the 580k-row table (~1.3-2 s/query). Expression trigram indexes let the same predicate do a bitmap index scan. On production the indexes were built with CREATE INDEX CONCURRENTLY first; this plain IF NOT EXISTS version is a no-op there and covers fresh installs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 ## Environment variables
 
@@ -684,105 +839,128 @@ Union of the `KEY=` lines in `apps/api/.env.example` and every `process.env.X` /
 reference under `apps/api/src` **or** `apps/api/scripts` (tests excluded), plus `env("X")` reads
 in `apps/api/prisma`.
 
-| Variable                          | .env.example | Status                | Read by                                                                                                                                                                                                                                              |
-| --------------------------------- | ------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ACOUSTID_API_KEY`                | —            | code-only             | `apps/api/src/fingerprint.ts`                                                                                                                                                                                                                        |
-| `ADMIN_BOOTSTRAP_EMAIL`           | commented    | example only (unused) | —                                                                                                                                                                                                                                                    |
-| `APP_RELEASE_FILE`                | —            | code-only             | `apps/api/src/app-release.ts`                                                                                                                                                                                                                        |
-| `ARCHIVE_WORKER_KEY`              | —            | code-only             | `apps/api/src/archive-worker-routes.ts`, `apps/api/src/audio-features.ts`, `apps/api/src/metadata-worker-routes.ts`                                                                                                                                  |
-| `BACKUP_KEEP`                     | —            | code-only             | `apps/api/src/backup.ts`                                                                                                                                                                                                                             |
-| `BULK_CONFIRM_SECRET`             | —            | code-only             | `apps/api/src/bulk.ts`                                                                                                                                                                                                                               |
-| `CORS_ORIGINS`                    | active       | documented            | `apps/api/src/catalog-live.ts`, `apps/api/src/lib/origin.ts`, `apps/api/src/oauth.ts`, `apps/api/src/server.ts`                                                                                                                                      |
-| `DATABASE_URL`                    | active       | documented            | `apps/api/prisma/schema.prisma`, `apps/api/scripts/backfill-archive.ts`, `apps/api/scripts/migrate.ts`, `apps/api/src/room-bus.ts`, `apps/api/src/test-db-preflight.ts`                                                                              |
-| `DIRECT_URL`                      | —            | code-only             | `apps/api/src/room-bus.ts`                                                                                                                                                                                                                           |
-| `DST`                             | —            | code-only             | `apps/api/scripts/merge-db.ts`                                                                                                                                                                                                                       |
-| `EU_RELAY_FALLBACK_URL`           | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                           |
-| `EU_RELAY_SECRET`                 | —            | code-only             | `apps/api/scripts/recover-real-covers.ts`, `apps/api/src/charts.ts`, `apps/api/src/covers.ts`, `apps/api/src/discover.ts`, `apps/api/src/stream.ts`                                                                                                  |
-| `EU_RELAY_URL`                    | —            | code-only             | `apps/api/scripts/recover-real-covers.ts`, `apps/api/src/charts.ts`, `apps/api/src/config.ts`, `apps/api/src/covers.ts`, `apps/api/src/discover.ts`, `apps/api/src/monitor.ts`, `apps/api/src/ops-metrics.ts`, `apps/api/src/stream.ts`              |
-| `FFMPEG_PATH`                     | commented    | documented (optional) | `apps/api/scripts/fix-album-tracks.ts`, `apps/api/src/admin-ops.ts`, `apps/api/src/audio-cache.ts`, `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts`, `apps/api/src/storage/ladder.ts`                                            |
-| `GITHUB_CLIENT_ID`                | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                              |
-| `GITHUB_CLIENT_SECRET`            | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                              |
-| `GITHUB_OAUTH_REDIRECT_URI`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                              |
-| `GOOGLE_CLIENT_ID`                | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                              |
-| `GOOGLE_CLIENT_SECRET`            | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                              |
-| `GOOGLE_OAUTH_REDIRECT_URI`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                              |
-| `IPPANEL_API_KEY`                 | commented    | documented (optional) | `apps/api/src/sms.ts`                                                                                                                                                                                                                                |
-| `IPPANEL_BASE_URL`                | commented    | documented (optional) | `apps/api/src/sms.ts`                                                                                                                                                                                                                                |
-| `IPPANEL_FROM_NUMBER`             | commented    | documented (optional) | `apps/api/src/sms.ts`                                                                                                                                                                                                                                |
-| `IPPANEL_PATTERN_CODE`            | commented    | documented (optional) | `apps/api/src/sms.ts`                                                                                                                                                                                                                                |
-| `KANZHE_API`                       | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                                                                                       |
-| `KANZHE_AUDIO_CACHE`               | —            | code-only             | `apps/api/src/audio-cache.ts`, `apps/api/src/jobs.ts`, `apps/api/src/storage/policy.ts`                                                                                                                                                              |
-| `KANZHE_AUDIO_CACHE_MAX_MB`        | —            | code-only             | `apps/api/src/audio-cache.ts`                                                                                                                                                                                                                        |
-| `KANZHE_AUTO_INGEST`               | commented    | documented (optional) | `apps/api/src/auto-ingest.ts`                                                                                                                                                                                                                        |
-| `KANZHE_AUTO_INGEST_MINUTES`       | commented    | documented (optional) | `apps/api/src/auto-ingest.ts`                                                                                                                                                                                                                        |
-| `KANZHE_BACKUP_DIR`                | —            | code-only             | `apps/api/src/ops-metrics.ts`                                                                                                                                                                                                                        |
-| `KANZHE_BACKUP_KEY`                | commented    | documented (optional) | `apps/api/src/backup.ts`, `apps/api/src/ops-metrics.ts`, `apps/api/src/password-reset.ts`, `apps/api/src/phone-otp.ts`, `apps/api/src/telegram.ts`                                                                                                   |
-| `KANZHE_COVER_DIR`                 | —            | code-only             | `apps/api/src/covers.ts`, `apps/api/src/storage/migrate-covers.ts`                                                                                                                                                                                   |
-| `KANZHE_COVER_STORE_MAX_MB`        | —            | code-only             | `apps/api/src/covers.ts`                                                                                                                                                                                                                             |
-| `KANZHE_EMAIL`                     | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                                                                                       |
-| `KANZHE_ENABLE_DOCS`               | commented    | documented (optional) | `apps/api/src/server.ts`                                                                                                                                                                                                                             |
-| `KANZHE_GUEST_ALLOW_REGISTER`      | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                                                                                                                                                        |
-| `KANZHE_GUEST_EMAIL`               | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                                                                                                                                                        |
-| `KANZHE_GUEST_PASSWORD`            | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                                                                                                                                                        |
-| `KANZHE_IMPORT_COOKIE`             | commented    | documented (optional) | `apps/api/scripts/backfill-albums.ts`, `apps/api/scripts/fix-album-tracks.ts`, `apps/api/scripts/import-albums.ts`, `apps/api/scripts/import-radiojavan.ts`, `apps/api/src/sourcer/fetch-html.ts`                                                    |
-| `KANZHE_IMPORT_DIR`                | commented    | documented (optional) | `apps/api/src/lib/media-input.ts`                                                                                                                                                                                                                    |
-| `KANZHE_IMPORT_ROOT`               | —            | code-only             | `apps/api/src/lib/media-input.ts`                                                                                                                                                                                                                    |
-| `KANZHE_IMPORT_USER_AGENT`         | commented    | documented (optional) | `apps/api/scripts/backfill-albums.ts`, `apps/api/scripts/fix-album-tracks.ts`, `apps/api/scripts/import-albums.ts`, `apps/api/scripts/import-radiojavan.ts`, `apps/api/scripts/quarantine-unplayable.ts`, `apps/api/src/sourcer/fetch-html.ts`       |
-| `KANZHE_INTERNAL_BASE`             | —            | code-only             | `apps/api/src/stream-patrol.ts`                                                                                                                                                                                                                      |
-| `KANZHE_MAX_STREAMS`               | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                                                                                                                                             |
-| `KANZHE_MAX_STREAMS_PER_IP`        | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                                                                                                                                             |
-| `KANZHE_MAX_STREAM_BYTES`          | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                                                                                                                                             |
-| `KANZHE_NO_LISTEN`                 | commented    | documented (optional) | `apps/api/src/server.ts`                                                                                                                                                                                                                             |
-| `KANZHE_PASSWORD`                  | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                                                                                       |
-| `KANZHE_SCHEDULER`                 | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                                                                                          |
-| `KANZHE_SCHEDULER_MS`              | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                                                                                          |
-| `KANZHE_SECRET_KEY`                | commented    | documented (optional) | `apps/api/src/lib/secrets.ts`, `apps/api/src/password-reset.ts`, `apps/api/src/phone-otp.ts`                                                                                                                                                         |
-| `KANZHE_SLOW_QUERY_MS`             | commented    | documented (optional) | `apps/api/src/db.ts`                                                                                                                                                                                                                                 |
-| `KANZHE_STREAM_BITRATE`            | commented    | documented (optional) | `apps/api/src/discover.ts`                                                                                                                                                                                                                           |
-| `KANZHE_STREAM_FORMAT`             | commented    | example only (unused) | —                                                                                                                                                                                                                                                    |
-| `KANZHE_WARM_CONCURRENCY`          | —            | code-only             | `apps/api/src/warm-queue.ts`                                                                                                                                                                                                                         |
-| `LASTFM_API_KEY`                  | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                                                                                                                                             |
-| `LASTFM_SHARED_SECRET`            | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                                                                                                                                             |
-| `LOCALAPPDATA`                    | —            | code-only             | `apps/api/src/ytdlp-worker.ts`                                                                                                                                                                                                                       |
-| `MAINTENANCE_FROM`                | —            | code-only             | `apps/api/src/maintenance-mode.ts`                                                                                                                                                                                                                   |
-| `MAINTENANCE_MESSAGE`             | —            | code-only             | `apps/api/src/maintenance-mode.ts`                                                                                                                                                                                                                   |
-| `MAINTENANCE_MODE`                | —            | code-only             | `apps/api/src/maintenance-mode.ts`                                                                                                                                                                                                                   |
-| `MAINTENANCE_UNTIL`               | —            | code-only             | `apps/api/src/maintenance-mode.ts`                                                                                                                                                                                                                   |
-| `MEDIA_BANDWIDTH_METER`           | —            | code-only             | `apps/api/src/storage/bandwidth.ts`                                                                                                                                                                                                                  |
-| `MEDIA_LOCAL_ROOT`                | —            | code-only             | `apps/api/src/storage/admin-routes.ts`, `apps/api/src/storage/registry.ts`                                                                                                                                                                           |
-| `MIGRATE_FAIL_ON_DRIFT`           | commented    | documented (optional) | `apps/api/scripts/migrate.ts`                                                                                                                                                                                                                        |
-| `MOBILE_ANDROID_DOWNLOAD_URL`     | —            | code-only             | `apps/api/src/server.ts`                                                                                                                                                                                                                             |
-| `MOBILE_ANDROID_MIN_VERSION_CODE` | —            | code-only             | `apps/api/src/server.ts`                                                                                                                                                                                                                             |
-| `MOBILE_ANDROID_VERSION_CODE`     | —            | code-only             | `apps/api/src/server.ts`                                                                                                                                                                                                                             |
-| `MOBILE_ANDROID_VERSION_NAME`     | —            | code-only             | `apps/api/src/server.ts`                                                                                                                                                                                                                             |
-| `NAME`                            | —            | code-only             | `apps/api/src/storage/env.ts`                                                                                                                                                                                                                        |
-| `NEXT_PUBLIC_WEB_URL`             | —            | code-only             | `apps/api/src/lib/origin.ts`, `apps/api/src/oauth.ts`                                                                                                                                                                                                |
-| `NODE_ENV`                        | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/lib/origin.ts`, `apps/api/src/server.ts`, `apps/api/src/telegram.ts`                                                                                                                                    |
-| `NODE_TEST_CONTEXT`               | —            | code-only             | `apps/api/src/db.ts`, `apps/api/src/server.ts`                                                                                                                                                                                                       |
-| `PORT`                            | active       | documented            | `apps/api/src/admin-ops.ts`, `apps/api/src/routes.ts`, `apps/api/src/server.ts`, `apps/api/src/stream-patrol.ts`, `apps/api/src/stream.ts`, `apps/api/src/warm-queue.ts`                                                                             |
-| `PUBLIC_ORIGIN`                   | commented    | documented (optional) | `apps/api/src/lib/origin.ts`, `apps/api/src/oauth.ts`, `apps/api/src/p5-extras.ts`, `apps/api/src/social-rails.ts`, `apps/api/src/telegram.ts`                                                                                                       |
-| `SMOKE_ALLOW_AUDIT_PURGE`         | commented    | documented (optional) | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                     |
-| `SMOKE_ALLOW_LIVE`                | commented    | documented (optional) | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                     |
-| `SMOKE_API`                       | —            | code-only             | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                     |
-| `SOURCE_DB_URL`                   | commented    | documented (optional) | `apps/api/scripts/seed.ts`                                                                                                                                                                                                                           |
-| `SRC`                             | —            | code-only             | `apps/api/scripts/merge-db.ts`                                                                                                                                                                                                                       |
-| `STREAM_CDN_URL`                  | —            | code-only             | `apps/api/src/config.ts`                                                                                                                                                                                                                             |
-| `SUBSONIC_LIBRARY_NAME`           | —            | code-only             | `apps/api/src/subsonic.ts`                                                                                                                                                                                                                           |
-| `SUBSONIC_PASSWORD`               | —            | code-only             | `apps/api/src/subsonic.ts`                                                                                                                                                                                                                           |
-| `SUBSONIC_USER`                   | —            | code-only             | `apps/api/src/subsonic.ts`                                                                                                                                                                                                                           |
-| `TELEGRAM_ALERT_CHAT_ID`          | —            | code-only             | `apps/api/src/monitor.ts`                                                                                                                                                                                                                            |
-| `TELEGRAM_BOT_TOKEN`              | commented    | documented (optional) | `apps/api/scripts/telegram-bot.ts`, `apps/api/src/maintenance.ts`, `apps/api/src/monitor.ts`, `apps/api/src/oauth.ts`, `apps/api/src/password-reset.ts`, `apps/api/src/phone-otp.ts`, `apps/api/src/telegram-crawler.ts`, `apps/api/src/telegram.ts` |
-| `TELEGRAM_BOT_USERNAME`           | —            | code-only             | `apps/api/src/oauth.ts`, `apps/api/src/password-reset.ts`                                                                                                                                                                                            |
-| `TELEGRAM_WEBHOOK_SECRET`         | —            | code-only             | `apps/api/src/telegram.ts`                                                                                                                                                                                                                           |
-| `TRUST_PROXY`                     | active       | documented            | `apps/api/src/server.ts`                                                                                                                                                                                                                             |
-| `TZ`                              | —            | code-only             | `apps/api/src/metrics-detail.ts`                                                                                                                                                                                                                     |
-| `WEB_BASE`                        | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                                                                                                                                                                                   |
-| `YTDLP_PATH`                      | commented    | documented (optional) | `apps/api/src/admin-ops.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                                                                                          |
-| `YTDLP_PROXY`                     | —            | code-only             | `apps/api/src/discover.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                                                                                           |
-| `YT_MAX_INFLIGHT_TOTAL`           | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                           |
-| `YT_MAX_QUEUE`                    | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                           |
+| Variable                          | .env.example | Status                | Read by                                                                                                                                                                                                                                                        |
+| --------------------------------- | ------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACOUSTID_API_KEY`                | —            | code-only             | `apps/api/src/fingerprint.ts`                                                                                                                                                                                                                                  |
+| `ADMIN_BOOTSTRAP_EMAIL`           | commented    | example only (unused) | —                                                                                                                                                                                                                                                              |
+| `APP_RELEASE_FILE`                | —            | code-only             | `apps/api/src/app-release.ts`, `apps/api/src/telegram.ts`                                                                                                                                                                                                      |
+| `ARCHIVE_WORKER_KEY`              | —            | code-only             | `apps/api/src/archive-worker-routes.ts`, `apps/api/src/audio-features.ts`, `apps/api/src/metadata-worker-routes.ts`                                                                                                                                            |
+| `BACKUP_KEEP`                     | —            | code-only             | `apps/api/src/backup.ts`                                                                                                                                                                                                                                       |
+| `BALE_ADMIN_BOT_TOKEN`            | —            | code-only             | `apps/api/src/bale.ts`, `apps/api/src/bot-services.ts`, `apps/api/src/infra-report.ts`, `apps/api/src/maintenance.ts`, `apps/api/src/monitor.ts`                                                                                                               |
+| `BALE_ALERT_CHAT_ID`              | —            | code-only             | `apps/api/src/bot-services.ts`, `apps/api/src/infra-report.ts`, `apps/api/src/maintenance.ts`, `apps/api/src/monitor.ts`                                                                                                                                       |
+| `BALE_API_BASE`                   | —            | code-only             | `apps/api/src/bale.ts`, `apps/api/src/bot-services.ts`                                                                                                                                                                                                         |
+| `BALE_BOT_TOKEN`                  | —            | code-only             | `apps/api/src/bale.ts`                                                                                                                                                                                                                                         |
+| `BALE_BOT_USERNAME`               | —            | code-only             | `apps/api/src/bale.ts`                                                                                                                                                                                                                                         |
+| `BALE_CHANNEL_ID`                 | —            | code-only             | `apps/api/src/channel-post.ts`                                                                                                                                                                                                                                 |
+| `BALE_WEBHOOK_SECRET`             | —            | code-only             | `apps/api/src/bale.ts`                                                                                                                                                                                                                                         |
+| `BULK_CONFIRM_SECRET`             | —            | code-only             | `apps/api/src/bulk.ts`                                                                                                                                                                                                                                         |
+| `CHANNEL_POST_INTERVAL_MIN`       | —            | code-only             | `apps/api/src/channel-post.ts`                                                                                                                                                                                                                                 |
+| `CORS_ORIGINS`                    | active       | documented            | `apps/api/src/catalog-live.ts`, `apps/api/src/lib/origin.ts`, `apps/api/src/oauth.ts`, `apps/api/src/server.ts`                                                                                                                                                |
+| `DATABASE_URL`                    | active       | documented            | `apps/api/prisma/schema.prisma`, `apps/api/scripts/backfill-archive.ts`, `apps/api/scripts/migrate.ts`, `apps/api/src/room-bus.ts`, `apps/api/src/test-db-preflight.ts`                                                                                        |
+| `DIRECT_URL`                      | —            | code-only             | `apps/api/src/room-bus.ts`                                                                                                                                                                                                                                     |
+| `DST`                             | —            | code-only             | `apps/api/scripts/merge-db.ts`                                                                                                                                                                                                                                 |
+| `EU_RELAY_FALLBACK_URL`           | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                                     |
+| `EU_RELAY_SECRET`                 | —            | code-only             | `apps/api/scripts/recover-real-covers.ts`, `apps/api/src/charts.ts`, `apps/api/src/covers.ts`, `apps/api/src/discover.ts`, `apps/api/src/stream.ts`                                                                                                            |
+| `EU_RELAY_URL`                    | —            | code-only             | `apps/api/scripts/recover-real-covers.ts`, `apps/api/src/charts.ts`, `apps/api/src/config.ts`, `apps/api/src/covers.ts`, `apps/api/src/discover.ts`, `apps/api/src/monitor.ts`, `apps/api/src/ops-metrics.ts`, `apps/api/src/stream.ts`                        |
+| `FFMPEG_PATH`                     | commented    | documented (optional) | `apps/api/scripts/fix-album-tracks.ts`, `apps/api/src/admin-ops.ts`, `apps/api/src/audio-cache.ts`, `apps/api/src/lib/loudness-scan.ts`, `apps/api/src/lib/waveform.ts`, `apps/api/src/storage/ladder.ts`                                                      |
+| `GITHUB_CLIENT_ID`                | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
+| `GITHUB_CLIENT_SECRET`            | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
+| `GITHUB_OAUTH_REDIRECT_URI`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
+| `GOOGLE_CLIENT_ID`                | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
+| `GOOGLE_CLIENT_SECRET`            | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
+| `GOOGLE_OAUTH_REDIRECT_URI`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
+| `IMAP_HOST`                       | —            | code-only             | `apps/api/src/mail-admin.ts`                                                                                                                                                                                                                                   |
+| `IMAP_PASS`                       | —            | code-only             | `apps/api/src/mail-admin.ts`                                                                                                                                                                                                                                   |
+| `IMAP_PORT`                       | —            | code-only             | `apps/api/src/mail-admin.ts`                                                                                                                                                                                                                                   |
+| `IMAP_USER`                       | —            | code-only             | `apps/api/src/mail-admin.ts`                                                                                                                                                                                                                                   |
+| `IPPANEL_API_KEY`                 | commented    | documented (optional) | `apps/api/src/sms.ts`                                                                                                                                                                                                                                          |
+| `IPPANEL_BASE_URL`                | commented    | documented (optional) | `apps/api/src/sms.ts`                                                                                                                                                                                                                                          |
+| `IPPANEL_FROM_NUMBER`             | commented    | documented (optional) | `apps/api/src/sms.ts`                                                                                                                                                                                                                                          |
+| `IPPANEL_PATTERN_CODE`            | commented    | documented (optional) | `apps/api/src/sms.ts`                                                                                                                                                                                                                                          |
+| `KANZHE_API`                      | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                                                                                                 |
+| `KANZHE_AUDIO_CACHE`              | —            | code-only             | `apps/api/src/audio-cache.ts`, `apps/api/src/jobs.ts`, `apps/api/src/storage/policy.ts`                                                                                                                                                                        |
+| `KANZHE_AUDIO_CACHE_MAX_MB`       | —            | code-only             | `apps/api/src/audio-cache.ts`                                                                                                                                                                                                                                  |
+| `KANZHE_AUTO_INGEST`              | commented    | documented (optional) | `apps/api/src/auto-ingest.ts`                                                                                                                                                                                                                                  |
+| `KANZHE_AUTO_INGEST_MINUTES`      | commented    | documented (optional) | `apps/api/src/auto-ingest.ts`                                                                                                                                                                                                                                  |
+| `KANZHE_BACKUP_DIR`               | —            | code-only             | `apps/api/src/ops-metrics.ts`                                                                                                                                                                                                                                  |
+| `KANZHE_BACKUP_KEY`               | commented    | documented (optional) | `apps/api/src/backup.ts`, `apps/api/src/mail-admin.ts`, `apps/api/src/ops-metrics.ts`, `apps/api/src/password-reset.ts`, `apps/api/src/phone-otp.ts`, `apps/api/src/telegram.ts`                                                                               |
+| `KANZHE_COVER_DIR`                | —            | code-only             | `apps/api/src/covers.ts`, `apps/api/src/storage/migrate-covers.ts`                                                                                                                                                                                             |
+| `KANZHE_COVER_STORE_MAX_MB`       | —            | code-only             | `apps/api/src/covers.ts`                                                                                                                                                                                                                                       |
+| `KANZHE_EMAIL`                    | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                                                                                                 |
+| `KANZHE_ENABLE_DOCS`              | commented    | documented (optional) | `apps/api/src/server.ts`                                                                                                                                                                                                                                       |
+| `KANZHE_GUEST_ALLOW_REGISTER`     | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                                                                                                                                                                  |
+| `KANZHE_GUEST_EMAIL`              | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                                                                                                                                                                  |
+| `KANZHE_GUEST_PASSWORD`           | —            | code-only             | `apps/api/scripts/ws-test.ts`                                                                                                                                                                                                                                  |
+| `KANZHE_IMPORT_COOKIE`            | commented    | documented (optional) | `apps/api/scripts/backfill-albums.ts`, `apps/api/scripts/fix-album-tracks.ts`, `apps/api/scripts/import-albums.ts`, `apps/api/scripts/import-radiojavan.ts`, `apps/api/src/sourcer/fetch-html.ts`                                                              |
+| `KANZHE_IMPORT_DIR`               | commented    | documented (optional) | `apps/api/src/lib/media-input.ts`                                                                                                                                                                                                                              |
+| `KANZHE_IMPORT_ROOT`              | —            | code-only             | `apps/api/src/lib/media-input.ts`                                                                                                                                                                                                                              |
+| `KANZHE_IMPORT_USER_AGENT`        | commented    | documented (optional) | `apps/api/scripts/backfill-albums.ts`, `apps/api/scripts/fix-album-tracks.ts`, `apps/api/scripts/import-albums.ts`, `apps/api/scripts/import-radiojavan.ts`, `apps/api/scripts/quarantine-unplayable.ts`, `apps/api/src/sourcer/fetch-html.ts`                 |
+| `KANZHE_INTERNAL_BASE`            | —            | code-only             | `apps/api/src/stream-patrol.ts`                                                                                                                                                                                                                                |
+| `KANZHE_MAX_STREAMS`              | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                                                                                                                                                       |
+| `KANZHE_MAX_STREAMS_PER_IP`       | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                                                                                                                                                       |
+| `KANZHE_MAX_STREAM_BYTES`         | commented    | documented (optional) | `apps/api/src/stream.ts`                                                                                                                                                                                                                                       |
+| `KANZHE_NO_LISTEN`                | commented    | documented (optional) | `apps/api/src/server.ts`                                                                                                                                                                                                                                       |
+| `KANZHE_PASSWORD`                 | —            | code-only             | `apps/api/scripts/ws-sanity.ts`, `apps/api/scripts/ws-test.ts`                                                                                                                                                                                                 |
+| `KANZHE_SCHEDULER`                | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                                                                                                    |
+| `KANZHE_SCHEDULER_MS`             | commented    | documented (optional) | `apps/api/src/scheduler.ts`                                                                                                                                                                                                                                    |
+| `KANZHE_SECRET_KEY`               | commented    | documented (optional) | `apps/api/src/lib/secrets.ts`, `apps/api/src/mail-admin.ts`, `apps/api/src/password-reset.ts`, `apps/api/src/phone-otp.ts`                                                                                                                                     |
+| `KANZHE_SLOW_QUERY_MS`            | commented    | documented (optional) | `apps/api/src/db.ts`                                                                                                                                                                                                                                           |
+| `KANZHE_STREAM_BITRATE`           | commented    | documented (optional) | `apps/api/src/discover.ts`                                                                                                                                                                                                                                     |
+| `KANZHE_STREAM_FORMAT`            | commented    | example only (unused) | —                                                                                                                                                                                                                                                              |
+| `KANZHE_WARM_CONCURRENCY`         | —            | code-only             | `apps/api/src/warm-queue.ts`                                                                                                                                                                                                                                   |
+| `LASTFM_API_KEY`                  | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                                                                                                                                                       |
+| `LASTFM_SHARED_SECRET`            | commented    | documented (optional) | `apps/api/src/lastfm.ts`                                                                                                                                                                                                                                       |
+| `LOCALAPPDATA`                    | —            | code-only             | `apps/api/src/ytdlp-worker.ts`                                                                                                                                                                                                                                 |
+| `MAIL_CAMPAIGN_PER_MIN`           | —            | code-only             | `apps/api/src/mail-admin.ts`                                                                                                                                                                                                                                   |
+| `MAIL_FROM`                       | —            | code-only             | `apps/api/src/mail.ts`                                                                                                                                                                                                                                         |
+| `MAINTENANCE_FROM`                | —            | code-only             | `apps/api/src/maintenance-mode.ts`                                                                                                                                                                                                                             |
+| `MAINTENANCE_MESSAGE`             | —            | code-only             | `apps/api/src/maintenance-mode.ts`                                                                                                                                                                                                                             |
+| `MAINTENANCE_MODE`                | —            | code-only             | `apps/api/src/maintenance-mode.ts`                                                                                                                                                                                                                             |
+| `MAINTENANCE_UNTIL`               | —            | code-only             | `apps/api/src/maintenance-mode.ts`                                                                                                                                                                                                                             |
+| `MEDIA_BANDWIDTH_METER`           | —            | code-only             | `apps/api/src/storage/bandwidth.ts`                                                                                                                                                                                                                            |
+| `MEDIA_LOCAL_ROOT`                | —            | code-only             | `apps/api/src/storage/admin-routes.ts`, `apps/api/src/storage/registry.ts`                                                                                                                                                                                     |
+| `MIGRATE_FAIL_ON_DRIFT`           | commented    | documented (optional) | `apps/api/scripts/migrate.ts`                                                                                                                                                                                                                                  |
+| `MOBILE_ANDROID_DOWNLOAD_URL`     | —            | code-only             | `apps/api/src/server.ts`                                                                                                                                                                                                                                       |
+| `MOBILE_ANDROID_MIN_VERSION_CODE` | —            | code-only             | `apps/api/src/server.ts`                                                                                                                                                                                                                                       |
+| `MOBILE_ANDROID_VERSION_CODE`     | —            | code-only             | `apps/api/src/server.ts`                                                                                                                                                                                                                                       |
+| `MOBILE_ANDROID_VERSION_NAME`     | —            | code-only             | `apps/api/src/server.ts`                                                                                                                                                                                                                                       |
+| `NAME`                            | —            | code-only             | `apps/api/src/storage/env.ts`                                                                                                                                                                                                                                  |
+| `NEXT_PUBLIC_WEB_URL`             | —            | code-only             | `apps/api/src/lib/origin.ts`, `apps/api/src/oauth.ts`                                                                                                                                                                                                          |
+| `NODE_ENV`                        | —            | code-only             | `apps/api/scripts/ws-test.ts`, `apps/api/src/bale.ts`, `apps/api/src/lib/origin.ts`, `apps/api/src/server.ts`, `apps/api/src/telegram.ts`                                                                                                                      |
+| `NODE_TEST_CONTEXT`               | —            | code-only             | `apps/api/src/db.ts`, `apps/api/src/server.ts`                                                                                                                                                                                                                 |
+| `PORT`                            | active       | documented            | `apps/api/src/admin-ops.ts`, `apps/api/src/routes.ts`, `apps/api/src/server.ts`, `apps/api/src/stream-patrol.ts`, `apps/api/src/stream.ts`, `apps/api/src/warm-queue.ts`                                                                                       |
+| `PUBLIC_ORIGIN`                   | commented    | documented (optional) | `apps/api/src/channel-post.ts`, `apps/api/src/lib/origin.ts`, `apps/api/src/mail-admin.ts`, `apps/api/src/mail.ts`, `apps/api/src/oauth.ts`, `apps/api/src/p5-extras.ts`, `apps/api/src/routes.ts`, `apps/api/src/social-rails.ts`, `apps/api/src/telegram.ts` |
+| `SMOKE_ALLOW_AUDIT_PURGE`         | commented    | documented (optional) | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                               |
+| `SMOKE_ALLOW_LIVE`                | commented    | documented (optional) | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                               |
+| `SMOKE_API`                       | —            | code-only             | `apps/api/scripts/smoke-live.ts`                                                                                                                                                                                                                               |
+| `SMTP_HOST`                       | —            | code-only             | `apps/api/src/mail.ts`                                                                                                                                                                                                                                         |
+| `SMTP_PASS`                       | —            | code-only             | `apps/api/src/mail.ts`                                                                                                                                                                                                                                         |
+| `SMTP_PORT`                       | —            | code-only             | `apps/api/src/mail.ts`                                                                                                                                                                                                                                         |
+| `SMTP_SECURE`                     | —            | code-only             | `apps/api/src/mail.ts`                                                                                                                                                                                                                                         |
+| `SMTP_USER`                       | —            | code-only             | `apps/api/src/mail.ts`                                                                                                                                                                                                                                         |
+| `SOURCE_DB_URL`                   | commented    | documented (optional) | `apps/api/scripts/seed.ts`                                                                                                                                                                                                                                     |
+| `SRC`                             | —            | code-only             | `apps/api/scripts/merge-db.ts`                                                                                                                                                                                                                                 |
+| `STREAM_CDN_URL`                  | —            | code-only             | `apps/api/src/config.ts`                                                                                                                                                                                                                                       |
+| `SUBSONIC_LIBRARY_NAME`           | —            | code-only             | `apps/api/src/subsonic.ts`                                                                                                                                                                                                                                     |
+| `SUBSONIC_PASSWORD`               | —            | code-only             | `apps/api/src/subsonic.ts`                                                                                                                                                                                                                                     |
+| `SUBSONIC_USER`                   | —            | code-only             | `apps/api/src/subsonic.ts`                                                                                                                                                                                                                                     |
+| `TELEGRAM_ADMIN_BOT_TOKEN`        | —            | code-only             | `apps/api/src/bot-services.ts`, `apps/api/src/telegram.ts`                                                                                                                                                                                                     |
+| `TELEGRAM_ALERT_CHAT_ID`          | —            | code-only             | `apps/api/src/bot-services.ts`, `apps/api/src/infra-report.ts`, `apps/api/src/monitor.ts`                                                                                                                                                                      |
+| `TELEGRAM_API_BASE`               | —            | code-only             | `apps/api/src/bot-services.ts`, `apps/api/src/recap-push.ts`, `apps/api/src/telegram.ts`                                                                                                                                                                       |
+| `TELEGRAM_BOT_TOKEN`              | commented    | documented (optional) | `apps/api/scripts/telegram-bot.ts`, `apps/api/src/mail-admin.ts`, `apps/api/src/oauth.ts`, `apps/api/src/password-reset.ts`, `apps/api/src/phone-otp.ts`, `apps/api/src/telegram-crawler.ts`, `apps/api/src/telegram.ts`                                       |
+| `TELEGRAM_BOT_USERNAME`           | —            | code-only             | `apps/api/src/channel-post.ts`, `apps/api/src/oauth.ts`, `apps/api/src/password-reset.ts`, `apps/api/src/telegram.ts`                                                                                                                                          |
+| `TELEGRAM_CHANNEL_ID`             | —            | code-only             | `apps/api/src/channel-post.ts`                                                                                                                                                                                                                                 |
+| `TELEGRAM_WEBHOOK_SECRET`         | —            | code-only             | `apps/api/src/telegram.ts`                                                                                                                                                                                                                                     |
+| `TRUST_PROXY`                     | active       | documented            | `apps/api/src/server.ts`                                                                                                                                                                                                                                       |
+| `TZ`                              | —            | code-only             | `apps/api/src/metrics-detail.ts`                                                                                                                                                                                                                               |
+| `VOICE_PREVIEW_DIR`               | —            | code-only             | `apps/api/src/voice-preview.ts`                                                                                                                                                                                                                                |
+| `WEB_BASE`                        | —            | code-only             | `apps/api/scripts/telegram-bot.ts`                                                                                                                                                                                                                             |
+| `YTDLP_PATH`                      | commented    | documented (optional) | `apps/api/src/admin-ops.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                                                                                                    |
+| `YTDLP_PROXY`                     | —            | code-only             | `apps/api/src/discover.ts`, `apps/api/src/ytdlp-worker.ts`                                                                                                                                                                                                     |
+| `YT_MAX_INFLIGHT_TOTAL`           | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                                     |
+| `YT_MAX_QUEUE`                    | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                                     |
 
-- documented: 34 · code-only: 59 · optional (commented in the example): 30 · example-only/unused: 2
+- documented: 34 · code-only: 82 · optional (commented in the example): 30 · example-only/unused: 2
 
 Code-only variables (referenced but missing from `.env.example`):
 
@@ -790,7 +968,15 @@ Code-only variables (referenced but missing from `.env.example`):
 - `APP_RELEASE_FILE`
 - `ARCHIVE_WORKER_KEY`
 - `BACKUP_KEEP`
+- `BALE_ADMIN_BOT_TOKEN`
+- `BALE_ALERT_CHAT_ID`
+- `BALE_API_BASE`
+- `BALE_BOT_TOKEN`
+- `BALE_BOT_USERNAME`
+- `BALE_CHANNEL_ID`
+- `BALE_WEBHOOK_SECRET`
 - `BULK_CONFIRM_SECRET`
+- `CHANNEL_POST_INTERVAL_MIN`
 - `DIRECT_URL`
 - `DST`
 - `EU_RELAY_FALLBACK_URL`
@@ -802,6 +988,10 @@ Code-only variables (referenced but missing from `.env.example`):
 - `GOOGLE_CLIENT_ID`
 - `GOOGLE_CLIENT_SECRET`
 - `GOOGLE_OAUTH_REDIRECT_URI`
+- `IMAP_HOST`
+- `IMAP_PASS`
+- `IMAP_PORT`
+- `IMAP_USER`
 - `KANZHE_API`
 - `KANZHE_AUDIO_CACHE`
 - `KANZHE_AUDIO_CACHE_MAX_MB`
@@ -817,6 +1007,8 @@ Code-only variables (referenced but missing from `.env.example`):
 - `KANZHE_PASSWORD`
 - `KANZHE_WARM_CONCURRENCY`
 - `LOCALAPPDATA`
+- `MAIL_CAMPAIGN_PER_MIN`
+- `MAIL_FROM`
 - `MAINTENANCE_FROM`
 - `MAINTENANCE_MESSAGE`
 - `MAINTENANCE_MODE`
@@ -832,15 +1024,24 @@ Code-only variables (referenced but missing from `.env.example`):
 - `NODE_ENV`
 - `NODE_TEST_CONTEXT`
 - `SMOKE_API`
+- `SMTP_HOST`
+- `SMTP_PASS`
+- `SMTP_PORT`
+- `SMTP_SECURE`
+- `SMTP_USER`
 - `SRC`
 - `STREAM_CDN_URL`
 - `SUBSONIC_LIBRARY_NAME`
 - `SUBSONIC_PASSWORD`
 - `SUBSONIC_USER`
+- `TELEGRAM_ADMIN_BOT_TOKEN`
 - `TELEGRAM_ALERT_CHAT_ID`
+- `TELEGRAM_API_BASE`
 - `TELEGRAM_BOT_USERNAME`
+- `TELEGRAM_CHANNEL_ID`
 - `TELEGRAM_WEBHOOK_SECRET`
 - `TZ`
+- `VOICE_PREVIEW_DIR`
 - `WEB_BASE`
 - `YTDLP_PROXY`
 - `YT_MAX_INFLIGHT_TOTAL`
@@ -865,7 +1066,7 @@ the English catalog must match it key-for-key.
 
 | Catalog                | Keys |
 | ---------------------- | ---- |
-| `fa` (source of truth) | 1493 |
-| `en`                   | 1493 |
+| `fa` (source of truth) | 2777 |
+| `en`                   | 2777 |
 
-Parity: **clean** — both catalogs hold the same 1493 keys.
+Parity: **clean** — both catalogs hold the same 2777 keys.

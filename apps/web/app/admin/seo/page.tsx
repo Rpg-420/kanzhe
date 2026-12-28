@@ -22,6 +22,24 @@ interface GrabResult {
   bytes: number;
 }
 
+interface SeoSummary {
+  tracks: number;
+  artists: number;
+  playlists: number;
+  staticPages: number;
+  chunks: { tracks: number; artists: number; playlists: number };
+}
+
+async function grabJson<T>(path: string): Promise<T | null> {
+  try {
+    const res = await fetch(path, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 async function grab(path: string): Promise<GrabResult> {
   try {
     const res = await fetch(path, { cache: 'no-store' });
@@ -83,6 +101,7 @@ export default function SeoPage() {
 
   const [robots, setRobots] = useState<GrabResult | null>(null);
   const [sitemap, setSitemap] = useState<GrabResult | null>(null);
+  const [summary, setSummary] = useState<SeoSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadedAt, setLoadedAt] = useState<string | null>(null);
   const [showFullRobots, setShowFullRobots] = useState(false);
@@ -90,9 +109,14 @@ export default function SeoPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [r, s] = await Promise.all([grab('/robots.txt'), grab('/sitemap.xml')]);
+    const [r, s, sm] = await Promise.all([
+      grab('/robots.txt'),
+      grab('/sitemap.xml'),
+      grabJson<{ summary?: SeoSummary }>('/api/v1/sitemap-data?kind=summary'),
+    ]);
     setRobots(r);
     setSitemap(s);
+    setSummary(sm?.summary ?? null);
     setLoadedAt(new Date().toISOString());
     setLoading(false);
   }, []);
@@ -107,11 +131,22 @@ export default function SeoPage() {
     if (!sitemap) return [];
     return Array.from(sitemap.text.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g), (m) => m[1]);
   }, [sitemap]);
+  const isIndex = sitemap?.text.includes('<sitemapindex') ?? false;
   const groups = useMemo(() => {
     const counts: Record<UrlGroup, number> = { track: 0, artist: 0, album: 0, playlist: 0, other: 0 };
+    if (isIndex && summary) {
+      counts.track = summary.tracks;
+      counts.artist = summary.artists;
+      counts.playlist = summary.playlists;
+      counts.other = summary.staticPages;
+      return counts;
+    }
     for (const loc of locs) counts[groupFor(loc)] += 1;
     return counts;
-  }, [locs]);
+  }, [locs, isIndex, summary]);
+  const totalUrls = isIndex && summary
+    ? summary.tracks + summary.artists + summary.playlists + summary.staticPages
+    : locs.length;
 
   const ruleCounts = useMemo(() => {
     let allow = 0;
@@ -147,10 +182,11 @@ export default function SeoPage() {
     : robotsText.slice(0, PREVIEW_CHARS) + '\n…';
   const sitemapPreview = useMemo(() => {
     if (!sitemap) return '';
+    if (isIndex) return sitemap.text;
     if (showFullSitemap || locs.length <= PREVIEW_URLS) return sitemap.text.slice(0, PREVIEW_CHARS);
     const shown = locs.slice(0, PREVIEW_URLS).map((u) => '  <url><loc>' + u + '</loc></url>').join('\n');
     return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset>\n' + shown + '\n  <!-- +' + (locs.length - PREVIEW_URLS) + ' -->\n</urlset>';
-  }, [sitemap, locs, showFullSitemap]);
+  }, [sitemap, locs, showFullSitemap, isIndex]);
 
   return (
     <AdminGate allow={allowed}>
@@ -184,7 +220,7 @@ export default function SeoPage() {
             <div style={statGrid}>
               <div style={statCard}>
                 <div style={{ ...muted, fontWeight: 600 }}>{tr('adminSeoStatUrls')}</div>
-                <div style={statValue}>{num(locs.length)}</div>
+                <div style={statValue}>{num(totalUrls)}</div>
               </div>
               <div style={statCard}>
                 <div style={{ ...muted, fontWeight: 600 }}>{tr('adminSeoStatTracks')}</div>
@@ -286,7 +322,7 @@ export default function SeoPage() {
                 )}
               >
                 <p style={{ ...muted, marginTop: 0 }}>
-                  {statusLabel(sitemap)} · {num(sitemap.bytes)} {tr('adminSeoBytes')} · {num(locs.length)} {tr('adminSeoUrls')}
+                  {statusLabel(sitemap)} · {num(sitemap.bytes)} {tr('adminSeoBytes')} · {num(totalUrls)} {tr('adminSeoUrls')}{isIndex ? ' · ' + num(locs.length) + ' ' + tr('adminSeoSitemap') : ''}
                 </p>
                 {!sitemap.ok && sitemap.text === '' && (
                   <EmptyState title={tr('adminSeoLoadFailed')} />
@@ -312,7 +348,7 @@ export default function SeoPage() {
                     >
                       {sitemapPreview}
                     </pre>
-                    {locs.length > PREVIEW_URLS && (
+                    {!isIndex && locs.length > PREVIEW_URLS && (
                       <button
                         type="button"
                         className="adm-btn"
@@ -324,9 +360,11 @@ export default function SeoPage() {
                         {showFullSitemap ? tr('adminSeoShowLess') : tr('adminSeoShowMore')}
                       </button>
                     )}
-                    <p style={{ ...muted, marginBottom: 0, marginTop: 8 }}>
-                      {tr('adminSeoTruncated', { n: num(Math.min(locs.length, PREVIEW_URLS)) })}
-                    </p>
+                    {!isIndex && locs.length > PREVIEW_URLS && (
+                      <p style={{ ...muted, marginBottom: 0, marginTop: 8 }}>
+                        {tr('adminSeoTruncated', { n: num(Math.min(locs.length, PREVIEW_URLS)) })}
+                      </p>
+                    )}
                   </>
                 )}
               </AdminSection>

@@ -35,7 +35,13 @@ const nextConfig = {
    */
   async rewrites() {
     const target = process.env.API_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:4001';
-    return [{ source: '/api/:path*', destination: `${target.replace(/\/+$/, '')}/api/:path*` }];
+    return [
+      { source: '/api/:path*', destination: `${target.replace(/\/+$/, '')}/api/:path*` },
+      // /sitemap.xml is the sitemap index; the folder cannot be named
+      // sitemap.xml because Next reserves that path for the sitemap file
+      // convention, so the route lives at /sitemap-index.xml and is rewritten.
+      { source: '/sitemap.xml', destination: '/sitemap-index.xml' },
+    ];
   },
   /**
    * Old links and bookmarks to /library: the live shell calls it «کتابخانه من»
