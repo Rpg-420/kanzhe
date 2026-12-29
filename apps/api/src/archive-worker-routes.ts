@@ -27,6 +27,18 @@ function deny(reply: FastifyReply): FastifyReply {
   return reply.code(401).send({ error: 'unauthorized' });
 }
 
+
+/** Optional total audio-size cap for the Hot host (ARCHIVE_HOT_CAP_GB, 0=off).
+ *  Checked before handing out work; once reached, workers get an empty queue. */
+async function hotStorageCap(): Promise<{ reached: boolean; capGb: number; usedGb: number }> {
+  const capGb = Number(process.env.ARCHIVE_HOT_CAP_GB || 0);
+  if (!Number.isFinite(capGb) || capGb <= 0) return { reached: false, capGb: 0, usedGb: 0 };
+  const agg = await prisma.mediaObject.aggregate({ where: { kind: 'audio' }, _sum: { sizeBytes: true } });
+  const usedBytes = Number(agg._sum.sizeBytes ?? 0);
+  const usedGb = usedBytes / (1024 ** 3);
+  return { reached: usedGb >= capGb, capGb, usedGb: Math.round(usedGb * 10) / 10 };
+}
+
 export async function registerArchiveWorkerRoutes(app: FastifyInstance): Promise<void> {
   /**
    * Pending http-direct tracks in createdAt order; cursor via `after` ISO date.
@@ -37,6 +49,8 @@ export async function registerArchiveWorkerRoutes(app: FastifyInstance): Promise
   app.get('/api/v1/internal/archive/pending', async (req, reply) => {
     if (!workerKeyOk(req)) return deny(reply);
     const q = req.query as Record<string, string | undefined>;
+    const cap = await hotStorageCap();
+    if (cap.reached) return { tracks: [], next: null, capReached: true, capGb: cap.capGb, usedGb: cap.usedGb };
     const source = (q.source || 'AUDIUS').trim();
     const limit = Math.max(1, Math.min(Number(q.limit) || 20, 200));
     const after = q.after ? new Date(q.after) : null;
