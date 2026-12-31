@@ -10,11 +10,11 @@ name: Release desktop
 # in `apps/desktop/dist`, so no live web server is needed to produce installers.
 on:
   push:
-    tags: ['desktop-v*']
+    tags: ['desktop-v*', 'desktop-build-v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # One Linux quality job gates all three platform builds: a release must not be
@@ -35,7 +35,7 @@ jobs:
         if: github.event_name == 'push'
         run: |
           version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
-          test "$GITHUB_REF_NAME" = "desktop-v$version" || { echo "Expected desktop-v$version"; exit 1; }
+          test "${GITHUB_REF_NAME/desktop-build-/desktop-}" = "desktop-v$version" || { echo "Expected desktop-v$version"; exit 1; }
 
       - name: Install workspace
         run: npm ci --no-audit --no-fund
@@ -100,25 +100,9 @@ jobs:
       - name: Install workspace
         run: npm ci --no-audit --no-fund
 
-      - name: Build and attach to draft release (tag)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: apps/desktop
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Radio Kanzhe Desktop ${{ github.ref_name }}'
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
-
-      - name: Build installers (manual run)
-        if: github.event_name == 'workflow_dispatch'
-        uses: tauri-apps/tauri-action@v0
-        with:
-          projectPath: apps/desktop
-          args: ${{ matrix.args }}
+      - name: Build installers
+        working-directory: apps/desktop
+        run: npm run tauri:build -- ${{ matrix.args }}
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
@@ -126,3 +110,27 @@ jobs:
           name: desktop-${{ matrix.label }}
           if-no-files-found: error
           path: apps/desktop/src-tauri/target/${{ matrix.installer }}
+
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: installers
+          merge-multiple: true
+      - name: Draft one release after all installers are archived
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME/desktop-build-/desktop-}"
+          cd installers
+          sha256sum *.AppImage *.msi *.dmg > SHA256SUMS
+          gh release create "$tag" --verify-tag --repo "$GITHUB_REPOSITORY" --draft \
+            --title "Radio Kanzhe ${tag#desktop-v}" --notes 'Windows MSI, Linux AppImage, Universal macOS DMG' \
+            *.AppImage *.msi *.dmg SHA256SUMS
