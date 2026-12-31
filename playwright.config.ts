@@ -61,7 +61,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  // A single Next dev compiler serves all routes; avoid competing cold navigations.
+  workers: process.env.CI ? 1 : undefined,
+  reporter: process.env.CI ? [['github'], ['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: CANONICAL_WEB_BASE,
     trace: 'on-first-retry',
