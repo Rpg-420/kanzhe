@@ -10,11 +10,11 @@ read off disk, never typed by hand. Do not edit it; run `npm run status` instead
 | Section            | Count |
 | ------------------ | ----- |
 | Workspaces         | 9     |
-| Test files         | 190   |
+| Test files         | 198   |
 | API routes         | 485   |
 | Route source files | 86    |
-| Migrations         | 52    |
-| Env var names      | 118   |
+| Migrations         | 53    |
+| Env var names      | 120   |
 | i18n keys (fa)     | 2777  |
 | i18n keys (en)     | 2777  |
 | i18n drift         | 0     |
@@ -25,9 +25,9 @@ From the root `package.json` `workspaces` globs.
 
 | Path                     | Package                 | Version | src/ | tests/ | Dockerfile | Test files | Scripts                                                                                     |
 | ------------------------ | ----------------------- | ------- | ---- | ------ | ---------- | ---------- | ------------------------------------------------------------------------------------------- |
-| `apps/api`               | `@kanzhe/api`           | 0.1.0   | yes  | yes    | yes        | 133        | `build`, `dev`, `restore`, `secrets:seal`, `start`, `test`, `test:integration`, `typecheck` |
+| `apps/api`               | `@kanzhe/api`           | 0.1.0   | yes  | yes    | yes        | 136        | `build`, `dev`, `restore`, `secrets:seal`, `start`, `test`, `test:integration`, `typecheck` |
 | `apps/desktop`           | `@kanzhe/desktop`       | 0.1.0   | no   | yes    | no         | 3          | `tauri`, `tauri:build`, `tauri:dev`, `test`                                                 |
-| `apps/mobile`            | `@kanzhe/mobile`        | 0.1.0   | yes  | yes    | no         | 5          | `android`, `ios`, `setup`, `start`, `test`, `typecheck`                                     |
+| `apps/mobile`            | `@kanzhe/mobile`        | 0.1.0   | yes  | yes    | no         | 7          | `android`, `ios`, `setup`, `start`, `test`, `typecheck`                                     |
 | `apps/web`               | `@kanzhe/web`           | 0.1.0   | no   | yes    | yes        | 7          | `build`, `dev`, `start`, `test`, `typecheck`                                                |
 | `packages/api-types`     | `@kanzhe/api-types`     | 0.1.0   | yes  | no     | no         | 0          | `build`, `generate`, `typecheck`                                                            |
 | `packages/core`          | `@kanzhe/core`          | 0.1.0   | yes  | yes    | no         | 19         | `build`, `test`, `typecheck`                                                                |
@@ -38,22 +38,22 @@ From the root `package.json` `workspaces` globs.
 ## Test inventory
 
 Files matching `*.test.ts`, `*.test.tsx`, `*.test.mjs` or `*.spec.ts` outside dependency, build and
-test-output directories. Listed, not executed — `190` file(s) in total, including Playwright E2E specs.
+test-output directories. Listed, not executed — `198` file(s) in total, including Playwright E2E specs.
 
 | Workspace                | Test files |
 | ------------------------ | ---------- |
-| `apps/api`               | 133        |
+| `apps/api`               | 136        |
 | `apps/desktop`           | 3          |
-| `apps/mobile`            | 5          |
+| `apps/mobile`            | 7          |
 | `apps/web`               | 7          |
 | `packages/api-types`     | 0          |
 | `packages/core`          | 19         |
 | `packages/design-tokens` | 0          |
 | `packages/sourcer`       | 1          |
 | `packages/ui`            | 1          |
-| _repo root / other_      | 21         |
+| _repo root / other_      | 24         |
 
-<details><summary><code>apps/api</code> — 133 file(s)</summary>
+<details><summary><code>apps/api</code> — 136 file(s)</summary>
 
 - apps/api/src/account-delete.test.ts
 - apps/api/src/account.test.ts
@@ -125,9 +125,11 @@ test-output directories. Listed, not executed — `190` file(s) in total, includ
 - apps/api/src/metadata-enrichment.test.ts
 - apps/api/src/metrics-detail.test.ts
 - apps/api/src/mobile-update.test.ts
+- apps/api/src/oauth-google-profile.test.ts
 - apps/api/src/oauth.test.ts
 - apps/api/src/observability.test.ts
 - apps/api/src/ops-metrics.test.ts
+- apps/api/src/pagination.test.ts
 - apps/api/src/password-reset.test.ts
 - apps/api/src/persian-identity.test.ts
 - apps/api/src/phone-otp.test.ts
@@ -188,6 +190,7 @@ test-output directories. Listed, not executed — `190` file(s) in total, includ
 - apps/api/src/waveform-route.test.ts
 - apps/api/src/webhooks.test.ts
 - apps/api/src/ytdlp-worker.test.ts
+- apps/api/tests/catalog.test.ts
 
 </details>
 
@@ -199,13 +202,15 @@ test-output directories. Listed, not executed — `190` file(s) in total, includ
 
 </details>
 
-<details><summary><code>apps/mobile</code> — 5 file(s)</summary>
+<details><summary><code>apps/mobile</code> — 7 file(s)</summary>
 
 - apps/mobile/tests/accessible-seek.test.ts
+- apps/mobile/tests/birthdate-input.test.ts
 - apps/mobile/tests/iosNowPlayingContract.test.ts
 - apps/mobile/tests/native-playback-contract.test.ts
 - apps/mobile/tests/native-service-contract.test.ts
 - apps/mobile/tests/nativeAudio.test.ts
+- apps/mobile/tests/podcast-queue.test.ts
 
 </details>
 
@@ -261,6 +266,7 @@ Tests outside any workspace:
 
 - cloudflare-worker/worker.test.mjs
 - deploy/eu-relay/safe-transport.test.mjs
+- e2e/a11y.spec.ts
 - e2e/admin-state.spec.ts
 - e2e/auth-2fa.spec.ts
 - e2e/catalog-admin.spec.ts
@@ -280,6 +286,8 @@ Tests outside any workspace:
 - scripts/secret-scan.test.mjs
 - scripts/storage-doctor.test.mjs
 - scripts/storage-inventory.test.mjs
+- scripts/tokens-check.test.mjs
+- scripts/tone-audit.test.mjs
 
 ## API routes
 
@@ -832,6 +840,7 @@ across 86 file(s).
 | `20261226140000_admin_workbench`                  | 38    | Admin workbench (/admin/tasks) and internal notes on tracks/artists. AdminTask: shared to-dos plus assistant suggestions promoted with a unique sourceKey. ContentNote: polymorphic notes (targetType + targetId).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `20261226160000_admin_notices`                    | 20    | In-panel admin announcements shown on the profile page (/admin/notices). Nothing is sent outside the app; displayed for a date window and audience.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `20261228000000_track_title_artist_trgm`          | 9     | The ranked /tracks search filters on lower(title) / lower(artistName) with LIKE '%…%' (contains). Only searchText had a trigram GIN index, so those two predicates were full sequential scans of the 580k-row table (~1.3-2 s/query). Expression trigram indexes let the same predicate do a bitmap index scan. On production the indexes were built with CREATE INDEX CONCURRENTLY first; this plain IF NOT EXISTS version is a no-op there and covers fresh installs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `20261229000000_user_profile_fields`              | 7     | Profile fields on the listener's own account: avatar (also filled from Google's profile photo), birth date (calendar date, stored YYYY-MM-DD) and bio.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ## Environment variables
 
@@ -844,6 +853,7 @@ in `apps/api/prisma`.
 | `ACOUSTID_API_KEY`                | —            | code-only             | `apps/api/src/fingerprint.ts`                                                                                                                                                                                                                                  |
 | `ADMIN_BOOTSTRAP_EMAIL`           | commented    | example only (unused) | —                                                                                                                                                                                                                                                              |
 | `APP_RELEASE_FILE`                | —            | code-only             | `apps/api/src/app-release.ts`, `apps/api/src/telegram.ts`                                                                                                                                                                                                      |
+| `ARCHIVE_HOT_CAP_GB`              | —            | code-only             | `apps/api/src/archive-worker-routes.ts`                                                                                                                                                                                                                        |
 | `ARCHIVE_WORKER_KEY`              | —            | code-only             | `apps/api/src/archive-worker-routes.ts`, `apps/api/src/audio-features.ts`, `apps/api/src/metadata-worker-routes.ts`                                                                                                                                            |
 | `BACKUP_KEEP`                     | —            | code-only             | `apps/api/src/backup.ts`                                                                                                                                                                                                                                       |
 | `BALE_ADMIN_BOT_TOKEN`            | —            | code-only             | `apps/api/src/bale.ts`, `apps/api/src/bot-services.ts`, `apps/api/src/infra-report.ts`, `apps/api/src/maintenance.ts`, `apps/api/src/monitor.ts`                                                                                                               |
@@ -868,6 +878,7 @@ in `apps/api/prisma`.
 | `GITHUB_OAUTH_REDIRECT_URI`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
 | `GOOGLE_CLIENT_ID`                | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
 | `GOOGLE_CLIENT_SECRET`            | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
+| `GOOGLE_OAUTH_BIRTHDAY_SCOPE`     | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
 | `GOOGLE_OAUTH_REDIRECT_URI`       | —            | code-only             | `apps/api/src/oauth.ts`                                                                                                                                                                                                                                        |
 | `IMAP_HOST`                       | —            | code-only             | `apps/api/src/mail-admin.ts`                                                                                                                                                                                                                                   |
 | `IMAP_PASS`                       | —            | code-only             | `apps/api/src/mail-admin.ts`                                                                                                                                                                                                                                   |
@@ -960,12 +971,13 @@ in `apps/api/prisma`.
 | `YT_MAX_INFLIGHT_TOTAL`           | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                                     |
 | `YT_MAX_QUEUE`                    | —            | code-only             | `apps/api/src/discover.ts`                                                                                                                                                                                                                                     |
 
-- documented: 34 · code-only: 82 · optional (commented in the example): 30 · example-only/unused: 2
+- documented: 34 · code-only: 84 · optional (commented in the example): 30 · example-only/unused: 2
 
 Code-only variables (referenced but missing from `.env.example`):
 
 - `ACOUSTID_API_KEY`
 - `APP_RELEASE_FILE`
+- `ARCHIVE_HOT_CAP_GB`
 - `ARCHIVE_WORKER_KEY`
 - `BACKUP_KEEP`
 - `BALE_ADMIN_BOT_TOKEN`
@@ -987,6 +999,7 @@ Code-only variables (referenced but missing from `.env.example`):
 - `GITHUB_OAUTH_REDIRECT_URI`
 - `GOOGLE_CLIENT_ID`
 - `GOOGLE_CLIENT_SECRET`
+- `GOOGLE_OAUTH_BIRTHDAY_SCOPE`
 - `GOOGLE_OAUTH_REDIRECT_URI`
 - `IMAP_HOST`
 - `IMAP_PASS`

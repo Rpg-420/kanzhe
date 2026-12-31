@@ -207,9 +207,14 @@ jobs:
       - name: Database & HTTP integration tests
         run: |
           set -euo pipefail
-          (cd apps/api && node --import tsx --import ./src/test-db-preflight.ts --test --test-reporter=tap "src/**/*.test.ts") > api-db.tap 2>&1 || { cat api-db.tap; exit 1; }
+          for suite in 'tests/catalog.test.ts' 'src/**/*.test.ts'; do
+            if ! (cd apps/api && node --import tsx --import ./src/test-db-preflight.ts --test --test-reporter=tap "$suite") >> api-db.tap 2>&1; then
+              cat api-db.tap
+              grep -E '^ *not ok ' api-db.tap | cut -c1-180 | while read -r failure; do echo "::error::$failure"; done
+              exit 1
+            fi
+          done
           cat api-db.tap
-          node --import tsx --test apps/api/tests/catalog.test.ts
           if grep -Eq '# (SKIP|skipped [1-9])' api-db.tap; then echo 'Unexpected DB test skip'; exit 1; fi
       # The stub suite in the `e2e` job never crosses the wire, so it cannot see
       # a register/login that 500s or a client bundle that never hydrates — both
