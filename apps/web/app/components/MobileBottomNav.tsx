@@ -1,5 +1,6 @@
 'use client';
 
+import { IconDownload } from './Icons';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
@@ -35,6 +36,10 @@ export function MobileBottomNav() {
           <path d="M4 6h16M4 12h16M4 18h10" />
         </svg>
         کتابخانه
+      </Link>
+      <Link href="/apps" aria-current={is('/apps') ? 'page' : undefined} className={is('/apps') ? 'active' : undefined}>
+        <IconDownload size={20} />
+        نصب اپ
       </Link>
     </nav>
   );

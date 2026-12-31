@@ -846,7 +846,7 @@ html[data-theme="light"] .sidebar-playlists::-webkit-scrollbar-thumb{
   .player{
     position:fixed;
     inset-inline:8px;
-    bottom:70px;
+    bottom:calc(70px + env(safe-area-inset-bottom,0px));
     z-index:40;
     border-radius:12px;
     padding:6px 8px;
@@ -860,7 +860,8 @@ html[data-theme="light"] .sidebar-playlists::-webkit-scrollbar-thumb{
   .p-cover{width:44px;height:44px}
   .mobile-nav{
     display:grid;
-    grid-template-columns:repeat(4,1fr);
+    grid-template-columns:repeat(5,minmax(0,1fr));
+    padding-bottom:env(safe-area-inset-bottom,0px);
     position:fixed;
     inset-inline:0;
     bottom:0;
@@ -2196,7 +2197,7 @@ html[data-theme="light"] .ccard-prog{background:rgba(23,23,21,.12)}
   .player{
     position:fixed;
     inset-inline:8px;
-    bottom:70px;
+    bottom:calc(70px + env(safe-area-inset-bottom,0px));
     z-index:40;
     width:auto;
     max-width:calc(100vw - 16px);
