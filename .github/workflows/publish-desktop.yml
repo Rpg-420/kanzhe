@@ -1,0 +1,25 @@
+name: Publish verified desktop draft
+on:
+  push:
+    tags: ['publish-desktop-v*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check version, asset set and checksums before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=${GITHUB_REF_NAME#publish-}
+          [[ $tag =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release view "$tag" --json isDraft,assets | jq -e '.isDraft and (.assets|length==4) and all(.assets[]; .size > 0)'
+          mkdir bundles && cd bundles
+          gh release download "$tag"
+          test -s SHA256SUMS
+          sha256sum *.AppImage *.msi *.dmg > actual
+          diff -u SHA256SUMS actual
+          gh release edit "$tag" --draft=false --latest=false
