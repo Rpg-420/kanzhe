@@ -249,7 +249,7 @@ function generate(doc) {
   lines.push('/**');
   lines.push(' * GENERATED FILE — DO NOT EDIT BY HAND.');
   lines.push(' * Produced by `node scripts/generate-api-types.mjs` from the running API\'s');
-  lines.push(` * /openapi.json endpoint (${openApiUrl()}).`);
+  lines.push(' * /docs/json endpoint.');
   lines.push(` * API: ${typeof info.title === 'string' ? info.title : 'unknown API'}${typeof info.version === 'string' ? ` v${info.version}` : ''}`);
   lines.push(' * Regenerate with: node scripts/generate-api-types.mjs');
   lines.push(' * A minimal fallback is checked in so typechecks pass with no server running.');

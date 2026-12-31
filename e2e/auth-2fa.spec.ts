@@ -14,7 +14,7 @@ import { openAuth } from './helpers';
  */
 const API = (process.env.E2E_API_URL ?? 'http://127.0.0.1:4999').replace(/\/$/, '');
 
-/** RFC 4648 base32 → bytes (the secret Prisma stores is plain base32). */
+/** RFC 4648 base32 → bytes (manual authenticator enrollment key). */
 function base32Decode(input: string): Buffer {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = '';
@@ -29,8 +29,7 @@ function base32Decode(input: string): Buffer {
 }
 
 /** RFC 6238 TOTP, SHA-1 / 30s / 6 digits — the parameters apps/api/src/totp.ts uses. */
-function totpCode(secret: string): string {
-  const counter = Math.floor(Date.now() / 1000 / 30);
+function totpCode(secret: string, counter = Math.floor(Date.now() / 30_000)): string {
   const buffer = Buffer.alloc(8);
   buffer.writeUInt32BE(Math.floor(counter / 2 ** 32), 0);
   buffer.writeUInt32BE(counter >>> 0, 4);
@@ -44,53 +43,57 @@ function totpCode(secret: string): string {
   return String(binary % 1_000_000).padStart(6, '0');
 }
 
-test('a 2FA account signs in through the two-step form', async ({ page, request }) => {
-  const stamp = Date.now();
-  const email = `e2e2fa_${stamp}@example.test`;
-  const username = `e2e2fa${stamp}`;
+test('a 2FA account signs in through the two-step form', async ({ page }) => {
+  test.setTimeout(90_000);
+  const username = `e2e2fa${Date.now()}`;
+  const email = `${username}@example.test`;
   const password = 'E2eSecret!2026';
-
-  const registered = await request.post(`${API}/api/v1/auth/register`, {
-    data: { email, password, displayName: 'E2E 2FA', username },
-  });
-  expect(registered.ok(), `register failed: ${registered.status()}`).toBeTruthy();
-  const { token } = (await registered.json()) as { token: string };
-  const auth = { authorization: `Bearer ${token}` };
-
-  const setup = await request.post(`${API}/api/v1/me/totp/setup`, { headers: auth, data: {} });
-  expect(setup.ok()).toBeTruthy();
-  const { secret } = (await setup.json()) as { secret: string };
-  const confirmed = await request.post(`${API}/api/v1/me/totp/confirm`, {
-    headers: auth,
-    data: { code: totpCode(secret) },
-  });
-  const enrolledStep = Math.floor(Date.now() / 30_000);
-  expect(confirmed.ok()).toBeTruthy();
-
-  // The password alone must not be enough any more (server side).
-  const passwordOnly = await request.post(`${API}/api/v1/auth/login`, { data: { email, password } });
-  expect(passwordOnly.status()).toBe(401);
-  expect(((await passwordOnly.json()) as { totpRequired?: boolean }).totpRequired).toBe(true);
+  const modal = page.locator('#authModal');
+  const submit = modal.locator('button[type=submit]');
+  const account = page.locator('header a[href="/profile"]');
 
   await page.goto('/');
-
-  // Step 1 — email + password, in the dialog the header button opens.
   await openAuth(page);
-  const section = page.locator('#auth-heading').locator('xpath=ancestor::section');
-  const loginForm = section.locator('form').first();
-  await loginForm.locator('input[name=email]').fill(email);
-  await loginForm.locator('input[name=password]').fill(password);
-  await loginForm.locator('button').first().click();
+  await modal.getByRole('tab', { name: 'عضویت جدید' }).click();
+  await modal.locator('#authNameInput').fill('E2E 2FA');
+  await modal.locator('#authUsernameInput').fill(username);
+  await modal.locator('#authContactInput').fill(email);
+  await modal.locator('#authPwInput').fill(password);
+  await submit.click();
+  await expect(account).toContainText(`@${username}`);
 
-  // Step 2 — the card swaps to the code prompt instead of failing.
-  const codeInput = page.locator('input[name=totpCode]');
-  await expect(codeInput, 'the code step never appeared').toBeVisible({ timeout: 15_000 });
-  // Enrollment consumed its step; use a fresh real clock step, never weaken replay protection.
+  // Enroll this throwaway account using the same manual setup UI as an authenticator.
+  await page.goto('/profile/security');
+  const card = page.locator('section[aria-labelledby="sec-totp-title"]');
+  await card.getByRole('button', { name: /فعال کردن رمز دو مرحله‌ای|Enable two-factor authentication/ }).click();
+  const key = await card.locator('code').filter({ hasText: /^[A-Z2-7]+=*$/ }).innerText();
+  const enrolledStep = Math.floor(Date.now() / 30_000);
+  await card.locator('input[autocomplete="one-time-code"]').fill(totpCode(key, enrolledStep));
+  await card.locator('button[type=submit]').click();
+  await expect(card.locator('.sec-status.is-on')).toBeVisible();
+  await page.locator('header').getByRole('button', { name: 'خروج از حساب' }).click();
+  await expect(account).toBeHidden();
+  await page.goto('/');
+  await openAuth(page);
+  await modal.locator('#authContactInput').fill(email);
+  await modal.locator('#authPwInput').fill(password);
+  const challenge = page.waitForResponse(r => r.url() === `${API}/api/v1/auth/login` && r.request().method() === 'POST');
+  await submit.click();
+  const passwordOnly = await challenge;
+  expect(passwordOnly.status()).toBe(401);
+  expect((await passwordOnly.json()).totpRequired).toBe(true);
+  const codeInput = modal.locator('#authTotpInput');
+  await expect(codeInput).toBeVisible({ timeout: 15_000 });
+  await expect(account).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem('jm_token') === null)).toBe(true);
+
+  // Enrollment consumed its step; wait for a fresh real clock step.
   await expect.poll(() => Math.floor(Date.now() / 30_000), { timeout: 35_000 }).toBeGreaterThan(enrolledStep);
-  await codeInput.fill(totpCode(secret));
-  await codeInput.locator('xpath=ancestor::form').locator('button').first().click();
-
-  // Signed in: the auth card is gone and a session token was stored.
-  await expect(page.locator('#auth-heading'), 'still signed out after the code').toHaveCount(0, { timeout: 15_000 });
-  expect(await page.evaluate(() => localStorage.getItem('jm_token')), 'no session token stored').toBeTruthy();
+  await codeInput.fill(totpCode(key));
+  await submit.click();
+  await expect(modal).toBeHidden({ timeout: 15_000 });
+  expect(await page.evaluate(() => Boolean(localStorage.getItem('jm_token')))).toBe(true);
+  await expect(account).toContainText(`@${username}`);
+  await page.reload();
+  await expect(account).toContainText(`@${username}`);
 });

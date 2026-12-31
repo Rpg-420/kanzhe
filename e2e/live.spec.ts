@@ -49,7 +49,7 @@ test.beforeAll(async ({ request }) => {
     : null;
 });
 
-test('register → create playlist → share → 404 → sign out, against the live API', async ({ page, request }) => {
+test('register → create playlist → share → 404 → sign out, against the live API', async ({ page }) => {
   test.skip(unreachable !== null, unreachable ?? '');
   test.setTimeout(90_000);
 
@@ -63,123 +63,126 @@ test('register → create playlist → share → 404 → sign out, against the l
   };
   const playlistTitle = `Live playlist ${attempt}`;
 
-  const registerForm = page.locator('form').filter({ has: page.locator('input[name="displayName"]') });
+  const modal = page.locator('#authModal');
+  const header = page.locator('header.topbar');
+  const accountLink = header.getByRole('link', { name: 'حساب کاربری' });
+  const logout = header.getByRole('button', { name: 'خروج از حساب' });
+  const sidebar = page.locator('aside.sidebar');
+  const signup = modal.getByRole('tab', { name: 'عضویت جدید' });
+  const registerForm = modal.locator('form').filter({ has: page.locator('#authNameInput') });
 
   await test.step('register a unique account and land on the home page logged in', async () => {
     await page.goto(`${WEB}/`);
     await openAuth(page);
+    await signup.click();
     await expect(registerForm).toBeVisible();
+    await registerForm.locator('#authNameInput').fill(account.displayName);
+    await registerForm.locator('#authContactInput').fill(account.email);
+    await registerForm.locator('#authPwInput').fill(account.password);
+    await registerForm.locator('button[type=submit]').click();
+    await expect(modal).toBeHidden();
+    await expect(accountLink).toBeVisible();
+    await expect(logout).toBeVisible();
+    await expect(page).toHaveURL(`${WEB}/`);
+    await expect(sidebar.getByRole('link', { name: 'خانه', exact: true })).toHaveClass(/active/);
+    expect(await page.evaluate(() => Boolean(localStorage.getItem('jm_token')))).toBe(true);
 
-    await registerForm.locator('input[name="displayName"]').fill(account.displayName);
-    await registerForm.locator('input[name="email"]').fill(account.email);
-    await registerForm.locator('input[name="password"]').fill(account.password);
-    await registerForm.getByRole('button').click();
-
-    // Logged in: the header shows the name + sign-out, the auth card is gone.
-    // The home page's own account strip also prints the name, so scope this to
-    // the site header; a page-wide exact-text match is a strict-mode race.
-    await expect(
-      page.locator('header.jm-top-header').getByText(account.displayName, { exact: true }),
-    ).toBeVisible();
-    await expect(page.getByRole('button', { name: /خروج|Sign out/ })).toBeVisible();
-    await expect(registerForm).toBeHidden();
-    await expect(page).toHaveURL(new RegExp(`^${WEB}/?`));
-    await expect(page.locator('h1.jm-home-logo:visible').first()).toBeVisible();
-
-    const token = await page.evaluate(() => localStorage.getItem('jm_token'));
-    expect(token, 'the register response must be stored as the session token').toBeTruthy();
-
-    // The API agrees with the browser about who just signed in.
-    const me = await request.get(`${API}/api/v1/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
-    expect(me.status()).toBe(200);
-    expect((await me.json()).user.displayName).toBe(account.displayName);
-
-    // The empty-state contract for a brand-new account, before any playlist.
+    // A fresh page must recover this exact user from the persisted session.
+    const me = page.waitForResponse(`${API}/api/v1/auth/me`);
+    await page.goto('/profile');
+    const response = await me;
+    expect(response.status()).toBe(200);
+    expect((await response.json()).user.displayName).toBe(account.displayName);
+    await expect(logout).toBeVisible();
     await expect(page.getByText(/هنوز پلی‌لیستی نداری|No playlists yet/)).toBeVisible();
   });
 
   let playlistHref = '';
-
   await test.step('create a playlist through the UI and see it listed', async () => {
-    const createForm = page.locator('form').filter({ has: page.locator('input[name="title"]') });
-    await createForm.locator('input[name="title"]').fill(playlistTitle);
-    await createForm.getByRole('button').click();
-
-    const chip = page.getByRole('link', { name: playlistTitle, exact: true });
+    // The sidebar creates an auto-named list; the owner edits its title on the detail page.
+    await sidebar.getByRole('button', { name: 'ساخت پلی‌لیست جدید' }).click();
+    const chip = sidebar.getByRole('link', { name: /پلی‌لیست ۱/ });
     await expect(chip).toBeVisible();
     playlistHref = (await chip.getAttribute('href')) ?? '';
     expect(playlistHref).toMatch(/^\/playlist\/[\w-]+$/);
+    await chip.click();
+    await page.getByRole('button', { name: /ویرایش پلی‌لیست|Edit playlist/ }).click();
+    const edit = page.locator('form').filter({ has: page.getByLabel(/^(عنوان|Title)$/) });
+    await edit.getByLabel(/^(عنوان|Title)$/).fill(playlistTitle);
+    await edit.locator('button[type=submit]').click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(playlistTitle);
 
-    // The API lists it for this owner, as one row we can trust.
-    const list = await request.get(`${API}/api/v1/playlists`, {
-      headers: { Authorization: `Bearer ${await page.evaluate(() => localStorage.getItem('jm_token'))}` },
-    });
+    const listResponse = page.waitForResponse(`${API}/api/v1/playlists`);
+    await page.reload();
+    const list = await listResponse;
     expect(list.status()).toBe(200);
-    const body = (await list.json()) as { playlists: Array<{ id: string; title: string }> };
-    expect(body.playlists.map((p) => p.title)).toContain(playlistTitle);
+    expect((await list.json()).playlists).toContainEqual(expect.objectContaining({
+      id: playlistHref.split('/').pop(), title: playlistTitle,
+    }));
+    await expect(sidebar.getByTitle(playlistTitle)).toHaveAttribute('href', playlistHref);
   });
 
   await test.step('add the first archived track when the archive has one', async () => {
-    // «آرشیو موسیقی خالی است» (the empty-library hero) also contains «آرشیو»,
-    // so a bare /آرشیو/ matched two sections and tripped strict mode whenever
-    // the archive was empty. Target the track-list heading exactly.
-    const archive = page.locator('section').filter({ has: page.getByRole('heading', { name: /ترک‌های آرشیو|Archive tracks/ }) });
-    await expect(archive).toBeVisible();
-    const addSelects = archive.locator('li select');
-    const rows = await addSelects.count();
-
-    if (rows === 0) {
-      // No admin/import path in this stack and nothing seeded: the documented
-      // empty archive is a legitimate state, so assert it instead of faking a
-      // track with a route stub.
-      await expect(archive.getByText(/نتیجه‌ای نیست|No results/)).toBeVisible();
+    const archiveResponse = page.waitForResponse(r => r.url().startsWith(`${API}/api/v1/archive?`));
+    await page.goto('/archive');
+    await expect(page.getByRole('heading', { name: /آرشیو موسیقی|Music archive/, level: 1 })).toBeVisible();
+    const archive = await archiveResponse;
+    expect(archive.status()).toBe(200);
+    const { total, tracks } = await archive.json();
+    if (total === 0) {
+      expect(tracks).toEqual([]);
+      await expect(page.getByText(/ترکی با این فیلترها پیدا نشد|No tracks match these filters/)).toBeVisible();
       test.info().annotations.push({ type: 'note', description: 'archive empty — playlist stays empty for this run' });
       return;
     }
-
-    const firstTitle = (await archive.locator('li').first().locator('button').first().innerText()).trim();
-    const playlistId = playlistHref.split('/').pop() ?? '';
-    await addSelects.first().selectOption(playlistId);
-    await expect(page.getByText(/به پلی‌لیست اضافه شد|Added to the playlist/)).toBeVisible();
-
-    await page.goto(`${WEB}${playlistHref}`);
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(playlistTitle);
-    await expect(page.getByText(firstTitle, { exact: false }).first()).toBeVisible();
+    const firstTitle = tracks[0].title;
+    await expect(page.locator('ul.jm-list .jm-row-title').first()).toHaveText(firstTitle);
+    await page.goto(playlistHref);
+    const add = page.locator('section[aria-labelledby="jm-add-tracks"]');
+    await add.getByRole('textbox').fill(firstTitle);
+    await add.locator('button[type=submit]').click();
+    const result = add.getByRole('listitem').filter({ has: page.getByText(firstTitle, { exact: true }) });
+    const added = page.waitForResponse(r => r.request().method() === 'POST' &&
+      r.url() === `${API}/api/v1/playlists/${playlistHref.split('/').pop()}/items`);
+    await result.filter({ hasText: tracks[0].artistName }).first().getByRole('button').click();
+    const item = await added;
+    expect(item.ok()).toBe(true);
+    expect(item.request().postDataJSON().trackId).toBe(tracks[0].id);
+    await expect(page.getByText(/آهنگ به پلیلیست اضافه شد|Track added to the playlist/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(playlistTitle);
+    await expect(page.locator('ol.jm-list .jm-row-title')).toHaveText(firstTitle);
   });
 
   await test.step('open the share URL: it renders the playlist, not a stub', async () => {
-    await page.goto(`${WEB}${playlistHref}`);
-    await expect(page.getByRole('heading', { level: 1 })).toContainText(playlistTitle);
+    const shareResponse = page.waitForResponse(`${API}${playlistHref.replace('/playlist/', '/api/v1/playlists/')}`);
+    await page.goto(playlistHref);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(playlistTitle);
     await expect(page.getByRole('link', { name: account.displayName })).toHaveAttribute('href', /^\/u\/[\w-]+$/);
-
-    const share = await request.get(`${API}${playlistHref.replace(/^\/playlist/, '/api/v1/playlists')}`, {
-      headers: { Authorization: `Bearer ${await page.evaluate(() => localStorage.getItem('jm_token'))}` },
-    });
+    const share = await shareResponse;
     expect(share.status()).toBe(200);
     expect((await share.json()).playlist.title).toBe(playlistTitle);
   });
 
   await test.step('a bogus id is a clean 404, not a 500 or a fake playlist', async () => {
     const bogus = `live-e2e-missing-${stamp}`;
-    const res = await request.get(`${API}/api/v1/playlists/${bogus}`);
+    const missing = page.waitForResponse(`${API}/api/v1/playlists/${bogus}`);
+    await page.goto(`/playlist/${bogus}`);
+    const res = await missing;
     expect(res.status()).toBe(404);
     expect((await res.json()).error).toBe('not found');
-
-    // …and the share page says so without throwing. (Scoped to the message:
-    // Next's route announcer is also a `role="alert"`.)
-    await page.goto(`${WEB}/playlist/${bogus}`);
     await expect(page.getByText(/پلی‌لیست پیدا نشد یا خصوصی است|Playlist not found/)).toBeVisible();
     await expect(page.getByRole('heading', { level: 1 })).toBeHidden();
   });
 
   await test.step('sign out', async () => {
-    await page.goto(`${WEB}/`);
-    await page.getByRole('button', { name: /خروج|Sign out/ }).click();
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('jm_token'))).toBeNull();
-    // Signing out closes the dialog; reload so the header re-reads the (empty)
-    // session instead of clicking a button that still thinks it is signed in.
+    await page.goto('/');
+    await logout.click();
+    await expect(accountLink).toBeHidden();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('jm_token') === null)).toBe(true);
     await page.reload();
     await openAuth(page);
+    await signup.click();
     await expect(registerForm).toBeVisible();
   });
 });
