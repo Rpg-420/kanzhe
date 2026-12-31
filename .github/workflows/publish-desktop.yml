@@ -15,11 +15,17 @@ jobs:
         run: |
           set -euo pipefail
           tag=${GITHUB_REF_NAME#publish-}
+          tag=${tag%%-retry*}
           [[ $tag =~ ^desktop-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release view "$tag" --json isDraft,assets | jq -e '.isDraft and (.assets|length==4) and all(.assets[]; .size > 0)'
+          repo="repos/$GH_REPO/releases"
+          gh api "$repo" | jq -e --arg tag "$tag" '.[]|select(.tag_name==$tag and .draft)' > draft.json || { echo '::error::No matching draft'; exit 1; }
+          jq -e '(.assets|length==4) and all(.assets[]; .size > 0)' draft.json || { echo '::error::Missing installer'; exit 1; }
+          id=$(jq -r .id draft.json)
           mkdir bundles && cd bundles
-          gh release download "$tag"
-          test -s SHA256SUMS
+          while IFS=$'\t' read -r asset file; do
+            [[ $file != */* && $file != .* ]]
+            gh api -H 'Accept: application/octet-stream' "$repo/assets/$asset" > "$file"
+          done < <(jq -r '.assets[]|[.id,.name]|@tsv' ../draft.json)
           sha256sum *.AppImage *.msi *.dmg > actual
-          diff -u SHA256SUMS actual
-          gh release edit "$tag" --draft=false --latest=false
+          diff -u SHA256SUMS actual || { echo '::error::Checksum mismatch'; exit 1; }
+          gh api -X PATCH "$repo/$id" -F draft=false -f make_latest=false --jq .html_url
