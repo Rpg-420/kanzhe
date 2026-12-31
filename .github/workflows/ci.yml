@@ -204,6 +204,13 @@ jobs:
         run: npx prisma generate --schema apps/api/prisma/schema.prisma
       # Only the job with a live Postgres runs the DB integration and HTTP route
       # regression tests; elsewhere they self-skip.
+      - name: Ensure the audio integration tests have FFmpeg and MP3 support
+        run: |
+          if ! ffmpeg -hide_banner -encoders 2>/dev/null | grep -w libmp3lame; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -encoders | grep -w libmp3lame
       - name: Database & HTTP integration tests
         run: |
           set -euo pipefail
